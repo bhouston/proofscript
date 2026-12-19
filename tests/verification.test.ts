@@ -1,0 +1,77 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../src/verify.js';
+import { assert, ensures, requires } from '../src/index.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'proofscript-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+
+function check(code: string) {
+  const path = join(dir, 'case' + ++id + '.ts');
+  writeFileSync(path, code);
+  return verify([path]);
+}
+
+test('runtime preconditions and assertions throw, postconditions are static', () => {
+  expect(() => requires(false)).toThrow('Precondition failed');
+  expect(() => assert(false)).toThrow('Assertion failed');
+  ensures(() => {
+    throw new Error('must not evaluate');
+  });
+});
+
+test('follows boolean paths and skips unreachable arithmetic', async () => {
+  const report = await check(`
+    import { ensures as post, assert as prove } from 'proofscript';
+    function next(x: number, enabled: boolean): number {
+      post((r: number) => !enabled || r >= x);
+      if (!enabled) return x;
+      const max = 9007199254740991;
+      prove(x === max || x + 1 > x);
+      return x < max ? x + 1 : x;
+    }`);
+  expect(report).toEqual({ verified: ['next'], diagnostics: [] });
+});
+
+test('preserves exact bigint counterexamples and negative values', async () => {
+  const { diagnostics } = await check(`
+    import { requires, ensures } from 'proofscript';
+    function bad(x: bigint): bigint {
+      requires(x === -123456789012345678901234567890n);
+      ensures((r: bigint) => r >= 0n);
+      return x;
+    }`);
+  expect(diagnostics[0]?.counterexample?.x).toBe('-123456789012345678901234567890');
+});
+
+test.each([
+  ['contradiction', 'requires(x > 0n && x < 0n); return x;', /Unsatisfiable/],
+  ['broken assertion', 'assert(x >= 0n); return x;', /Assertion failed/],
+  ['recursion', 'return f(x);', /Recursive/],
+  ['mutation', 'x++; return x;', /Unsupported/],
+  ['loop', 'while (false) {} return x;', /Unsupported/],
+  ['division', 'return x / 2n;', /Unsupported/],
+  ['late contract', 'const y = x; requires(y > 0n); return y;', /Unsupported/],
+  ['type error', 'return true;', /TS2322/],
+  ['type suppression', '// @ts-ignore\nreturn true;', /suppressions/],
+  ['postcondition type', 'ensures((r: number) => r >= 0); return x;', /Result type/],
+] as const)('rejects %s', async (_, body, expected) => {
+  const report = await check(`
+    import { assert, requires, ensures } from 'proofscript';
+    function f(x: bigint): bigint { ${body} }`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(expected);
+});
+
+test('checks intermediate values even when the final result is safe', async () => {
+  const report = await check('function f(x: number): number { return (x + 1) - 1; }');
+  expect(report.diagnostics[0]?.counterexample?.x).toBe(String(Number.MAX_SAFE_INTEGER));
+});
+
+test('missing and empty files cannot succeed silently', async () => {
+  expect((await verify([join(dir, 'missing.ts')])).diagnostics).toHaveLength(1);
+  expect((await check('')).diagnostics).toHaveLength(1);
+});

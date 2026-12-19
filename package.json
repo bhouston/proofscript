@@ -1,0 +1,50 @@
+{
+  "name": "proofscript",
+  "version": "0.1.0",
+  "description": "Experimental static contract verification for TypeScript and JavaScript with Z3",
+  "license": "MIT",
+  "repository": "github:bhouston/proofscript",
+  "bin": {
+    "proofscript": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./verify": {
+      "types": "./dist/verify.d.ts",
+      "default": "./dist/verify.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "check": "tsx src/cli.ts check",
+    "prepack": "pnpm build",
+    "format": "oxfmt .",
+    "lint": "oxlint .",
+    "lint:fix": "oxlint --fix .",
+    "tsc": "tsc --noEmit -p tsconfig.check.json"
+  },
+  "dependencies": {
+    "typescript": "~5.9.3",
+    "z3-solver": "^5.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@vitest/coverage-v8": "^5.1.2",
+    "oxfmt": "^0.75.0",
+    "oxlint": "^1.90.0",
+    "tsx": "^4.23.16",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "packageManager": "pnpm@12.16.1"
+}
