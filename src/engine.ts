@@ -57,7 +57,9 @@ function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term
 // Analyze one function at a time. A path formula records exactly when a
 // subexpression is evaluated, including short-circuiting in contracts.
 class Execution {
-  private queries: Query[] = [];
+  private queries: (Query | { assume: Bool })[] = [];
+  private arrays = new Map<string, { length: Arith; sort: 'number' | 'bigint'; read: (index: Arith) => Arith }>();
+  private fresh = 0;
   private active = new Set<Fn>();
   private remaining = 10_000;
 
@@ -92,6 +94,23 @@ class Execution {
         if (!value) throw new Unsupported(loc, 'Unknown variable ' + e.name);
         return value;
       }
+      case 'length':
+      case 'index': {
+        const a = this.arrays.get(e.name);
+        if (!a) throw new Unsupported(loc, 'Expected array parameter');
+        if (e.kind === 'length') return { sort: 'number', z: a.length };
+        const index = evaluate(e.index);
+        if (index.sort !== 'number') throw new Unsupported(loc, 'Expected number index');
+        this.queries.push({
+          loc,
+          message: 'Array index out of bounds',
+          formula: path.and(index.z.lt(0).or(index.z.ge(a.length))),
+        });
+        const z = a.read(index.z);
+        // Instantiate element range only for the cells actually referenced.
+        if (a.sort === 'number') this.queries.push({ assume: safe(z) });
+        return { sort: a.sort, z };
+      }
       case 'unary': {
         const v = evaluate(e.operand);
         if (e.op === '!') return bool(predicate(v, loc).not());
@@ -117,6 +136,16 @@ class Execution {
             return this.arithmetic(a.sort, a.z.sub(b.z), path, loc);
           case '*':
             return this.arithmetic(a.sort, a.z.mul(b.z), path, loc);
+          case '/':
+          case '%': {
+            if (a.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint division');
+            this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+            // SMT integer division rounds differently from JS for negatives.
+            const abs = (x: Arith) => this.ctx.If(x.lt(0), x.neg(), x);
+            const mag = abs(a.z).div(abs(b.z));
+            const quotient = this.ctx.If(a.z.lt(0).xor(b.z.lt(0)), mag.neg(), mag);
+            return { sort: 'bigint', z: e.op === '/' ? quotient : a.z.sub(quotient.mul(b.z)) };
+          }
           case '<':
             return bool(a.z.lt(b.z));
           case '<=':
@@ -146,16 +175,90 @@ class Execution {
     }
   }
 
-  // Locals are immutable and block scoped. Only the fallthrough paths need
-  // to be joined after an if, so sequential branches do not duplicate work.
+  private loop(stmt: Extract<Stmt, { kind: 'while' }>, env: Env, path: Bool): Bool {
+    const { test, body, decreases, invariants } = stmt;
+    const establish = (scope: Env, guard: Bool, message: string) => {
+      for (const inv of invariants) {
+        const check = predicate(this.expr(inv, scope, guard), inv.loc);
+        this.queries.push({ loc: inv.loc, message, formula: guard.and(check.not()) });
+        guard = guard.and(check);
+      }
+    };
+    establish(env, path, 'Loop invariant failed on entry');
+
+    // Forget exactly the outer locals that could change during any iteration.
+    // Preserve the entry path, which constrains inputs and unchanged locals.
+    const modified = new Set<string>();
+    const visit = (items: Stmt[]) => {
+      for (const item of items) {
+        if (item.kind === 'assign') modified.add(item.name);
+        if (item.kind === 'while') visit(item.body);
+        if (item.kind === 'if') {
+          visit(item.yes);
+          visit(item.else);
+        }
+      }
+    };
+    visit(body);
+    for (const name of modified) {
+      const old = env.get(name);
+      if (!old) continue;
+      const symbol = 'loop' + this.fresh++;
+      const fresh =
+        old.sort === 'boolean' ? bool(this.ctx.Bool.const(symbol)) : { sort: old.sort, z: this.ctx.Int.const(symbol) };
+      if (fresh.sort === 'number') path = path.and(safe(fresh.z));
+      env.set(name, fresh);
+    }
+    for (const inv of invariants) {
+      // Definedness of the invariant is proved on entry and after the body.
+      // Avoid requiring it to be defined on arbitrary non-invariant states.
+      path = path.and(predicate(this.expr(inv, env, this.ctx.Bool.val(false)), inv.loc));
+    }
+    const condition = predicate(this.expr(test, env, path), test.loc);
+    const running = path.and(condition);
+    const before = this.expr(decreases, env, running);
+    if (before.sort === 'boolean') throw new Unsupported(decreases.loc, 'Expected integer loop measure');
+    this.queries.push({
+      loc: decreases.loc,
+      message: 'Loop measure may be negative',
+      formula: running.and(before.z.lt(0)),
+    });
+    const next = new Map(env);
+    const exits: Exit[] = [];
+    const end = this.block(body, next, running, exits);
+    if (exits.length) throw new Unsupported(stmt.loc, 'Returns inside loops are unsupported');
+    establish(next, end, 'Loop invariant not preserved');
+    const after = this.expr(decreases, next, end);
+    if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
+    this.queries.push({
+      loc: decreases.loc,
+      message: 'Loop measure did not strictly decrease',
+      formula: end.and(after.z.ge(before.z)),
+    });
+    return path.and(condition.not());
+  }
+
+  // Only assignments to outer bindings escape a block. Merge them on
+  // fallthrough and keep early returns as separate guarded outcomes.
   private block(body: Stmt[], parent: Env, path: Bool, exits: Exit[]): Bool {
     const env = new Map(parent);
     for (const stmt of body) {
       if (stmt.kind === 'if') {
         const test = predicate(this.expr(stmt.test, env, path), stmt.loc);
-        const yes = this.block(stmt.yes, env, path.and(test), exits);
-        const no = this.block(stmt.else, env, path.and(test.not()), exits);
+        const left = new Map(env),
+          right = new Map(env);
+        const yes = this.block(stmt.yes, left, path.and(test), exits);
+        const no = this.block(stmt.else, right, path.and(test.not()), exits);
+        for (const name of env.keys()) {
+          const a = left.get(name)!,
+            b = right.get(name)!;
+          if (a !== b) env.set(name, select(this.ctx, test, a, b, stmt.loc));
+        }
         path = yes.or(no);
+        continue;
+      }
+      if (stmt.kind === 'while') {
+        path = this.loop(stmt, env, path);
         continue;
       }
       const value = this.expr(stmt.expr, env, path);
@@ -163,7 +266,7 @@ class Execution {
         exits.push({ path, result: value });
         return this.ctx.Bool.val(false);
       }
-      if (stmt.kind === 'const') {
+      if ('name' in stmt) {
         env.set(stmt.name, value);
       } else {
         const test = predicate(value, stmt.loc);
@@ -175,17 +278,20 @@ class Execution {
         path = path.and(test);
       }
     }
+    for (const name of parent.keys()) parent.set(name, env.get(name)!);
     return path;
   }
 
   private invoke(fn: Fn, args: Term[], path: Bool, call?: Location): Term {
     const loc = call ?? fn.loc;
+    const entry = path;
     if (this.active.has(fn)) throw new Unsupported(loc, 'Recursive call to ' + fn.name);
     this.active.add(fn);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
+      if (!call && (sort === 'bigint[]' || sort === 'number[]')) return;
       if (arg.sort !== sort) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
@@ -209,7 +315,7 @@ class Execution {
       });
     }
     const exits: Exit[] = [];
-    const fallthrough = this.block(fn.body, env, path, exits);
+    const fallthrough = this.block(fn.body, new Map(env), path, exits);
     if (!exits.length) throw new Unsupported(loc, 'Missing return');
     this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
     let result = exits[0]!.result;
@@ -217,6 +323,7 @@ class Execution {
       if (exit.result.sort !== fn.sort) throw new Unsupported(loc, 'Incorrect return type');
       if (exit !== exits[0]) result = select(this.ctx, exit.path, exit.result, result, loc);
     }
+    path = this.ctx.Or(...exits.map((exit) => exit.path));
     for (const post of fn.ensures) {
       const scope = new Map(env).set(post.result, result);
       const test = predicate(this.expr(post.expr, scope, path), post.expr.loc);
@@ -227,22 +334,45 @@ class Execution {
         result,
       });
     }
+    // At call sites the symbolic values at loop exits are fresh symbols.
+    // Restrict their use to actual return paths, only if this call ran.
+    if (call) this.queries.push({ assume: entry.implies(path) });
     this.active.delete(fn);
     return result;
   }
 
   async check(fn: Fn): Promise<Diagnostic | undefined> {
-    const args = fn.params.map(({ sort }, i): Term =>
-      sort === 'boolean' ? bool(this.ctx.Bool.const('p' + i)) : { sort, z: this.ctx.Int.const('p' + i) },
-    );
     let path = this.ctx.Bool.val(true);
-    for (const x of args) if (x.sort === 'number') path = path.and(safe(x.z));
+    const args = fn.params.map(({ name, sort }, i): Term => {
+      const symbol = 'p' + i;
+      if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
+      const z = this.ctx.Int.const(symbol);
+      if (sort === 'number') path = path.and(safe(z));
+      if (sort === 'bigint[]' || sort === 'number[]') {
+        // Z3's sort() constructs a logical sort, unrelated to Array.prototype.sort.
+        // oxlint-disable-next-line unicorn/no-array-sort
+        const intSort = this.ctx.Int.sort();
+        const values = this.ctx.Array.const('cells' + i, intSort, intSort);
+        this.arrays.set(name, {
+          length: z,
+          sort: sort === 'bigint[]' ? 'bigint' : 'number',
+          read: (index) => values.select(index),
+        });
+        path = path.and(z.ge(0)).and(z.le(0xffffffff));
+        return { sort: 'number', z };
+      }
+      return { sort, z };
+    });
     this.invoke(fn, args, path);
 
     const solver = new this.ctx.Solver();
     try {
       solver.set('timeout', 3000);
       for (const q of this.queries) {
+        if ('assume' in q) {
+          solver.add(q.assume);
+          continue;
+        }
         solver.push();
         solver.add(q.formula);
         const status = await solver.check();
@@ -251,7 +381,10 @@ class Execution {
           const model = solver.model();
           try {
             const counterexample = Object.fromEntries(
-              fn.params.map(({ name }, i) => [name, display(this.ctx, model, args[i]!.z)]),
+              fn.params.map(({ name }, i) => [
+                this.arrays.has(name) ? name + '.length' : name,
+                display(this.ctx, model, args[i]!.z),
+              ]),
             );
             if (q.result) {
               let key = '$result';

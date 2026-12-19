@@ -10,3 +10,11 @@ export function ensures<T>(_predicate: (result: T) => boolean): void {}
 export function assert(condition: boolean): asserts condition {
   if (!condition) throw new Error('Assertion failed');
 }
+
+/** Checked at loop entry and after every iteration by the verifier. */
+export function invariant(condition: boolean): void {
+  if (!condition) throw new Error('Loop invariant failed');
+}
+
+/** Static termination measure for the enclosing loop. */
+export function decreases(_measure: bigint | number): void {}

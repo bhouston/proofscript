@@ -16,6 +16,24 @@ pnpm check examples/clamp.ts examples/refund.js examples/blend.ts
   assumes each `number` parameter is a safe integer. A JavaScript caller
   must enforce this assumption before calling the function.
 
+## Explore loops, arrays and division
+
+```sh
+pnpm check examples/scan.ts examples/transfer.ts examples/division.ts
+```
+
+- [scan.ts](scan.ts) reads an element only if its index is in bounds.
+  The postconditions guarantee that the result is the length or an index
+  containing a nonzero value. They leave open whether an earlier match exists.
+  Supply dense, stable arrays of bigints to this function.
+- [transfer.ts](transfer.ts) moves tokens one at a time. Both invariants
+  must hold initially and survive each step. The number of remaining
+  tokens must be nonnegative when the loop runs and strictly decrease
+  with every iteration. Try removing the decrement to break both proofs.
+- [division.ts](division.ts) checks the identity relating a quotient and
+  remainder for signed `bigint` durations. With `-1500n` milliseconds,
+  JavaScript yields `-1n` whole seconds and `-500n` leftover milliseconds.
+
 ## Debug a counterexample
 
 ```sh

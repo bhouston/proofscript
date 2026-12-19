@@ -1,4 +1,4 @@
-import type { Diagnostic, Expr, Fn, Location, Sort, Stmt } from './ir.js';
+import type { Diagnostic, Expr, Fn, Location, Param, Sort, Stmt } from './ir.js';
 import ts from 'typescript';
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -17,6 +17,8 @@ const binaryOperators = {
   [ts.SyntaxKind.PlusToken]: '+',
   [ts.SyntaxKind.MinusToken]: '-',
   [ts.SyntaxKind.AsteriskToken]: '*',
+  [ts.SyntaxKind.SlashToken]: '/',
+  [ts.SyntaxKind.PercentToken]: '%',
   [ts.SyntaxKind.LessThanToken]: '<',
   [ts.SyntaxKind.LessThanEqualsToken]: '<=',
   [ts.SyntaxKind.GreaterThanToken]: '>',
@@ -71,7 +73,26 @@ function parameterName(param: ts.ParameterDeclaration) {
   return param.name;
 }
 
-type Scope = Map<string, Sort>;
+function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker): Param['sort'] {
+  const annotation = param.type ?? ts.getJSDocType(param);
+  if (
+    annotation &&
+    ts.isTypeOperatorNode(annotation) &&
+    annotation.operator === ts.SyntaxKind.ReadonlyKeyword &&
+    ts.isArrayTypeNode(annotation.type)
+  ) {
+    const element = annotation.type.elementType;
+    if (element.kind === ts.SyntaxKind.BigIntKeyword) return 'bigint[]';
+    if (element.kind === ts.SyntaxKind.NumberKeyword) return 'number[]';
+  }
+  return primitive(checker.getTypeAtLocation(param), param);
+}
+
+function isArray(sort: Param['sort'] | undefined): sort is 'number[]' | 'bigint[]' {
+  return sort === 'bigint[]' || sort === 'number[]';
+}
+
+type Scope = Map<string, Param['sort']>;
 interface Typed {
   expr: Expr;
   sort: Sort;
@@ -84,6 +105,7 @@ interface Signature {
 function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signature>, checker: ts.TypeChecker) {
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   let inContract = true;
+  let loopDepth = 0;
 
   function expected(node: ts.Expression, scope: Scope, sort: Sort): Expr {
     const value = expression(node, scope);
@@ -97,7 +119,23 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
     if (ts.isIdentifier(node)) {
       const sort = scope.get(node.text);
       if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
+      if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
       return { sort, expr: { loc, kind: 'var', name: node.text } };
+    }
+    if (
+      (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) &&
+      !node.questionDotToken &&
+      ts.isIdentifier(node.expression)
+    ) {
+      const name = node.expression.text;
+      const sort = scope.get(name);
+      if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
+      if (ts.isPropertyAccessExpression(node)) {
+        if (node.name.text !== 'length') fail(node, 'Unsupported array property');
+        return { sort: 'number', expr: { loc, kind: 'length', name } };
+      }
+      const index = expected(node.argumentExpression, scope, 'number');
+      return { sort: sort === 'bigint[]' ? 'bigint' : 'number', expr: { loc, kind: 'index', name, index } };
     }
     if (ts.isBigIntLiteral(node)) {
       return {
@@ -130,8 +168,10 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
       if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
         fail(node, `Invalid operands for ${op}`);
       }
+      if ((op === '/' || op === '%') && sort !== 'bigint')
+        fail(node, 'Unsupported division or remainder on numbers. Use bigint');
       return {
-        sort: op === '+' || op === '-' || op === '*' ? sort : 'boolean',
+        sort: op === '+' || op === '-' || op === '*' || op === '/' || op === '%' ? sort : 'boolean',
         expr: { loc, kind: 'binary', op, left, right },
       };
     }
@@ -145,10 +185,14 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
       if (inContract) fail(node, 'Calls inside contracts are unsupported');
       const name = node.expression.text;
       const target = signatures.get(name);
-      if (!target || !checker.getSymbolAtLocation(node.expression)?.declarations?.includes(target.declaration))
-        return fail(node, 'Only direct calls to functions in this file are supported');
+      if (!target || !resolveSymbol(node.expression, checker)?.declarations?.includes(target.declaration))
+        return fail(node, 'Only direct calls to verified functions are supported');
       if (node.arguments.length !== target.fn.params.length) fail(node, 'Wrong argument count');
-      const args = node.arguments.map((arg, i) => expected(arg, scope, target.fn.params[i]!.sort));
+      const args = node.arguments.map((arg, i) => {
+        const sort = target.fn.params[i]!.sort;
+        if (isArray(sort)) fail(arg, 'Passing arrays to functions is unsupported');
+        return expected(arg, scope, sort);
+      });
       return { sort: target.fn.sort, expr: { loc, kind: 'call', name, args } };
     }
     return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
@@ -159,9 +203,43 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
     return ts.isBlock(node) ? node.statements.flatMap((s) => statement(s, inner)) : statement(node, inner);
   }
 
+  function loop(node: ts.WhileStatement, scope: Scope): Stmt {
+    if (!ts.isBlock(node.statement)) fail(node, 'Unsupported while without a block');
+    const { statements } = node.statement;
+    const invariants: Expr[] = [];
+    let decreases: Expr | undefined;
+    inContract = true;
+    const test = expected(node.expression, scope, 'boolean');
+    for (const annotation of statements) {
+      if (!ts.isExpressionStatement(annotation) || !ts.isCallExpression(annotation.expression)) break;
+      const call = annotation.expression;
+      const kind = marker(checker, call);
+      if (kind !== 'invariant' && kind !== 'decreases') break;
+      if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one loop annotation argument');
+      const arg = call.arguments[0]!;
+      if (kind === 'decreases') {
+        const measure = expression(arg, scope);
+        if (measure.sort === 'boolean') fail(arg, 'Expected numeric decreases measure');
+        decreases = measure.expr;
+        break;
+      }
+      invariants.push(expected(arg, scope, 'boolean'));
+    }
+    if (!invariants.length || !decreases)
+      fail(node, 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)');
+    inContract = false;
+    const inner = new Map(scope);
+    loopDepth++;
+    const body = statements.slice(invariants.length + 1).flatMap((s) => statement(s, inner));
+    loopDepth--;
+    return { kind: 'while', loc: location(node), test, invariants, decreases, body };
+  }
+
   function statement(node: ts.Statement, scope: Scope): Stmt[] {
     const loc = location(node);
+    if (ts.isWhileStatement(node)) return [loop(node, scope)];
     if (ts.isReturnStatement(node) && node.expression) {
+      if (loopDepth) fail(node, 'Unsupported return inside a loop');
       return [{ loc, kind: 'return', expr: expected(node.expression, scope, fn.sort) }];
     }
     if (ts.isIfStatement(node)) {
@@ -175,18 +253,38 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
         },
       ];
     }
-    if (
-      ts.isVariableStatement(node) &&
-      (node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
-    ) {
+    if (ts.isVariableStatement(node)) {
+      const flags = node.declarationList.flags & ts.NodeFlags.BlockScoped;
+      if (flags !== ts.NodeFlags.Const && flags !== ts.NodeFlags.Let)
+        fail(node, 'Only let and const declarations are supported');
       return node.declarationList.declarations.map((d) => {
-        if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected const with initializer');
+        if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
         const name = d.name.text;
         if (scope.has(name)) fail(d, 'Shadowing is unsupported');
         const { expr, sort } = expression(d.initializer, scope);
         scope.set(name, sort);
-        return { loc: location(d), kind: 'const', name, expr };
+        return { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr };
       });
+    }
+    if (
+      ts.isExpressionStatement(node) &&
+      ts.isBinaryExpression(node.expression) &&
+      node.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ) {
+      const { left, right } = node.expression;
+      if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals');
+      const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
+      const sort = scope.get(left.text);
+      if (
+        !sort ||
+        isArray(sort) ||
+        !binding ||
+        !ts.isVariableDeclaration(binding) ||
+        !ts.isVariableDeclarationList(binding.parent) ||
+        !(binding.parent.flags & ts.NodeFlags.Let)
+      )
+        fail(left, 'Assignment only supported for let locals');
+      return [{ loc, kind: 'assign', name: left.text, expr: expected(right, scope, sort) }];
     }
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
@@ -238,8 +336,41 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
   }
 }
 
+function resolveSymbol(name: ts.Identifier, checker: ts.TypeChecker) {
+  const symbol = checker.getSymbolAtLocation(name);
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
+function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], checker: ts.TypeChecker) {
+  const clause = node.importClause;
+  if (
+    !ts.isStringLiteral(node.moduleSpecifier) ||
+    !clause ||
+    clause.name ||
+    clause.isTypeOnly ||
+    !clause.namedBindings ||
+    !ts.isNamedImports(clause.namedBindings)
+  )
+    fail(node, 'Only named value imports are supported');
+  const path = node.moduleSpecifier.text;
+  const contracts = path === 'proofscript';
+  if (!contracts && !path.startsWith('./') && !path.startsWith('../'))
+    fail(node, 'Only proofscript and relative imports are supported');
+  for (const specifier of clause.namedBindings.elements) {
+    if (specifier.isTypeOnly) fail(specifier, 'Type imports are unsupported');
+    if (contracts) continue;
+    if (specifier.propertyName) fail(specifier, 'Relative imports cannot use aliases');
+    const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
+    if (!declaration || !ts.isFunctionDeclaration(declaration) || !sources.includes(declaration.getSourceFile()))
+      fail(specifier, 'Import must resolve to a supplied function declaration');
+  }
+}
+
 // Collect signatures first so that calls can refer to later declarations.
-export function lower(source: ts.SourceFile, checker: ts.TypeChecker): { functions: Fn[]; diagnostics: Diagnostic[] } {
+export function lower(
+  source: ts.SourceFile | ts.SourceFile[],
+  checker: ts.TypeChecker,
+): { functions: Fn[]; diagnostics: Diagnostic[] } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
   function attempt(action: () => void) {
@@ -251,45 +382,39 @@ export function lower(source: ts.SourceFile, checker: ts.TypeChecker): { functio
     }
   }
 
-  for (const node of source.statements)
-    attempt(() => {
-      if (
-        ts.isImportDeclaration(node) &&
-        ts.isStringLiteral(node.moduleSpecifier) &&
-        node.moduleSpecifier.text === 'proofscript'
-      )
-        return;
-      if (
-        !ts.isFunctionDeclaration(node) ||
-        !node.name ||
-        !node.body ||
-        node.typeParameters ||
-        node.asteriskToken ||
-        node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword)
-      ) {
-        return fail(
-          node,
-          'Unsupported top-level statement. Expected a named synchronous function or proofscript import',
-        );
-      }
-      const name = node.name.text;
-      if (signatures.has(name)) fail(node, 'Duplicate function');
-      const params = node.parameters.map((param) => ({
-        name: parameterName(param).text,
-        sort: primitive(checker.getTypeAtLocation(param), param),
-      }));
-      if (new Set(params.map((p) => p.name)).size !== params.length) fail(node, 'Duplicate parameter');
-      const signature = checker.getSignatureFromDeclaration(node);
-      if (!signature) return fail(node, 'Missing function signature');
-      const sort = primitive(checker.getReturnTypeOfSignature(signature), node);
-      signatures.set(name, {
-        declaration: node,
-        fn: { loc: location(node), name, params, sort, requires: [], ensures: [], body: [] },
+  const sources = Array.isArray(source) ? source : [source];
+  for (const file of sources)
+    for (const node of file.statements)
+      attempt(() => {
+        if (ts.isImportDeclaration(node)) return checkImport(node, sources, checker);
+        if (
+          !ts.isFunctionDeclaration(node) ||
+          !node.name ||
+          !node.body ||
+          node.typeParameters ||
+          node.asteriskToken ||
+          node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword)
+        ) {
+          return fail(node, 'Unsupported top-level statement. Expected a named synchronous function or named import');
+        }
+        const name = node.name.text;
+        if (signatures.has(name)) fail(node, 'Duplicate function');
+        const params = node.parameters.map((param) => ({
+          name: parameterName(param).text,
+          sort: parameterSort(param, checker),
+        }));
+        if (new Set(params.map((p) => p.name)).size !== params.length) fail(node, 'Duplicate parameter');
+        const signature = checker.getSignatureFromDeclaration(node);
+        if (!signature) return fail(node, 'Missing function signature');
+        const sort = primitive(checker.getReturnTypeOfSignature(signature), node);
+        signatures.set(name, {
+          declaration: node,
+          fn: { loc: location(node), name, params, sort, requires: [], ensures: [], body: [] },
+        });
       });
-    });
   for (const entry of signatures.values()) attempt(() => lowerBody(entry, signatures, checker));
-  if (!signatures.size && !diagnostics.length)
-    diagnostics.push({ ...location(source), message: 'No functions to verify' });
+  if (sources[0] && !signatures.size && !diagnostics.length)
+    diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
   return {
     functions: diagnostics.length ? [] : [...signatures.values()].map((s) => s.fn),
     diagnostics,

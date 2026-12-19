@@ -10,7 +10,7 @@ export interface Diagnostic extends Location {
 }
 export interface Param {
   name: string;
-  sort: Sort;
+  sort: Sort | 'bigint[]' | 'number[]';
 }
 export type Expr = { loc: Location } & (
   | { kind: 'literal'; value: bigint | boolean | number }
@@ -18,11 +18,14 @@ export type Expr = { loc: Location } & (
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'unary'; op: string; operand: Expr }
   | { kind: 'conditional'; test: Expr; yes: Expr; else: Expr }
+  | { kind: 'length'; name: string }
+  | { kind: 'index'; name: string; index: Expr }
   | { kind: 'call'; name: string; args: Expr[] }
 );
 export type Stmt = { loc: Location } & (
-  | { kind: 'const'; name: string; expr: Expr }
+  | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'return' | 'assert'; expr: Expr }
+  | { kind: 'while'; test: Expr; invariants: Expr[]; decreases: Expr; body: Stmt[] }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
 );
 export interface Fn {

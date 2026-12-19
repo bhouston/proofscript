@@ -16,7 +16,39 @@ function diagnostic(error: ts.Diagnostic): Diagnostic {
   };
 }
 
-/** Verify each file as an independent module, without executing the input. */
+// Group roots sharing a relative dependency. Every implementation in the
+// group is checked exactly once, including imports omitted from the CLI.
+function groups(program: ts.Program, files: string[]): string[][] {
+  const checker = program.getTypeChecker();
+  const edges = new Map<string, Set<string>>();
+  function visit(file: string) {
+    if (edges.has(file)) return;
+    const links = new Set<string>();
+    edges.set(file, links);
+    for (const node of program.getSourceFile(file)?.statements ?? []) {
+      if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+      if (!/^\.\.?\//.test(node.moduleSpecifier.text)) continue;
+      const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
+      if (!target) continue;
+      links.add(target.fileName);
+      visit(target.fileName);
+      edges.get(target.fileName)!.add(file);
+    }
+  }
+  for (const file of files) visit(file);
+  const components: string[][] = [];
+  for (const root of edges.keys()) {
+    const component = new Set([root]);
+    for (const file of component) {
+      for (const link of edges.get(file)!) component.add(link);
+      edges.delete(file);
+    }
+    components.push([...component]);
+  }
+  return components;
+}
+
+/** Check source without executing it or loading the project's build configuration. */
 export async function verify(paths: string[]): Promise<Report> {
   const report: Report = { verified: [], diagnostics: [] };
   const files = [...new Set(paths.map((path) => resolve(path)))];
@@ -37,33 +69,34 @@ export async function verify(paths: string[]): Promise<Report> {
     moduleDetection: ts.ModuleDetectionKind.Force,
   });
   const checker = program.getTypeChecker();
-  for (const file of files) {
-    const source = program.getSourceFile(file);
-    const reject = (message: string) => report.diagnostics.push({ file, line: 1, column: 1, message });
-    if (!source || !ts.sys.fileExists(file)) {
-      reject('Cannot read input file');
-      continue;
+  for (const group of groups(program, files)) {
+    const sources: ts.SourceFile[] = [];
+    for (const file of group) {
+      const source = program.getSourceFile(file);
+      const reject = (message: string) => report.diagnostics.push({ file, line: 1, column: 1, message });
+      if (!source || !ts.sys.fileExists(file)) {
+        reject('Cannot read input file');
+        continue;
+      }
+      if (!/\.[jt]s$/.test(file) || source.isDeclarationFile) {
+        reject('Expected a .ts or .js implementation file');
+        continue;
+      }
+      if (/@ts-(?:ignore|nocheck|expect-error)/i.test(source.text)) {
+        reject('TypeScript diagnostic suppressions are unsupported');
+        continue;
+      }
+      const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)];
+      if (errors.length) {
+        report.diagnostics.push(...errors.map(diagnostic));
+        continue;
+      }
+      sources.push(source);
     }
-    if (!/\.[jt]s$/.test(file) || source.isDeclarationFile) {
-      reject('Expected a .ts or .js implementation file');
-      continue;
-    }
-    if (/@ts-(?:ignore|nocheck|expect-error)/i.test(source.text)) {
-      reject('TypeScript diagnostic suppressions are unsupported');
-      continue;
-    }
-    const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)];
-    if (errors.length) {
-      report.diagnostics.push(...errors.map(diagnostic));
-      continue;
-    }
-    const { functions, diagnostics } = lower(source, checker);
+    if (sources.length !== group.length) continue;
+    const { functions, diagnostics } = lower(sources, checker);
     if (diagnostics.length) {
       report.diagnostics.push(...diagnostics);
-      continue;
-    }
-    if (!functions.length) {
-      reject('No functions to verify');
       continue;
     }
     const checked = await solve(functions);

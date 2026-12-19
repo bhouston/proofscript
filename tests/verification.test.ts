@@ -53,7 +53,7 @@ test.each([
   ['recursion', 'return f(x);', /Recursive/],
   ['mutation', 'x++; return x;', /Unsupported/],
   ['loop', 'while (false) {} return x;', /Unsupported/],
-  ['division', 'return x / 2n;', /Unsupported/],
+  ['division by zero', 'return x / 0n;', /Division by zero/],
   ['late contract', 'const y = x; requires(y > 0n); return y;', /Unsupported/],
   ['type error', 'return true;', /TS2322/],
   ['type suppression', '// @ts-ignore\nreturn true;', /suppressions/],
@@ -74,4 +74,38 @@ test('checks intermediate values even when the final result is safe', async () =
 test('missing and empty files cannot succeed silently', async () => {
   expect((await verify([join(dir, 'missing.ts')])).diagnostics).toHaveLength(1);
   expect((await check('')).diagnostics).toHaveLength(1);
+});
+
+test('follows relative imports once and verifies callers against imported contracts', async () => {
+  const util = join(dir, 'util.ts');
+  const caller = join(dir, 'caller.ts');
+  writeFileSync(
+    util,
+    `
+    import { requires } from 'proofscript';
+    export function dec(x: bigint): bigint {
+      requires(x > 0n);
+      return x - 1n;
+    }`,
+  );
+  writeFileSync(
+    caller,
+    `
+    import { dec } from './util.js';
+    function bad(): bigint { return dec(0n); }`,
+  );
+  const report = await verify([caller]);
+  expect(report.verified).toEqual(['dec']);
+  expect(report.diagnostics[0]).toMatchObject({ file: caller, message: 'Precondition failed calling dec' });
+  writeFileSync(
+    caller,
+    `
+    import { dec } from './util.js';
+    function ok(): bigint { return dec(1n); }`,
+  );
+  expect((await verify([caller, util])).verified.toSorted()).toEqual(['dec', 'ok']);
+  writeFileSync(util, 'export function dec(x: bigint): bigint { while (true) {} }');
+  const invalid = await verify([caller]);
+  expect(invalid.verified).toEqual([]);
+  expect(invalid.diagnostics[0]?.file).toBe(util);
 });
