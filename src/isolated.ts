@@ -1,5 +1,6 @@
+import { stringDefault } from './string-tokens.js';
 import ts from 'typescript';
-import { Methods, hasMethodCall, checkBindings } from './methods.js';
+import { Methods, hasMethodCall, checkBindings, namedType } from './methods.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import type { Parsed } from './syntax.js';
@@ -29,15 +30,17 @@ function methodSource(
   const name = owner + '$' + method.name.text;
   if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
+  const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
+  let useTokens = tokens.size > 0;
   const objects = new Set(['this']);
   const params = new Map<string, string>();
   for (const param of method.parameters) {
     const type = ts.getJSDocType(param);
-    // In cell methods the contracts describe the arguments after defaults
-    // have been applied. Accept only side-effect-free zero and empty-array defaults.
+    // Method contracts describe parameter values after defaults have been applied.
     const init = param.initializer;
     if (
       init &&
+      !stringDefault(param, tokens) &&
       !(
         readsCell(body) &&
         ((type?.kind === ts.SyntaxKind.NumberKeyword && init.getText() === '0') ||
@@ -50,12 +53,24 @@ function methodSource(
     const id = param.name.text;
     const types = ts.isUnionTypeNode(type) ? type.types : [type];
     if (params.has(id) || objects.has(id)) return error(param.getStart(), 'Duplicate method parameter');
-    if (types.every((t) => ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName))) objects.add(id);
-    else if (['number', 'boolean', 'bigint'].includes(type.getText())) params.set(id, type.getText());
+    if (types.every((t) => ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName))) {
+      objects.add(id);
+      for (const member of types) {
+        const ref = namedType(member);
+        if (ref && methods.stringFields(ref)?.size) {
+          if (types.length > 1) return error(param.getStart(), 'Ambiguous string fields on a union parameter');
+          useTokens = true;
+        }
+      }
+    } else if (type.kind === ts.SyntaxKind.StringKeyword) {
+      useTokens = true;
+      params.set(id, 'bigint');
+    } else if (['number', 'boolean', 'bigint'].includes(type.getText())) params.set(id, type.getText());
     else return error(param.getStart(), 'Unsupported isolated method parameter type');
   }
   const last = body.statements.at(-1);
   if (
+    useTokens ||
     tags.some((t) => t.tagName.text === 'snapshot') ||
     body.statements.some(ts.isSwitchStatement) ||
     readsCell(body) ||
@@ -196,9 +211,13 @@ export function isolate(
       if (!tags.length) continue;
       if (statement.members.some((other) => other !== method && other.name?.getText() === method.name.getText()))
         return error(method.getStart(), 'Duplicate method in isolated class');
-      const parts = methodSource(method, statement.name.text, tags, error, methods);
-      if (!Array.isArray(parts)) return parts;
-      pieces.push(...parts);
+      try {
+        const parts = methodSource(method, statement.name.text, tags, error, methods);
+        if (!Array.isArray(parts)) return parts;
+        pieces.push(...parts);
+      } catch (err) {
+        return error(method.getStart(), (err as Error).message);
+      }
     }
   }
   for (const offset of unbound) return error(offset, 'Expected a contract on a function or instance method');
@@ -225,7 +244,10 @@ export function isolate(
           Object.assign(mapped, error(piece.origin, d.message.replace('Assertion failed', 'Postcondition failed')));
         if (d.counterexample)
           mapped.counterexample = Object.fromEntries(
-            Object.entries(d.counterexample).map(([k, v]) => [k.startsWith('$') ? k : k.replaceAll('$', '.'), v]),
+            Object.entries(d.counterexample).map(([k, v]) => [
+              k.startsWith('$') ? k : k.replaceAll('$', '.'),
+              piece.stringInputs?.has(k) ? JSON.stringify('token' + v) : v,
+            ]),
           );
         return mapped;
       }

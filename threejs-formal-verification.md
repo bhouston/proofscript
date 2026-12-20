@@ -14,8 +14,9 @@ We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a
 | [cd8a0dc](https://github.com/bhouston/three.js/tree/cd8a0dc9ee8f08a2a1f39c8d7e68accfd2f05ff8) |             323 / 556 | Quaternion updates with explicit callback effects                                                |
 | [6a5ea2d](https://github.com/bhouston/three.js/tree/6a5ea2d54d6ff6201823f63aa0a8ec23a4e5a7f5) |             331 / 556 | Private temporary vectors and Bézier endpoints                                                   |
 | [462459e](https://github.com/bhouston/three.js/tree/462459ed1bf0cd9628c34c784a8015884c1d2c8e) |             340 / 556 | Branches, snapshots, matrix inversion and coefficient loops                                      |
+| [8628270](https://github.com/bhouston/three.js/tree/86282700e817c85b8dc3ce380afdac269ef331e5) |             344 / 556 | Order-sensitive Euler methods                                                                    |
 
-At 462459e, ProofScript verified **340 of 556 declarations (61.2%)** with zero diagnostics. These declarations carry 1,767 postconditions. The other 216 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
+At 8628270, ProofScript verified **344 of 556 declarations (61.9%)** with zero diagnostics. These declarations carry 1,783 postconditions. The other 212 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
 
 A passing declaration satisfies its written postconditions for inputs meeting its preconditions under the model below. Some contracts verify a formula component by component. Stronger checks ask independent questions, such as whether interpolation returns its endpoint, whether a result lies in range or whether a method still works when an input doubles as the output. Proving the formula alone can miss all three.
 
@@ -110,6 +111,12 @@ ProofScript now follows each branch with its own record of writes and merges val
 - **Projection and normalization.** The proofs for `Vector3.projectOnVector` and `Quaternion.normalize` distinguish the zero denominator or norm from the regular calculation. Quaternion normalization still requires a state-preserving notification.
 - **Harmonic coefficients.** `SphericalHarmonics3.zero` permits repeated coefficient references. The `scale` contract requires nine distinct vectors. If a caller replaces the second coefficient with the first and scales by 2, an initial coordinate of 1 becomes 4 instead of 2. ProofScript confirmed the double update. The constructor creates distinct vectors. The contract records that requirement for externally modified arrays.
 
+## Euler angle and order preservation
+
+ProofScript now treats explicitly declared string fields and parameters as opaque values. It can check strict equality, copying and entry values without enumerating the six standard orders. The contracts for `Euler.set`, `copy` and `setFromVector3` check the returned receiver, each angle with `Object.is`, and the order. They assume the change callback preserves state. The supplied or defaulted order is the parameter value at entry. The proof of `equals` requires agreement on all three angles and the order, using JavaScript strict equality.
+
+A deliberately incomplete equality check in a checker fixture admits a counterexample with matching angles and unequal orders. The annotated Three.js implementation passed. These proofs do not establish that an order is valid or that rotation conversions are correct.
+
 ## Related fixes on separate Three.js branches
 
 The following changes were located in parallel Three.js work. They have earlier runtime evidence or code-review evidence. They are excluded from the count of defects discovered by ProofScript unless a formal counterexample is described above.
@@ -137,7 +144,7 @@ The following changes were located in parallel Three.js work. They have earlier 
 
 Array transfers cover supplied dense numeric arrays at the declared width and zero offset. Default array allocation and arbitrary offsets remain outside these proofs. Frustum contracts assume six stable plane references. The checker expands fixed-size scans, checks valid numeric component selectors and tracks guarded writes. A formula involving abstract trigonometric results should be read under the library assumptions.
 
-## Coverage by file at 462459e
+## Coverage by file at 8628270
 
 | Source under `src/math`                       | Verified / total | Postconditions |
 | --------------------------------------------- | ---------------: | -------------: |
@@ -146,7 +153,7 @@ Array transfers cover supplied dense numeric arrays at the declared width and ze
 | `Color.js`                                    |          15 / 37 |             57 |
 | `ColorManagement.js`                          |            0 / 3 |              0 |
 | `Cylindrical.js`                              |            4 / 5 |             18 |
-| `Euler.js`                                    |           0 / 13 |              0 |
+| `Euler.js`                                    |           4 / 13 |             16 |
 | `Frustum.js`                                  |            2 / 9 |              2 |
 | `FrustumArray.js`                             |            2 / 9 |              2 |
 | `Interpolant.js`                              |            0 / 5 |              0 |
@@ -171,7 +178,7 @@ Array transfers cover supplied dense numeric arrays at the declared width and ze
 | `interpolants/LinearInterpolant.js`           |            0 / 1 |              0 |
 | `interpolants/QuaternionLinearInterpolant.js` |            0 / 1 |              0 |
 
-The remaining gaps include callbacks with unknown effects, string-valued Euler orders, overloaded arguments, escaping or reentrant temporary objects, branches returning different objects, typed buffers and loops without a proven bound. The two verified declarations in BezierInterpolant.js are internal helpers. No public interpolant implementation has a verified contract at this revision.
+The remaining gaps include callbacks with unknown effects, Euler rotation conversions, overloaded arguments, escaping or reentrant temporary objects, branches returning different objects, typed buffers and loops without a proven bound. The two verified declarations in BezierInterpolant.js are internal helpers. No public interpolant implementation has a verified contract at this revision.
 
 ## Reproduce the checks
 

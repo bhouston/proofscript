@@ -1,3 +1,4 @@
+import { stringFields } from './string-tokens.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 
@@ -84,6 +85,15 @@ export class Methods {
         cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
     }
     return cls;
+  }
+
+  private tokens = new Map<ts.ClassDeclaration, Set<string>>();
+  stringFields(type: ClassRef) {
+    const cls = this.classDeclaration(type);
+    if (!cls) return;
+    const fields = this.tokens.get(cls) ?? stringFields(cls);
+    this.tokens.set(cls, fields);
+    return fields;
   }
 
   resolve(type: ClassRef) {
