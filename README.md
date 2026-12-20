@@ -251,6 +251,12 @@ The checker tracks each cell symbolically. It accepts widths from 1 to 64, a sin
 
 A void method with one `@param {Float64Array} buffer` can write in place. Use a fixed length and offsets, then specify the destination and untouched cells with `old(buffer[i])` and literal indices. Iterations see earlier writes, including overlaps. The Three.js PropertyMixer contracts check all 15 cells for two three-component layouts.
 
+Use `@requires float64View(this.array)` for one writable receiver view. Supply a fixed length, item size and index. A precondition such as `@requires this.normalized === false` can exclude a normalization branch. A postcondition such as `@ensures Object.is(this.array[0], old(this.array[0]))` checks that a write to a different vertex leaves the first component untouched.
+
+### Check numeric getters and setters
+
+Annotate the accessor itself. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field directly, for example `@ensures Object.is(this.intensity, power / Math.PI)`. Setters expose no `result`. ProofScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`. The supported bodies use numeric constants and a final return or field assignment. Other fields must be ordinary data properties. This does not model arbitrary property dispatch, proxies or chained accessors.
+
 ### Verify layer masks and camera constants
 
 An isolated method with one bitwise assignment or return can use `&`, `|`, `^`, `~`, `1 << layer` and `mask >>> 0`. ProofScript checks all 32-bit input patterns and uses the low five bits of a shift count. Raw input numbers must first undergo bitwise conversion. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.
@@ -274,7 +280,7 @@ To check a single file and follow its method calls, run
 pnpm check --isolated --float64 submodules/three.js/src/math/Vector3.js
 ```
 
-The command discovers tagged JavaScript files throughout Three.js `src`, reports math and non-math counts separately, and compares verified names with the declarations carrying postconditions. The denominator counts top-level function declarations and methods of top-level classes, including static methods. It excludes constructors, accessors and nested functions. A passing declaration establishes only its stated contracts under the documented assumptions.
+The command discovers tagged JavaScript files throughout Three.js `src`, reports math and non-math counts separately, and compares verified names with the declarations carrying postconditions. The denominator counts top-level function declarations and methods of top-level classes, including static methods. It excludes constructors and nested functions. Getter and setter coverage is reported separately. A passing declaration establishes only its stated contracts under the documented assumptions.
 
 For example, `Vector3.lengthSq` excludes NaN coordinates, checks the binary64 sum of squares and guarantees a nonnegative result. Overflow to infinity is allowed. `Vector3.crossVectors` specifies each component using the original inputs, even when an input is the destination. The interpolation checks distinguish endpoint behavior from the rounded calculation between endpoints. None of these guarantees a general error bound against real arithmetic.
 

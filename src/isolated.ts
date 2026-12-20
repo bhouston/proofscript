@@ -1,3 +1,4 @@
+import { accessorParameters } from './accessors.js';
 import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
 import { stringDefault } from './string-tokens.js';
 import ts from 'typescript';
@@ -72,15 +73,16 @@ function methodSource(
     else return error(param.getStart(), 'Unsupported isolated method parameter type');
   }
   if (
-    !useTokens &&
-    (method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array') ||
-      tags.some(
-        (t) =>
-          t.tagName.text === 'requires' && typeof t.comment === 'string' && t.comment.startsWith('disjointFloat64('),
-      ))
+    method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array') ||
+    tags.some(
+      (t) =>
+        t.tagName.text === 'requires' &&
+        typeof t.comment === 'string' &&
+        /^(disjointFloat64|float64View)\(/.test(t.comment),
+    )
   ) {
     if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
-    return bufferSource(method, name, tags, params, error, methods);
+    return bufferSource(method, name, tags, params, error, methods, tokens);
   }
   if (!useTokens && maskMethod(body, tags)) return bitwiseSource(method, name, tags, objects, params);
   const last = body.statements.at(-1);
@@ -222,6 +224,30 @@ export function isolate(
     }
     if (!ts.isClassDeclaration(statement) || !statement.name) continue;
     for (const method of statement.members) {
+      if (ts.isGetAccessorDeclaration(method) || ts.isSetAccessorDeclaration(method)) {
+        const tags = contracts(method);
+        if (!tags.length) continue;
+        try {
+          if (statement.name.text.includes('$') || ts.getJSDocTags(method).some((t) => t.tagName.text === 'numeric'))
+            throw new Error('Expected a plain accessor without a numeric mode override');
+          const name =
+            statement.name.text + (ts.isGetAccessorDeclaration(method) ? '$get$' : '$set$') + method.name.getText();
+          const parts = mutationSource(
+            method,
+            name,
+            tags,
+            new Set(['this']),
+            accessorParameters(method),
+            error,
+            methods,
+          );
+          if (!Array.isArray(parts)) return parts;
+          pieces.push(...parts);
+        } catch (e) {
+          return error(method.getStart(), (e as Error).message);
+        }
+        continue;
+      }
       if (!ts.isMethodDeclaration(method) || !method.body) continue;
       const tags = contracts(method);
       if (!tags.length) continue;

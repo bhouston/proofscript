@@ -35,8 +35,10 @@ function numeric(v: Value) {
 function shape(n: ts.Expression) {
   if (
     !ts.isCallExpression(n) ||
-    n.expression.getText() !== 'disjointFloat64' ||
-    n.arguments.length !== 2 ||
+    !(
+      (n.expression.getText() === 'disjointFloat64' && n.arguments.length === 2) ||
+      (n.expression.getText() === 'float64View' && n.arguments.length === 1)
+    ) ||
     n.questionDotToken
   )
     return;
@@ -47,7 +49,7 @@ function shape(n: ts.Expression) {
       arg.questionDotToken ||
       !ts.isIdentifier(arg.name)
     )
-      return fail('Expected two Float64Array fields');
+      return fail('Expected Float64Array fields');
     return arg.name.text;
   });
 }
@@ -62,6 +64,7 @@ export function bufferSource(
   params: Map<string, string>,
   error: (offset: number, message: string) => Diagnostic,
   methods: Methods,
+  stringFields: ReadonlySet<string>,
 ): Piece[] | Diagnostic {
   const start = method.getStart();
   let origin = start;
@@ -71,6 +74,9 @@ export function bufferSource(
   const requires: Piece[] = [];
   let next = 0;
   const direct = method.parameters.find((p) => ts.getJSDocType(p)?.getText() === 'Float64Array')?.name.getText();
+  let single = false;
+  const disabled = new Set<string>();
+  const receiver: Value = { code: 'this', cells: [] };
   let entry: string[] | undefined;
   let checkingPost = false;
   let sourceCells: string[] | undefined;
@@ -90,6 +96,7 @@ export function bufferSource(
   function expr(n: ts.Expression, env: Frame): Value {
     const read = (node: ts.Expression) => expr(node, env);
     const num = (node: ts.Expression) => numeric(read(node));
+    if (checkingPost && single && n.kind === ts.SyntaxKind.ThisKeyword) return receiver;
     if (ts.isIdentifier(n)) return env.get(n.text) ?? fail('Unknown buffer binding ' + n.text);
     if (ts.isNumericLiteral(n)) return { code: n.getText(), fixed: Number(n.text) };
     if (ts.isParenthesizedExpression(n)) return read(n.expression);
@@ -97,7 +104,9 @@ export function bufferSource(
       if (n.expression.kind === ts.SyntaxKind.ThisKeyword)
         return fields.get(n.name.text) ?? fail('Missing receiver field contract');
       if (n.name.text === 'length') {
-        const width = read(n.expression).cells?.length;
+        const obj = read(n.expression);
+        if (obj === receiver) return fail('Expected a buffer length');
+        const width = obj.cells?.length;
         if (width !== undefined) return { code: String(width), fixed: width };
       }
     }
@@ -155,7 +164,47 @@ export function bufferSource(
     if (!direct && !out) return fail('Expected a buffer return');
     for (const line of direct ? body : body.slice(0, -1)) {
       if (m === method) origin = line.getStart();
-      if (ts.isVariableStatement(line) && line.declarationList.flags & ts.NodeFlags.Const) {
+      if (single && ts.isIfStatement(line) && !line.elseStatement) {
+        const test = line.expression;
+        // The precondition rules out this branch. Restrict it to assignments
+        // so that hoisted declarations cannot change the enclosing scope.
+        const lines = ts.isBlock(line.thenStatement) ? line.thenStatement.statements : [line.thenStatement];
+        if (
+          !ts.isPropertyAccessExpression(test) ||
+          test.questionDotToken ||
+          test.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+          !disabled.has(test.name.text) ||
+          !lines.every(
+            (s) =>
+              ts.isExpressionStatement(s) &&
+              ts.isBinaryExpression(s.expression) &&
+              s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+              ts.isIdentifier(s.expression.left),
+          )
+        )
+          return fail('Expected an explicitly disabled buffer branch');
+        continue;
+      }
+      if (single && ts.isExpressionStatement(line) && ts.isBinaryExpression(line.expression)) {
+        const { left, right, operatorToken } = line.expression;
+        if (ts.isElementAccessExpression(left) && operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+          const { cells, i } = cell(left, env);
+          cells[i] = numeric(capture(expr(right, env)));
+          continue;
+        }
+        if (ts.isIdentifier(left) && scope.has(left.text) && operatorToken.kind === ts.SyntaxKind.AsteriskEqualsToken) {
+          const a = expr(left, env),
+            b = expr(right, env);
+          if (a.fixed === undefined || b.fixed === undefined) return fail('Expected a fixed offset');
+          env.set(left.text, capture({ code: '(' + numeric(a) + ' * ' + numeric(b) + ')', fixed: a.fixed * b.fixed }));
+          continue;
+        }
+        return fail('Expected a cell assignment or fixed offset');
+      }
+      if (
+        ts.isVariableStatement(line) &&
+        line.declarationList.flags & (ts.NodeFlags.Const | (single ? ts.NodeFlags.Let : 0))
+      ) {
         for (const d of line.declarationList.declarations) {
           if (!ts.isIdentifier(d.name) || !d.initializer || env.has(d.name.text)) return fail('Expected a fresh const');
           env.set(d.name.text, capture(expr(d.initializer, env)));
@@ -225,6 +274,12 @@ export function bufferSource(
     }
     if (direct) return env.get(direct)!;
     if (!out) return fail('Expected a buffer return');
+    if (single) {
+      if (out.kind === ts.SyntaxKind.ThisKeyword) return receiver;
+      const value = expr(out, env);
+      numeric(value);
+      return value;
+    }
     if (
       m === method &&
       ts.isCallExpression(out) &&
@@ -255,6 +310,7 @@ export function bufferSource(
             keys = shape(n);
           if (keys) {
             if (
+              keys.length !== 2 ||
               !keys.every((k) => fields.get(k)?.cells) ||
               keys[0] === keys[1] ||
               fields.get(keys[0]!)!.cells !== sourceCells
@@ -292,7 +348,20 @@ export function bufferSource(
       const buffers = shape(n);
       if (buffers) {
         if (direct || keys || buffers[0] === buffers[1]) fail('Expected two disjoint buffers');
+        single = buffers.length === 1;
         keys = buffers;
+        continue;
+      }
+      if (
+        ts.isBinaryExpression(n) &&
+        n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+        n.right.kind === ts.SyntaxKind.FalseKeyword &&
+        ts.isPropertyAccessExpression(n.left) &&
+        !n.left.questionDotToken &&
+        n.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.isIdentifier(n.left.name)
+      ) {
+        disabled.add(n.left.name.text);
         continue;
       }
       pre.push(n);
@@ -340,7 +409,12 @@ export function bufferSource(
       for (const id of cells) params.set(id, 'number');
       (direct ? scope : fields).set(key, { code, cells });
     }
-    if (direct) entry = scope.get(direct)!.cells!.slice();
+    for (const key of stringFields)
+      if (fields.has(key) || disabled.has(key)) fail('Conflicting string field in buffer contract');
+    for (const key of disabled)
+      if (!single || fields.has(key)) fail('Expected a distinct boolean field on a single-view receiver');
+    if (single) entry = fields.get(keys[0]!)!.cells!.slice();
+    else if (direct) entry = scope.get(direct)!.cells!.slice();
     else sourceCells = fields.get(keys[0]!)!.cells;
     for (const n of pre) requires.push({ origin: start, text: ' * @requires ' + numeric(expr(n, scope)) + '\n' });
     const postScope = new Map(scope);
@@ -362,7 +436,7 @@ export function bufferSource(
     }
     origin = start;
     const output = run(method, new Map(scope));
-    if (!output.cells || output.cells === sourceCells) return fail('Expected the output Float64Array');
+    if (!single && (!output.cells || output.cells === sourceCells)) return fail('Expected the output Float64Array');
     if (!direct) postScope.set('result', output);
     checkingPost = true;
     for (const [tag, n] of post)
