@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import ts from 'typescript';
+import { stringFields } from '../packages/core/src/string-tokens.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-strings-'));
@@ -111,4 +113,27 @@ test('a foreign class must respect explicitly declared string fields in read-onl
   );
   expect(report.verified).toEqual([]);
   expect(report.diagnostics).toHaveLength(1);
+});
+
+test.each(["'xyz'", 'string | number', "'xyz' | 'zyx'"])(
+  'disallows narrowed or mixed string declarations %s',
+  (type) => {
+    expect(() => declaredFields('/** @type {' + type + '} */\n order;')).toThrow('Only plain string fields');
+  },
+);
+
+function declaredFields(members: string) {
+  const file = ts.createSourceFile('vector.js', 'class Vector {\n' + members + '\n}', ts.ScriptTarget.Latest, true);
+  const cls = file.statements[0];
+  if (!ts.isClassDeclaration(cls)) throw new Error('Expected a class');
+  return stringFields(cls);
+}
+
+test('only receiver writes participate in string field consistency checks', () => {
+  const field = '/** @type {string} */\n order;\n';
+  const assignment = 'constructor(other){\n/** @type {number} */\nother.order = 0;\n}';
+  expect(declaredFields(field + assignment)).toEqual(new Set(['order']));
+  expect(() => declaredFields(field + assignment.replace('other.order', 'this.order'))).toThrow(
+    'Conflicting field types for order',
+  );
 });

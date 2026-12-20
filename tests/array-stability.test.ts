@@ -124,3 +124,8 @@ test.each([
   const issues = await check(scan.replace(before, after));
   expect(issues[0]?.message).toContain(message);
 });
+
+test('guarded scans cannot inline a helper with unproved preconditions', async () => {
+  const guarded = scan.replace('wrapper(arg)', '/** @requires arg.length > 0 */\n  wrapper(arg)');
+  expect((await check(guarded))[0]?.message).toContain('Expected unconditional array helper');
+});

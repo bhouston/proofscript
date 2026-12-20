@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format } from 'node:util';
@@ -173,27 +174,22 @@ test('forwards mixed and floating point arithmetic options', async () => {
   }
 });
 
-test('the executable discovers its commands relative to its own module', async () => {
-  const { register } = await import('tsx/esm/api');
-  const argv = process.argv;
+test('the executable reports a command discovery failure before parsing arguments', async () => {
   const exitCode = process.exitCode;
-  await using dir = scratchDirectory();
-  await dir.create();
-  const file = join(dir.path, 'commands.json');
-  const unregister = register();
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const fileCommands = vi.fn().mockRejectedValue('Unable to read the command directory');
+  const loader = createRequire(new URL('../packages/cli/package.json', import.meta.url)).resolve('yargs-file-commands');
+  vi.doMock(loader, () => ({ fileCommands }));
   try {
-    process.argv = [process.execPath, 'rattlescript', '__opencli', '--out', file];
     await import('../packages/cli/src/cli.js');
-    const spec = JSON.parse(readFileSync(file, 'utf8'));
-    expect(Object.keys(spec.commands).toSorted()).toEqual([
-      'rattlescript build',
-      'rattlescript check',
-      'rattlescript explore-aliases',
-      'rattlescript explore-numerics',
-    ]);
+    expect(fileCommands).toHaveBeenCalledWith({
+      commandDirs: [join(import.meta.dirname, '../packages/cli/src/commands')],
+    });
+    expect(error).toHaveBeenCalledWith('Unable to read the command directory');
+    expect(process.exitCode).toBe(2);
   } finally {
-    await unregister();
-    process.argv = argv;
+    vi.doUnmock(loader);
+    error.mockRestore();
     process.exitCode = exitCode;
   }
 });

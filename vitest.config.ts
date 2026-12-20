@@ -8,7 +8,7 @@ export default defineConfig({
     maxWorkers: 2,
     coverage: {
       provider: 'v8',
-      thresholds: { statements: 80, branches: 75, functions: 85, lines: 85 },
+      thresholds: { statements: 99, branches: 98, functions: 99, lines: 99 },
       include: ['packages/{cli,core}/src/**/*.{js,ts}'],
       reporter: ['text', 'json', 'html', 'lcov'],
     },

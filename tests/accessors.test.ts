@@ -73,3 +73,9 @@ test('a well-known iterator symbol cannot replace a string accessor', async () =
     /Shadowed intrinsics/,
   );
 });
+
+test('accessors support numeric negation but reject boolean negation as arithmetic', async () => {
+  const negative = source.replaceAll('this.intensity * Math.PI', '-this.intensity');
+  expect((await check(negative)).diagnostics).toEqual([]);
+  expect((await check(negative.replace('return -', 'return !'))).diagnostics).not.toEqual([]);
+});

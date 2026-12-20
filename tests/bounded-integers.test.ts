@@ -123,3 +123,14 @@ test.each([
   const report = await check(fixture.replace(from, to));
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
+
+test.each([
+  ['function align', 'async function align', 'synchronous numeric function'],
+  ['n % CHUNK', 'n % 1.5', 'nonnegative integer literal'],
+  ['@ensures result >= n', '@returns {NonNegativeInteger}\n * @ensures result >= n', 'NonNegativeInteger domain'],
+  ['@param {number} n', '@param {string} n', 'numeric parameters and result'],
+])('rejects unsupported integer domain or modifier %s → %s', async (before, after, message) => {
+  let source = fixture.replace(before, after);
+  if (message === 'NonNegativeInteger domain') source = source.replace('return n +', 'return 0 - n +');
+  expect((await check(source)).diagnostics[0]?.message).toContain(message);
+});

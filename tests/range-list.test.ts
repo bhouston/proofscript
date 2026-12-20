@@ -85,3 +85,8 @@ test('both append contracts preserve binary64 payloads and reject unmodeled doma
     ).toBe('Postcondition failed');
   }
 });
+
+test('an empty range list precondition is diagnosed', async () => {
+  const report = await check(append.replace('this.list.length < 4294967295', ''));
+  expect(report.diagnostics[0]?.message).toContain('Expected a range list contract');
+});

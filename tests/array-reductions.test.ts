@@ -91,3 +91,9 @@ test('array reductions accept explicit binary64 values and preserve result kinds
   expect((await check(typed.replace('{float64}', '{FiniteNumber}'))).verified).toEqual([]);
   expect((await check(scan.replace('@ensures', '@return {float64}\n * @ensures'))).verified).toEqual([]);
 });
+
+test('reduction postconditions must provide a predicate', async () => {
+  const report = await check(scan.replace('result === someAtLeast(data, 65535)', ''));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('single-line expression after @ensures');
+});
