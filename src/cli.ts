@@ -1,19 +1,37 @@
 #!/usr/bin/env node
-import { relative } from 'node:path';
-import { verify } from './verify.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { relative, join } from 'node:path';
+import { compile, verify } from './verify.js';
 
-const usage = 'Usage: proofscript check [--json] <file.ts|file.js> ...';
+const usage =
+  'Usage: proofscript check [--json] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] <file.pts> ...';
 const [command, ...args] = process.argv.slice(2);
+const build = command === 'build';
+const option = build ? args.indexOf('--outDir') : -1;
+const dir = option < 0 ? 'build' : args.splice(option, 2)[1];
 const json = args.includes('--json');
 const paths = args.filter((arg) => arg !== '--json');
 if (command === '--help' || command === '-h') {
   console.log(usage);
-} else if (command !== 'check' || !paths.length || paths.some((path) => path.startsWith('-'))) {
+} else if (
+  (!build && command !== 'check') ||
+  !dir ||
+  (build && json) ||
+  !paths.length ||
+  paths.some((path) => path.startsWith('-'))
+) {
   console.error(usage);
   process.exitCode = 2;
 } else {
   try {
-    const report = await verify(paths);
+    const report = build ? await compile(paths) : await verify(paths);
+    if ('outputs' in report && Array.isArray(report.outputs) && report.outputs.length) {
+      mkdirSync(dir, { recursive: true });
+      for (const output of report.outputs) {
+        writeFileSync(join(dir, output.name + '.js'), output.javascript);
+        writeFileSync(join(dir, output.name + '.d.ts'), output.declarations);
+      }
+    }
     if (json) {
       console.log(JSON.stringify(report, null, 2));
     } else {

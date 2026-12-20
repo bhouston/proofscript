@@ -1,0 +1,7 @@
+// An off-by-one threshold leaves -1n unchanged.
+export function brokenAbs(x: bigint): bigint
+  ensures result >= 0n;
+{
+  if (x < -1n) return -x;
+  return x;
+}

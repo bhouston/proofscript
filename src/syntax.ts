@@ -1,0 +1,110 @@
+import ts from 'typescript';
+import type { Diagnostic } from './ir.js';
+
+interface Token {
+  start: number;
+  end: number;
+  text: string;
+  kind: ts.SyntaxKind;
+}
+interface Edit {
+  start: number;
+  end: number;
+  text: string;
+}
+export interface Parsed {
+  text: string;
+  original(d: Diagnostic): Diagnostic;
+}
+const clauses = new Set(['requires', 'ensures', 'invariant', 'decreases', 'assert']);
+const prefix = '__proofscript_';
+
+// Read native contract clauses at token boundaries. Keep expressions in
+// TypeScript's grammar and track each edit for diagnostics in the original file.
+export function parse(file: string, input: string): Parsed | Diagnostic {
+  const original = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
+  const scanner = ts.createScanner(ts.ScriptTarget.ES2022, true, ts.LanguageVariant.Standard, input);
+  const tokens: Token[] = [];
+  const edits: Edit[] = [];
+  const error = (offset: number, message: string): Diagnostic => {
+    const pos = original.getLineAndCharacterOfPosition(offset);
+    return { file, line: pos.line + 1, column: pos.character + 1, message };
+  };
+  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
+    const text = scanner.getTokenText();
+    const start = scanner.getTokenPos();
+    if (kind === ts.SyntaxKind.ImportKeyword) return error(start, 'Native modules must be standalone');
+    if (text.includes('\\') || text.startsWith(prefix)) return error(start, 'Reserved or escaped identifier');
+    tokens.push({ start, end: scanner.getTextPos(), text, kind });
+  }
+  for (let i = 0; i < tokens.length; i++) {
+    const first = tokens[i]!;
+    if (!clauses.has(first.text)) continue;
+    const assertion = first.text === 'assert';
+    const loop = first.text === 'invariant';
+    const resultType = tokens[i - 1]?.text;
+    if (!assertion && !loop && (!['bigint', 'boolean', 'number'].includes(resultType) || tokens[i - 2]?.text !== ':')) {
+      return error(first.start, 'Expected a function contract after an explicit return type');
+    }
+    if (loop && tokens[i - 1]?.text !== ')') return error(first.start, 'Expected a loop invariant after while (...)');
+    let opening = assertion ? '' : '{ ';
+    do {
+      const keyword = tokens[i]!;
+      const allowed = assertion ? ['assert'] : loop ? ['invariant', 'decreases'] : ['requires', 'ensures', 'decreases'];
+      if (!allowed.includes(keyword.text)) return error(keyword.start, 'Misplaced contract clause');
+      const arrow = keyword.text === 'ensures' ? '(result: ' + resultType + ') => ' : '';
+      edits.push({ start: keyword.start, end: keyword.end, text: opening + prefix + keyword.text + '(' + arrow });
+      opening = '';
+      let depth = 0;
+      let j = i + 1;
+      for (; j < tokens.length && tokens[j]!.text !== ';'; j++) {
+        const token = tokens[j]!;
+        if (token.text === '(') depth++;
+        if (token.text === ')') depth--;
+        if (depth < 0 || ['{', '}', ',', '=>'].includes(token.text) || clauses.has(token.text)) {
+          return error(token.start, 'Expected a contract expression ending in a semicolon');
+        }
+      }
+      if (depth || j === i + 1 || !tokens[j])
+        return error(keyword.start, 'Expected a complete contract ending in a semicolon');
+      edits.push({ start: tokens[j]!.start, end: tokens[j]!.start, text: ')' });
+      i = j + 1;
+      if (assertion) break;
+    } while (clauses.has(tokens[i]?.text));
+    if (assertion) {
+      i--;
+      continue;
+    }
+    const brace = tokens[i];
+    if (brace?.text !== '{') return error(first.start, 'Expected a block following the contract');
+    edits.push({ start: brace.start, end: brace.end, text: ' ' });
+  }
+
+  let text = '';
+  let cursor = 0;
+  const offsets: number[] = [];
+  for (const edit of edits) {
+    text += input.slice(cursor, edit.start);
+    offsets.push(text.length);
+    text += edit.text;
+    cursor = edit.end;
+  }
+  text += input.slice(cursor);
+  text +=
+    '\nimport { ' + [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') + " } from 'proofscript';\n";
+  const generated = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
+  return {
+    text,
+    original(d) {
+      const offset = generated.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
+      for (let i = edits.length - 1; i >= 0; i--) {
+        const edit = edits[i]!;
+        const delta = offset - offsets[i]!;
+        if (delta < 0) continue;
+        const start = delta < edit.text.length ? edit.start : edit.end + delta - edit.text.length;
+        return { ...d, ...error(Math.min(input.length, start), d.message) };
+      }
+      return { ...d, file };
+    },
+  };
+}

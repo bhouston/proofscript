@@ -1,0 +1,14 @@
+// The array length doubles as the sentinel for an unsuccessful search.
+export function findNonzero(items: readonly bigint[]): number
+  ensures 0 <= result && result <= items.length;
+  ensures result === items.length || items[result] !== 0n;
+{
+  let index = 0;
+  while (index < items.length && items[index] === 0n)
+    invariant 0 <= index && index <= items.length;
+    decreases items.length - index;
+  {
+    index = index + 1;
+  }
+  return index;
+}

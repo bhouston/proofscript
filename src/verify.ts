@@ -1,7 +1,9 @@
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { lower } from './frontend.js';
+import { parse, type Parsed } from './syntax.js';
+import { emit } from './emit.js';
 import { solve } from './engine.js';
 import type { Diagnostic, Report } from './ir.js';
 export type { Diagnostic, Report } from './ir.js';
@@ -50,11 +52,48 @@ function groups(program: ts.Program, files: string[]): string[][] {
 
 /** Check source without executing it or loading the project's build configuration. */
 export async function verify(paths: string[]): Promise<Report> {
+  const { verified, diagnostics } = await analyze(paths, false);
+  return { verified, diagnostics };
+}
+
+export type Output = ReturnType<typeof emit> & { name: string };
+
+/** Build standalone native modules in memory. Emit nothing if any input fails. */
+export async function compile(paths: string[]) {
+  if (paths.some((file) => !file.endsWith('.pts'))) throw new Error('Build expects .pts source files');
+  if (new Set(paths.map((path) => basename(path).toLowerCase())).size !== paths.length)
+    throw new Error('Duplicate output file names');
+  return analyze(paths, true);
+}
+
+async function analyze(paths: string[], build: boolean): Promise<Report & { outputs: Output[] }> {
   const report: Report = { verified: [], diagnostics: [] };
-  const files = [...new Set(paths.map((path) => resolve(path)))];
-  if (!files.length) throw new Error('Provide at least one TypeScript or JavaScript file');
+  const roots = [...new Set(paths.map((path) => resolve(path)))];
+  if (!roots.length) throw new Error('Provide at least one source file');
+  const files: string[] = [];
+  const native = new Map<string, Parsed>();
+  for (const path of roots) {
+    if (!path.endsWith('.pts')) {
+      files.push(path);
+      continue;
+    }
+    const input = ts.sys.readFile(path);
+    if (input === undefined) {
+      report.diagnostics.push({ file: path, line: 1, column: 1, message: 'Cannot read input file' });
+      continue;
+    }
+    const parsed = parse(path, input);
+    if ('message' in parsed) {
+      report.diagnostics.push(parsed);
+      continue;
+    }
+    const key = path + '.ts';
+    if (ts.sys.fileExists(key)) throw new Error('Reserved compiler path already exists: ' + key);
+    native.set(key, parsed);
+    files.push(key);
+  }
   const contracts = fileURLToPath(new URL('./index', import.meta.url));
-  const program = ts.createProgram(files, {
+  const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
@@ -67,14 +106,21 @@ export async function verify(paths: string[]): Promise<Report> {
     types: [],
     lib: ['lib.es2022.d.ts'],
     moduleDetection: ts.ModuleDetectionKind.Force,
-  });
+  };
+  const host = ts.createCompilerHost(options);
+  const read = host.getSourceFile.bind(host);
+  host.getSourceFile = (path, ...args) => {
+    const parsed = native.get(path);
+    return parsed ? ts.createSourceFile(path, parsed.text, ts.ScriptTarget.ES2022, true) : read(path, ...args);
+  };
+  const program = ts.createProgram(files, options, host);
   const checker = program.getTypeChecker();
   for (const group of groups(program, files)) {
     const sources: ts.SourceFile[] = [];
     for (const file of group) {
       const source = program.getSourceFile(file);
       const reject = (message: string) => report.diagnostics.push({ file, line: 1, column: 1, message });
-      if (!source || !ts.sys.fileExists(file)) {
+      if (!source || (!native.has(file) && !ts.sys.fileExists(file))) {
         reject('Cannot read input file');
         continue;
       }
@@ -103,5 +149,13 @@ export async function verify(paths: string[]): Promise<Report> {
     report.verified.push(...checked.verified);
     report.diagnostics.push(...checked.diagnostics);
   }
-  return report;
+  report.diagnostics = report.diagnostics.map((d) => native.get(d.file)?.original(d) ?? d);
+  const outputs: Output[] = [];
+  if (build && !report.diagnostics.length) {
+    for (const path of native.keys()) {
+      const source = program.getSourceFile(path)!;
+      outputs.push({ name: basename(path, '.pts.ts'), ...emit(source, checker) });
+    }
+  }
+  return { ...report, outputs };
 }

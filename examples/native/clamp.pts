@@ -1,0 +1,13 @@
+// Project a value onto a closed interval.
+export function clamp(x: bigint, low: bigint, high: bigint): bigint
+  requires low <= high;
+  ensures low <= result && result <= high;
+  ensures x >= low || result === low;
+  ensures x <= high || result === high;
+  ensures x < low || x > high || result === x;
+{
+  if (x < low) return low;
+  if (x > high) return high;
+  assert low <= x && x <= high;
+  return x;
+}
