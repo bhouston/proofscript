@@ -276,6 +276,10 @@ At [f69644d](https://github.com/bhouston/three.js/tree/f69644dc618a70d2472602839
 
 **Timing.** The proof of `Timer.update` assumes a numeric timestamp and a null page-visibility handler. It checks the previous and current timestamps, scaled delta, accumulated elapsed time, and preservation of start time and scale. The browser clock and hidden-page path remain unchecked. The two new action proofs require null time-scale interpolation and restoration fields. They cover `syncWith` and `stopWarping` without an active warp. They make no monotonicity claim for arbitrary time inputs.
 
+### Update-range stability across calls (#120)
+
+`tests/array-stability.test.ts` extracts the fork's `BufferAttribute.clearUpdateRanges` body into a guarded scan with a wrapper. The checker rejects the stale read after the wrapper truncates the list. A fresh guard passes on the equivalent array fixture. Direct execution on the fork confirms a captured one-element list yields `undefined` at index zero after clearing. This is expected behavior. The unsafe scan is an adapted negative test, with no new fork bug or direct declaration coverage.
+
 ### GPU buffer layout, interleaving and update ranges
 
 At [5fbb93e](https://github.com/bhouston/three.js/tree/5fbb93e4050c13fc874f58dea9d743870955c57e), coverage outside math reached **77 of 3,241 functions and methods** with 427 postconditions, plus six accessors with eight postconditions. The complete scan covers **430 declarations and 2,230 postconditions** including math. The following rows describe additions since f69644d.
