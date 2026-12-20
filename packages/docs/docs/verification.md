@@ -19,11 +19,15 @@ The certificate checker participates in checking its own arithmetic. These proof
 
 Binary64 budgets, hazard checks, array limits and float32 store rounding load the ES pack. The report lists the declarations referenced by each proof, including intrinsics such as `Math.fround` whose semantics are implemented by the verifier. These floating-point checks rely on the solver. Tests also compare stored values with a real `Float32Array`.
 
+The Node pack models [performance.now()](https://nodejs.org/api/perf_hooks.html#performancenow) as a fresh, finite, nonnegative sample in milliseconds. Core passes the actual clock to the deadline and query helpers. The verifier assumes no ordering between reads, so the duration proof guarantees finiteness but allows negative differences. Filesystem operations, paths and process effects remain outside the model.
+
+CLI exploration uses the ES pack to check budgets, seed validation, the unsigned generator step and shrinking decisions. Tests compare seeded sequences with the previous bitwise implementation. Neither the random distribution nor the behavior of user-provided fixtures is verified.
+
 CI checks the names of verified functions, guarantees, explicit preconditions, numeric mode, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
 
 For example, when multiplying two intervals, the analyzer computes four endpoint products. The lower bound must be at most each product and equal to one of them. The second condition rules out an implementation that always returns a smaller value. The upper bound has the corresponding maximum guarantee.
 
-The check also covers safe integer limits, the lower bound used for signed remainders and the accepted ranges for encoded byte reads. It assumes callers meet each helper’s preconditions. The parser, solver integration, certificate checker and compiler remain outside these proofs.
+The check also covers safe integer limits, the lower bound used for signed remainders and the accepted ranges for encoded byte reads. It assumes callers meet each helper’s preconditions. The parser, solver integration, overall certificate checker and compiler remain outside these proofs.
 
 ## Check an async task
 
