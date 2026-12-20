@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { loadLibraries, contractPath } from '../packages/core/src/library.js';
 import ts from 'typescript';
 import { expect, test } from 'vitest';
 import { emit } from '../packages/core/src/emit.js';
@@ -113,5 +115,87 @@ test('checks intrinsic arity and rejects bindings that shadow builtins in mixed 
     'Expected the global Math object',
     'Expected the global Number object',
     'Expected the global Number object',
+  ]);
+});
+
+test('infers bigint stride and distance from a literal loop bound', () => {
+  const result = lower(...checked('function run():void{let i=0n;while(i<5n){i+=2n;}}'));
+  expect(result.diagnostics).toEqual([]);
+  expect(result.functions[0].body[1]).toMatchObject({
+    kind: 'while',
+    inferred: {
+      invariant: '0n <= i && i - 1n <= 5n && i % 2n === 0n',
+      decreases: '5n - i',
+    },
+  });
+});
+
+test.each([
+  ['function run():void{while(1<2){}}', 'Unsupported loop'],
+  ['function run():void{requires(forall(0,1));}', 'Expected a bounded quantifier'],
+  ['function run():void{requires(forall(0,1,(i:boolean)=>i));}', 'Expected a numeric quantifier index'],
+  ['function run(i:number):void{requires(forall(0,1,(i:number)=>i>0));}', 'Quantifier cannot shadow'],
+  ['function run():boolean{return forall(0,1,(i:number)=>i>0);}', 'Quantifiers are proof-only'],
+  ['function run():number{ensures(()=>true);return 0;}', 'Expected a synchronous one-parameter arrow'],
+  ['function run(f:IncreasingBigInt,x:bigint):bigint{return f();}', 'Expected one bigint callback argument'],
+  [
+    'function run(f:IncreasingBigInt,x:bigint):bigint{return f(x);} function step(x:number):number{return x;} function call():bigint{return run(step,0n);}',
+    'Expected a unary bigint callback',
+  ],
+  [
+    'function g(a:readonly number[]):number{return a.length;} function run():number{return g([]);}',
+    'Expected a readonly number[] parameter identifier',
+  ],
+  [
+    'function g():{readonly x:number}{return {x:1};} function run():number{const p=g();return p.y;}',
+    'Unknown record field',
+  ],
+])('checks bounds and call shapes in %s', (text, message) => {
+  const prelude = "import { requires, ensures, forall, type IncreasingBigInt } from '@rattlescript/core';";
+  expect(lower(...checked(prelude + text)).diagnostics).toEqual([
+    expect.objectContaining({ message: expect.stringContaining(message) }),
+  ]);
+});
+
+test('permits parenthesized pure callback arithmetic including negation', () => {
+  const result = lower(
+    ...checked(`
+ import type {IncreasingBigInt} from '@rattlescript/core';
+ function run(f:IncreasingBigInt,x:bigint):bigint{return f(x);}
+ function step(x:bigint):bigint{return -(-x)+1n;}
+ function call():bigint{return run(step,0n);}
+ `),
+  );
+  expect(result.diagnostics).toEqual([]);
+  expect(result.functions.map((fn) => fn.name)).toEqual(['run', 'step', 'call']);
+});
+
+test('ES contract dispatch checks external calls and intrinsic operand sorts', () => {
+  const path = contractPath('es');
+  const libs = loadLibraries([ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.ES2022, true)]);
+  const result = lower(
+    ...checked(
+      `
+ import { requires } from '@rattlescript/core';
+ function a(Math:number):number{return Math.PI;}
+ function b(Math:number):number{return Math.log(1);}
+ function c():number{return Math.log();}
+ function d():number{return Math.imul(1.5,2);}
+ function e():void{requires(Math.log(1)>0);}
+ function f(m:Math):void{}
+ `,
+      true,
+    ),
+    libs,
+    false,
+    true,
+  );
+  expect(result.diagnostics.map((d) => d.message)).toEqual([
+    'Static intrinsic objects cannot be parameters',
+    'Expected the global Math object',
+    'Expected the global Math object',
+    'Invalid argument count for Math.log',
+    'Unsupported float64 Math.imul',
+    'External methods are only supported in executable code',
   ]);
 });
