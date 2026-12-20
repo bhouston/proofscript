@@ -57,3 +57,20 @@ The first command exits with 1 because verification failed. The generated test f
 Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
 
 Both the API and `--gen-tests --json` include a `generation` object with `generated` and `skipped` counts. Each entry in `generation.reasons` pairs the zero-based `diagnostic` index with a reason such as `abstract-model`, `not-named-export` or `unsupported-predicate`. A skipped case still counts as a verification failure.
+
+## Suggest independent properties
+
+Use the JavaScript API to review additional guarantees for one JSDoc file. It runs isolated binary64 checks without executing the source.
+
+```js
+import { suggestProperties } from 'rattlescript/verify';
+
+for (const suggestion of await suggestProperties('submodules/three.js/src/math/Sphere.js')) {
+  console.log(suggestion.name, suggestion.property, suggestion.domain, suggestion.status);
+  if (suggestion.counterexample) console.log(suggestion.counterexample);
+}
+```
+
+The templates recognize three-number `clamp`, `lerp` and `inverseLerp` signatures, box centers, sphere containment and vector copies. Direct indexed writes suggest preservation of untouched cells. For vector `toArray`, the checker enumerates cells outside the vector width when separate equality preconditions fix the offset and a length of at most 32. Other writes need a user-specified span. A method's name and field accesses are clues. Review whether the intended behavior matches the suggestion before adding an `@ensures` clause.
+
+Each check uses its own in-memory copy of the original file. A **proved** candidate holds under the existing contract and the stated guards. A **refuted** candidate has a concrete model for its own named clause. The midpoint and containment checks first try specific extreme inputs to find counterexamples. These extra constraints can never establish a proof. An **inconclusive** result includes solver limits and unrelated contract failures. **Unsupported** includes missing types, unsupported syntax and relational properties that need a separate test harness. No candidate becomes a premise for another suggestion or changes the public contract.

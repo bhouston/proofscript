@@ -110,7 +110,7 @@ lemma function fits(stride: bigint, offset: bigint, width: bigint): void
 
 Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. RattleScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
 
-Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Mutual recursion, library effects, calls to executable functions and using a lemma as a value are unsupported.
+Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Library effects, calls to executable functions and using a lemma as a value are unsupported.
 
 ### Share proofs between native modules
 
@@ -147,6 +147,10 @@ Pass the caller to `check` or `build`. RattleScript follows relative `.rts` impo
 
 Use unique function names throughout a connected group. Cycles, aliases, default imports and importing executable functions are unsupported.
 
+### Prove mutually recursive calls
+
+A group of mutually recursive functions or lemmas uses simultaneous induction. Give every member a nonnegative integer `decreases` expression. Each call within the group must establish the target preconditions and a strictly smaller measure than the caller had at entry. For example, `even(n)` and `odd(n)` on nonnegative bigints can both decrease `n` and call each other on `n - 1n` when `n > 0n`. Each member may use the smaller call's declared postconditions. The verifier publishes the group only after every proof succeeds. Editing one body invalidates the group and its transitive callers. This proof does not bound JavaScript stack use.
+
 ### Prove a lemma by induction
 
 A lemma can call itself with an explicit integer measure. In [monotone.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/monotone.rts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
@@ -175,6 +179,8 @@ while (i < items.length && items[i] === 0n) {
 ```
 
 For an integer guard starting with `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
+
+A final update such as `i += 3` or `i = i + 3` lets a zero-based scan infer `i % 3 === 0` and `i - 2 <= limit` under `i < limit`. The guard `i + 2 < limit` strengthens the upper bound to `i <= limit`. Indexing all three coordinates requires that stronger guard or a separate fact such as `limit % 3 === 0`. Safe-integer remainder accepts a positive literal divisor. A return inside a loop must satisfy the function postconditions. Only paths continuing to the next iteration must preserve invariants and decrease the measure.
 
 The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. Keep the prefix invariant and bounds in the first-match example to prove the stronger result. Inferred clauses add no runtime checks.
 

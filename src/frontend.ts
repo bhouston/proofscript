@@ -165,11 +165,20 @@ type Scope = Map<string, Param['sort']>;
 
 // Only propose facts about simple integer guards. The engine checks them
 // exactly like user clauses, even if the body changes the bound or counter.
-function inferLoop(test: Expr, scope: Scope) {
+function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
   let guard = test;
   while (guard.kind === 'binary' && guard.op === '&&') guard = guard.left;
   if (guard.kind !== 'binary' || guard.op !== '<') return;
-  const { left, right, loc } = guard;
+  const { right, loc } = guard;
+  const offset =
+    guard.left.kind === 'binary' &&
+    guard.left.op === '+' &&
+    guard.left.right.kind === 'literal' &&
+    typeof guard.left.right.value !== 'boolean' &&
+    guard.left.right.value >= 0
+      ? guard.left
+      : undefined;
+  const left = offset ? offset.left : guard.left;
   if (left.kind !== 'var') return;
   const sort = scope.get(left.name);
   if (sort !== 'number' && sort !== 'bigint') return;
@@ -184,10 +193,37 @@ function inferLoop(test: Expr, scope: Scope) {
   function binary(op: string, a: Expr, b: Expr): Expr {
     return { kind: 'binary', op, left: a, right: b, loc };
   }
+  const literal = (x: bigint): Expr => ({ kind: 'literal', value: sort === 'bigint' ? x : Number(x), loc });
+  const show = (x: bigint) => String(x) + (sort === 'bigint' ? 'n' : '');
+  // A final increment is a candidate, never an assumption. All writes,
+  // including those hidden in nested control flow, still need induction.
+  const last = body.at(-1);
+  const update = last?.kind === 'assign' && last.name === left.name ? last.expr : undefined;
+  const step =
+    update?.kind === 'binary' &&
+    update.op === '+' &&
+    update.left.kind === 'var' &&
+    update.left.name === left.name &&
+    update.right.kind === 'literal' &&
+    typeof update.right.value !== 'boolean' &&
+    update.right.value > 0
+      ? BigInt(update.right.value)
+      : 1n;
+  const lookahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value) : 0n;
+  const slack = step - 1n - lookahead;
+  // Subtract from the index to avoid overflowing a large bound.
+  const upper = slack > 0n ? binary('-', left, literal(slack)) : left;
+  let invariant = binary('&&', binary('<=', zero, left), binary('<=', upper, right));
+  let bounds =
+    show(0n) + ' <= ' + left.name + ' && ' + left.name + (slack > 0n ? ' - ' + show(slack) : '') + ' <= ' + bound;
+  if (step > 1n) {
+    invariant = binary('&&', invariant, binary('===', binary('%', left, literal(step)), zero));
+    bounds += ' && ' + left.name + ' % ' + show(step) + ' === ' + show(0n);
+  }
   return {
-    invariant: binary('&&', binary('<=', zero, left), binary('<=', left, right)),
+    invariant,
+    bounds,
     decreases: binary('-', right, left),
-    bounds: (sort === 'bigint' ? '0n' : '0') + ' <= ' + left.name + ' && ' + left.name + ' <= ' + bound,
     distance: bound + ' - ' + left.name,
   };
 }
@@ -292,7 +328,6 @@ function lowerBody(
   const { mixed, floating: float64 } = policy;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   let inContract = true;
-  let loopDepth = 0;
   let inAssertion = false;
   let loopTest = false;
   let quantified = false;
@@ -697,9 +732,21 @@ function lowerBody(
       invariants.push(expected(arg, scope, 'boolean'));
     }
     const annotations = invariants.length + (decreases ? 1 : 0);
+    const first = statements[annotations];
+    if (
+      decreases &&
+      first &&
+      ts.isExpressionStatement(first) &&
+      ts.isCallExpression(first.expression) &&
+      marker(checker, first.expression) === 'invariant'
+    )
+      fail(first, 'Unsupported loop. Put invariants before decreases');
+    inContract = false;
+    const inner = new Map(scope);
+    const body = statements.slice(annotations).flatMap((s) => statement(s, inner));
     const inferred: { invariant?: string; decreases?: string } = {};
     if (!invariants.length || !decreases) {
-      const candidate = inferLoop(test, scope);
+      const candidate = inferLoop(test, scope, body);
       if (!candidate) fail(node, 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)');
       if (!invariants.length) {
         invariants.push(candidate.invariant);
@@ -710,11 +757,6 @@ function lowerBody(
         inferred.decreases = candidate.distance;
       }
     }
-    inContract = false;
-    const inner = new Map(scope);
-    loopDepth++;
-    const body = statements.slice(annotations).flatMap((s) => statement(s, inner));
-    loopDepth--;
     return { kind: 'while', loc: location(node), test, invariants, decreases, inferred, body };
   }
 
@@ -722,7 +764,6 @@ function lowerBody(
     const loc = location(node);
     if (ts.isWhileStatement(node)) return [loop(node, scope)];
     if (ts.isReturnStatement(node)) {
-      if (loopDepth) fail(node, 'Unsupported return inside a loop');
       if (returnsVoid && !node.expression) return [complete(loc)];
       if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
       if (fn.fields) {
@@ -788,7 +829,8 @@ function lowerBody(
     if (
       ts.isExpressionStatement(node) &&
       ts.isBinaryExpression(node.expression) &&
-      node.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      (node.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken ||
+        node.expression.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
     ) {
       const { left, right } = node.expression;
       if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals');
@@ -809,12 +851,13 @@ function lowerBody(
             !(binding.parent.flags & ts.NodeFlags.Let)))
       )
         fail(left, 'Assignment only supported for let locals');
-      return write(
-        { loc, kind: 'assign', name: left.text, expr: expected(right, scope, sort) },
-        binding.type,
-        left.text,
-        node,
-      );
+      let expr = expected(right, scope, sort);
+      if (node.expression.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) {
+        if ((sort !== 'number' && sort !== 'bigint') || expr.kind !== 'literal')
+          fail(node, 'Expected an integer literal increment');
+        expr = { kind: 'binary', op: '+', left: expected(left, scope, sort), right: expr, loc };
+      }
+      return write({ loc, kind: 'assign', name: left.text, expr }, binding.type, left.text, node);
     }
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;

@@ -79,3 +79,33 @@ In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFin
 - `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2` are deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack for domain checks and range guarantees. The model supplies no trigonometric identities or accuracy bounds, and counterexamples involving these functions can be abstract.
 - For unannotated functions, `--float64` currently rejects remainder, unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. After a timeout on a possible violation, the checker can retry with floating-point arguments fixed to one or to values satisfying the preconditions. Only a counterexample can be established this way. Otherwise the diagnostic remains inconclusive.
 - With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.
+
+## Binary64 intervals and error budgets
+
+`verifyBounds` checks one arithmetic expression against explicit input domains. Use it for small numerical kernels when a conservative range suffices. A proof covers the supplied expression and input box only. This API is separate from file verification and never changes a solver premise.
+
+```js
+import { verifyBounds } from 'rattlescript/verify';
+
+const report = verifyBounds(
+  'Number.isFinite(a + b) ? (a + b) * 0.5 : a * 0.5 + b * 0.5',
+  { a: 1e308, b: 1e308 },
+  { kind: 'ulp', reference: 1e308, tolerance: 0 },
+);
+```
+
+The result is `proved` even though `possible` includes overflow in the guard. Each input is a single JavaScript number (including NaN or infinity) or an ordered inclusive pair without NaN. Use `[-0, 0]` for both zero signs. The returned `range` gives ordered extrema and a separate `mayNaN` flag. Two NaN extrema mean that no ordered value is possible.
+
+| Contract kind | Required fields                       | Test                                                                    |
+| ------------- | ------------------------------------- | ----------------------------------------------------------------------- |
+| `finite`      | None                                  | All outputs are finite                                                  |
+| `between`     | Ordered finite `min` and `max`        | Inclusive numeric bounds                                                |
+| `absolute`    | `reference`, `tolerance`              | Absolute difference at most the tolerance                               |
+| `relative`    | Nonzero `reference`, `tolerance`      | Absolute difference at most the tolerance times the reference magnitude |
+| `ulp`         | `reference`, safe integer `tolerance` | Distance in ordered binary64 encodings, with −0 and +0 one step apart   |
+
+All error checks require finite outputs and references and an explicit finite nonnegative budget. Absolute and relative checks use exact integer multiples of the least subnormal to avoid rounding the comparison. Choose a budget justified by the application. The checker supplies no default accuracy or automatic input restrictions.
+
+The expression language supports numeric literals, domain names, unary minus, `+`, `-`, `*`, `/`, `Math.abs`, `Math.sqrt`, `Math.sin`, `Math.cos` and a conditional guarded by `Number.isFinite(expression)`. It assumes standard binary64 operations with gradual underflow, correctly rounded square root and unmodified intrinsics. For sine and cosine the only trusted bounds are [−1, 1] for finite arguments and NaN for nonfinite arguments. No transcendental accuracy estimate is assumed.
+
+Rounded operations are monotone on rectangles split at zero signs and infinities. The checker encloses the corner results, tracking NaN separately. It can lose correlations between repeated variables and between a guard and its branches. A proof requires the entire enclosure to satisfy the contract. A single failing output with no possible successful value gives `refuted`. Other failures to prove give `inconclusive`. The diagnostic list flags possible overflow, division by zero, tiny products or quotients (including exact subnormals), and possible cancellation from opposing terms. It inspects both branches, so a warning can concern an unreachable intermediate.

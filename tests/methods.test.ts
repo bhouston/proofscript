@@ -152,7 +152,7 @@ test.each([
   'return this.missing();',
   'return this.helper(1);',
   'return this?.helper();',
-  'return true ? this.helper() : 0;',
+  'return true ? this.missing() : 0;',
   'return this.helper.call(this);',
 ])('rejects unsupported method dispatch %s', async (body) => {
   const file = fixture(

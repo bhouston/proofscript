@@ -48,6 +48,22 @@ For the setters, the receiver must have two distinct destination vectors. A sing
 
 The separate scalar `MathUtils.lerp` uses weighted terms and has a finite-input endpoint proof with `===`. That proof does not require signed-zero preservation. No general interpolation error bound has been established.
 
+## Independent property review (#110)
+
+At [a0914b2](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Sphere.js), a sphere centered at the origin with radius `1e200` accepts the point `(2e200, 2e200, 2e200)`. Every coordinate alone exceeds the radius. Both the squared distance and the squared radius overflow to infinity, so the existing formula contract passes. The suggested axis bounds fail directly on the fork's `Sphere.containsPoint` and Node reproduces the result. This bug remains open.
+
+Run `pnpm exec tsx scripts/check-three-regressions.ts` to repeat that check and the previously reported `inverseLerp` failure. The latter extracts the unchanged declaration and original JSDoc from MathUtils. Its formula contract verifies, then the suggested symmetric midpoint requirement fails with result 0 instead of 0.5. These checks add two counterexamples to CI and no new verified declarations. They leave fork contracts unchanged.
+
+The same script samples the following properties on the fork at runtime. These samples do not establish general proofs.
+
+| Operation            | Sample and criterion                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Normalize            | Vector (0.3, 0.4, −0), unit length within 1e-12                                                                                                         |
+| Copy and clone       | Same components including signed zero, distinct clone                                                                                                   |
+| Invert and transpose | Nonsingular upper triangular matrix with diagonal (2, 3, 1) and one off-diagonal 1, product with inverse within 1e-12 per entry, exact double transpose |
+| Array round trip     | Ordinary array at offset 1, exact components and unchanged first and last cells                                                                         |
+| Add then subtract    | Distinct vectors with components in [−1, 1], absolute error at most 1e-15 per component                                                                 |
+
 ## Additional counterexamples at 0152311
 
 We checked temporary copies of the sources with the relevant alias restriction replaced by the listed input and with entry values in the expected result. The checker read JavaScript source without executing Three.js. A precondition that excludes an overlap limits a proof. It does not repair that overlap.
@@ -127,7 +143,13 @@ RattleScript now follows each branch with its own record of writes and merges va
 
 ## Inference on a strided box scan
 
-At a0914b2, `Box3.setFromArray` advances three positions per iteration. An adapted integer index loop can finish at 3 for length 1. The inferred inclusive length bound therefore fails preservation. The checker requests an explicit invariant and rejects that same bound when supplied explicitly. The unit-step control verifies. This check covers only the traversal, adds zero direct proofs and establishes no new runtime bug.
+At a0914b2, `Box3.setFromArray` advances three positions per iteration. In the [integer traversal model](tests/strides.test.ts), the original guard allows an out-of-bounds read on incomplete vertices. A final index of 3 for length 1 invalidates the old inclusive bound. The checker proves alignment and an overshoot of at most two positions instead. Requiring a multiple of three or guarding the third coordinate proves all three reads safe. The emitted guarded scan consumes zero elements for lengths 0–2 and three for lengths 3–4. The model omits box mutation and adds no direct proof of the fork method.
+
+## Interval search and prefix checks (#112)
+
+A linear reference search proves termination, a prefix of positions at most `t`, and a first greater position or end sentinel. For eleven integer queries on eight sorted keys, the emitted reference agrees with the pinned `DiscreteInterpolant.evaluate` on the clamped sample index. This comparison exercises the inherited search at runtime. The original labeled forward and reverse scans, cache updates, binary partition invariant, unsigned midpoint arithmetic and termination across those paths remain unverified.
+
+Run `pnpm exec vitest run tests/strides.test.ts tests/inferred-loops.test.ts`. Separate synthetic cases cover nested scans, early returns, a maximum reduction and a quantified transformation check on two read-only arrays. Skipping the first output comparison loses the prefix invariant. This abstract counterexample does not establish a new Three.js bug.
 
 ## Euler angle and order preservation
 
@@ -281,6 +303,12 @@ A formula contract alone would allow the original intermediate overflow. We chec
 
 In the getter the product of intensity and width overflowed before height could reduce it. The repair multiplies the dimensions first when that intermediate overflows for finite factors. In the setter the area conversion factor overflowed and the division yielded zero. The repair divides by π and then each dimension in sequence when the scale overflows for finite inputs. The ordinary finite path keeps its operation order. The independent checks run in `pnpm check:three` alongside the interpolation cases, without counting the same declarations twice. Neither repair proves accuracy for every magnitude or eliminates underflow.
 
+### An ancestor can become its own descendant (#121)
+
+Run `pnpm exec tsx scripts/audit-scene-traversal.ts`. At a0914b2, take two new `Object3D` instances, call `a.add(b)`, then `b.add(a)`. [Object3D.add](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/core/Object3D.js#L822) checks for a direct self-add but accepts this ancestor. Each node becomes the other's parent and child. Traversal from `a` visits `a, b, a` before the audit callback stops it. The callback never changes the graph. Without that stop, the child calls repeat until stack exhaustion. Rejecting ancestors before detaching or adding a child would prevent this case.
+
+This is a runtime reproduction. The [mutual induction tests](tests/recursion.test.ts) prove parity over nonnegative integers, adding no direct scene traversal proofs. For `Object3D.traverse`, a decreasing subtree height requires finite acyclic child edges. A proof of exactly one visit per node also needs unique ownership or a visited set. Calls to user callbacks must preserve the child lists and the descent relation. Even a finite tree can exceed the JavaScript stack limit.
+
 ### Geometry indices, scene transforms and animation timing
 
 At [f69644d](https://github.com/bhouston/three.js/tree/f69644dc618a70d2472602839940cf3d5a24660d), the non-math tally reached **55 of 3,241 functions and methods** with 241 postconditions. The six light accessors and math coverage were unchanged. No Three.js behavior change was required by this wave.
@@ -324,6 +352,12 @@ At [5fbb93e](https://github.com/bhouston/three.js/tree/5fbb93e4050c13fc874f58dea
 **Interleaved storage.** The checked layout is a stable 12-cell Float64Array with stride six, offset one and four components per vertex, with normalization disabled. Index one selects the second vertex. Generic component access selects component two. Every contract checks the return value and all twelve cells, including padding on each side. Dropping or shifting the offset in checker fixtures failed the contract.
 
 **Update ranges.** A structural rule checks the exact array operation. The symbolic proof checks the stored start and count. Existing entries survive a push, and clearing sets the same list's length to zero. This assumes a writable ordinary dense array and room to append. A fixture swapping the two parameters failed. The checked Three.js methods passed. Validation of user-supplied offsets and counts, texture row packing and actual GPU transfers remain open.
+
+## Exceptional renderer cleanup
+
+At a0914b2 the `DirectRenderPipeline.render` runtime test calls the fork method with a renderer double. It borrows the context node, calls render and restores the original node exactly once on success and on a thrown error. Tone mapping, color space and dithering are restored in both cases. No GPU is used. This does not exercise XR, background changes, callbacks, context replacement by another writer or failures in the property setters.
+
+The separate `verifyCleanup` API in `rattlescript/verify` checks a synchronous JavaScript body such as `acquire(); try { if (early) return; use(); } finally { release(); }`. It explores both outcomes of each identifier guard, treats acquisition and release as total, and permits each use to throw a fresh exception. Every exit must release exactly once. A catch can rethrow its `error` binding. The default contract propagates the first use failure, including through nested finalizers. Set `propagate: false` for handled failures. Only one resource is modeled. Unsupported operations and path exhaustion fail closed. This adapted proof and runtime test add zero direct proofs and found no new fork bug.
 
 ## Reproduce the checks
 
@@ -384,6 +418,19 @@ The [sequence patch](https://github.com/bhouston/three.js/pull/381) changes anno
 | [Generic callbacks](tests/three-growing-step.test.ts) | A consumer processed real `BufferAttribute.addUpdateRange` records. A step of `count² + 1` guarantees growth. Omitting the increment failed for zero count.                 | The consumer converts counts to bigint. This checks a client of the fork, not a callback implementation in Three.js.                                                                                  |
 | [Proof evidence](scripts/audit-three.ts)              | With finite endpoints and a non-NaN product, `damp` passes `t <= 1` to `lerp`. The only external assumption needed in a completed minimization was the `Math.exp` contract. | A temporary JSDoc change asks for that bound without restricting other uses of `lerp`. It establishes neither a lower bound nor a finite result. A timeout can leave the support marked conservative. |
 
+## Binary64 interval checks (#113)
+
+Run `pnpm exec tsx scripts/audit-bounds.ts` to compare ten matched arithmetic checks and exercise the pinned fork at a0914b2. The script reproduces both point-box failures below on Box2 and Box3. Both preserve the least positive and negative subnormal in the same test. The adapted correction computes the sum first and halves each operand separately only if the sum is nonfinite. The interval checker proves the corrected center equals the sole coordinate at all four inputs. Always halving first would round the least subnormal to zero.
+
+Two more adapted checks use Vector3 arithmetic. For x in [3, 3.000000000000001], y = 4 and z = 0, the length after normalization differs from 1 by at most 2⁻⁴⁰. For x in [1, 2], y in [2, 3] and z = 0, squared distance from the origin stays in [0, 16], sufficient for containment by a radius-4 sphere. The script also calls the fork at sample points. These are expression proofs and runtime tests, with no change to direct method coverage.
+
+| Local run with Node 26   | Elapsed | Proved | Refuted | Inconclusive |
+| ------------------------ | ------: | -----: | ------: | -----------: |
+| Interval API             |  5.3 ms |      8 |       2 |            0 |
+| Isolated binary64 solver |  27.1 s |      6 |       2 |            2 |
+
+Both checks refuted the original extreme-coordinate cases. This one run measures the ten API checks, including parsing and solver initialization. File generation and fork runtime calls are outside the timers. The solver verifies complete JSDoc fixtures and checks call obligations. The interval API checks expressions directly. Timing and timeouts depend on machine load.
+
 ## Open box failures
 
 Run `pnpm exec tsx scripts/audit-three.ts` from the RattleScript root. The audit verifies a record-valued reference calculation for the three specific segments below, then compares its emitted JavaScript with calls to the actual fork. It prints discrepancies so that fixes can be retested without requiring a known bug to persist. These are runtime reproductions with a bounded reference proof. The general Three.js methods have no such proof.
@@ -399,6 +446,15 @@ The method writes the center into the target before measuring the diagonal. When
 Set both x coordinates to `1e308` with all other coordinates zero. Both [Box2.getCenter](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box2.js#L189) and [Box3.getCenter](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box3.js#L258) return positive infinity on x. Repeating with `-1e308` gives negative infinity. Each box is nonempty and its center should equal its sole point.
 
 The vector sum overflows before multiplication by one half. A repair could halve the operands first when the sum of finite components overflows. Retain the original order for tiny components, since halving a subnormal first can lose it.
+
+## Conditional center writes and defaults (#109)
+
+Run `pnpm exec vitest run tests/js-branches.test.ts` with the pinned submodule initialized. Five wrapper contracts now pass in float64 mode against unmodified fork bodies. These are caller proofs and add no annotations to the fork.
+
+- Four wrappers call `Box2.getCenter` and `Box3.getCenter`, each with an arbitrary target that may alias a bound and with a freshly allocated vector. Under the non-NaN requirements of `isEmpty`, the proofs check target identity or freshness and every coordinate against the entry bounds. Empty boxes yield zero. Otherwise the expected operation is addition followed by multiplication by 0.5, which still permits the overflow above.
+- A fifth wrapper checks that `Vector3.clone().set(3, 2)` returns a distinct vector with x set to 3 and the original z. Separate synthetic tests reject a different returned target and a reordered write.
+
+The original `Box3.getBoundingSphere` caller still stops at the assignment to `target.radius`. The shared-center bug above remains a runtime finding. The conditional model requires both arms to return the same object or two scalars. Allocation covers plain numeric constructors and assumes static dispatch, including for `new this.constructor(...)`. Boolean defaults alone do not establish a proof of `Quaternion.setFromEuler`.
 
 ## Pairwise alias exploration (#108)
 
