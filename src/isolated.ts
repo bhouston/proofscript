@@ -1,3 +1,4 @@
+import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
 import { stringDefault } from './string-tokens.js';
 import ts from 'typescript';
 import { bufferSource } from './buffers.js';
@@ -72,13 +73,16 @@ function methodSource(
   }
   if (
     !useTokens &&
-    tags.some(
-      (t) => t.tagName.text === 'requires' && typeof t.comment === 'string' && t.comment.startsWith('disjointFloat64('),
-    )
+    (method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array') ||
+      tags.some(
+        (t) =>
+          t.tagName.text === 'requires' && typeof t.comment === 'string' && t.comment.startsWith('disjointFloat64('),
+      ))
   ) {
     if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
     return bufferSource(method, name, tags, params, error, methods);
   }
+  if (!useTokens && maskMethod(body, tags)) return bitwiseSource(method, name, tags, objects, params);
   const last = body.statements.at(-1);
   if (
     useTokens ||
@@ -256,7 +260,7 @@ export function isolate(
           Object.assign(mapped, error(piece.origin, d.message.replace('Assertion failed', 'Postcondition failed')));
         if (d.counterexample)
           mapped.counterexample = Object.fromEntries(
-            Object.entries(d.counterexample).map(([k, v]) => [
+            Object.entries(maskInputs(d.counterexample)).map(([k, v]) => [
               k.startsWith('$') ? k : k.replaceAll('$', '.'),
               piece.stringInputs?.has(k) ? JSON.stringify('token' + v) : v,
             ]),

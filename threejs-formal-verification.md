@@ -1,8 +1,8 @@
-# Three.js math verification with ProofScript
+# Three.js verification with ProofScript
 
 We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/proofscript-math). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
 
-## What the checker established
+## What the checker established in math
 
 | Three.js revision                                                                             | Verified declarations | Scope added                                                                                      |
 | --------------------------------------------------------------------------------------------- | --------------------: | ------------------------------------------------------------------------------------------------ |
@@ -196,6 +196,28 @@ Array transfers cover supplied dense numeric arrays at the declared width and ze
 | `interpolants/QuaternionLinearInterpolant.js` |            0 / 1 |              0 |
 
 The remaining gaps include callbacks with unknown effects, Euler rotation conversions, overloaded arguments, escaping or reentrant temporary objects, branches returning different objects, general typed buffer access and loops without a proven bound. The two verified declarations in BezierInterpolant.js are internal helpers. The three new interpolation proofs cover internal methods. Public interval selection in `evaluate` remains unverified.
+
+## Beyond math
+
+At [8a84c36](https://github.com/bhouston/three.js/tree/8a84c36a6b02), the first pass outside math verified **17 of 3,241 functions and methods** with 53 postconditions. The scanner counts top-level JavaScript functions and methods of top-level classes throughout `src`. The math tally stays separate. A verified method can have a narrow input domain.
+
+| File                           | Verified / total | Postconditions | What was checked                                                               |
+| ------------------------------ | ---------------- | -------------- | ------------------------------------------------------------------------------ |
+| `core/Layers.js`               | 8 / 8            | 11             | Membership, intersection, changing one bit and preserving unrelated bits       |
+| `cameras/PerspectiveCamera.js` | 3 / 12           | 5              | Film dimensions, landscape width, portrait height and the focal-length formula |
+| `animation/AnimationAction.js` | 3 / 30           | 5              | Scheduling preserves local time, plus effective weight and time scale reads    |
+| `animation/KeyframeTrack.js`   | 1 / 16           | 2              | Two times and six values give a value size of three                            |
+| `animation/PropertyMixer.js`   | 2 / 13           | 30             | All writes and untouched components for two three-component mixing layouts     |
+
+### Layer 31 has two numeric representations
+
+Stronger trial contracts asked whether `set` always stores the signed shift and whether `enable` always stores an unsigned word. ProofScript rejected both with initial mask zero and layer 31. The first method stores 2147483648 and the second stores −2147483648. Both represent the same bit. The membership contracts passed, so the fork keeps the behavior. Compare masks after `>>> 0` when unsigned equality is intended. We corrected the `disable` parameter description, which said “enable”.
+
+### Limits of camera and animation proofs
+
+ProofScript reads the imported angle conversion constant and treats tangent as a deterministic abstract function. The focal-length proof checks the expression and the call to `getFilmHeight`. It gives no accuracy bound for tangent. Proving the arctangent precondition for effective field of view exceeded the solver budget.
+
+For `startAt` the checker models numeric fields, excluding an initially null start time. Wider symbolic length claims for `getValueSize` timed out. The checked case describes a two-key vector track. Both mixer proofs assume a stable 15-cell Float64Array and source offset zero. The destination begins at 3 for ordinary mixing and 12 for additive mixing. Each contract checks three updated cells and twelve unchanged cells. An overlapping copy in a negative checker fixture violated the original-value contract. This establishes that the checker observes write order. We found no corresponding violation in the two checked mixer layouts.
 
 ## Reproduce the checks
 

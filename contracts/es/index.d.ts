@@ -58,6 +58,12 @@ interface Math {
 
   /**
    * @float64
+   * @ensures x !== 0 || result === 0
+   */
+  tan(x: number): number;
+
+  /**
+   * @float64
    * @requires -1.7976931348623157e308 <= x && x <= 1.7976931348623157e308
    * @ensures -1 <= result && result <= 1
    */

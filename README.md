@@ -249,7 +249,15 @@ In isolated float64 mode, use `@requires disjointFloat64(this.input, this.output
 
 The checker tracks each cell symbolically. It accepts widths from 1 to 64, a single indexed write per loop iteration, and a counter of the form `for (let i = 0; i !== stride; ++i)`. Specify fixed stride and index values with literal equalities. Every access must resolve to an in-bounds cell. Numeric snapshots can describe intermediate expressions. A direct return of a call to an inherited helper can expand the immediate base method and check its preconditions. See [LinearInterpolant](submodules/three.js/src/math/interpolants/LinearInterpolant.js) for a complete contract.
 
-### Check Three.js math contracts
+A void method with one `@param {Float64Array} buffer` can write in place. Use a fixed length and offsets, then specify the destination and untouched cells with `old(buffer[i])` and literal indices. Iterations see earlier writes, including overlaps. The Three.js PropertyMixer contracts check all 15 cells for two three-component layouts.
+
+### Verify layer masks and camera constants
+
+An isolated method with one bitwise assignment or return can use `&`, `|`, `^`, `~`, `1 << layer` and `mask >>> 0`. ProofScript checks all 32-bit input patterns and uses the low five bits of a shift count. Raw input numbers must first undergo bitwise conversion. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.
+
+Isolated methods can reference named constants from relative JavaScript imports when the exported constant is a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic. ProofScript reads the declaration without executing the module.
+
+### Check Three.js contracts
 
 The [verification report](threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
 
@@ -266,7 +274,7 @@ To check a single file and follow its method calls, run
 pnpm check --isolated --float64 submodules/three.js/src/math/Vector3.js
 ```
 
-The command discovers tagged files under `src/math` and compares verified names with the declarations carrying postconditions. The denominator counts top-level function declarations and methods of top-level classes, including static methods. It excludes constructors, accessors and nested functions. A passing declaration establishes only its stated contracts under the documented assumptions.
+The command discovers tagged JavaScript files throughout Three.js `src`, reports math and non-math counts separately, and compares verified names with the declarations carrying postconditions. The denominator counts top-level function declarations and methods of top-level classes, including static methods. It excludes constructors, accessors and nested functions. A passing declaration establishes only its stated contracts under the documented assumptions.
 
 For example, `Vector3.lengthSq` excludes NaN coordinates, checks the binary64 sum of squares and guarantees a nonnegative result. Overflow to infinity is allowed. `Vector3.crossVectors` specifies each component using the original inputs, even when an input is the destination. The interpolation checks distinguish endpoint behavior from the rounded calculation between endpoints. None of these guarantees a general error bound against real arithmetic.
 
@@ -373,7 +381,7 @@ In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFin
 
 - Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. Float mode loads the ES pack automatically. The model assumes correctly rounded IEEE 754 square root. Executable `Math.sqrt(x)` requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
 - Numeric `x || y` with floating-point operands evaluates the fallback for either signed zero or NaN. ProofScript models `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round` in binary64. In particular, `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
-- `Math.sin`, `Math.cos`, `Math.acos`, and `Math.atan2` are deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack for domain checks and range guarantees. The model supplies no trigonometric identities or accuracy bounds, and counterexamples involving these functions can be abstract.
+- `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2` are deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack for domain checks and range guarantees. The model supplies no trigonometric identities or accuracy bounds, and counterexamples involving these functions can be abstract.
 - For unannotated functions, `--float64` currently rejects remainder, unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. After a timeout on a possible violation, the checker can retry with floating-point arguments fixed to one or to values satisfying the preconditions. Only a counterexample can be established this way. Otherwise the diagnostic remains inconclusive.
 - With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.
 

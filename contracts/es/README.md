@@ -39,6 +39,7 @@ In float64 mode, ProofScript checks these additional calls in executable code. E
 | `exp(x)`                        | Any non-NaN value   | Nonnegative, including zero on underflow                                  |
 | `log(x)`, `log2(x)`, `log10(x)` | `x >= 0`            | Nonpositive for `x <= 1` and nonnegative for `x >= 1`                     |
 | `sin(x)`, `cos(x)`              | Finite              | Between −1 and 1 inclusive                                                |
+| `tan(x)`                        | Any binary64 value  | Zero at either signed zero. No other accuracy or range guarantee.         |
 | `asin(x)`                       | `-1 <= x && x <= 1` | Strictly between −2 and 2 radians                                         |
 | `acos(x)`                       | `-1 <= x && x <= 1` | At least 0 and below 4 radians                                            |
 | `atan(x)`                       | Any non-NaN value   | Strictly between −2 and 2 radians                                         |

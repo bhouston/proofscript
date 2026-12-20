@@ -89,3 +89,48 @@ test('requires binary64 mode and rejects shadowed intrinsics and generated field
   expect((await check('const Object = {};\n' + fixture)).diagnostics[0]?.message).toContain('Shadowed intrinsics');
   expect((await check(fixture.replaceAll('this.input', 'this.in$put'))).verified).toEqual([]);
 });
+
+const inPlace = `class Samples {
+  /**
+   * @param {Float64Array} data
+   * @param {number} start
+   * @param {number} stride
+   * @requires data.length === 4
+   * @requires start === 2
+   * @requires stride === 2
+   * @ensures Object.is(data[0],old(data[0]))
+   * @ensures Object.is(data[1],old(data[1]))
+   * @ensures Object.is(data[2],old(data[0]))
+   * @ensures Object.is(data[3],old(data[1]))
+   */
+  copy(data,start,stride) {
+    for(let i=0;i!==stride;++i){
+      const j = start + i;
+      data[j] = data[i];
+    }
+  }
+}`;
+
+test('verifies every cell of an in-place copy and catches overlap across iterations', async () => {
+  expect(await check(inPlace)).toEqual({ verified: ['Samples.copy'], diagnostics: [] });
+  const overlap = inPlace
+    .replace('start === 2', 'start === 1')
+    .replace('data[1],old(data[1])', 'data[1],old(data[0])')
+    .replace('data[2],old(data[0])', 'data[2],old(data[1])')
+    .replace('data[3],old(data[1])', 'data[3],old(data[3])');
+  expect((await check(overlap)).diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test.each([
+  ['start === 2', 'start === 3'],
+  ['data.length === 4', 'data.length <= 4'],
+  ['data[j] = data[i]', 'data[j] = old(data[i])'],
+  ['old(data[0])', 'old(data[4])'],
+  ['old(data[0])', 'result[0]'],
+  ['const j', 'let j'],
+  ['start + i', 'data[0] + i'],
+  ['const j', 'const i'],
+  ['Float64Array', 'Float32Array'],
+])('rejects unsupported in-place mutation %s -> %s', async (from, to) => {
+  expect((await check(inPlace.replace(from, to))).verified).toEqual([]);
+});
