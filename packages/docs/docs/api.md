@@ -48,16 +48,6 @@ This audit uses the solver even for certified proofs. The certificate covers the
 
 By default all requested packs are allowed. Set `approvedContracts` to a list of allowed names or paths, or use `--approved-contracts es,node`. To reject all packs use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. The policy checks every requested pack, even unused ones, and the implicit `es` pack in float64 mode. An unapproved pack prevents verification and emission. Approval compares resolved paths only. Review pack contents and any changes separately.
 
-## Require checked linear certificates
-
-```ts
-const report = await verify(['examples/native/clamp.rts'], { requireCertificates: true });
-```
-
-Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), RattleScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of linear integer comparisons into cases and uses bounded Fourier–Motzkin elimination to find Farkas certificates. A separate checker uses exact `bigint` arithmetic to confirm that a nonnegative weighted sum of the inequalities in each case produces a contradiction. This option checks certificates in memory.
-
-If any proof lacks a certificate, verification fails and compilation emits nothing. Even valid properties can fail this check. Nonlinear products, quantifiers, proofs requiring divisibility and large case splits can exceed the supported fragment or search budget. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.
-
 ## Save and replay a linear proof
 
 ```ts
@@ -73,6 +63,16 @@ const report = await replayLinearProof(files, JSON.parse(saved));
 Generation returns a complete versioned proof only if every check succeeds. It records ordered goals, original formulas and nonnegative decimal weights for each branch. Replay rebuilds the obligations from the current files and options, compares every premise and goal, and checks the weights against the newly reconstructed inequalities. It skips witness search and solver checks for unsatisfiability. Z3 still checks precondition feasibility and supplies the expression representation.
 
 Use the same resolved file paths, source order and numeric settings. Changing even one premise can invalidate the recording despite the new theorem still being true. Missing, extra, unsupported and invalid steps produce diagnostics. The recording includes absolute file paths and symbolic formulas, so review it before sharing.
+
+## Require checked linear certificates
+
+```ts
+const report = await verify(['examples/native/clamp.rts'], { requireCertificates: true });
+```
+
+Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), RattleScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of linear integer comparisons into cases and uses bounded Fourier–Motzkin elimination to find Farkas certificates. A separate checker uses exact `bigint` arithmetic to confirm that a nonnegative weighted sum of the inequalities in each case produces a contradiction. This option checks certificates in memory.
+
+If any proof lacks a certificate, verification fails and compilation emits nothing. Even valid properties can fail this check. Nonlinear products, quantifiers, proofs requiring divisibility and large case splits can exceed the supported fragment or search budget. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.
 
 ## Component writes and typed views
 
