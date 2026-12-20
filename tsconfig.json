@@ -5,5 +5,12 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["scripts/**/*.ts", "tests", "vitest.config.ts", "packages/core/src", "packages/cli/src"]
+  "include": [
+    "scripts/**/*.ts",
+    "tests",
+    "vitest.config.ts",
+    "packages/core/src",
+    "packages/cli/src",
+    "packages/three/**/*.ts"
+  ]
 }

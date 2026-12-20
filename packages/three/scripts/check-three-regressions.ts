@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { deepStrictEqual } from 'node:assert';
 import { pathToFileURL } from 'node:url';
 import { assertDataFields, suggestProperties, verify, verifyWithAssumptions } from '@rattlescript/core';
+import { threeSuggesters } from '../src/suggesters.js';
 
 const mathModule = (name: string) => import(pathToFileURL('submodules/three.js/src/math/' + name + '.js').href);
 
@@ -27,14 +28,16 @@ try {
     verified: ['inverseLerp'],
     diagnostics: [],
   });
-  const [midpoint] = await suggestProperties(inverseFile);
+  const [midpoint] = await suggestProperties(inverseFile, { suggesters: threeSuggesters });
   deepStrictEqual(midpoint?.status, 'refuted');
   deepStrictEqual(midpoint?.counterexample?.$result, '0');
 
   const { inverseLerp, ceilPowerOfTwo, floorPowerOfTwo } = await mathModule('MathUtils');
   deepStrictEqual(inverseLerp(-1e308, 1e308, 0), 0);
   const { Vector3 } = await mathModule('Vector3');
-  const [containment] = await suggestProperties('submodules/three.js/src/math/Sphere.js');
+  const [containment] = await suggestProperties('submodules/three.js/src/math/Sphere.js', {
+    suggesters: threeSuggesters,
+  });
   deepStrictEqual(containment?.name, 'Sphere.containsPoint');
   deepStrictEqual(containment?.status, 'refuted');
   const { Sphere } = await mathModule('Sphere');

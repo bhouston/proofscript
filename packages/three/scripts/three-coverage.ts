@@ -107,7 +107,9 @@ export function publish(root: string, paths: string[], proofs: Proof[], diagnost
     );
   });
   const digest = hash.digest('hex');
-  const [revision, expected, ...previous] = readFileSync('scripts/three-baseline.txt', 'utf8').trim().split(/\r?\n/);
+  const [revision, expected, ...previous] = readFileSync(new URL('./three-baseline.txt', import.meta.url), 'utf8')
+    .trim()
+    .split(/\r?\n/);
   const changes = compare(previous, rows);
   const byDirectory = counts(rows, (r) => dirname(r.path));
   const byFile = counts(rows, (r) => r.path);
