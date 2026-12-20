@@ -16,7 +16,7 @@ test('static guarantees and termination measures have no runtime effects', () =>
 test.each([
   ['__rattlescript_assert(true);', 'Reserved or escaped identifier'],
   [String.raw`const \u0061 = 1;`, 'Reserved or escaped identifier'],
-  ['type Age = string where valid;', 'Expected type Name = scalar where predicate;'],
+  ['type Age = object where valid;', 'Expected type Name = scalar where predicate;'],
   ['type Age = number where valid; type Age = number where older;', 'Expected type Name = scalar where predicate;'],
   ['function f() ensures true; {}', 'Expected a function contract after an explicit return type'],
   ['function f(): void requires true; assert true; {}', 'Misplaced contract clause'],

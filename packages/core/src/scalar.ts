@@ -83,7 +83,7 @@ export function scalar(
   if (ts.isPrefixUnaryExpression(node)) {
     const { sort, expr: operand } = expression(node.operand);
     const op = ts.tokenToString(node.operator);
-    if (sort === 'boolean' ? op !== '!' : op !== '-') fail(node, 'Unsupported unary operation');
+    if (sort === 'string' || (sort === 'boolean' ? op !== '!' : op !== '-')) fail(node, 'Unsupported unary operation');
     return { sort, expr: { loc, kind: 'unary', op: op!, operand } };
   }
   if (ts.isBinaryExpression(node)) {
@@ -140,7 +140,11 @@ export function binary(
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
 ): Typed {
+  if (op === '+' && (a.sort === 'string') !== (b.sort === 'string'))
+    fail(node, 'String concatenation needs two strings. Number to string conversion is not modeled');
   let sort = common(a.sort, b.sort, node, fail);
+  if (sort === 'string' && !['+', '===', '!==', '<', '<=', '>', '>='].includes(op))
+    fail(node, `Unsupported string operator ${op}`);
   if (op === '||' && (sort === 'float64' || sort === 'float32')) {
     const left = convert(a, 'float64', leftNode, fail);
     const right = convert(b, 'float64', rightNode, fail);

@@ -51,10 +51,23 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     const pos = original.getLineAndCharacterOfPosition(offset);
     return { file, line: pos.line + 1, column: pos.character + 1, message };
   };
+  // Track template substitutions so a `}` resumes the template text instead
+  // of being read as a brace. Template text is one token, like a string.
+  const braces: boolean[] = [];
   for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
+    if (kind === ts.SyntaxKind.OpenBraceToken) braces.push(false);
+    if (kind === ts.SyntaxKind.TemplateHead) braces.push(true);
+    if (kind === ts.SyntaxKind.CloseBraceToken && braces.pop()) {
+      kind = scanner.reScanTemplateToken(false);
+      if (kind === ts.SyntaxKind.TemplateMiddle) braces.push(true);
+    }
     const text = scanner.getTokenText();
     const start = scanner.getTokenPos();
-    if (text.includes('\\') || text.startsWith(prefix)) return error(start, 'Reserved or escaped identifier');
+    const literal =
+      kind === ts.SyntaxKind.StringLiteral ||
+      (kind >= ts.SyntaxKind.FirstTemplateToken && kind <= ts.SyntaxKind.LastTemplateToken);
+    if ((!literal && text.includes('\\')) || text.startsWith(prefix))
+      return error(start, 'Reserved or escaped identifier');
     tokens.push({ start, end: scanner.getTextPos(), text });
   }
   // A pre-existing specification or helper named implies keeps its own semantics.
@@ -65,7 +78,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       const name = tokens[i + 1].text;
       const predicate = tokens[i + 5];
       if (
-        !['bigint', 'number', 'boolean'].includes(tokens[i + 3].text) ||
+        !['bigint', 'number', 'boolean', 'string'].includes(tokens[i + 3].text) ||
         !predicate ||
         !/^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(predicate.text) ||
         tokens[i + 6]?.text !== ';' ||
@@ -117,7 +130,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       !assertion &&
       !loop &&
       !record &&
-      ((!['bigint', 'boolean', 'number', 'int', 'float64', 'float32', 'void'].includes(resultType) &&
+      ((!['bigint', 'boolean', 'number', 'string', 'int', 'float64', 'float32', 'void'].includes(resultType) &&
         !aliases.has(resultType)) ||
         tokens[i - 2]?.text !== ':')
     ) {

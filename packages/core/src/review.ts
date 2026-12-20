@@ -21,9 +21,11 @@ export interface ReviewCase {
 function* candidates(fn: Fn): Generator<[string, Expr]> {
   const { sort, loc } = fn;
   const floating = sort === 'float64' || sort === 'float32';
-  const values = sort === 'boolean' ? [false, true] : sort === 'bigint' ? [0n, 1n] : [0, 1];
+  const values =
+    sort === 'boolean' ? [false, true] : sort === 'bigint' ? [0n, 1n] : sort === 'string' ? ['', 'a'] : [0, 1];
   for (const value of values) {
-    yield [String(value) + (sort === 'bigint' ? 'n' : ''), { kind: 'literal', loc, value, floating }];
+    const shown = typeof value === 'string' ? JSON.stringify(value) : String(value) + (sort === 'bigint' ? 'n' : '');
+    yield [shown, { kind: 'literal', loc, value, floating }];
   }
   for (const { name, sort: input } of fn.params) {
     if (input === sort) yield [name, { kind: 'var', loc, name }];

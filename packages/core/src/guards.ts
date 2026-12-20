@@ -25,6 +25,7 @@ function predicate(e: Expr): string | undefined {
       if (e.value === -Infinity) return '(-globalThis.Infinity)';
       if (typeof e.value === 'number' && !Number.isFinite(e.value)) return `globalThis.${e.value}`;
       if (Object.is(e.value, -0)) return '(-0)';
+      if (typeof e.value === 'string') return JSON.stringify(e.value);
       return String(e.value) + (typeof e.value === 'bigint' ? 'n' : '');
     case 'var':
       return e.name;
@@ -51,6 +52,13 @@ function predicate(e: Expr): string | undefined {
       const b = predicate(e.yes);
       const c = predicate(e.else);
       return a && b && c && `(${a} ? ${b} : ${c})`;
+    }
+    case 'string': {
+      const [receiver, ...args] = e.args.map(predicate);
+      if (!receiver || args.includes(undefined)) return;
+      if (e.method === 'length') return `${receiver}.length`;
+      if (e.method === 'index') return `${receiver}[${args[0]}]`;
+      return `${receiver}.${e.method}(${args.join(', ')})`;
     }
     case 'math': {
       if (errorChecks.includes(e.method)) return;

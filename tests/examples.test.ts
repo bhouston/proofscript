@@ -3,10 +3,10 @@ import { expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 test('verifies the TypeScript and JSDoc examples together', async () => {
-  const report = await verify(['examples/clamp.ts', 'examples/refund.js', 'examples/blend.ts']);
+  const report = await verify(['examples/clamp.ts', 'examples/refund.js', 'examples/blend.ts', 'examples/truncate.js']);
 
   expect(report.diagnostics).toEqual([]);
-  expect(report.verified.toSorted()).toEqual(['clamp', 'limitOffset', 'multiplyChannels', 'refund']);
+  expect(report.verified.toSorted()).toEqual(['clamp', 'limitOffset', 'multiplyChannels', 'refund', 'truncate']);
 }, 30_000);
 
 test('finds reproducible counterexamples for all three buggy programs', async () => {
