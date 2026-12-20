@@ -50,7 +50,9 @@ function integer(x: FP): Bool {
   const bits = x.toIEEEBV();
   const exponent = bits.extract(62, 52);
   const fraction = bits.extract(51, 0);
-  const whole = exponent.uge(1023).and(exponent.uge(1075).or(fraction.shl(exponent.sub(1023).zeroExt(41)).eq(x.ctx.BitVec.val(0,52))));
+  const whole = exponent
+    .uge(1023)
+    .and(exponent.uge(1075).or(fraction.shl(exponent.sub(1023).zeroExt(41)).eq(x.ctx.BitVec.val(0, 52))));
   return x.isZero().or(x.isNormal().and(whole));
 }
 
