@@ -69,6 +69,8 @@ This comparison draws on the [Rattle guide](https://github.com/anthropics/rattle
 | Handwritten proofs and independent checking | AnTT proofs and kernel checking                        | **Partial**. [Lemmas](rts.md#reuse-a-proof-in-a-native-module) and [checked linear certificates](api.md#require-checked-linear-certificates) cover a subset of obligations. Other solver answers remain trusted.                                     |
 | Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler         | **No**. RattleScript trusts the frontend, emitter and runtime. Rattle's backend theorem also has assumptions, including restrictions on foreign code.                                                                                                |
 
+Two dedicated APIs check control flow beyond ordinary synchronous contracts. [`verifyCleanup`](https://github.com/bhouston/rattlescript/blob/main/tests/cleanup.test.ts) checks a single resource across normal exits, throws and finalizers. [`verifyAsync`](#check-an-async-task) considers interference at explicit suspension points. Neither establishes an ownership guarantee for arbitrary callbacks.
+
 ### Which gaps matter for Three.js?
 
 A passing formula contract can miss a geometric error. In the [Three.js audit](https://github.com/bhouston/rattlescript/blob/main/threejs-formal-verification.md), `Sphere.containsPoint` accepts a distant point when both squared quantities overflow. An independent coordinate bound exposes the error. The solver checks the contract, while Node replay confirms the behavior of the actual method.
