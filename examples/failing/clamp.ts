@@ -1,4 +1,4 @@
-import { ensures, requires } from 'rattlescript';
+import { ensures, requires } from '@rattlescript/core';
 
 export function brokenClamp(x: bigint, low: bigint, high: bigint): bigint {
   requires(low <= high);

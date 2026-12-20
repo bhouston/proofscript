@@ -1,4 +1,4 @@
-import { ensures, requires } from 'rattlescript';
+import { ensures, requires } from '@rattlescript/core';
 
 export function increment(count: number): number {
   requires(count >= 0);

@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { suggestProperties } from '../src/verify.js';
-import { inspectProperties } from '../src/properties.js';
+import { suggestProperties } from '../packages/core/src/verify.js';
+import { inspectProperties } from '../packages/core/src/properties.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-properties-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

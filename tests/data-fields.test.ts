@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { assertDataFields } from '../src/index.js';
+import { assertDataFields } from '../packages/core/src/index.js';
 
 test('an existing writable field can change on a nonextensible receiver', () => {
   const own = Object.preventExtensions({ x: 1 });

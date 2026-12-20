@@ -1,0 +1,153 @@
+import type { Permissions, FieldAccess, MethodFields } from './field-access.js';
+import ts from 'typescript';
+import { dependencies } from './engine.js';
+import type { Signature } from './frontend.js';
+import { isArray, type Location } from './ir.js';
+import type { Libraries } from './library.js';
+
+/** An external declaration the verifier relied on without checking its implementation. */
+export interface TrustedDeclaration extends Location {
+  /** Qualified name of the declaration in its pack. */
+  name: string;
+  /** Declaration text captured from the pack. */
+  declaration: string;
+}
+
+/** Conservative inventory of inputs to a successful proof, including transitive dependencies. */
+export interface Assumptions extends Location {
+  /** Verified function or method. */
+  name: string;
+  /** Whole-module analysis or an isolated JavaScript projection. */
+  scope: 'module' | 'isolated';
+  /** Effective numeric policy for this function. */
+  numericMode: 'mixed' | 'float64' | 'safe-integer';
+  /** Interpretation of an unqualified number in this function. */
+  defaultNumber: 'float64' | 'safe-integer';
+  /** Lowered input names and types, including any density and stability assumptions. */
+  parameters: {
+    /** Name in the lowered function signature. */
+    name: string;
+    /** Internal type, such as bigint or float64. */
+    sort: string;
+    /** Array indices must all be present. */
+    dense?: true;
+    /** Array contents must remain unchanged during the call. */
+    stable?: true;
+  }[];
+  /** Receiver and argument accesses when isolated analysis can track them. */
+  fields?: FieldAccess[];
+  /** Declared field access and callback permissions. */
+  permissions?: Permissions;
+  /** Reachable function names, including indirect dependencies. */
+  callees: string[];
+  /** External declarations used by this function or its callees. */
+  trusted: TrustedDeclaration[];
+}
+
+// Keep the declaration text alongside the location. A range or byte order
+// edit can change the meaning of an existing proof without changing its JS.
+export function declarationIndex(sources: ts.SourceFile[]) {
+  const index = new Map<string, TrustedDeclaration>();
+  for (const source of sources) {
+    for (const node of source.statements) {
+      if (!ts.isInterfaceDeclaration(node)) continue;
+      const elements = ts.getJSDocTags(node)[0];
+      if (elements) {
+        const name = node.name.text + '.[index]';
+        const { line, character } = source.getLineAndCharacterOfPosition(elements.getStart(source));
+        index.set(name, {
+          name,
+          file: source.fileName,
+          line: line + 1,
+          column: character + 1,
+          declaration: elements.getText(source).trim(),
+        });
+      }
+      for (const member of node.members) {
+        const indexed = ts.isIndexSignatureDeclaration(member);
+        const name = node.name.text + '.' + (indexed ? '[index]' : (member.name as ts.Identifier).text);
+        const { line, character } = source.getLineAndCharacterOfPosition(member.getStart(source));
+        const tag = indexed ? elements?.getText(source).trim() : undefined;
+        const declaration = (tag ? tag + '\n' : '') + member.getFullText(source).trim();
+        index.set(name, { name, file: source.fileName, line: line + 1, column: character + 1, declaration });
+      }
+    }
+  }
+  return index;
+}
+
+export function collectAssumptions(
+  verified: string[],
+  signatures: Map<string, Signature>,
+  libs: Libraries,
+  index: ReturnType<typeof declarationIndex>,
+  isolated: boolean,
+  usage?: Map<string, MethodFields>,
+): Assumptions[] {
+  const types = new Map([...libs].map(([name, lib]) => [lib, name]));
+  const direct = new Map<string, { trusted: Set<string>; calls: string[] }>();
+  for (const name of verified) {
+    const { fn, objects } = signatures.get(name)!;
+    const trusted = new Set<string>();
+    // Every range becomes a premise at function entry, even for a field
+    // that the implementation never reads explicitly.
+    for (const lib of objects.values()) {
+      for (const field of lib.fields.keys()) trusted.add(types.get(lib) + '.' + field);
+    }
+    const calls = dependencies(fn, (expr) => {
+      if (expr.kind === 'literal' && expr.intrinsic) trusted.add(expr.intrinsic);
+      if (expr.kind === 'external') trusted.add(expr.spec.name);
+      if (expr.kind === 'read') {
+        const lib = objects.get(expr.name)!;
+        const owner = types.get(lib);
+        if (expr.method !== 'indexed read') trusted.add(owner + '.' + expr.method);
+        if (lib.elements && (expr.method === 'indexed read' || expr.spec.encoding)) trusted.add(owner + '.[index]');
+      }
+      if (expr.kind === 'math') {
+        const owner = expr.method.startsWith('is') ? 'NumberConstructor' : 'Math';
+        if (libs.get(owner)?.intrinsics?.has(expr.method)) trusted.add(owner + '.' + expr.method);
+      }
+    });
+    direct.set(name, { trusted, calls: [...calls.keys()] });
+  }
+
+  return verified.map((name) => {
+    const { fn, policy } = signatures.get(name)!;
+    const trusted = new Set<string>();
+    const reachable = new Set([name]);
+    for (const target of reachable) {
+      const use = direct.get(target)!;
+      for (const key of use.trusted) trusted.add(key);
+      for (const callee of use.calls) reachable.add(callee);
+    }
+    reachable.delete(name);
+    const fields = usage?.get(fn.loc.file)?.get(name);
+    const permissions = usage?.get(fn.loc.file)?.permissions?.get(name);
+    return {
+      ...fn.loc,
+      ...(fields && { fields }),
+      ...(permissions && { permissions }),
+      name,
+      scope: isolated ? 'isolated' : 'module',
+      numericMode: policy.mixed ? 'mixed' : policy.floating ? 'float64' : 'safe-integer',
+      defaultNumber: policy.defaultSort === 'number' ? 'safe-integer' : 'float64',
+      parameters: [
+        ...(fn.callback
+          ? [{ name: fn.callback, sort: fn.callbackContext ? 'GrowingStep<T>' : 'IncreasingBigInt' }]
+          : []),
+        ...fn.params.map(({ name: parameter, sort }) => ({
+          name: parameter,
+          sort,
+          ...(isArray(sort) && { dense: true as const, stable: true as const }),
+        })),
+        ...(fn.callbackContext ? [{ name: fn.callbackContext, sort: 'T' }] : []),
+      ],
+      callees: [...reachable].toSorted(),
+      trusted: [...trusted].toSorted().map((key) => {
+        const entry = index.get(key);
+        if (!entry) throw new Error('Missing trusted declaration ' + key);
+        return entry;
+      }),
+    };
+  });
+}

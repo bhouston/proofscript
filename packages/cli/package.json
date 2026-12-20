@@ -1,0 +1,40 @@
+{
+  "name": "@rattlescript/cli",
+  "version": "0.1.0",
+  "description": "Check and compile RattleScript contracts from the command line",
+  "homepage": "https://bhouston.github.io/rattlescript/",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bhouston/rattlescript.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "rattlescript": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsc",
+    "tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@clidoc/core": "^1.1.3",
+    "@clidoc/yargs": "^1.1.3",
+    "@rattlescript/core": "workspace:*",
+    "yargs": "^18.0.0",
+    "yargs-file-commands": "^2.1.1"
+  },
+  "devDependencies": {
+    "@types/yargs": "^17.0.33"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

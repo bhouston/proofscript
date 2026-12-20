@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { generateLinearProof, replayLinearProof, verify } from '../src/verify.js';
+import { generateLinearProof, replayLinearProof, verify } from '@rattlescript/core';
 
 const dir = mkdtempSync(join(tmpdir(), 'replay-linear-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

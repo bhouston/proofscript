@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test, expect, afterAll } from 'vitest';
-import { verifyWithAssumptions, createVerificationSession } from '../src/verify.js';
+import { verifyWithAssumptions, createVerificationSession } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'permissions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const options = { isolated: true, numericMode: 'float64' } as const;

@@ -1,0 +1,1315 @@
+import { callGroups } from './call-groups.js';
+import { support, type Assumption, type Support } from './premises.js';
+import type { ProofPass, Proof } from './incremental.js';
+import { reviewFunction, type ReviewCase } from './review.js';
+import * as fp from './float64.js';
+import type { Options, QueryTiming } from './verify.js';
+import { decode } from './bytes.js';
+import { certifyUnsat, type ProofTape } from './certificates.js';
+import { isArray } from './ir.js';
+import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
+import { init, type Context, type Bool, type Arith, type Model, type FP } from 'z3-solver';
+
+let context: Promise<Context> | undefined;
+export function getContext() {
+  return (context ??= init().then(({ Context }) => new Context('main')));
+}
+
+function safe(x: Arith): Bool {
+  return x.ge(Number.MIN_SAFE_INTEGER).and(x.le(Number.MAX_SAFE_INTEGER));
+}
+
+function display(ctx: Context, model: Model, term: Term): string {
+  if (term.sort === 'number' && term.negativeZero && ctx.isTrue(model.eval(term.negativeZero, true))) return '-0';
+  const x = term.z;
+  if (ctx.isFP(x)) return fp.displayFloat(ctx, model, x);
+  const v = model.eval(x, true);
+  return ctx.isIntVal(v) ? v.value().toString() : v.toString();
+}
+
+type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool } | IntegerTerm;
+type IntegerTerm = fp.IntegerTerm;
+function minusZero(value: IntegerTerm) {
+  return value.negativeZero ?? value.z.ctx.Bool.val(false);
+}
+function signed(value: IntegerTerm) {
+  return value.z.lt(0).or(minusZero(value));
+}
+type Env = Map<string, Term>;
+type Exit = { path: Bool; result: Term; fields?: Term[] };
+/** One successful query recorded by {@link verifyWithEvidence}. */
+export interface GoalEvidence extends Location {
+  /** Assumption groups sufficient to rule out a violation. Absent on satisfiability checks. */
+  support?: Support;
+  /** Violation ruled out or consistency condition checked. */
+  violation: string;
+  /** Source label for a named postcondition. */
+  clause?: string;
+  /** `sat` witnesses consistent preconditions. `unsat` rules out a violation. */
+  result: 'sat' | 'unsat';
+  /** Whether the verifier used the solver alone or also checked a linear certificate. */
+  method: 'solver' | 'checked-linear-certificate';
+}
+
+interface Query {
+  suggestion?: string;
+  loc: Location;
+  message: string;
+  formula: Bool;
+  expectSat?: boolean;
+  result?: Term;
+  fields?: Term[];
+}
+
+class Unsupported extends Error {
+  constructor(
+    public loc: Location,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function bool(z: Bool): Term {
+  return { sort: 'boolean', z };
+}
+
+function compareIntegers(op: string, a: Arith, b: Arith) {
+  switch (op) {
+    case '===':
+      return a.eq(b);
+    case '!==':
+      return a.neq(b);
+    case '<':
+      return a.lt(b);
+    case '<=':
+      return a.le(b);
+    case '>':
+      return a.gt(b);
+    case '>=':
+      return a.ge(b);
+  }
+}
+
+function predicate(term: Term, loc: Location): Bool {
+  if (term.sort !== 'boolean') throw new Unsupported(loc, 'Expected a boolean');
+  return term.z;
+}
+
+function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term {
+  if (a.sort === 'boolean' && b.sort === 'boolean') return bool(ctx.If(test, a.z, b.z));
+  if (a.sort === 'float64' && b.sort === 'float64')
+    return { ...fp.floating(ctx.If(test, a.z, b.z)), ...fp.unitBounds(ctx, 'select', [a, b]) };
+  if (a.sort !== 'boolean' && a.sort !== 'float64' && a.sort === b.sort) {
+    return {
+      sort: a.sort,
+      z: ctx.If(test, a.z, b.z),
+      negativeZero: a.negativeZero || b.negativeZero ? ctx.If(test, minusZero(a), minusZero(b)) : undefined,
+    };
+  }
+  throw new Unsupported(loc, 'Mismatched branch types');
+}
+
+// Analyze one function at a time. A path formula records exactly when a
+// subexpression is evaluated, including short-circuiting in contracts.
+class Execution {
+  private queries: (Query | Assumption)[] = [];
+  private arrays = new Map<
+    string,
+    { length: Arith; sort: 'number' | 'bigint' | 'float64' | 'float32'; read: (index: Arith) => Term }
+  >();
+  // One immutable sequence per receiver. Range projection stays inside
+  // quantifiers and keeps two reads at equal offsets consistent.
+  private cells = new Map<string, (index: Arith) => Arith>();
+  private cell(receiver: string, index: Arith, min: number, max: number) {
+    let read = this.cells.get(receiver);
+    if (!read) {
+      // oxlint-disable-next-line unicorn/no-array-sort
+      const sort = this.ctx.Int.sort();
+      const raw = this.ctx.Array.const('view' + this.cells.size, sort, sort);
+      read = (i) => raw.select(i);
+      this.cells.set(receiver, read);
+    }
+    const x = read(index);
+    return this.ctx.If(x.ge(min).and(x.le(max)), x, this.ctx.Int.val(min));
+  }
+  // Optimization hint only. We still guard each rewrite with the predicate.
+  private readonly checkedIntegers = new Set<number>();
+  private hasExpensiveMath = false;
+  private fresh = 0;
+  private measures = new Map<Fn[], Arith>();
+  private remaining = 10_000;
+  private callDepth = 0;
+  private quantifierDepth = 0;
+  private quantifiers = 0;
+
+  constructor(
+    private ctx: Context,
+    private functions: Fn[],
+    private options: Options,
+    private groups: Map<string, Fn[]>,
+  ) {}
+
+  private termSort(sort: Sort) {
+    return sort === 'float32' ? 'float64' : sort;
+  }
+
+  private symbol(sort: Term['sort'], name: string): Term {
+    if (sort === 'boolean') return bool(this.ctx.Bool.const(name));
+    if (sort === 'float64') return fp.floating(this.ctx.Float.const(name, this.ctx.Float.sort64()));
+    const z = this.ctx.Int.const(name);
+    return {
+      sort,
+      z,
+      negativeZero: sort === 'number' ? z.eq(0).and(this.ctx.Bool.const(name + 'MinusZero')) : undefined,
+    };
+  }
+
+  // Totalize the projection outside the guarded safe range. The conversion
+  // obligation still rejects every reachable non-integer or out-of-range input.
+  private project(x: FP) {
+    const n = this.ctx.ToInt(x.toReal());
+    return this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+  }
+
+  private arithmetic(sort: IntegerTerm['sort'], z: Arith, path: Bool, loc: Location, negativeZero?: Bool): Term {
+    if (sort === 'number') {
+      this.queries.push({
+        loc,
+        message: 'Unsafe integer arithmetic',
+        formula: path.and(safe(z).not()),
+      });
+    }
+    return { sort, z, negativeZero };
+  }
+
+  private expr(e: Expr, env: Env, path: Bool): Term {
+    const { loc } = e;
+    if (--this.remaining < 0) throw new Unsupported(loc, 'Inlining budget exceeded');
+    const evaluate = (x: Expr, guard = path) => this.expr(x, env, guard);
+    switch (e.kind) {
+      case 'literal':
+        if (typeof e.value === 'boolean') return bool(this.ctx.Bool.val(e.value));
+        if (typeof e.value === 'bigint') return { sort: 'bigint', z: this.ctx.Int.val(e.value) };
+        if (e.floating) return fp.floating(this.ctx.Float.val(e.value, this.ctx.Float.sort64()));
+        if (!Number.isSafeInteger(e.value)) throw new Unsupported(loc, 'Expected a safe integer literal');
+        return { sort: 'number', z: this.ctx.Int.val(e.value) };
+      case 'convert': {
+        const source = evaluate(e.operand);
+        if (source.sort !== 'number' && source.sort !== 'float64')
+          throw new Unsupported(loc, 'Expected a numeric conversion');
+        const value =
+          source.sort === 'float64' ? source.z : (source.original ?? fp.promote(source.z, source.negativeZero));
+        if (e.target === 'number') {
+          if (source.sort === 'float64' && source.integer) return source.integer;
+          this.queries.push({
+            loc,
+            message: 'Conversion to int requires a safe integer',
+            formula: path.and(fp.classify('isSafeInteger', fp.floating(value)).not()),
+          });
+          return {
+            sort: 'number',
+            original: value,
+            z: this.project(value),
+            negativeZero: value.isZero().and(value.isNegative()),
+          };
+        }
+        if (e.target === 'float32') {
+          this.queries.push({
+            loc,
+            message: 'Conversion to float32 loses precision. Use Math.fround',
+            formula: path.and(value.neq(fp.fround(value))),
+          });
+        }
+        // Conversion preserves the JS value. Retain the original term so
+        // round trips never need to invert a symbolic FP conversion.
+        return source.sort === 'float64' ? source : { ...fp.floating(value), integer: source };
+      }
+      case 'var': {
+        if (e.guard) {
+          const ok = predicate(env.get(e.guard)!, loc);
+          this.queries.push({
+            loc,
+            message: 'Record payload requires a successful result',
+            formula: path.and(ok.not()),
+          });
+        }
+        const value = env.get(e.name);
+        if (!value) throw new Unsupported(loc, 'Unknown variable ' + e.name);
+        return value;
+      }
+      case 'length':
+      case 'index': {
+        const a = this.arrays.get(e.name);
+        if (!a) throw new Unsupported(loc, 'Expected array parameter');
+        if (e.kind === 'length') return { sort: 'number', z: a.length };
+        const index = evaluate(e.index);
+        if (index.sort !== 'number') throw new Unsupported(loc, 'Expected number index');
+        this.queries.push({
+          loc,
+          message: 'Array index out of bounds',
+          formula: path.and(index.z.lt(0).or(index.z.ge(a.length))),
+        });
+        return a.read(index.z);
+      }
+      case 'quantifier': {
+        if (this.quantifierDepth >= 8 || ++this.quantifiers > 64)
+          throw new Unsupported(loc, 'Quantifier budget exceeded');
+        this.quantifierDepth++;
+        const first = this.queries.length;
+        const lower = evaluate(e.lower);
+        const upper = evaluate(e.upper);
+        if (lower.sort !== 'number' || upper.sort !== 'number')
+          throw new Unsupported(loc, 'Expected safe integer bounds');
+        const index = this.ctx.Int.const('bound' + this.fresh++);
+        const range = index.ge(lower.z).and(index.lt(upper.z));
+        const scope = new Map(env).set(e.name, { sort: 'number', z: index });
+        // Definedness queries use an arbitrary free index, even for exists.
+        // Bind it only in the predicate, never in the enclosing path.
+        const body = predicate(this.expr(e.body, scope, path.and(range)), e.body.loc);
+        this.quantifierDepth--;
+        for (let i = first; i < this.queries.length; i++) {
+          if ('assume' in this.queries[i]!) throw new Unsupported(loc, 'Impure quantified expression');
+        }
+        return bool(
+          e.op === 'forall' ? this.ctx.ForAll([index], range.implies(body)) : this.ctx.Exists([index], range.and(body)),
+        );
+      }
+      case 'unary': {
+        const v = evaluate(e.operand);
+        if (e.op === '!') return bool(predicate(v, loc).not());
+        if (v.sort === 'float64') {
+          if (e.op === '-') return fp.floating(v.z.neg());
+          throw new Unsupported(loc, 'Expected numeric negation');
+        }
+        if (e.op === '-' && v.sort !== 'boolean')
+          return {
+            sort: v.sort,
+            z: v.z.neg(),
+            negativeZero: v.sort === 'number' ? v.z.eq(0).and(minusZero(v).not()) : undefined,
+          };
+        throw new Unsupported(loc, 'Unsupported unary operation ' + e.op);
+      }
+      case 'binary': {
+        const a = evaluate(e.left);
+        if (e.op === '||' && a.sort === 'float64') {
+          const fallback = a.z.isZero().or(fp.classify('isNaN', a));
+          return select(this.ctx, fallback, evaluate(e.right, path.and(fallback)), a, loc);
+        }
+        if (e.op === '&&' || e.op === '||') {
+          const left = predicate(a, loc);
+          let right = predicate(evaluate(e.right, path.and(e.op === '&&' ? left : left.not())), loc);
+          // In a guarded property (t !== 0 || ...), the second operand can
+          // use the known value of t. Keep the original guard on all paths.
+          const guard = e.left;
+          if (
+            guard.kind === 'binary' &&
+            guard.op === (e.op === '||' ? '!==' : '===') &&
+            guard.left.kind === 'var' &&
+            guard.right.kind === 'literal' &&
+            guard.right.floating &&
+            (guard.right.value === 0 || guard.right.value === 1)
+          ) {
+            const term = env.get(guard.left.name);
+            if (term?.sort === 'float64') right = fp.specialize(right, term.z, guard.right.value);
+          }
+          return bool(e.op === '&&' ? left.and(right) : left.or(right));
+        }
+        const b = evaluate(e.right);
+        if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
+        if (a.sort === 'float64' || b.sort === 'float64') {
+          if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
+          // Structural equality lets the solver propagate literal inputs.
+          // Strict equality admits either signed zero and never matches NaN.
+          if ((e.op === '===' || e.op === '!==') && e.right.kind === 'literal' && e.right.floating) {
+            const equal = Number.isNaN(e.right.value)
+              ? this.ctx.Bool.val(false)
+              : e.right.value === 0
+                ? a.z.isZero()
+                : a.z.eq(b.z);
+            return bool(e.op === '===' ? equal : equal.not());
+          }
+          // Avoid bit-blasting a complete binary64 product for a sign check.
+          if (e.op === '<=' || e.op === '>=') {
+            const [lower, upper] = e.op === '<=' ? [a, b] : [b, a];
+            const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
+            if (upper.nonnegativeOrNaN && lower.z.eqIdentity(this.ctx.Float.zero(this.ctx.Float.sort64())))
+              return bool(fp.classify('isNaN', upper).not());
+            if (lower.atMostOneOrNaN && upper.z.eqIdentity(one)) return bool(fp.classify('isNaN', lower).not());
+            if (upper.atLeastMinusOneOrNaN && lower.z.eqIdentity(one.neg()))
+              return bool(fp.classify('isNaN', upper).not());
+          }
+          const test = fp.compare(e.op, a.z, b.z);
+          if (test) {
+            // In the safe-integer case use the same projection as a later
+            // narrowing. This keeps index and range proofs in integer arithmetic.
+            if (e.op !== 'is' && !!a.integer !== !!b.integer) {
+              const x = a.integer ? b : a;
+              if (!this.checkedIntegers.has(x.z.id())) return bool(test);
+              const left = a.integer?.z ?? this.project(a.z);
+              const right = b.integer?.z ?? this.project(b.z);
+              const exact = compareIntegers(e.op, left, right);
+              if (exact) return bool(this.ctx.If(fp.classify('isSafeInteger', x), exact, test));
+            }
+            return bool(test);
+          }
+          const result = fp.arithmetic(this.ctx, e.op, a, b);
+          if (result && e.op === '/' && a.integer && b.integer) {
+            // The largest finite quotient of two safe integers has magnitude
+            // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
+            result.finiteCondition = b.integer.z.neq(0);
+            result.nanCondition = a.integer.z.eq(0).and(b.integer.z.eq(0));
+          }
+          if (result) return result;
+          throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
+        }
+        if (e.op === '===') return bool(a.z.eq(b.z));
+        if (e.op === '!==') return bool(a.z.neq(b.z));
+        if (a.sort === 'boolean' || b.sort === 'boolean') throw new Unsupported(loc, 'Expected integers');
+        const comparison = compareIntegers(e.op, a.z, b.z);
+        if (comparison) return bool(comparison);
+        switch (e.op) {
+          case '+':
+            return this.arithmetic(
+              a.sort,
+              a.z.add(b.z),
+              path,
+              loc,
+              a.sort === 'number' ? minusZero(a).and(minusZero(b)) : undefined,
+            );
+          case '-':
+            return this.arithmetic(
+              a.sort,
+              a.z.sub(b.z),
+              path,
+              loc,
+              a.sort === 'number' ? minusZero(a).and(b.z.eq(0)).and(minusZero(b).not()) : undefined,
+            );
+          case '*':
+            return this.arithmetic(
+              a.sort,
+              a.z.mul(b.z),
+              path,
+              loc,
+              a.sort === 'number'
+                ? a.z
+                    .eq(0)
+                    .or(b.z.eq(0))
+                    .and(signed(a).xor(signed(b)))
+                : undefined,
+            );
+          case '/':
+          case '%': {
+            if (
+              a.sort === 'number' &&
+              e.op === '%' &&
+              e.right.kind === 'literal' &&
+              typeof e.right.value === 'number' &&
+              e.right.value > 0
+            ) {
+              const divisor = e.right.value;
+              const z = this.ctx.If(a.z.lt(0), a.z.neg().mod(divisor).neg(), a.z.mod(divisor));
+              return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
+            }
+            if (a.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint division');
+            this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+            // SMT integer division rounds differently from JS for negatives.
+            const abs = (x: Arith) => this.ctx.If(x.lt(0), x.neg(), x);
+            const mag = abs(a.z).div(abs(b.z));
+            const quotient = this.ctx.If(a.z.lt(0).xor(b.z.lt(0)), mag.neg(), mag);
+            return { sort: 'bigint', z: e.op === '/' ? quotient : a.z.sub(quotient.mul(b.z)) };
+          }
+          default:
+            throw new Unsupported(loc, 'Unsupported operator ' + e.op);
+        }
+      }
+      case 'conditional': {
+        const test = predicate(evaluate(e.test), loc);
+        return select(this.ctx, test, evaluate(e.yes, path.and(test)), evaluate(e.else, path.and(test.not())), loc);
+      }
+      case 'math': {
+        // Classification never coerces its argument. Evaluate it even when
+        // its static sort determines the answer, to check intermediate safety.
+        if (['isNaN', 'isFinite', 'isInteger', 'isSafeInteger'].includes(e.method)) {
+          const value = evaluate(e.args[0]);
+          if (value.sort === 'float64') {
+            if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
+            return bool(fp.classify(e.method, value));
+          }
+          return bool(this.ctx.Bool.val(value.sort === 'number' && e.method !== 'isNaN'));
+        }
+        const terms = e.args.map((arg) => evaluate(arg));
+        if (terms[0]?.sort === 'float64') {
+          const args = terms.map((term) => {
+            if (term.sort !== 'float64') throw new Unsupported(loc, 'Expected binary64 operands');
+            return term.z;
+          });
+          if (e.method === 'sqrt') return fp.sqrt(terms[0]);
+          if (fp.trigArity(e.method)) {
+            this.fresh++;
+            return fp.trig(this.ctx, e.method, args);
+          }
+          const value = e.method === 'fround' ? fp.fround(args[0]) : fp.math(this.ctx, e.method, args);
+          if (!value) throw new Unsupported(loc, 'Unsupported float64 Math.' + e.method);
+          // Extrema select an input unless any argument is NaN.
+          if (e.method === 'min' || e.method === 'max') {
+            const inputs = terms as fp.FloatTerm[];
+            return {
+              ...fp.floating(value),
+              ...fp.unitBounds(this.ctx, e.method, inputs),
+              nanCondition: this.ctx.Or(...inputs.map((t) => fp.classify('isNaN', t))),
+            };
+          }
+          if (e.method === 'abs')
+            return {
+              ...fp.floating(value),
+              nonnegativeOrNaN: true,
+              atLeastMinusOneOrNaN: true,
+              atMostOneOrNaN: terms[0].atLeastMinusOneOrNaN && terms[0].atMostOneOrNaN,
+              nanCondition: fp.classify('isNaN', terms[0]),
+            };
+          return fp.floating(value);
+        }
+        const integers = terms.map((term) => {
+          if (term.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
+          return term;
+        });
+        const args = integers.map((term) => term.z);
+        const [a, b] = args;
+        const choose = this.ctx.If;
+        let z: Arith;
+        switch (e.method) {
+          case 'abs':
+            z = choose(a.lt(0), a.neg(), a);
+            break;
+          case 'min':
+            z = args.reduce((x, y) => choose(x.lt(y), x, y));
+            break;
+          case 'max':
+            z = args.reduce((x, y) => choose(x.gt(y), x, y));
+            break;
+          case 'imul':
+            // Shift before taking the modulus to produce a signed 32-bit result.
+            z = a
+              .mul(b)
+              .add(2 ** 31)
+              .mod(2 ** 32)
+              .sub(2 ** 31);
+            break;
+          case 'clz32': {
+            const bits = a.mod(2 ** 32);
+            z = this.ctx.Int.val(32);
+            for (let i = 0; i < 32; i++) z = choose(bits.ge(2 ** i), this.ctx.Int.val(31 - i), z);
+            break;
+          }
+          case 'sign':
+            z = choose(a.lt(0), this.ctx.Int.val(-1), choose(a.gt(0), this.ctx.Int.val(1), this.ctx.Int.val(0)));
+            break;
+          case 'floor':
+          case 'ceil':
+          case 'trunc':
+          case 'round':
+            z = a;
+            break;
+          default:
+            throw new Unsupported(loc, 'Unknown Math intrinsic');
+        }
+        let negativeZero: Bool | undefined;
+        if (['sign', 'floor', 'ceil', 'trunc', 'round'].includes(e.method)) negativeZero = integers[0].negativeZero;
+        if (e.method === 'min' || e.method === 'max') {
+          const signs = integers.map(signed);
+          negativeZero = z.eq(0).and(e.method === 'min' ? this.ctx.Or(...signs) : this.ctx.And(...signs));
+        }
+        return { sort: 'number', z, negativeZero };
+      }
+      case 'external': {
+        const result = this.external(e, env, path);
+        if (!result) throw new Unsupported(loc, 'Expected a non-void external method');
+        return result;
+      }
+      case 'read': {
+        const length = env.get(e.name + '.' + (e.spec.lengthField ?? 'length'));
+        const offset = evaluate(e.offset);
+        const endian = e.littleEndian && predicate(evaluate(e.littleEndian), e.littleEndian.loc);
+        if (length?.sort !== 'number' || offset.sort !== 'number')
+          throw new Unsupported(loc, 'Expected numeric offset and length');
+        this.queries.push({
+          loc,
+          message: 'Read out of bounds: ' + e.method,
+          formula: path.and(offset.z.lt(0).or(offset.z.add(e.spec.width).gt(length.z))),
+        });
+        if (e.method === 'indexed read') {
+          return { sort: 'number', z: this.cell(e.name, offset.z, e.spec.min, e.spec.max) };
+        }
+        if (e.spec.encoding) {
+          return { sort: 'number', z: decode(this.ctx, e.spec, offset.z, endian, (i) => this.cell(e.name, i, 0, 255)) };
+        }
+        const result = this.ctx.Int.const('read' + this.fresh++);
+        this.queries.push({
+          source: { kind: 'read', name: e.name + '.' + e.method },
+          assume: path.implies(result.ge(e.spec.min).and(result.le(e.spec.max))),
+        });
+        return { sort: 'number', z: result };
+      }
+      case 'increase': {
+        const input = evaluate(e.operand);
+        if (input.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint callback input');
+        // Each invocation can make a different jump. Even inlining the helper
+        // must not specialize it to the concrete function supplied by a caller.
+        const z = this.ctx.Int.const('increase' + this.fresh++);
+        this.queries.push({
+          source: { kind: 'callback', name: 'IncreasingBigInt' },
+          assume: path.implies(z.gt(input.z)),
+        });
+        return { sort: 'bigint', z };
+      }
+      case 'call': {
+        const fn = this.functions.find((f) => f.name === e.name);
+        if (!fn) throw new Unsupported(loc, 'Unknown function ' + e.name);
+        // Evaluate all arguments in caller scope before rebinding array names.
+        const caller = this.arrays;
+        const arrays: typeof caller = new Map();
+        const args = e.args.map((x, i): Term => {
+          const param = fn.params[i];
+          if (!param || !isArray(param.sort)) return evaluate(x);
+          const value = x.kind === 'var' ? caller.get(x.name) : undefined;
+          if (!value || value.sort + '[]' !== param.sort) throw new Unsupported(x.loc, 'Incorrect array argument');
+          arrays.set(param.name, value);
+          return { sort: 'number', z: value.length };
+        });
+        // Arguments belong to the caller. Only calls in the callee consume
+        // another level, even when the callee itself has no postconditions.
+        this.callDepth++;
+        this.arrays = arrays;
+        try {
+          if (fn.spec) {
+            const statement = fn.body[0];
+            if (fn.body.length !== 1 || statement?.kind !== 'return')
+              throw new Unsupported(loc, 'Expected a single specification expression');
+            const scope: Env = new Map(fn.params.map((p, i) => [p.name, args[i]!]));
+            return this.expr(statement.expr, scope, path);
+          }
+          if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
+          const { result, output } = this.invoke(fn, args, path, loc);
+          if (fn.fields) {
+            if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
+            fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
+          }
+          return result;
+        } finally {
+          this.callDepth--;
+          this.arrays = caller;
+        }
+      }
+    }
+  }
+
+  private loop(stmt: Extract<Stmt, { kind: 'while' }>, env: Env, path: Bool, exits: Exit[]): Bool {
+    const { test, body, decreases, invariants, inferred } = stmt;
+    // Only publish inferred expressions in evidence for a completely verified function.
+    // Failure, unknown and certificate paths all use the annotation request.
+    const clause = (key: keyof typeof inferred, message: string) =>
+      inferred[key]
+        ? {
+            message:
+              'Supply an explicit loop ' +
+              (key === 'invariant' ? 'invariant' : 'decreases clause') +
+              ' (' +
+              message +
+              ')',
+            suggestion: message + ' (inferred ' + inferred[key] + ')',
+          }
+        : { message };
+    const establish = (scope: Env, guard: Bool, message: string) => {
+      for (const inv of invariants) {
+        const check = predicate(this.expr(inv, scope, guard), inv.loc);
+        this.queries.push({
+          loc: inv.loc,
+          ...clause('invariant', message),
+          formula: guard.and(check.not()),
+        });
+        guard = guard.and(check);
+      }
+    };
+    establish(env, path, 'Loop invariant failed on entry');
+
+    // Forget exactly the outer locals that could change during any iteration.
+    // Preserve the entry path, which constrains inputs and unchanged locals.
+    const modified = new Set<string>();
+    const visit = (items: Stmt[]) => {
+      for (const item of items) {
+        if (item.kind === 'assign') modified.add(item.name);
+        if (item.kind === 'while') visit(item.body);
+        if (item.kind === 'if') {
+          visit(item.yes);
+          visit(item.else);
+        }
+      }
+    };
+    visit(body);
+    for (const name of modified) {
+      const old = env.get(name);
+      if (!old) continue;
+      const symbol = 'loop' + this.fresh++;
+      const fresh = this.symbol(old.sort, symbol);
+      if (fresh.sort === 'number') path = path.and(safe(fresh.z));
+      env.set(name, fresh);
+    }
+    for (const inv of invariants) {
+      // Definedness of the invariant is proved on entry and after the body.
+      // Avoid requiring it to be defined on arbitrary non-invariant states.
+      path = path.and(predicate(this.expr(inv, env, this.ctx.Bool.val(false)), inv.loc));
+    }
+    const condition = predicate(this.expr(test, env, path), test.loc);
+    const running = path.and(condition);
+    const before = this.expr(decreases, env, running);
+    if (before.sort === 'boolean' || before.sort === 'float64')
+      throw new Unsupported(decreases.loc, 'Expected integer loop measure');
+    this.queries.push({
+      loc: decreases.loc,
+      ...clause('decreases', 'Loop measure may be negative'),
+      formula: running.and(before.z.lt(0)),
+    });
+    const next = new Map(env);
+    // Only the back edge owes preservation and progress. Returns carry
+    // their own guard to the function postconditions, even in nested loops.
+    const end = this.block(body, next, running, exits);
+    establish(next, end, 'Loop invariant not preserved');
+    const after = this.expr(decreases, next, end);
+    if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
+    this.queries.push({
+      loc: decreases.loc,
+      ...clause('decreases', 'Loop measure did not strictly decrease'),
+      formula: end.and(after.z.ge(before.z)),
+    });
+    return path.and(condition.not());
+  }
+
+  // Only assignments to outer bindings escape a block. Merge them on
+  // fallthrough and keep early returns as separate guarded outcomes.
+  private block(body: Stmt[], parent: Env, path: Bool, exits: Exit[]): Bool {
+    const env = new Map(parent);
+    for (const stmt of body) {
+      if (stmt.kind === 'if') {
+        const test = predicate(this.expr(stmt.test, env, path), stmt.loc);
+        const left = new Map(env),
+          right = new Map(env);
+        const yes = this.block(stmt.yes, left, path.and(test), exits);
+        const no = this.block(stmt.else, right, path.and(test.not()), exits);
+        for (const name of env.keys()) {
+          const a = left.get(name)!,
+            b = right.get(name)!;
+          if (a !== b) env.set(name, select(this.ctx, test, a, b, stmt.loc));
+        }
+        path = yes.or(no);
+        continue;
+      }
+      if (stmt.kind === 'while') {
+        path = this.loop(stmt, env, path, exits);
+        continue;
+      }
+      if (stmt.kind === 'external') {
+        this.external(stmt, env, path);
+        continue;
+      }
+      const value = this.expr(stmt.expr, env, path);
+      if (stmt.kind === 'lemma') continue;
+      if (stmt.kind === 'return') {
+        exits.push({ path, result: value, fields: stmt.fields?.map((x) => this.expr(x, env, path)) });
+        return this.ctx.Bool.val(false);
+      }
+      if ('name' in stmt) {
+        env.set(stmt.name, value);
+      } else {
+        const test = predicate(value, stmt.loc);
+        this.queries.push({
+          loc: stmt.loc,
+          message: stmt.refinement ? 'Type invariant failed: ' + stmt.refinement : 'Assertion failed',
+          formula: path.and(test.not()),
+        });
+        path = path.and(test);
+      }
+    }
+    for (const name of parent.keys()) parent.set(name, env.get(name)!);
+    return path;
+  }
+
+  private preconditions(fn: Pick<Fn, 'name' | 'requires'>, env: Env, path: Bool, call?: Location) {
+    for (const e of fn.requires) {
+      const test = predicate(this.expr(e, env, path), e.loc);
+      if (call) {
+        this.queries.push({
+          loc: call,
+          message: 'Precondition failed calling ' + fn.name,
+          formula: path.and(test.not()),
+        });
+      }
+      path = path.and(test);
+    }
+    return path;
+  }
+
+  private external(call: ExternalCall, caller: Env, path: Bool): Term | undefined {
+    const { spec, receiver, loc } = call;
+    const env: Env = new Map();
+    // Bind actuals once, in caller scope. Receiver fields and backing bytes
+    // are stable by the pack contract, even across void commands.
+    call.args.forEach((arg, i) => env.set(spec.params[i]!.name, this.expr(arg, caller, path)));
+    for (const field of spec.fields) {
+      const value = caller.get(receiver + '.' + field);
+      if (!value) throw new Unsupported(loc, 'Unknown receiver field ' + field);
+      env.set('this.' + field, value);
+    }
+    path = this.preconditions(spec, env, path, loc);
+    if (spec.sort === 'void') return;
+    if (spec.name === 'Math.sqrt' && spec.sort === 'float64' && spec.params.length === 1) {
+      this.hasExpensiveMath = true;
+      const value = env.get(spec.params[0].name);
+      if (value?.sort === 'float64') return fp.sqrt(value);
+    }
+    const method = spec.name.slice('Math.'.length);
+    const abstractTrig =
+      spec.name.startsWith('Math.') &&
+      spec.sort === 'float64' &&
+      spec.params.length > 0 &&
+      spec.params.length === fp.trigArity(method) &&
+      spec.params.every((p) => p.sort === 'float64');
+    if (abstractTrig) this.hasExpensiveMath = true;
+    const result = abstractTrig
+      ? fp.trig(
+          this.ctx,
+          method,
+          spec.params.map((p) => (env.get(p.name) as fp.FloatTerm).z),
+        )
+      : this.symbol(this.termSort(spec.sort), 'external' + this.fresh);
+    this.fresh++;
+    if (result.sort === 'number')
+      this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
+    env.set('result', result);
+    for (const post of spec.ensures) {
+      const test = predicate(this.expr(post, env, path), post.loc);
+      this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(test) });
+    }
+    return result;
+  }
+
+  private invoke(fn: Fn, args: Term[], path: Bool, call?: Location): { result: Term; output: Term[] } {
+    const output: Term[] = [];
+    const loc = call ?? fn.loc;
+    const entry = path;
+    const postScope = (name: string, value: Term) => {
+      const scope = new Map(env).set(name, value);
+      fn.fields?.forEach((field, i) => scope.set(name + '.' + field.name, output[i]));
+      return scope;
+    };
+    // Even when a summary is available, each internal edge must descend
+    // from the caller's entry rank before using the induction hypothesis.
+    const group = this.groups.get(fn.name)!;
+    const previous = this.measures.get(group);
+    if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
+    const env: Env = new Map();
+    fn.params.forEach(({ name, sort }, i) => {
+      const arg = args[i]!;
+      if (isArray(sort)) return;
+      if (arg.sort !== this.termSort(sort)) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
+      env.set(name, arg);
+    });
+    path = this.preconditions(fn, env, path, call);
+    if (!call && fn.requires.length) {
+      this.queries.push({
+        loc,
+        message: 'Unsatisfiable preconditions',
+        formula: path,
+        expectSat: true,
+      });
+    }
+    // Measured functions keep their induction boundary.
+    const inline = this.options.inlineCalls && this.callDepth === 1 && !fn.decreases && !fn.lemma;
+    const summary = call && !fn.spec && fn.ensures.length > 0 && !inline;
+    if (fn.decreases && (previous || !summary)) {
+      const rank = this.expr(fn.decreases, env, path);
+      if (rank.sort === 'boolean' || rank.sort === 'float64')
+        throw new Unsupported(fn.decreases.loc, 'Expected integer recursion measure');
+      this.queries.push({
+        loc: fn.decreases.loc,
+        message: 'Function measure may be negative',
+        formula: path.and(rank.z.lt(0)),
+      });
+      if (previous) {
+        this.queries.push({
+          loc,
+          message: 'Recursive call did not strictly decrease',
+          formula: path.and(rank.z.ge(previous)),
+        });
+      } else this.measures.set(group, rank.z);
+    }
+    // A proven callee, or a smaller legal recursive call by induction,
+    // supplies exactly its declared guarantees. Assumptions enter the solver
+    // only after the precondition and termination obligations above.
+    if (previous || summary) {
+      for (const field of fn.fields ?? []) {
+        const term = this.symbol(this.termSort(field.sort), 'field' + this.fresh++);
+        if (term.sort === 'number') this.queries.push({ assume: path.implies(safe(term.z)) });
+        output.push(term);
+      }
+      const symbol = 'result' + this.fresh++;
+      const result = this.symbol(this.termSort(fn.sort), symbol);
+      if (fn.sort === 'float32' && result.sort === 'float64')
+        this.queries.push({
+          source: { kind: 'callee', name: fn.name },
+          assume: path.implies(result.z.eq(fp.fround(result.z))),
+        });
+      if (result.sort === 'number')
+        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(safe(result.z)) });
+      for (const post of fn.ensures) {
+        const scope = postScope(post.result, result);
+        const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
+        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(test) });
+      }
+      return { result, output };
+    }
+    const exits: Exit[] = [];
+    const fallthrough = this.block(fn.body, new Map(env), path, exits);
+    if (!exits.length) throw new Unsupported(loc, 'Missing return');
+    this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
+    let result = exits[0]!.result;
+    // Carry each projection through the same branch and call boundary.
+    fn.fields?.forEach((_, i) => {
+      let term = exits[0].fields![i];
+      for (const exit of exits.slice(1)) term = select(this.ctx, exit.path, exit.fields![i], term, loc);
+      output.push(term);
+    });
+    for (const exit of exits) {
+      if (exit.result.sort !== this.termSort(fn.sort)) throw new Unsupported(loc, 'Incorrect return type');
+      if (exit !== exits[0]) result = select(this.ctx, exit.path, exit.result, result, loc);
+    }
+    path = this.ctx.Or(...exits.map((exit) => exit.path));
+    for (const post of fn.ensures) {
+      const scope = postScope(post.result, result);
+      // Dependencies were proved separately, with their own inlining depth.
+      // Keep those guarantees when nested calls revert to weaker summaries.
+      if (inline) {
+        const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
+        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(test) });
+        continue;
+      }
+      // Keep expensive floating-point arithmetic on its own return path.
+      // A guard proving an endpoint result should not need to solve a division
+      // on another path. Calls still receive the merged result above.
+      const cases = result.sort === 'float64' ? exits : [{ path, result }];
+      for (const exit of cases) {
+        scope.set(post.result, exit.result);
+        const test = predicate(this.expr(post.expr, scope, exit.path), post.expr.loc);
+        this.queries.push({
+          loc: post.expr.loc,
+          message: post.refinement ? 'Return type invariant failed: ' + post.refinement : 'Postcondition failed',
+          formula: exit.path.and(test.not()),
+          result: fn.fields ? undefined : exit.result,
+          fields: fn.fields && output,
+        });
+      }
+    }
+    if (!call && fn.growthObligation) {
+      const input = args[0];
+      if (input?.sort !== 'bigint' || result.sort !== 'bigint')
+        throw new Unsupported(fn.growthObligation, 'Expected bigint callback');
+      this.queries.push({
+        loc: fn.growthObligation,
+        message: 'Callback obligation failed: ' + fn.name + ' must return more than its input',
+        formula: path.and(result.z.le(input.z)),
+        result,
+      });
+    }
+    // At call sites the symbolic values at loop exits are fresh symbols.
+    // Restrict their use to actual return paths, only if this call ran.
+    if (call) this.queries.push({ assume: entry.implies(path) });
+    this.measures.delete(group);
+    return { result, output };
+  }
+
+  async check(fn: Fn, goals?: GoalEvidence[], tape?: ProofTape): Promise<Diagnostic | undefined> {
+    let path = this.ctx.Bool.val(true);
+    const args = fn.params.map(({ name, sort, range }, i): Term => {
+      const symbol = 'p' + i;
+      if (sort === 'float64' || sort === 'float32') {
+        const z = this.ctx.Float.const(symbol, this.ctx.Float.sort64());
+        if (sort === 'float32') path = path.and(z.eq(fp.fround(z)));
+        return fp.floating(z);
+      }
+      if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
+      const z = this.ctx.Int.const(symbol);
+      if (sort === 'number') path = path.and(safe(z));
+      if (range) {
+        const bounds = z.ge(range.min).and(z.le(range.max));
+        if (goals) this.queries.push({ source: { kind: 'field', name }, assume: bounds });
+        else path = path.and(bounds);
+      }
+      if (isArray(sort)) {
+        // Z3's sort() constructs a logical sort, unrelated to Array.prototype.sort.
+        // oxlint-disable-next-line unicorn/no-array-sort
+        const intSort = this.ctx.Int.sort();
+        if (sort === 'float64[]' || sort === 'float32[]') {
+          const values = this.ctx.Array.const('cells' + i, intSort, this.ctx.Float.sort64());
+          this.arrays.set(name, {
+            length: z,
+            sort: sort === 'float32[]' ? 'float32' : 'float64',
+            read: (index) => fp.floating(sort === 'float32[]' ? fp.fround(values.select(index)) : values.select(index)),
+          });
+        } else {
+          const values = this.ctx.Array.const('cells' + i, intSort, intSort);
+          // oxlint-disable-next-line unicorn/no-array-sort
+          const signs = this.ctx.Array.const('signs' + i, intSort, this.ctx.Bool.sort());
+          this.arrays.set(name, {
+            length: z,
+            sort: sort === 'bigint[]' ? 'bigint' : 'number',
+            read: (index) => {
+              const raw = values.select(index);
+              if (sort === 'bigint[]') return { sort: 'bigint', z: raw };
+              // Project pointwise, including under bounded quantifiers.
+              const value = this.ctx.If(safe(raw), raw, this.ctx.Int.val(0));
+              return { sort: 'number', z: value, negativeZero: value.eq(0).and(signs.select(index)) };
+            },
+          });
+        }
+        path = path.and(z.ge(0)).and(z.le(0xffffffff));
+        return { sort: 'number', z };
+      }
+      return this.symbol(sort, symbol);
+    });
+    this.invoke(fn, args, path);
+
+    const { requireCertificates } = this.options;
+    const assumptions: Assumption[] = [];
+    const solver = new this.ctx.Solver();
+    let retry: typeof solver | undefined;
+    let witness: Model | undefined;
+    try {
+      // Alias-sensitive binary64 checks can exceed three seconds on CI.
+      // Give isolated proofs more time without relaxing any obligation.
+      const budget = this.options.isolated ? 10000 : 3000;
+      solver.set('timeout', budget);
+      let goal = 0;
+      const record = async (q: Query) =>
+        goals?.push({
+          ...q.loc,
+          ...(!q.expectSat && { support: await support(q.formula, assumptions) }),
+          violation: q.suggestion ?? q.message,
+          result: q.expectSat ? 'sat' : 'unsat',
+          method: requireCertificates && !q.expectSat ? 'checked-linear-certificate' : 'solver',
+        });
+      for (const q of this.queries) {
+        if ('assume' in q) {
+          solver.add(q.assume);
+          if (requireCertificates || goals) assumptions.push(q);
+          continue;
+        }
+        goal++;
+        if (tape?.replay) {
+          const reason = tape.step(
+            fn.loc.file,
+            fn.name,
+            goal,
+            [...assumptions.map((a) => a.assume), q.formula],
+            !!q.expectSat,
+          );
+          if (reason) return { ...q.loc, message: reason + ' for ' + q.message };
+          // Only feasibility still uses the solver during replay.
+          if (!q.expectSat) continue;
+        }
+        const attempt = async <T extends string>(
+          strategy: QueryTiming['strategy'],
+          timeoutMs: number,
+          run: () => Promise<T>,
+        ) => {
+          if (!this.options.onQuery) return run();
+          const start = performance.now();
+          const outcome = await run();
+          this.options.onQuery({
+            ...q.loc,
+            functionName: fn.name,
+            goal,
+            category: q.expectSat ? 'feasibility' : 'obligation',
+            message: q.message,
+            strategy,
+            timeoutMs,
+            elapsedMs: performance.now() - start,
+            outcome,
+          });
+          return outcome;
+        };
+        if (
+          !requireCertificates &&
+          !q.expectSat &&
+          this.hasExpensiveMath &&
+          (await attempt('boolean', 100, async () =>
+            (await fp.booleanContradiction(q.formula)) ? 'unsat' : 'fallback',
+          )) === 'unsat'
+        ) {
+          if (goals) await record(q);
+          continue;
+        }
+        solver.push();
+        // Simplify repeated FP expressions before bit-blasting. Certificate
+        // checking below always uses the original obligation.
+        solver.add(
+          this.options.isolated && !requireCertificates ? ((await this.ctx.simplify(q.formula)) as Bool) : q.formula,
+        );
+        // Finding one model is enough for a non-vacuity check. Try unit
+        // inputs before bit-blasting products of many symbolic coordinates.
+        // A float32 parameter also introduces a binary32 round-trip
+        // constraint. Guarded float indices can also make finding a single
+        // feasible value expensive because of the integer projection.
+        // Never carry the extra constraints into the guarantee checks.
+        if (
+          !tape &&
+          q.expectSat &&
+          (this.checkedIntegers.size > 0 ||
+            fn.params.some((p) => p.sort === 'float32') ||
+            args.filter((a) => a.sort === 'float64').length >= 4)
+        ) {
+          const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
+          const sample = new this.ctx.Solver();
+          try {
+            sample.set('timeout', 250);
+            sample.add(solver.assertions());
+            for (const arg of args) if (arg.sort === 'float64') sample.add(arg.z.eq(one));
+            if ((await attempt('sample', 250, () => sample.check())) === 'sat') {
+              witness?.release();
+              witness = sample.model();
+              if (goals) await record(q);
+              solver.pop();
+              continue;
+            }
+          } finally {
+            sample.release();
+          }
+        }
+        let status = await attempt('solver', budget, () => solver.check());
+        if (status === 'sat' && q.expectSat) {
+          witness?.release();
+          witness = solver.model();
+        }
+        // After a timeout, try a concrete violation at unit inputs or at the
+        // precondition witness. Keep the original query and all assumptions,
+        // leaving alias choices symbolic. Restricted unsat proves nothing.
+        if (status === 'unknown' && !q.expectSat && args.some((arg) => arg.sort === 'float64')) {
+          const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
+          for (const sample of witness ? [undefined, witness] : [undefined]) {
+            retry?.release();
+            retry = new this.ctx.Solver();
+            retry.set('timeout', 500);
+            retry.add(solver.assertions());
+            for (const arg of args)
+              if (arg.sort === 'float64') retry.add(arg.z.eq(sample ? sample.eval(arg.z, true) : one));
+            if ((await attempt('retry', 500, () => retry!.check())) === 'sat') {
+              status = 'sat';
+              break;
+            }
+          }
+        }
+        if (status === 'unknown') return { ...q.loc, message: 'Inconclusive solver result for ' + q.message };
+        if (status === 'sat' && !q.expectSat) {
+          const model = (retry ?? solver).model();
+          try {
+            const counterexample = Object.fromEntries(
+              fn.params.map(({ name }, i) => [
+                this.arrays.has(name) ? name + '.length' : name,
+                display(this.ctx, model, args[i]!),
+              ]),
+            );
+            q.fields?.forEach((value, i) => {
+              const field = fn.fields![i];
+              if (field.payload && counterexample['$result.ok'] === 'false') return;
+              counterexample['$result.' + field.name] = display(this.ctx, model, value);
+            });
+            if (q.result) {
+              let key = '$result';
+              while (Object.hasOwn(counterexample, key)) key = '$' + key;
+              counterexample[key] = display(this.ctx, model, q.result);
+            }
+            const abstract = this.fresh > 0 || this.arrays.size > 0 || fn.params.some((p) => p.range);
+            return { ...q.loc, message: q.message, counterexample, ...(abstract ? { abstract: true } : {}) };
+          } finally {
+            model.release();
+          }
+        }
+        if (status === 'unsat' && q.expectSat) return { ...q.loc, message: q.message };
+        if (tape && !tape.replay) {
+          const reason = tape.step(
+            fn.loc.file,
+            fn.name,
+            goal,
+            [...assumptions.map((a) => a.assume), q.formula],
+            !!q.expectSat,
+          );
+          if (reason) return { ...q.loc, message: reason + ' for ' + q.message };
+        }
+        if (
+          !tape &&
+          requireCertificates &&
+          status === 'unsat' &&
+          !certifyUnsat([...assumptions.map((a) => a.assume), q.formula])
+        )
+          return { ...q.loc, message: 'No checked linear certificate for ' + q.message };
+        if (goals) await record(q);
+        solver.pop();
+      }
+    } finally {
+      witness?.release();
+      retry?.release();
+      solver.release();
+    }
+  }
+}
+
+// Specification functions can be referenced from any contract.
+export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
+  const calls = new Map<string, Location>();
+  function expr(e: Expr) {
+    visit?.(e);
+    switch (e.kind) {
+      case 'external':
+      case 'math':
+        e.args.forEach(expr);
+        break;
+      case 'read':
+        expr(e.offset);
+        if (e.littleEndian) expr(e.littleEndian);
+        break;
+      case 'quantifier':
+        expr(e.lower);
+        expr(e.upper);
+        expr(e.body);
+        break;
+      case 'call':
+        calls.set(e.name, e.loc);
+        if (e.callback) calls.set(e.callback.name, e.callback.loc);
+        e.args.forEach(expr);
+        break;
+      case 'binary':
+        expr(e.left);
+        expr(e.right);
+        break;
+      case 'increase':
+      case 'unary':
+      case 'convert':
+        expr(e.operand);
+        break;
+      case 'conditional':
+        expr(e.test);
+        expr(e.yes);
+        expr(e.else);
+        break;
+      case 'index':
+        expr(e.index);
+        break;
+    }
+  }
+  function stmt(s: Stmt) {
+    if (s.kind === 'while') {
+      expr(s.test);
+      s.invariants.forEach(expr);
+      expr(s.decreases);
+      s.body.forEach(stmt);
+    } else if (s.kind === 'if') {
+      expr(s.test);
+      s.yes.forEach(stmt);
+      s.else.forEach(stmt);
+    } else if (s.kind === 'external') expr(s);
+    else {
+      expr(s.expr);
+      if (s.kind === 'return') s.fields?.forEach(expr);
+    }
+  }
+  fn.requires.forEach(expr);
+  fn.ensures.forEach((post) => expr(post.expr));
+  if (fn.decreases) expr(fn.decreases);
+  fn.body.forEach(stmt);
+  return calls;
+}
+
+export async function solve(
+  functions: Fn[],
+  options: Options = {},
+  {
+    pass,
+    review,
+    evidence,
+    tape,
+  }: { tape?: ProofTape; pass?: ProofPass; review?: ReviewCase[]; evidence?: Map<string, GoalEvidence[]> } = {},
+): Promise<Report> {
+  const ctx = await getContext();
+  const report: Report = { verified: [], diagnostics: [] };
+  const calls = new Map(functions.map((fn) => [fn, dependencies(fn)]));
+  const ordered = callGroups(functions, calls);
+  const groups = new Map<string, Fn[]>();
+  for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
+  const proofs = new Map<Fn[], Proof>();
+  const verified = new Set<Fn[]>();
+  for (const members of ordered) {
+    const inputs: Proof[] = [];
+    try {
+      for (const fn of members) {
+        if (members.length > 1) {
+          if (fn.spec || fn.callback)
+            throw new Unsupported(fn.loc, 'Mutual recursion requires first-order functions or lemmas');
+          // Contracts and ranks must have a meaning independent of the
+          // hypothesis currently being established.
+          for (const [name, loc] of dependencies({ ...fn, body: [] })) {
+            if (groups.get(name) === members) throw new Unsupported(loc, 'Circular induction contract or measure');
+          }
+        }
+        for (const [name, loc] of calls.get(fn)!) {
+          const target = groups.get(name);
+          if (!target) throw new Unsupported(loc, 'Unknown function ' + name);
+          if (target === members) {
+            if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + fn.name + ' requires decreases');
+            continue;
+          }
+          if (!verified.has(target)) throw new Unsupported(loc, 'Unverified callee ' + name);
+          if (pass) inputs.push(proofs.get(target)!);
+        }
+      }
+      const goals = new Map<string, GoalEvidence[]>();
+      const check = async () => {
+        for (const fn of members) {
+          const items: GoalEvidence[] | undefined = evidence && [];
+          const diagnostic = await new Execution(ctx, functions, options, groups).check(fn, items, tape);
+          if (diagnostic) return diagnostic;
+          if (items) goals.set(fn.name, items);
+        }
+      };
+      const { diagnostic, proof } = pass
+        ? await pass.prove(members, inputs, check)
+        : { diagnostic: await check(), proof: undefined };
+      if (diagnostic) {
+        report.diagnostics.push(diagnostic);
+        continue;
+      }
+      // Publish nothing from a failed group, even if earlier members passed.
+      if (proof) proofs.set(members, proof);
+      verified.add(members);
+      for (const [name, items] of goals) evidence!.set(name, items);
+      report.verified.push(...members.map((fn) => fn.name));
+    } catch (error) {
+      if (!(error instanceof Unsupported)) throw error;
+      report.diagnostics.push({ ...error.loc, message: error.message });
+    }
+  }
+  if (review && !report.diagnostics.length) {
+    for (const fn of functions) {
+      // Isolated methods can encode writes as synthetic return values.
+      if (options.isolated && fn.name.includes('$')) continue;
+      const cases = await reviewFunction(fn, async (variant) => {
+        try {
+          return await new Execution(ctx, functions, options, groups).check(variant);
+        } catch (error) {
+          if (!(error instanceof Unsupported)) throw error;
+          return { ...error.loc, message: error.message };
+        }
+      });
+      review.push(...cases);
+    }
+  }
+  return report;
+}

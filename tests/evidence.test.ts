@@ -3,11 +3,11 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, createVerificationSession, verifyWithEvidence } from '../src/verify.js';
+import { compile, createVerificationSession, verifyWithEvidence } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-evidence-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const cli = ['--import', 'tsx', 'src/cli.ts'];
+const cli = ['--import', 'tsx', 'packages/cli/src/cli.ts'];
 const clamp = 'examples/native/clamp.rts';
 
 test('distinguishes precondition witnesses from certified goals at original source positions', () => {

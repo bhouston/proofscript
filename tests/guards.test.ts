@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile } from '../src/verify.js';
+import { compile } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-guards-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -108,7 +108,7 @@ test('unsupported proofs and external object parameters block all emission', asy
 });
 
 test('CLI reports array scans and rejects checked exports on check', () => {
-  const cli = ['--import', 'tsx', 'src/cli.ts'];
+  const cli = ['--import', 'tsx', 'packages/cli/src/cli.ts'];
   const output = execFileSync(process.execPath, [...cli, 'build', '--checked-exports', '--outDir', dir, samples], {
     encoding: 'utf8',
   });

@@ -3,4 +3,4 @@ allowBuilds:
   esbuild: true
 
 packages:
-  - website
+  - 'packages/*'

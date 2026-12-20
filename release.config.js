@@ -1,0 +1,42 @@
+import { execFileSync } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+// Publish core first so the CLI's workspace:* range resolves to the same release.
+const packages = ['packages/core', 'packages/cli'];
+
+export default {
+  branches: ['main'],
+  repositoryUrl: 'https://github.com/bhouston/rattlescript.git',
+  tagFormat: 'v${version}',
+  plugins: [
+    ['@semantic-release/commit-analyzer', { preset: 'conventionalcommits' }],
+    ['@semantic-release/release-notes-generator', { preset: 'conventionalcommits' }],
+    ...packages.map((path) => ['@anolilab/semantic-release-pnpm', { pkgRoot: path }]),
+    {
+      prepare: () => {
+        // Pack after both version updates so pnpm resolves workspace:* to the released core version.
+        const tarballDir = resolve('release-artifacts');
+        for (const path of packages) {
+          execFileSync('pnpm', ['--dir', path, 'pack', '--pack-destination', tarballDir], {
+            stdio: 'inherit',
+          });
+        }
+      },
+    },
+    [
+      '@semantic-release/github',
+      {
+        assets: ['release-artifacts/*.tgz'],
+        successComment: false,
+        failComment: false,
+        releasedLabels: false,
+      },
+    ],
+    {
+      success: (_, { nextRelease }) => {
+        if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `tag=${nextRelease.gitTag}\n`);
+      },
+    },
+  ],
+};
