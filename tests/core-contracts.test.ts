@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { verify, verifyWithEvidence } from '@rattlescript/core';
+import { verify, verifyWithEvidence } from '../packages/core/src/index.js';
+import { minimumProduct, maximumProduct } from '../packages/core/src/verified-arithmetic.js';
 
 const file = 'packages/core/src/verified-arithmetic.js';
 const options = { approvedContracts: [], requireCertificates: true };
@@ -41,4 +42,20 @@ test('dropping a corner product violates the lower bound', async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('interval products select either endpoint on both sides of zero', () => {
+  const intervals = [
+    [-5n, -2n],
+    [-2n, 3n],
+    [1n, 4n],
+    [0n, 0n],
+  ];
+  for (const [a, b] of intervals)
+    for (const [c, d] of intervals) {
+      const corners: [bigint, bigint, bigint, bigint] = [a * c, a * d, b * c, b * d];
+      const sorted = corners.toSorted((x, y) => Number(x - y));
+      expect(minimumProduct(...corners)).toBe(sorted[0]);
+      expect(maximumProduct(...corners)).toBe(sorted[3]);
+    }
 });

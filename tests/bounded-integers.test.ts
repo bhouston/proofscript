@@ -108,3 +108,30 @@ test('checks typed integer projections at every boundary, including helper calls
     (await check(typed.replace('const size=x*x;', '\n/** @type {uint8} */\nconst size=x*x;'))).diagnostics[0]?.message,
   ).toContain('specialized projection');
 });
+
+test.each([
+  ['@ensures result >= n', '@requires uintRange(n, 5)', 'Duplicate uintRange'],
+  ['n, 100', 'other, 100', 'Missing uintRange for n'],
+  ['align(n)', 'align(n, extra)', 'Missing integer bounds'],
+  ['align(n)', 'align(n=unknown)', 'Expected numeric parameters'],
+  ['return n +', 'const result=0; return n +', 'fresh integer variable'],
+  ['return n +', 'const n=0; return n +', 'fresh integer variable'],
+  ['return n + (4 - n % CHUNK) % CHUNK;', 'return;', 'final integer return'],
+  ['result >= n', 'result >= n; return true', 'single integer contract'],
+  ['result >= n', 'result >=', 'Invalid integer postcondition'],
+  ['result >= n', 'result + n', 'integer comparison'],
+])('diagnoses invalid integer projection %s → %s', async (from, to, message) => {
+  const report = await check(fixture.replace(from, to));
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+});
+
+test.each([
+  ['function align', 'async function align', 'synchronous numeric function'],
+  ['n % CHUNK', 'n % 1.5', 'nonnegative integer literal'],
+  ['@ensures result >= n', '@returns {NonNegativeInteger}\n * @ensures result >= n', 'NonNegativeInteger domain'],
+  ['@param {number} n', '@param {string} n', 'numeric parameters and result'],
+])('rejects unsupported integer domain or modifier %s → %s', async (before, after, message) => {
+  let source = fixture.replace(before, after);
+  if (message === 'NonNegativeInteger domain') source = source.replace('return n +', 'return 0 - n +');
+  expect((await check(source)).diagnostics[0]?.message).toContain(message);
+});

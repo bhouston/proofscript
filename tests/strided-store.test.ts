@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
+import { stridedStore } from '../packages/core/src/strided-store.js';
 import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattle-stride-'));
@@ -143,4 +144,55 @@ test('checks numeric JSDoc in strided stores', async () => {
   expect((await check(source.replaceAll('{float64}', '{float32}'))).diagnostics).toEqual([]);
   expect((await check(source)).diagnostics).toEqual([]);
   expect((await check(source.replace('] = y;', '] = x;'))).diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test.each([
+  ['0, 3, index)', '0, index)', 'Expected stridedFloat64'],
+  ['0, 3, index)', '0, 0, index)', 'Invalid strided layout'],
+  ['this.itemSize, 0', 'this.array, 0', 'independent view'],
+  ['this.itemSize, 0', 'this.itemSize, offset', 'integer layout field'],
+  ['0, 3, index)', '0, 3, row)', 'row index parameter'],
+  ['{number} index', '{uint8} index', 'admit all nonnegative'],
+  ['{number} x', '{string} x', 'numeric store parameters'],
+  ['x, y, z)', 'x, y)', 'matching layout width'],
+  ['result === this', 'unchangedRange(this.array, 0, 1)', 'otherView'],
+  ['result === this', 'unchangedRange(this.saved, index, 1)', 'observed range'],
+  ['result === this', 'result !== this', 'Unsupported store contract'],
+  ['index + 1', 'index + x', 'Unsupported store address'],
+  ['return this;', 'index *= this.itemSize; return this;', 'one row address adjustment'],
+  ['] = y;', '] += y;', 'direct typed store'],
+])('rejects invalid strided contracts and addresses %s -> %s', async (before, after, reason) => {
+  const result = await check(vertex().replace(before, after));
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics[0]?.message).toContain(reason);
+});
+
+test('respects parentheses in a strided address', async () => {
+  expect((await check(vertex().replace('index + 1', '(index + 2) - 1'))).verified).toEqual(['Vertex.setXYZ']);
+});
+
+test('rejects multiple expressions in a row requirement', async () => {
+  expect(
+    (await check(vertex().replace('completeRow(this.array)', 'completeRow(this.array); true'))).diagnostics[0]?.message,
+  ).toContain('single range contract');
+});
+
+test('a stride cannot also serve as the offset for a nonempty row', async () => {
+  const source = vertex().replace('this.itemSize, 0', 'this.itemSize, this.itemSize');
+  expect((await check(source)).diagnostics[0]?.message).toBe('Unsatisfiable preconditions');
+});
+
+function project(source: string) {
+  const file = ts.createSourceFile('vertex.js', source, ts.ScriptTarget.Latest, true);
+  const method = file.statements.filter(ts.isClassDeclaration)[0].members.filter(ts.isMethodDeclaration)[0];
+  const clauses = ts.getJSDocTags(method).filter((tag) => ['requires', 'ensures'].includes(tag.tagName.text));
+  return stridedStore(method, 'Vertex$setXYZ', clauses);
+}
+
+test('projects a store without a field-usage collector and rejects empty guards', () => {
+  const source = vertex();
+  expect(project(source).filter((p) => p.postcondition)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ abstract: true })]),
+  );
+  expect(() => project(source.replace('completeRow(this.array)', ''))).toThrow(/single range contract/);
 });

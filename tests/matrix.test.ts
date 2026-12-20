@@ -233,3 +233,30 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
+
+test.each([
+  ['length === 0', 'positive JavaScript array length'],
+  ['length === 4294967296', 'positive JavaScript array length'],
+  ['length === 2\n * @requires this.elements.length === 3', 'Conflicting elements lengths'],
+])('rejects impossible matrix widths: %s', async (condition, reason) => {
+  const report = await check(
+    'this.elements[0]=1;',
+    '@requires this.elements.' + condition + '\n * @ensures result === this',
+  );
+  expect(report.diagnostics[0]?.message).toContain(reason);
+});
+
+test.each([
+  ['let i = 0', 'var i = 0', 'single loop counter'],
+  ['let i = 0', 'let i = 1', 'zero-based loop counter'],
+  ['i < 2', 'i < 65', 'loop bound from 1 to 64'],
+])('rejects invalid loop headers %s -> %s', async (before, after, reason) => {
+  const report = await transfer(copyLoop.replace(before, after), '@requires offset === 1');
+  expect(report.diagnostics[0]?.message).toContain(reason);
+});
+
+test('accepts a braced Boolean exit and rejects an arbitrary return expression', async () => {
+  const body = compare.replace('return false;', '{ return false; }');
+  expect((await search(body)).verified).toEqual(['Pair.equals']);
+  expect((await search(body.replace('false', 'current'))).diagnostics[0]?.message).toContain('Boolean literal');
+});

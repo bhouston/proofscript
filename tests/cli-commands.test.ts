@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format } from 'node:util';
@@ -170,5 +171,25 @@ test('forwards mixed and floating point arithmetic options', async () => {
     expect(result.json()).toMatchObject({
       diagnostics: [{ message: 'Postcondition failed', counterexample: { $result: '0.30000000000000004' } }],
     });
+  }
+});
+
+test('the executable reports a command discovery failure before parsing arguments', async () => {
+  const exitCode = process.exitCode;
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const fileCommands = vi.fn().mockRejectedValue('Unable to read the command directory');
+  const loader = createRequire(new URL('../packages/cli/package.json', import.meta.url)).resolve('yargs-file-commands');
+  vi.doMock(loader, () => ({ fileCommands }));
+  try {
+    await import('../packages/cli/src/cli.js');
+    expect(fileCommands).toHaveBeenCalledWith({
+      commandDirs: [join(import.meta.dirname, '../packages/cli/src/commands')],
+    });
+    expect(error).toHaveBeenCalledWith('Unable to read the command directory');
+    expect(process.exitCode).toBe(2);
+  } finally {
+    vi.doUnmock(loader);
+    error.mockRestore();
+    process.exitCode = exitCode;
   }
 });

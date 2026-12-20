@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, test, expect } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
-import { withinAbsolute, withinRelative, withinUlps, withinMidpoint } from '@rattlescript/core';
+import { withinAbsolute, withinRelative, withinUlps, withinMidpoint } from '../packages/core/src/index.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'error-methods-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -91,3 +91,17 @@ ${marker}`,
     }
   }
 }, 60000);
+
+test('runtime budgets reject nonfinite inputs and invalid tolerances', () => {
+  for (const invalid of [NaN, Infinity, -Infinity]) {
+    for (const check of [withinAbsolute, withinRelative, withinUlps]) {
+      expect(check(invalid, 1, 0)).toBe(false);
+      expect(check(1, invalid, 0)).toBe(false);
+      expect(() => check(1, 1, invalid)).toThrow('tolerance');
+    }
+    expect(withinMidpoint(0, invalid, 1, 0)).toBe(false);
+    expect(() => withinMidpoint(0, 0, 1, invalid)).toThrow('tolerance');
+  }
+  expect(() => withinMidpoint(0, 0, 1, -1)).toThrow('tolerance');
+  expect(() => withinUlps(1, 1, 0.5)).toThrow('safe integer');
+});

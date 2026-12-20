@@ -71,3 +71,24 @@ test('typed shift counts retain all low bits and reject unsupported parameter do
     /mask parameters/,
   );
 });
+
+test('boolean operations on mask comparisons preserve the selected bit', async () => {
+  const selected = '(this.bits & (1 << index)) !== 0';
+  const combined = '!((' + selected + ') === (0 !== 0)) && (' + selected + ' || (this.bits | 0) === 0)';
+  expect((await check(fixture.replace(selected, combined))).diagnostics).toEqual([]);
+});
+
+test.each([
+  ['1 << index;', '1 << index; return;', 'one mask assignment'],
+  ['this.bits |=', 'index |=', 'receiver mask assignment'],
+  ['this.bits |=', 'this.bits +=', 'receiver mask assignment'],
+  ['this.bits |= 1 << index;', 'if (index) this.bits |= 1 << index;', 'mask assignment or return'],
+  ['1 << index;', '4294967296 | index;', 'unsigned 32-bit literal'],
+  ['1 << index;', '((index | 0) === 0) | 1;', 'bitwise number'],
+  ['!== 0', '!==', 'Invalid mask postcondition'],
+  ['!== 0', '|| 0', 'boolean in mask contract'],
+  ['!== 0', '!== 0; true', 'single mask postcondition'],
+])('rejects ill-typed or unsupported mask change %s → %s', async (before, after, message) => {
+  const report = await check(fixture.replace(before, after));
+  expect(report.diagnostics[0]?.message).toContain(message);
+});

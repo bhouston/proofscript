@@ -7,12 +7,12 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-components-'));
 afterAll(() => rmSync(dir, { force: true, recursive: true }));
 let index = 0;
-function check(body: string, post: string, pre = 'i === 0 || i === 1') {
+function check(body: string, post: string, pre = 'i === 0 || i === 1', selectorType = 'number') {
   const file = join(dir, 'case' + ++index + '.js');
   writeFileSync(
     file,
     `class Point {
-    /** @param {number} i
+    /** @param {${selectorType}} i
      * @param {number} v
      * @requires ${pre}
      * @ensures ${post}
@@ -40,4 +40,21 @@ test.each([
   write.replace('throw Error();', 'break;'),
 ])('rejects unsupported control flow %s', async (code) => {
   expect((await check(code, 'true')).diagnostics).toHaveLength(1);
+});
+
+test.each([
+  [write.replace('return this;', 'return v;'), 'return this'],
+  [write.replace('this.x=v', 'this.x=i+v'), 'numeric parameter'],
+  [read.replace('switch(i)', 'switch(this.x)'), 'numeric parameter'],
+  [read.replace('case 0', 'case "0"'), 'numeric switch labels'],
+  [read.replace('return this.x;', ''), 'fallthrough'],
+])('rejects an ambiguous component selector or assignment in %s', async (body, reason) => {
+  const report = await check(body, 'true');
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0].message).toContain(reason);
+});
+
+test('rejects a non-numeric selector even when every label is numeric', async () => {
+  const report = await check(read, 'true', 'true', 'boolean');
+  expect(report.diagnostics[0]?.message).toContain('numeric parameter');
 });

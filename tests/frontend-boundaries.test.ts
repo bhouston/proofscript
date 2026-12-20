@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { expect, test } from 'vitest';
 import { emit } from '../packages/core/src/emit.js';
 import { lower } from '../packages/core/src/frontend.js';
+import { loadLibraries, contractPath } from '../packages/core/src/library.js';
+import { parse } from '../packages/core/src/syntax.js';
 
 // Use a real checker but invoke each phase independently. TypeScript rejects
 // some of these inputs before the verifier gets to apply its own restrictions.
@@ -113,5 +116,205 @@ test('checks intrinsic arity and rejects bindings that shadow builtins in mixed 
     'Expected the global Math object',
     'Expected the global Number object',
     'Expected the global Number object',
+  ]);
+});
+
+test('infers bigint stride and distance from a literal loop bound', () => {
+  const result = lower(...checked('function run():void{let i=0n;while(i<5n){i+=2n;}}'));
+  expect(result.diagnostics).toEqual([]);
+  expect(result.functions[0].body[1]).toMatchObject({
+    kind: 'while',
+    inferred: {
+      invariant: '0n <= i && i - 1n <= 5n && i % 2n === 0n',
+      decreases: '5n - i',
+    },
+  });
+});
+
+test.each([
+  ['function run():void{let x=0;while(x<3){unknown();}}', 'Unsupported statement'],
+  ['function run():void{while(1<2){}}', 'Unsupported loop'],
+  ['function run():void{requires(forall(0,1));}', 'Expected a bounded quantifier'],
+  ['function run():void{requires(forall(0,1,(i:boolean)=>i));}', 'Expected a numeric quantifier index'],
+  ['function run(i:number):void{requires(forall(0,1,(i:number)=>i>0));}', 'Quantifier cannot shadow'],
+  ['function run():boolean{return forall(0,1,(i:number)=>i>0);}', 'Quantifiers are proof-only'],
+  ['function run():number{ensures(()=>true);return 0;}', 'Expected a synchronous one-parameter arrow'],
+  ['function run(f:IncreasingBigInt,x:bigint):bigint{return f();}', 'Expected one bigint callback argument'],
+  [
+    'function run(f:IncreasingBigInt,x:bigint):bigint{return f(x);} function step(x:number):number{return x;} function call():bigint{return run(step,0n);}',
+    'Expected a unary bigint callback',
+  ],
+  [
+    'function g(a:readonly number[]):number{return a.length;} function run():number{return g([]);}',
+    'Expected a readonly number[] parameter identifier',
+  ],
+  [
+    'function g():{readonly x:number}{return {x:1};} function run():number{const p=g();return p.y;}',
+    'Unknown record field',
+  ],
+])('checks bounds and call shapes in %s', (text, message) => {
+  const prelude = "import { requires, ensures, forall, type IncreasingBigInt } from '@rattlescript/core';";
+  expect(lower(...checked(prelude + text)).diagnostics).toEqual([
+    expect.objectContaining({ message: expect.stringContaining(message) }),
+  ]);
+});
+
+test('permits parenthesized pure callback arithmetic including negation', () => {
+  const result = lower(
+    ...checked(`
+ import type {IncreasingBigInt} from '@rattlescript/core';
+ function run(f:IncreasingBigInt,x:bigint):bigint{return f(x);}
+ function step(x:bigint):bigint{return -(-x)+1n;}
+ function call():bigint{return run(step,0n);}
+ `),
+  );
+  expect(result.diagnostics).toEqual([]);
+  expect(result.functions.map((fn) => fn.name)).toEqual(['run', 'step', 'call']);
+});
+
+test('ES contract dispatch checks external calls and intrinsic operand sorts', () => {
+  const path = contractPath('es');
+  const libs = loadLibraries([ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.ES2022, true)]);
+  const result = lower(
+    ...checked(
+      `
+ import { requires } from '@rattlescript/core';
+ function a(Math:number):number{return Math.PI;}
+ function b(Math:number):number{return Math.log(1);}
+ function c():number{return Math.log();}
+ function d():number{return Math.imul(1.5,2);}
+ function e():void{requires(Math.log(1)>0);}
+ function f(m:Math):void{}
+ `,
+      true,
+    ),
+    libs,
+    false,
+    true,
+  );
+  expect(result.diagnostics.map((d) => d.message)).toEqual([
+    'Static intrinsic objects cannot be parameters',
+    'Expected the global Math object',
+    'Expected the global Math object',
+    'Invalid argument count for Math.log',
+    'Unsupported float64 Math.imul',
+    'External methods are only supported in executable code',
+  ]);
+});
+
+test.each([
+  [
+    'spec function positive(x:number):boolean{return x>0;} type Sensor = number where positive;',
+    'Refinement conflicts with a library type',
+  ],
+  ['spec function f():void {}', 'Specifications require a scalar result'],
+  ['spec function f():{readonly x:number}{return {x:1};}', 'Record results require an executable function'],
+  ['spec function f():number{const x=1;return x;}', 'A specification must contain one return expression'],
+  [
+    'spec function f():number{return g();} spec function g():number{return 1;}',
+    'Specifications can only reference earlier specifications',
+  ],
+  ['function f():void{ghost const a=1,b=2;}', 'Expected a single ghost const inside a block'],
+  ["import {f} from './missing.rts';", 'Expected a named native proof import'],
+])('checks proof-only declarations after native parsing: %s', (input, message) => {
+  const parsed = parse('input.rts', input);
+  if ('message' in parsed) throw new Error(parsed.message);
+  const [source, checker] = checked(parsed.text);
+  parsed.bind(source);
+  expect(lower(source, checker, pack).diagnostics).toEqual([
+    expect.objectContaining({ message: expect.stringContaining(message) }),
+  ]);
+});
+
+const pack = loadLibraries([
+  ts.createSourceFile(
+    'sensor.d.ts',
+    `
+interface Sensor {
+ readonly length: NonNegativeInteger;
+ /** @reads 1
+  * @range 0 255 */
+ read(offset:number):number;
+ /** @requires x > 0 */
+ set(x:number):void;
+}
+interface Gauge {
+ readonly reading:float64;
+}
+`,
+    ts.ScriptTarget.ES2022,
+    true,
+  ),
+]);
+
+test.each([
+  ['function f(s:Sensor):number{return s;}', 'Whole library objects cannot be used as values'],
+  ['function f(s:Sensor):number{return s.missing;}', 'Expected a declared library field'],
+  ['function f(s:Sensor):number{return s.set(1);}', 'Void method requires a standalone statement'],
+  ['function f(s:Sensor):number{return s.read();}', 'Invalid argument count for read'],
+  ['function f(s:Sensor):void{requires(s.read(0)>0);}', 'Unmodeled library reads inside contracts are unsupported'],
+  [
+    'function f(s:Sensor):number{return s.length;} function g(s:Sensor):number{return f(s);}',
+    'Calls to functions with library object parameters are unsupported',
+  ],
+  ['function f(g:Gauge):number{return g.reading;}', 'Floating library fields require mixed mode'],
+])('checks contract pack usage: %s', (text, message) => {
+  const [source, checker] = checked("import {requires} from '@rattlescript/core';" + text);
+  expect(lower(source, checker, pack).diagnostics).toEqual([expect.objectContaining({ message })]);
+});
+
+test.each([
+  ['function f<T>(step:Other<T>,x:bigint,c:T):bigint{return x;}', 'Expected bigint, number or boolean'],
+  [
+    'function f<T extends bigint>(step:Step<T>, n:bigint, context:T):bigint{return n;}',
+    'Expected a generic step with one opaque context',
+  ],
+  [
+    'function f<T>(step:Step<T>, n:bigint, context:bigint):bigint{return n;}',
+    'Expected a generic step with one opaque context',
+  ],
+  ['function f<T>(x:T):T{return x;}', 'Expected a generic step with one opaque context'],
+  [
+    'function f<T>(step:GrowingStep<T>,x:bigint,c:T):bigint{return step(x,x);}',
+    'Forward the unchanged callback context',
+  ],
+  [
+    'function f<T>(step:GrowingStep<T>,x:bigint,c:T):bigint{return step(x,c);} function g(x:bigint):bigint{return x;} function h():bigint{return f(g,1n,2n);}',
+    'Expected a bigint step with a bigint or readonly record context',
+  ],
+  [
+    'function f(x:bigint,c:{readonly d:bigint}):bigint{return x+c.d;} function g():bigint{return f(1n,{d:1n});}',
+    'Record contexts require a generic step',
+  ],
+  ['function f():boolean{return withinUlps(1,1,1);}', 'Expected a binary64 proof context'],
+  ['function f():number{return [1,2];}', 'Unsupported expression: ArrayLiteralExpression'],
+  ['function f(x:number):number{if(x>0){const x=0;return x;}return x;}', 'Shadowing is unsupported'],
+])('checks restricted expressions and generic context forwarding: %s', (text, message) => {
+  const prelude = "import {type GrowingStep,withinUlps} from '@rattlescript/core';";
+  expect(lower(...checked(prelude + text)).diagnostics).toEqual([expect.objectContaining({ message })]);
+});
+
+test('reports both declaration and use of an unresolved refinement', () => {
+  const parsed = parse('input.rts', 'type Age = number where unknown; function f(x:Age):number{return x;}');
+  if ('message' in parsed) throw new Error(parsed.message);
+  const [source, checker] = checked(parsed.text);
+  parsed.bind(source);
+  expect(lower(source, checker).diagnostics.map((d) => d.message)).toEqual([
+    'Expected a unary boolean specification on number',
+    'Invalid refinement parameter',
+  ]);
+});
+
+test('declines automatic integer loop inference for floating point counters', () => {
+  const result = lower(...checked('function scan(x:number):void{while(x<5){x=x+1;}}'), undefined, true);
+  expect(result.diagnostics).toEqual([
+    expect.objectContaining({ message: expect.stringContaining('Unsupported loop') }),
+  ]);
+});
+
+test('does not trust functions omitted from the set being verified', () => {
+  const [source, checker] = checked("import { requires } from './packages/core/src/annotations.js';", true);
+  expect(lower(source, checker).diagnostics).toEqual([
+    expect.objectContaining({ message: 'Import must resolve to a supplied function declaration' }),
   ]);
 });

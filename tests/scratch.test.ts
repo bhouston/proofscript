@@ -65,3 +65,10 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
+
+test('folds identity comparisons between private scratch objects and the receiver', async () => {
+  const body = 'const p=this.prepare(); if(p===this){return 1;} return 2;';
+  expect((await check(body, 'result === 2')).diagnostics).toEqual([]);
+  const changed = await check(body.replace('===', '!=='), 'result === 2');
+  expect(changed.diagnostics[0]?.message).toBe('Postcondition failed');
+});

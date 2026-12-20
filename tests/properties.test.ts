@@ -113,3 +113,57 @@ test('an accidental extra write violates the independent frame', async () => {
     property: 'Object.is(a[2], old(a[2]))',
   });
 });
+
+test('a labeled probe counterexample refutes its own proposal and avoids a full check', async () => {
+  const source = params + ' * @ensures suggestedProperty: true\n */ function inverseLerp(a,b,t){return a;}';
+  const inputs: string[] = [];
+  const counterexample = { a: '-1e308', b: '1e308', t: '0' };
+  const suggestions = await inspectProperties('probe.js', source, async (input) => {
+    inputs.push(input);
+    return {
+      verified: [],
+      diagnostics: [
+        {
+          file: 'probe.js',
+          line: 5,
+          column: 1,
+          message: 'Postcondition failed',
+          clause: 'suggestedProperty_',
+          counterexample,
+        },
+      ],
+    };
+  });
+  expect(inputs).toHaveLength(1);
+  expect(inputs[0]).toContain('@requires Object.is(a, -1e308)');
+  expect(inputs[0]).toContain('@ensures suggestedProperty_:');
+  expect(suggestions).toMatchObject([{ name: 'inverseLerp', status: 'refuted', counterexample }]);
+});
+
+test('Box3 suggests all axes and distinguishes absent results from unsupported proposals', async () => {
+  const source = `class Box3 {
+    /** @param {Vector3} point */
+    getCenter(point){ return point.addVectors(this.min,this.max); }
+  }`;
+  const suggestions = await inspectProperties('box.js', source, async (input) => ({
+    verified: [],
+    diagnostics: input.includes('point.z')
+      ? [{ file: 'box.js', line: 1, column: 1, message: 'Unsupported expression' }]
+      : [],
+  }));
+  expect(suggestions.map((s) => [s.status, s.reason])).toEqual([
+    ['inconclusive', 'No verification result'],
+    ['inconclusive', 'No verification result'],
+    ['unsupported', 'Unsupported expression'],
+  ]);
+  for (const suggestion of suggestions) expect(suggestion.property).toContain('old(this.min.z) <= old(this.max.z)');
+});
+
+test('does not infer properties from rest parameters, destructuring or computed names', async () => {
+  const source = `class Vector3 { x = 0; copy(...args){return args;} add({x}){return x;} ['normalize'](){} }`;
+  expect(
+    await inspectProperties('vector.js', source, async () => {
+      throw new Error('unexpected proposal');
+    }),
+  ).toEqual([]);
+});

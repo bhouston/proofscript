@@ -1,3 +1,5 @@
+import ts from 'typescript';
+import { notification, isNotification } from '../packages/core/src/notifications.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,3 +65,49 @@ test.each(['notify(){ this.x = 9; }', 'notify(x){}', 'async notify(){}', 'static
     expect((await check(update, callback)).diagnostics[0].message).toMatch(/placeholder/);
   },
 );
+
+test.each(['*notify(){}', 'notify(){} notify(){}', 'notify = () => {};', '/** @requires true */\n notify(){}'])(
+  'rejects an ambiguous or contracted placeholder: %s',
+  async (callback) => {
+    const report = await check(update, callback);
+    expect(report.verified).not.toContain('Vector.set');
+    expect(report.diagnostics.some((d) => d.message.includes('placeholder'))).toBe(true);
+  },
+);
+
+test('requires a matching field grant when forwarding a notification', async () => {
+  const grant = '@requires writesOnly(this.notify, this.version)';
+  const source = update.replace(effect, grant) + reset.replace(effect, grant);
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('this.version', 'this.other'))).diagnostics[0]?.message).toContain(
+    'same notification permissions',
+  );
+});
+
+test('rejects duplicate and multiline notification permissions', async () => {
+  expect((await check(update.replace(effect, effect + '\n * ' + effect))).diagnostics[0]?.message).toContain(
+    'just one notification contract',
+  );
+  expect(
+    (await check(update.replace('@requires preserves', '@requires\n * preserves'))).diagnostics[0]?.message,
+  ).toContain('single-line notification');
+});
+
+test.each([
+  ['get version(){return 0;} notify(){}', 'ordinary numeric'],
+  ['notify(){const receiver=other; receiver.version=2;}', 'captured receiver'],
+])('rejects a write grant used through a getter or foreign receiver %s', async (callback, reason) => {
+  const source = update.replace(effect, '@requires writesOnly(this.notify, this.version)');
+  expect((await check(source, callback)).diagnostics[0]?.message).toContain(reason);
+});
+
+test('object literal methods cannot assume a notification contract', () => {
+  const file = ts.createSourceFile('callback.js', `const obj={\n${update}\n};`, ts.ScriptTarget.Latest, true);
+  const decl = file.statements.filter(ts.isVariableStatement)[0].declarationList.declarations[0].initializer!;
+  if (!ts.isObjectLiteralExpression(decl)) throw Error('Expected an object fixture');
+  const method = decl.properties.filter(ts.isMethodDeclaration)[0];
+  expect(() => notification(method, new Set(), 'this')).toThrow(/class notification/);
+  const assignment = method.body!.statements[0];
+  if (!ts.isExpressionStatement(assignment)) throw Error('Expected an assignment');
+  expect(isNotification(method, assignment, 'notify')).toBe(false);
+});

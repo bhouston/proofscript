@@ -73,3 +73,44 @@ test('checks the fork’s real push twice and rejects a reordered suffix', async
     (await check(fixture.replace('push({start:count,count:start})', 'push({start,count})'))).diagnostics[0].message,
   ).toBe('Postcondition failed');
 });
+
+test.each([
+  ['this.items, this.capacity', 'this.items, this.items', 'distinct ordinary'],
+  ['@requires validCapacity(capacity)', '@requires true', 'validCapacity'],
+  ['this.items = [];', 'this.init();', 'simple initializers'],
+  ['@requires true', '@numeric int\n   * @requires true', 'numeric mode'],
+  ['clear() {', 'remove() {', 'distinct checked'],
+  ['addPair(a, b)', 'addPair(a, b = 1)', 'distinct numeric'],
+  ['@ensures appended(this.items, {value:a}, {value:b})', '', 'one sequence guard'],
+  ['appended(this.items, {value:a}, {value:b})', 'appended(this.items)', 'Expected appended'],
+  ['this.items.length + 2', 'this.items.length + 0', 'length guard'],
+  ['push({ value: a })', 'push(a)', 'record literal'],
+  ['push({ value: a })', 'push({value(){return a;}})', 'unique field'],
+])('rejects unsupported queue contracts and operations %s -> %s', async (before, after, reason) => {
+  const report = await check(queue.replace(before, after));
+  expect(report.diagnostics[0]?.message).toContain(reason);
+});
+
+test('a strict length bound permits a single push but not two', async () => {
+  const guarded = queue.replace('this.items.length + 2 <= this.capacity', 'this.items.length < this.capacity');
+  expect((await check(guarded)).diagnostics[0]?.message).toBe('Postcondition failed');
+  const one = guarded.replace(', {value:b}', '').replace('this.items.push({ value: b });', '');
+  expect((await check(one)).verified).toContain('Queue.addPair');
+});
+
+test('requires a constructor to establish the invariant', async () => {
+  const report = await check(queue.slice(0, queue.indexOf('/**', 4)) + '}');
+  expect(report.diagnostics[0]?.message).toContain('Missing sequence constructor');
+});
+
+test.each([
+  ['@requires true', '@ensures true', 'Expected @requires'],
+  ['@requires true', '@requires\n * true', 'Malformed sequence clause'],
+])('requires ordered single-line clauses %s -> %s', async (before, after, reason) => {
+  expect((await check(queue.replace(before, after))).diagnostics[0]?.message).toContain(reason);
+});
+
+test('rejects a string capacity', async () => {
+  const capacity = queue.replace('{number} capacity', '{string} capacity');
+  expect((await check(capacity)).diagnostics[0]?.message).toContain('distinct numeric parameters');
+});

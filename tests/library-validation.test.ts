@@ -1,0 +1,87 @@
+import ts from 'typescript';
+import { expect, test } from 'vitest';
+import { contractPath, loadLibraries } from '../packages/core/src/library.js';
+
+function load(text: string) {
+  return loadLibraries([ts.createSourceFile('custom.d.ts', text, ts.ScriptTarget.ES2022, true)]);
+}
+
+test('custom packs must use a declaration file', () => {
+  expect(() => contractPath('custom.ts')).toThrow('Expected es, dom, node or a .d.ts path');
+});
+
+test.each([
+  ['', 'Empty contract pack'],
+  ['interface Empty {}', 'Expected an ambient interface with members'],
+  ['interface A { readonly x: int }\ninterface A { readonly y: int }', 'Duplicate interface A'],
+  ['interface A { readonly x?: int }', 'Expected a required field or method'],
+  ['interface A { readonly x: int; readonly x: int }', 'Duplicate member x'],
+  ['interface A { readonly x: string }', 'Expected a numeric field or read method'],
+  ['interface A { readonly x: number }', 'Expected @range min max'],
+  ['/** @elements 3 */ interface A { readonly length: int }', 'Expected @elements min max'],
+  ['/** @elements 3 2 */ interface A { readonly length: int }', 'Invalid element range'],
+  [
+    '/** @elements 0 1 */ interface A { readonly [i:number]:number }',
+    'Indexed reads require a nonnegative length field',
+  ],
+  [
+    '/** @elements -128 127 */ interface A {\n/** @reads 1 @range 0 255 @encoding le */ read(i:number):number }',
+    'Encoded reads require unsigned byte elements',
+  ],
+])('rejects invalid contract declarations: %s', (source, reason) => {
+  expect(() => load(source)).toThrow(reason);
+});
+
+test.each(['max<T>(x:number,y:number):number', 'min(x:number,y:number):boolean', 'max(x:number,y?:number):number'])(
+  'rejects incompatible Math intrinsic %s',
+  (signature) => {
+    expect(() => load('interface Math {\n/** @intrinsic */ ' + signature + ' }')).toThrow('Invalid Math intrinsic');
+  },
+);
+
+test('accepts a binary Math intrinsic with two required numeric arguments', () => {
+  const math = load('interface Math {\n/** @intrinsic */ max(x:number,y:number):number }').get('Math');
+  expect(math?.intrinsics).toEqual(new Set(['max']));
+});
+
+test('rejects numeric aliases used as interface names', () => {
+  expect(() => load('interface uint8 { readonly x: int }')).toThrow('Reserved numeric type uint8');
+});
+
+test.each(['-1 255', '0 256'])('rejects a declared element range wider than uint8: %s', (range) => {
+  expect(() => load(`/** @elements ${range} */ interface Bytes { readonly [i:number]:uint8 }`)).toThrow(
+    'Element range exceeds declared type',
+  );
+});
+
+test('preserves a narrower explicit element range on a numeric index signature', () => {
+  const bytes = load(
+    '/** @elements 1 128 */ interface Bytes { readonly length:NonNegativeInteger; readonly [i:number]:uint8 }',
+  );
+  expect(bytes.get('Bytes')?.elements).toEqual({ min: 1, max: 128 });
+});
+
+test.each([
+  ['x ? true : false', 'Expected boolean, got number'],
+  ['x ** 2 > 0', 'Unsupported binary operator'],
+  ['true + false', 'Invalid operands for +'],
+  ['x && x', 'Invalid operands for &&'],
+  ['x % x === 0', 'Unsupported division or remainder on numbers. Use bigint'],
+  ['x / 2 === 0', 'Unsupported division or remainder on numbers. Use bigint'],
+])('rejects invalid scalar expressions in pack contracts: %s', (predicate, reason) => {
+  expect(() =>
+    load(`interface Sensor {
+    /** @requires ${predicate} */
+    sample(x:number):number
+  }`),
+  ).toThrow(reason);
+});
+
+test('rejects floating remainder even with a positive integer divisor', () => {
+  expect(() =>
+    load(`interface Sensor {
+    /** @requires x % 2 === 0 */
+    sample(x:float64):float64
+  }`),
+  ).toThrow('Unsupported float64 remainder');
+});

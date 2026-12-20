@@ -74,3 +74,27 @@ test('fork restores the borrowed renderer context once when render throws', asyn
     expect(renderer).toMatchObject({ toneMapping: 2, outputColorSpace: 'test', dithering: true });
   }
 });
+
+test('binding-free catches may handle use failures only with propagation disabled', () => {
+  const source = 'acquire(); try { use(); } catch { release(); return; } release();';
+  expect(verifyCleanup(source).diagnostics).toEqual(['Masked use exception']);
+  expect(verifyCleanup(source, { propagate: false }).verified).toBe(true);
+  expect(verifyCleanup('if (ready) acquire(); else acquire(); release();').exits).toHaveLength(2);
+  expect(verifyCleanup('acquire(); acquire(); release();').diagnostics).toEqual(['Repeated acquisition']);
+});
+
+test.each(['throw error;', 'try { use(); } catch (other) {}', 'obj.acquire();', 'use?.();'])(
+  'unsupported cleanup code reports the offending syntax for %s',
+  (body) => {
+    expect(verifyCleanup(body).diagnostics[0]).toContain('Unsupported cleanup syntax');
+  },
+);
+
+test('exhausting the cleanup path budget cannot certify a partial exploration', () => {
+  const body = 'acquire();' + 'if (flag) {}'.repeat(15) + 'release();';
+  expect(verifyCleanup(body)).toEqual({
+    verified: false,
+    diagnostics: ['Error: Cleanup path budget exhausted'],
+    exits: [],
+  });
+});

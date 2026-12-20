@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { expect, test, vi } from 'vitest';
-import { decreases, ensures } from '../packages/core/src/annotations.js';
+import { assert, decreases, ensures, invariant, requires } from '../packages/core/src/annotations.js';
 import { contractEdits } from '../packages/core/src/contract-expression.js';
 import { annotate } from '../packages/core/src/jsdoc.js';
 import { checkNumericBindings, withNumericTypes } from '../packages/core/src/jsdoc-numeric.js';
@@ -73,4 +73,13 @@ test.each([
   const source = ts.createSourceFile('f.js', input, ts.ScriptTarget.ES2022, true);
   expect(withNumericTypes(source)).toBe(source);
   expect(() => checkNumericBindings(source)).toThrow('Shadowed numeric type uint8');
+});
+
+test('runtime guards allow satisfied checks and flag broken invariants', () => {
+  expect(() => {
+    requires(true);
+    assert(true);
+    invariant(true);
+  }).not.toThrow();
+  expect(() => invariant(false)).toThrow('Loop invariant failed');
 });
