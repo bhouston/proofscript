@@ -20,7 +20,7 @@ A search that always reports “no match” can pass a weak contract. Try `pnpm 
 
 The latest changes cover [record results, proof imports and bounded queues](rattle.md), [generic callbacks with readonly context](esverify.md) and [per-goal evidence](../../tests/evidence.test.ts). These milestones cover the specific examples in each action. The [Rattle capability tables](rattle.md) describe where support is still narrower.
 
-See the [fork experiments and open box failures](../../threejs-formal-verification.md#sequence-contracts-and-stronger-checks-on-the-fork) for direct checks, adaptations and counterexamples.
+See the [fork experiments and open box failures](../../packages/three/threejs-formal-verification.md#sequence-contracts-and-stronger-checks-on-the-fork) for direct checks, adaptations and counterexamples.
 
 The next priorities are to allow explicit callback write sets, invalidate array facts after potentially mutating calls, and distinguish normal completion from exceptions and cancellation.
 

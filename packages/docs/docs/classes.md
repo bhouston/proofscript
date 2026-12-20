@@ -292,7 +292,7 @@ This model assumes ordinary writable receiver fields and exclusive control of an
 
 ## Check Three.js contracts
 
-The [verification report](https://github.com/bhouston/rattlescript/blob/main/threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
+The [verification report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
 
 The submodule pins the [annotated Three.js fork](https://github.com/bhouston/three.js/tree/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7). From a checkout with dependencies installed, run
 

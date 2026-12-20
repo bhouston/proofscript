@@ -30,7 +30,8 @@ test('generated Node regressions fail on the pinned Box3 and pass after reading 
   try {
     const fixture = join(dir, 'example #1.mjs');
     const tests = join(dir, 'test.mjs');
-    const source = 'export * from ' + JSON.stringify(pathToFileURL(resolve('scripts/box3-aliases.mjs')).href) + ';\n';
+    const source =
+      'export * from ' + JSON.stringify(pathToFileURL(resolve('packages/three/scripts/box3-aliases.mjs')).href) + ';\n';
     writeFileSync(fixture, source);
     const cli = (...args: string[]) =>
       spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'explore-aliases', fixture, ...args], {
