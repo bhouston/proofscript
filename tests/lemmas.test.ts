@@ -70,7 +70,7 @@ test('a broken lemma blocks the proof of every dependent caller', async () => {
 });
 
 test.each([
-  'export ' + growth,
+  'export declare ' + growth,
   'export default ' + growth,
   'lemma function zero():bigint ensures result === 0n; { return 0n; }',
   'lemma function nothing():void {}',
