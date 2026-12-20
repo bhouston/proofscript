@@ -682,6 +682,19 @@ Each call rereads the sources and contract packs, checks types and rebuilds the 
 
 The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count.
 
+### Inspect proof evidence and restrict trusted packs
+
+```sh
+pnpm check --evidence --require-certificates examples/native/clamp.pts
+pnpm proofscript build --contracts node --approved-contracts node examples/platform/buffer.pts
+```
+
+Use `verifyWithEvidence(paths, options)` from `proofscript/verify` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
+
+The enclosing function's `trusted` declarations and `callees` apply conservatively to every goal, including transitive dependencies. A method's preconditions generate caller obligations. Its declared guarantees remain trusted even when the caller's goals have certificates.
+
+By default all requested packs are allowed. Set `approvedContracts` to a list of allowed names or paths, or use `--approved-contracts es,node`. To reject all packs use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. The policy checks every requested pack, even unused ones, and the implicit `es` pack in float64 mode. An unapproved pack prevents verification and emission. Approval compares resolved paths only. Review pack contents and any changes separately.
+
 ### Require checked linear certificates
 
 ```ts
