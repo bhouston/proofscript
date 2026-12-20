@@ -24,6 +24,7 @@ export type { GoalEvidence } from './engine.js';
 export type Evidence = Assumptions & { goals: GoalEvidence[] };
 export type { Assumptions } from './assumptions.js';
 export type { ReviewCase } from './review.js';
+export { verifyCleanup } from './cleanup.js';
 export type { Diagnostic, Report } from './ir.js';
 
 function diagnostic(error: ts.Diagnostic): Diagnostic {
