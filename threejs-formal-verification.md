@@ -370,3 +370,19 @@ The method writes the center into the target before measuring the diagonal. When
 Set both x coordinates to `1e308` with all other coordinates zero. Both [Box2.getCenter](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box2.js#L189) and [Box3.getCenter](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box3.js#L258) return positive infinity on x. Repeating with `-1e308` gives negative infinity. Each box is nonempty and its center should equal its sole point.
 
 The vector sum overflows before multiplication by one half. A repair could halve the operands first when the sum of finite components overflows. Retain the original order for tiny components, since halving a subnormal first can lose it.
+
+## Independent property review (#110)
+
+At [a0914b2](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Sphere.js), a sphere centered at the origin with radius `1e200` accepts the point `(2e200, 2e200, 2e200)`. Every coordinate alone exceeds the radius. Both the squared distance and the squared radius overflow to infinity, so the existing formula contract passes. The suggested axis bounds fail directly on the fork's `Sphere.containsPoint` and Node reproduces the result. This bug remains open.
+
+Run `pnpm exec tsx scripts/check-three-regressions.ts` to repeat that check and the previously reported `inverseLerp` failure. The latter extracts the unchanged declaration and original JSDoc from MathUtils. Its formula contract verifies, then the suggested symmetric midpoint requirement fails with result 0 instead of 0.5. These checks add two counterexamples to CI and no new verified declarations. They leave fork contracts unchanged.
+
+The same script samples the following properties on the fork at runtime. These samples do not establish general proofs.
+
+| Operation            | Sample and criterion                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Normalize            | Vector (0.3, 0.4, −0), unit length within 1e-12                                                                                                         |
+| Copy and clone       | Same components including signed zero, distinct clone                                                                                                   |
+| Invert and transpose | Nonsingular upper triangular matrix with diagonal (2, 3, 1) and one off-diagonal 1, product with inverse within 1e-12 per entry, exact double transpose |
+| Array round trip     | Ordinary array at offset 1, exact components and unchanged first and last cells                                                                         |
+| Add then subtract    | Distinct vectors with components in [−1, 1], absolute error at most 1e-15 per component                                                                 |
