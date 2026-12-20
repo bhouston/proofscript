@@ -532,6 +532,24 @@ const { outputs, diagnostics } = await compile(['examples/platform/pixel.pts'], 
 
 The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm pack` to try the package locally in another project.
 
+### Reuse proofs between edits
+
+For editors and watch processes, keep one session per project. Pass the full set of root files on every edit.
+
+```ts
+import { createVerificationSession } from 'proofscript/verify';
+
+const session = createVerificationSession();
+const files = ['examples/native/scan.pts'];
+await session.verify(files);
+const report = await session.verify(files);
+console.log(report.checked, report.reused); // 0 1 for an unchanged scan
+```
+
+Each call rereads the sources and contract packs, checks types and rebuilds the verification input. A successful proof from the previous completed call is reusable when the settings, lowered function (including locations and library assumptions) and all its dependencies match. Even an implementation edit that preserves a callee’s public contract can trigger a fresh proof of its callers. Moving code to a new line can also invalidate a proof. The session keeps this data in memory and discards failed results.
+
+The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count.
+
 ### Require checked linear certificates
 
 ```ts

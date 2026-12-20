@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { ProofPass } from './incremental.js';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -71,6 +73,29 @@ export async function verify(paths: string[], config: Options = {}): Promise<Rep
   return { verified, diagnostics };
 }
 
+/** Reuse successful proofs from the previous completed edit in this session. */
+export function createVerificationSession() {
+  let previous: { options: Options; proofs: ProofPass['next'] } | undefined;
+  return {
+    async verify(paths: string[], config: Options = {}) {
+      // Capture the settings before the first await, including the pack list.
+      const options: Options = {
+        numericMode: config.numericMode,
+        isolated: config.isolated,
+        inlineCalls: config.inlineCalls,
+        requireCertificates: config.requireCertificates,
+        contracts: config.contracts?.slice(),
+      };
+      const pass = new ProofPass(
+        previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
+      );
+      const { verified, diagnostics } = await analyze(paths, false, options, undefined, pass);
+      previous = { options, proofs: pass.next };
+      return { verified, diagnostics, reused: pass.reused, checked: pass.checked };
+    },
+  };
+}
+
 /** Return a node:test module relative to testFile, without writing or running it. */
 export async function verifyWithTests(paths: string[], testFile: string, config: Options = {}) {
   const cases: string[] = [];
@@ -96,6 +121,7 @@ async function analyze(
   build: boolean,
   config: Options,
   tests?: { file: string; cases: string[] },
+  pass?: ProofPass,
 ): Promise<Report & { outputs: Output[] }> {
   const mode = config.numericMode ?? 'safe-integer';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
@@ -214,7 +240,7 @@ async function analyze(
       report.diagnostics.push(...diagnostics);
       continue;
     }
-    const checked = await solve(functions, config);
+    const checked = await solve(functions, config, pass);
     report.verified.push(
       ...checked.verified.map((name) =>
         config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name,
