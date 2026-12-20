@@ -52,36 +52,42 @@ interface DataView {
   /**
    * @range -128 127
    * @reads 1
+   * @encoding view
    */
   getInt8(byteOffset: number): number;
 
   /**
    * @range 0 255
    * @reads 1
+   * @encoding view
    */
   getUint8(byteOffset: number): number;
 
   /**
    * @range -32768 32767
    * @reads 2
+   * @encoding view
    */
   getInt16(byteOffset: number, littleEndian?: boolean): number;
 
   /**
    * @range 0 65535
    * @reads 2
+   * @encoding view
    */
   getUint16(byteOffset: number, littleEndian?: boolean): number;
 
   /**
    * @range -2147483648 2147483647
    * @reads 4
+   * @encoding view
    */
   getInt32(byteOffset: number, littleEndian?: boolean): number;
 
   /**
    * @range 0 4294967295
    * @reads 4
+   * @encoding view
    */
   getUint32(byteOffset: number, littleEndian?: boolean): number;
 }

@@ -1,3 +1,4 @@
+import { decode } from './bytes.js';
 import type { Expr, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import { init, type Context, type Bool, type Arith, type Model } from 'z3-solver';
 
@@ -59,6 +60,21 @@ function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term
 class Execution {
   private queries: (Query | { assume: Bool })[] = [];
   private arrays = new Map<string, { length: Arith; sort: 'number' | 'bigint'; read: (index: Arith) => Arith }>();
+  // One immutable sequence per receiver. Range projection stays inside
+  // quantifiers and keeps two reads at equal offsets consistent.
+  private cells = new Map<string, (index: Arith) => Arith>();
+  private cell(receiver: string, index: Arith, min: number, max: number) {
+    let read = this.cells.get(receiver);
+    if (!read) {
+      // oxlint-disable-next-line unicorn/no-array-sort
+      const sort = this.ctx.Int.sort();
+      const raw = this.ctx.Array.const('view' + this.cells.size, sort, sort);
+      read = (i) => raw.select(i);
+      this.cells.set(receiver, read);
+    }
+    const x = read(index);
+    return this.ctx.If(x.ge(min).and(x.le(max)), x, this.ctx.Int.val(min));
+  }
   private fresh = 0;
   private measures = new Map<Fn, Arith>();
   private remaining = 10_000;
@@ -243,8 +259,7 @@ class Execution {
       case 'read': {
         const length = env.get(e.name + '.' + (e.spec.lengthField ?? 'length'));
         const offset = evaluate(e.offset);
-        // Endianness affects the decoded value, never its range or read width.
-        if (e.littleEndian) predicate(evaluate(e.littleEndian), e.littleEndian.loc);
+        const endian = e.littleEndian && predicate(evaluate(e.littleEndian), e.littleEndian.loc);
         if (length?.sort !== 'number' || offset.sort !== 'number')
           throw new Unsupported(loc, 'Expected numeric offset and length');
         this.queries.push({
@@ -252,6 +267,12 @@ class Execution {
           message: 'Read out of bounds: ' + e.method,
           formula: path.and(offset.z.lt(0).or(offset.z.add(e.spec.width).gt(length.z))),
         });
+        if (e.method === 'indexed read') {
+          return { sort: 'number', z: this.cell(e.name, offset.z, e.spec.min, e.spec.max) };
+        }
+        if (e.spec.encoding) {
+          return { sort: 'number', z: decode(this.ctx, e.spec, offset.z, endian, (i) => this.cell(e.name, i, 0, 255)) };
+        }
         const result = this.ctx.Int.const('read' + this.fresh++);
         this.queries.push({ assume: path.implies(result.ge(e.spec.min).and(result.le(e.spec.max))) });
         return { sort: 'number', z: result };

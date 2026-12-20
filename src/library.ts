@@ -8,6 +8,7 @@ export interface Range {
 }
 export interface ReadMethod extends Range {
   width: number;
+  encoding?: 'le' | 'be' | 'view';
   lengthField?: 'byteLength';
   littleEndian?: boolean;
 }
@@ -160,13 +161,15 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         } else {
           const reads = tags.find((tag) => tag.tagName.text === 'reads')?.comment;
           const width = Number(reads);
+          const encodingTag = tags.find((tag) => tag.tagName.text === 'encoding');
           const [offset, endian] = member.parameters;
           if (
-            tags.length !== 2 ||
+            tags.length !== (encodingTag ? 3 : 2) ||
             typeof reads !== 'string' ||
             !/^\d+$/.test(reads.trim()) ||
             !Number.isSafeInteger(width) ||
             width < 1 ||
+            width > 4 ||
             member.typeParameters ||
             !offset ||
             !numericParameter(offset) ||
@@ -181,6 +184,23 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
           )
             reject(member, 'Expected @reads width and a single required numeric offset');
           const spec: ReadMethod = { width, min, max };
+          if (encodingTag) {
+            const encoding = encodingTag.comment;
+            if (encoding !== 'le' && encoding !== 'be' && encoding !== 'view')
+              reject(member, 'Expected @encoding le, be or view');
+            if (![1, 2, 4].includes(width)) reject(member, 'Expected @encoding width 1, 2 or 4');
+            const modulus = 256 ** width;
+            if (!((min === 0 && max === modulus - 1) || (min === -modulus / 2 && max === modulus / 2 - 1)))
+              reject(member, 'Integer range does not match @encoding width');
+            if (
+              (encoding === 'view') !== (name === 'DataView') ||
+              Boolean(endian) !== (encoding === 'view' && width > 1)
+            )
+              reject(member, 'Incompatible @encoding and byte order parameter');
+            if (lib.elements && (lib.elements.min !== 0 || lib.elements.max !== 255))
+              reject(member, 'Encoded reads require unsigned byte elements');
+            spec.encoding = encoding;
+          }
           if (name === 'DataView') spec.lengthField = 'byteLength';
           if (endian) spec.littleEndian = true;
           lib.methods.set(key, spec);

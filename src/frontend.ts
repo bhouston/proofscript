@@ -179,8 +179,6 @@ function lowerBody(
       const object = objects.get(name);
       if (object) {
         if (ts.isElementAccessExpression(node) && object.elements) {
-          if (inContract || inAssertion || fn.spec)
-            fail(node, 'Bind the element to a local before referring to it in an assertion');
           const offset = expected(node.argumentExpression, scope, 'number');
           return {
             sort: 'number',
@@ -271,9 +269,10 @@ function lowerBody(
         const args = node.arguments.map((arg) => expected(arg, scope, 'number'));
         return { sort: 'number', expr: { kind: 'math', loc, method, args } };
       }
-      if (inContract || inAssertion || fn.spec) fail(node, 'Library reads inside contracts are unsupported');
       const spec = objects.get(name)?.methods.get(method);
       if (!spec) fail(node, 'Unsupported library method');
+      if (!spec.encoding && (inContract || inAssertion || fn.spec))
+        fail(node, 'Unmodeled library reads inside contracts are unsupported');
       if (node.arguments.length !== 1 && !(spec.littleEndian && node.arguments.length === 2))
         fail(node, 'Invalid argument count for ' + method);
       const offset = expected(node.arguments[0]!, scope, 'number');
