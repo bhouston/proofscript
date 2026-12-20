@@ -112,6 +112,10 @@ RattleScript now follows each branch with its own record of writes and merges va
 - **Projection and normalization.** The proofs for `Vector3.projectOnVector` and `Quaternion.normalize` distinguish the zero denominator or norm from the regular calculation. Quaternion normalization still requires a state-preserving notification.
 - **Harmonic coefficients.** `SphericalHarmonics3.zero` permits repeated coefficient references. The `scale` contract requires nine distinct vectors. If a caller replaces the second coefficient with the first and scales by 2, an initial coordinate of 1 becomes 4 instead of 2. RattleScript confirmed the double update. The constructor creates distinct vectors. The contract records that requirement for externally modified arrays.
 
+## Inference on a strided box scan
+
+At a0914b2, `Box3.setFromArray` advances three positions per iteration. An adapted integer index loop can finish at 3 for length 1. The inferred inclusive length bound therefore fails preservation. The checker requests an explicit invariant and rejects that same bound when supplied explicitly. The unit-step control verifies. This check covers only the traversal, adds zero direct proofs and establishes no new runtime bug.
+
 ## Euler angle and order preservation
 
 RattleScript now treats explicitly declared string fields and parameters as opaque values. It can check strict equality, copying and entry values without enumerating the six standard orders. The contracts for `Euler.set`, `copy` and `setFromVector3` check the returned receiver, each angle with `Object.is`, and the order. They assume the change callback preserves state. The supplied or defaulted order is the parameter value at entry. The proof of `equals` requires agreement on all three angles and the order, using JavaScript strict equality.

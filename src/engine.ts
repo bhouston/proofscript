@@ -46,6 +46,7 @@ export interface GoalEvidence extends Location {
 }
 
 interface Query {
+  suggestion?: string;
   loc: Location;
   message: string;
   formula: Bool;
@@ -587,13 +588,26 @@ class Execution {
 
   private loop(stmt: Extract<Stmt, { kind: 'while' }>, env: Env, path: Bool): Bool {
     const { test, body, decreases, invariants, inferred } = stmt;
-    const note = (key: keyof typeof inferred) => (inferred[key] ? ' (inferred ' + inferred[key] + ')' : '');
+    // Only publish inferred expressions in evidence for a completely verified function.
+    // Failure, unknown and certificate paths all use the annotation request.
+    const clause = (key: keyof typeof inferred, message: string) =>
+      inferred[key]
+        ? {
+            message:
+              'Supply an explicit loop ' +
+              (key === 'invariant' ? 'invariant' : 'decreases clause') +
+              ' (' +
+              message +
+              ')',
+            suggestion: message + ' (inferred ' + inferred[key] + ')',
+          }
+        : { message };
     const establish = (scope: Env, guard: Bool, message: string) => {
       for (const inv of invariants) {
         const check = predicate(this.expr(inv, scope, guard), inv.loc);
         this.queries.push({
           loc: inv.loc,
-          message: message + note('invariant'),
+          ...clause('invariant', message),
           formula: guard.and(check.not()),
         });
         guard = guard.and(check);
@@ -635,7 +649,7 @@ class Execution {
       throw new Unsupported(decreases.loc, 'Expected integer loop measure');
     this.queries.push({
       loc: decreases.loc,
-      message: 'Loop measure may be negative' + note('decreases'),
+      ...clause('decreases', 'Loop measure may be negative'),
       formula: running.and(before.z.lt(0)),
     });
     const next = new Map(env);
@@ -647,7 +661,7 @@ class Execution {
     if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
     this.queries.push({
       loc: decreases.loc,
-      message: 'Loop measure did not strictly decrease' + note('decreases'),
+      ...clause('decreases', 'Loop measure did not strictly decrease'),
       formula: end.and(after.z.ge(before.z)),
     });
     return path.and(condition.not());
@@ -955,7 +969,7 @@ class Execution {
         goals?.push({
           ...q.loc,
           ...(!q.expectSat && { support: await support(q.formula, assumptions) }),
-          violation: q.message,
+          violation: q.suggestion ?? q.message,
           result: q.expectSat ? 'sat' : 'unsat',
           method: requireCertificates && !q.expectSat ? 'checked-linear-certificate' : 'solver',
         });
