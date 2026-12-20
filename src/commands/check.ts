@@ -9,6 +9,7 @@ export const command = defineCommand({
   builder: (parser) =>
     sourceOptions(parser, 'One or more .js, .ts or .rts files').options({
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
+      'trace-solver': { type: 'boolean', describe: 'Write solver attempts as JSON lines on stderr' },
       json: { type: 'boolean', describe: 'Print the report as JSON' },
       evidence: {
         type: 'boolean',
@@ -33,6 +34,8 @@ export const command = defineCommand({
     } as const),
   async handler(args) {
     const options = { ...verificationOptions(args), isolated: args.isolated };
+    if (args.traceSolver)
+      options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
     const { files, genTests, json } = args;
     if (genTests !== undefined) {
       if (!genTests.endsWith('.mjs') || genTests.startsWith('-')) throw new Error('Expected a .mjs test path');
