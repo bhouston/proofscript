@@ -30,9 +30,10 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
 
 function literal(sort: string, value: string) {
   if (sort === 'boolean') return /^(true|false)$/.test(value) ? value : undefined;
+  // Only emit canonical Number strings from the model, including NaN and infinities.
+  if (sort === 'number' && (value === '-0' || String(Number(value)) === value)) return value;
   if (!/^-?(0|[1-9]\d*)$/.test(value)) return;
   if (sort === 'bigint') return value + 'n';
-  if (sort === 'number' && Number.isSafeInteger(Number(value))) return value;
 }
 
 export function regressionCase(file: string, source: ts.SourceFile, functions: Fn[], d: Diagnostic, index: number) {

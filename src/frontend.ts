@@ -113,6 +113,7 @@ function lowerBody(
   signatures: Map<string, Signature>,
   checker: ts.TypeChecker,
   libs: Libraries,
+  float64: boolean,
 ) {
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   let inContract = true;
@@ -154,6 +155,12 @@ function lowerBody(
       if (objects.has(node.text)) fail(node, 'Whole library objects cannot be used as values');
       const binding = checker.getSymbolAtLocation(node);
       if (binding && ghosts.has(binding) && !proofContext()) fail(node, 'Ghost values cannot affect executable code');
+      if (
+        float64 &&
+        (node.text === 'NaN' || node.text === 'Infinity') &&
+        binding?.valueDeclaration?.getSourceFile().hasNoDefaultLib
+      )
+        return { sort: 'number', expr: { kind: 'literal', loc, value: node.text === 'NaN' ? NaN : Infinity } };
       const sort = scope.get(node.text);
       if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
       if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
@@ -167,6 +174,19 @@ function lowerBody(
       const name = node.expression.text;
       if (name === 'Number' && ts.isPropertyAccessExpression(node)) {
         const key = node.name.text;
+        if (
+          float64 &&
+          (key === 'MAX_VALUE' ||
+            key === 'MIN_VALUE' ||
+            key === 'EPSILON' ||
+            key === 'NaN' ||
+            key === 'POSITIVE_INFINITY' ||
+            key === 'NEGATIVE_INFINITY')
+        ) {
+          if (!checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+            fail(node, 'Expected the global Number object');
+          return { sort: 'number', expr: { kind: 'literal', loc, value: Number[key] } };
+        }
         if (
           (key === 'MIN_SAFE_INTEGER' || key === 'MAX_SAFE_INTEGER') &&
           libs.get('NumberConstructor')?.intrinsics?.has(key)
@@ -206,7 +226,8 @@ function lowerBody(
     }
     if (ts.isNumericLiteral(node)) {
       const value = Number(node.text);
-      if (!Number.isSafeInteger(value)) fail(node, 'Only safe integer literals are supported');
+      if (!float64 && !Number.isSafeInteger(value))
+        fail(node, 'Only safe integer literals are supported. Try --float64');
       return { sort: 'number', expr: { loc, kind: 'literal', value } };
     }
     if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
@@ -229,7 +250,8 @@ function lowerBody(
       if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
         fail(node, `Invalid operands for ${op}`);
       }
-      if ((op === '/' || op === '%') && sort !== 'bigint')
+      if (float64 && op === '%' && sort === 'number') fail(node, 'Unsupported float64 remainder');
+      if ((op === '/' || op === '%') && sort !== 'bigint' && !float64)
         fail(node, 'Unsupported division or remainder on numbers. Use bigint');
       return {
         sort: op === '+' || op === '-' || op === '*' || op === '/' || op === '%' ? sort : 'boolean',
@@ -252,6 +274,13 @@ function lowerBody(
       const receiver = node.expression.expression;
       const name = receiver.text;
       const method = node.expression.name.text;
+      if (float64 && name === 'Object' && method === 'is') {
+        if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+          fail(node, 'Expected the global Object object');
+        if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
+        const [left, right] = node.arguments.map((arg) => expected(arg, scope, 'number'));
+        return { sort: 'boolean', expr: { kind: 'binary', op: 'is', loc, left, right } };
+      }
       if (name === 'Number' && method.startsWith('is') && libs.get('NumberConstructor')?.intrinsics?.has(method)) {
         const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
         if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
@@ -262,6 +291,8 @@ function lowerBody(
       if (name === 'Math' && libs.get('Math')?.intrinsics?.has(method)) {
         const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
         if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Math object');
+        if (float64 && !['abs', 'sign', 'min', 'max'].includes(method))
+          fail(node, 'Unsupported float64 Math.' + method);
         const variadic = method === 'min' || method === 'max';
         const arity = method === 'imul' ? 2 : 1;
         if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
@@ -282,6 +313,7 @@ function lowerBody(
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
       const op = marker(checker, node);
       if (op === 'forall' || op === 'exists') {
+        if (float64) fail(node, 'Quantifiers need integer bounds and are unsupported in float64 mode');
         if (!proofContext()) fail(node, 'Quantifiers are proof-only');
         const [lo, hi, predicate] = node.arguments;
         if (
@@ -337,6 +369,7 @@ function lowerBody(
 
   function measure(arg: ts.Expression, scope: Scope): Expr {
     const value = expression(arg, scope);
+    if (float64 && value.sort === 'number') fail(arg, 'Use a bigint termination measure in float64 mode');
     if (value.sort === 'boolean') fail(arg, 'Expected numeric decreases measure');
     return value.expr;
   }
@@ -573,6 +606,7 @@ export function lower(
   source: ts.SourceFile | ts.SourceFile[],
   checker: ts.TypeChecker,
   libs: Libraries = new Map(),
+  float64 = false,
 ): { functions: Fn[]; diagnostics: Diagnostic[] } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -619,12 +653,15 @@ export function lower(
             type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments
               ? libs.get(type.typeName.text)
               : undefined;
+          if (float64 && library) fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
           if (library) {
             objects.set(id, library);
             for (const [field, range] of library.fields) params.push({ name: id + '.' + field, sort: 'number', range });
           } else {
-            params.push({ name: id, sort: parameterSort(param, checker) });
+            const sort = parameterSort(param, checker);
+            if (float64 && isArray(sort)) fail(param, 'Array parameters are unsupported in float64 mode');
+            params.push({ name: id, sort });
           }
         }
         const signature = checker.getSignatureFromDeclaration(node);
@@ -663,7 +700,7 @@ export function lower(
       }
       checkUse(file);
     });
-  for (const entry of signatures.values()) attempt(() => lowerBody(entry, signatures, checker, libs));
+  for (const entry of signatures.values()) attempt(() => lowerBody(entry, signatures, checker, libs, float64));
   if (sources[0] && !signatures.size && !diagnostics.length)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
   return {

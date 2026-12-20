@@ -4,7 +4,7 @@ import { relative, join } from 'node:path';
 import { compile, verify as verifySources, verifyWithTests, type Options } from './verify.js';
 
 const usage =
-  'Usage: proofscript check [--json] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--contracts names] [--inline-calls] <file.pts> ...';
+  'Usage: proofscript check [--json] [--float64] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--float64] [--contracts names] [--inline-calls] <file.pts> ...';
 const [command, ...args] = process.argv.slice(2);
 const build = command === 'build';
 const testIndex = args.indexOf('--gen-tests');
@@ -19,7 +19,8 @@ const packs = contractIndex < 0 ? [] : args.splice(contractIndex, 2)[1]?.split('
 const inlineIndex = args.indexOf('--inline-calls');
 if (inlineIndex >= 0) args.splice(inlineIndex, 1);
 const json = args.includes('--json');
-const paths = args.filter((arg) => arg !== '--json');
+const numericMode = args.includes('--float64') ? 'float64' : 'safe-integer';
+const paths = args.filter((arg) => arg !== '--json' && arg !== '--float64');
 if (command === '--help' || command === '-h') {
   console.log(usage);
   console.log('  check --gen-tests file.test.mjs  Save concrete postcondition failures as Node tests');
@@ -37,7 +38,7 @@ if (command === '--help' || command === '-h') {
   process.exitCode = 2;
 } else {
   try {
-    const options = { contracts: packs, inlineCalls: inlineIndex >= 0 };
+    const options: Options = { numericMode, contracts: packs, inlineCalls: inlineIndex >= 0 };
     const report = build ? await compile(paths, options) : await verify(paths, options);
     if ('outputs' in report && Array.isArray(report.outputs) && report.outputs.length) {
       mkdirSync(dir, { recursive: true });

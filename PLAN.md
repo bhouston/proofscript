@@ -4,15 +4,16 @@ The spike asks whether a TypeScript-like language can check contracts at build t
 
 ## Implemented
 
-| Stage                     | Acceptance check                                                                                                                                    |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Check existing code       | Verify TypeScript and JSDoc JavaScript. Find the failing branch, unmet caller obligation and unsafe arithmetic in [the examples](examples/failing). |
-| Reason about algorithms   | Prove the [scan](examples/native/scan.pts) stays in bounds and terminates. Reject a nondecreasing loop measure and a broken induction step.         |
-| Add language syntax       | Compile a [recursive sum](examples/native/triangular.pts) to runnable JavaScript with TypeScript declarations. Emit nothing when a proof fails.     |
-| Model library boundaries  | Load trusted ES, DOM, Node and local declarations. Reject short reads and compare compiled code with Node's Buffer and typed arrays.                |
-| Specify algorithms        | Prove [first-match search](examples/native/first.pts) via bounded quantifiers, spec functions and ghost snapshots. Reject a skipped first match.    |
-| Check type invariants     | Enforce [a byte range](examples/native/byte.pts) on inputs, outputs, local declarations and assignments.                                            |
-| Check existing JavaScript | Verify [JSDoc contracts](examples/discount.js) without a runtime import. Check callers against proven postconditions.                               |
+| Stage                             | Acceptance check                                                                                                                                                     |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Check existing code               | Verify TypeScript and JSDoc JavaScript. Find the failing branch, unmet caller obligation and unsafe arithmetic in [the examples](examples/failing).                  |
+| Reason about algorithms           | Prove the [scan](examples/native/scan.pts) stays in bounds and terminates. Reject a nondecreasing loop measure and a broken induction step.                          |
+| Add language syntax               | Compile a [recursive sum](examples/native/triangular.pts) to runnable JavaScript with TypeScript declarations. Emit nothing when a proof fails.                      |
+| Model library boundaries          | Load trusted ES, DOM, Node and local declarations. Reject short reads and compare compiled code with Node's Buffer and typed arrays.                                 |
+| Specify algorithms                | Prove [first-match search](examples/native/first.pts) via bounded quantifiers, spec functions and ghost snapshots. Reject a skipped first match.                     |
+| Check type invariants             | Enforce [a byte range](examples/native/byte.pts) on inputs, outputs, local declarations and assignments.                                                             |
+| Check existing JavaScript         | Verify [JSDoc contracts](examples/discount.js) without a runtime import. Check callers against proven postconditions.                                                |
+| Verify scalar floating-point code | Check [binary64 clamping](examples/float64/clamp.pts), reproduce a [rounded sum](examples/failing/rounding.pts) and test signed zeros, NaN, overflow and subnormals. |
 
 ## Next experiments
 

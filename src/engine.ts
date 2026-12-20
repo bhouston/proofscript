@@ -1,10 +1,11 @@
+import * as fp from './float64.js';
 import type { Options } from './verify.js';
 import { decode } from './bytes.js';
 import { certifyUnsat } from './certificates.js';
 import type { Expr, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
-import { init, type Context, type Bool, type Arith, type Model } from 'z3-solver';
+import { init, type Context, type Bool, type Arith, type Model, type FP } from 'z3-solver';
 
-type Value = Arith | Bool;
+type Value = Arith | Bool | FP;
 
 let context: Promise<Context> | undefined;
 function getContext() {
@@ -16,11 +17,12 @@ function safe(x: Arith): Bool {
 }
 
 function display(ctx: Context, model: Model, x: Value): string {
+  if (ctx.isFP(x)) return fp.displayFloat(ctx, model, x);
   const v = model.eval(x, true);
   return ctx.isIntVal(v) ? v.value().toString() : v.toString();
 }
 
-type Term = { sort: 'boolean'; z: Bool } | { sort: 'number' | 'bigint'; z: Arith };
+type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool } | { sort: 'number' | 'bigint'; z: Arith };
 type Env = Map<string, Term>;
 type Exit = { path: Bool; result: Term };
 interface Query {
@@ -51,7 +53,8 @@ function predicate(term: Term, loc: Location): Bool {
 
 function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term {
   if (a.sort === 'boolean' && b.sort === 'boolean') return bool(ctx.If(test, a.z, b.z));
-  if (a.sort !== 'boolean' && a.sort === b.sort) {
+  if (a.sort === 'float64' && b.sort === 'float64') return fp.floating(ctx.If(test, a.z, b.z));
+  if (a.sort !== 'boolean' && a.sort !== 'float64' && a.sort === b.sort) {
     return { sort: a.sort, z: ctx.If(test, a.z, b.z) };
   }
   throw new Unsupported(loc, 'Mismatched branch types');
@@ -90,6 +93,20 @@ class Execution {
     private options: Options,
   ) {}
 
+  private get float64() {
+    return this.options.numericMode === 'float64';
+  }
+
+  private termSort(sort: Sort) {
+    return this.float64 && sort === 'number' ? 'float64' : sort;
+  }
+
+  private symbol(sort: Term['sort'], name: string): Term {
+    if (sort === 'boolean') return bool(this.ctx.Bool.const(name));
+    if (sort === 'float64') return fp.floating(this.ctx.Float.const(name, this.ctx.Float.sort64()));
+    return { sort, z: this.ctx.Int.const(name) };
+  }
+
   private arithmetic(sort: Exclude<Sort, 'boolean'>, z: Arith, path: Bool, loc: Location): Term {
     if (sort === 'number') {
       this.queries.push({
@@ -109,6 +126,7 @@ class Execution {
       case 'literal':
         if (typeof e.value === 'boolean') return bool(this.ctx.Bool.val(e.value));
         if (typeof e.value === 'bigint') return { sort: 'bigint', z: this.ctx.Int.val(e.value) };
+        if (this.float64) return fp.floating(this.ctx.Float.val(e.value, this.ctx.Float.sort64()));
         if (!Number.isSafeInteger(e.value)) throw new Unsupported(loc, 'Expected a safe integer literal');
         return { sort: 'number', z: this.ctx.Int.val(e.value) };
       case 'var': {
@@ -159,6 +177,10 @@ class Execution {
       case 'unary': {
         const v = evaluate(e.operand);
         if (e.op === '!') return bool(predicate(v, loc).not());
+        if (v.sort === 'float64') {
+          if (e.op === '-') return fp.floating(v.z.neg());
+          throw new Unsupported(loc, 'Expected numeric negation');
+        }
         if (e.op === '-' && v.sort !== 'boolean') return { sort: v.sort, z: v.z.neg() };
         throw new Unsupported(loc, 'Unsupported unary operation ' + e.op);
       }
@@ -171,6 +193,14 @@ class Execution {
         }
         const b = evaluate(e.right);
         if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
+        if (a.sort === 'float64' || b.sort === 'float64') {
+          if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
+          const test = fp.compare(e.op, a.z, b.z);
+          if (test) return bool(test);
+          const result = fp.arithmetic(this.ctx, e.op, a.z, b.z);
+          if (result) return result;
+          throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
+        }
         if (e.op === '===') return bool(a.z.eq(b.z));
         if (e.op === '!==') return bool(a.z.neq(b.z));
         if (a.sort === 'boolean' || b.sort === 'boolean') throw new Unsupported(loc, 'Expected integers');
@@ -212,7 +242,18 @@ class Execution {
         // its static sort determines the answer, to check intermediate safety.
         if (['isNaN', 'isFinite', 'isInteger', 'isSafeInteger'].includes(e.method)) {
           const value = evaluate(e.args[0]);
+          if (value.sort === 'float64') return bool(fp.classify(e.method, value));
           return bool(this.ctx.Bool.val(value.sort === 'number' && e.method !== 'isNaN'));
+        }
+        if (this.float64) {
+          const args = e.args.map((arg) => {
+            const term = evaluate(arg);
+            if (term.sort !== 'float64') throw new Unsupported(loc, 'Expected binary64 operands');
+            return term.z;
+          });
+          const value = fp.math(this.ctx, e.method, args);
+          if (!value) throw new Unsupported(loc, 'Unsupported float64 Math.' + e.method);
+          return fp.floating(value);
         }
         const args = e.args.map((arg) => {
           const term = evaluate(arg);
@@ -346,8 +387,7 @@ class Execution {
       const old = env.get(name);
       if (!old) continue;
       const symbol = 'loop' + this.fresh++;
-      const fresh =
-        old.sort === 'boolean' ? bool(this.ctx.Bool.const(symbol)) : { sort: old.sort, z: this.ctx.Int.const(symbol) };
+      const fresh = this.symbol(old.sort, symbol);
       if (fresh.sort === 'number') path = path.and(safe(fresh.z));
       env.set(name, fresh);
     }
@@ -359,7 +399,8 @@ class Execution {
     const condition = predicate(this.expr(test, env, path), test.loc);
     const running = path.and(condition);
     const before = this.expr(decreases, env, running);
-    if (before.sort === 'boolean') throw new Unsupported(decreases.loc, 'Expected integer loop measure');
+    if (before.sort === 'boolean' || before.sort === 'float64')
+      throw new Unsupported(decreases.loc, 'Expected integer loop measure');
     this.queries.push({
       loc: decreases.loc,
       message: 'Loop measure may be negative',
@@ -433,7 +474,7 @@ class Execution {
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (sort === 'bigint[]' || sort === 'number[]') return;
-      if (arg.sort !== sort) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
+      if (arg.sort !== this.termSort(sort)) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
     for (const e of fn.requires) {
@@ -460,7 +501,8 @@ class Execution {
     const summary = call && !fn.spec && fn.ensures.length > 0 && !inline;
     if (fn.decreases && (previous || !summary)) {
       const rank = this.expr(fn.decreases, env, path);
-      if (rank.sort === 'boolean') throw new Unsupported(fn.decreases.loc, 'Expected integer recursion measure');
+      if (rank.sort === 'boolean' || rank.sort === 'float64')
+        throw new Unsupported(fn.decreases.loc, 'Expected integer recursion measure');
       this.queries.push({
         loc: fn.decreases.loc,
         message: 'Function measure may be negative',
@@ -479,8 +521,7 @@ class Execution {
     // only after the precondition and termination obligations above.
     if (previous || summary) {
       const symbol = 'result' + this.fresh++;
-      const result: Term =
-        fn.sort === 'boolean' ? bool(this.ctx.Bool.const(symbol)) : { sort: fn.sort, z: this.ctx.Int.const(symbol) };
+      const result = this.symbol(this.termSort(fn.sort), symbol);
       if (result.sort === 'number') this.queries.push({ assume: path.implies(safe(result.z)) });
       for (const post of fn.ensures) {
         const scope = new Map(env).set(post.result, result);
@@ -495,7 +536,7 @@ class Execution {
     this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
     let result = exits[0]!.result;
     for (const exit of exits) {
-      if (exit.result.sort !== fn.sort) throw new Unsupported(loc, 'Incorrect return type');
+      if (exit.result.sort !== this.termSort(fn.sort)) throw new Unsupported(loc, 'Incorrect return type');
       if (exit !== exits[0]) result = select(this.ctx, exit.path, exit.result, result, loc);
     }
     path = this.ctx.Or(...exits.map((exit) => exit.path));
@@ -527,6 +568,7 @@ class Execution {
     let path = this.ctx.Bool.val(true);
     const args = fn.params.map(({ name, sort, range }, i): Term => {
       const symbol = 'p' + i;
+      if (this.float64 && sort === 'number') return this.symbol('float64', symbol);
       if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
       const z = this.ctx.Int.const(symbol);
       if (sort === 'number') path = path.and(safe(z));

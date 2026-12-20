@@ -151,6 +151,45 @@ The second command intentionally fails. See the [example guide](examples/README.
 | `.js`        | JSDoc contract tags                            | Comments only. No runtime checks or imports                                                                                       |
 | `.ts`, `.js` | Imported helpers, with JSDoc types for JS      | Your build retains calls. `requires`, `assert` and `invariant` throw on failure. `ensures` and `decreases` do no runtime checking |
 
+## Check floating-point code
+
+JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. ProofScript provides two ways to reason about `number`.
+
+| Mode                     | Input domain                                                              | Arithmetic                                                    |
+| ------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Default (`safe-integer`) | Safe integers                                                             | Checks that intermediate results stay in range                |
+| `--float64`              | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even |
+
+The mode applies to the whole invocation, including imported functions. Both modes emit ordinary JavaScript. Use `bigint` for exact integer arithmetic.
+
+```sh
+pnpm check --float64 examples/float64/clamp.pts examples/float64/reciprocal.js
+pnpm proofscript build --float64 examples/float64/clamp.pts
+pnpm check --float64 examples/failing/rounding.pts
+```
+
+The last command intentionally fails. Adding `0.1` and `0.2` produces `0.30000000000000004`, so the postcondition `result === 0.3` is false.
+
+The [clamp example](examples/float64/clamp.pts) permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
+
+```text
+// Accept infinities, exclude NaN, and guarantee a finite normalized result.
+export function clampUnit(x: number): number
+  requires !Number.isNaN(x);
+  ensures Number.isFinite(result);
+  ensures 0 <= result && result <= 1;
+  ensures x < 0 || x > 1 || result === x;
+{
+  return Math.min(1, Math.max(0, x));
+}
+```
+
+In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](examples/float64/reciprocal.js) for JSDoc examples.
+
+- Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. Float mode loads the ES pack automatically.
+- Float mode currently rejects remainder, other Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. A solver timeout produces a diagnostic.
+- With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.
+
 ## Specify an algorithm
 
 A search can return a matching index and still skip the first match. The [first-match example](examples/native/first.pts) proves a stronger guarantee by describing the entire prefix before the result.
@@ -240,7 +279,7 @@ Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattl
 | Mutation and ownership                      | Borrow checking, linear types, verified unsafe code  | **Partial**. Mutable scalar locals and read-only views. No ownership proofs                       |
 | Quantified specifications                   | AnTT propositions                                    | **Partial**. Bounded integer `forall` and `exists`                                                |
 | Type invariants and ghost models            | AnTT models and proof-only fields                    | **Partial**. Scalar refinements, proof-only snapshots and pure specification functions            |
-| Floating point                              | Proof obligations for some floating-point operations | **No** general IEEE-754 semantics                                                                 |
+| Floating point                              | Proof obligations for some floating-point operations | **Partial**. Opt-in [scalar IEEE 754 binary64](#check-floating-point-code)                        |
 | Handwritten proofs and independent checking | AnTT proofs and kernel checking                      | **Partial**. Optional checked linear certificates for unsatisfiable queries                       |
 | Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler       | **No**. The emitter, TypeScript, Z3 and runtime are trusted                                       |
 
@@ -250,7 +289,7 @@ The [parser](src/syntax.ts) lowers native clauses to typed annotations. The [fro
 
 - Use named synchronous functions, explicit scalar return types, `const`, `let`, assignments, branches, ternaries, short-circuit logic and direct calls. Contracts go before executable statements. Native files are standalone. TS and JS can use unaliased named relative imports with unique function names per connected group.
 - For a `while` loop, provide one or more `invariant` clauses and a `decreases` measure. ProofScript checks the initial state, an arbitrary iteration, and progress. Direct recursion uses the function's postconditions as the induction hypothesis for smaller arguments. Mutual recursion is unsupported.
-- Use `bigint` for exact integers. **Every `number` input is assumed to be a safe integer.** Intermediate integer results are checked. Fractions, infinities, NaN and observable distinctions between signed zeros are outside the model.
+- By default, **every `number` input is assumed to be a safe integer**. Select [float mode](#check-floating-point-code) to include fractions, infinities, NaN and signed zeros.
 - Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.
 - A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.
 - Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The engine limits each query to three seconds and each function analysis to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
