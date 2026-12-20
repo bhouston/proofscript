@@ -528,6 +528,26 @@ async function analyze(
         reject('TypeScript diagnostic suppressions are unsupported');
         continue;
       }
+      // JSDoc contract tags are only read in JavaScript. Never report a .ts or
+      // .rts function as verified while its stated contract is ignored.
+      const rts = native.has(file) ? file.slice(0, -3) : undefined;
+      const text = rts ? (ts.sys.readFile(rts) ?? '') : file.endsWith('.ts') ? source.text : '';
+      // ponytail: plain comment scan, so a "/**" inside a string can cause a false rejection.
+      const tag = /@(?:requires|ensures|decreases|invariant)\b/;
+      const ignored = [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].find((m) => tag.test(m[0]));
+      if (ignored) {
+        const offset = ignored.index + ignored[0].search(tag);
+        const before = text.slice(0, offset);
+        report.diagnostics.push({
+          file: rts ?? file,
+          line: before.split('\n').length,
+          column: offset - before.lastIndexOf('\n'),
+          message: rts
+            ? 'JSDoc contract tags are not checked in .rts files. Write requires, ensures and decreases clauses before the body'
+            : 'JSDoc contract tags are not checked in TypeScript. Use requires(...) and ensures(...) from @rattlescript/core, or a .js or .rts file',
+        });
+        continue;
+      }
       const annotationError = jsErrors.get(file);
       if (annotationError) {
         report.diagnostics.push(annotationError);
