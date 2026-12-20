@@ -44,7 +44,7 @@ if (command === '--help' || command === '-h') {
         console.error(`${relative(process.cwd(), d.file)}:${d.line}:${d.column}  ${d.message}`);
         if (d.counterexample) {
           console.error(
-            '  Counterexample  ' +
+            (d.abstract ? '  Solver model (may be abstract)  ' : '  Counterexample  ') +
               Object.entries(d.counterexample)
                 .map(([key, value]) => key + ' = ' + value)
                 .join(', '),

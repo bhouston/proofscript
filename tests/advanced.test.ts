@@ -142,3 +142,20 @@ test.each(['invariant(i >= 0n);', 'decreases(n - i);', 'decreases(n - i); invari
     expect(report.diagnostics[0]?.message).toMatch(/Unsupported loop/);
   },
 );
+
+test('labels abstract loop states instead of promising a reproducible input', async () => {
+  const result = await check(`
+    function one(): bigint {
+      ensures((r:bigint)=>r===1n);
+      let i=0n;
+      let j=0n;
+      while(i<1n){
+        invariant(i>=0n && i<=1n);
+        decreases(1n-i);
+        i=i+1n;
+        j=j+1n;
+      }
+      return j;
+    }`);
+  expect(result.diagnostics[0]).toMatchObject({ message: 'Postcondition failed', abstract: true });
+});

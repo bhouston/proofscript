@@ -7,6 +7,7 @@ export interface Location {
 }
 export interface Diagnostic extends Location {
   message: string;
+  abstract?: boolean;
   counterexample?: Record<string, string>;
 }
 export interface Param {

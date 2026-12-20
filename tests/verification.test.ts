@@ -109,3 +109,20 @@ test('follows relative imports once and verifies callers against imported contra
   expect(invalid.verified).toEqual([]);
   expect(invalid.diagnostics[0]?.file).toBe(util);
 });
+
+test('rejects a TypeScript resolution that hides the JavaScript implementation', async () => {
+  const input = join(dir, 'consumer.js');
+  writeFileSync(join(dir, 'dep.js'), 'export function answer() { return 42n; }');
+  writeFileSync(join(dir, 'dep.ts'), 'export function answer(): bigint { return 1n; }');
+  writeFileSync(
+    input,
+    `
+    import { answer } from './dep.js';
+    import { assert } from 'proofscript';
+    export function run() { assert(answer() === 1n); return answer(); }
+  `,
+  );
+  const result = await verify([input]);
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics[0]?.message).toMatch(/Ambiguous relative import/);
+});

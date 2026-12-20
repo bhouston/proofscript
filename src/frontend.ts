@@ -1,3 +1,4 @@
+import { dirname, resolve } from 'node:path';
 import type { Diagnostic, Expr, Fn, Location, Param, Sort, Stmt } from './ir.js';
 import type { Libraries } from './library.js';
 import ts from 'typescript';
@@ -422,6 +423,21 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
   const contracts = path === 'proofscript';
   if (!contracts && !path.startsWith('./') && !path.startsWith('../'))
     fail(node, 'Only proofscript and relative imports are supported');
+  if (!contracts) {
+    const source = node.getSourceFile();
+    const requested = resolve(dirname(source.fileName), path);
+    const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
+    // TypeScript can prefer foo.ts even when an explicit ./foo.js exists.
+    // Only accept extension substitution when the JS is still to be built.
+    const resolved = target && resolve(target.fileName);
+    const tsBuild =
+      source.fileName.endsWith('.ts') &&
+      requested.endsWith('.js') &&
+      !ts.sys.fileExists(requested) &&
+      resolved === requested.slice(0, -3) + '.ts';
+    if (!resolved || (!tsBuild && resolved !== requested))
+      fail(node, 'Ambiguous relative import. Use the exact implementation path');
+  }
   for (const specifier of clause.namedBindings.elements) {
     if (specifier.isTypeOnly) fail(specifier, 'Type imports are unsupported');
     if (contracts) continue;

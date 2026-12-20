@@ -478,7 +478,8 @@ class Execution {
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
               counterexample[key] = display(this.ctx, model, q.result.z);
             }
-            return { ...q.loc, message: q.message, counterexample };
+            const abstract = this.fresh > 0 || this.arrays.size > 0 || fn.params.some((p) => p.range);
+            return { ...q.loc, message: q.message, counterexample, ...(abstract ? { abstract: true } : {}) };
           } finally {
             model.release();
           }
