@@ -2,8 +2,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { suggestProperties } from '../packages/core/src/verify.js';
-import { inspectProperties } from '../packages/core/src/properties.js';
+import { suggestProperties } from '../../core/src/verify.js';
+import { inspectProperties } from '../../core/src/properties.js';
+import { threeSuggesters } from '../src/suggesters.js';
+
+const options = { suggesters: threeSuggesters };
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-properties-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -25,18 +28,21 @@ test('suggests and checks bounds and endpoint properties independently', async (
     params +
     ' */ function lerp(a,b,t){return a;}';
   const file = fixture(input);
-  const suggestions = await suggestProperties(file);
+  const suggestions = await suggestProperties(file, options);
   expect(suggestions.map((s) => [s.name, s.status])).toEqual([
     ['clamp', 'proved'],
     ['lerp', 'proved'],
     ['lerp', 'refuted'],
   ]);
   expect(readFileSync(file, 'utf8')).toBe(input);
-  expect(await suggestProperties(fixture('function clamp(x){return x;}'))).toEqual([]);
+  expect(await suggestProperties(fixture('function clamp(x){return x;}'), options)).toEqual([]);
 });
 test('a preexisting failure is not evidence against a suggestion', async () => {
   const input = params + ' * @ensures result !== a\n */ function lerp(a,b,t){return a;}';
-  expect((await suggestProperties(fixture(input))).map((s) => s.status)).toEqual(['inconclusive', 'inconclusive']);
+  expect((await suggestProperties(fixture(input), options)).map((s) => s.status)).toEqual([
+    'inconclusive',
+    'inconclusive',
+  ]);
 });
 test('a successful probe cannot establish a general property', async () => {
   const inputs: string[] = [];
@@ -51,6 +57,7 @@ test('a successful probe cannot establish a general property', async () => {
           inputs.length === 1 ? [] : [{ file: 'probe.js', line: 1, column: 1, message: 'Inconclusive solver result' }],
       };
     },
+    threeSuggesters,
   );
   expect(inputs[0]).toContain('@requires');
   expect(inputs[1]).not.toContain('@requires');
@@ -75,7 +82,7 @@ test('suggestions use vector widths and actual buffer writes and identify relati
  class Sphere { containsPoint(p){return p.x<this.radius;} }
  class Box2 { getCenter(t){return t.addVectors(this.min,this.max);} }
  class Other { toArray(buffer){return buffer;} write(values){values[0]=1;} }`);
-  const suggestions = await suggestProperties(file);
+  const suggestions = await suggestProperties(file, options);
   expect(suggestions.filter((s) => s.status === 'proved').map((s) => s.property)).toEqual([
     'Object.is(this.x, old(v.x))',
     'Object.is(this.y, old(v.y))',
@@ -94,7 +101,7 @@ test('suggestions use vector widths and actual buffer writes and identify relati
   ]);
 });
 test('rejects non-JavaScript paths', async () => {
-  await expect(suggestProperties('example.ts')).rejects.toThrow('JavaScript');
+  await expect(suggestProperties('example.ts', options)).rejects.toThrow('JavaScript');
 });
 
 test('an accidental extra write violates the independent frame', async () => {
@@ -108,7 +115,7 @@ test('an accidental extra write violates the independent frame', async () => {
   */
  toArray(a,i){a[i]=this.x;a[i+1]=this.y;a[i+2]=1;return a;}
 }`);
-  expect((await suggestProperties(file))[0]).toMatchObject({
+  expect((await suggestProperties(file, options))[0]).toMatchObject({
     status: 'refuted',
     property: 'Object.is(a[2], old(a[2]))',
   });
@@ -118,22 +125,27 @@ test('a labeled probe counterexample refutes its own proposal and avoids a full 
   const source = params + ' * @ensures suggestedProperty: true\n */ function inverseLerp(a,b,t){return a;}';
   const inputs: string[] = [];
   const counterexample = { a: '-1e308', b: '1e308', t: '0' };
-  const suggestions = await inspectProperties('probe.js', source, async (input) => {
-    inputs.push(input);
-    return {
-      verified: [],
-      diagnostics: [
-        {
-          file: 'probe.js',
-          line: 5,
-          column: 1,
-          message: 'Postcondition failed',
-          clause: 'suggestedProperty_',
-          counterexample,
-        },
-      ],
-    };
-  });
+  const suggestions = await inspectProperties(
+    'probe.js',
+    source,
+    async (input) => {
+      inputs.push(input);
+      return {
+        verified: [],
+        diagnostics: [
+          {
+            file: 'probe.js',
+            line: 5,
+            column: 1,
+            message: 'Postcondition failed',
+            clause: 'suggestedProperty_',
+            counterexample,
+          },
+        ],
+      };
+    },
+    threeSuggesters,
+  );
   expect(inputs).toHaveLength(1);
   expect(inputs[0]).toContain('@requires Object.is(a, -1e308)');
   expect(inputs[0]).toContain('@ensures suggestedProperty_:');
@@ -145,12 +157,17 @@ test('Box3 suggests all axes and distinguishes absent results from unsupported p
     /** @param {Vector3} point */
     getCenter(point){ return point.addVectors(this.min,this.max); }
   }`;
-  const suggestions = await inspectProperties('box.js', source, async (input) => ({
-    verified: [],
-    diagnostics: input.includes('point.z')
-      ? [{ file: 'box.js', line: 1, column: 1, message: 'Unsupported expression' }]
-      : [],
-  }));
+  const suggestions = await inspectProperties(
+    'box.js',
+    source,
+    async (input) => ({
+      verified: [],
+      diagnostics: input.includes('point.z')
+        ? [{ file: 'box.js', line: 1, column: 1, message: 'Unsupported expression' }]
+        : [],
+    }),
+    threeSuggesters,
+  );
   expect(suggestions.map((s) => [s.status, s.reason])).toEqual([
     ['inconclusive', 'No verification result'],
     ['inconclusive', 'No verification result'],
@@ -162,8 +179,13 @@ test('Box3 suggests all axes and distinguishes absent results from unsupported p
 test('does not infer properties from rest parameters, destructuring or computed names', async () => {
   const source = `class Vector3 { x = 0; copy(...args){return args;} add({x}){return x;} ['normalize'](){} }`;
   expect(
-    await inspectProperties('vector.js', source, async () => {
-      throw new Error('unexpected proposal');
-    }),
+    await inspectProperties(
+      'vector.js',
+      source,
+      async () => {
+        throw new Error('unexpected proposal');
+      },
+      threeSuggesters,
+    ),
   ).toEqual([]);
 });

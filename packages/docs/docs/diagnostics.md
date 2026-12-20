@@ -63,14 +63,22 @@ Both the API and `--gen-tests --json` include a `generation` object with `genera
 Use the JavaScript API to review additional guarantees for one JSDoc file. It runs isolated binary64 checks without executing the source.
 
 ```js
-import { suggestProperties } from '@rattlescript/core';
+import { suggestProperties, writeSpanSuggester } from '@rattlescript/core';
 
-for (const suggestion of await suggestProperties('submodules/three.js/src/math/Sphere.js')) {
+/** @type {import('@rattlescript/core').PropertySuggester} */
+const nonnegative = ({ name, params, numeric }) =>
+  name === 'abs' && numeric && params.length === 1
+    ? [{ property: 'Number.isNaN(result) || result >= 0', domain: 'Every binary64 input' }]
+    : [];
+
+for (const suggestion of await suggestProperties('math.js', { suggesters: [nonnegative, writeSpanSuggester] })) {
   console.log(suggestion.name, suggestion.property, suggestion.domain, suggestion.status);
   if (suggestion.counterexample) console.log(suggestion.counterexample);
 }
 ```
 
-The templates recognize three-number `clamp`, `lerp` and `inverseLerp` signatures, box centers, sphere containment and vector copies. Direct indexed writes suggest preservation of untouched cells. For vector `toArray`, the checker enumerates cells outside the vector width when separate equality preconditions fix the offset and a length of at most 32. Other writes need a user-specified span. A method's name and field accesses are clues. Review whether the intended behavior matches the suggestion before adding an `@ensures` clause.
+By default only `writeSpanSuggester` runs: a direct indexed write to a parameter suggests that cells outside the intended span keep their old values. That needs a user-specified span, so it is reported as unsupported. Core rules never depend on class, method or field names. A suggester receives the declaration, its owner class, name, parameters, whether every parameter is numeric, the identifiers in its body and the indexed write targets. It returns proposals with an optional bounded `probe` that can only refute. Passing `suggesters` replaces the default list.
+
+The private [`packages/three`](https://github.com/bhouston/rattlescript/tree/main/packages/three) workspace package has name-based rules for Three.js. They recognize three-number `clamp`, `lerp` and `inverseLerp` signatures, box centers, sphere containment and vector copies. For vector `toArray`, they enumerate cells outside the vector width when separate equality preconditions fix the offset and a length of at most 32. A method's name and field accesses are clues. Review whether the intended behavior matches the suggestion before adding an `@ensures` clause.
 
 Each check uses its own in-memory copy of the original file. A **proved** candidate holds under the existing contract and the stated guards. A **refuted** candidate has a concrete model for its own named clause. The midpoint and containment checks first try specific extreme inputs to find counterexamples. These extra constraints can never establish a proof. An **inconclusive** result includes solver limits and unrelated contract failures. **Unsupported** includes missing types, unsupported syntax and relational properties that need a separate test harness. No candidate becomes a premise for another suggestion or changes the public contract.

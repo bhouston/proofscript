@@ -91,13 +91,13 @@ Two dedicated APIs check control flow beyond ordinary synchronous contracts. [`v
 
 ### An example from Three.js
 
-A passing formula contract can miss a geometric error. In the [Three.js audit](https://github.com/bhouston/rattlescript/blob/main/threejs-formal-verification.md), `Sphere.containsPoint` accepts a distant point when both squared quantities overflow. An independent coordinate bound exposes the error. The solver checks the contract, while Node replay confirms the behavior of the actual method.
+A passing formula contract can miss a geometric error. In the [Three.js audit](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md), `Sphere.containsPoint` accepts a distant point when both squared quantities overflow. An independent coordinate bound exposes the error. The solver checks the contract, while Node replay confirms the behavior of the actual method.
 
 For the detailed comparison and executable examples, see the [Rattle capability audit](https://github.com/bhouston/rattlescript/blob/main/docs/comparisons/rattle.md). To measure adoption, use the [Three.js coverage report](classes.md#check-threejs-contracts).
 
 ## Explore aliases at runtime
 
-Run `rattlescript explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs` only on **trusted code**. The command imports and executes the fixture in Node. See `scripts/box3-aliases.mjs` for a complete example. The JSON report records concrete runtime checks, independently of abstract witnesses from `check`. Exit 1 indicates a failed predicate. Replay with `node --test regression.mjs`. Keep the fixture alongside its generated tests.
+Run `rattlescript explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs` only on **trusted code**. The command imports and executes the fixture in Node. See `packages/three/scripts/box3-aliases.mjs` for a complete example. The JSON report records concrete runtime checks, independently of abstract witnesses from `check`. Exit 1 indicates a failed predicate. Replay with `node --test regression.mjs`. Keep the fixture alongside its generated tests.
 
 Export synchronous functions from the fixture. Return a new deterministic graph of named receiver and argument roots from `create()`. Put inputs before output targets. Supply a pure boolean `requires(roots)` for disjointness, input ranges and other preconditions, including any JSDoc restrictions. Use `snapshot(roots)` to copy relevant entry values, `invoke(roots)` to call the implementation and `check(before, roots, result)` to return one boolean property. Exceptions abort the run.
 

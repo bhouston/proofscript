@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { inspectProperties } from './properties.js';
-export type { PropertySuggestion } from './properties.js';
+import { inspectProperties, type PropertySuggester } from './properties.js';
+export type { PropertyProposal, PropertySuggester, PropertySuggesterInput, PropertySuggestion } from './properties.js';
+export { writeSpanSuggester } from './properties.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { MethodFields } from './field-access.js';
 import { declarationIndex, collectAssumptions, type Assumptions } from './assumptions.js';
@@ -388,12 +389,38 @@ export async function compile(paths: string[], config: CompileOptions = {}): Pro
   return analyze(paths, true, config);
 }
 
-/** Review JSDoc candidates independently under the existing binary64 contract. */
-export async function suggestProperties(path: string) {
+/** Options for {@link suggestProperties}. */
+export interface SuggestPropertiesOptions {
+  /**
+   * Rules that propose candidate contracts for each top-level function and class method.
+   * Defaults to `[writeSpanSuggester]`. A supplied list replaces the default, so include
+   * `writeSpanSuggester` to keep it.
+   */
+  suggesters?: readonly PropertySuggester[];
+}
+
+/**
+ * Review JSDoc candidates independently under the existing binary64 contract.
+ *
+ * @example
+ * ```ts
+ * import { suggestProperties, writeSpanSuggester, type PropertySuggester } from '@rattlescript/core';
+ *
+ * const nonnegative: PropertySuggester = ({ name, params, numeric }) =>
+ *   name === 'abs' && numeric && params.length === 1
+ *     ? [{ property: 'Number.isNaN(result) || result >= 0', domain: 'Every binary64 input' }]
+ *     : [];
+ * const suggestions = await suggestProperties('math.js', { suggesters: [nonnegative, writeSpanSuggester] });
+ * ```
+ */
+export async function suggestProperties(path: string, options: SuggestPropertiesOptions = {}) {
   const file = resolve(path);
   if (!file.endsWith('.js')) throw new Error('Property suggestions require JavaScript');
-  return inspectProperties(file, readFileSync(file, 'utf8'), (source) =>
-    analyze([file], false, { isolated: true, numericMode: 'float64' }, { source }),
+  return inspectProperties(
+    file,
+    readFileSync(file, 'utf8'),
+    (source) => analyze([file], false, { isolated: true, numericMode: 'float64' }, { source }),
+    options.suggesters,
   );
 }
 
