@@ -98,7 +98,7 @@ In `Box3`, the existing `_vector` is passed to an external `getVertexPosition` i
 
 The proofs assume that a declared temporary object stays private and that no callback reenters while it is in use. Each read must follow initialization during the call.
 
-ProofScript also refuted the endpoint slope guarantee for the internal helper . Subtracting the two distant controls overflows. Multiplication by the zero weight then gives NaN instead of the expected slope of zero. The fork evaluates the endpoint derivative directly at 0 and 1, and preserves the original formula elsewhere. Both endpoint derivatives and the cubic value helper's finite-input endpoints were checked. This does not establish that ordinary public interpolation calls can reach this extreme input.
+ProofScript also refuted the endpoint slope guarantee for the internal helper `cubicBezierSlope(0, 0, 0, 1e308, -1e308)`. Subtracting the two distant controls overflows. Multiplication by the zero weight then gives NaN instead of the expected slope of zero. The fork evaluates the endpoint derivative directly at 0 and 1, and preserves the original formula elsewhere. Both endpoint derivatives and the cubic value helper's finite-input endpoints were checked. This does not establish that ordinary public interpolation calls can reach this extreme input.
 
 ## Related fixes on separate Three.js branches
 
