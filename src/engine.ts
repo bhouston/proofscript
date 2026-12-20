@@ -878,8 +878,13 @@ class Execution {
         solver.add(q.formula);
         // Finding one model is enough for a non-vacuity check. Try unit
         // inputs before bit-blasting products of many symbolic coordinates.
-        // Pop the extra constraints before checking any actual guarantees.
-        if (q.expectSat && args.filter((a) => a.sort === 'float64').length >= 4) {
+        // A float32 parameter also introduces a binary32 round-trip
+        // constraint, even if the contract itself only mentions an index.
+        // Never carry the extra constraints into the guarantee checks.
+        if (
+          q.expectSat &&
+          (fn.params.some((p) => p.sort === 'float32') || args.filter((a) => a.sort === 'float64').length >= 4)
+        ) {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const sample = new this.ctx.Solver();
           try {

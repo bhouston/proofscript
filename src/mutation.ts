@@ -19,7 +19,7 @@ function scalar(value: Value) {
   return value;
 }
 
-const arm = (node?: ts.Statement) => (!node ? [] : ts.isBlock(node) ? node.statements : [node]);
+const branchStatements = (node?: ts.Statement) => (!node ? [] : ts.isBlock(node) ? node.statements : [node]);
 
 function contract(tag: ts.JSDocTag) {
   const value = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
@@ -447,8 +447,8 @@ export function mutationSource(
       if (ts.isIfStatement(stmt)) {
         if (rejected || [...temporaries].some((id) => !env.has(id)))
           throw new Error('Unsupported control flow across an uninitialized temporary or rejection gate');
-        const yes = arm(stmt.thenStatement);
-        let no = arm(stmt.elseStatement);
+        const yes = branchStatements(stmt.thenStatement);
+        let no = branchStatements(stmt.elseStatement);
         const returns = yes.length > 0 && ts.isReturnStatement(yes[yes.length - 1]!);
         if (returns && !stmt.elseStatement && !fragment) no = body.slice(body.indexOf(stmt) + 1);
         const noReturns = no.length > 0 && ts.isReturnStatement(no[no.length - 1]!);
