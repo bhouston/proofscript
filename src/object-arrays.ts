@@ -20,8 +20,8 @@ export class ObjectArrays {
       return;
     const base = left.expression;
     if (!ts.isPropertyAccessExpression(base) || base.questionDotToken || base.name.text === 'elements') return;
-    const owner = base.expression.getText();
-    if (!objects.has(owner)) return;
+    const owner = objectPath(base.expression, objects);
+    if (!owner) return;
     const width = Number(right.text);
     const root = owner + '$' + base.name.text;
     if (!Number.isInteger(width) || width < 0 || width > 0xffffffff) throw new Error('Invalid object array length');
@@ -39,5 +39,19 @@ export class ObjectArrays {
     if (optional || !/^(0|[1-9][0-9]*)$/.test(index)) throw new Error('Expected a constant object array index');
     if (Number(index) >= this.width(root)) throw new Error('Object array index out of bounds');
     return { root: root + '$' + index, type: element };
+  }
+}
+
+// Keep the same path encoding as readField for shapes such as
+// this.views[0].planes.length. Reject computed or optional paths.
+function objectPath(node: ts.Expression, objects: Set<string>): string | undefined {
+  if (objects.has(node.getText())) return node.getText();
+  if (ts.isElementAccessExpression(node) && !node.questionDotToken && ts.isNumericLiteral(node.argumentExpression)) {
+    const owner = objectPath(node.expression, objects);
+    if (owner) return owner + '$' + node.argumentExpression.text;
+  }
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isIdentifier(node.name)) {
+    const owner = objectPath(node.expression, objects);
+    if (owner) return owner + '$' + node.name.text;
   }
 }

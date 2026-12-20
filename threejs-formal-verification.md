@@ -10,8 +10,9 @@ We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a
 | [0152311](https://github.com/bhouston/three.js/tree/0152311c8cbd063ed33b6bbdc0b3e3df6d5bbbfc) |             252 / 556 | Matrix storage, geometry, vector transformations, rounding, scalar helpers and interpolation     |
 | [5533c77](https://github.com/bhouston/three.js/tree/5533c7782393d1eb88f0c6d4f1e2ce5dbe19459c) |             301 / 556 | Array transfers, component switches, bounded loops, guarded writes and alias repairs             |
 | [654a2c3](https://github.com/bhouston/three.js/tree/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) |             311 / 556 | Harmonic sampling, angle conversions, normal and direction transforms, ray and sphere transforms |
+| [8c66767](https://github.com/bhouston/three.js/tree/8c667672d9df22571ce2b1945170a9d9ea3203ed) |             313 / 556 | Bounded active-view searches                                                                     |
 
-At 654a2c3, ProofScript verified **311 of 556 declarations (55.9%)** with zero diagnostics. Those declarations carry 1,574 postconditions. The other 245 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
+At 8c66767, ProofScript verified **313 of 556 declarations (56.3%)** with zero diagnostics. The other 243 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
 
 A passing declaration satisfies its written postconditions for inputs meeting its preconditions under the model below. Some contracts verify a formula component by component. Stronger checks ask independent questions, such as whether interpolation returns its endpoint, whether a result lies in range or whether a method still works when an input doubles as the output. Proving the formula alone can miss all three.
 
@@ -78,6 +79,10 @@ We checked temporary copies of the sources with the relevant alias restriction r
 The [harmonic sampling change](https://github.com/bhouston/three.js/commit/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) addresses the output overlap previously found on the separate math branch. Both `SphericalHarmonics3.getAt` and `getIrradianceAt` wrote to the target while still reading coefficients. Reusing any of coefficients 1 through 8 could corrupt the sum. The fork computes the weights and evaluates all three weighted sums before the single write. ProofScript checked the rounded expressions against the original coefficients with no target exclusions. This establishes the evaluation order and preservation of inputs until their last read. It does not establish the physical accuracy of the coefficients.
 
 This pass also added 77 postconditions across 11 matrix methods, including element equations and guarantees that input arrays remain unchanged where required. The degree and radian conversions check signed zero, the half-turn conversion and the rounded scaling expression. `Quaternion.angleTo`, `Vector3.applyNormalMatrix`, `Vector3.transformDirection`, `Ray.applyMatrix4` and `Sphere.applyMatrix4` now have checked contracts. For expensive preconditions the checker first tries a concrete satisfying input. That input is used only to establish that the preconditions admit a solution. All postconditions are checked with symbolic inputs.
+
+## Active camera counts
+
+`FrustumArray.containsPoint` and `intersectsSphere` now have verified contracts for a pool of two six-plane frustums with zero, one or two active views. The result must agree with the disjunction of the active views’ plane tests. A cached inactive view cannot change it. A negative verifier fixture deliberately scans the whole pool and fails this guarantee. No Three.js defect was found in these two methods. Larger pools and initialization from cameras remain outside these contracts.
 
 ## Related fixes on separate Three.js branches
 
