@@ -82,7 +82,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     }
     if (!clauses.has(first.text)) continue;
     const assertion = first.text === 'assert';
-    const loop = first.text === 'invariant';
+    const loop = first.text === 'invariant' || (first.text === 'decreases' && tokens[i - 1]?.text === ')');
     const resultType = tokens[i - 1]?.text;
     if (
       !assertion &&
