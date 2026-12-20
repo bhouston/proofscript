@@ -1,6 +1,6 @@
 # ProofScript and Verus
 
-Both projects teach induction by adding the integers from one to _n_. The most interesting difference appears when the programmer moves the addition from after the recursive call to before it. In [Verus for Rust](https://verus-lang.github.io/verus/guide/induction.html), a recursive argument about the sum can survive that rewrite as a separate proof. ProofScript could borrow this technique for algorithms where several implementations share a mathematical property.
+Both projects teach induction by adding the integers from one to _n_. The most interesting difference appears when the programmer moves the addition from after the recursive call to before it. In [Verus for Rust](https://verus-lang.github.io/verus/guide/induction.html), a recursive argument about the sum can survive that rewrite as a separate proof. ProofScript now supports private recursive lemmas for implementations that share a mathematical property in one native module.
 
 ## Why the position of the recursive call matters
 
@@ -24,6 +24,6 @@ ProofScript at `4abf229` already [erases specifications and snapshots](../../tes
 
 ## Action items for ProofScript
 
-1. **Start with private, nonrecursive lemmas in native modules.** Check each body against its postcondition and require callers to establish its preconditions. Prove that adding a nonnegative term cannot decrease a sum. Reject a call with a negative term.
-2. **Enforce erasure and isolation.** Reject calls that change executable state or determine a return value. Compile a function with and without a redundant lemma call and compare both JavaScript and declaration output.
-3. **Extend the [recursion checks](../../tests/recursion.test.ts) to lemmas.** Prove that `i * (i + 1)` is monotone for nonnegative integers by induction on the upper index. Reject a proof that calls itself with unchanged arguments, even when the claimed conclusion is true.
+1. **Done** · **Start with private, nonrecursive lemmas in native modules.** Check each body against its postcondition and require callers to establish its preconditions. Prove that adding a nonnegative term cannot decrease a sum. Reject a call with a negative term. The [lemma tests](../../tests/lemmas.test.ts) verify growth and reject a call with a negative argument.
+2. **Done** · **Enforce erasure and isolation.** Reject calls that change executable state or determine a return value. Compile a function with and without a redundant lemma call and compare both JavaScript and declaration output. The [stride test](../../tests/lemmas.test.ts) compares both outputs and runs the emitted module.
+3. **Done** · **Extend the [recursion checks](../../tests/recursion.test.ts) to lemmas.** Prove that `i * (i + 1)` is monotone for nonnegative integers by induction on the upper index. Reject a proof that calls itself with unchanged arguments, even when the claimed conclusion is true. The [monotonicity example](../../examples/native/monotone.pts) decreases the upper index. [Regression tests](../../tests/lemmas.test.ts) reject unchanged and increasing arguments.

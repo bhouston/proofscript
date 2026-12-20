@@ -15,7 +15,7 @@ decreases items.length - index;
 
 The distinction between `<=` and `<` matters. An empty array starts with the counter equal to the length. An all-zero array ends there. Only inside the guarded read must the index be strictly smaller. A suggestion based on copying the guard verbatim would fail on both cases.
 
-ProofScript’s explicit clauses give a reviewer a short explanation of why the scan stays in range and terminates. The [engine](../../src/engine.ts) checks the invariant on entry and after an iteration, and checks progress separately. The cost shows up when porting a collection of ordinary loops. The [frontend](../../src/frontend.ts) rejects a missing invariant before the solver can help. RefScript’s inference reduces that burden, though proving an access safe leaves termination as a separate question.
+ProofScript’s explicit clauses give a reviewer a short explanation of why the scan stays in range and terminates. The [engine](../../src/engine.ts) checks the invariant on entry and after an iteration, and checks progress separately. The cost shows up when porting a collection of ordinary loops. At `4abf229`, the frontend rejected a missing invariant. The [frontend](../../src/frontend.ts) now infers these bounds for simple integer scans. RefScript also infers local arithmetic facts in the callback example, where proving an access safe leaves termination as a separate question.
 
 ## When is a length stable?
 
@@ -25,6 +25,6 @@ A read-only view can still refer to an array that another reference can shrink. 
 
 ## Action items for ProofScript
 
-1. **Suggest simple bounds first.** For a zero-based counter incremented by one under a strict length guard, suggest the inclusive invariant above. Test the empty, all-zero and early-exit cases. Keep the termination measure explicit.
-2. **Verify every suggestion.** Reuse the existing entry and preservation checks before displaying a candidate. Change the increment to two and confirm that the suggestion disappears because the counter can overshoot.
-3. **Track stability across calls.** Before extending inference to callbacks, record which array each bound depends on. Test that a call capable of shrinking an alias blocks reuse of the bound until a fresh check establishes it.
+1. **Done** · **Suggest simple bounds first.** For a zero-based counter incremented by one under a strict length guard, suggest the inclusive invariant above. Test the empty, all-zero and early-exit cases. Keep the termination measure explicit. The [scan tests](../../tests/inferred-loops.test.ts) cover all three inputs. ProofScript infers the bound automatically and accepts an explicit measure.
+2. **Partial** · **Verify every suggestion.** Reuse the existing entry and preservation checks before displaying a candidate. Change the increment to two and confirm that the suggestion disappears because the counter can overshoot. The [step-of-two test](../../tests/inferred-loops.test.ts) checks the actual behavior. The verifier rejects the inferred bound and explains why preservation failed. It reports the invalid candidate instead of suppressing it.
+3. **Open** · **Track stability across calls.** Before extending inference to callbacks, record which array each bound depends on. Test that a call capable of shrinking an alias blocks reuse of the bound until a fresh check establishes it. The [array model](../../README.md#what-is-checked) still assumes stable inputs. Callback effects need to invalidate dependent bounds.

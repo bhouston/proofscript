@@ -1,6 +1,6 @@
 # ProofScript and TheoremTS
 
-ProofScript already borrows [TheoremTS’s idea of turning counterexamples into regression tests](https://github.com/theoremts/theorem#counterexamples-as-regression-tests). The next opportunity is to preserve **object identity** when translating a solver result into a test. Two arguments can have identical fields yet behave differently depending on whether they refer to the same object.
+ProofScript already borrows [TheoremTS’s idea of turning counterexamples into regression tests](https://github.com/theoremts/theorem#counterexamples-as-regression-tests). Preserving **object identity** is essential when turning a solver result into a test. Two arguments can have identical fields yet behave differently depending on whether they refer to the same object.
 
 This comparison covers [ProofScript at 4abf229](https://github.com/bhouston/proofscript/tree/4abf229) and [TheoremTS at 0551ca3](https://github.com/theoremts/theorem/tree/0551ca3ab853823b2c6235e82d3303a0595ea242). It draws on source and examples.
 
@@ -21,12 +21,12 @@ this.x = p.y;
 this.y = p.x;
 ```
 
-Start with coordinates `(2, 7)`. Passing a separate point with those coordinates gives the expected `(7, 2)`. Passing the receiver itself gives `(7, 7)` because the first write changes the second read. ProofScript’s isolated verifier reports the alias. Its [test generator](../../src/regression.ts) accepts scalar inputs to named exported functions and cannot replay that method failure.
+Start with coordinates `(2, 7)`. Passing a separate point with those coordinates gives the expected `(7, 2)`. Passing the receiver itself gives `(7, 7)` because the first write changes the second read. ProofScript’s isolated verifier reports the alias. At the original comparison revision, test generation covered scalar functions. Today, `--isolated --float64 --gen-tests swap.test.mjs` can replay this failure for a named exported class with plain numeric fields.
 
-[TheoremTS’s generator](https://github.com/theoremts/theorem/blob/0551ca3ab853823b2c6235e82d3303a0595ea242/packages/cli/src/gen-tests.ts) reconstructs simple object arguments and reuses a binding when model references coincide. It counts skipped cases, too. It still excludes class methods and predicates involving `old()`, so this exact swap needs more work in both tools. ProofScript has a useful foundation here. Its renderer walks structured expressions, whereas TheoremTS rewrites contract text. Extending the structured renderer would let ProofScript distinguish a field read at entry from one after mutation without parsing printed expressions again.
+[TheoremTS’s generator](https://github.com/theoremts/theorem/blob/0551ca3ab853823b2c6235e82d3303a0595ea242/packages/cli/src/gen-tests.ts) reconstructs simple object arguments and reuses a binding when model references coincide. It counts skipped cases, too. It still excludes class methods and predicates involving `old()`, so those two features matter when choosing a tool for this example. ProofScript has a useful foundation here. Its renderer walks structured expressions, whereas TheoremTS rewrites contract text. ProofScript’s [method replay](../../src/method-replay.ts) saves entry values in local variables before invoking the method.
 
 ## Action items for ProofScript
 
-1. **Explain skipped tests.** Expose counts and reasons through the API and JSON output. Test a mixed file with one runnable failure and one unsupported predicate.
-2. **Preserve identity.** Build fixtures for concrete, flat numeric objects. Test shared references, equal but distinct objects and transitive aliases. Skip incomplete models with a reason.
-3. **Replay isolated methods.** For exported classes with ordinary fields, snapshot each required `old()` value before invocation. Generate a test that fails on the in-place swap above and passes after saving `p.x` before the first write. Keep module execution confined to the test run.
+1. **Done** · **Explain skipped tests.** Expose counts and reasons through the API and JSON output. Test a mixed file with one runnable failure and one unsupported predicate. The [mixed-input test](../../tests/regression.test.ts) checks generated and skipped counts and the diagnostic index for each reason.
+2. **Done** · **Preserve identity.** Build fixtures for concrete, flat numeric objects. Test shared references, equal but distinct objects and transitive aliases. Skip incomplete models with a reason. The [fixture generator](../../src/method-replay.ts) reuses one object per alias group. The [tests](../../tests/regression.test.ts) include equal but distinct inputs and incomplete field sets.
+3. **Done** · **Replay isolated methods.** For exported classes with ordinary fields, snapshot each required `old()` value before invocation. Generate a test that fails on the in-place swap above and passes after saving `p.x` before the first write. Keep module execution confined to the test run. The [swap test](../../tests/regression.test.ts) runs the generated file against both versions. It calls the exported prototype on plain objects without invoking constructors. Nested fields and method calls remain outside this subset.

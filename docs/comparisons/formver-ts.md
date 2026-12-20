@@ -2,6 +2,8 @@
 
 A TypeScript library can prove that every call it makes satisfies a precondition. A JavaScript consumer can still break that precondition on the first call after installation. [formver-ts](https://github.com/n3m6/formver-ts/tree/a76c4eb811d492ae2c7e37a9e2f55607047f097d) gives library authors a useful way to handle that gap. Its Bun plugin keeps checks at public entry points even in production. ProofScript at `4abf229` leaves input validation to callers, which pays off when a program already validates data at ingestion.
 
+ProofScript now offers `build --checked-exports` for native modules. The ordinary JS file below stays unchanged. A public call to another checked export incurs another validation, while private functions have no injected guards.
+
 ## One read, two policies
 
 ProofScript’s [lookup](../../examples/lookup.js) and formver-ts’s [safeGet](https://github.com/n3m6/formver-ts/blob/a76c4eb811d492ae2c7e37a9e2f55607047f097d/examples/pass/safeGet.ts) both require an index from zero up to the array length, excluding the length itself. ProofScript also specifies that the returned value equals the indexed sample. Consider two calls from plain JavaScript.
@@ -21,6 +23,6 @@ Copying the integer guards wholesale would break valid ProofScript programs. In 
 
 ## Action items for ProofScript
 
-1. **Offer opt-in checked exports for native modules.** Start with scalar arguments and executable comparisons. Test that reversed bounds in [clamp](../../examples/native/clamp.pts) produce a source-located error, valid calls match the original and default output stays unchanged.
-2. **Generate guards from verified numeric modes.** Extend coverage to ordinary dense arrays. Test that `sample` accepts fractional samples and rejects fractional indices. Fail a checked build with an explicit diagnostic for unsupported predicates.
-3. **Make validation cost visible.** Identify exported parameters requiring full scans in build output. Add a fixture with one public array function calling a private helper in a loop. Count element reads to ensure validation scans the input only once per public call.
+1. **Done** · **Offer opt-in checked exports for native modules.** Start with scalar arguments and executable comparisons. Test that reversed bounds in [clamp](../../examples/native/clamp.pts) produce a source-located error, valid calls match the original and default output stays unchanged. [Checked builds](../../tests/guards.test.ts) cover reversed bounds, valid inputs and unchanged default output.
+2. **Done** · **Generate guards from verified numeric modes.** Extend coverage to ordinary dense arrays. Test that `sample` accepts fractional samples and rejects fractional indices. Fail a checked build with an explicit diagnostic for unsupported predicates. The [guard generator](../../src/guards.ts) checks each numeric sort and rejects unsupported preconditions. Its descriptor checks reject holes and accessors.
+3. **Done** · **Make validation cost visible.** Identify exported parameters requiring full scans in build output. Add a fixture with one public array function calling a private helper in a loop. Count element reads to ensure validation scans the input only once per public call. The CLI identifies scanned parameters, and the API exposes `arrayScans`. The [loop fixture](../../tests/guards.test.ts) counts one descriptor check per element.
