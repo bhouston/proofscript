@@ -191,7 +191,7 @@ class Execution {
           const test = fp.compare(e.op, a.z, b.z);
           if (test) return bool(test);
           const result = fp.arithmetic(this.ctx, e.op, a.z, b.z);
-          if (result) return fp.floating(result);
+          if (result) return result;
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
         if (e.op === '===') return bool(a.z.eq(b.z));
@@ -235,7 +235,7 @@ class Execution {
         // its static sort determines the answer, to check intermediate safety.
         if (['isNaN', 'isFinite', 'isInteger', 'isSafeInteger'].includes(e.method)) {
           const value = evaluate(e.args[0]);
-          if (value.sort === 'float64') return bool(fp.classify(e.method, value.z));
+          if (value.sort === 'float64') return bool(fp.classify(e.method, value));
           return bool(this.ctx.Bool.val(value.sort === 'number' && e.method !== 'isNaN'));
         }
         if (this.float64) {

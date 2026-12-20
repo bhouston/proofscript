@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, compile } from '../src/verify.js';
 
+const literal = (n: number) => (Object.is(n, -0) ? '-0' : String(n));
 const options = { numericMode: 'float64' } as const;
 const directory = mkdtempSync(join(tmpdir(), 'proofscript-float-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
@@ -123,7 +124,7 @@ test('checks classification against JavaScript at the exponent and safe integer 
     Number.MAX_VALUE,
   ];
   const lines = values.map((x) => {
-    const input = Object.is(x, -0) ? '-0' : String(x);
+    const input = literal(x);
     return ['isFinite', 'isNaN', 'isInteger', 'isSafeInteger']
       .map((name) => {
         const method = Number[name as 'isFinite' | 'isNaN' | 'isInteger' | 'isSafeInteger'];
@@ -189,4 +190,13 @@ test.each([
   const report = await check(source);
   expect(report.diagnostics[0]?.message).toMatch(pattern);
   expect(report.verified).toEqual([]);
+});
+
+test('matches JavaScript division classification for all exceptional operand pairs', async () => {
+  const operands = [0, -0, NaN, Infinity, -Infinity, 1, -1, Number.MIN_VALUE, Number.MAX_VALUE];
+  const cases = operands.flatMap((a) =>
+    operands.map((b) => `assert Number.isNaN(${literal(a)} / ${literal(b)}) === ${Number.isNaN(a / b)};`),
+  );
+  const report = await check('function divisions(): boolean {' + cases.join('\n') + ' return true; }');
+  expect(report.diagnostics).toEqual([]);
 });

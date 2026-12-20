@@ -3,6 +3,7 @@ import type { Bool, Context, FP, Model } from 'z3-solver';
 export interface FloatTerm {
   sort: 'float64';
   z: FP;
+  nanCondition?: Bool;
 }
 
 export function floating(z: FP): FloatTerm {
@@ -30,17 +31,22 @@ export function compare(op: string, a: FP, b: FP): Bool | undefined {
   }
 }
 
-export function arithmetic(ctx: Context, op: string, a: FP, b: FP): FP | undefined {
+export function arithmetic(ctx: Context, op: string, a: FP, b: FP): FloatTerm | undefined {
   const rounding = ctx.FloatRM.RNE();
   switch (op) {
     case '+':
-      return a.add(rounding, b);
+      return floating(a.add(rounding, b));
     case '-':
-      return a.sub(rounding, b);
+      return floating(a.sub(rounding, b));
     case '*':
-      return a.mul(rounding, b);
+      return floating(a.mul(rounding, b));
     case '/':
-      return a.div(rounding, b);
+      // Classifying a quotient does not require solving a 53-bit division.
+      // Keep the actual rounded quotient for every value-dependent query.
+      return {
+        ...floating(a.div(rounding, b)),
+        nanCondition: a.isNaN().or(b.isNaN()).or(a.isZero().and(b.isZero())).or(a.isInf().and(b.isInf())),
+      };
   }
 }
 
@@ -56,10 +62,11 @@ function integer(x: FP): Bool {
   return x.isZero().or(x.isNormal().and(whole));
 }
 
-export function classify(method: string, x: FP): Bool {
+export function classify(method: string, term: FloatTerm): Bool {
+  const x = term.z;
   switch (method) {
     case 'isNaN':
-      return x.isNaN();
+      return term.nanCondition ?? x.isNaN();
     case 'isFinite':
       return x.isInf().or(x.isNaN()).not();
     case 'isInteger':
