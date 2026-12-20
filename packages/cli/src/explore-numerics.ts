@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { verify } from '@rattlescript/core';
 
+import { canShrink, nextState, smallerMagnitude, validBudget, validSeed } from './verified-exploration.js';
+
 export interface NumericProperty {
   name: string;
   // A scalar can parameterize a family of related inputs, e.g. opposite endpoints.
@@ -32,12 +34,11 @@ async function witness({ source, parameter }: NonNullable<NumericProperty['symbo
 }
 
 export async function exploreNumerics(properties: NumericProperty[], seed: number, budget: number) {
-  if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff || !Number.isSafeInteger(budget) || budget < 1)
-    throw new Error('Expected uint32 seed and positive integer budget');
+  if (!validSeed(seed) || !validBudget(budget)) throw new Error('Expected uint32 seed and positive integer budget');
   if (new Set(properties.map((p) => p.name)).size !== properties.length) throw new Error('Duplicate property');
   let state = seed;
   function random() {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    state = nextState(state);
     return state / 2 ** 32;
   }
   const edges = [
@@ -96,11 +97,11 @@ export async function exploreNumerics(properties: NumericProperty[], seed: numbe
         -Number.MIN_VALUE,
         ...edges.slice(3).flatMap((x) => [x, -x]),
       ]) {
-        if (Math.abs(candidate) >= Math.abs(minimized) || !allowed(candidate)) continue;
+        if (!smallerMagnitude(candidate, minimized) || !allowed(candidate)) continue;
         shrinkAttempts++;
         if (fails(candidate)) minimized = candidate;
       }
-      for (let i = 0; i < 64 && Number.isFinite(minimized) && minimized !== 0; i++) {
+      for (let i = 0; i < 64 && canShrink(minimized); i++) {
         const half: number = minimized / 2;
         if (!allowed(half)) break;
         shrinkAttempts++;
