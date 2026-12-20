@@ -6,6 +6,7 @@ export interface FieldAccess {
 
 export interface Permissions {
   reads?: string[];
+  preserves?: string[];
   writes?: string[];
   notification?: string;
 }
@@ -16,7 +17,7 @@ export type MethodFields = Map<string, FieldAccess[]> & {
 
 export function checkPermissions(usage: MethodFields, name: string, permissions: Permissions) {
   const fields = usage.get(name);
-  if (!fields && (permissions.reads || permissions.writes))
+  if (!fields && (permissions.reads || permissions.writes || permissions.preserves))
     throw new Error('Field permissions require a complete effect summary');
   for (const { root, read, write } of fields ?? []) {
     for (const [kind, keys, allowed] of [
@@ -35,14 +36,20 @@ export function checkPermissions(usage: MethodFields, name: string, permissions:
 // Collect body accesses while the inliner still knows each argument's
 // original path. Scalar lowering later introduces synthetic alias reads.
 export class FieldUsage {
+  constructor(private observe?: (root: string, field: string, kind: 'read' | 'write') => void) {}
   private paths = new Map<string, { read: Set<string>; write: Set<string> }>();
   private supported = true;
+
+  get complete() {
+    return this.supported;
+  }
 
   unsupported() {
     this.supported = false;
   }
 
   add(root: string, field: string, kind: 'read' | 'write') {
+    this.observe?.(root, field, kind);
     const path = root.replaceAll('$', '.');
     const fields = this.paths.get(path) ?? { read: new Set<string>(), write: new Set<string>() };
     fields[kind].add(field);
