@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { verify, verifyBounds, type Binary64Domain } from '../src/verify.js';
+import { verify, verifyBounds, type Binary64Domain } from '@rattlescript/core';
 
 const load = (name: string) => import(pathToFileURL('submodules/three.js/src/math/' + name + '.js').href);
 const { Vector3 } = await load('Vector3');

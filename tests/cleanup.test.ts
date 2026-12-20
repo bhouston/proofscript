@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test, expect } from 'vitest';
-import { verifyCleanup } from '../src/verify.js';
+import { verifyCleanup } from '../packages/core/src/verify.js';
 
 const model = 'acquire(); try { if (early) return; use(); } finally { release(); }';
 test('tracks early return, fallthrough, throw and catch policies', () => {

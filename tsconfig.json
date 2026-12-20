@@ -1,13 +1,9 @@
 {
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2023",
-    "module": "NodeNext",
-    "strict": true,
-    "rootDir": "src",
-    "outDir": "dist",
-    "declaration": true,
-    "skipLibCheck": true,
-    "noEmitOnError": true
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true
   },
-  "include": ["src"]
+  "include": ["scripts/**/*.ts", "tests", "vitest.config.ts", "packages/core/src", "packages/cli/src"]
 }

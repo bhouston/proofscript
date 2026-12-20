@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test, expect, afterAll } from 'vitest';
-import { verify } from '../src/verify.js';
+import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'js-branches-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(text: string) {

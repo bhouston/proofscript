@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import ts from 'typescript';
-import type { Assumptions, Diagnostic } from '../src/verify.js';
+import type { Assumptions, Diagnostic } from '@rattlescript/core';
 
 type Proof = Pick<Assumptions, 'file' | 'name'>;
 function blocker(d: Diagnostic) {

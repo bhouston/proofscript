@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { expect, test } from 'vitest';
-import { verify } from '../src/verify.js';
+import { verify } from '../packages/core/src/verify.js';
 
 test('verifies native contracts, assertions, loop annotations and recursive induction', async () => {
   const report = await verify([

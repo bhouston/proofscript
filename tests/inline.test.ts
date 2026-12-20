@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify } from '../src/verify.js';
+import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-inline-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -39,7 +39,7 @@ test('expands direct calls with separate locals, including arguments and multipl
   expect(module.twice(3n)).toBe(5n);
   const result = execFileSync(
     process.execPath,
-    ['--import', 'tsx', 'src/cli.ts', 'check', '--inline-calls', '--json', file],
+    ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', '--inline-calls', '--json', file],
     { encoding: 'utf8' },
   );
   expect(JSON.parse(result).diagnostics).toEqual([]);

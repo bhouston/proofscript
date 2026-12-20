@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, createVerificationSession, verify } from '../src/verify.js';
+import { compile, createVerificationSession, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-records-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -78,7 +78,7 @@ test('a separately typed TS predicate cannot bypass the payload guard', async ()
   const path = join(dir, 'unchecked.ts');
   writeFileSync(
     path,
-    `import { ensures } from 'rattlescript';
+    `import { ensures } from '@rattlescript/core';
   export function fail(): {readonly ok:true; readonly value:bigint} | {readonly ok:false} {
     ensures((r:{readonly value:bigint})=>r.value===0n);
     return {ok:false};
