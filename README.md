@@ -228,7 +228,7 @@ Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattl
 | Quantified specifications                   | AnTT propositions                                    | **Partial**. Bounded integer `forall` and `exists`                                                |
 | Type invariants and ghost models            | AnTT models and proof-only fields                    | **Partial**. Scalar refinements, proof-only snapshots and pure specification functions            |
 | Floating point                              | Proof obligations for some floating-point operations | **No** general IEEE-754 semantics                                                                 |
-| Handwritten proofs and independent checking | AnTT proofs and kernel checking                      | **No** independent proof certificates                                                             |
+| Handwritten proofs and independent checking | AnTT proofs and kernel checking                      | **Partial**. Optional checked linear certificates for unsatisfiable queries                       |
 | Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler       | **No**. The emitter, TypeScript, Z3 and runtime are trusted                                       |
 
 ## What is checked
@@ -254,6 +254,16 @@ const { outputs, diagnostics } = await compile(['examples/platform/pixel.pts'], 
 ```
 
 The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm pack` to try the package locally in another project.
+
+### Require checked linear certificates
+
+```ts
+const report = await verify(['examples/native/clamp.pts'], { requireCertificates: true });
+```
+
+Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), ProofScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of linear integer comparisons into cases and uses bounded Fourier–Motzkin elimination to find Farkas certificates. A separate checker uses exact `bigint` arithmetic to confirm that a nonnegative weighted sum of the inequalities in each case produces a contradiction. Certificates stay in memory.
+
+If any proof lacks a certificate, verification fails and compilation emits nothing. Even valid properties can fail this check. Nonlinear products, quantifiers, proofs requiring divisibility and large case splits can exceed the supported fragment or search budget. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.
 
 ## Development
 

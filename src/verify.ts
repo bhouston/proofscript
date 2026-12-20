@@ -53,6 +53,8 @@ function groups(program: ts.Program, files: string[]): string[][] {
 }
 
 export interface Options {
+  /** Require checked linear certificates for all unsatisfiability proofs. */
+  requireCertificates?: boolean;
   contracts?: string[];
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
