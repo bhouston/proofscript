@@ -1,3 +1,5 @@
+import { canShrink, smallerMagnitude, validBudget } from './verified-exploration.js';
+
 // Only called on explicit, trusted executable fixtures. No solver models are
 // promoted to concrete tests. A new fixture instance is required for every run.
 type Roots = Record<string, unknown>;
@@ -30,7 +32,7 @@ function inventory(roots: Roots) {
     for (const key of Object.keys(value)) {
       const { value: child, writable } = Object.getOwnPropertyDescriptor(value, key)!;
       const next = [...path, key];
-      if (typeof child === 'number' && writable && Number.isFinite(child) && child !== 0) numbers.push(next);
+      if (typeof child === 'number' && writable && canShrink(child)) numbers.push(next);
       if (child && typeof child === 'object' && !seen.has(child)) {
         objects.push({ path: next, value: child, writable: !!writable });
         visit(child, next);
@@ -42,7 +44,7 @@ function inventory(roots: Roots) {
 }
 
 export function exploreAliases(fixture: Fixture, budget = 64) {
-  if (!Number.isSafeInteger(budget) || budget < 1) throw new Error('Expected a positive safe integer budget');
+  if (!validBudget(budget)) throw new Error('Expected a positive safe integer budget');
   const { objects } = inventory(fixture.create());
   const cases: { alias: Alias | null; passed: boolean; edits: Edit[] }[] = [];
   const skipped: { alias: Alias | null; reason: string }[] = [];
@@ -81,7 +83,7 @@ export function exploreAliases(fixture: Fixture, budget = 64) {
       // candidates. Never count an invalid input as a smaller failure.
       for (const { path, value } of initial.numbers.slice(0, 32)) {
         for (const candidate of [0, Math.sign(value)]) {
-          if (Math.abs(candidate) >= Math.abs(value)) continue;
+          if (!smallerMagnitude(candidate, value)) continue;
           const edit = { path, value: candidate };
           shrinkAttempts++;
           if (run([...edits, edit])?.passed === false) {

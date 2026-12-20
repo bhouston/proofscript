@@ -1,3 +1,4 @@
+import { sampleClock, supportDeadline } from './verified-clock.js';
 import type { Bool } from 'z3-solver';
 
 /** A group of related facts considered together during evidence collection. */
@@ -44,9 +45,9 @@ export async function support(formula: Bool, assumptions: Assumption[]): Promise
   try {
     solver.set('timeout', 250);
     solver.add(...fixed);
-    const deadline = performance.now() + 1000;
+    const deadline = supportDeadline(performance);
     for (const key of grouped.keys()) {
-      if (performance.now() > deadline) {
+      if (sampleClock(performance) > deadline) {
         minimal = false;
         break;
       }

@@ -90,6 +90,33 @@
     "certified": true
   },
   {
+    "key": "core/src/verified-clock.js",
+    "name": "sampleClock",
+    "clauses": ["finite", "nonnegative"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["NodePerformance.now", "NumberConstructor.isFinite"],
+    "certified": false
+  },
+  {
+    "key": "core/src/verified-clock.js",
+    "name": "supportDeadline",
+    "clauses": ["budget", "finite"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["NodePerformance.now", "NumberConstructor.isFinite"],
+    "certified": false
+  },
+  {
+    "key": "core/src/verified-clock.js",
+    "name": "queryDuration",
+    "clauses": ["finite", "origin"],
+    "requires": ["Number.isFinite(start) && start >= 0"],
+    "mode": "mixed",
+    "trusted": ["NodePerformance.now", "NumberConstructor.isFinite"],
+    "certified": false
+  },
+  {
     "key": "core/src/verified-es.js",
     "name": "validBounds",
     "clauses": ["bounded", "complete", "ordered"],
@@ -204,6 +231,51 @@
     "requires": [],
     "mode": "mixed",
     "trusted": ["Math.fround", "NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
+    "certified": false
+  },
+  {
+    "key": "cli/src/verified-exploration.js",
+    "name": "validBudget",
+    "clauses": ["bounded", "complete", "integral"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["NumberConstructor.MAX_SAFE_INTEGER", "NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false
+  },
+  {
+    "key": "cli/src/verified-exploration.js",
+    "name": "validSeed",
+    "clauses": ["complete", "word"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false
+  },
+  {
+    "key": "cli/src/verified-exploration.js",
+    "name": "nextState",
+    "clauses": ["congruent", "first", "word"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["Math.imul"],
+    "certified": false
+  },
+  {
+    "key": "cli/src/verified-exploration.js",
+    "name": "canShrink",
+    "clauses": ["complete", "finite", "progress"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["Math.abs", "NumberConstructor.isFinite"],
+    "certified": false
+  },
+  {
+    "key": "cli/src/verified-exploration.js",
+    "name": "smallerMagnitude",
+    "clauses": ["strict", "towardZero", "zero"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["Math.abs"],
     "certified": false
   }
 ]
