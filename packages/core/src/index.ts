@@ -13,3 +13,4 @@ export type { FieldAccess } from './field-access.js';
 export type { Support, Premise } from './premises.js';
 export type { Location } from './ir.js';
 export type { TrustedDeclaration } from './assumptions.js';
+export type { CleanupPath, Completion, CleanupResult } from './cleanup.js';

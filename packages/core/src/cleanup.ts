@@ -1,11 +1,18 @@
 import ts from 'typescript';
 
-type Completion = 'normal' | 'return' | 'throw';
-interface Path {
+/** How control leaves a cleanup path. */
+export type Completion = 'normal' | 'return' | 'throw';
+/** Resource and exception state at an exit. */
+export interface CleanupPath {
+  /** Ownership state of the tracked resource. */
   resource: 'empty' | 'owned' | 'released';
+  /** How this path exits. */
   completion: Completion;
+  /** Position identifying the exception in flight. */
   thrown?: number;
+  /** Position of the use failure that must propagate. */
   promised?: number;
+  /** Execution steps along this path. */
   trace: string[];
 }
 
@@ -18,11 +25,11 @@ const unsupported = (node: ts.Node): never => {
  * acquire and release are total. Each use may independently throw a fresh error.
  * Boolean guards are nondeterministic. Only throw of the caught variable rethrows.
  */
-export function verifyCleanup(body: string, { propagate = true } = {}) {
+export function verifyCleanup(body: string, { propagate = true } = {}): CleanupResult {
   const text = 'function cleanup(){\n' + body + '\n}';
   const source = ts.createSourceFile('cleanup.js', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const diagnostics = new Set<string>();
-  const exits: Path[] = [];
+  const exits: CleanupPath[] = [];
   const fn = source.statements[0];
   if (
     ts.transpileModule(text, {
@@ -37,8 +44,8 @@ export function verifyCleanup(body: string, { propagate = true } = {}) {
   )
     return { verified: false, diagnostics: ['Invalid cleanup body'], exits };
   let budget = 10000;
-  const fallthrough = (path: Path): Path => ({ ...path, completion: 'normal', thrown: undefined });
-  function step(node: ts.Statement, p: Path, caught?: number): Path[] {
+  const fallthrough = (path: CleanupPath): CleanupPath => ({ ...path, completion: 'normal', thrown: undefined });
+  function step(node: ts.Statement, p: CleanupPath, caught?: number): CleanupPath[] {
     if (--budget < 0) throw new Error('Cleanup path budget exhausted');
     if (ts.isBlock(node)) {
       let states = [p];
@@ -111,4 +118,14 @@ export function verifyCleanup(body: string, { propagate = true } = {}) {
     diagnostics.add(String(error));
   }
   return { verified: !diagnostics.size, diagnostics: [...diagnostics], exits };
+}
+
+/** Summary of cleanup obligations across all explored paths. */
+export interface CleanupResult {
+  /** Whether every path meets the requested obligations. */
+  verified: boolean;
+  /** Protocol violations or unsupported syntax. */
+  diagnostics: string[];
+  /** Terminal states reached during analysis. */
+  exits: CleanupPath[];
 }
