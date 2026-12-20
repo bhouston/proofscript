@@ -1,3 +1,4 @@
+import { errorChecks } from './error-budget.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { expandLimits } from './numeric-limits.js';
 import { nullField, absentGuard } from './null-guard.js';
@@ -408,6 +409,9 @@ export function mutationSource(
       return '(' + num(n.condition) + ' ? ' + num(n.whenTrue) + ' : ' + num(n.whenFalse) + ')';
     if (ts.isCallExpression(n) && !n.questionDotToken) {
       const fn = n.expression;
+      if (phase === 'ensures' && ts.isIdentifier(fn) && errorChecks.includes(fn.text) && !n.typeArguments) {
+        return 'post$$' + fn.text + '(' + n.arguments.map(num).join(',') + ')';
+      }
       if (
         phase !== 'body' &&
         ts.isIdentifier(fn) &&

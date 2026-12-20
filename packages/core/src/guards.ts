@@ -1,3 +1,4 @@
+import { errorChecks } from './error-budget.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
 import { isArray, type Diagnostic, type Expr, type Fn, type Location } from './ir.js';
@@ -52,6 +53,7 @@ function predicate(e: Expr): string | undefined {
       return a && b && c && `(${a} ? ${b} : ${c})`;
     }
     case 'math': {
+      if (errorChecks.includes(e.method)) return;
       const args = e.args.map(predicate);
       if (args.includes(undefined)) return;
       const owner = e.method.startsWith('is') ? 'Number' : 'Math';

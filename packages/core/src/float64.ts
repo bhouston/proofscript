@@ -358,3 +358,48 @@ export async function booleanContradiction(formula: Bool) {
     solver.release();
   }
 }
+
+// Arithmetic here describes the contract, independently of the rounded
+// operations that computed the observed result.
+export function withinError(method: string, args: FP[], budget: number): Bool {
+  const [x, y] = args;
+  const tolerance = args.at(-1)!;
+  const ctx = x.ctx;
+  const finite = ctx.And(...args.map((value) => value.isInf().or(value.isNaN()).not()));
+  if (method === 'withinUlps') {
+    const rank = (v: FP) => {
+      const bits = v.toIEEEBV();
+      return ctx.If(v.isNegative(), bits.not(), bits.xor(1n << 63n));
+    };
+    const a = rank(x),
+      b = rank(y);
+    return finite.and(ctx.If(a.uge(b), a.sub(b), b.sub(a)).ule(BigInt(budget)));
+  }
+  if (method === 'withinAbsolute') {
+    // Upward rounding compares exactly to a representable threshold.
+    const rm = ctx.FloatRM.RTP();
+    return finite.and(x.sub(rm, y).le(tolerance)).and(y.sub(rm, x).le(tolerance));
+  }
+  const abs = (v: Arith) => ctx.If(v.ge(0), v, v.neg());
+  if (method === 'withinRelative')
+    return finite
+      .and(y.isZero().not())
+      .and(abs(x.toReal().sub(y.toReal())).le(abs(y.toReal()).mul(tolerance.toReal())));
+  if (method === 'withinMidpoint') {
+    const delta = x.toReal().mul(2).sub(y.toReal()).sub(args[2].toReal());
+    const exact = finite.and(abs(delta).le(tolerance.toReal().mul(2)));
+    if (budget < 2 * Number.MIN_VALUE) return exact;
+    // If |a|, |b| <= L, with L <= 2^1022, the sum cannot overflow.
+    // Rounding it to nearest incurs at most 2^-53 * 2L + 2^-1075.
+    // Halving is exact except for subnormal rounding (<= 2^-1075).
+    // Thus the error <= L * 2^-53 + 3/4 * MIN_VALUE <= budget.
+    const limit = Math.min(2 ** 1022, budget * 2 ** 52);
+    const rm = ctx.FloatRM.RNE();
+    const z = args[2];
+    const sum = y.add(rm, z);
+    const half = sum.mul(rm, 0.5);
+    const small = y.abs().le(limit).and(z.abs().le(limit));
+    return small.and(x.eq(half)).or(exact);
+  }
+  throw new Error('Unexpected error predicate');
+}
