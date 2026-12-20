@@ -343,3 +343,30 @@ To reproduce the proof, copy the documented function into a temporary JS file an
 Run `pnpm check --isolated --float64 --json` with the file path. The failed clause is `midpoint`. For the other rows, bind each parameter to the corresponding table argument and check the expected result with `Object.is`. These checks ask for an independent mathematical value. Restating the implemented formula as a contract permits all four errors.
 
 A possible repair is to normalize before multiplying and rescale the inputs when the span overflows. Check subnormal spans, signed zeros and endpoint behavior separately before changing the implementation.
+
+## Sequence contracts and stronger checks on the fork
+
+The [sequence patch](https://github.com/bhouston/three.js/pull/381) changes annotations only. `BufferAttribute`, `InterleavedBuffer` and `Texture` now specify the entire appended record with `appended(this.updateRanges, {start, count})`. A valid push preserves the identity and order of the previous entries. The checker rejects an unmodeled write through an alias. [Sequence tests](tests/sequence.test.ts) also exercise a two-push variant derived from the fork. The [bounded queue](examples/isolated/queue.js) is a separate model. Three.js exposes its arrays publicly, so the queue's exclusive ownership assumption would need additional justification there.
+
+| Feature                                               | What was checked                                                                                                                                                            | Scope                                                                                                                                                                                                 |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Immutable records](tests/record-results.test.ts)     | Emitted width and height matched `Box2.getSize` for 2,401 combinations. Replacing height with width failed the height clause.                                               | Differential comparison with a record projection of a mutable target.                                                                                                                                 |
+| [Proof imports](tests/three-proof-imports.test.ts)    | The extracted `MathUtils.clamp` body verified against an imported predicate and lemma. All 512 runtime triples agreed. A false lemma blocked emission.                      | Runtime inputs include values outside the proof domain. The native signature and proof modules are test fixtures.                                                                                     |
+| [Generic callbacks](tests/three-growing-step.test.ts) | A consumer processed real `BufferAttribute.addUpdateRange` records. A step of `count² + 1` guarantees growth. Omitting the increment failed for zero count.                 | The consumer converts counts to bigint. This checks a client of the fork, not a callback implementation in Three.js.                                                                                  |
+| [Proof evidence](scripts/audit-three.ts)              | With finite endpoints and a non-NaN product, `damp` passes `t <= 1` to `lerp`. The only external assumption needed in a completed minimization was the `Math.exp` contract. | A temporary JSDoc change asks for that bound without restricting other uses of `lerp`. It establishes neither a lower bound nor a finite result. A timeout can leave the support marked conservative. |
+
+## Open box failures
+
+Run `pnpm exec tsx scripts/audit-three.ts` from the ProofScript root. The audit verifies a record-valued reference calculation for the three specific segments below, then compares its emitted JavaScript with calls to the actual fork. It prints discrepancies so that fixes can be retested without requiring a known bug to persist. These are runtime reproductions with a bounded reference proof. The general Three.js methods have no such proof.
+
+### A shared center halves the bounding sphere radius
+
+Construct `box = new Box3(new Vector3(), new Vector3(4, 0, 0))`. Passing a fresh sphere to [getBoundingSphere](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box3.js#L698) gives center (2, 0, 0) and radius 2. Pass `new Sphere(box.min)` or `new Sphere(box.max)` instead. Both yield radius 1. The result excludes both original endpoints.
+
+The method writes the center into the target before measuring the diagonal. When the center shares an endpoint, the measurement sees a segment of length 2. Computing the radius from the original bounds before writing the center would avoid that dependency.
+
+### A finite point box has an infinite center
+
+Set both x coordinates to `1e308` with all other coordinates zero. Both [Box2.getCenter](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box2.js#L189) and [Box3.getCenter](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box3.js#L258) return positive infinity on x. Repeating with `-1e308` gives negative infinity. Each box is nonempty and its center should equal its sole point.
+
+The vector sum overflows before multiplication by one half. A repair could halve the operands first when the sum of finite components overflows. Retain the original order for tiny components, since halving a subnormal first can lose it.
