@@ -1,7 +1,10 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { verify } from '../src/verify.js';
+import { deepStrictEqual } from 'node:assert';
+import { pathToFileURL } from 'node:url';
+import { assertDataFields } from '../src/index.js';
+import { verify, verifyWithAssumptions } from '../src/verify.js';
 
 // Replace the formula contract with independent expected values. Separate
 // queries let the solver propagate the exact inputs before bit-blasting.
@@ -86,6 +89,21 @@ try {
   )
     throw new Error(`RectAreaLight power checks failed: ${JSON.stringify(report)}`);
   console.log('✓ RectAreaLight power getter and setter preserve the two finite overflow cases');
+  const vectorFile = 'submodules/three.js/src/math/Vector2.js';
+  const vectors = await verifyWithAssumptions([vectorFile], { isolated: true, numericMode: 'float64' });
+  deepStrictEqual(vectors.diagnostics, []);
+  const fields = vectors.assumptions.find((item) => item.name === 'Vector2.copy')?.fields;
+  deepStrictEqual(fields, [
+    { root: 'this', read: [], write: ['x', 'y'] },
+    { root: 'v', read: ['x', 'y'], write: [] },
+  ]);
+  const { Vector2 } = await import(pathToFileURL(vectorFile).href);
+  const target = new Vector2();
+  for (const v of [Object.freeze(new Vector2(1, 2)), target]) {
+    for (const requirement of fields) assertDataFields(requirement.root === 'this' ? target : v, requirement);
+    target.copy(v);
+  }
+  console.log('✓ Vector2.copy field requirements accept a frozen source and an in-place copy');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

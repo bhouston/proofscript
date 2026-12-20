@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import type { MethodFields } from './field-access.js';
 import { declarationIndex, collectAssumptions, type Assumptions } from './assumptions.js';
 import { ProofPass } from './incremental.js';
 import { basename, resolve } from 'node:path';
@@ -202,6 +203,7 @@ async function analyze(
   const read = host.getSourceFile.bind(host);
   const originals = new Map<string, string>();
   const targets = new Map<Diagnostic, Fn[]>();
+  const usage = assumptions && config.isolated ? new Map<string, MethodFields>() : undefined;
   const js = new Map<string, Parsed>();
   const jsErrors = new Map<string, Diagnostic>();
   host.getSourceFile = (path, ...args) => {
@@ -210,7 +212,9 @@ async function analyze(
       const original = read(path, ...args);
       if (!original || !path.endsWith('.js')) return original;
       if (tests && config.isolated) originals.set(path, original.text);
-      const annotated = annotate(path, original.text, config.isolated, float64);
+      const fields: MethodFields | undefined = usage && new Map();
+      const annotated = annotate(path, original.text, config.isolated, float64, fields);
+      if (fields?.size) usage?.set(path, fields);
       if (!annotated) return original;
       if ('message' in annotated) {
         jsErrors.set(path, annotated);
@@ -280,7 +284,14 @@ async function analyze(
       config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
     report.verified.push(...checked.verified.map(display));
     if (assumptions && trustedIndex) {
-      for (const item of collectAssumptions(checked.verified, signatures, libs, trustedIndex, !!config.isolated)) {
+      for (const item of collectAssumptions(
+        checked.verified,
+        signatures,
+        libs,
+        trustedIndex,
+        !!config.isolated,
+        usage,
+      )) {
         const parsed = native.get(item.file) ?? js.get(item.file);
         const { file, line, column } = parsed?.original({ ...item, message: '' }) ?? item;
         assumptions.push({ ...item, file, line, column, name: display(item.name), callees: item.callees.map(display) });
