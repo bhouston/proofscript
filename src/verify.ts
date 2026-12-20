@@ -57,8 +57,8 @@ export interface Options {
   /** Require checked linear certificates for all unsatisfiability proofs. */
   requireCertificates?: boolean;
   contracts?: string[];
-  /** Apply one numeric model throughout the source and all its dependencies. */
-  numericMode?: 'safe-integer' | 'float64';
+  /** Default numeric policy. Explicit numeric types enable mixed checking locally. */
+  numericMode?: 'safe-integer' | 'float64' | 'mixed';
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
 }
@@ -96,7 +96,7 @@ async function analyze(
   tests?: { file: string; cases: string[] },
 ): Promise<Report & { outputs: Output[] }> {
   const mode = config.numericMode ?? 'safe-integer';
-  if (mode !== 'safe-integer' && mode !== 'float64') throw new Error('Invalid numeric mode');
+  if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
   const float64 = mode === 'float64';
   const report: Report = { verified: [], diagnostics: [] };
   const roots = [...new Set(paths.map((path) => resolve(path)))];
@@ -204,7 +204,7 @@ async function analyze(
       sources.push(source);
     }
     if (sources.length !== group.length) continue;
-    const { functions, diagnostics } = lower(sources, checker, libs, float64);
+    const { functions, diagnostics } = lower(sources, checker, libs, float64, mode === 'mixed');
     if (diagnostics.length) {
       report.diagnostics.push(...diagnostics);
       continue;

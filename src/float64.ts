@@ -1,9 +1,12 @@
-import type { Bool, Context, FP, Model } from 'z3-solver';
+import type { Arith, Bool, Context, FP, Model } from 'z3-solver';
 
+export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP };
 export interface FloatTerm {
   sort: 'float64';
   z: FP;
   nanCondition?: Bool;
+  finiteCondition?: Bool;
+  integer?: IntegerTerm;
 }
 
 export function floating(z: FP): FloatTerm {
@@ -64,11 +67,12 @@ function integer(x: FP): Bool {
 
 export function classify(method: string, term: FloatTerm): Bool {
   const x = term.z;
+  if (term.integer) return x.ctx.Bool.val(method !== 'isNaN');
   switch (method) {
     case 'isNaN':
       return term.nanCondition ?? x.isNaN();
     case 'isFinite':
-      return x.isInf().or(x.isNaN()).not();
+      return term.finiteCondition ?? x.isInf().or(x.isNaN()).not();
     case 'isInteger':
       return integer(x);
     case 'isSafeInteger':
@@ -112,4 +116,41 @@ export function displayFloat(ctx: Context, model: Model, x: FP): string {
   bytes.setBigUint64(0, bits.value());
   const value = bytes.getFloat64(0);
   return Object.is(value, -0) ? '-0' : String(value);
+}
+
+// The JS binding has no high-level constructor for these SMT conversions.
+// Parse only fixed templates once per context and substitute typed ASTs.
+// A signed 54-bit vector represents the entire safe integer interval.
+const templates = new WeakMap<Context, { promote: FP; round: FP }>();
+function conversions(ctx: Context) {
+  let result = templates.get(ctx);
+  if (!result) {
+    const parse = (input: string, body: string) => {
+      const eq = ctx.ast_from_string(`(declare-const value ${input})(assert (= ${body} (_ +zero 11 53)))`);
+      if (!ctx.isBool(eq)) throw new Error('Invalid conversion formula');
+      const term = eq.arg(0);
+      if (!ctx.isFP(term)) throw new Error('Invalid conversion result');
+      return term;
+    };
+    result = {
+      promote: parse('Int', '((_ to_fp 11 53) RNE ((_ int_to_bv 54) value))'),
+      round: parse('(_ FloatingPoint 11 53)', '((_ to_fp 11 53) RNE ((_ to_fp 8 24) RNE value))'),
+    };
+    templates.set(ctx, result);
+  }
+  return result;
+}
+
+export function promote(x: Arith, negativeZero?: Bool): FP {
+  const ctx = x.ctx;
+  const sort = ctx.Float.sort64();
+  const value = ctx.isIntVal(x)
+    ? ctx.Float.val(Number(x.value()), sort)
+    : (ctx.substitute(conversions(ctx).promote, [ctx.Int.const('value'), x]) as FP);
+  return negativeZero ? ctx.If(negativeZero, ctx.Float.zero(sort, true), value) : value;
+}
+
+export function fround(x: FP): FP {
+  const ctx = x.ctx;
+  return ctx.substitute(conversions(ctx).round, [ctx.Float.const('value', ctx.Float.sort64()), x]) as FP;
 }

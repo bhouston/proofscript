@@ -8,6 +8,8 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
   switch (expr.kind) {
     case 'literal':
       return String(expr.value) + (typeof expr.value === 'bigint' ? 'n' : '');
+    case 'convert':
+      return print(expr.operand);
     case 'var':
       return bindings.get(expr.name);
     case 'unary': {
@@ -17,6 +19,7 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
     case 'binary': {
       const left = print(expr.left);
       const right = print(expr.right);
+      if (expr.op === 'is') return left && right && `Object.is(${left}, ${right})`;
       return left && right && `(${left} ${expr.op} ${right})`;
     }
     case 'conditional': {
@@ -31,7 +34,8 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
 function literal(sort: string, value: string) {
   if (sort === 'boolean') return /^(true|false)$/.test(value) ? value : undefined;
   // Only emit canonical Number strings from the model, including NaN and infinities.
-  if (sort === 'number' && (value === '-0' || String(Number(value)) === value)) return value;
+  if (['number', 'float64', 'float32'].includes(sort) && (value === '-0' || String(Number(value)) === value))
+    return value;
   if (!/^-?(0|[1-9]\d*)$/.test(value)) return;
   if (sort === 'bigint') return value + 'n';
 }

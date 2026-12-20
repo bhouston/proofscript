@@ -1,7 +1,18 @@
 import { proofOnly } from './syntax.js';
 import ts from 'typescript';
 
-const markers = new Set(['requires', 'ensures', 'assert', 'invariant', 'decreases', 'forall', 'exists']);
+const markers = new Set([
+  'int',
+  'float64',
+  'float32',
+  'requires',
+  'ensures',
+  'assert',
+  'invariant',
+  'decreases',
+  'forall',
+  'exists',
+]);
 
 /** Emit a verified standalone module. The checker must own the original AST. */
 export function emit(source: ts.SourceFile, checker: ts.TypeChecker): { javascript: string; declarations: string } {
@@ -32,6 +43,14 @@ export function emit(source: ts.SourceFile, checker: ts.TypeChecker): { javascri
 
   const erase: ts.TransformerFactory<ts.SourceFile> = (context) => {
     const visit: ts.Visitor = (node) => {
+      if (
+        ts.isTypeReferenceNode(node) &&
+        ts.isIdentifier(node.typeName) &&
+        ['int', 'float32', 'float64'].includes(node.typeName.text)
+      ) {
+        const binding = checker.getSymbolAtLocation(node.typeName);
+        if (binding && bindings.has(binding)) return context.factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword);
+      }
       if ((ts.isVariableStatement(node) || ts.isFunctionDeclaration(node)) && proofOnly(node)) return undefined;
       if (ts.isImportDeclaration(node) && imports.has(node)) return undefined;
       if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {

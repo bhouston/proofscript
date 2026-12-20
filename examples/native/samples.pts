@@ -1,0 +1,21 @@
+// Read a binary64 sample at a checked integer index and round once.
+export function sample(values: readonly float64[], index: int, gain: float32): float32
+  requires 0 <= index && index < values.length;
+  ensures Object.is(result, Math.fround(values[index] * gain));
+{
+  return Math.fround(values[index] * gain);
+}
+
+// The loop counter and termination measure stay exact while the sum rounds.
+export function sum(values: readonly float64[]): float64 {
+  let total: float64 = 0;
+  let i: int = 0;
+  while (i < values.length)
+    invariant 0 <= i && i <= values.length;
+    decreases values.length - i;
+  {
+    total = total + values[i];
+    i = i + 1;
+  }
+  return total;
+}

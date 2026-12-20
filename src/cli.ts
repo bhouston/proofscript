@@ -4,7 +4,7 @@ import { relative, join } from 'node:path';
 import { compile, verify as verifySources, verifyWithTests, type Options } from './verify.js';
 
 const usage =
-  'Usage: proofscript check [--json] [--float64] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--float64] [--contracts names] [--inline-calls] <file.pts> ...';
+  'Usage: proofscript check [--json] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts> ...';
 const [command, ...args] = process.argv.slice(2);
 const build = command === 'build';
 const testIndex = args.indexOf('--gen-tests');
@@ -19,12 +19,13 @@ const packs = contractIndex < 0 ? [] : args.splice(contractIndex, 2)[1]?.split('
 const inlineIndex = args.indexOf('--inline-calls');
 if (inlineIndex >= 0) args.splice(inlineIndex, 1);
 const json = args.includes('--json');
-const numericMode = args.includes('--float64') ? 'float64' : 'safe-integer';
-const paths = args.filter((arg) => arg !== '--json' && arg !== '--float64');
+const numericMode = args.includes('--mixed') ? 'mixed' : args.includes('--float64') ? 'float64' : 'safe-integer';
+const paths = args.filter((arg) => arg !== '--json' && arg !== '--float64' && arg !== '--mixed');
 if (command === '--help' || command === '-h') {
   console.log(usage);
   console.log('  check --gen-tests file.test.mjs  Save concrete postcondition failures as Node tests');
 } else if (
+  (args.includes('--float64') && args.includes('--mixed')) ||
   (!build && command !== 'check') ||
   (testIndex >= 0 && (build || !testFile?.endsWith('.mjs') || testFile.startsWith('-'))) ||
   !dir ||

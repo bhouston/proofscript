@@ -1,5 +1,12 @@
 import type { Range, ReadMethod } from './library.js';
-export type Sort = 'bigint' | 'number' | 'boolean';
+// 'number' is the original exact safe-integer sort. Float32 values
+// are represented by binary64 terms constrained to the binary32 subset.
+export type Sort = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32';
+export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]';
+export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
+  return sort === 'bigint[]' || sort === 'number[]' || sort === 'float64[]' || sort === 'float32[]';
+}
+
 export interface Location {
   file: string;
   line: number;
@@ -13,10 +20,11 @@ export interface Diagnostic extends Location {
 export interface Param {
   range?: Range;
   name: string;
-  sort: Sort | 'bigint[]' | 'number[]';
+  sort: Sort | ArraySort;
 }
 export type Expr = { loc: Location } & (
-  | { kind: 'literal'; value: bigint | boolean | number }
+  | { kind: 'literal'; value: bigint | boolean | number; floating?: boolean }
+  | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr }
   | { kind: 'var'; name: string }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'unary'; op: string; operand: Expr }
