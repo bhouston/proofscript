@@ -1,0 +1,65 @@
+[
+  {
+    "key": "core/src/verified-arithmetic.js",
+    "name": "safeInterval",
+    "clauses": ["complete", "safe"],
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-arithmetic.js",
+    "name": "minimumProduct",
+    "clauses": ["attained", "lower"],
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-arithmetic.js",
+    "name": "maximumProduct",
+    "clauses": ["attained", "upper"],
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-arithmetic.js",
+    "name": "remainderLower",
+    "clauses": ["negative", "nonnegative", "range"],
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-arithmetic.js",
+    "name": "matchesEncodingRange",
+    "clauses": ["origin", "signed", "unsigned", "width"],
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-ranges.js",
+    "name": "fitsWindow",
+    "clauses": ["bounds", "complete", "fits"],
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-ranges.js",
+    "name": "withinDomain",
+    "clauses": ["complete", "endpoints"],
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-ranges.js",
+    "name": "validReadWidth",
+    "clauses": ["complete", "sizes"],
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-ranges.js",
+    "name": "validEncodingWidth",
+    "clauses": ["complete", "sizes"],
+    "trusted": [],
+    "certified": true
+  }
+]

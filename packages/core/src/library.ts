@@ -1,3 +1,4 @@
+import { withinDomain, validReadWidth, validEncodingWidth } from './verified-ranges.js';
 import { knownNumericType, packType } from './jsdoc-numeric.js';
 import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
@@ -222,7 +223,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         const { min, max } = pair;
         if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max)
           reject(member, 'Invalid safe integer range');
-        if (domain && (min < domain.min || max > domain.max)) reject(member, 'Range exceeds declared type');
+        if (domain && !withinDomain(min, max, domain.min, domain.max)) reject(member, 'Range exceeds declared type');
         const rangeCount = rangeTag ? 1 : 0;
         if (ts.isPropertySignature(member)) {
           if (tags.length !== rangeCount || !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword))
@@ -238,8 +239,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
             typeof reads !== 'string' ||
             !/^\d+$/.test(reads.trim()) ||
             !Number.isSafeInteger(width) ||
-            width < 1 ||
-            width > 4 ||
+            !validReadWidth(width) ||
             member.typeParameters ||
             !offset ||
             !numericParameter(offset, true) ||
@@ -258,7 +258,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
             const encoding = encodingTag.comment;
             if (encoding !== 'le' && encoding !== 'be' && encoding !== 'view')
               reject(member, 'Expected @encoding le, be or view');
-            if (![1, 2, 4].includes(width)) reject(member, 'Expected @encoding width 1, 2 or 4');
+            if (!validEncodingWidth(width)) reject(member, 'Expected @encoding width 1, 2 or 4');
             const modulus = 256 ** width;
             if (!matchesEncodingRange(min, max, modulus / 2))
               reject(member, 'Integer range does not match @encoding width');

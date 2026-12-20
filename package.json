@@ -13,7 +13,7 @@
     "test": "pnpm build && vitest run",
     "check": "tsx packages/cli/src/cli.ts check",
     "rattlescript": "tsx packages/cli/src/cli.ts",
-    "check:core": "pnpm build && node packages/cli/dist/cli.js check --approved-contracts none --require-certificates packages/core/src/verified-arithmetic.js",
+    "check:core": "pnpm build && tsx scripts/check-core.ts",
     "check:three": "tsx scripts/check-three.ts && tsx scripts/check-three-regressions.ts",
     "format": "oxfmt .",
     "lint": "oxlint .",

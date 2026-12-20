@@ -1,3 +1,4 @@
+import { fitsWindow } from './verified-ranges.js';
 // Executable reference semantics for aligned, homogeneous fixed-length
 // views. Use one store per backing buffer. Positions in the store are bytes.
 const formats: Record<ViewFormat, { bytes: number; signed: boolean }> = {
@@ -14,7 +15,7 @@ const formats: Record<ViewFormat, { bytes: number; signed: boolean }> = {
 export type ViewFormat = 'Float32' | 'Float64' | 'Int8' | 'Uint8' | 'Int16' | 'Uint16' | 'Int32' | 'Uint32';
 
 function checkRange(start: number, count: number, limit: number) {
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || start < 0 || count < 0 || start + count > limit)
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || !fitsWindow(start, count, limit))
     throw new RangeError('Invalid typed view range');
 }
 
