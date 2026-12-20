@@ -99,6 +99,8 @@ export interface QueryTiming extends Location {
 
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
+  /** Millisecond limit per main solver query. Defaults to 3000 or 10000 in isolated mode. */
+  queryTimeoutMs?: number;
   /** Optional solver attempt telemetry, including unsuccessful probes. */
   onQuery?: (timing: QueryTiming) => void;
   /** Require checked linear certificates for all unsatisfiability proofs. */
@@ -256,6 +258,7 @@ export function createVerificationSession() {
     async verify(paths: string[], config: Options = {}): Promise<SessionReport> {
       // Capture the settings before the first await, including the pack list.
       const options: Options = {
+        queryTimeoutMs: config.queryTimeoutMs,
         numericMode: config.numericMode,
         isolated: config.isolated,
         inlineCalls: config.inlineCalls,
@@ -416,6 +419,9 @@ async function analyze(
     review?: ReviewCase[];
   } = {},
 ): Promise<CompileReport> {
+  const timeout = config.queryTimeoutMs;
+  if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647))
+    throw new Error('Expected queryTimeoutMs in the range 1 to 2147483647');
   const mode = config.numericMode ?? 'safe-integer';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
   const float64 = mode === 'float64';
