@@ -172,3 +172,28 @@ test('forwards mixed and floating point arithmetic options', async () => {
     });
   }
 });
+
+test('the executable discovers its commands relative to its own module', async () => {
+  const { register } = await import('tsx/esm/api');
+  const argv = process.argv;
+  const exitCode = process.exitCode;
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'commands.json');
+  const unregister = register();
+  try {
+    process.argv = [process.execPath, 'rattlescript', '__opencli', '--out', file];
+    await import('../packages/cli/src/cli.js');
+    const spec = JSON.parse(readFileSync(file, 'utf8'));
+    expect(Object.keys(spec.commands).toSorted()).toEqual([
+      'rattlescript build',
+      'rattlescript check',
+      'rattlescript explore-aliases',
+      'rattlescript explore-numerics',
+    ]);
+  } finally {
+    await unregister();
+    process.argv = argv;
+    process.exitCode = exitCode;
+  }
+});
