@@ -2,6 +2,21 @@
 
 We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
 
+## Declaration coverage and blocker tracking
+
+Run `pnpm check:three` with the pinned submodule. CI publishes `coverage/three/results.json` (per-file and per-directory counts, declaration IDs, primary status and secondary diagnostics) and `changes.md` (gains and regressions). At a0914b2 the direct run verified 424 functions and methods and six accessors. Of 4,720 inventory entries, 3,479 lacked a substantive postcondition and 811 were excluded. This inventory includes top-level function declarations and top-level class members in src JavaScript files. Constructors, static and computed members are explicit exclusions. Nested functions, expressions and object literals are outside the inventory.
+
+Only a successful isolated check with a nontrivial postcondition counts. Missing contracts do not imply frontend support. No speculative syntax classification is made for untested bodies. The first local diagnostic determines the primary blocker for a contracted declaration. Solver inconclusiveness is grouped with timeouts. Unmatched failures remain unclassified or unchecked. Counterexamples require replay before being called bugs.
+
+The tracked baseline stores the fork revision, SHA-256 of sorted source paths and contents, and verified IDs. CI fails on source drift or a lost proof. For an intentional update, compare the old IDs with `coverage/three/baseline.txt`, review every loss, set the first line to the new submodule commit and replace `scripts/three-baseline.txt`. Rerun the check and include the delta in the PR.
+
+### Feature checklist
+
+- [ ] Show a positive proof and a failing mutation with the same assumptions.
+- [ ] Run on the pinned fork where feasible. Label adapted fixtures and runtime-only tests separately.
+- [ ] Report newly verified and regressed declarations and remaining blockers.
+- [ ] Record confirmed bugs here with revision, reproducer, expected and actual behavior, and fix status.
+
 ## What the checker established in math
 
 | Three.js revision                                                                             | Verified declarations | Scope added                                                                                      |

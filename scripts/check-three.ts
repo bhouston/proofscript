@@ -1,16 +1,19 @@
+import { publish } from './three-coverage.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { verify, type Report } from '../src/verify.js';
+import { verifyWithAssumptions, type Assumptions, type Report } from '../src/verify.js';
 
+const proofs: Assumptions[] = [];
+const diagnostics: Report['diagnostics'] = [];
 const math = (path: string) => path.startsWith('math' + sep);
 
 // Z3's WebAssembly heap is bounded and can retain memory across files.
 // Each batch gets a fresh solver process. No batch may silently disappear.
 if (process.argv[2] === '--batch') {
-  const report = await verify(process.argv.slice(3), { isolated: true, numericMode: 'float64' });
+  const report = await verifyWithAssumptions(process.argv.slice(3), { isolated: true, numericMode: 'float64' });
   process.stdout.write(JSON.stringify(report));
 } else {
   const root = 'submodules/three.js/src';
@@ -23,6 +26,7 @@ if (process.argv[2] === '--batch') {
     'Outside math',
     paths.filter((path) => !math(path)),
   );
+  publish(root, paths, proofs, diagnostics);
 }
 
 function checkGroup(root: string, label: string, paths: string[]) {
@@ -81,7 +85,9 @@ function checkGroup(root: string, label: string, paths: string[]) {
       ['--import', 'tsx', fileURLToPath(import.meta.url), '--batch', ...batch],
       { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
     );
-    const result: Report = JSON.parse(output);
+    const result: Report & { assumptions: Assumptions[] } = JSON.parse(output);
+    proofs.push(...result.assumptions);
+    diagnostics.push(...result.diagnostics);
     report.verified.push(...result.verified);
     report.diagnostics.push(...result.diagnostics);
   }

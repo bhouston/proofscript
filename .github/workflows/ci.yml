@@ -35,6 +35,12 @@ jobs:
         run: pnpm exec oxfmt --check .
       - run: pnpm test --coverage
       - run: pnpm check:three
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: three-coverage
+          path: coverage/three/
+          if-no-files-found: error
       - run: node dist/cli.js check examples/*.ts examples/*.js
       - run: node dist/cli.js build --contracts es,dom,node examples/native/*.rts examples/platform/*.rts
       - run: node dist/cli.js build --float64 examples/float64/*.rts
