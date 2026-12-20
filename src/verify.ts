@@ -13,9 +13,11 @@ import { guardExports } from './guards.js';
 import { emit } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
-import { solve } from './engine.js';
+import { solve, type GoalEvidence } from './engine.js';
 import type { ReviewCase } from './review.js';
 import type { Diagnostic, Fn, Report } from './ir.js';
+export type { GoalEvidence } from './engine.js';
+export type Evidence = Assumptions & { goals: GoalEvidence[] };
 export type { Assumptions } from './assumptions.js';
 export type { ReviewCase } from './review.js';
 export type { Diagnostic, Report } from './ir.js';
@@ -66,6 +68,8 @@ export interface Options {
   /** Require checked linear certificates for all unsatisfiability proofs. */
   requireCertificates?: boolean;
   contracts?: string[];
+  /** Allow only these resolved pack paths, including implicit packs. */
+  approvedContracts?: string[];
   /** Default numeric policy. Explicit numeric types enable mixed checking locally. */
   numericMode?: 'safe-integer' | 'float64' | 'mixed';
   /** Expand direct calls to verified functions without a decreases measure. */
@@ -87,6 +91,13 @@ export async function verifyWithAssumptions(paths: string[], config: Options = {
   return { verified, diagnostics, assumptions };
 }
 
+/** Report each successful proof query with its function's transitive proof inputs. */
+export async function verifyWithEvidence(paths: string[], config: Options = {}) {
+  const evidence: Evidence[] = [];
+  const { verified, diagnostics } = await analyze(paths, false, config, { evidence });
+  return { verified, diagnostics, evidence };
+}
+
 /** Reuse successful proofs from the previous completed edit in this session. */
 export function createVerificationSession() {
   let previous: { options: Options; proofs: ProofPass['next'] } | undefined;
@@ -99,6 +110,7 @@ export function createVerificationSession() {
         inlineCalls: config.inlineCalls,
         requireCertificates: config.requireCertificates,
         contracts: config.contracts?.slice(),
+        approvedContracts: config.approvedContracts?.slice(),
       };
       const pass = new ProofPass(
         previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
@@ -147,7 +159,9 @@ async function analyze(
     pass,
     review,
     assumptions,
+    evidence,
   }: {
+    evidence?: Evidence[];
     assumptions?: Assumptions[];
     tests?: { file: string; cases: string[]; reasons: { diagnostic: number; reason: string }[] };
     pass?: ProofPass;
@@ -203,7 +217,7 @@ async function analyze(
   const read = host.getSourceFile.bind(host);
   const originals = new Map<string, string>();
   const targets = new Map<Diagnostic, Fn[]>();
-  const usage = assumptions && config.isolated ? new Map<string, MethodFields>() : undefined;
+  const usage = (assumptions || evidence) && config.isolated ? new Map<string, MethodFields>() : undefined;
   const js = new Map<string, Parsed>();
   const jsErrors = new Map<string, Diagnostic>();
   host.getSourceFile = (path, ...args) => {
@@ -230,6 +244,14 @@ async function analyze(
   };
   const packs = config.contracts ?? [];
   const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
+  if (config.approvedContracts !== undefined) {
+    const approved = new Set(config.approvedContracts.map(contractPath));
+    for (const file of definitions) {
+      if (!approved.has(file))
+        report.diagnostics.push({ file, line: 1, column: 1, message: 'Unapproved contract pack' });
+    }
+    if (report.diagnostics.length) return { ...report, outputs: [] };
+  }
   const program = ts.createProgram([...files, ...definitions], options, host);
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
@@ -241,7 +263,7 @@ async function analyze(
     return source;
   });
   const libs = loadLibraries(declarations);
-  const trustedIndex = assumptions && declarationIndex(declarations);
+  const trustedIndex = (assumptions || evidence) && declarationIndex(declarations);
   const guarded = new Map<string, Fn[]>();
   for (const group of groups(program, files)) {
     const sources: ts.SourceFile[] = [];
@@ -278,12 +300,13 @@ async function analyze(
       report.diagnostics.push(...diagnostics);
       continue;
     }
-    const checked = await solve(functions, config, { pass, review });
+    const goals = evidence && new Map<string, GoalEvidence[]>();
+    const checked = await solve(functions, config, { pass, review, evidence: goals });
     if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);
     const display = (name: string) =>
       config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
     report.verified.push(...checked.verified.map(display));
-    if (assumptions && trustedIndex) {
+    if (trustedIndex) {
       for (const item of collectAssumptions(
         checked.verified,
         signatures,
@@ -293,8 +316,25 @@ async function analyze(
         usage,
       )) {
         const parsed = native.get(item.file) ?? js.get(item.file);
-        const { file, line, column } = parsed?.original({ ...item, message: '' }) ?? item;
-        assumptions.push({ ...item, file, line, column, name: display(item.name), callees: item.callees.map(display) });
+        const loc = parsed?.original({ ...item, message: '' }) ?? item;
+        const inputs = {
+          ...item,
+          file: loc.file,
+          line: loc.line,
+          column: loc.column,
+          name: display(item.name),
+          callees: item.callees.map(display),
+        };
+        assumptions?.push(inputs);
+        evidence?.push({
+          ...inputs,
+          goals: goals!.get(item.name)!.map((goal) => {
+            const source = native.get(goal.file) ?? js.get(goal.file);
+            if (!source) return goal;
+            const { file, line, column, clause } = source.original({ ...goal, message: goal.violation });
+            return { ...goal, file, line, column, ...(clause && { clause }) };
+          }),
+        });
       }
     }
     report.diagnostics.push(...checked.diagnostics);

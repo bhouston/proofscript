@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify, verifyWithAssumptions } from '../src/verify.js';
+import { compile, verify, verifyWithAssumptions, verifyWithEvidence } from '../src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'proofscript-assumptions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -187,4 +187,7 @@ test('distinguishes branch unions, empty accesses and unavailable descriptor lis
     { name: 'Point.reset' },
   ]);
   expect(report.assumptions[2]).not.toHaveProperty('fields');
+  const proof = await verifyWithEvidence([path], { isolated: true, numericMode: 'float64' });
+  expect(proof.diagnostics).toEqual([]);
+  expect(proof.evidence.map(({ fields }) => fields)).toEqual(report.assumptions.map(({ fields }) => fields));
 });
