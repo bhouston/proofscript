@@ -11,7 +11,14 @@ interface Edit {
   end: number;
   text: string;
 }
+// Keep proof-only modifiers out of the executable AST. Track the exact
+// declaration rather than trusting synthetic names or comments in user code.
+const modifiers = new WeakMap<ts.SourceFile, Set<number>>();
+export function proofOnly(node: ts.Node): boolean {
+  return modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false;
+}
 export interface Parsed {
+  bind(file: ts.SourceFile): void;
   text: string;
   original(d: Diagnostic): Diagnostic;
 }
@@ -25,6 +32,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   const scanner = ts.createScanner(ts.ScriptTarget.ES2022, true, ts.LanguageVariant.Standard, input);
   const tokens: Token[] = [];
   const edits: Edit[] = [];
+  const erased: number[] = [];
   const error = (offset: number, message: string): Diagnostic => {
     const pos = original.getLineAndCharacterOfPosition(offset);
     return { file, line: pos.line + 1, column: pos.character + 1, message };
@@ -38,6 +46,15 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   }
   for (let i = 0; i < tokens.length; i++) {
     const first = tokens[i]!;
+    if (first.text === 'spec' || first.text === 'ghost') {
+      const next = tokens[i + 1];
+      const kind = first.text === 'spec' ? 'function' : 'const';
+      if (next?.text !== kind || tokens[i - 1]?.text === 'export')
+        return error(first.start, 'Expected private ' + first.text + ' ' + kind);
+      erased.push(next.start);
+      edits.push({ start: first.start, end: first.end, text: '' });
+      continue;
+    }
     if (!clauses.has(first.text)) continue;
     const assertion = first.text === 'assert';
     const loop = first.text === 'invariant';
@@ -63,7 +80,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
         if (
           depth < 0 ||
           (token.text === ',' && depth === 0) ||
-          ['{', '}', '=>'].includes(token.text) ||
+          ['{', '}'].includes(token.text) ||
           clauses.has(token.text)
         ) {
           return error(token.start, 'Expected a contract expression ending in a semicolon');
@@ -95,10 +112,25 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   }
   text += input.slice(cursor);
   text +=
-    '\nimport { ' + [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') + " } from 'proofscript';\n";
+    '\nimport { forall, exists, ' +
+    [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') +
+    " } from 'proofscript';\n";
   const generated = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
   return {
     text,
+    bind(source) {
+      let delta = 0,
+        index = 0;
+      const positions = new Set<number>();
+      for (const pos of erased) {
+        while (index < edits.length && edits[index].end <= pos) {
+          const edit = edits[index++];
+          delta += edit.text.length - (edit.end - edit.start);
+        }
+        positions.add(pos + delta);
+      }
+      modifiers.set(source, positions);
+    },
     original(d) {
       const offset = generated.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
       for (let i = edits.length - 1; i >= 0; i--) {

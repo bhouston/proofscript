@@ -23,8 +23,9 @@ export type Expr = { loc: Location } & (
   | { kind: 'conditional'; test: Expr; yes: Expr; else: Expr }
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
-  | { kind: 'read'; name: string; method: string; offset: Expr; spec: ReadMethod }
+  | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod }
   | { kind: 'math'; method: string; args: Expr[] }
+  | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'call'; name: string; args: Expr[] }
 );
 export type Stmt = { loc: Location } & (
@@ -34,6 +35,7 @@ export type Stmt = { loc: Location } & (
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
 );
 export interface Fn {
+  spec?: boolean;
   loc: Location;
   name: string;
   params: Param[];

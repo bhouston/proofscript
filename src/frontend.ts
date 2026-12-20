@@ -1,3 +1,4 @@
+import { proofOnly } from './syntax.js';
 import { dirname, resolve } from 'node:path';
 import type { Diagnostic, Expr, Fn, Location, Param, Sort, Stmt } from './ir.js';
 import type { Libraries } from './library.js';
@@ -117,6 +118,12 @@ function lowerBody(
   let inContract = true;
   let loopDepth = 0;
   let inAssertion = false;
+  let loopTest = false;
+  let quantified = false;
+  const ghosts = new Set<ts.Symbol>();
+  function proofContext() {
+    return !loopTest && (inContract || inAssertion || fn.spec);
+  }
 
   function expected(node: ts.Expression, scope: Scope, sort: Sort): Expr {
     const value = expression(node, scope);
@@ -129,6 +136,8 @@ function lowerBody(
     if (ts.isParenthesizedExpression(node)) return expression(node.expression, scope);
     if (ts.isIdentifier(node)) {
       if (objects.has(node.text)) fail(node, 'Whole library objects cannot be used as values');
+      const binding = checker.getSymbolAtLocation(node);
+      if (binding && ghosts.has(binding) && !proofContext()) fail(node, 'Ghost values cannot affect executable code');
       const sort = scope.get(node.text);
       if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
       if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
@@ -140,6 +149,17 @@ function lowerBody(
       ts.isIdentifier(node.expression)
     ) {
       const name = node.expression.text;
+      if (name === 'Number' && ts.isPropertyAccessExpression(node)) {
+        const key = node.name.text;
+        if (
+          (key === 'MIN_SAFE_INTEGER' || key === 'MAX_SAFE_INTEGER') &&
+          libs.get('NumberConstructor')?.intrinsics?.has(key)
+        ) {
+          const binding = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+          if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
+          return { sort: 'number', expr: { kind: 'literal', loc, value: Number[key] } };
+        }
+      }
       const object = objects.get(name);
       if (object) {
         if (ts.isElementAccessExpression(node) && object.elements) {
@@ -218,27 +238,67 @@ function lowerBody(
       const receiver = node.expression.expression;
       const name = receiver.text;
       const method = node.expression.name.text;
+      if (name === 'Number' && method.startsWith('is') && libs.get('NumberConstructor')?.intrinsics?.has(method)) {
+        const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+        if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
+        if (node.arguments.length !== 1) fail(node, 'Expected one argument to Number.' + method);
+        const args = [expression(node.arguments[0]!, scope).expr];
+        return { sort: 'boolean', expr: { kind: 'math', loc, method, args } };
+      }
       if (name === 'Math' && libs.get('Math')?.intrinsics?.has(method)) {
         const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
         if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Math object');
-        const arity = method === 'min' || method === 'max' ? 2 : 1;
-        if (node.arguments.length !== arity) fail(node, 'Expected ' + arity + ' arguments to Math.' + method);
+        const variadic = method === 'min' || method === 'max';
+        const arity = method === 'imul' ? 2 : 1;
+        if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
+          fail(node, 'Invalid argument count for Math.' + method);
         const args = node.arguments.map((arg) => expected(arg, scope, 'number'));
         return { sort: 'number', expr: { kind: 'math', loc, method, args } };
       }
       if (inContract || inAssertion) fail(node, 'Library reads inside contracts are unsupported');
       const spec = objects.get(name)?.methods.get(method);
       if (!spec) fail(node, 'Unsupported library method');
-      if (node.arguments.length !== 1) fail(node, 'Expected one library read offset');
+      if (node.arguments.length !== 1 && !(spec.littleEndian && node.arguments.length === 2))
+        fail(node, 'Invalid argument count for ' + method);
       const offset = expected(node.arguments[0]!, scope, 'number');
-      return { sort: 'number', expr: { loc, kind: 'read', name, method, offset, spec } };
+      const littleEndian = node.arguments[1] && expected(node.arguments[1], scope, 'boolean');
+      return { sort: 'number', expr: { loc, kind: 'read', name, method, offset, littleEndian, spec } };
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
-      if (inContract) fail(node, 'Calls inside contracts are unsupported');
+      const op = marker(checker, node);
+      if (op === 'forall' || op === 'exists') {
+        if (!proofContext()) fail(node, 'Quantifiers are proof-only');
+        const [lo, hi, predicate] = node.arguments;
+        if (
+          node.arguments.length !== 3 ||
+          !ts.isArrowFunction(predicate) ||
+          predicate.parameters.length !== 1 ||
+          predicate.modifiers?.length ||
+          predicate.typeParameters ||
+          ts.isBlock(predicate.body)
+        )
+          return fail(node, 'Expected a bounded quantifier with a one-parameter expression predicate');
+        const param = parameterName(predicate.parameters[0]);
+        if (scope.has(param.text) || objects.has(param.text)) fail(param, 'Quantifier cannot shadow a binding');
+        if (primitive(checker.getTypeAtLocation(param), param) !== 'number')
+          fail(param, 'Expected a numeric quantifier index');
+        const saved = quantified;
+        quantified = true;
+        const start = expected(lo, scope, 'number');
+        const upper = expected(hi, scope, 'number');
+        const body = expected(predicate.body, new Map(scope).set(param.text, 'number'), 'boolean');
+        quantified = saved;
+        return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: param.text, lower: start, upper, body } };
+      }
       const name = node.expression.text;
       const target = signatures.get(name);
       if (!target || !resolveSymbol(node.expression, checker)?.declarations?.includes(target.declaration))
         return fail(node, 'Only direct calls to verified functions are supported');
+      if (target.fn.spec) {
+        if (!proofContext()) fail(node, 'Specification functions are proof-only');
+        if (fn.spec && target.declaration.getStart() >= declaration.getStart())
+          fail(node, 'Specifications can only reference earlier specifications');
+      } else if (inContract || quantified || fn.spec) fail(node, 'Calls inside contracts are unsupported');
       if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
       if (node.arguments.length !== target.fn.params.length) fail(node, 'Wrong argument count');
       const args = node.arguments.map((arg, i): Expr => {
@@ -272,7 +332,9 @@ function lowerBody(
     const invariants: Expr[] = [];
     let decreases: Expr | undefined;
     inContract = true;
+    loopTest = true;
     const test = expected(node.expression, scope, 'boolean');
+    loopTest = false;
     for (const annotation of statements) {
       if (!ts.isExpressionStatement(annotation) || !ts.isCallExpression(annotation.expression)) break;
       const call = annotation.expression;
@@ -315,6 +377,9 @@ function lowerBody(
       ];
     }
     if (ts.isVariableStatement(node)) {
+      const ghost = proofOnly(node);
+      if (ghost && (!ts.isBlock(node.parent) || node.declarationList.declarations.length !== 1))
+        fail(node, 'Expected a single ghost const inside a block');
       const flags = node.declarationList.flags & ts.NodeFlags.BlockScoped;
       if (flags !== ts.NodeFlags.Const && flags !== ts.NodeFlags.Let)
         fail(node, 'Only let and const declarations are supported');
@@ -322,7 +387,14 @@ function lowerBody(
         if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
         const name = d.name.text;
         if (scope.has(name) || objects.has(name)) fail(d, 'Shadowing is unsupported');
+        if (ghost) inContract = true;
         const { expr, sort } = expression(d.initializer, scope);
+        if (ghost) {
+          inContract = false;
+          const binding = checker.getSymbolAtLocation(d.name);
+          if (!binding) fail(d, 'Unbound ghost local');
+          ghosts.add(binding);
+        }
         scope.set(name, sort);
         return { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr };
       });
@@ -359,6 +431,22 @@ function lowerBody(
     return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);
   }
 
+  if (fn.spec) {
+    const body = declaration.body!.statements;
+    if (
+      declaration.modifiers?.length ||
+      objects.size ||
+      body.length !== 1 ||
+      !ts.isReturnStatement(body[0]) ||
+      !body[0].expression
+    )
+      return fail(
+        declaration,
+        'A private specification must contain one return expression and use scalar or array parameters',
+      );
+    fn.body.push(...statement(body[0], params));
+    return;
+  }
   const locals = new Map(params);
   for (const node of declaration.body!.statements) {
     if (inContract && ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
@@ -508,7 +596,7 @@ export function lower(
         signatures.set(name, {
           declaration: node,
           objects,
-          fn: { loc: location(node), name, params, sort, requires: [], ensures: [], body: [] },
+          fn: { spec: proofOnly(node), loc: location(node), name, params, sort, requires: [], ensures: [], body: [] },
         });
       });
   for (const entry of signatures.values()) attempt(() => lowerBody(entry, signatures, checker, libs));

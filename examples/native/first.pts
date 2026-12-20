@@ -1,0 +1,23 @@
+// The prefix before the result contains no matches.
+spec function allZero(items: readonly bigint[], end: number): boolean {
+  return end <= items.length && forall(0, end, i => items[i] === 0n);
+}
+
+export function firstNonzero(items: readonly bigint[]): number
+  ensures 0 <= result && result <= items.length;
+  ensures allZero(items, result);
+  ensures result === items.length || items[result] !== 0n;
+  ensures (result < items.length) === exists(0, items.length, i => items[i] !== 0n);
+{
+  let index = 0;
+  while (index < items.length && items[index] === 0n)
+    invariant 0 <= index && index <= items.length;
+    invariant allZero(items, index);
+    decreases items.length - index;
+  {
+    ghost const before = index;
+    index = index + 1;
+    assert before < index;
+  }
+  return index;
+}

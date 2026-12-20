@@ -116,7 +116,10 @@ async function analyze(paths: string[], build: boolean, config: Options): Promis
   const read = host.getSourceFile.bind(host);
   host.getSourceFile = (path, ...args) => {
     const parsed = native.get(path);
-    return parsed ? ts.createSourceFile(path, parsed.text, ts.ScriptTarget.ES2022, true) : read(path, ...args);
+    if (!parsed) return read(path, ...args);
+    const source = ts.createSourceFile(path, parsed.text, ts.ScriptTarget.ES2022, true);
+    parsed.bind(source);
+    return source;
   };
   const definitions = [...new Set((config.contracts ?? []).map(contractPath))];
   const program = ts.createProgram([...files, ...definitions], options, host);

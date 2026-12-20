@@ -1,0 +1,132 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'proofscript-quantifiers-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+function check(source: string) {
+  const file = join(dir, 'quantified.pts');
+  writeFileSync(file, source);
+  return verify([file]);
+}
+
+test('uses half-open intervals including empty and reversed ranges', async () => {
+  const report = await check(`
+    function bounds(n: number): number
+      ensures forall(n, n, i => i !== i);
+      ensures !exists(1, 0, i => i === i);
+      ensures forall(-2, 1, i => i < 1 && i >= -2);
+      ensures exists(-2, 1, i => i === 0);
+    { return n; }`);
+  expect(report.diagnostics).toEqual([]);
+}, 30_000);
+
+test('proves a quantified loop invariant for the visited prefix', async () => {
+  const report = await check(`
+    function scan(xs: readonly bigint[]): number
+      ensures forall(0, result, j => xs[j] === 0n);
+    {
+      let i = 0;
+      while (i < xs.length && xs[i] === 0n)
+        invariant 0 <= i && i <= xs.length;
+        invariant forall(0, i, j => xs[j] === 0n);
+        decreases xs.length - i;
+      {
+        i = i + 1;
+      }
+      return i;
+    }`);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('nests binders and expands specifications under an outer variable', async () => {
+  const report = await check(`
+    spec function below(i: number, n: number): boolean {
+      return exists(0, n, j => i === j);
+    }
+    function check(n: number): number
+      ensures forall(0, n, i => below(i, n));
+    { return n; }`);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('keeps safe array element semantics under forall and exists', async () => {
+  const report = await check(`
+    function bounded(xs: readonly number[]): number
+      ensures forall(0, xs.length, i => xs[i] <= 9007199254740991);
+      ensures !exists(0, xs.length, i => xs[i] < -9007199254740991);
+    { return xs.length; }`);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('instantiates a quantified precondition at a symbolic index', async () => {
+  const report = await check(`
+    function pick(xs: readonly number[], i: number): number
+      requires 0 <= i && i < xs.length;
+      requires forall(0, xs.length, k => xs[k] >= 0);
+      ensures result >= 0;
+    { return xs[i]; }`);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test.each([
+  ['forall(0, 1, i => i > 0)', 'Postcondition failed'],
+  ['exists(0, 1, i => i === 1)', 'Postcondition failed'],
+  ['exists(0, 2, i => i === 0 || xs[i] === 0n)', 'Array index out of bounds'],
+  ['forall(0, 2, i => exists(0, i, j => xs[j] === 0n))', 'Array index out of bounds'],
+  ['forall(0, 2, i => i + 9007199254740991 > 0)', 'Unsafe integer arithmetic'],
+  ['exists(0, 1, i => 1n / 0n === 0n)', 'Division by zero'],
+])('checks predicate and definedness in %s', async (predicate, message) => {
+  const report = await check(`
+    function bad(xs: readonly bigint[]): bigint
+      ensures ${predicate};
+    { return 0n; }`);
+  expect(report.diagnostics[0]?.message).toBe(message);
+});
+
+test('honors short-circuit guards inside empty and nonempty ranges', async () => {
+  const report = await check(`
+    function guards(xs: readonly bigint[]): bigint
+      ensures forall(0, 0, i => 1n / 0n === 0n);
+      ensures forall(0, 1, i => i >= xs.length || xs[i] === xs[i]);
+    { return 0n; }`);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('fails closed when nested quantifier depth exceeds the budget', async () => {
+  let formula = 'true';
+  for (let i = 0; i < 9; i++) formula = `forall(0, 1, x${i} => ${formula})`;
+  const report = await check(`
+    function deep(): boolean
+      ensures ${formula};
+    { return true; }`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toBe('Quantifier budget exceeded');
+});
+
+test('counts repeated spec expansions against the quantifier budget', async () => {
+  const clauses = Array.from({ length: 65 }, () => 'ensures yes();').join('\n');
+  const report = await check(`
+    spec function yes(): boolean {return forall(0, 1, i => i === 0);}
+    function repeated(): boolean
+      ${clauses}
+    {return true;}`);
+  expect(report.verified).not.toContain('repeated');
+  expect(report.diagnostics[0]?.message).toBe('Quantifier budget exceeded');
+});
+
+test('uses a quantified callee summary with the actual array argument', async () => {
+  const report = await check(`
+    function bound(xs: readonly number[]): number
+      ensures forall(0, xs.length, i => xs[i] <= result);
+    {return 9007199254740991;}
+    function caller(data: readonly number[], i: number): number
+      requires 0 <= i && i < data.length;
+      ensures data[i] <= result;
+    { return bound(data); }`);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['bound', 'caller']);
+});

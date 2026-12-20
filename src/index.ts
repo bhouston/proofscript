@@ -18,3 +18,16 @@ export function invariant(condition: boolean): void {
 
 /** Static termination measure for the enclosing loop. */
 export function decreases(_measure: bigint | number): void {}
+
+/** Universal quantification over the safe integer interval [lower, upper). */
+export function forall(lower: number, upper: number, test: (i: number) => boolean): boolean {
+  if (!Number.isSafeInteger(lower) || !Number.isSafeInteger(upper))
+    throw new RangeError('Expected safe integer bounds');
+  for (let i = lower; i < upper; i++) if (!test(i)) return false;
+  return true;
+}
+
+/** Existential quantification over the safe integer interval [lower, upper). */
+export function exists(lower: number, upper: number, test: (i: number) => boolean): boolean {
+  return !forall(lower, upper, (i) => !test(i));
+}
