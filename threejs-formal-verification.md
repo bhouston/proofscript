@@ -262,6 +262,12 @@ A formula contract alone would allow the original intermediate overflow. We chec
 
 In the getter the product of intensity and width overflowed before height could reduce it. The repair multiplies the dimensions first when that intermediate overflows for finite factors. In the setter the area conversion factor overflowed and the division yielded zero. The repair divides by π and then each dimension in sequence when the scale overflows for finite inputs. The ordinary finite path keeps its operation order. The independent checks run in `pnpm check:three` alongside the interpolation cases, without counting the same declarations twice. Neither repair proves accuracy for every magnitude or eliminates underflow.
 
+### An ancestor can become its own descendant (#121)
+
+Run `pnpm exec tsx scripts/audit-scene-traversal.ts`. At a0914b2, take two new `Object3D` instances, call `a.add(b)`, then `b.add(a)`. [Object3D.add](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/core/Object3D.js#L822) checks for a direct self-add but accepts this ancestor. Each node becomes the other's parent and child. Traversal from `a` visits `a, b, a` before the audit callback stops it. The callback never changes the graph. Without that stop, the child calls repeat until stack exhaustion. Rejecting ancestors before detaching or adding a child would prevent this case.
+
+This is a runtime reproduction. The [mutual induction tests](tests/recursion.test.ts) prove parity over nonnegative integers, adding no direct scene traversal proofs. For `Object3D.traverse`, a decreasing subtree height requires finite acyclic child edges. A proof of exactly one visit per node also needs unique ownership or a visited set. Calls to user callbacks must preserve the child lists and the descent relation. Even a finite tree can exceed the JavaScript stack limit.
+
 ### Geometry indices, scene transforms and animation timing
 
 At [f69644d](https://github.com/bhouston/three.js/tree/f69644dc618a70d2472602839940cf3d5a24660d), the non-math tally reached **55 of 3,241 functions and methods** with 241 postconditions. The six light accessors and math coverage were unchanged. No Three.js behavior change was required by this wave.

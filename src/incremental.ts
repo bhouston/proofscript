@@ -4,7 +4,7 @@ import type { Diagnostic, Fn } from './ir.js';
 // A reused entry keeps its identity. A new proof gets a new identity even
 // if its public contract stayed the same, since callers may inline it.
 export interface Proof {
-  fn: Fn;
+  members: Fn[];
   dependencies: Proof[];
 }
 
@@ -15,8 +15,8 @@ export class ProofPass {
 
   constructor(private previous?: Map<string, Proof>) {}
 
-  async prove(fn: Fn, dependencies: Proof[], check: () => Promise<Diagnostic | undefined>) {
-    const key = JSON.stringify([fn.loc.file, fn.name]);
+  async prove(members: Fn[], dependencies: Proof[], check: () => Promise<Diagnostic | undefined>) {
+    const key = JSON.stringify(members.map((fn) => [fn.loc.file, fn.name]));
     const old = this.previous?.get(key);
     // Compare the complete lowered input including signed zeros, BigInts,
     // sets and the actual specifications loaded from external declarations.
@@ -24,17 +24,17 @@ export class ProofPass {
       old &&
       old.dependencies.length === dependencies.length &&
       dependencies.every((proof, i) => proof === old.dependencies[i]) &&
-      isDeepStrictEqual(fn, old.fn)
+      isDeepStrictEqual(members, old.members)
     ) {
-      this.reused++;
+      this.reused += members.length;
       this.next.set(key, old);
       return { proof: old };
     }
 
-    this.checked++;
+    this.checked += members.length;
     const diagnostic = await check();
     if (diagnostic !== undefined) return { diagnostic };
-    const proof = { fn, dependencies };
+    const proof = { members, dependencies };
     this.next.set(key, proof);
     return { proof };
   }

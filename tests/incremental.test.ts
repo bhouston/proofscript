@@ -97,3 +97,23 @@ test('numeric mode switches force new obligations and sessions are independent',
   await edits(file)(1, 0);
   expect((await check(1, 0, { numericMode: 'float64' })).diagnostics[0]?.message).toBe('Postcondition failed');
 });
+
+test('invalidates an induction group and transitive callers as a unit', async () => {
+  const source = `
+ function unrelated():boolean{return true;}
+ function top():boolean{return client();}
+ function client():boolean{return a(4n);}
+ function a(n:bigint):boolean requires n>=0n; decreases n; ensures result; {return n===0n?true:b(n-1n);}
+ function b(n:bigint):boolean requires n>=0n; decreases n; ensures result; {return n===0n?true:c(n-1n);}
+ function c(n:bigint):boolean requires n>=0n; decreases n; ensures result; {return n===0n?true:a(n-1n);}
+ `;
+  const check = edits(write('mutual.rts', source));
+  expect((await check(6, 0)).diagnostics).toEqual([]);
+  await check(0, 6);
+  write('mutual.rts', source.replace('a(n-1n)', 'a(n+(-1n))'));
+  expect((await check(5, 1)).diagnostics).toEqual([]);
+  write('mutual.rts', source.replace('a(n-1n)', 'a(n)'));
+  expect((await check(3, 1)).verified).toEqual(['unrelated']);
+  write('mutual.rts', source);
+  expect((await check(5, 1)).diagnostics).toEqual([]);
+});
