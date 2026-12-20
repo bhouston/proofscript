@@ -1,4 +1,3 @@
-import { errorChecks } from './error-budget.js';
 import { sequenceClass, sequenceMethod } from './sequence.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
@@ -14,6 +13,7 @@ import { Methods, scalarDefault, hasMethodCall, checkBindings, namedType } from 
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import type { Parsed } from './syntax.js';
+import { errorChecks } from './error-budget.js';
 
 type ErrorAt = (offset: number, message: string) => Diagnostic;
 
