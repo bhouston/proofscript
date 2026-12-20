@@ -45,6 +45,7 @@ export function rangeListSource(
     return [
       {
         origin,
+        generatedPostOrigin: tags[1]!.getStart(),
         text: '/** @ensures result === 0 */\nfunction ' + name + '(){return ' + expression.right.getText() + ';}\n',
       },
     ];

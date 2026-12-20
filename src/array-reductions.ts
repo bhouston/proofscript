@@ -126,6 +126,7 @@ export function arrayReduction(
   return [
     {
       origin,
+      generatedPostOrigin: tags.at(-1)!.getStart(),
       text:
         '/**\n' +
         decl +
