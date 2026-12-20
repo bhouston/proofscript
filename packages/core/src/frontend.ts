@@ -470,26 +470,16 @@ function lowerBody(
         return { sort: 'bigint', expr: { kind: 'var', loc, name: name + '.' + node.name.text } };
       if (name === 'Number' && ts.isPropertyAccessExpression(node)) {
         const key = node.name.text;
+        const hasIntrinsic = libs.get('NumberConstructor')?.intrinsics?.has(key);
         if (
-          float64 &&
-          (key === 'MAX_VALUE' ||
-            key === 'MIN_VALUE' ||
-            key === 'EPSILON' ||
-            key === 'NaN' ||
-            key === 'POSITIVE_INFINITY' ||
-            key === 'NEGATIVE_INFINITY')
-        ) {
-          if (!checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
-            fail(node, 'Expected the global Number object');
-          const floating = float64 && (!mixed || !Number.isSafeInteger(Number[key]));
-          return {
-            sort: floating ? 'float64' : 'number',
-            expr: { kind: 'literal', loc, floating, value: Number[key] },
-          };
-        }
-        if (
-          (key === 'MIN_SAFE_INTEGER' || key === 'MAX_SAFE_INTEGER') &&
-          (mixed || libs.get('NumberConstructor')?.intrinsics?.has(key))
+          (float64 &&
+            (key === 'MAX_VALUE' ||
+              key === 'MIN_VALUE' ||
+              key === 'EPSILON' ||
+              key === 'NaN' ||
+              key === 'POSITIVE_INFINITY' ||
+              key === 'NEGATIVE_INFINITY')) ||
+          ((key === 'MIN_SAFE_INTEGER' || key === 'MAX_SAFE_INTEGER') && (mixed || hasIntrinsic))
         ) {
           const binding = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
           if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
@@ -501,7 +491,7 @@ function lowerBody(
               loc,
               floating,
               value: Number[key],
-              intrinsic: libs.get('NumberConstructor')?.intrinsics?.has(key) ? 'NumberConstructor.' + key : undefined,
+              intrinsic: hasIntrinsic ? 'NumberConstructor.' + key : undefined,
             },
           };
         }

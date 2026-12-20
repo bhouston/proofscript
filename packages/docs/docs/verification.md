@@ -9,13 +9,15 @@ The [parser](https://github.com/bhouston/rattlescript/blob/main/packages/core/sr
 - In functions without numeric annotations or flags, `number` inputs are assumed to be safe integers. Select [float mode](numbers.md#check-floating-point-code) to include fractions, infinities, NaN and signed zeros.
 - Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.
 - A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.
-- Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The main solver budget is three seconds per query or ten seconds in isolated mode. The engine limits each function to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
+- Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The default main solver budget is three seconds per query or ten seconds in isolated mode. The Node API accepts a positive integer `queryTimeoutMs` up to 2147483647. Self-verification allows 60 seconds per main query for expensive floating-point proofs. The engine limits each function to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
 
 ## How RattleScript checks its own arithmetic
 
 Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and load no trusted packs. The [report](https://github.com/bhouston/rattlescript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
 
 The certificate checker participates in checking its own arithmetic. These proofs cover witness terms, coefficient limits, strict inequalities, conjunction sizes and pivot multipliers. Independent runtime and mutation tests exercise the checker separately. This leaves translation and the overall checker in the trusted base.
+
+Binary64 budgets, hazard checks, array limits and float32 store rounding load the ES pack. The report lists the declarations referenced by each proof, including intrinsics such as `Math.fround` whose semantics are implemented by the verifier. These floating-point checks rely on the solver. Tests also compare stored values with a real `Float32Array`.
 
 CI checks the names of verified functions, guarantees, explicit preconditions, numeric mode, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
 

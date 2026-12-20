@@ -7,6 +7,8 @@ const certificatePolicy: Options = { approvedContracts: [], requireCertificates:
 const modules: Record<string, Options> = {
   'core/src/verified-arithmetic.js': certificatePolicy,
   'core/src/verified-certificates.js': certificatePolicy,
+  'core/src/verified-es.js': { numericMode: 'float64', contracts: ['es'], approvedContracts: ['es'] },
+  'core/src/verified-rounding.js': { numericMode: 'mixed', contracts: ['es'], approvedContracts: ['es'] },
   'core/src/verified-ranges.js': certificatePolicy,
 };
 
@@ -56,7 +58,8 @@ for (const pkg of ['core', 'cli']) {
     if (!/(^|\/)verified-/.test(path)) continue;
     const options = modules[key];
     ok(options, 'Missing self-check policy for ' + key);
-    const report = await verifyWithEvidence([file], options);
+    // Binary64 rounding and subtraction can exceed the interactive budget on CI.
+    const report = await verifyWithEvidence([file], { queryTimeoutMs: 60000, ...options });
     deepStrictEqual(report.diagnostics, []);
     deepStrictEqual(report.evidence.map((e) => e.name).toSorted(), [...signatures.keys()].toSorted());
     for (const { name, goals, trusted, numericMode } of report.evidence) {

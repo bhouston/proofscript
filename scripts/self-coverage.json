@@ -90,6 +90,78 @@
     "certified": true
   },
   {
+    "key": "core/src/verified-es.js",
+    "name": "validBounds",
+    "clauses": ["bounded", "complete", "ordered"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
+    "certified": false
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "inBounds",
+    "clauses": ["contained", "endpoints", "excluded", "finite"],
+    "requires": ["Number.isFinite(min) && Number.isFinite(max) && min <= max"],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isFinite", "NumberConstructor.isNaN"],
+    "certified": false
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validBudget",
+    "clauses": ["bounded", "complete", "nonnegative"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["Math.abs", "NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
+    "certified": false
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "possibleUnderflow",
+    "clauses": ["inputs", "roundedZero", "small", "subnormal"],
+    "requires": ["Number.isFinite(x) && Number.isFinite(y)"],
+    "mode": "float64",
+    "trusted": ["Math.abs", "NumberConstructor.MIN_VALUE", "NumberConstructor.isFinite"],
+    "certified": false
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "possibleCancellation",
+    "clauses": ["addition", "nonzero", "subtraction"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["Math.sign"],
+    "certified": false
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validArrayLength",
+    "clauses": ["empty", "positive", "unsigned"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validMatrixIndex",
+    "clauses": ["complete", "range", "safe"],
+    "requires": ["Number.isInteger(width) && width >= 1 && width <= 0xffffffff"],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validLoopCount",
+    "clauses": ["complete", "small"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false
+  },
+  {
     "key": "core/src/verified-ranges.js",
     "name": "fitsWindow",
     "clauses": ["bounds", "complete", "fits"],
@@ -124,5 +196,14 @@
     "mode": "safe-integer",
     "trusted": [],
     "certified": true
+  },
+  {
+    "key": "core/src/verified-rounding.js",
+    "name": "roundStoreValue",
+    "clauses": ["overflow", "subnormal", "tie", "tiny", "zero"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["Math.fround", "NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
+    "certified": false
   }
 ]
