@@ -11,7 +11,7 @@ import { MatrixStorage, unrollLoop } from './matrix.js';
 import { ObjectArrays } from './object-arrays.js';
 import { Scratch } from './scratch.js';
 import { Aliases } from './alias.js';
-import { hasMethodCall, Methods, namedType, type ClassRef } from './methods.js';
+import { hasMethodCall, Methods, scalarDefault, overloadDefault, namedType, type ClassRef } from './methods.js';
 import type { Diagnostic } from './ir.js';
 
 export type Piece = {
@@ -113,6 +113,110 @@ export function mutationSource(
     return value;
   }
 
+  // Evaluate actuals left-to-right before consulting any receiver defaults.
+  function bind(
+    target: ts.MethodDeclaration | ts.ConstructorDeclaration,
+    receiver: Reference,
+    args: readonly ts.Expression[],
+    env: Scope,
+  ) {
+    if (args.length > target.parameters.length) throw new Error('Too many method arguments');
+    const actuals = args.map((arg) =>
+      arg.getText() === 'undefined' ? undefined : capture(expression(arg, env, 'body')),
+    );
+    const frame: Scope = new Map([['this', receiver]]);
+    for (const [i, p] of target.parameters.entries()) {
+      const id = p.name.getText(),
+        type = ts.getJSDocType(p);
+      if (!ts.isIdentifier(p.name) || p.dotDotDotToken || !type || frame.has(id))
+        throw new Error('Expected simple typed method parameters');
+      if (
+        p.initializer &&
+        !scalarDefault(p) &&
+        !(ts.isMethodDeclaration(target) && stringDefault(p, methods.stringFields(receiver.type!) ?? new Set()))
+      )
+        throw new Error('Unsupported method parameter default');
+      let arg = actuals[i];
+      if (arg === undefined) {
+        const init =
+          p.initializer ??
+          (ts.isMethodDeclaration(target) && type.kind === ts.SyntaxKind.NumberKeyword
+            ? overloadDefault(target, id)
+            : undefined);
+        if (!init) throw new Error('Missing required method argument ' + id);
+        arg = capture(expression(init, frame, 'body'));
+      }
+      const types = ts.isUnionTypeNode(type) ? type.types : [type];
+      if (
+        arg instanceof StringToken
+          ? type.kind !== ts.SyntaxKind.StringKeyword
+          : typeof arg === 'string'
+            ? !['number', 'boolean', 'bigint'].includes(type.getText())
+            : !types.every(namedType)
+      )
+        throw new Error('Incorrect method argument kind');
+      frame.set(id, arg);
+    }
+    return frame;
+  }
+
+  const fresh = new Map<string, Set<string>>();
+  function construct(n: ts.NewExpression, env: Scope) {
+    const ctor = n.expression;
+    const type =
+      ts.isIdentifier(ctor) && !env.has(ctor.text)
+        ? { file: n.getSourceFile(), name: ctor.text }
+        : ctor.getText() === 'this.constructor'
+          ? (env.get('this') as Reference).type
+          : undefined;
+    if (!type) throw new Error('Unresolved constructor dispatch');
+    const cls = methods.resolve(type, ts.isIdentifier(ctor));
+    const constructors = cls.members.filter(ts.isConstructorDeclaration);
+    const target = constructors[0];
+    if (
+      cls.heritageClauses ||
+      cls.members.some(
+        (m) =>
+          ts.isPropertyDeclaration(m) ||
+          (m.name && !ts.isIdentifier(m.name) && m.name.getText().replaceAll(' ', '') !== '[Symbol.iterator]'),
+      ) ||
+      constructors.length !== 1 ||
+      !target?.body ||
+      ts.getJSDocTags(target).some((t) => t.tagName.text === 'requires') ||
+      /[$\\]/.test(target.getText())
+    )
+      throw new Error('Expected a simple numeric constructor');
+    const root = 'fresh$$' + next++;
+    const ref = { root, type };
+    const frame = bind(target, ref, n.arguments ?? [], env);
+    const initialized = new Set<string>();
+    fresh.set(root, initialized);
+    roots.add(root);
+    for (const other of roots) if (other !== root) aliases.exclude(aliases.identity(root, other));
+    for (const stmt of target.body.statements) {
+      if (!ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression))
+        throw new Error('Unsupported constructor statement');
+      const { left, right, operatorToken } = stmt.expression;
+      if (
+        operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !ts.isPropertyAccessExpression(left) ||
+        left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !ts.isIdentifier(left.name) ||
+        ['__proto__', 'constructor'].includes(left.name.text) ||
+        cls.members.some((m) => m.name?.getText() === left.name.getText()) ||
+        !ts.isIdentifier(right) ||
+        !target.parameters.some(
+          (p) => p.name.getText() === right.text && ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword,
+        )
+      )
+        throw new Error('Expected numeric constructor field initialization');
+      initialized.add(left.name.text);
+      aliases.write(root, left.name.text, scalar(frame.get(right.text)!));
+      writes++;
+    }
+    return ref;
+  }
+
   function readField(ref: Reference, key: string, before: boolean): Value {
     if (
       !ts.isMethodDeclaration(method) &&
@@ -125,6 +229,8 @@ export function mutationSource(
       )
     )
       throw new Error('Nested accessor reads and writes are unsupported');
+    if (fresh.has(ref.root) && (!fresh.get(ref.root)!.has(key) || before))
+      throw new Error('Expected an initialized fresh field');
     if (absent.has(key)) throw new Error('Cannot read an absent field as data');
     if (scratch.owns(ref.root)) return scratch.read(ref.root, key);
     if (ref.type?.element) {
@@ -150,6 +256,7 @@ export function mutationSource(
     if (token) tokens.add(key);
     fields.add(key);
     roots.add(ref.root);
+    for (const root of fresh.keys()) if (ref.root !== root) aliases.exclude(aliases.identity(root, ref.root));
     const value = before ? ref.root + '$' + key : aliases.read(ref.root, key);
     return token ? new StringToken(value) : value;
   }
@@ -266,6 +373,36 @@ export function mutationSource(
       env.get(n.condition.left.text) === n.condition.left.text
     )
       return expr(n.whenTrue);
+    if (phase === 'body' && ts.isNewExpression(n)) return construct(n, env);
+    if (
+      phase === 'body' &&
+      ts.isConditionalExpression(n) &&
+      (hasMethodCall(n.whenTrue) || hasMethodCall(n.whenFalse))
+    ) {
+      const test = scalar(capture(expr(n.condition)));
+      const prior = guard;
+      const select = (a: string, b: string) => scalar(capture('(' + test + ' ? ' + a + ' : ' + b + ')'));
+      const [a, b] = aliases.branch(
+        test,
+        (take) => {
+          guard = (prior ? '(' + prior + ') && ' : '') + (take ? test : '!' + test);
+          const value = capture(expr(take ? n.whenTrue : n.whenFalse));
+          guard = prior;
+          return value;
+        },
+        select,
+      );
+      if (typeof a === 'string' && typeof b === 'string') return select(a, b);
+      if (
+        typeof a !== 'string' &&
+        typeof b !== 'string' &&
+        !(a instanceof StringToken) &&
+        !(b instanceof StringToken) &&
+        a.root === b.root
+      )
+        return a;
+      throw new Error('Expected the same object identity on every return');
+    }
     if (ts.isConditionalExpression(n) && !hasMethodCall(n.whenTrue) && !hasMethodCall(n.whenFalse))
       return '(' + num(n.condition) + ' ? ' + num(n.whenTrue) + ' : ' + num(n.whenFalse) + ')';
     if (ts.isCallExpression(n) && !n.questionDotToken) {
@@ -328,31 +465,7 @@ export function mutationSource(
         const receiver = reference(fn.expression, env);
         if (!receiver.type) throw new Error('Ambiguous method receiver type');
         const target = methods.method(receiver.type, fn.name.text);
-        if (target.parameters.length !== n.arguments.length) throw new Error('Expected all method arguments');
-        const frame: Scope = new Map([['this', receiver]]);
-        for (const [i, p] of target.parameters.entries()) {
-          const id = p.name.getText();
-          const type = ts.getJSDocType(p);
-          if (
-            !ts.isIdentifier(p.name) ||
-            (p.initializer && !stringDefault(p, methods.stringFields(receiver.type) ?? new Set())) ||
-            p.dotDotDotToken ||
-            !type ||
-            frame.has(id)
-          )
-            throw new Error('Expected simple typed method parameters');
-          const arg = capture(expr(n.arguments[i]!));
-          const types = ts.isUnionTypeNode(type) ? type.types : [type];
-          if (
-            arg instanceof StringToken
-              ? type.kind !== ts.SyntaxKind.StringKeyword
-              : typeof arg === 'string'
-                ? !['number', 'boolean', 'bigint'].includes(type.getText())
-                : !types.every(namedType)
-          )
-            throw new Error('Incorrect method argument kind');
-          frame.set(id, arg);
-        }
+        const frame = bind(target, receiver, n.arguments, env);
         if (++calls > 128 || active.has(target)) throw new Error('Recursive or excessive method expansion');
         for (const tag of ts.getJSDocTags(target)) {
           if (tag.tagName.text !== 'requires' || notificationTag(tag)) continue;
@@ -514,7 +627,7 @@ export function mutationSource(
         for (const d of stmt.declarationList.declarations) {
           if (!ts.isIdentifier(d.name) || env.has(d.name.text) || temporaries.has(d.name.text))
             throw new Error('Expected a fresh temporary');
-          if (d.initializer) env.set(d.name.text, capture(scalar(expression(d.initializer, env, 'body'))));
+          if (d.initializer) env.set(d.name.text, capture(expression(d.initializer, env, 'body')));
           temporaries.add(d.name.text);
         }
         continue;
@@ -642,7 +755,7 @@ export function mutationSource(
         continue;
       }
       if (ts.isIdentifier(left) && temporaries.has(left.text) && op === '=') {
-        env.set(left.text, capture(scalar(expression(right, env, 'body'))));
+        env.set(left.text, capture(expression(right, env, 'body')));
         continue;
       }
       if (!['=', '+=', '-=', '*=', '/='].includes(op)) throw new Error('Unsupported assignment operator');
@@ -819,6 +932,8 @@ export function mutationSource(
   // distinct. Avoid cubic alias constraints for long arrays of objects.
   const assumptions: string[] = [];
   if (writes || comparesIdentity) {
+    for (const root of fresh.keys())
+      for (const other of roots) if (root !== other) assumptions.push('!' + aliases.identity(root, other));
     for (const id of aliases.params()) params.set(id, 'boolean');
     assumptions.push(...aliases.constraints([...fields], tokens), ...matrix.constraints(roots, aliases));
   }

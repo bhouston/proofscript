@@ -42,6 +42,7 @@ function fieldType(type: ts.TypeNode | undefined): ClassRef | undefined {
 }
 
 export function hasMethodCall(node: ts.Node): boolean {
+  if (ts.isNewExpression(node)) return true;
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text !== 'old') return true;
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression))
     if (!['Math', 'Object', 'Number'].includes(node.expression.expression.getText())) return true;
@@ -152,8 +153,8 @@ export class Methods {
     return fields;
   }
 
-  resolve(type: ClassRef) {
-    const cls = this.classDeclaration(type);
+  resolve(type: ClassRef, requireBinding = false) {
+    const cls = requireBinding ? this.declaration(type, ts.isClassDeclaration) : this.classDeclaration(type);
     if (!cls) throw new Error('Cannot resolve isolated method receiver type ' + type.name);
     return cls;
   }
@@ -273,4 +274,47 @@ function numericExpression(node: ts.Expression): string {
       ')'
     );
   throw new Error('Expected a closed numeric import');
+}
+
+// Entry contracts observe parameters after default evaluation. Restrict
+// defaults to values with no effects or dependencies on other arguments.
+export function scalarDefault(p: ts.ParameterDeclaration) {
+  const value = p.initializer;
+  if (!value) return false;
+  const kind = ts.getJSDocType(p)?.kind;
+  return kind === ts.SyntaxKind.NumberKeyword
+    ? ts.isNumericLiteral(value) ||
+        (ts.isPrefixUnaryExpression(value) &&
+          value.operator === ts.SyntaxKind.MinusToken &&
+          ts.isNumericLiteral(value.operand))
+    : kind === ts.SyntaxKind.BooleanKeyword &&
+        (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword);
+}
+
+// Recognize the two-argument overload of e.g. Vector3.set. Only fold
+// the guard for missing arguments when the fallback is a stable field.
+export function overloadDefault(target: ts.MethodDeclaration, id: string) {
+  const first = target.body?.statements[0];
+  if (!first || !ts.isIfStatement(first) || first.elseStatement) return;
+  const test = first.expression,
+    stmt = first.thenStatement;
+  if (
+    !ts.isBinaryExpression(test) ||
+    test.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    test.left.getText() !== id ||
+    test.right.getText() !== 'undefined' ||
+    !ts.isExpressionStatement(stmt)
+  )
+    return;
+  const assign = stmt.expression;
+  if (
+    ts.isBinaryExpression(assign) &&
+    assign.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    assign.left.getText() === id &&
+    ts.isPropertyAccessExpression(assign.right) &&
+    assign.right.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    !assign.right.questionDotToken &&
+    !ts.getJSDocTags(target).some((t) => t.tagName.text === 'requires')
+  )
+    return assign.right;
 }

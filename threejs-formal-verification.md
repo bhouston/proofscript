@@ -394,6 +394,15 @@ Set both x coordinates to `1e308` with all other coordinates zero. Both [Box2.ge
 
 The vector sum overflows before multiplication by one half. A repair could halve the operands first when the sum of finite components overflows. Retain the original order for tiny components, since halving a subnormal first can lose it.
 
+## Conditional center writes and defaults (#109)
+
+Run `pnpm exec vitest run tests/js-branches.test.ts` with the pinned submodule initialized. Five wrapper contracts now pass in float64 mode against unmodified fork bodies. These are caller proofs and add no annotations to the fork.
+
+- Four wrappers call `Box2.getCenter` and `Box3.getCenter`, each with an arbitrary target that may alias a bound and with a freshly allocated vector. Under the non-NaN requirements of `isEmpty`, the proofs check target identity or freshness and every coordinate against the entry bounds. Empty boxes yield zero. Otherwise the expected operation is addition followed by multiplication by 0.5, which still permits the overflow above.
+- A fifth wrapper checks that `Vector3.clone().set(3, 2)` returns a distinct vector with x set to 3 and the original z. Separate synthetic tests reject a different returned target and a reordered write.
+
+The original `Box3.getBoundingSphere` caller still stops at the assignment to `target.radius`. The shared-center bug above remains a runtime finding. The conditional model requires both arms to return the same object or two scalars. Allocation covers plain numeric constructors and assumes static dispatch, including for `new this.constructor(...)`. Boolean defaults alone do not establish a proof of `Quaternion.setFromEuler`.
+
 ## Pairwise alias exploration (#108)
 
 Run `pnpm rattlescript explore-aliases scripts/box3-aliases.mjs --budget 64 --gen-tests box3.test.mjs`, then `node --test box3.test.mjs`. Both commands intentionally exit 1 on the pinned fork at `a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7`. The fresh sphere passes. Sharing the center with either endpoint changes the radius from the expected 2 to 1 on the original segment. The fixture snapshots the midpoint and half-distance before the call. It rejects coincident endpoint identities. Four configurations were considered, one excluded by that precondition, and both failures still reproduce after reducing the segment length to 1 and starting radius to 0. Reading the size before writing the center passes both regressions in the adapted test implementation.
