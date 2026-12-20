@@ -245,3 +245,45 @@ function word(){return 1;}`);
     expect((await verify([path])).diagnostics.length).toBeGreaterThan(0);
   },
 );
+
+test('rejects JSDoc contract tags that TypeScript and native sources would ignore', async () => {
+  const body = `/**
+ * @requires min <= max
+ * @ensures result >= min && result <= max
+ */
+export function clamp(value: number, min: number, max: number): number {
+  if (value < min) return min;
+  if (value > max) return value;
+  return value;
+}
+`;
+  for (const ext of ['.ts', '.rts']) {
+    const path = join(dir, 'ignored' + ++id + ext);
+    writeFileSync(path, body);
+    const report = await verify([path]);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics).toEqual([
+      expect.objectContaining({
+        file: path,
+        line: 2,
+        column: 4,
+        message: expect.stringMatching(/^JSDoc contract tags are not checked/),
+      }),
+    ]);
+  }
+});
+
+test('still verifies TypeScript that uses helpers and plain JSDoc', async () => {
+  const path = join(dir, 'helpers' + ++id + '.ts');
+  writeFileSync(
+    path,
+    `import { requires } from '@rattlescript/core';
+/** Clamp a value. @param value the input */
+export function clamp(value: number, min: number, max: number): number {
+  requires(min <= max);
+  return value < min ? min : value > max ? max : value;
+}
+`,
+  );
+  expect(await verify([path])).toEqual({ verified: ['clamp'], diagnostics: [] });
+});
