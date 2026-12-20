@@ -11,16 +11,21 @@ pnpm tsc
 pnpm lint
 pnpm exec oxfmt --check .
 pnpm test --coverage
+pnpm check:core
 ```
 
 Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
-For verifier changes, add a positive case and a counterexample that would pass if the new check were missing. Exercise unsupported input as well. For compiler changes, run the emitted JavaScript. For new [contract packs](contracts/README.md), link to the upstream specification and cover boundary values and failure cases.
+For verifier changes, add a positive case and a counterexample that would pass if the new check were missing. Exercise unsupported input as well. For compiler changes, run the emitted JavaScript. For new [contract packs](packages/core/contracts/README.md), link to the upstream specification and cover boundary values and failure cases.
 
-CI checks packages with `pnpm pack --dry-run`. This repository has no automatic release or npm publishing step.
+CI runs `pnpm package:check` to test the packed library and CLI together. See [Releasing](RELEASING.md) for the manual release workflow.
+
+Run `pnpm check:core` to verify the production arithmetic helpers with checked certificates and no trusted packs. The [core contract tests](tests/core-contracts.test.ts) check the named clauses and exercise a deliberately incorrect implementation.
 
 ## Documentation
 
-Edit the guides in `website/docs/`. Run `pnpm docs:dev` for a local preview or `pnpm docs:build` to check links and build the production site. Both commands compile the CLI, export its OpenCLI document and generate the reference with clidoc. Restart the preview after editing command definitions in `src/commands/`.
+Document public exports in [core](packages/core/src/index.ts) with JSDoc. The site builds the API reference directly from these declarations. Run `pnpm --filter @rattlescript/docs check:api` to check for missing API comments and invalid links.
+
+Edit the guides in `packages/docs/docs/`. Run `pnpm docs:dev` for a local preview or `pnpm docs:build` to check links and build the production site. Both commands compile the CLI, export its OpenCLI document and generate the reference with clidoc. Restart the preview after editing command definitions in `packages/cli/src/commands/`.
 
 The Pages workflow publishes the site from each published GitHub release tag. Set the repository’s Pages source to GitHub Actions and allow release tags in the `github-pages` environment. Run the workflow manually on a release tag to retry a deployment or on `main` to publish the current docs.

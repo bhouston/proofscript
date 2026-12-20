@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test, expect, afterAll } from 'vitest';
-import { verify, createVerificationSession } from '../src/verify.js';
+import { verify, createVerificationSession } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'guarded-read-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

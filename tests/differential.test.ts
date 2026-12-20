@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test, vi } from 'vitest';
-import * as frontend from '../src/frontend.js';
-import type { Expr, Fn, Stmt } from '../src/ir.js';
-import { compile } from '../src/verify.js';
+import * as frontend from '../packages/core/src/frontend.js';
+import type { Expr, Fn, Stmt } from '../packages/core/src/ir.js';
+import { compile } from '../packages/core/src/verify.js';
 
 // Independent executable semantics for the small numeric subset exercised below.
 // Reject unfamiliar nodes and out-of-bounds reads, even if JS would yield undefined.

@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { expect, test } from 'vitest';
-import { compile } from '../src/verify.js';
+import { compile } from '../packages/core/src/verify.js';
 
 async function load(name: string, pack: string) {
   const report = await compile([`examples/platform/${name}.rts`], { contracts: [pack] });

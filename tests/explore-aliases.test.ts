@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test } from 'vitest';
-import { exploreAliases, aliasTests } from '../src/explore-aliases.js';
+import { exploreAliases, aliasTests } from '../packages/cli/src/explore-aliases.js';
 
 test('pairwise exploration respects disjointness and a configuration budget', () => {
   class Point {
@@ -33,7 +33,7 @@ test('generated Node regressions fail on the pinned Box3 and pass after reading 
     const source = 'export * from ' + JSON.stringify(pathToFileURL(resolve('scripts/box3-aliases.mjs')).href) + ';\n';
     writeFileSync(fixture, source);
     const cli = (...args: string[]) =>
-      spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'explore-aliases', fixture, ...args], {
+      spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'explore-aliases', fixture, ...args], {
         encoding: 'utf8',
       });
     const failure = cli('--gen-tests', tests);
