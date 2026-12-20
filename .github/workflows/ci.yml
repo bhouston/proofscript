@@ -34,4 +34,5 @@ jobs:
         run: pnpm exec oxfmt --check .
       - run: pnpm test --coverage
       - run: node dist/cli.js check examples/*.ts examples/*.js
+      - run: node dist/cli.js build --contracts es,dom,node examples/native/*.pts examples/platform/*.pts
       - run: pnpm pack --dry-run
