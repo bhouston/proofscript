@@ -1,12 +1,25 @@
 # Three.js verification with RattleScript
 
-We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/909116b1bec78112f6d7727d5725dcaf84125792). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
+We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/9c801cc7f6f7cda2d90d89a82c51bb6212ebe8da). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
 
 ## Declaration coverage and blocker tracking
 
 Run `pnpm check:three` with the pinned submodule. Open `coverage/three/index.html` to search for a declaration, filter by status or kind, expand directories and files, and follow links to exact source lines. CI publishes it in the `three-coverage` artifact alongside `results.json` (IDs, diagnostics and counts) and `changes.md` (gains and regressions).
 
-### Numeric JSDoc coverage
+### Numeric types across the fork
+
+[The wider migration](https://github.com/bhouston/three.js/pull/385) raised coverage from 488 to **518 of 3,909 eligible declarations (13.3%)**, with no lost proofs. The inventory includes 3,391 eligible declarations without a substantive contract and 811 exclusions. All changes in the 295 Three.js files were confined to comments.
+
+| Newly verified declarations                                                     | Gain |
+| ------------------------------------------------------------------------------- | ---: |
+| Euler and Quaternion component getters, Vector2 and Vector4 dimension accessors |   15 |
+| Material and MeshPhysicalMaterial getters                                       |    9 |
+| BufferAttribute, InterleavedBuffer and UniformsGroup usage setters              |    3 |
+| Renderer sample count, clear alpha and NumberNodeUniform value                  |    3 |
+
+Across `src`, all 2,227 previous standalone `{number}` annotations on `@param`, `@return`, `@returns` and `@type` now use explicit numeric types. This count excludes compound types such as unions and arrays. A type alone does not verify a declaration. The isolated checks still need contracts and rely on the documented input and field assumptions. The checker rejected temporary mutations that swapped component reads, incremented usage values, returned the wrong material property or inverted clear alpha.
+
+### Initial numeric JSDoc coverage
 
 [The numeric annotations](https://github.com/bhouston/three.js/pull/384) bring the total to **488 of 3,909 eligible declarations (12.5%)**, up 12 with no lost proofs. Of 4,720 inventory entries, 3,421 lack a substantive contract and 811 are excluded. All 14 changed source files retain the same executable code.
 
@@ -427,9 +440,28 @@ To reproduce the centroid failure at 0152311, copy the math source directory to 
 
 For the smootherstep witness at 0152311, add `@requires x === 0.999999 && min === 0 && max === 1` and `@ensures result <= 1` to that function in a temporary copy of MathUtils.js. Both experiments deliberately ask for a property that fails on the indicated revision.
 
+## Runtime counterexamples from the numeric migration
+
+The [regression script](scripts/check-three-regressions.ts) reproduces both problems on the pinned fork with ordinary JavaScript. These checks characterize the current behavior. A fix will need to change the implementation and update the expected results.
+
+### A vector can be perpendicular to itself
+
+For either `Vector2` or `Vector3`, construct `v = new Vector3(x)` or its two-dimensional equivalent with `x = 2 ** -300` or `x = 2 ** 300`. Each vector has exact, nonzero length `x`. In all four cases `v.angleTo(v)` returns `Math.PI / 2` instead of zero. The product of squared lengths underflows to zero or overflows to infinity before the square root. Both implementations need a calculation that avoids this intermediate product at extreme scales.
+
+### Power-of-two rounding can cross the input
+
+Let `p = 2 ** 49`. Both adjacent integers are exactly representable. On the tested Node runtime `Math.log2` rounds to 49 for both inputs, so applying floor or ceiling to the logarithm loses the distinction.
+
+| Call                     |  Expected |  Observed |
+| ------------------------ | --------: | --------: |
+| `floorPowerOfTwo(p - 1)` | `2 ** 48` | `2 ** 49` |
+| `ceilPowerOfTwo(p + 1)`  | `2 ** 50` | `2 ** 49` |
+
+The lower bound exceeds its input and the upper bound falls below its input. A check against the original value can detect when a rounded candidate is on the wrong side.
+
 ## Ray.intersectsPlane misses a forward hit
 
-The [pinned method](https://github.com/bhouston/three.js/blob/909116b1bec78112f6d7727d5725dcaf84125792/src/math/Ray.js) compares the product of the slope and the distance to zero. A ray from `(1e-300, 0, 0)` with direction `(-1e-300, 1, 0)` meets the plane x = 0 at parameter 1. The direction has binary64 length 1. The product rounds to negative zero, so `intersectsPlane` says false. On the same inputs `distanceToPlane` returns 1 and `intersectPlane` returns `(0, 1, 0)`.
+The [pinned method](https://github.com/bhouston/three.js/blob/9c801cc7f6f7cda2d90d89a82c51bb6212ebe8da/src/math/Ray.js) compares the product of the slope and the distance to zero. A ray from `(1e-300, 0, 0)` with direction `(-1e-300, 1, 0)` meets the plane x = 0 at parameter 1. The direction has binary64 length 1. The product rounds to negative zero, so `intersectsPlane` says false. On the same inputs `distanceToPlane` returns 1 and `intersectPlane` returns `(0, 1, 0)`.
 
 The arithmetic contract passes. A fixed-input guarantee requiring a hit fails on the original method body. [The regression check](scripts/check-three-regressions.ts) runs both the independent solver query and the three Node calls. Comparing the two signs directly would avoid this underflow. The fork still contains the bug.
 

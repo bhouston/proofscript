@@ -10,7 +10,7 @@ import { ProofPass } from './incremental.js';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { contractPath, loadLibraries } from './library.js';
+import { contractPath, loadLibraries, packForChecker } from './library.js';
 import { lower } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
@@ -440,18 +440,25 @@ async function analyze(
     lib: ['lib.es2022.d.ts'],
     moduleDetection: ts.ModuleDetectionKind.Force,
   };
-  const host = ts.createCompilerHost(options);
+  const packs = config.contracts ?? [];
+  const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
+  const host = ts.createCompilerHost(options, true);
   host.fileExists = (path) => native.has(path) || ts.sys.fileExists(path);
   const read = host.getSourceFile.bind(host);
   const originals = new Map<string, string>();
   const targets = new Map<Diagnostic, Fn[]>();
   const usage = (assumptions || evidence || pass) && config.isolated ? new Map<string, MethodFields>() : undefined;
+  const packSources = new Map<string, ts.SourceFile>();
   const js = new Map<string, Parsed>();
   const jsErrors = new Map<string, Diagnostic>();
   host.getSourceFile = (path, ...args) => {
     let parsed = native.get(path);
     if (!parsed) {
       const original = read(path, ...args);
+      if (original && definitions.includes(path)) {
+        packSources.set(path, original);
+        return packForChecker(original);
+      }
       if (!original || !path.endsWith('.js')) return original;
       if (tests && config.isolated) originals.set(path, original.text);
       const fields: MethodFields | undefined = usage && new Map();
@@ -477,8 +484,6 @@ async function analyze(
     parsed.bind(source);
     return source;
   };
-  const packs = config.contracts ?? [];
-  const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
   if (config.approvedContracts !== undefined) {
     const approved = new Set(config.approvedContracts.map(contractPath));
     for (const file of definitions) {
@@ -495,7 +500,7 @@ async function analyze(
     if (!source) throw new Error('Cannot read contract pack ' + path);
     const problem = program.getSyntacticDiagnostics(source)[0];
     if (problem) throw new Error(path + ' ' + diagnostic(problem).message);
-    return source;
+    return packSources.get(path) ?? source;
   });
   const libs = loadLibraries(declarations);
   const trustedIndex = (assumptions || evidence) && declarationIndex(declarations);

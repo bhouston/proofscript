@@ -67,11 +67,15 @@ export function knownNumericType(name: string) {
   return names.has(name) ? name : undefined;
 }
 
+export function packType(type: ts.TypeNode | undefined) {
+  if (type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments)
+    return knownNumericType(type.typeName.text);
+}
+
 // Isolated projections work from syntax before the checker is available.
 export function jsdocNumericName(type: ts.TypeNode | undefined): string | undefined {
   if (!type) return;
-  if (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments)
-    return knownNumericType(type.typeName.text);
+  if (ts.isTypeReferenceNode(type)) return packType(type);
   if (
     ts.isImportTypeNode(type) &&
     ts.isLiteralTypeNode(type.argument) &&

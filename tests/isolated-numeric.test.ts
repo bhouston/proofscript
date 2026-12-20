@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-isolated-numeric-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
@@ -124,4 +124,63 @@ test('getter, setter, and field annotations agree at a byte boundary', async () 
     (await check(source.replace('@param {uint8}', '@param {uint32}'))).diagnostics[0]?.counterexample,
   ).toBeDefined();
   expect((await check(source.replace('@type {uint8}', '@type {uint32}'))).diagnostics[0]?.counterexample).toBeDefined();
+});
+
+test('numeric component selectors require an in-range case and check the destination type', async () => {
+  const source = `class Pixel {
+    /** @type {uint8} */
+    gray = 0;
+    /** @param {NonNegativeInteger} index
+     * @param {uint8} value
+     * @requires index === 0
+     * @ensures this.gray === value
+     */
+    set(index, value) {
+      switch(index) {
+        case 0: this.gray = value; break;
+        default: throw new RangeError();
+      }
+      return this;
+    }
+  }`;
+  expect((await check(source)).verified).toEqual(['Pixel.set']);
+  expect((await check(source.replace('@requires index === 0', ''))).verified).toEqual([]);
+  expect((await check(source.replace('{uint8} value', '{uint32} value'))).diagnostics[0].message).toMatch(/uint8/);
+});
+
+test('a typed field supplies a missing numeric argument to a guarded setter', async () => {
+  const source = `class Pixel {
+    /** @type {uint8} */
+    gray = 0;
+    /** @param {uint8} x */
+    set(x) { if (x === undefined) x = this.gray; this.gray = x; return this; }
+    /** @ensures this.gray === old(this.gray) */
+    reset() {return this.set();}
+  }`;
+  expect((await check(source)).verified).toEqual(['Pixel.reset']);
+  expect((await check(source.replace('@type {uint8}', '@type {uint32}'))).diagnostics[0].message).toMatch(/uint8/);
+});
+
+test('mixed promotion keeps signed zero and preserves intrinsic evidence', async () => {
+  const path = join(directory, 'literal.js');
+  writeFileSync(
+    path,
+    `
+  /** @returns {float64}
+   * @ensures Object.is(result, -0.0)
+   */
+  function negativeZero() {return -0;}
+  /** @returns {float64}
+   * @ensures result === 9007199254740991.0
+   */
+  function limit() {return Number.MAX_SAFE_INTEGER;}
+  /** @returns {float64}
+   * @ensures Object.is(result, -0.0)
+   */
+  function positiveZero() {return 0;}`,
+  );
+  const report = await verifyWithAssumptions([path], { isolated: true, numericMode: 'float64' });
+  expect(report.verified).toEqual(['negativeZero', 'limit']);
+  expect(report.assumptions[1].trusted.map((x) => x.name)).toEqual(['NumberConstructor.MAX_SAFE_INTEGER']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });

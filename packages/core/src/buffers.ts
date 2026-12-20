@@ -1,3 +1,4 @@
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
@@ -31,6 +32,19 @@ const fail = (why: string): never => {
 function numeric(v: Value) {
   if (v.cells) fail('Expected a numeric operand');
   return v.code;
+}
+
+// This projection uses binary64 arithmetic throughout. Integer annotations
+// apply only to metadata whose exact value is known at each boundary.
+function checkParameter(type: string | undefined, value: Value) {
+  if (type === 'number' || type === 'float64') return;
+  if (type !== 'int' && type !== 'NonNegativeInteger') fail('Expected numeric buffer parameters');
+  if (
+    value.fixed === undefined ||
+    !Number.isSafeInteger(value.fixed) ||
+    (type === 'NonNegativeInteger' && value.fixed < 0)
+  )
+    fail('Expected a fixed ' + type + ' buffer parameter');
 }
 
 // Encode at most two ordinary receiver fields with a separator forbidden
@@ -238,6 +252,7 @@ export function bufferSource(
         if (ts.isIdentifier(left) && scope.has(left.text) && operatorToken.kind === ts.SyntaxKind.EqualsToken) {
           const value = expr(right, env);
           if (value.fixed === undefined) return fail('Expected a fixed offset');
+          checkParameter(params.get(left.text), value);
           env.set(left.text, capture(value));
           continue;
         }
@@ -245,7 +260,9 @@ export function bufferSource(
           const a = expr(left, env),
             b = expr(right, env);
           if (a.fixed === undefined || b.fixed === undefined) return fail('Expected a fixed offset');
-          env.set(left.text, capture({ code: '(' + numeric(a) + ' * ' + numeric(b) + ')', fixed: a.fixed * b.fixed }));
+          const product = { code: '(' + numeric(a) + ' * ' + numeric(b) + ')', fixed: a.fixed * b.fixed };
+          checkParameter(params.get(left.text), product);
+          env.set(left.text, capture(product));
           continue;
         }
         return fail('Expected a cell assignment or fixed offset');
@@ -344,14 +361,17 @@ export function bufferSource(
       const base = owner.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
       if (!base || !ts.isIdentifier(base)) return fail('Expected a named base class');
       const target = methods.method({ file: m.getSourceFile(), name: base.text }, key);
-      rejectNumericProjection(target);
+      rejectNumericProjection(target, { allowParams: true, allowFloat64: true });
+      if (jsdocNumericName(ts.getJSDocReturnType(target))) return fail('Expected a buffer helper returning a view');
       if (target.parameters.length !== out.arguments.length) return fail('Wrong buffer helper arity');
       const frame: Frame = new Map();
       target.parameters.forEach((p, i) => {
-        if (!ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || ts.getJSDocType(p)?.getText() !== 'number')
+        if (!ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken)
           return fail('Expected numeric buffer parameters');
         const v = expr(out.arguments[i]!, env);
         numeric(v);
+        const annotation = ts.getJSDocType(p);
+        checkParameter(jsdocNumericName(annotation) ?? annotation?.getText(), v);
         frame.set(p.name.text, v);
       });
       for (const tag of ts.getJSDocTags(target))
@@ -374,12 +394,7 @@ export function bufferSource(
     return expr(out, env);
   }
   try {
-    if (
-      direct === 'result' ||
-      params.size + (direct ? 1 : 0) !== method.parameters.length ||
-      [...params.values()].some((t) => t !== 'number') ||
-      params.has('result')
-    )
+    if (direct === 'result' || params.size + (direct ? 1 : 0) !== method.parameters.length || params.has('result'))
       return fail('Expected numeric buffer parameters');
     for (const id of params.keys()) scope.set(id, { code: id });
     const pre: ts.Expression[] = [],
@@ -446,8 +461,17 @@ export function bufferSource(
         }
       }
     }
+    for (const [id, value] of scope) checkParameter(params.get(id), value);
     if (direct) keys = [direct];
     if (!keys || !post.length) return fail('Missing disjointFloat64 precondition or buffer postcondition');
+    const owner = method.parent;
+    if (ts.isClassDeclaration(owner) && owner.name) {
+      const ref = { file: method.getSourceFile(), name: owner.name.text };
+      for (const key of [...(direct ? [] : keys), ...disabled]) {
+        if (typeof methods.field(ref, key.split('$')[0]!) === 'string')
+          fail('A buffer or flag cannot be a numeric field');
+      }
+    }
     for (const key of keys) {
       const width = widths.get(key);
       if (!width || !Number.isInteger(width) || width > 64 || fields.has(key))
@@ -492,6 +516,11 @@ export function bufferSource(
     origin = start;
     const output = run(method, new Map(scope));
     if (!single && (!output.cells || output.cells === sourceCells)) return fail('Expected the output Float64Array');
+    if (jsdocNumericName(ts.getJSDocReturnType(method)) === 'float64') {
+      // The projected function returns void. A typed copy also checks that
+      // the original scalar expression is numeric, e.g. not a comparison.
+      statements.push({ origin, text: '/** @type {number} */\nconst result$$number = ' + numeric(output) + ';\n' });
+    }
     if (!direct) postScope.set('result', output);
     checkingPost = true;
     for (const [tag, n] of post)

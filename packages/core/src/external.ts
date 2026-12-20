@@ -1,3 +1,5 @@
+import { packType } from './jsdoc-numeric.js';
+import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
 import { scalar, type Typed } from './scalar.js';
@@ -17,6 +19,8 @@ export interface ExternalMethod {
 type Reject = (node: ts.Node, message: string) => never;
 
 function primitive(node: ts.TypeNode | undefined, float64: boolean): Sort | undefined {
+  const alias = numericSort(packType(node));
+  if (alias) return alias;
   switch (node?.kind) {
     case ts.SyntaxKind.NumberKeyword:
       return float64 ? 'float64' : 'number';
@@ -27,18 +31,34 @@ function primitive(node: ts.TypeNode | undefined, float64: boolean): Sort | unde
   }
 }
 
+function refine(node: ts.TypeNode | undefined, key: string, targets: Expr[]) {
+  const type = packType(node);
+  if (!node || !type) return;
+  const source = node.getSourceFile();
+  const pos = source.getLineAndCharacterOfPosition(node.getStart());
+  const expr = numericRefinement(
+    type,
+    key,
+    { file: source.fileName, line: pos.line + 1, column: pos.character + 1 },
+    false,
+  );
+  if (expr) targets.push(expr);
+}
+
 export function externalMethod(name: string, member: ts.MethodSignature, lib: Library, reject: Reject): ExternalMethod {
   if (member.typeParameters || member.modifiers) reject(member, 'Expected a simple method signature');
   const tags = ts.getJSDocTags(member);
   const modes = tags.filter((tag) => tag.tagName.text === 'float64');
   if (modes.length && (!lib.intrinsics || modes.length > 1 || modes[0].comment))
     reject(member, 'Expected a single @float64 marker on a static method');
-  const float64 = modes.length === 1;
-  const sort = member.type?.kind === ts.SyntaxKind.VoidKeyword ? 'void' : primitive(member.type, float64);
+  const types = [member.type, ...member.parameters.map((p) => p.type)].map((t) => primitive(t, modes.length === 1));
+  const float64 = modes.length === 1 || types.some((t) => t === 'float64' || t === 'float32');
+  const mixed = types.includes('number') && float64;
+  const sort = member.type?.kind === ts.SyntaxKind.VoidKeyword ? 'void' : primitive(member.type, modes.length === 1);
   if (!sort) return reject(member, 'Expected a scalar or void return type');
   const scope = new Map<string, Sort>();
   const params = member.parameters.map((p) => {
-    const type = primitive(p.type, float64);
+    const type = primitive(p.type, modes.length === 1);
     if (!type || !ts.isIdentifier(p.name) || p.questionToken || p.initializer || p.dotDotDotToken || p.modifiers)
       return reject(p, 'Expected a simple required scalar parameter');
     const key = p.name.text;
@@ -47,6 +67,8 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
     return { name: key, sort: type };
   });
   const spec: ExternalMethod = { name, params, sort, float64, fields: new Set(), requires: [], ensures: [] };
+  member.parameters.forEach((p, i) => refine(p.type, params[i].name, spec.requires));
+  refine(member.type, 'result', spec.ensures);
   for (const tag of tags) {
     if (tag.tagName.text === 'float64') continue;
     const kind = tag.tagName.text;
@@ -64,7 +86,7 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
     const position = source.getLineAndCharacterOfPosition(tag.getStart());
     const loc: Location = { file: source.fileName, line: position.line + 1, column: position.character + 1 };
     function expression(node: ts.Expression): Typed {
-      const simple = scalar(node, loc, float64, false, expression, (_, message) => reject(tag, message));
+      const simple = scalar(node, loc, float64, mixed, expression, (_, message) => reject(tag, message));
       if (simple) return simple;
       if (ts.isIdentifier(node)) {
         const key = node.text;
@@ -78,7 +100,10 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
         lib.fields.has(node.name.text)
       ) {
         spec.fields.add(node.name.text);
-        return { sort: 'number', expr: { kind: 'var', name: 'this.' + node.name.text, loc } };
+        return {
+          sort: lib.fields.get(node.name.text)!.sort,
+          expr: { kind: 'var', name: 'this.' + node.name.text, loc },
+        };
       }
       return reject(tag, 'Unsupported expression in @' + kind + ': ' + node.getText());
     }

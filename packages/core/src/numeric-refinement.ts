@@ -29,8 +29,32 @@ function predicate(type: string, value: Expr): Expr | undefined {
   }
   const lower: Expr = { kind: 'binary', op: '<=', left: bound(0), right: value, loc };
   if (type === 'NonNegativeInteger') return lower;
-  const max = floating ? 1 : type === 'uint8' ? 255 : type === 'uint32' ? 0xffffffff : undefined;
+  const max = floating ? 1 : type === 'int' ? undefined : integerDomain(type)?.max;
   if (max === undefined) return;
   const upper: Expr = { kind: 'binary', op: '<=', left: value, right: bound(max), loc };
   return { kind: 'binary', op: '&&', left: lower, right: upper, loc };
+}
+
+export function numericSort(name: string | undefined) {
+  switch (name) {
+    case 'int':
+    case 'uint8':
+    case 'uint32':
+    case 'NonNegativeInteger':
+      return 'number';
+    case 'float32':
+      return 'float32';
+    case 'float64':
+    case 'FiniteNumber':
+    case 'NormalizedFloat':
+      return 'float64';
+  }
+}
+
+export function integerDomain(name: string | undefined) {
+  if (numericSort(name) !== 'number') return;
+  return {
+    min: name === 'int' ? Number.MIN_SAFE_INTEGER : 0,
+    max: name === 'uint8' ? 255 : name === 'uint32' ? 0xffffffff : Number.MAX_SAFE_INTEGER,
+  };
 }

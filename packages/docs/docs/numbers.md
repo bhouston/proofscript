@@ -95,7 +95,7 @@ class Palette {
 }
 ```
 
-Changing the assignment to `this.red = value + 1` fails the field check at `value = 255`, even if you also change the postcondition to expect the increment. Simple read-only methods can take readonly arrays. Specialized checks such as bit masks reject numeric annotations they cannot enforce. Strided Float64Array stores accept `NonNegativeInteger` indices with the existing layout requirements.
+Changing the assignment to `this.red = value + 1` fails the field check at `value = 255`, even if you also change the postcondition to expect the increment. Simple read-only methods can take readonly arrays. Bit masks support input domains that cover every 32-bit pattern, such as `uint32`. Fixed buffer checks require known safe values for integer offsets. Specialized checks reject annotations they cannot enforce. Strided Float64Array stores accept `NonNegativeInteger` indices with the existing layout requirements.
 
 To enable the short names in TypeScript-aware editors, add `"@rattlescript/core/jsdoc"` to `compilerOptions.types` in your JavaScript project, preserving any other entries. Alternatively use qualified types such as `@param {import('@rattlescript/core').uint8} value`. Editors see aliases of `number`. Run RattleScript to check the ranges. Avoid declaring competing typedefs with these names.
 

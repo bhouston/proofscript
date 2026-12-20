@@ -1,3 +1,4 @@
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 import type { Piece } from './mutation.js';
 
@@ -20,7 +21,8 @@ function parameters(method: ts.MethodDeclaration | ts.ConstructorDeclaration) {
       !ts.isIdentifier(p.name) ||
       p.initializer ||
       p.dotDotDotToken ||
-      ts.getJSDocType(p)?.getText() !== 'number' ||
+      (ts.getJSDocType(p)?.kind !== ts.SyntaxKind.NumberKeyword &&
+        !(ts.isMethodDeclaration(method) && jsdocNumericName(ts.getJSDocType(p)) === 'float64')) ||
       ids.has(p.name.text) ||
       p.name.text === 'result' ||
       /[$\\]/.test(p.getText())

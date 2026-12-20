@@ -53,7 +53,7 @@ export function rangeListSource(
   if (
     method.parameters.length !== 2 ||
     params.size !== 2 ||
-    [...params.values()].some((t) => t !== 'number') ||
+    [...params.values()].some((t) => t !== 'number' && t !== 'float64') ||
     params.has('result') ||
     specs.length !== 3 ||
     /^requires (this\.\w+)\.length\s*<\s*4294967295$/.exec(specs[1]!)?.[1] !== path ||

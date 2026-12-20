@@ -17,6 +17,27 @@ pnpm rattlescript build --contracts es,dom,node --outDir build/platform examples
 
 For your own API, pass a path such as `--contracts ./sensor.d.ts`. Only the documented declaration subset is supported. Review these assumptions as carefully as the code. An inaccurate pack can invalidate a proof.
 
+## Numeric declarations
+
+Packs accept the same [numeric types](numbers.md#numeric-types-in-javascript) as JSDoc. For example, the Node pack models a byte read with a safe nonnegative offset, one byte of storage and a result in the range 0 through 255.
+
+```ts
+interface Buffer {
+  readonly length: NonNegativeInteger;
+  readonly [index: number]: uint8;
+
+  /**
+   * @reads 1
+   * @encoding be
+   */
+  readUInt8(offset: NonNegativeInteger): uint8;
+}
+```
+
+The verifier checks that the offset leaves room for the read. The byte range and decoding rule are trusted. A narrower `@range` must fit the declared integer type. Keep additional constraints for operations such as GPU dispatch, where the portable limit is smaller than the full argument type.
+
+Use mixed mode for floating fields or methods that combine integers with floating-point values. The ES pack keeps plain `number` on intrinsics whose interpretation follows the caller's mode. Static method contracts using `@float64` and integer fields with explicit `@range` annotations remain supported.
+
 ## Audit the inputs to a proof
 
 ```sh

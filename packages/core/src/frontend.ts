@@ -1,4 +1,4 @@
-import { numericRefinement } from './numeric-refinement.js';
+import { numericSort, numericRefinement } from './numeric-refinement.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { recordFields, recordValues } from './records.js';
@@ -89,19 +89,7 @@ interface Policy {
   defaultSort: Numeric;
 }
 function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker): Numeric | undefined {
-  switch (numericAnnotationName(type, checker)) {
-    case 'int':
-    case 'uint8':
-    case 'uint32':
-    case 'NonNegativeInteger':
-      return 'number';
-    case 'float32':
-      return 'float32';
-    case 'float64':
-    case 'FiniteNumber':
-    case 'NormalizedFloat':
-      return 'float64';
-  }
+  return numericSort(numericAnnotationName(type, checker));
 }
 
 function numericDefaults(
@@ -529,7 +517,10 @@ function lowerBody(
         }
         if (!ts.isPropertyAccessExpression(node) || !object.fields.has(node.name.text))
           fail(node, 'Expected a declared library field');
-        return { sort: 'number', expr: { loc, kind: 'var', name: name + '.' + node.name.text } };
+        return {
+          sort: object.fields.get(node.name.text)!.sort,
+          expr: { loc, kind: 'var', name: name + '.' + node.name.text },
+        };
       }
       const sort = scope.get(name);
       if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
@@ -930,6 +921,11 @@ function lowerBody(
     return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);
   }
 
+  for (const input of fn.params) {
+    if (!input.refinement || input.range) continue;
+    const requirement = numericRefinement(input.refinement, input.name, fn.loc, false);
+    if (requirement) fn.requires.push(requirement);
+  }
   for (const parameter of declaration.parameters) {
     const name = parameterName(parameter).text;
     const required = obligation(parameter.type ?? ts.getJSDocType(parameter), name, parameter);
@@ -1153,7 +1149,11 @@ export function lower(
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
           if (library) {
             objects.set(id, library);
-            for (const [field, range] of library.fields) params.push({ name: id + '.' + field, sort: 'number', range });
+            for (const [field, info] of library.fields) {
+              if (info.sort !== 'number' && !numericPolicy.mixed)
+                fail(param, 'Floating library fields require mixed mode');
+              params.push({ name: id + '.' + field, ...info });
+            }
           } else {
             const sort = parameterSort(param, checker, numericPolicy);
             if (float64 && !numericPolicy.mixed && isArray(sort))

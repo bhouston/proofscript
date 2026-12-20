@@ -62,3 +62,12 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics).toHaveLength(1);
 });
+
+test('typed shift counts retain all low bits and reject unsupported parameter domains', async () => {
+  const source = fixture.replace('{number}', '{NonNegativeInteger}');
+  expect(await check(source)).toEqual({ verified: ['Mask.set'], diagnostics: [] });
+  expect((await check(source.replace('|=', '^='))).diagnostics[0]?.message).toBe('Postcondition failed');
+  expect((await check(source.replace('NonNegativeInteger', 'uint8'))).diagnostics[0]?.message).toMatch(
+    /mask parameters/,
+  );
+});

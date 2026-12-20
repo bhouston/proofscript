@@ -75,3 +75,36 @@ function identity(n){return n;}`;
   expect(bad.diagnostics[0]?.counterexample).toBeDefined();
   expect((await check(source.replace('Uint32', 'Uint64'))).verified).toEqual([]);
 });
+
+test('checks typed integer projections at every boundary, including helper calls', async () => {
+  const typed = fixture
+    .replaceAll('{number}', '{uint32}')
+    .replace('@requires uintRange(n', '@returns {NonNegativeInteger}\n * @requires uintRange(n');
+  expect(await check(typed)).toEqual({ verified: ['align', 'square'], diagnostics: [] });
+  for (const [annotation, max] of [
+    ['uint8', 255],
+    ['uint32', 4294967295],
+    ['NormalizedFloat', 1],
+    ['float32', 16777216],
+  ] as const) {
+    const source = `/** @param {int} x
+      * @returns {${annotation}}
+      * @requires uintRange(x, ${max})
+      * @ensures result >= x
+      */
+      function id(x){ return x; }`;
+    expect((await check(source)).verified).toEqual(['id']);
+    expect((await check(source.replace('return x;', 'return x+1;'))).diagnostics[0]?.message).toContain(
+      'interval exceeds',
+    );
+    expect(
+      (await check(source.replace('{int}', '{' + annotation + '}').replace(String(max) + ')', String(max + 1) + ')')))
+        .diagnostics[0]?.message,
+    ).toContain('interval exceeds');
+  }
+  const bad = typed.replace('uint32} n', 'uint8} n').replace('n, 100', 'n, 300').replace('x, 10', 'x, 17');
+  expect((await check(bad)).verified).toEqual([]);
+  expect(
+    (await check(typed.replace('const size=x*x;', '\n/** @type {uint8} */\nconst size=x*x;'))).diagnostics[0]?.message,
+  ).toContain('specialized projection');
+});
