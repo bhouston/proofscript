@@ -31,7 +31,8 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
   }
 }
 
-function literal(sort: string, value: string) {
+export function literal(sort: string, value: string) {
+  if (typeof value !== 'string') return;
   if (sort === 'boolean') return /^(true|false)$/.test(value) ? value : undefined;
   // Only emit canonical Number strings from the model, including NaN and infinities.
   if (['number', 'float64', 'float32'].includes(sort) && (value === '-0' || String(Number(value)) === value))
@@ -40,8 +41,13 @@ function literal(sort: string, value: string) {
   if (sort === 'bigint') return value + 'n';
 }
 
+export function replayPath(file: string, source: string) {
+  const path = relative(dirname(file), source);
+  if (!isAbsolute(path)) return './' + path.split(sep).map(encodeURIComponent).join('/');
+}
+
 export function regressionCase(file: string, source: ts.SourceFile, functions: Fn[], d: Diagnostic, index: number) {
-  if (d.abstract || !d.counterexample || d.message !== 'Postcondition failed') return;
+  if (!d.counterexample) return { reason: 'missing-model' };
   for (const fn of functions) {
     if (fn.loc.file !== d.file) continue;
     const post = fn.ensures.find(({ expr: { loc } }) => loc.line === d.line && loc.column === d.column);
@@ -49,26 +55,28 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
     const declaration = source.statements.find(
       (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === fn.name,
     );
-    if (!declaration) return;
+    if (!declaration) return { reason: 'unsupported-declaration' };
     const flags = ts.getCombinedModifierFlags(declaration);
-    if (!(flags & ts.ModifierFlags.Export) || flags & ts.ModifierFlags.Default) return;
+    if (!(flags & ts.ModifierFlags.Export) || flags & ts.ModifierFlags.Default) return { reason: 'not-named-export' };
     const inputs = new Map<string, string>();
     for (const param of fn.params) {
       const value = literal(param.sort, d.counterexample[param.name]);
-      if (!value) return;
+      if (!value) return { reason: 'unsupported-input' };
       inputs.set(param.name, value);
     }
     const args = [...inputs.values()].join(', ');
     const check = render(post.expr, inputs.set(post.result, 'result'));
-    if (!check) return;
-    const path = relative(dirname(file), d.file);
-    if (isAbsolute(path)) return;
-    const specifier = './' + path.split(sep).map(encodeURIComponent).join('/');
-    return `import { ${JSON.stringify(fn.name)} as subject${index} } from ${JSON.stringify(specifier)};
+    if (!check) return { reason: 'unsupported-predicate' };
+    const specifier = replayPath(file, d.file);
+    if (!specifier) return { reason: 'unreachable-module' };
+    return {
+      code: `import { ${JSON.stringify(fn.name)} as subject${index} } from ${JSON.stringify(specifier)};
 test(${JSON.stringify(fn.name + '(' + args + ')')}, () => {
   const result = subject${index}(${args});
   assert.ok(${check});
 });
-`;
+`,
+    };
   }
+  return { reason: 'unsupported-declaration' };
 }

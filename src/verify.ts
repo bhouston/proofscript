@@ -8,10 +8,11 @@ import { lower } from './frontend.js';
 import { parse, type Parsed } from './syntax.js';
 import { annotate } from './jsdoc.js';
 import { emit } from './emit.js';
-import { regressionCase } from './regression.js';
+import { methodReplay } from './method-replay.js';
+import { regressionCase, replayPath } from './regression.js';
 import { solve } from './engine.js';
 import type { ReviewCase } from './review.js';
-import type { Diagnostic, Report } from './ir.js';
+import type { Diagnostic, Report, Fn } from './ir.js';
 export type { ReviewCase } from './review.js';
 export type { Diagnostic, Report } from './ir.js';
 
@@ -108,11 +109,12 @@ export async function reviewContracts(paths: string[], config: Options = {}) {
 /** Return a node:test module relative to testFile, without writing or running it. */
 export async function verifyWithTests(paths: string[], testFile: string, config: Options = {}) {
   const cases: string[] = [];
-  const { verified, diagnostics } = await analyze(paths, false, config, { tests: { file: testFile, cases } });
+  const reasons: { diagnostic: number; reason: string }[] = [];
+  const { verified, diagnostics } = await analyze(paths, false, config, { tests: { file: testFile, cases, reasons } });
   const tests = cases.length
     ? "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" + cases.join('\n')
     : undefined;
-  return { verified, diagnostics, tests };
+  return { verified, diagnostics, tests, generation: { generated: cases.length, skipped: reasons.length, reasons } };
 }
 
 export type Output = ReturnType<typeof emit> & { name: string };
@@ -129,15 +131,23 @@ async function analyze(
   paths: string[],
   build: boolean,
   config: Options,
-  { tests, pass, review }: { tests?: { file: string; cases: string[] }; pass?: ProofPass; review?: ReviewCase[] } = {},
+  {
+    tests,
+    pass,
+    review,
+  }: {
+    tests?: { file: string; cases: string[]; reasons: { diagnostic: number; reason: string }[] };
+    pass?: ProofPass;
+    review?: ReviewCase[];
+  } = {},
 ): Promise<Report & { outputs: Output[] }> {
   const mode = config.numericMode ?? 'safe-integer';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
   const float64 = mode === 'float64';
   const report: Report = { verified: [], diagnostics: [] };
   const roots = [...new Set(paths.map((path) => resolve(path)))];
-  if (config.isolated && (build || tests || roots.some((file) => !file.endsWith('.js'))))
-    throw new Error('Isolated verification requires JavaScript inputs and does not support test generation');
+  if (config.isolated && (build || roots.some((file) => !file.endsWith('.js'))))
+    throw new Error('Isolated verification requires JavaScript inputs');
   if (!roots.length) throw new Error('Provide at least one source file');
   const files: string[] = [];
   const native = new Map<string, Parsed>();
@@ -178,6 +188,8 @@ async function analyze(
   };
   const host = ts.createCompilerHost(options);
   const read = host.getSourceFile.bind(host);
+  const originals = new Map<string, string>();
+  const targets = new Map<Diagnostic, Fn[]>();
   const js = new Map<string, Parsed>();
   const jsErrors = new Map<string, Diagnostic>();
   host.getSourceFile = (path, ...args) => {
@@ -185,6 +197,7 @@ async function analyze(
     if (!parsed) {
       const original = read(path, ...args);
       if (!original || !path.endsWith('.js')) return original;
+      if (tests && config.isolated) originals.set(path, original.text);
       const annotated = annotate(path, original.text, config.isolated, float64);
       if (!annotated) return original;
       if ('message' in annotated) {
@@ -255,18 +268,31 @@ async function analyze(
       ),
     );
     report.diagnostics.push(...checked.diagnostics);
-    // Match postconditions before remapping generated JSDoc locations.
-    if (tests) {
-      for (const d of checked.diagnostics) {
-        if (native.has(d.file)) continue;
-        const source = program.getSourceFile(d.file);
-        if (!source) continue;
-        const code = regressionCase(tests.file, source, functions, d, tests.cases.length);
-        if (code) tests.cases.push(code);
-      }
-    }
+    if (tests) for (const d of checked.diagnostics) targets.set(d, functions);
   }
-  report.diagnostics = report.diagnostics.map((d) => (native.get(d.file) ?? js.get(d.file))?.original(d) ?? d);
+  report.diagnostics = report.diagnostics.map((d, index) => {
+    const mapped = (native.get(d.file) ?? js.get(d.file))?.original(d) ?? d;
+    if (!tests) return mapped;
+    const skip = (reason: string) => tests.reasons.push({ diagnostic: index, reason });
+    const functions = targets.get(d);
+    if (native.has(d.file)) skip('native-module');
+    else if (!functions || mapped.message !== 'Postcondition failed') skip('not-postcondition');
+    else if (mapped.abstract) skip('abstract-model');
+    else if (!mapped.counterexample) skip('missing-model');
+    else if (config.isolated) {
+      // Mutation checks are assertions in the projection. Replay needs the
+      // original method, mapped property names and the failing JSDoc tag.
+      const specifier = replayPath(tests.file, d.file);
+      const code = specifier && methodReplay(originals.get(d.file)!, mapped, specifier, tests.cases.length);
+      if (code) tests.cases.push(code);
+      else skip('unsupported-isolated-method');
+    } else {
+      const replay = regressionCase(tests.file, program.getSourceFile(d.file)!, functions, d, tests.cases.length);
+      if (replay.reason !== undefined) skip(replay.reason);
+      else tests.cases.push(replay.code);
+    }
+    return mapped;
+  });
   if (review) {
     for (const item of review) {
       if (native.has(item.file)) item.file = item.file.slice(0, -3);
