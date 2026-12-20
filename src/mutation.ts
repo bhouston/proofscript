@@ -157,6 +157,8 @@ export function mutationSource(
       if (value !== undefined) return value;
       if (['Infinity', 'NaN'].includes(n.getText())) return n.getText();
       if (phase === 'body' && ts.isIdentifier(n)) {
+        const constant = methods.numericImport(n);
+        if (constant !== undefined) return constant;
         const ref = scratch.resolve(n, methods);
         if (ref) return ref;
       }

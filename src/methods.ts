@@ -76,6 +76,41 @@ export class Methods {
     }
   }
 
+  // Expand a closed, exported const without running the imported module.
+  numericImport(id: ts.Identifier) {
+    const file = id.getSourceFile();
+    for (const node of file.statements) {
+      if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+      const path = node.moduleSpecifier.text;
+      const bindings = node.importClause?.namedBindings;
+      if (!bindings || !ts.isNamedImports(bindings) || !/^\.\.?\/.*\.js$/.test(path)) continue;
+      const binding = bindings.elements.find((item) => item.name.text === id.text);
+      if (!binding) continue;
+      const method = ts.findAncestor(id, ts.isMethodDeclaration);
+      if (!method) return;
+      const shadows = (n: ts.Node): boolean =>
+        (ts.isVariableDeclaration(n) && (!ts.isIdentifier(n.name) || n.name.text === id.text)) ||
+        !!ts.forEachChild(n, shadows);
+      if (shadows(method)) throw new Error('Shadowed numeric import ' + id.text);
+      const source = this.load(resolve(dirname(file.fileName), path));
+      const exported = (binding.propertyName ?? binding.name).text;
+      const listed = source.statements.some(
+        (s) =>
+          ts.isExportDeclaration(s) &&
+          !s.moduleSpecifier &&
+          s.exportClause &&
+          ts.isNamedExports(s.exportClause) &&
+          s.exportClause.elements.some((e) => !e.propertyName && e.name.text === exported),
+      );
+      for (const stmt of source.statements) {
+        if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
+        if (!listed && !stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+        const decl = stmt.declarationList.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === exported);
+        if (decl?.initializer) return numericExpression(decl.initializer);
+      }
+    }
+  }
+
   private classDeclaration(type: ClassRef) {
     let cls = this.declaration(type, ts.isClassDeclaration);
     if (!cls && /^\w+$/.test(type.name)) {
@@ -171,4 +206,21 @@ export function checkBindings(node: ts.Node): void {
   )
     throw new Error('Shadowed intrinsics are unsupported in isolated mode');
   ts.forEachChild(node, checkBindings);
+}
+
+function numericExpression(node: ts.Expression): string {
+  if (ts.isNumericLiteral(node)) return node.getText();
+  if (ts.isPropertyAccessExpression(node) && node.getText() === 'Math.PI') return String(Math.PI);
+  if (ts.isParenthesizedExpression(node)) return numericExpression(node.expression);
+  if (ts.isBinaryExpression(node) && ['+', '-', '*', '/'].includes(node.operatorToken.getText()))
+    return (
+      '(' +
+      numericExpression(node.left) +
+      ' ' +
+      node.operatorToken.getText() +
+      ' ' +
+      numericExpression(node.right) +
+      ')'
+    );
+  throw new Error('Expected a closed numeric import');
 }

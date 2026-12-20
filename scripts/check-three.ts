@@ -1,9 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verify, type Report } from '../src/verify.js';
+
+const math = (path: string) => path.startsWith('math' + sep);
 
 // Z3's WebAssembly heap is bounded and can retain memory across files.
 // Each batch gets a fresh solver process. No batch may silently disappear.
@@ -11,16 +13,27 @@ if (process.argv[2] === '--batch') {
   const report = await verify(process.argv.slice(3), { isolated: true, numericMode: 'float64' });
   process.stdout.write(JSON.stringify(report));
 } else {
-  checkAll();
+  const root = 'submodules/three.js/src';
+  const paths = readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter((path) => path.endsWith('.js'))
+    .toSorted();
+  checkGroup(root, 'Math', paths.filter(math));
+  checkGroup(
+    root,
+    'Outside math',
+    paths.filter((path) => !math(path)),
+  );
 }
 
-function checkAll() {
-  const root = 'submodules/three.js/src/math';
+function checkGroup(root: string, label: string, paths: string[]) {
+  let postconditions = 0;
   const files: string[] = [];
   const expected: string[] = [];
   let total = 0;
-  for (const path of readdirSync(root, { recursive: true, encoding: 'utf8' }).toSorted()) {
-    if (!path.endsWith('.js')) continue;
+  for (const path of paths) {
+    const start = total,
+      previous = expected.length,
+      before = postconditions;
     const file = join(root, path);
     const text = readFileSync(file, 'utf8');
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true);
@@ -30,12 +43,18 @@ function checkAll() {
       for (const node of owner?.members ?? [statement]) {
         if (!(ts.isMethodDeclaration(node) || ts.isFunctionDeclaration(node)) || !node.body) continue;
         total++;
-        if (ts.getJSDocTags(node).some((tag) => tag.tagName.text === 'ensures')) {
+        const count = ts.getJSDocTags(node).filter((tag) => tag.tagName.text === 'ensures').length;
+        if (count) {
+          postconditions += count;
           const prefix = owner ? owner.name?.text + '.' : '';
           expected.push(prefix + node.name?.getText());
         }
       }
     }
+    if (previous !== expected.length)
+      console.log(
+        `Contracts in ${path}: ${expected.length - previous}/${total - start} declarations, ${postconditions - before} postconditions`,
+      );
   }
   if (!expected.length) throw new Error('No postconditions found. Check out the annotated Three.js branch.');
   const report: Report = { verified: [], diagnostics: [] };
@@ -59,7 +78,7 @@ function checkAll() {
   }
   const count = report.verified.length;
   console.log(
-    `${count}/${total} functions and methods verified (${((100 * count) / total).toFixed(1)}%), ${report.diagnostics.length} diagnostics`,
+    `${label} (${postconditions} postconditions): ${count}/${total} functions and methods verified (${((100 * count) / total).toFixed(1)}%), ${report.diagnostics.length} diagnostics`,
   );
   if (report.diagnostics.length) process.exitCode = 1;
   else if (JSON.stringify(report.verified.toSorted()) !== JSON.stringify(expected.toSorted()))

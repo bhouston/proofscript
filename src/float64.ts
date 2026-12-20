@@ -54,6 +54,15 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
   const a = left.z;
   const b = right.z;
   const rounding = ctx.FloatRM.RNE();
+  // Lift a conditional unit factor or divisor out of the arithmetic.
+  // Multiplication and division by +1 preserve both zero signs and NaN.
+  if ((op === '*' || op === '/') && ctx.isApp(b) && b.decl().kind() === Op.Z3_OP_ITE) {
+    const [condition, factor, other] = b.children();
+    if (ctx.isBool(condition) && ctx.isFP(factor) && other.eqIdentity(ctx.Float.val(1, ctx.Float.sort64()))) {
+      const scaled = op === '*' ? a.mul(rounding, factor) : a.div(rounding, factor);
+      return floating(ctx.If(condition, scaled, a));
+    }
+  }
   switch (op) {
     case '+':
       // Two nonnegative values cannot produce opposite infinities. This
@@ -270,7 +279,11 @@ export function specialize(test: Bool, variable: FP, value: 0 | 1): Bool {
 // platform rounds trigonometric functions correctly. The ES declarations
 // still provide domain checks and bounds at executable call sites.
 export function trigArity(method: string): number {
-  return method === 'atan2' ? 2 : method === 'sin' || method === 'cos' || method === 'acos' ? 1 : 0;
+  return method === 'atan2'
+    ? 2
+    : method === 'sin' || method === 'cos' || method === 'acos' || method === 'tan' || method === 'atan'
+      ? 1
+      : 0;
 }
 
 export function trig(ctx: Context, method: string, args: FP[]): FloatTerm {

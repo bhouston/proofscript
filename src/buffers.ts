@@ -70,6 +70,9 @@ export function bufferSource(
   const statements: Piece[] = [];
   const requires: Piece[] = [];
   let next = 0;
+  const direct = method.parameters.find((p) => ts.getJSDocType(p)?.getText() === 'Float64Array')?.name.getText();
+  let entry: string[] | undefined;
+  let checkingPost = false;
   let sourceCells: string[] | undefined;
   function capture(v: Value): Value {
     if (v.cells) return v;
@@ -97,6 +100,18 @@ export function bufferSource(
         const width = read(n.expression).cells?.length;
         if (width !== undefined) return { code: String(width), fixed: width };
       }
+    }
+    if (
+      checkingPost &&
+      entry &&
+      ts.isCallExpression(n) &&
+      !n.questionDotToken &&
+      n.expression.getText() === 'old' &&
+      n.arguments.length === 1 &&
+      ts.isElementAccessExpression(n.arguments[0]!)
+    ) {
+      const { i } = cell(n.arguments[0]!, env);
+      return { code: entry[i]! };
     }
     if (ts.isElementAccessExpression(n)) {
       const { cells, i } = cell(n, env);
@@ -136,8 +151,9 @@ export function bufferSource(
   function run(m: ts.MethodDeclaration, env: Frame): Value {
     const body = m.body!.statements;
     const last = body.at(-1);
-    if (!last || !ts.isReturnStatement(last) || !last.expression) return fail('Expected a buffer return');
-    for (const line of body.slice(0, -1)) {
+    const out = last && ts.isReturnStatement(last) ? last.expression : undefined;
+    if (!direct && !out) return fail('Expected a buffer return');
+    for (const line of direct ? body : body.slice(0, -1)) {
       if (m === method) origin = line.getStart();
       if (ts.isVariableStatement(line) && line.declarationList.flags & ts.NodeFlags.Const) {
         for (const d of line.declarationList.declarations) {
@@ -159,7 +175,7 @@ export function bufferSource(
         !ts.isPrefixUnaryExpression(line.incrementor) ||
         line.incrementor.operator !== ts.SyntaxKind.PlusPlusToken ||
         !ts.isBlock(line.statement) ||
-        line.statement.statements.length !== 1
+        ![1, 2].includes(line.statement.statements.length)
       )
         return fail('Expected a fixed stride loop');
       const d = line.initializer.declarations[0]!;
@@ -176,7 +192,8 @@ export function bufferSource(
       const count = expr(line.condition.right, env).fixed;
       if (count === undefined || !Number.isSafeInteger(count) || count < 1 || count > 64)
         return fail('Expected a stride from 1 through 64');
-      const assign = line.statement.statements[0]!;
+      const assign = line.statement.statements.at(-1)!;
+      const local = line.statement.statements.length === 2 ? line.statement.statements[0] : undefined;
       if (
         !ts.isExpressionStatement(assign) ||
         !ts.isBinaryExpression(assign.expression) ||
@@ -186,13 +203,28 @@ export function bufferSource(
         return fail('Expected one indexed assignment');
       for (let i = 0; i < count; i++) {
         const iteration = new Map(env).set(index, { code: String(i), fixed: i });
+        if (local) {
+          if (
+            !ts.isVariableStatement(local) ||
+            !(local.declarationList.flags & ts.NodeFlags.Const) ||
+            local.declarationList.declarations.length !== 1
+          )
+            return fail('Expected a constant loop offset');
+          const def = local.declarationList.declarations[0]!;
+          if (!ts.isIdentifier(def.name) || iteration.has(def.name.text) || !def.initializer)
+            return fail('Expected a fresh loop offset');
+          const offset = expr(def.initializer, iteration);
+          if (offset.fixed === undefined) return fail('Expected a fixed loop offset');
+          iteration.set(def.name.text, offset);
+        }
         const { cells, i: key } = cell(assign.expression.left, iteration);
         if (cells === sourceCells) fail('Cannot write the input Float64Array');
         const rhs = expr(assign.expression.right, iteration);
         cells[key] = numeric(capture(rhs));
       }
     }
-    const out = last.expression;
+    if (direct) return env.get(direct)!;
+    if (!out) return fail('Expected a buffer return');
     if (
       m === method &&
       ts.isCallExpression(out) &&
@@ -237,7 +269,8 @@ export function bufferSource(
   }
   try {
     if (
-      params.size !== method.parameters.length ||
+      direct === 'result' ||
+      params.size + (direct ? 1 : 0) !== method.parameters.length ||
       [...params.values()].some((t) => t !== 'number') ||
       params.has('result')
     )
@@ -258,7 +291,7 @@ export function bufferSource(
       if (tag.tagName.text !== 'requires') return fail('Unsupported buffer tag');
       const buffers = shape(n);
       if (buffers) {
-        if (keys || buffers[0] === buffers[1]) fail('Expected two disjoint buffers');
+        if (direct || keys || buffers[0] === buffers[1]) fail('Expected two disjoint buffers');
         keys = buffers;
         continue;
       }
@@ -273,7 +306,15 @@ export function bufferSource(
         fixed = Number(n.right.text);
       if (ts.isIdentifier(left) && scope.has(left.text)) scope.set(left.text, { code: left.text, fixed });
       if (ts.isPropertyAccessExpression(left) && !left.questionDotToken) {
-        if (left.expression.kind === ts.SyntaxKind.ThisKeyword) {
+        if (
+          direct &&
+          ts.isIdentifier(left.expression) &&
+          left.expression.text === direct &&
+          left.name.text === 'length'
+        ) {
+          if (widths.has(direct) && widths.get(direct) !== fixed) fail('Conflicting buffer lengths');
+          widths.set(direct, fixed);
+        } else if (left.expression.kind === ts.SyntaxKind.ThisKeyword) {
           const code = 'this$' + left.name.text;
           params.set(code, 'number');
           fields.set(left.name.text, { code, fixed });
@@ -288,17 +329,19 @@ export function bufferSource(
         }
       }
     }
+    if (direct) keys = [direct];
     if (!keys || !post.length) return fail('Missing disjointFloat64 precondition or buffer postcondition');
     for (const key of keys) {
       const width = widths.get(key);
       if (!width || !Number.isInteger(width) || width > 64 || fields.has(key))
         return fail('Expected an explicit buffer width from 1 through 64');
-      const code = 'this$' + key;
+      const code = direct ?? 'this$' + key;
       const cells = Array.from({ length: width }, (_, i) => code + '$' + i);
       for (const id of cells) params.set(id, 'number');
-      fields.set(key, { code, cells });
+      (direct ? scope : fields).set(key, { code, cells });
     }
-    sourceCells = fields.get(keys[0]!)!.cells;
+    if (direct) entry = scope.get(direct)!.cells!.slice();
+    else sourceCells = fields.get(keys[0]!)!.cells;
     for (const n of pre) requires.push({ origin: start, text: ' * @requires ' + numeric(expr(n, scope)) + '\n' });
     const postScope = new Map(scope);
     for (const tag of tags) {
@@ -320,7 +363,8 @@ export function bufferSource(
     origin = start;
     const output = run(method, new Map(scope));
     if (!output.cells || output.cells === sourceCells) return fail('Expected the output Float64Array');
-    postScope.set('result', output);
+    if (!direct) postScope.set('result', output);
+    checkingPost = true;
     for (const [tag, n] of post)
       statements.push({
         origin: tag.getStart(),
