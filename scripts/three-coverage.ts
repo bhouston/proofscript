@@ -6,6 +6,7 @@ import type { Assumptions, Diagnostic } from '../src/verify.js';
 
 type Proof = Pick<Assumptions, 'file' | 'name'>;
 function blocker(d: Diagnostic) {
+  if (/explicit loop (invariant|decreases clause)/i.test(d.message)) return 'MISSING_INVARIANT';
   if (d.counterexample) return 'COUNTEREXAMPLE';
   if (/timeout|timed out|inconclusive solver/i.test(d.message)) return 'SOLVER_TIMEOUT';
   if (/missing invariant|start the body with invariant|requires.*invariant/i.test(d.message))
@@ -46,7 +47,9 @@ export function inventory(path: string, text: string, proofs: Proof[], diagnosti
       ids.add(id);
       const tags = ts.getJSDocTags(node).filter((t) => t.tagName.text === 'ensures');
       const contract = tags.some(
-        (t) => !/^\s*\(*\s*true\s*\)*\s*;?\s*$/.test(ts.getTextOfJSDocComment(t.comment) ?? '') && t.comment,
+        (t) =>
+          !/^\s*(?:[\w$]+\s*:\s*)?(?:\(\s*)*true(?:\s*\))*\s*;?\s*$/.test(ts.getTextOfJSDocComment(t.comment) ?? '') &&
+          t.comment,
       );
       const start = line(node.getStart());
       const errors = diagnostics.filter((d) => d.line >= line(node.getStart(source, true)) && d.line <= line(node.end));

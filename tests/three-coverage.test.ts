@@ -46,3 +46,17 @@ test('maps diagnostics to the affected declaration and retains secondary blocker
   expect(inventory(file, text, [], [{ ...errors[0], counterexample: { x: '1' } }])[1].status).toBe('COUNTEREXAMPLE');
   expect(inventory(file, text, [], [])[1].status).toBe('UNCHECKED');
 });
+
+test('distinguishes a rejected inference from a user contract violation', () => {
+  const diagnostic = {
+    file,
+    line: 4,
+    column: 1,
+    message: 'Supply an explicit loop invariant (Loop invariant not preserved)',
+    counterexample: { i: '2' },
+    abstract: true,
+  };
+  const rows = inventory(file, text.replace('ensures true', 'ensures probe: ( true )'), proofs, [diagnostic]);
+  expect(rows[1].status).toBe('MISSING_INVARIANT');
+  expect(rows[3].status).toBe('MISSING_CONTRACT');
+});
