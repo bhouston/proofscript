@@ -7,6 +7,8 @@ const certificatePolicy: Options = { approvedContracts: [], requireCertificates:
 const modules: Record<string, Options> = {
   'core/src/verified-arithmetic.js': certificatePolicy,
   'core/src/verified-certificates.js': certificatePolicy,
+  'core/src/verified-es.js': { numericMode: 'float64', contracts: ['es'], approvedContracts: ['es'] },
+  'core/src/verified-rounding.js': { numericMode: 'mixed', contracts: ['es'], approvedContracts: ['es'] },
   'core/src/verified-ranges.js': certificatePolicy,
 };
 
