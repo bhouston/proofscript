@@ -1,4 +1,6 @@
+import type { Options } from './verify.js';
 import { decode } from './bytes.js';
+import { certifyUnsat } from './certificates.js';
 import type { Expr, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import { init, type Context, type Bool, type Arith, type Model } from 'z3-solver';
 
@@ -84,6 +86,7 @@ class Execution {
   constructor(
     private ctx: Context,
     private functions: Fn[],
+    private options: Options,
   ) {}
 
   private arithmetic(sort: Exclude<Sort, 'boolean'>, z: Arith, path: Bool, loc: Location): Term {
@@ -531,12 +534,15 @@ class Execution {
     });
     this.invoke(fn, args, path);
 
+    const { requireCertificates } = this.options;
+    const assumptions: Bool[] = [];
     const solver = new this.ctx.Solver();
     try {
       solver.set('timeout', 3000);
       for (const q of this.queries) {
         if ('assume' in q) {
           solver.add(q.assume);
+          if (requireCertificates) assumptions.push(q.assume);
           continue;
         }
         solver.push();
@@ -564,6 +570,8 @@ class Execution {
           }
         }
         if (status === 'unsat' && q.expectSat) return { ...q.loc, message: q.message };
+        if (requireCertificates && status === 'unsat' && !certifyUnsat([...assumptions, q.formula]))
+          return { ...q.loc, message: 'No checked linear certificate for ' + q.message };
         solver.pop();
       }
     } finally {
@@ -629,7 +637,7 @@ function dependencies(fn: Fn) {
   return calls;
 }
 
-export async function solve(functions: Fn[]): Promise<Report> {
+export async function solve(functions: Fn[], options: Options = {}): Promise<Report> {
   const ctx = await getContext();
   const report: Report = { verified: [], diagnostics: [] };
   const byName = new Map(functions.map((fn) => [fn.name, fn]));
@@ -649,7 +657,7 @@ export async function solve(functions: Fn[]): Promise<Report> {
         if (pending.has(callee)) throw new Unsupported(loc, 'Mutual recursion is unsupported');
         if (!(await visit(callee))) throw new Unsupported(loc, 'Unverified callee ' + name);
       }
-      const diagnostic = await new Execution(ctx, functions).check(fn);
+      const diagnostic = await new Execution(ctx, functions, options).check(fn);
       if (diagnostic) report.diagnostics.push(diagnostic);
       else {
         report.verified.push(fn.name);

@@ -53,6 +53,8 @@ function groups(program: ts.Program, files: string[]): string[][] {
 }
 
 export interface Options {
+  /** Require checked linear certificates for all unsatisfiability proofs. */
+  requireCertificates?: boolean;
   contracts?: string[];
 }
 
@@ -183,7 +185,7 @@ async function analyze(paths: string[], build: boolean, config: Options): Promis
       report.diagnostics.push(...diagnostics);
       continue;
     }
-    const checked = await solve(functions);
+    const checked = await solve(functions, config);
     report.verified.push(...checked.verified);
     report.diagnostics.push(...checked.diagnostics);
   }

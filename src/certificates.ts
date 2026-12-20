@@ -1,0 +1,167 @@
+import { Z3_decl_kind as Op, type Expr, type Bool } from 'z3-solver';
+
+// A row denotes sum(coeff_i * x_i) + constant >= 0. Z3 AST IDs
+// identify variables within the live input DAG. -1 denotes the constant.
+type Row = Map<number, bigint>;
+const constant = -1;
+
+// Check a Farkas witness against the original rows, independently of
+// elimination. A nonnegative sum of true rows cannot be a negative constant.
+export function checkWitness(rows: Row[], weights: bigint[]): boolean {
+  if (rows.length !== weights.length) return false;
+  const sum: Row = new Map();
+  for (const [i, row] of rows.entries()) {
+    const weight = weights[i];
+    if (typeof weight !== 'bigint' || weight < 0n) return false;
+    for (const [key, value] of row) sum.set(key, (sum.get(key) ?? 0n) + value * weight);
+  }
+  if ((sum.get(constant) ?? 0n) >= 0n) return false;
+  sum.delete(constant);
+  return [...sum.values()].every((value) => value === 0n);
+}
+
+class Uncertified extends Error {}
+
+function combine(a: Row, b: Row, scaleA = 1n, scaleB = 1n): Row {
+  const result: Row = new Map();
+  for (const key of new Set([...a.keys(), ...b.keys()])) {
+    const value = (a.get(key) ?? 0n) * scaleA + (b.get(key) ?? 0n) * scaleB;
+    if (value < -(1n << 4096n) || value > 1n << 4096n) throw new Uncertified();
+    if (value) result.set(key, value);
+  }
+  return result;
+}
+
+// Bounded Fourier-Motzkin elimination finds candidate weights. Incomplete
+// over integers (e.g. 2*x = 1), so absence of a witness must fail closed.
+function refute(rows: Row[], spend: () => void): boolean {
+  let pool = rows.map((row, i) => ({ row, weights: new Map([[i, 1n]]) }));
+  while (pool.length) {
+    const pivot = pool[0].row;
+    const variable = [...pivot.keys()].find((key) => key !== constant);
+    if (variable === undefined) {
+      const { weights } = pool.shift()!;
+      if ((pivot.get(constant) ?? 0n) < 0n)
+        return checkWitness(
+          rows,
+          rows.map((_, i) => weights.get(i) ?? 0n),
+        );
+      continue;
+    }
+    const coefficient = (item: (typeof pool)[number]) => item.row.get(variable) ?? 0n;
+    const next = pool.filter((item) => coefficient(item) === 0n);
+    const negative = pool.filter((item) => coefficient(item) < 0n);
+    for (const a of pool.filter((item) => coefficient(item) > 0n)) {
+      for (const b of negative) {
+        spend();
+        next.push({
+          row: combine(a.row, b.row, -coefficient(b), coefficient(a)),
+          weights: combine(a.weights, b.weights, -coefficient(b), coefficient(a)),
+        });
+      }
+    }
+    pool = next;
+  }
+  return false;
+}
+
+// Translate the original query, never a solver-simplified formula. Each
+// disjunct is a conjunction of rows and needs its own contradiction.
+type Cases = Row[][];
+function compare(a: Row, b: Row, op: Op, neg: boolean): Cases {
+  // Integer strictness: a > b iff a - b - 1 >= 0.
+  const ge = combine(a, b, 1n, -1n),
+    le = combine(b, a, 1n, -1n);
+  const strict = (row: Row) => combine(row, new Map([[constant, -1n]]));
+  switch (op) {
+    case Op.Z3_OP_GE:
+      return [[neg ? strict(le) : ge]];
+    case Op.Z3_OP_GT:
+      return [[neg ? le : strict(ge)]];
+    case Op.Z3_OP_LE:
+      return [[neg ? strict(ge) : le]];
+    case Op.Z3_OP_LT:
+      return [[neg ? ge : strict(le)]];
+    case Op.Z3_OP_EQ:
+    case Op.Z3_OP_DISTINCT:
+      return (op === Op.Z3_OP_EQ) !== neg ? [[ge, le]] : [[strict(ge)], [strict(le)]];
+    default:
+      throw new Uncertified();
+  }
+}
+
+export function certifyUnsat(formulas: Bool[]): boolean {
+  let budget = 10000;
+  function spend() {
+    if (--budget < 0) throw new Uncertified();
+  }
+  function and(left: Cases, right: Cases): Cases {
+    const result: Cases = [];
+    for (const a of left)
+      for (const b of right) {
+        spend();
+        if (a.length + b.length > 128) throw new Uncertified();
+        result.push([...a, ...b]);
+      }
+    return result;
+  }
+  const choices = new Map<number, Expr>();
+  function linear(e: Expr, depth: number): Row {
+    spend();
+    if (depth > 128 || !e.ctx.isInt(e) || !e.ctx.isApp(e)) throw new Uncertified();
+    if (e.ctx.isIntVal(e)) return new Map([[constant, e.value()]]);
+    const op = e.decl().kind();
+    if (op === Op.Z3_OP_UNINTERPRETED && !e.numArgs()) return new Map([[e.id(), 1n]]);
+    if (op === Op.Z3_OP_ITE) {
+      choices.set(e.id(), e);
+      return new Map([[e.id(), 1n]]);
+    }
+    if (op === Op.Z3_OP_UMINUS) return combine(new Map(), linear(e.arg(0), depth + 1), 1n, -1n);
+    if (e.numArgs() !== 2) throw new Uncertified();
+    const a = linear(e.arg(0), depth + 1),
+      b = linear(e.arg(1), depth + 1);
+    if (op === Op.Z3_OP_ADD) return combine(a, b);
+    if (op === Op.Z3_OP_SUB) return combine(a, b, 1n, -1n);
+    if (op === Op.Z3_OP_MUL) {
+      if (a.size === 1 && a.has(constant)) return combine(b, new Map(), a.get(constant));
+      if (b.size === 1 && b.has(constant)) return combine(a, new Map(), b.get(constant));
+    }
+    throw new Uncertified();
+  }
+  function cases(e: Expr, neg = false, depth = 0): Cases {
+    spend();
+    if (depth > 128 || !e.ctx.isApp(e)) throw new Uncertified();
+    const op = e.decl().kind();
+    if (op === Op.Z3_OP_TRUE || op === Op.Z3_OP_FALSE) return (op === Op.Z3_OP_TRUE) !== neg ? [[]] : [];
+    if (op === Op.Z3_OP_NOT) return cases(e.arg(0), !neg, depth + 1);
+    if (op === Op.Z3_OP_AND || op === Op.Z3_OP_OR || op === Op.Z3_OP_IMPLIES) {
+      const conjunction = (op === Op.Z3_OP_AND) !== neg;
+      let result: Cases = conjunction ? [[]] : [];
+      for (const [i, child] of e.children().entries()) {
+        const part = cases(child, neg !== (op === Op.Z3_OP_IMPLIES && i === 0), depth + 1);
+        result = conjunction ? and(result, part) : [...result, ...part];
+      }
+      return result;
+    }
+    if (e.numArgs() !== 2) throw new Uncertified();
+    return compare(linear(e.arg(0), 0), linear(e.arg(1), 0), op, neg);
+  }
+  try {
+    let branches: Cases = [[]];
+    for (const formula of formulas) branches = and(branches, cases(formula));
+    // Constrain each conditional result to its selected arm. Processing an
+    // arm may append more conditional expressions to the same map.
+    for (const [id, choice] of choices) {
+      const arm = (neg: boolean) =>
+        and(
+          cases(choice.arg(0), neg),
+          compare(new Map([[id, 1n]]), linear(choice.arg(neg ? 2 : 1), 0), Op.Z3_OP_EQ, false),
+        );
+      branches = and(branches, [...arm(false), ...arm(true)]);
+    }
+    return branches.every((rows) => refute(rows, spend));
+  } catch (error) {
+    if (error instanceof Uncertified) return false;
+    throw error;
+  }
+}
