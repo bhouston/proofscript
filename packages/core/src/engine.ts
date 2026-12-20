@@ -2,7 +2,7 @@ import { support, type Assumption, type Support } from './premises.js';
 import type { ProofPass, Proof } from './incremental.js';
 import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
-import type { Options } from './verify.js';
+import type { Options, QueryTiming } from './verify.js';
 import { decode } from './bytes.js';
 import { certifyUnsat } from './certificates.js';
 import { isArray } from './ir.js';
@@ -134,7 +134,7 @@ class Execution {
   }
   // Optimization hint only. We still guard each rewrite with the predicate.
   private readonly checkedIntegers = new Set<number>();
-  private hasSqrt = false;
+  private hasExpensiveMath = false;
   private fresh = 0;
   private measures = new Map<Fn, Arith>();
   private remaining = 10_000;
@@ -750,7 +750,7 @@ class Execution {
     path = this.preconditions(spec, env, path, loc);
     if (spec.sort === 'void') return;
     if (spec.name === 'Math.sqrt' && spec.sort === 'float64' && spec.params.length === 1) {
-      this.hasSqrt = true;
+      this.hasExpensiveMath = true;
       const value = env.get(spec.params[0].name);
       if (value?.sort === 'float64') return fp.sqrt(value);
     }
@@ -761,6 +761,7 @@ class Execution {
       spec.params.length > 0 &&
       spec.params.length === fp.trigArity(method) &&
       spec.params.every((p) => p.sort === 'float64');
+    if (abstractTrig) this.hasExpensiveMath = true;
     const result = abstractTrig
       ? fp.trig(
           this.ctx,
@@ -969,7 +970,9 @@ class Execution {
     try {
       // Alias-sensitive binary64 checks can exceed three seconds on CI.
       // Give isolated proofs more time without relaxing any obligation.
-      solver.set('timeout', this.options.isolated ? 10000 : 3000);
+      const budget = this.options.isolated ? 10000 : 3000;
+      solver.set('timeout', budget);
+      let goal = 0;
       const record = async (q: Query) =>
         goals?.push({
           ...q.loc,
@@ -984,12 +987,45 @@ class Execution {
           if (requireCertificates || goals) assumptions.push(q);
           continue;
         }
-        if (!requireCertificates && !q.expectSat && this.hasSqrt && (await fp.booleanContradiction(q.formula))) {
+        goal++;
+        const attempt = async <T extends string>(
+          strategy: QueryTiming['strategy'],
+          timeoutMs: number,
+          run: () => Promise<T>,
+        ) => {
+          if (!this.options.onQuery) return run();
+          const start = performance.now();
+          const outcome = await run();
+          this.options.onQuery({
+            ...q.loc,
+            functionName: fn.name,
+            goal,
+            category: q.expectSat ? 'feasibility' : 'obligation',
+            message: q.message,
+            strategy,
+            timeoutMs,
+            elapsedMs: performance.now() - start,
+            outcome,
+          });
+          return outcome;
+        };
+        if (
+          !requireCertificates &&
+          !q.expectSat &&
+          this.hasExpensiveMath &&
+          (await attempt('boolean', 100, async () =>
+            (await fp.booleanContradiction(q.formula)) ? 'unsat' : 'fallback',
+          )) === 'unsat'
+        ) {
           if (goals) await record(q);
           continue;
         }
         solver.push();
-        solver.add(q.formula);
+        // Simplify repeated FP expressions before bit-blasting. Certificate
+        // checking below always uses the original obligation.
+        solver.add(
+          this.options.isolated && !requireCertificates ? ((await this.ctx.simplify(q.formula)) as Bool) : q.formula,
+        );
         // Finding one model is enough for a non-vacuity check. Try unit
         // inputs before bit-blasting products of many symbolic coordinates.
         // A float32 parameter also introduces a binary32 round-trip
@@ -1005,7 +1041,7 @@ class Execution {
             sample.set('timeout', 250);
             sample.add(solver.assertions());
             for (const arg of args) if (arg.sort === 'float64') sample.add(arg.z.eq(one));
-            if ((await sample.check()) === 'sat') {
+            if ((await attempt('sample', 250, () => sample.check())) === 'sat') {
               witness?.release();
               witness = sample.model();
               if (goals) await record(q);
@@ -1016,7 +1052,7 @@ class Execution {
             sample.release();
           }
         }
-        let status = await solver.check();
+        let status = await attempt('solver', budget, () => solver.check());
         if (status === 'sat' && q.expectSat) {
           witness?.release();
           witness = solver.model();
@@ -1033,7 +1069,7 @@ class Execution {
             retry.add(solver.assertions());
             for (const arg of args)
               if (arg.sort === 'float64') retry.add(arg.z.eq(sample ? sample.eval(arg.z, true) : one));
-            if ((await retry.check()) === 'sat') {
+            if ((await attempt('retry', 500, () => retry!.check())) === 'sat') {
               status = 'sat';
               break;
             }

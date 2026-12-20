@@ -16,7 +16,7 @@ import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import { solve, type GoalEvidence } from './engine.js';
 import type { ReviewCase } from './review.js';
-import type { Diagnostic, Fn, Report } from './ir.js';
+import type { Diagnostic, Fn, Location, Report } from './ir.js';
 export type { GoalEvidence } from './engine.js';
 /** Proof inputs and successful solver queries for one verified function. */
 export type Evidence = Assumptions & {
@@ -69,8 +69,30 @@ function groups(program: ts.Program, files: string[]): string[][] {
   return components;
 }
 
+/** One attempt to resolve a proof query, reported through Options.onQuery. */
+export interface QueryTiming extends Location {
+  /** Function under analysis. */
+  functionName: string;
+  /** Query number shared by attempts for the same goal. */
+  goal: number;
+  /** Whether the query tests feasibility or a proof obligation. */
+  category: 'feasibility' | 'obligation';
+  /** Description of the condition being checked. */
+  message: string;
+  /** Procedure used for this attempt. */
+  strategy: 'boolean' | 'sample' | 'solver' | 'retry';
+  /** Time budget in milliseconds. */
+  timeoutMs: number;
+  /** Elapsed time in milliseconds. */
+  elapsedMs: number;
+  /** Result of this attempt, which may be followed by another strategy. */
+  outcome: string;
+}
+
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
+  /** Optional solver attempt telemetry, including unsuccessful probes. */
+  onQuery?: (timing: QueryTiming) => void;
   /** Require checked linear certificates for all unsatisfiability proofs. */
   requireCertificates?: boolean;
   /** Trusted packs to load. Use `es`, `dom`, `node` or a path to a .d.ts pack. */
@@ -201,7 +223,7 @@ export function createVerificationSession() {
       const pass = new ProofPass(
         previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
       );
-      const { verified, diagnostics } = await analyze(paths, false, options, { pass });
+      const { verified, diagnostics } = await analyze(paths, false, { ...options, onQuery: config.onQuery }, { pass });
       previous = { options, proofs: pass.next };
       return { verified, diagnostics, reused: pass.reused, checked: pass.checked };
     },

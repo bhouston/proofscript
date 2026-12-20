@@ -85,6 +85,19 @@ The [harmonic sampling change](https://github.com/bhouston/three.js/commit/654a2
 
 This pass also added 77 postconditions across 11 matrix methods, including element equations and guarantees that input arrays remain unchanged where required. The degree and radian conversions check signed zero, the half-turn conversion and the rounded scaling expression. `Quaternion.angleTo`, `Vector3.applyNormalMatrix`, `Vector3.transformDirection`, `Ray.applyMatrix4` and `Sphere.applyMatrix4` now have checked contracts. For expensive preconditions the checker first tries a concrete satisfying input. That input is used only to establish that the preconditions admit a solution. All postconditions are checked with symbolic inputs.
 
+## Solver measurements at a0914b2
+
+Run `pnpm exec tsx scripts/benchmark-solver.ts` for three fresh processes per workload, each checking once cold and once in the same verification session. Concurrency is one. For individual attempts use `pnpm check --trace-solver --isolated --float64 submodules/three.js/src/math/Box3.js`. The JSON lines on stderr include the arguments, lowered location, declaration, goal ordinal, strategy, timeout and outcome. A sample or retry can find a witness only. A Boolean fallback requires the full solver check. An inconclusive full query cannot establish a proof.
+
+Local medians before and after simplifying isolated formulas and trying Boolean contradictions for trigonometric calls, with unchanged timeout budgets. The mixed control does not use either optimization. Host load varies, so these are observations from this run.
+
+| Workload          | Cold ms     | Cold attempt p50 / p95 ms     | Warm ms   | Peak MiB through warm run | Proofs reused |
+| ----------------- | ----------- | ----------------------------- | --------- | ------------------------- | ------------- |
+| Box3 and Sphere   | 6941 → 5150 | 1.62 / 16.82 → 1.31 / 9.36    | 293 → 189 | 608 → 597                 | 30/30         |
+| Mixed samples.rts | 650 → 511   | 2.52 / 216.92 → 2.38 / 186.63 | 82 → 48   | 420 → 411                 | 2/2           |
+
+No final inconclusive queries, new direct proofs or new bugs were observed. Warm runs made no solver attempts. The benchmarks cover the annotated methods in these two fork files and the mixed array sample only.
+
 ## Active camera counts
 
 `FrustumArray.containsPoint` and `intersectsSphere` now have verified contracts for a pool of two six-plane frustums with zero, one or two active views. The result must agree with the disjunction of the active views’ plane tests. A cached inactive view cannot change it. A negative verifier fixture deliberately scans the whole pool and fails this guarantee. No Three.js defect was found in these two methods. Larger pools and initialization from cameras remain outside these contracts.
