@@ -22,6 +22,8 @@ Verus distinguishes [specifications, proofs and executable code](https://verus-l
 
 ProofScript at `4abf229` already [erases specifications and snapshots](../../tests/proof-only.test.ts). A `spec function` can name a predicate, and an assertion can ask the verifier to establish it locally. Neither packages a multi-step proof for reuse. For the original `bigint` example, the direct contract is simpler. A reusable bound becomes valuable when several callers have to show that intermediate values fit a storage format.
 
+ProofScript now supports [proof imports](../../tests/proof-imports.test.ts). A native library can export a lemma or pure specification for use by multiple callers. ProofScript checks the shared declaration once per verification run and erases the import from each emitted module. The [Three.js clamp test](../../tests/three-proof-imports.test.ts) also shows that a false imported bound prevents emission.
+
 ## Action items for ProofScript
 
 1. **Done** · **Start with private, nonrecursive lemmas in native modules.** Check each body against its postcondition and require callers to establish its preconditions. Prove that adding a nonnegative term cannot decrease a sum. Reject a call with a negative term. The [lemma tests](../../tests/lemmas.test.ts) verify growth and reject a call with a negative argument.
