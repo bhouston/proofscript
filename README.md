@@ -212,6 +212,22 @@ This contract includes `point.swapFrom(point)`. Try reading `p.x` again after th
 
 A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. ProofScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. In isolated mode the solver has a ten-second budget per query. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
 
+### Check field assumptions in library tests
+
+An ordinary object with its own writable data property `x` can accept `this.x = other.x` even when the receiver is nonextensible. If `x` comes from a prototype, the same assignment may need to create a new property and can throw in strict mode. Use `assertDataFields` in a test to check the actual instances before calling a verified method.
+
+```js
+import { assertDataFields } from 'proofscript';
+
+const point = Object.preventExtensions({ x: 2, y: 7 });
+const source = point;
+assertDataFields(source, { read: ['x', 'y'] });
+assertDataFields(point, { write: ['x', 'y'] });
+Point.prototype.swapFrom.call(point, source);
+```
+
+List the required fields yourself. Both lists require own data properties. Reads allow read-only fields, while writes require writable fields. The helper throws a `TypeError` naming the first incompatible field. It examines descriptors without invoking getters or setters. Check value types and stability separately. Proxies are outside this guarantee because descriptor lookup itself can trigger a trap.
+
 ### Copy and compare string fields
 
 An isolated method can copy and compare opaque strings. Declare a parameter with `@param {string} order` or a field with `/** @type {string} */ this.order = order` in the constructor. For example, `@ensures this.order === old(other.order)` checks a copy even when the two receivers alias. A default such as `order = this.order` refers to a declared string field. Contracts see parameter values after defaults are applied. Only strict equality and inequality between strings are supported. String literals, indexing, concatenation and ordering remain unsupported.

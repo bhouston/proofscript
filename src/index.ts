@@ -36,3 +36,18 @@ export function forall(lower: number, upper: number, test: (i: number) => boolea
 export function exists(lower: number, upper: number, test: (i: number) => boolean): boolean {
   return !forall(lower, upper, (i) => !test(i));
 }
+
+/** Test descriptor assumptions on an ordinary object. Proxies are outside this check. */
+export function assertDataFields(
+  target: object,
+  { read = [], write = [] }: { read?: readonly PropertyKey[]; write?: readonly PropertyKey[] },
+): void {
+  function check(key: PropertyKey, writable: boolean) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+    if (!descriptor || !Object.hasOwn(descriptor, 'value'))
+      throw new TypeError(`Expected an own data property for ${String(key)}`);
+    if (writable && !descriptor.writable) throw new TypeError(`Expected a writable data property for ${String(key)}`);
+  }
+  for (const key of read) check(key, false);
+  for (const key of write) check(key, true);
+}
