@@ -124,5 +124,5 @@ test('rejects cyclic lemma dependencies even with measures', async () => {
     lemma function a():void ensures true; decreases 1; { b(); }
     lemma function b():void ensures true; decreases 0; { a(); }
   `);
-  expect(report.diagnostics[0]?.message).toContain('Mutual recursion');
+  expect(report.diagnostics[0]?.message).toContain('Recursive call did not strictly decrease');
 });
