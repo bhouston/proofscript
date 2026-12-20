@@ -188,9 +188,13 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
       if (!target || !resolveSymbol(node.expression, checker)?.declarations?.includes(target.declaration))
         return fail(node, 'Only direct calls to verified functions are supported');
       if (node.arguments.length !== target.fn.params.length) fail(node, 'Wrong argument count');
-      const args = node.arguments.map((arg, i) => {
+      const args = node.arguments.map((arg, i): Expr => {
         const sort = target.fn.params[i]!.sort;
-        if (isArray(sort)) fail(arg, 'Passing arrays to functions is unsupported');
+        if (isArray(sort)) {
+          if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort)
+            fail(arg, `Expected a readonly ${sort} parameter identifier`);
+          return { loc: location(arg), kind: 'var', name: arg.text };
+        }
         return expected(arg, scope, sort);
       });
       return { sort: target.fn.sort, expr: { loc, kind: 'call', name, args } };
@@ -201,6 +205,12 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
   function branch(node: ts.Statement, scope: Scope): Stmt[] {
     const inner = new Map(scope);
     return ts.isBlock(node) ? node.statements.flatMap((s) => statement(s, inner)) : statement(node, inner);
+  }
+
+  function measure(arg: ts.Expression, scope: Scope): Expr {
+    const value = expression(arg, scope);
+    if (value.sort === 'boolean') fail(arg, 'Expected numeric decreases measure');
+    return value.expr;
   }
 
   function loop(node: ts.WhileStatement, scope: Scope): Stmt {
@@ -218,9 +228,7 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
       if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one loop annotation argument');
       const arg = call.arguments[0]!;
       if (kind === 'decreases') {
-        const measure = expression(arg, scope);
-        if (measure.sort === 'boolean') fail(arg, 'Expected numeric decreases measure');
-        decreases = measure.expr;
+        decreases = measure(arg, scope);
         break;
       }
       invariants.push(expected(arg, scope, 'boolean'));
@@ -292,7 +300,7 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
         return [{ loc, kind: 'assert', expr: expected(call.arguments[0]!, scope, 'boolean') }];
       }
     }
-    return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires and ensures first.`);
+    return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);
   }
 
   const locals = new Map(params);
@@ -300,11 +308,14 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
     if (inContract && ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
       const kind = marker(checker, call);
-      if (kind === 'requires' || kind === 'ensures') {
+      if (kind === 'requires' || kind === 'ensures' || kind === 'decreases') {
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
         const arg = call.arguments[0]!;
         if (kind === 'requires') {
           fn.requires.push(expected(arg, params, 'boolean'));
+        } else if (kind === 'decreases') {
+          if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
+          fn.decreases = measure(arg, params);
         } else {
           if (
             !ts.isArrowFunction(arg) ||

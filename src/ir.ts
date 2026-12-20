@@ -34,6 +34,7 @@ export interface Fn {
   params: Param[];
   sort: Sort;
   requires: Expr[];
+  decreases?: Expr;
   ensures: { result: string; expr: Expr }[];
   body: Stmt[];
 }

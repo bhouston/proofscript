@@ -60,7 +60,7 @@ class Execution {
   private queries: (Query | { assume: Bool })[] = [];
   private arrays = new Map<string, { length: Arith; sort: 'number' | 'bigint'; read: (index: Arith) => Arith }>();
   private fresh = 0;
-  private active = new Set<Fn>();
+  private measures = new Map<Fn, Arith>();
   private remaining = 10_000;
 
   constructor(
@@ -165,12 +165,23 @@ class Execution {
       case 'call': {
         const fn = this.functions.find((f) => f.name === e.name);
         if (!fn) throw new Unsupported(loc, 'Unknown function ' + e.name);
-        return this.invoke(
-          fn,
-          e.args.map((x) => evaluate(x)),
-          path,
-          loc,
-        );
+        // Evaluate all arguments in caller scope before rebinding array names.
+        const caller = this.arrays;
+        const arrays: typeof caller = new Map();
+        const args = e.args.map((x, i): Term => {
+          const param = fn.params[i];
+          if (!param || (param.sort !== 'number[]' && param.sort !== 'bigint[]')) return evaluate(x);
+          const value = x.kind === 'var' ? caller.get(x.name) : undefined;
+          if (!value || value.sort + '[]' !== param.sort) throw new Unsupported(x.loc, 'Incorrect array argument');
+          arrays.set(param.name, value);
+          return { sort: 'number', z: value.length };
+        });
+        this.arrays = arrays;
+        try {
+          return this.invoke(fn, args, path, loc);
+        } finally {
+          this.arrays = caller;
+        }
       }
     }
   }
@@ -285,13 +296,12 @@ class Execution {
   private invoke(fn: Fn, args: Term[], path: Bool, call?: Location): Term {
     const loc = call ?? fn.loc;
     const entry = path;
-    if (this.active.has(fn)) throw new Unsupported(loc, 'Recursive call to ' + fn.name);
-    this.active.add(fn);
+    const previous = this.measures.get(fn);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
-      if (!call && (sort === 'bigint[]' || sort === 'number[]')) return;
+      if (sort === 'bigint[]' || sort === 'number[]') return;
       if (arg.sort !== sort) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
@@ -313,6 +323,36 @@ class Execution {
         formula: path,
         expectSat: true,
       });
+    }
+    if (fn.decreases) {
+      const rank = this.expr(fn.decreases, env, path);
+      if (rank.sort === 'boolean') throw new Unsupported(fn.decreases.loc, 'Expected integer recursion measure');
+      this.queries.push({
+        loc: fn.decreases.loc,
+        message: 'Function measure may be negative',
+        formula: path.and(rank.z.lt(0)),
+      });
+      if (previous) {
+        this.queries.push({
+          loc,
+          message: 'Recursive call did not strictly decrease',
+          formula: path.and(rank.z.ge(previous)),
+        });
+        // Induction hypothesis: every smaller legal call terminates with a
+        // correctly typed result on which the postconditions hold and are defined.
+        // The assumptions follow the proof obligations in solver order.
+        const symbol = 'result' + this.fresh++;
+        const result: Term =
+          fn.sort === 'boolean' ? bool(this.ctx.Bool.const(symbol)) : { sort: fn.sort, z: this.ctx.Int.const(symbol) };
+        if (result.sort === 'number') this.queries.push({ assume: path.implies(safe(result.z)) });
+        for (const post of fn.ensures) {
+          const scope = new Map(env).set(post.result, result);
+          const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
+          this.queries.push({ assume: path.implies(test) });
+        }
+        return result;
+      }
+      this.measures.set(fn, rank.z);
     }
     const exits: Exit[] = [];
     const fallthrough = this.block(fn.body, new Map(env), path, exits);
@@ -337,7 +377,7 @@ class Execution {
     // At call sites the symbolic values at loop exits are fresh symbols.
     // Restrict their use to actual return paths, only if this call ran.
     if (call) this.queries.push({ assume: entry.implies(path) });
-    this.active.delete(fn);
+    this.measures.delete(fn);
     return result;
   }
 
@@ -405,18 +445,82 @@ class Execution {
   }
 }
 
+// Calls occur only in executable code, never in contracts or loop measures.
+function dependencies(fn: Fn) {
+  const calls = new Map<string, Location>();
+  function expr(e: Expr) {
+    switch (e.kind) {
+      case 'call':
+        calls.set(e.name, e.loc);
+        e.args.forEach(expr);
+        break;
+      case 'binary':
+        expr(e.left);
+        expr(e.right);
+        break;
+      case 'unary':
+        expr(e.operand);
+        break;
+      case 'conditional':
+        expr(e.test);
+        expr(e.yes);
+        expr(e.else);
+        break;
+      case 'index':
+        expr(e.index);
+        break;
+    }
+  }
+  function stmt(s: Stmt) {
+    if (s.kind === 'while') {
+      expr(s.test);
+      s.body.forEach(stmt);
+    } else if (s.kind === 'if') {
+      expr(s.test);
+      s.yes.forEach(stmt);
+      s.else.forEach(stmt);
+    } else expr(s.expr);
+  }
+  fn.body.forEach(stmt);
+  return calls;
+}
+
 export async function solve(functions: Fn[]): Promise<Report> {
   const ctx = await getContext();
   const report: Report = { verified: [], diagnostics: [] };
-  for (const fn of functions) {
+  const byName = new Map(functions.map((fn) => [fn.name, fn]));
+  const pending = new Set<Fn>();
+  const checked = new Map<Fn, boolean>();
+  async function visit(fn: Fn): Promise<boolean> {
+    if (checked.has(fn)) return checked.get(fn)!;
+    pending.add(fn);
     try {
+      for (const [name, loc] of dependencies(fn)) {
+        const callee = byName.get(name);
+        if (!callee) throw new Unsupported(loc, 'Unknown function ' + name);
+        if (callee === fn) {
+          if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + name + ' requires decreases');
+          continue;
+        }
+        if (pending.has(callee)) throw new Unsupported(loc, 'Mutual recursion is unsupported');
+        if (!(await visit(callee))) throw new Unsupported(loc, 'Unverified callee ' + name);
+      }
       const diagnostic = await new Execution(ctx, functions).check(fn);
       if (diagnostic) report.diagnostics.push(diagnostic);
-      else report.verified.push(fn.name);
+      else {
+        report.verified.push(fn.name);
+        checked.set(fn, true);
+        return true;
+      }
     } catch (error) {
       if (!(error instanceof Unsupported)) throw error;
       report.diagnostics.push({ ...error.loc, message: error.message });
+    } finally {
+      pending.delete(fn);
     }
+    checked.set(fn, false);
+    return false;
   }
+  for (const fn of functions) await visit(fn);
   return report;
 }
