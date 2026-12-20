@@ -36,7 +36,68 @@ The first three types emit as `number` in declarations. They introduce no runtim
 
 Using a numeric annotation activates mixed checking in that function. Plain `number` then means `float64`. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. Unannotated locals follow their initializer, so write `let total: float64 = 0` for a floating-point accumulator.
 
-Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@rattlescript/core'`. In JavaScript, use a JSDoc type such as `@param {import('@rattlescript/core').int} index`. To opt all functions into mixed checking, use `--mixed` or `{ numericMode: 'mixed' }`.
+Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@rattlescript/core'`. To opt all functions into mixed checking, use `--mixed` or `{ numericMode: 'mixed' }`.
+
+## Numeric types in JavaScript
+
+Use the short names directly in JSDoc. Run `pnpm check examples/sample.js` to verify this [JavaScript example](https://github.com/bhouston/rattlescript/blob/main/examples/sample.js).
+
+```js
+/**
+ * Scale a sample and round the result to binary32 once.
+ *
+ * @param {readonly float64[]} values
+ * @param {NonNegativeInteger} index
+ * @param {float32} gain
+ * @returns {float32}
+ * @requires index < values.length
+ * @ensures Object.is(result, Math.fround(values[index] * gain))
+ */
+export function sample(values, index, gain) {
+  return Math.fround(values[index] * gain);
+}
+```
+
+The index type supplies the lower bound. The explicit precondition supplies the upper bound. If you remove `Math.fround` from the return statement, the product may fall between two binary32 values.
+
+In addition to `int`, `float32` and `float64`, the verifier recognizes these narrower domains in JSDoc and as type imports from `@rattlescript/core` in TypeScript.
+
+| Type                 | Allowed values                                    |
+| -------------------- | ------------------------------------------------- |
+| `uint8`              | Safe integers from 0 to 255                       |
+| `uint32`             | Safe integers from 0 to 4,294,967,295             |
+| `NonNegativeInteger` | Safe integers from 0 to `Number.MAX_SAFE_INTEGER` |
+| `FiniteNumber`       | Binary64 numbers excluding NaN and infinities     |
+| `NormalizedFloat`    | Binary64 numbers from 0 to 1, inclusive           |
+
+Both signs of zero are allowed. An input type is an assumption at entry and an obligation at verified calls. A return type is a guarantee the implementation must prove. Annotate a local with `/** @type {uint8} */` on the preceding line to check its initializer and later writes. For example, increasing a byte holding 255 by one fails verification when stored back into a byte. JavaScript does no automatic wrapping, clamping or rounding for these annotations.
+
+Use `readonly uint8[]` for a dense, stable array of bytes. The verifier checks the element constraint across the whole array at calls. These annotations do not describe a mutable typed array or its storage conversions.
+
+### Class methods and editors
+
+In isolated mode, put an explicit contract such as `@ensures` on each method you want checked. On supported scalar methods, use `@type` on a class field or its constructor assignment. The verifier assumes the field type on entry and checks writes within the method. Constructors and arbitrary external writes remain outside the proof.
+
+```js
+class Palette {
+  /** @type {uint8} */
+  red = 0;
+
+  /**
+   * @param {uint8} value
+   * @ensures this.red === value
+   * @ensures result === this
+   */
+  setRed(value) {
+    this.red = value;
+    return this;
+  }
+}
+```
+
+Changing the assignment to `this.red = value + 1` fails the field check at `value = 255`, even if you also change the postcondition to expect the increment. Simple read-only methods can take readonly arrays. Specialized checks such as bit masks reject numeric annotations they cannot enforce. Strided Float64Array stores accept `NonNegativeInteger` indices with the existing layout requirements.
+
+To enable the short names in TypeScript-aware editors, add `"@rattlescript/core/jsdoc"` to `compilerOptions.types` in your JavaScript project, preserving any other entries. Alternatively use qualified types such as `@param {import('@rattlescript/core').uint8} value`. Editors see aliases of `number`. Run RattleScript to check the ranges. Avoid declaring competing typedefs with these names.
 
 ## Check floating-point code
 

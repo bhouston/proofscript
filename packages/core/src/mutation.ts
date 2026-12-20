@@ -1,3 +1,4 @@
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { expandLimits } from './numeric-limits.js';
@@ -105,10 +106,14 @@ export function mutationSource(
     } else scope.set(id, objects.has(id) ? { root: id, type: namedType(ts.getJSDocType(p)) } : id);
   }
 
-  function capture(value: Value): Value {
+  const numericFields = new Map<string, string>();
+  function capture(value: Value, numeric?: string): Value {
+    if (numeric && typeof value !== 'string') throw new Error('Expected a numeric value');
     if (typeof value !== 'string') return value;
     const id = 'local$$' + next++;
-    statements.push({ origin, text: 'const ' + id + ' = ' + value + ';\n' });
+    const annotation = numeric ? '/** @type {' + numeric + '} */\n' : '';
+    const expr = numeric && guard ? '(' + guard + ') ? (' + value + ') : 0' : value;
+    statements.push({ origin, text: annotation + 'const ' + id + ' = ' + expr + ';\n' });
     return id;
   }
 
@@ -150,6 +155,11 @@ export function mutationSource(
             : undefined);
         if (!init) throw new Error('Missing required method argument ' + id);
         arg = capture(expression(init, frame, 'body'));
+      }
+      const numeric = jsdocNumericName(type);
+      if (numeric) {
+        frame.set(id, capture(arg, numeric));
+        continue;
       }
       const types = ts.isUnionTypeNode(type) ? type.types : [type];
       if (
@@ -211,12 +221,16 @@ export function mutationSource(
         cls.members.some((m) => m.name?.getText() === left.name.getText()) ||
         !ts.isIdentifier(right) ||
         !target.parameters.some(
-          (p) => p.name.getText() === right.text && ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword,
+          (p) =>
+            p.name.getText() === right.text &&
+            (ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(p))),
         )
       )
         throw new Error('Expected numeric constructor field initialization');
       initialized.add(left.name.text);
-      aliases.write(root, left.name.text, scalar(frame.get(right.text)!));
+      const field = methods.field(type, left.name.text);
+      const value = scalar(frame.get(right.text)!);
+      aliases.write(root, left.name.text, typeof field === 'string' ? scalar(capture(value, field)) : value);
       writes++;
     }
     checkInvariant(ref, 'created');
@@ -251,7 +265,8 @@ export function mutationSource(
     // keeps nested vectors distinct from their numeric coordinates.
     if (ref.type) {
       const type = methods.field(ref.type, key);
-      if (type) {
+      if (typeof type === 'string') numericFields.set(ref.root + '$' + key, type);
+      else if (type) {
         const root = ref.root + '$' + key;
 
         const member = { root, type };
@@ -375,7 +390,7 @@ export function mutationSource(
       method.parameters.some(
         (p) =>
           p.name.getText() === n.condition.getChildAt(0).getText() &&
-          ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword,
+          (ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(p))),
       ) &&
       n.whenTrue.getText() === n.condition.left.text &&
       env.get(n.condition.left.text) === n.condition.left.text
@@ -437,14 +452,16 @@ export function mutationSource(
             p.initializer ||
             p.dotDotDotToken ||
             frame.has(p.name.text) ||
-            ts.getJSDocType(p)?.getText() !== 'number'
+            (ts.getJSDocType(p)?.getText() !== 'number' && !jsdocNumericName(ts.getJSDocType(p)))
           )
             throw new Error('Expected simple numeric helper parameters');
-          frame.set(p.name.text, capture(num(n.arguments[i]!)));
+          frame.set(p.name.text, capture(num(n.arguments[i]!), jsdocNumericName(ts.getJSDocType(p))));
         }
         for (const tag of ts.getJSDocTags(target))
           if (tag.tagName.text === 'requires') obligation(fn.text, scalar(expression(contract(tag), frame, 'callee')));
-        return scalar(expression(body, frame, 'body'));
+        const returned = scalar(expression(body, frame, 'body'));
+        const numeric = jsdocNumericName(ts.getJSDocReturnType(target));
+        return numeric ? capture(returned, numeric) : returned;
       }
       if (
         ts.isIdentifier(fn) &&
@@ -587,7 +604,8 @@ export function mutationSource(
       throw new Error('Field permissions require a complete effect summary');
     monitors.pop();
     if (m !== method) for (const arg of argumentsWithState) checkInvariant(arg, 'exit');
-    return out;
+    const numeric = jsdocNumericName(ts.getJSDocReturnType(m));
+    return numeric ? capture(out, numeric) : out;
   }
 
   function inline(m: ts.MethodDeclaration, args: Scope): Value {
@@ -617,7 +635,13 @@ export function mutationSource(
         const previous = scalar(readField(self, arm.field, false));
         if (arm.value !== undefined) {
           const value = scalar(env.get(arm.value)!);
-          aliases.write(self.root, arm.field, scalar(capture(matches[i] + ' ? ' + value + ' : ' + previous)));
+          aliases.write(
+            self.root,
+            arm.field,
+            scalar(
+              capture(matches[i] + ' ? ' + value + ' : ' + previous, numericFields.get(self.root + '$' + arm.field)),
+            ),
+          );
           writes++;
         } else selected = '(' + matches[i] + ' ? ' + previous + ' : ' + selected + ')';
       }
@@ -635,7 +659,7 @@ export function mutationSource(
     body: readonly ts.Statement[],
     notify: ReturnType<typeof notification>,
     fragment = false,
-    temporaries = new Set<string>(),
+    temporaries = new Map<string, string | undefined>(),
   ): Value {
     const last = body.at(-1);
     const exit = last && ts.isReturnStatement(last) ? last.expression : undefined;
@@ -716,7 +740,10 @@ export function mutationSource(
               temporaries.has(local.name.text)
             )
               throw new Error('Expected a fresh initialized loop constant');
-            iteration.set(local.name.text, capture(expression(local.initializer, iteration, 'body')));
+            iteration.set(
+              local.name.text,
+              capture(expression(local.initializer, iteration, 'body'), jsdocNumericName(ts.getJSDocType(local))),
+            );
           }
           const failed = scalar(expression(predicate, iteration, 'body'));
           if (writes !== loopWrites) throw new Error('Loop body must be read-only');
@@ -729,8 +756,9 @@ export function mutationSource(
         for (const d of stmt.declarationList.declarations) {
           if (!ts.isIdentifier(d.name) || env.has(d.name.text) || temporaries.has(d.name.text))
             throw new Error('Expected a fresh temporary');
-          if (d.initializer) env.set(d.name.text, capture(expression(d.initializer, env, 'body')));
-          temporaries.add(d.name.text);
+          if (d.initializer)
+            env.set(d.name.text, capture(expression(d.initializer, env, 'body'), jsdocNumericName(ts.getJSDocType(d))));
+          temporaries.set(d.name.text, jsdocNumericName(ts.getJSDocType(d)));
         }
         continue;
       }
@@ -751,7 +779,7 @@ export function mutationSource(
             env.set(d.name.text, absentLocal);
             continue;
           }
-          env.set(d.name.text, capture(expression(d.initializer, env, 'body')));
+          env.set(d.name.text, capture(expression(d.initializer, env, 'body'), jsdocNumericName(ts.getJSDocType(d))));
         }
         continue;
       }
@@ -778,7 +806,7 @@ export function mutationSource(
           if (stmt.elseStatement) sequence(m, new Map(env), branchStatements(stmt.elseStatement), notify, true);
           continue;
         }
-        if (rejected || [...temporaries].some((id) => !env.has(id)))
+        if (rejected || [...temporaries.keys()].some((id) => !env.has(id)))
           throw new Error('Unsupported control flow across an uninitialized temporary or rejection gate');
         const yes = branchStatements(stmt.thenStatement);
         let no = branchStatements(stmt.elseStatement);
@@ -796,7 +824,7 @@ export function mutationSource(
           test,
           (take) => {
             guard = (prior ? '(' + prior + ') && ' : '') + (take ? test : '!(' + test + ')');
-            const out = sequence(m, take ? yesScope : noScope, take ? yes : no, notify, !returns, new Set(temporaries));
+            const out = sequence(m, take ? yesScope : noScope, take ? yes : no, notify, !returns, new Map(temporaries));
             guard = prior;
             return out;
           },
@@ -808,7 +836,7 @@ export function mutationSource(
           if (typeof a !== 'string' && typeof b !== 'string' && a.root === b.root) return a;
           throw new Error('Expected the same object identity on every return');
         }
-        for (const id of temporaries) {
+        for (const id of temporaries.keys()) {
           const left = scalar(yesScope.get(id)!),
             right = scalar(noScope.get(id)!);
           if (left !== right) env.set(id, select(left, right));
@@ -825,7 +853,8 @@ export function mutationSource(
             const callbackValue = 'callback$$' + next++;
             params.set(callbackValue, 'number');
             accesses?.add('this', notify.field, 'write');
-            aliases.write('this', notify.field, callbackValue);
+            const numeric = numericFields.get('this$' + notify.field);
+            aliases.write('this', notify.field, numeric ? scalar(capture(callbackValue, numeric)) : callbackValue);
             writes++;
           }
           continue;
@@ -865,12 +894,15 @@ export function mutationSource(
           node = node.right;
         }
         const value = scalar(capture(scalar(expression(node, env, 'body'))));
-        for (const target of targets.toReversed()) aliases.write(target.root, target.key, value);
+        for (const target of targets.toReversed()) {
+          const numeric = numericFields.get(target.root + '$' + target.key);
+          aliases.write(target.root, target.key, numeric ? scalar(capture(value, numeric)) : value);
+        }
         writes += targets.length;
         continue;
       }
       if (ts.isIdentifier(left) && temporaries.has(left.text) && op === '=') {
-        env.set(left.text, capture(expression(right, env, 'body')));
+        env.set(left.text, capture(expression(right, env, 'body'), temporaries.get(left.text)));
         continue;
       }
       if (!['=', '+=', '-=', '*=', '/='].includes(op)) throw new Error('Unsupported assignment operator');
@@ -923,7 +955,7 @@ export function mutationSource(
         scratch.write(self.root, key, scalar(capture(rhs)), guard);
         continue;
       }
-      aliases.write(self.root, key, scalar(capture(rhs)));
+      aliases.write(self.root, key, scalar(capture(rhs, numericFields.get(self.root + '$' + key))));
       writes++;
     }
     if (fragment) return env.get('this')!;
@@ -1026,6 +1058,7 @@ export function mutationSource(
             undefined,
             voidEntry || ts.isSetAccessorDeclaration(method),
           ),
+      ts.isGetAccessorDeclaration(method) ? jsdocNumericName(ts.getJSDocReturnType(method)) : undefined,
     );
     if (result instanceof StringToken) throw new Error('String returns are unsupported');
     if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
@@ -1054,7 +1087,7 @@ export function mutationSource(
     for (const field of fields) {
       const id = obj + '$' + field;
       if (tokens.has(field)) stringInputs.add(id);
-      params.set(id, tokens.has(field) ? 'bigint' : 'number');
+      params.set(id, tokens.has(field) ? 'bigint' : (numericFields.get(id) ?? 'number'));
     }
   if (usage) accesses?.save(usage, name);
   if (stringInputs.size) for (const piece of statements) piece.stringInputs = stringInputs;

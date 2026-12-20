@@ -234,3 +234,78 @@ test('generated tests retain Object.is and signed integer zeros across promotion
   expect(result.tests).toContain('subject0(-0)');
   expect(result.tests).toContain('Object.is(result,');
 });
+
+test('checks concise JSDoc numbers across arrays, calls, returns, and local writes', async () => {
+  const file = fixture(
+    `
+    /**
+     * @param {readonly float32[]} samples
+     * @param {int} index
+     * @returns {float32}
+     * @requires 0 <= index && index < samples.length
+     * @ensures Object.is(result, samples[index])
+     */
+    export function sample(samples, index) { return samples[index]; }
+
+    /**
+     * @param {float32} x
+     * @returns {float64}
+     */
+    export function widen(x) { return x; }
+
+    /** @param {float64} x */
+    export function badCall(x) { return widen(x); }
+
+    /** @returns {int} */
+    export function badReturn() { return 1.5; }
+
+    export function badLocal() {
+      /** @type {float32} */
+      let x = 0;
+      x = 0.1;
+      return x;
+    }
+  `,
+    'js',
+  );
+  const result = await verify([file]);
+  expect(result.verified).toEqual(['sample', 'widen']);
+  expect(result.diagnostics.map((d) => d.message)).toEqual([
+    'Conversion to float32 loses precision. Use Math.fround',
+    'Conversion to int requires a safe integer',
+    'Conversion to float32 loses precision. Use Math.fround',
+  ]);
+});
+
+test('concise JSDoc types respect user typedefs and preserve TypeScript diagnostics', async () => {
+  const shadow = fixture(
+    `
+    /** @typedef {number} float32 */
+    /** @returns {float32} */
+    export function own() { return 0.1; }
+  `,
+    'js',
+  );
+  expect((await verify([shadow], { numericMode: 'float64' })).diagnostics).toEqual([]);
+  const typo = fixture(
+    `
+    /** @param {float32} x
+     * @returns {floot64} */
+    export function typo(x) { return x; }
+  `,
+    'js',
+  );
+  expect((await verify([typo])).diagnostics[0].message).toContain('floot64');
+});
+
+test.each(['uint8 | number', 'Alias'])('rejects unsupported nested numeric annotation %s', async (annotation) => {
+  const file = fixture(
+    `
+    /** @typedef {uint8} Alias */
+    /** @returns {${annotation}} */
+    export function bad() { return 256; }
+  `,
+    'js',
+  );
+  expect((await verify([file])).diagnostics[0]?.message).toContain('numeric annotation directly');
+});

@@ -11,6 +11,7 @@
   },
   "files": [
     "dist",
+    "jsdoc.d.ts",
     "contracts/*/index.d.ts"
   ],
   "type": "module",
@@ -19,6 +20,9 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./jsdoc": {
+      "types": "./jsdoc.d.ts"
     }
   },
   "publishConfig": {

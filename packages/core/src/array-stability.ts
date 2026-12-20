@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import type { Piece } from './mutation.js';
-import type { Methods } from './methods.js';
+import { rejectNumericProjection, type Methods } from './methods.js';
 
 // Each guarded read becomes a solver obligation over the current length
 // version. A fresh scalar replaces each potentially invalidated fact. This
@@ -206,6 +206,7 @@ export function guardedArraySource(
         }
         if (roots.has(e.expression.getText())) throw new Error('Cannot call array storage');
         const target = methods.method(owner, e.expression.name.text);
+        rejectNumericProjection(target);
         if (
           target.parameters.length !== args.length ||
           ts.getJSDocTags(target).some((t) => t.tagName.text === 'requires')

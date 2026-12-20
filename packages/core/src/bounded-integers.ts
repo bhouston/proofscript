@@ -1,7 +1,7 @@
 import { maximumProduct, minimumProduct, remainderLower, safeInterval } from './verified-arithmetic.js';
 import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
-import type { Methods } from './methods.js';
+import { rejectNumericProjection, type Methods } from './methods.js';
 import { singleExpression } from './contract-expression.js';
 import type { Piece } from './mutation.js';
 
@@ -93,6 +93,7 @@ export function boundedIntegers(fn: ts.FunctionDeclaration, tags: readonly ts.JS
     throw new Error('Unsupported bounded integer expression');
   }
   function run(target: ts.FunctionDeclaration, values: Value[]): Value {
+    rejectNumericProjection(target);
     if (
       ++calls > 32 ||
       !target.body ||

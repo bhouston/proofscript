@@ -14,6 +14,7 @@ import { contractPath, loadLibraries } from './library.js';
 import { lower } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
+import { withNumericTypes } from './jsdoc-numeric.js';
 import { annotate } from './jsdoc.js';
 import { guardExports } from './guards.js';
 import { emit } from './emit.js';
@@ -462,7 +463,7 @@ async function analyze(
         fields,
       );
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
-      if (!annotated) return original;
+      if (!annotated) return withNumericTypes(original);
       if ('message' in annotated) {
         jsErrors.set(path, annotated);
         if (config.isolated) return ts.createSourceFile(path, '', ts.ScriptTarget.ES2022, true);
@@ -471,7 +472,8 @@ async function analyze(
       js.set(path, annotated);
       parsed = annotated;
     }
-    const source = ts.createSourceFile(path, parsed.text, ts.ScriptTarget.ES2022, true);
+    const ast = ts.createSourceFile(path, parsed.text, ts.ScriptTarget.ES2022, true);
+    const source = path.endsWith('.js') ? withNumericTypes(ast) : ast;
     parsed.bind(source);
     return source;
   };

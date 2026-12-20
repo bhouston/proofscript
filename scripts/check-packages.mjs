@@ -19,6 +19,21 @@ try {
   const install = (tarball) => run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball]);
   install(tarballs[0]);
   const core = manifest('core');
+  copyFileSync('examples/sample.js', join(cwd, 'sample.js'));
+  run(process.execPath, [
+    resolve('node_modules/typescript/bin/tsc'),
+    '--noEmit',
+    '--checkJs',
+    '--target',
+    'es2022',
+    '--module',
+    'esnext',
+    '--moduleResolution',
+    'bundler',
+    '--types',
+    '@rattlescript/core/jsdoc',
+    'sample.js',
+  ]);
   copyFileSync('examples/discount.js', join(cwd, 'discount.js'));
   copyFileSync('examples/platform/buffer.rts', join(cwd, 'buffer.rts'));
   run(process.execPath, [

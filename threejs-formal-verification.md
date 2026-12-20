@@ -1,10 +1,20 @@
 # Three.js verification with RattleScript
 
-We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/2ee7771df08c842e66348ed889138ad0f882f606). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
+We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/909116b1bec78112f6d7727d5725dcaf84125792). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
 
 ## Declaration coverage and blocker tracking
 
 Run `pnpm check:three` with the pinned submodule. Open `coverage/three/index.html` to search for a declaration, filter by status or kind, expand directories and files, and follow links to exact source lines. CI publishes it in the `three-coverage` artifact alongside `results.json` (IDs, diagnostics and counts) and `changes.md` (gains and regressions).
+
+### Numeric JSDoc coverage
+
+[The numeric annotations](https://github.com/bhouston/three.js/pull/384) bring the total to **488 of 3,909 eligible declarations (12.5%)**, up 12 with no lost proofs. Of 4,720 inventory entries, 3,421 lack a substantive contract and 811 are excluded. All 14 changed source files retain the same executable code.
+
+The new proofs check the sign of the instance ID comparator for nonnegative safe integers, loop settings for the three supported animation modes, clear depth in [0, 1], byte-valued clear stencil inputs, five audio getters and three node getters. These are input assumptions. The proofs do not establish that callers always satisfy them. Reversing the ID comparison, storing repetitions as the loop mode or inverting clear depth each failed verification.
+
+Six existing proofs now cover `setXY`, `setXYZ` and `setXYZW` on both `BufferAttribute` and `InterleavedBufferAttribute` for any valid complete row in stable, unnormalized Float64Array storage. The layout must fit the requested components within the stride. Each proof checks the returned object, the written components and preservation of every other cell. Writing y into z failed both `setXYZ` checks. Float32 storage and normalized conversions remain outside these proofs.
+
+### Previous coverage
 
 [Box contracts](https://github.com/bhouston/three.js/pull/382) and [the expanded annotation set](https://github.com/bhouston/three.js/pull/383) added **46 direct proofs across 28 files** with no lost proofs and no changes to executable Three.js code. At 2ee7771, 476 of 3,909 eligible declarations verify (12.2%). Of 4,720 inventory entries, 3,433 lack a substantive contract and 811 are excluded.
 
@@ -310,7 +320,7 @@ At [fe7b821](https://github.com/bhouston/three.js/tree/fe7b82131b5d96c7e8052ec08
 | `lights/SpotLight.js`           | 2 / 2 accessors   | 2              | Power and intensity conversion formulas                                         |
 | `lights/RectAreaLight.js`       | 2 / 2 accessors   | 4              | Overflow handling and preservation of both dimensions                           |
 
-The attribute contracts assume a stable Float64Array with two four-component vertices, index 1 and normalization disabled. Generic component access selects component 2. The checks cover reads, scalar writes, and XY, XYZ and XYZW writes. No neighboring component was corrupted under those assumptions. Float32 rounding, normalization and arbitrary strides still need separate proofs.
+The original attribute contracts assumed a stable Float64Array with two four-component vertices, index 1 and normalization disabled. Generic component access selects component 2. The checks cover reads, scalar writes, and XY, XYZ and XYZW writes. No neighboring component was corrupted under those assumptions. The six multi-component write proofs now cover symbolic layouts as described above. The read and scalar write checks retain their fixed layouts.
 
 ### Spline cancellation and signed zero
 
@@ -387,7 +397,7 @@ At [5fbb93e](https://github.com/bhouston/three.js/tree/5fbb93e4050c13fc874f58dea
 
 **Alignment domain.** The direct length functions accept integers from zero through 4,294,967,295 in these proofs. The vector calculation covers counts through 4,000,000 and lengths through 1,024. These conservative bounds let the checker discharge both helper preconditions and prove that every intermediate is a safe integer. RattleScript verifies minimal four-unit stride padding and sixteen-unit total padding. This does not certify a complete GPU layout standard or the size limits of a particular device.
 
-**Interleaved storage.** The checked layout is a stable 12-cell Float64Array with stride six, offset one and four components per vertex, with normalization disabled. Index one selects the second vertex. Generic component access selects component two. Every contract checks the return value and all twelve cells, including padding on each side. Dropping or shifting the offset in checker fixtures failed the contract.
+**Interleaved storage.** The original checked layout was a stable 12-cell Float64Array with stride six, offset one and four components per vertex, with normalization disabled. Index one selects the second vertex. Generic component access selects component two. Every contract checks the return value and all twelve cells, including padding on each side. Dropping or shifting the offset in checker fixtures failed the contract.
 
 **Update ranges.** A structural rule checks the exact array operation. The symbolic proof checks the stored start and count. Existing entries survive a push, and clearing sets the same list's length to zero. This assumes a writable ordinary dense array and room to append. A fixture swapping the two parameters failed. The checked Three.js methods passed. Validation of user-supplied offsets and counts, texture row packing and actual GPU transfers remain open.
 
@@ -419,7 +429,7 @@ For the smootherstep witness at 0152311, add `@requires x === 0.999999 && min ==
 
 ## Ray.intersectsPlane misses a forward hit
 
-The [pinned method](https://github.com/bhouston/three.js/blob/2ee7771df08c842e66348ed889138ad0f882f606/src/math/Ray.js) compares the product of the slope and the distance to zero. A ray from `(1e-300, 0, 0)` with direction `(-1e-300, 1, 0)` meets the plane x = 0 at parameter 1. The direction has binary64 length 1. The product rounds to negative zero, so `intersectsPlane` says false. On the same inputs `distanceToPlane` returns 1 and `intersectPlane` returns `(0, 1, 0)`.
+The [pinned method](https://github.com/bhouston/three.js/blob/909116b1bec78112f6d7727d5725dcaf84125792/src/math/Ray.js) compares the product of the slope and the distance to zero. A ray from `(1e-300, 0, 0)` with direction `(-1e-300, 1, 0)` meets the plane x = 0 at parameter 1. The direction has binary64 length 1. The product rounds to negative zero, so `intersectsPlane` says false. On the same inputs `distanceToPlane` returns 1 and `intersectPlane` returns `(0, 1, 0)`.
 
 The arithmetic contract passes. A fixed-input guarantee requiring a hit fails on the original method body. [The regression check](scripts/check-three-regressions.ts) runs both the independent solver query and the three Node calls. Comparing the two signs directly would avoid this underflow. The fork still contains the bug.
 

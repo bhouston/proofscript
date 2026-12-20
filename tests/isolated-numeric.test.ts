@@ -1,0 +1,127 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-isolated-numeric-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+let index = 0;
+function check(source: string) {
+  const path = join(directory, `case${++index}.js`);
+  writeFileSync(path, source);
+  return verify([path], { isolated: true, numericMode: 'float64' });
+}
+test('isolated numeric input fields and parameters retain their declared domains', async () => {
+  expect(
+    await check(`class Sample {
+    /** @type {int} */
+    index = 0;
+    /** @param {float32} x
+     * @returns {float32}
+     * @ensures Number.isSafeInteger(this.index) && Object.is(result, Math.fround(x))
+     */
+    sample(x) { return x; }
+  }`),
+  ).toEqual({ verified: ['Sample.sample'], diagnostics: [] });
+});
+test('check every numeric field write even when overwritten', async () => {
+  const source = `class Sample {
+    constructor(){
+      /** @type {float32} */
+      this.x = 0;
+    }
+    /** @param {float64} x
+     * @ensures result === this
+     */
+    set(x) { this.x = Math.fround(x); this.x = 0; return this; }
+  }`;
+  expect(await check(source)).toEqual({ verified: ['Sample.set'], diagnostics: [] });
+  expect((await check(source.replace('Math.fround(x)', 'x'))).diagnostics[0]?.message).toMatch(/loses precision/);
+});
+test('check numeric local writes in mutating methods', async () => {
+  const source = `class Sample {
+    /** @param {float64} x
+     * @ensures result === this
+     */
+    set(x) {
+      /** @type {int} */
+      let i = 0;
+      i = x;
+      this.x = i;
+      return this;
+    }
+  }`;
+  expect((await check(source)).diagnostics[0]?.message).toMatch(/integer/i);
+});
+
+test('checked method calls enforce numeric domains rather than assuming them', async () => {
+  const source = `class Bucket {
+    /** @param {uint8} x */
+    store(x) { this.x = x; return this; }
+    /** @param {uint8} x
+     * @ensures result === this
+     */
+    set(x) { return this.store(x); }
+  }`;
+  expect(await check(source)).toEqual({ verified: ['Bucket.set'], diagnostics: [] });
+  expect((await check(source.replace('store(x);', 'store(x+1);'))).diagnostics[0]?.counterexample).toMatchObject({
+    x: '255',
+  });
+});
+test('typed method return values are obligations', async () => {
+  const source = `class Bucket {
+    /** @param {uint8} x
+     * @returns {uint8}
+     * @ensures result > 0
+     */
+    next(x) { return x+1; }
+  }`;
+  expect((await check(source)).diagnostics[0]?.counterexample).toMatchObject({ x: '255' });
+});
+
+test('standalone and isolated method signatures preserve readonly element types', async () => {
+  const source = `/** @param {readonly uint8[]} bytes
+  * @param {NonNegativeInteger} index
+  * @requires index < bytes.length
+  * @ensures result <= 255
+  */
+ get(bytes,index) { return bytes[index]; }`;
+  for (const text of ['class Bucket {\n' + source + '}', source.replace('get(bytes', 'function get(bytes')]) {
+    expect((await check(text)).diagnostics).toEqual([]);
+    expect((await check(text.replace('uint8', 'uint32'))).diagnostics[0]?.message).toBe('Postcondition failed');
+  }
+});
+test('specialized projections reject numeric annotations they cannot enforce', async () => {
+  const source = `class Mask {
+  /** @param {number} index
+   * @returns {uint8}
+   * @ensures result === (1 << index)
+   */
+  set(index){return 1 << index;}
+ }`;
+  expect((await check(source)).diagnostics[0]?.message).toMatch(/specialized projection/);
+  expect((await check('/** @typedef {number} uint8 */\n' + source)).diagnostics[0]?.message).toMatch(
+    /Shadowed numeric type/,
+  );
+});
+
+test('getter, setter, and field annotations agree at a byte boundary', async () => {
+  const source = `class Channel {
+    /** @type {uint8} */
+    red = 0;
+    /** @returns {uint8}
+     * @ensures result === this.red
+     */
+    get value() { return this.red; }
+    /** @param {uint8} x
+     * @ensures this.red === x
+     */
+    set value(x) { this.red = x; }
+  }`;
+  expect(await check(source)).toEqual({ verified: ['Channel.get.value', 'Channel.set.value'], diagnostics: [] });
+  expect(
+    (await check(source.replace('@param {uint8}', '@param {uint32}'))).diagnostics[0]?.counterexample,
+  ).toBeDefined();
+  expect((await check(source.replace('@type {uint8}', '@type {uint32}'))).diagnostics[0]?.counterexample).toBeDefined();
+});
