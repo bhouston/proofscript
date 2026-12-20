@@ -76,7 +76,7 @@ test.each([
   'lemma function nothing():void {}',
   'lemma function bad():void ensures true; { assert false; }',
   'lemma function rec():void ensures true; { rec(); }',
-  'lemma function rec():void ensures true; decreases 0; {}',
+  'lemma function rec():void ensures true; decreases 0; { rec(); }',
   'lemma function f():void ensures true; {g();} lemma function g():void ensures true; {f();}',
   'function g():boolean {return true;} lemma function f():void ensures true; {assert g();}',
   growth + 'function f():boolean { return growth(0n) === undefined; }',
@@ -92,4 +92,37 @@ test('reviews only executable return values when a module contains lemmas', asyn
   const report = await reviewContracts(['examples/native/stride.pts']);
   expect(report.diagnostics).toEqual([]);
   expect([...new Set(report.review.map((item) => item.name))]).toEqual(['lastComponent']);
+});
+
+const induction = readFileSync('examples/native/monotone.pts', 'utf8');
+
+test('proves monotonicity by direct induction and erases the recursive proof', async () => {
+  const { diagnostics, verified, outputs } = await build(induction);
+  expect(diagnostics).toEqual([]);
+  expect(verified).toEqual(['monotone', 'prefixProduct']);
+  const { javascript, declarations } = outputs[0];
+  expect(javascript + declarations).not.toContain('monotone');
+  const { prefixProduct } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
+  expect(prefixProduct(3n, 10n ** 20n)).toBe(12n);
+});
+
+test.each([
+  ['decreases j;', '', 'Recursive call to monotone requires decreases'],
+  ['decreases j;', 'decreases -j;', 'Function measure may be negative'],
+  ['j - 1n', 'j', 'Recursive call did not strictly decrease'],
+  ['j - 1n', 'j + 1n', 'Recursive call did not strictly decrease'],
+  ['j - 1n', 'j - 2n', 'Precondition failed calling monotone'],
+  ['<= j *', '< j *', 'Postcondition failed'],
+])('rejects invalid induction replacing %s with %s and blocks callers', async (from, to, message) => {
+  const report = await build(induction.replace(from, to));
+  expect(report.diagnostics.map((d) => d.message)).toEqual([message, 'Unverified callee monotone']);
+  expect(report.outputs).toEqual([]);
+});
+
+test('rejects cyclic lemma dependencies even with measures', async () => {
+  const report = await build(`
+    lemma function a():void ensures true; decreases 1; { b(); }
+    lemma function b():void ensures true; decreases 0; { a(); }
+  `);
+  expect(report.diagnostics[0]?.message).toContain('Mutual recursion');
 });
