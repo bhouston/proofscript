@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { resolve, dirname, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defineCommand } from 'yargs-file-commands';
@@ -20,7 +20,7 @@ export const command = defineCommand({
       const tests = numericTests(
         report,
         './' +
-          relative(dirname(resolve(genTests)), file)
+          relative(realpathSync(dirname(resolve(genTests))), realpathSync(file))
             .split(sep)
             .map(encodeURIComponent)
             .join('/'),

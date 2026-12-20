@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defineCommand } from 'yargs-file-commands';
@@ -19,7 +19,7 @@ export const command = defineCommand({
       if (!genTests.endsWith('.mjs') || genTests.startsWith('-')) throw new Error('Expected a .mjs test path');
       const specifier =
         './' +
-        relative(dirname(resolve(genTests)), file)
+        relative(realpathSync(dirname(resolve(genTests))), realpathSync(file))
           .split(sep)
           .map(encodeURIComponent)
           .join('/');
