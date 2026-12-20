@@ -25,3 +25,28 @@ test('width and domain boundaries include a three-byte unencoded read', () => {
   expect(withinDomain(-1, 255, 0, 255)).toBe(false);
   expect(withinDomain(0, 256, 0, 255)).toBe(false);
 });
+
+test('typed stores reject misaligned or invalid operations before modifying the backing store', () => {
+  expect(() => new TypedStore('toString' as never, 8)).toThrow('Unsupported typed view format');
+  expect(() => new TypedStore('Int32', 5)).toThrow('Unaligned store');
+  const store = new TypedStore('Int32', 8);
+  expect(store.read(0)).toBe(0);
+  store.write(0, 42);
+  expect(() => store.read(1)).toThrow('Unaligned read');
+  expect(() => store.write(1, 7)).toThrow('Unaligned write');
+  expect(() => store.view(0, 0.5)).toThrow('Invalid typed view layout');
+  for (const value of [NaN, -1.1, 1.1]) expect(() => store.write(0, value, true)).toThrow('Invalid normalized value');
+  expect(store.read(0)).toBe(42);
+});
+
+test('integer writes match native truncation, wraparound and nonfinite conversion', () => {
+  for (const format of ['Int8', 'Uint8'] as const) {
+    const view = new TypedStore(format, 1).view();
+    const native = format === 'Int8' ? new Int8Array(1) : new Uint8Array(1);
+    for (const value of [-257.1, -128, -1, 128, 255, 256, Infinity, NaN]) {
+      native[0] = value;
+      view.put(0, value);
+      expect(view.get(0)).toBe(native[0]);
+    }
+  }
+});
