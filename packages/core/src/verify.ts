@@ -697,5 +697,4 @@ export {
   type Binary64Range,
   type NumericHazard,
 } from './bounds.js';
-export { verifyComponentStore, type ComponentLayout } from './component-store.js';
 export { TypedStore, TypedView, type ViewFormat } from './typed-view.js';

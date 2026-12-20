@@ -390,7 +390,7 @@ At [f69644d](https://github.com/bhouston/three.js/tree/f69644dc618a70d2472602839
 
 ### Symbolic component writes (#111)
 
-Run `pnpm exec vitest run tests/component-store.test.ts` against the pinned fork. The dedicated `verifyComponentStore` API checks the actual `BufferAttribute.setComponent` and `InterleavedBufferAttribute.setComponent` bodies for every complete row and legal component in the unnormalized case. It proves safe integer arithmetic, the destination address and preservation at arbitrary other backing-store positions. Both methods already had fixed-layout contracts, so this strengthens two proofs without adding declarations. An off-by-one address and a transient overflowing addition fail. A second write is rejected as unsupported.
+Run `pnpm exec vitest run tests/component-store.test.ts` against the pinned fork. A width-one strided store contract, `stridedFloat64(view, stride, offset + component, 1, index)`, checks the actual `BufferAttribute.setComponent` and `InterleavedBufferAttribute.setComponent` bodies for every complete row and legal component in the unnormalized case. It proves safe integer arithmetic, the destination address and preservation at arbitrary other backing-store positions. Both methods already had fixed-layout contracts, so this strengthens two proofs without adding declarations. An off-by-one address, a transient overflowing addition and a second write fail.
 
 Runtime comparisons cover three (length, stride, offset, width) layouts (1, 1, 0, 1), (12, 6, 1, 3), and (35, 7, 5, 2), including nonzero byte offsets, Float32 rounding and normalized integer stores. Independent typed-array tests compare overlapping bulk copies with Node. These checks found no new fork bug.
 
