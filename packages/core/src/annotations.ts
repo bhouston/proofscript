@@ -15,6 +15,16 @@ export type float64 = number;
  * A number already rounded to binary32 precision. Use `Math.fround` to round a computed value.
  */
 export type float32 = number;
+/** A safe integer in [0, 255]. */
+export type uint8 = number;
+/** A safe integer in [0, 4294967295]. */
+export type uint32 = number;
+/** A safe integer greater than or equal to zero. */
+export type NonNegativeInteger = number;
+/** A finite binary64 number. */
+export type FiniteNumber = number;
+/** A binary64 number in [0, 1]. */
+export type NormalizedFloat = number;
 
 /**
  * Declare a precondition before the first executable statement.

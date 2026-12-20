@@ -29,6 +29,8 @@ export interface Assumptions extends Location {
     name: string;
     /** Internal type, such as bigint or float64. */
     sort: string;
+    /** Additional type predicate required on entry. */
+    refinement?: string;
     /** Array indices must all be present. */
     dense?: true;
     /** Array contents must remain unchanged during the call. */
@@ -135,8 +137,9 @@ export function collectAssumptions(
         ...(fn.callback
           ? [{ name: fn.callback, sort: fn.callbackContext ? 'GrowingStep<T>' : 'IncreasingBigInt' }]
           : []),
-        ...fn.params.map(({ name: parameter, sort }) => ({
+        ...fn.params.map(({ name: parameter, sort, refinement }) => ({
           name: parameter,
+          ...(refinement && { refinement }),
           sort,
           ...(isArray(sort) && { dense: true as const, stable: true as const }),
         })),

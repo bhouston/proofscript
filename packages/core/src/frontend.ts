@@ -1,3 +1,5 @@
+import { numericRefinement } from './numeric-refinement.js';
+import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { recordFields, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
@@ -87,27 +89,19 @@ interface Policy {
   defaultSort: Numeric;
 }
 function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker): Numeric | undefined {
-  if (
-    type &&
-    ts.isImportTypeNode(type) &&
-    ts.isLiteralTypeNode(type.argument) &&
-    ts.isStringLiteral(type.argument.literal) &&
-    type.argument.literal.text === '@rattlescript/core' &&
-    type.qualifier &&
-    ts.isIdentifier(type.qualifier)
-  ) {
-    const name = type.qualifier.text;
-    if (name === 'int') return 'number';
-    if (name === 'float64' || name === 'float32') return name;
+  switch (numericAnnotationName(type, checker)) {
+    case 'int':
+    case 'uint8':
+    case 'uint32':
+    case 'NonNegativeInteger':
+      return 'number';
+    case 'float32':
+      return 'float32';
+    case 'float64':
+    case 'FiniteNumber':
+    case 'NormalizedFloat':
+      return 'float64';
   }
-  if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
-  const binding = checker.getSymbolAtLocation(type.typeName)?.declarations?.[0];
-  if (!binding || !ts.isImportSpecifier(binding)) return;
-  const module = binding.parent.parent.parent.moduleSpecifier;
-  if (!ts.isStringLiteral(module) || module.text !== '@rattlescript/core') return;
-  const name = (binding.propertyName ?? binding.name).text;
-  if (name === 'int') return 'number';
-  if (name === 'float64' || name === 'float32') return name;
 }
 
 function numericDefaults(
@@ -123,6 +117,7 @@ function numericDefaults(
   function annotated(n: ts.Node): boolean {
     return (
       ((ts.isTypeReferenceNode(n) || ts.isImportTypeNode(n)) && !!annotationSort(n, checker)) ||
+      (ts.isVariableDeclaration(n) && !!annotationSort(ts.getJSDocType(n), checker)) ||
       !!ts.forEachChild(n, annotated)
     );
   }
@@ -140,7 +135,27 @@ function numericDefaults(
 }
 
 function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Sort {
-  return base === 'number' ? (annotationSort(type, checker) ?? policy.defaultSort) : base;
+  if (base !== 'number') return base;
+  if (!type) return policy.defaultSort;
+  const sort = annotationSort(type, checker);
+  if (sort) return sort;
+  // TS erases aliases and can collapse unions of numeric types to number.
+  // Do not silently drop a proof obligation in these unsupported forms.
+  const visited = new Set<ts.Node>();
+  function checkNested(node: ts.Node): void {
+    if (visited.has(node)) return;
+    visited.add(node);
+    if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) {
+      if (annotationSort(node, checker)) fail(node, 'Use a numeric annotation directly, without aliases or unions');
+      if (ts.isTypeReferenceNode(node)) {
+        const binding = checker.getSymbolAtLocation(node.typeName)?.declarations?.[0];
+        if (binding && ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
+      }
+    }
+    ts.forEachChild(node, checkNested);
+  }
+  checkNested(type);
+  return policy.defaultSort;
 }
 
 function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, policy: Policy): Param['sort'] {
@@ -348,6 +363,18 @@ function lowerBody(
   // A scalar refinement is a named predicate. Translate it into ordinary
   // obligations so calls, local writes and returns all use the same solver.
   function obligation(type: ts.TypeNode | undefined, name: string, at: ts.Node) {
+    const array =
+      type &&
+      ts.isTypeOperatorNode(type) &&
+      type.operator === ts.SyntaxKind.ReadonlyKeyword &&
+      ts.isArrayTypeNode(type.type)
+        ? type.type
+        : undefined;
+    const numericType = numericAnnotationName(array ? array.elementType : type, checker);
+    if (numericType) {
+      const expr = numericRefinement(numericType, name, location(at), !!array);
+      if (expr) return { expr, refinement: array ? numericType + '[]' : numericType };
+    }
     if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
     const predicate = refinement(declaration.getSourceFile(), type.typeName.text);
     if (!predicate) return;
@@ -835,7 +862,7 @@ function lowerBody(
         scope.set(name, sort);
         return write(
           { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr },
-          d.type,
+          annotation,
           name,
           d,
         );
@@ -872,7 +899,12 @@ function lowerBody(
           fail(node, 'Expected an integer literal increment');
         expr = { kind: 'binary', op: '+', left: expected(left, scope, sort), right: expr, loc };
       }
-      return write({ loc, kind: 'assign', name: left.text, expr }, binding.type, left.text, node);
+      return write(
+        { loc, kind: 'assign', name: left.text, expr },
+        binding.type ?? ts.getJSDocType(binding),
+        left.text,
+        node,
+      );
     }
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
@@ -899,11 +931,20 @@ function lowerBody(
   }
 
   for (const parameter of declaration.parameters) {
-    const required = obligation(parameter.type, parameterName(parameter).text, parameter);
-    if (required) fn.requires.push(required.expr);
+    const name = parameterName(parameter).text;
+    const required = obligation(parameter.type ?? ts.getJSDocType(parameter), name, parameter);
+    if (required) {
+      fn.requires.push(required.expr);
+      const input = fn.params.find((p) => p.name === name);
+      if (input) input.refinement = required.refinement;
+    }
   }
   const resultName = '#return';
-  const guarantee = obligation(declaration.type, resultName, declaration.type ?? declaration);
+  const guarantee = obligation(
+    declaration.type ?? ts.getJSDocReturnType(declaration),
+    resultName,
+    declaration.type ?? declaration,
+  );
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
   if (fn.spec) {
     const body = declaration.body!.statements;
@@ -1012,12 +1053,8 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
   }
   for (const specifier of clause.namedBindings.elements) {
     if (clause.isTypeOnly || specifier.isTypeOnly) {
-      if (
-        contracts &&
-        ['int', 'float64', 'float32', 'IncreasingBigInt', 'GrowingStep'].includes(
-          (specifier.propertyName ?? specifier.name).text,
-        )
-      )
+      const imported = (specifier.propertyName ?? specifier.name).text;
+      if (contracts && (knownNumericType(imported) || imported === 'IncreasingBigInt' || imported === 'GrowingStep'))
         continue;
       fail(specifier, 'Type imports are unsupported');
     }

@@ -1,3 +1,4 @@
+import { checkNumericBindings, jsdocNumericName } from './jsdoc-numeric.js';
 import { stringFields } from './string-tokens.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
@@ -22,8 +23,8 @@ export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
 }
 
 // Inline numeric record types describe stable storage, not class instances.
-function fieldType(type: ts.TypeNode | undefined): ClassRef | undefined {
-  if (!type || !ts.isTypeLiteralNode(type)) return namedType(type);
+function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined {
+  if (!type || !ts.isTypeLiteralNode(type)) return jsdocNumericName(type) ?? namedType(type);
   const record = new Set<string>();
   for (const field of type.members) {
     if (
@@ -214,7 +215,12 @@ export class Methods {
     const cls = this.classDeclaration(type);
     if (!cls) return;
     for (const m of cls.members) {
-      if (ts.isPropertyDeclaration(m) && m.name.getText() === key) return fieldType(ts.getJSDocType(m));
+      if (
+        ts.isPropertyDeclaration(m) &&
+        !m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.StaticKeyword) &&
+        m.name.getText() === key
+      )
+        return fieldType(ts.getJSDocType(m));
       if (!ts.isConstructorDeclaration(m)) continue;
       for (const s of m.body?.statements ?? []) {
         if (
@@ -244,7 +250,7 @@ export class Methods {
             entry.initializer.properties.filter((p) => p.name?.getText() === 'value').length !== 1
           )
             throw new Error('Expected an unambiguous data descriptor for ' + key);
-          return namedType(ts.getJSDocType(entry));
+          return fieldType(ts.getJSDocType(entry));
         }
         if (
           !ts.isExpressionStatement(s) ||
@@ -260,6 +266,7 @@ export class Methods {
 
 // Omitting declarations must not turn a local binding into a built-in.
 export function checkBindings(node: ts.Node): void {
+  if (ts.isSourceFile(node)) checkNumericBindings(node);
   if (
     ts.isIdentifier(node) &&
     /^(Math|Number|Object|NaN|Infinity|undefined)$/.test(node.text) &&
@@ -294,7 +301,7 @@ export function scalarDefault(p: ts.ParameterDeclaration) {
   const value = p.initializer;
   if (!value) return false;
   const kind = ts.getJSDocType(p)?.kind;
-  return kind === ts.SyntaxKind.NumberKeyword
+  return kind === ts.SyntaxKind.NumberKeyword || jsdocNumericName(ts.getJSDocType(p))
     ? ts.isNumericLiteral(value) ||
         (ts.isPrefixUnaryExpression(value) &&
           value.operator === ts.SyntaxKind.MinusToken &&
@@ -329,4 +336,26 @@ export function overloadDefault(target: ts.MethodDeclaration, id: string) {
     !ts.getJSDocTags(target).some((t) => t.tagName.text === 'requires')
   )
     return assign.right;
+}
+
+function hasNumericType(child: ts.Node): boolean {
+  return (ts.isTypeNode(child) && !!jsdocNumericName(child)) || !!ts.forEachChild(child, hasNumericType);
+}
+
+// Specialized projections replace ordinary JavaScript numeric values with
+// other representations. Reject annotations they cannot carry through.
+export function rejectNumericProjection(node: ts.Node, allowParams = false) {
+  function visit(child: ts.Node): void {
+    for (const tag of ts.getJSDocTags(child)) {
+      if (allowParams && ts.isJSDocParameterTag(tag)) continue;
+      if (hasNumericType(tag)) throw new Error('Numeric annotations are unsupported in this specialized projection');
+    }
+    ts.forEachChild(child, visit);
+  }
+  visit(node);
+  if (ts.isMethodDeclaration(node) && ts.isClassDeclaration(node.parent))
+    for (const member of node.parent.members) {
+      if (ts.isPropertyDeclaration(member)) visit(member);
+      if (ts.isConstructorDeclaration(member) && member.body) visit(member.body);
+    }
 }

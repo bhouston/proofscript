@@ -137,3 +137,10 @@ test('checks intermediate arithmetic and rejects unsupported effects', async () 
   ])
     expect((await check(change)).verified).toEqual([]);
 });
+
+test('checks numeric JSDoc in strided stores', async () => {
+  const source = vertex().replace('{number} index', '{NonNegativeInteger} index').replaceAll('{number}', '{float64}');
+  expect((await check(source.replaceAll('{float64}', '{float32}'))).diagnostics).toEqual([]);
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('] = y;', '] = x;'))).diagnostics[0]?.message).toBe('Postcondition failed');
+});

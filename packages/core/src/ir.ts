@@ -29,6 +29,7 @@ export interface Diagnostic extends Location {
   counterexample?: Record<string, string>;
 }
 export interface Param {
+  refinement?: string;
   range?: Range;
   name: string;
   sort: Sort | ArraySort;

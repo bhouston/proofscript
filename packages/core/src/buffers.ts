@@ -1,7 +1,7 @@
 import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
-import type { Methods } from './methods.js';
+import { rejectNumericProjection, type Methods } from './methods.js';
 import type { Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 
@@ -344,6 +344,7 @@ export function bufferSource(
       const base = owner.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
       if (!base || !ts.isIdentifier(base)) return fail('Expected a named base class');
       const target = methods.method({ file: m.getSourceFile(), name: base.text }, key);
+      rejectNumericProjection(target);
       if (target.parameters.length !== out.arguments.length) return fail('Wrong buffer helper arity');
       const frame: Frame = new Map();
       target.parameters.forEach((p, i) => {

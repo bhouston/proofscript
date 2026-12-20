@@ -1,3 +1,4 @@
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import { sequenceClass, sequenceMethod } from './sequence.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
@@ -10,7 +11,7 @@ import { stringDefault } from './string-tokens.js';
 import ts from 'typescript';
 import { stridedStore } from './strided-store.js';
 import { bufferSource } from './buffers.js';
-import { Methods, scalarDefault, hasMethodCall, checkBindings, namedType } from './methods.js';
+import { rejectNumericProjection, Methods, scalarDefault, hasMethodCall, checkBindings, namedType } from './methods.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import type { Parsed } from './syntax.js';
@@ -51,6 +52,7 @@ function methodSource(
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
   if (tags.some(isStridedLayout)) {
     if (!float64) return error(method.getStart(), 'Strided stores require float64 mode');
+    rejectNumericProjection(method, true);
     return stridedStore(method, name, tags, usage);
   }
   if (
@@ -58,13 +60,16 @@ function methodSource(
       (t) =>
         t.tagName.text === 'requires' && typeof t.comment === 'string' && /^(denseArray|typedView)\(/.test(t.comment),
     )
-  )
+  ) {
+    rejectNumericProjection(method);
     return guardedArraySource(method, name, tags, methods);
+  }
   const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
   let useTokens = tokens.size > 0;
   let invariant = methods.invariants({ file: source, name: owner }).length > 0;
   const objects = new Set(['this']);
   const params = new Map<string, string>();
+  let readonlyArray = false;
   for (const param of method.parameters) {
     const type = ts.getJSDocType(param);
     // Method contracts describe parameter values after defaults have been applied.
@@ -85,7 +90,17 @@ function methodSource(
     const id = param.name.text;
     const types = ts.isUnionTypeNode(type) ? type.types : [type];
     if (params.has(id) || objects.has(id)) return error(param.getStart(), 'Duplicate method parameter');
-    if (types.every((t) => ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName))) {
+    const numeric = jsdocNumericName(type);
+    if (numeric) params.set(id, numeric);
+    else if (
+      ts.isTypeOperatorNode(type) &&
+      type.operator === ts.SyntaxKind.ReadonlyKeyword &&
+      ts.isArrayTypeNode(type.type)
+    ) {
+      readonlyArray = true;
+      params.set(id, type.getText());
+    } else if (types.some((t) => jsdocNumericName(t))) return error(param.getStart(), 'Unsupported numeric union');
+    else if (types.every((t) => ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName))) {
       objects.add(id);
       for (const member of types) {
         const ref = namedType(member);
@@ -116,6 +131,7 @@ function methodSource(
     )
   ) {
     if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
+    rejectNumericProjection(method);
     return bufferSource(method, name, tags, params, error, methods, tokens);
   }
   if (
@@ -123,6 +139,7 @@ function methodSource(
       (t) => t.tagName.text === 'requires' && typeof t.comment === 'string' && t.comment.startsWith('writableRanges('),
     )
   ) {
+    rejectNumericProjection(method);
     if (!float64) return error(method.getStart(), 'Range lists require float64 mode');
     if (
       tags.some(
@@ -137,7 +154,10 @@ function methodSource(
     }
     return rangeListSource(method, name, tags, params, tokens);
   }
-  if (!useTokens && maskMethod(body, tags)) return bitwiseSource(method, name, tags, objects, params);
+  if (!useTokens && maskMethod(body, tags)) {
+    rejectNumericProjection(method);
+    return bitwiseSource(method, name, tags, objects, params);
+  }
   const last = body.statements.at(-1);
   if (
     useTokens ||
@@ -150,7 +170,7 @@ function methodSource(
           errorChecks.some((check) => new RegExp('\\b' + check + '\\s*\\(').test(String(t.comment)))),
     ) ||
     body.statements.some(ts.isSwitchStatement) ||
-    readsCell(body) ||
+    (!readonlyArray && readsCell(body)) ||
     hasMethodCall(body) ||
     (last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword)
   )
@@ -177,7 +197,19 @@ function methodSource(
           }
         }
         const field = path.replaceAll('.', '$');
-        params.set(field, 'number');
+        const [head, ...keys] = path.split('.');
+        let ref =
+          head === 'this'
+            ? { file: source, name: owner }
+            : namedType(ts.getJSDocType(method.parameters.find((p) => p.name.getText() === head)!));
+        let numeric: string | undefined;
+        for (const key of keys) {
+          if (numeric) throw new Error('Cannot read a field on a scalar');
+          const member = ref && methods.field(ref, key);
+          if (typeof member === 'string') numeric = member;
+          else ref = member;
+        }
+        params.set(field, numeric ?? 'number');
         const offset = base + node.getStart() - start;
         chars.splice(offset, field.length, ...field);
         return;
@@ -196,10 +228,10 @@ function methodSource(
   if (problem) return problem;
   if (usage) accesses?.save(usage, name);
   const type = ts.getJSDocReturnType(method);
-  if (type && !['number', 'boolean', 'bigint'].includes(type.getText()))
+  if (type && !jsdocNumericName(type) && !['number', 'boolean', 'bigint'].includes(type.getText()))
     return error(type.getStart(), 'Expected a scalar method result');
   const header = ['/**', ...Array.from(params, ([id, t]) => ' * @param {' + t + '} ' + id)];
-  if (type) header.push(' * @return {' + type.getText() + '}');
+  if (type) header.push(' * @return {' + (jsdocNumericName(type) ?? type.getText()) + '}');
   const slice = (from: number, to: number) => chars.slice(from - start, to - start).join('');
   return [
     { origin: start, text: header.join('\n') + '\n' },
@@ -288,6 +320,11 @@ export function isolate(
           (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),
         )
       ) {
+        try {
+          rejectNumericProjection(statement);
+        } catch (e) {
+          return error(statement.getStart(), (e as Error).message);
+        }
         const parts = arrayReduction(statement, tags, float64, error);
         if (!Array.isArray(parts)) return parts;
         pieces.push(...parts);
@@ -327,6 +364,7 @@ export function isolate(
       )
     ) {
       try {
+        rejectNumericProjection(statement);
         pieces.push(...sequenceClass(statement, classTags, contracts));
       } catch (e) {
         return error(statement.getStart(), (e as Error).message);

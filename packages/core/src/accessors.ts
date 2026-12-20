@@ -1,3 +1,4 @@
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 
 export type Accessor = ts.GetAccessorDeclaration | ts.SetAccessorDeclaration;
@@ -33,10 +34,10 @@ export function accessorParameters(member: Accessor) {
       !ts.isIdentifier(p.name) ||
       p.initializer ||
       p.dotDotDotToken ||
-      ts.getJSDocType(p)?.kind !== ts.SyntaxKind.NumberKeyword
+      (ts.getJSDocType(p)?.kind !== ts.SyntaxKind.NumberKeyword && !jsdocNumericName(ts.getJSDocType(p)))
     )
       throw new Error('Expected one numeric setter parameter');
-    params.set(p.name.text, 'number');
+    params.set(p.name.text, jsdocNumericName(ts.getJSDocType(p)) ?? 'number');
   }
   const locals = new Set(params.keys());
   function arithmetic(node: ts.Expression): boolean {

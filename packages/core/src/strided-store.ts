@@ -1,3 +1,4 @@
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import type { Piece } from './mutation.js';
@@ -75,16 +76,19 @@ export function stridedStore(
   requirements.push(offset + ' + ' + width + 'n <= ' + stride);
   const values = new Set<string>();
   for (const p of method.parameters) {
+    const numeric = jsdocNumericName(ts.getJSDocType(p));
     if (
       !ts.isIdentifier(p.name) ||
       p.dotDotDotToken ||
       p.initializer ||
-      ts.getJSDocType(p)?.kind !== ts.SyntaxKind.NumberKeyword ||
+      (ts.getJSDocType(p)?.kind !== ts.SyntaxKind.NumberKeyword && !numeric) ||
       values.has(p.name.text)
     )
       throw new Error('Expected simple numeric store parameters');
     values.add(p.name.text);
-    if (p.name.text !== index) params.set(p.name.text, 'number');
+    if (p.name.text !== index) params.set(p.name.text, numeric ?? 'number');
+    else if (numeric && !['NonNegativeInteger', 'int', 'float64'].includes(numeric))
+      throw new Error('The layout index must admit all nonnegative safe integers');
   }
   if (!values.delete(index)) throw new Error('Expected a row index parameter');
   const post = clauses.find((c) => c.kind === 'ensures' && c.text.startsWith('writesRow('));
