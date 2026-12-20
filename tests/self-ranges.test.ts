@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { fitsWindow, withinDomain, validReadWidth, validEncodingWidth } from '../packages/core/src/verified-ranges.js';
-import { TypedStore } from '@rattlescript/core';
+import { TypedStore } from '../packages/core/src/index.js';
 
 test('windows agree with exact arithmetic even at the safe integer limit', () => {
   const max = Number.MAX_SAFE_INTEGER;

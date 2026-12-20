@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { verify, verifyWithEvidence } from '@rattlescript/core';
+import { verify, verifyWithEvidence } from '../packages/core/src/index.js';
 
 const file = 'packages/core/src/verified-arithmetic.js';
 const options = { approvedContracts: [], requireCertificates: true };

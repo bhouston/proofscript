@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { generateLinearProof, replayLinearProof, verify } from '@rattlescript/core';
+import { generateLinearProof, replayLinearProof, verify } from '../packages/core/src/index.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'replay-linear-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -69,4 +69,32 @@ test('unsupported nonlinear proof generation reports the gap and publishes no pa
   const report = await generateLinearProof([file]);
   expect(report.proof).toBeUndefined();
   expect(report.diagnostics[0].message).toContain('Unsupported linear proof step');
+});
+
+test('malformed proof headers identify errors even without a source path', async () => {
+  const format = 'rattlescript-linear-v1';
+  for (const input of [null, 'proof', { format: 'future' }, { format }, { format, steps: {} }]) {
+    expect(await replayLinearProof([], input)).toMatchObject({
+      verified: [],
+      diagnostics: [{ file: '<proof>', message: 'Unsupported linear proof format' }],
+    });
+  }
+});
+
+test('replay validates branch and row dimensions before accepting a witness', async () => {
+  const files = program(0);
+  const { proof } = await generateLinearProof(files);
+  const step = proof!.steps.find((s) => s.rule === 'linear-combination' && s.weights.length > 0);
+  if (step?.rule !== 'linear-combination') throw new Error('Missing witness');
+  const replace = async (patch: object) => {
+    const steps = proof!.steps.map((s) => (s === step ? { ...s, ...patch } : s));
+    return (await replayLinearProof(files, { ...proof, steps })).diagnostics[0]?.message;
+  };
+  const [row, ...rest] = step.weights;
+  for (const weights of [null, [], [null, ...rest], [[...row, '0'], ...rest], [row.map(Number), ...rest]]) {
+    expect(await replace({ weights })).toContain('Invalid linear proof weights');
+  }
+  for (const change of [{ file: '' }, { name: '' }, { goal: -1 }, { formulas: null }, { formulas: [] }]) {
+    expect(await replace(change)).toContain('Stale proof step');
+  }
 });
