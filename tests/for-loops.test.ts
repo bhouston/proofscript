@@ -1,0 +1,326 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { compile, verify } from '../packages/core/src/verify.js';
+
+// Counted for loops lower to `let i = a; while (test) { body; update }` and
+// for...of loops to a hidden index loop. Each counterexample below would pass
+// if that lowering were wrong.
+const dir = mkdtempSync(join(tmpdir(), 'rattle-for-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+function fixture(text: string, ext = 'ts') {
+  const file = join(dir, 'input' + ++id + '.' + ext);
+  writeFileSync(file, text);
+  return file;
+}
+const prelude = "import { decreases, ensures, forall, invariant, requires } from '@rattlescript/core';\n";
+async function check(body: string) {
+  const report = await verify([fixture(prelude + body)]);
+  return {
+    verified: report.verified,
+    diagnostics: report.diagnostics.map(({ line, column, message }) => ({ line, column, message })),
+  };
+}
+
+test.each([
+  [
+    'a canonical scan infers its bounds and progress',
+    `export function f(xs: readonly number[]): number {
+      ensures((r: number) => -1 <= r && r < xs.length);
+      for (let i = 0; i < xs.length; i++) {
+        if (xs[i] === 3) return i;
+      }
+      return -1;
+    }`,
+  ],
+  [
+    'the update runs after the body',
+    `export function f(n: number): number {
+      requires(n >= 0);
+      let last = -1;
+      for (let i = 0; i < n; i++) {
+        invariant(0 <= i && i <= n && last === i - 1);
+        last = i;
+      }
+      return last;
+    }`,
+  ],
+  [
+    'a stride infers its remainder',
+    `export function f(xs: readonly number[]): number {
+      requires(xs.length % 3 === 0);
+      let t = 0;
+      for (let i = 0; i < xs.length; i += 3) {
+        if (xs[i + 2] === 0) t = 1;
+      }
+      return t;
+    }`,
+  ],
+  [
+    'a bigint counter counts down with explicit clauses',
+    `export function f(n: bigint): bigint {
+      requires(n >= 0n);
+      let t = 0n;
+      for (let i = n; i > 0n; i--) {
+        invariant(0n <= i && i <= n);
+        decreases(i);
+        t += i;
+      }
+      return t;
+    }`,
+  ],
+  [
+    'a counter reaches MAX_SAFE_INTEGER without overflow',
+    `export function f(): number {
+      for (let i = 0; i < 9007199254740991; i++) {}
+      return 0;
+    }`,
+  ],
+  [
+    'sequential and nested loops reuse names',
+    `export function f(xs: readonly bigint[], ys: readonly bigint[]): bigint {
+      let t = 0n;
+      for (let i = 0; i < xs.length; i++) {}
+      for (let i = 0; i < xs.length; i++) {
+        for (const [j, y] of ys.entries()) {
+          t += xs[i] * y;
+        }
+      }
+      for (const x of xs) {
+        for (const y of ys) {
+          t += x * y;
+        }
+      }
+      return t;
+    }`,
+  ],
+  [
+    'for...of entries bound the index so invariants can use it',
+    `export function f(xs: readonly number[]): number {
+      requires(xs.length <= 1000 && forall(0, xs.length, (j) => 0 <= xs[j] && xs[j] <= 100));
+      ensures((r: number) => 0 <= r && r <= 100 * xs.length);
+      let t = 0;
+      for (const [i, x] of xs.entries()) {
+        invariant(0 <= t && t <= 100 * i);
+        t += x;
+      }
+      return t;
+    }`,
+  ],
+])('verifies when %s', async (_, body) => {
+  expect((await check(body)).diagnostics).toEqual([]);
+});
+
+test.each([
+  [
+    'reading xs[i] under i <= xs.length',
+    `export function f(xs: readonly number[]): number {
+      for (let i = 0; i <= xs.length; i++) {
+        invariant(0 <= i && i <= xs.length + 1);
+        decreases(xs.length + 1 - i);
+        if (xs[i] === 3) return i;
+      }
+      return -1;
+    }`,
+    { line: 6, column: 13, message: 'Array index out of bounds' },
+  ],
+  [
+    'a loop without an update',
+    `export function f(n: number): number {
+      requires(n >= 0);
+      for (let i = 0; i < n; ) {}
+      return 0;
+    }`,
+    {
+      line: 4,
+      column: 23,
+      message: 'Supply an explicit loop decreases clause (Loop measure did not strictly decrease)',
+    },
+  ],
+  [
+    'an invariant that holds only if the update ran first',
+    `export function f(n: number): number {
+      requires(n >= 0);
+      let last = 0;
+      for (let i = 0; i < n; i++) {
+        invariant(0 <= i && i <= n && last === i);
+        last = i;
+      }
+      return last;
+    }`,
+    { line: 6, column: 19, message: 'Loop invariant not preserved' },
+  ],
+  [
+    'an early return that breaks the postcondition',
+    `export function f(xs: readonly number[]): number {
+      ensures((r: number) => r === -1 || (0 <= r && r < xs.length));
+      for (let i = 0; i < xs.length; i++) {
+        if (xs[i] === 3) return i + 1;
+      }
+      return -1;
+    }`,
+    { line: 3, column: 30, message: 'Postcondition failed' },
+  ],
+  [
+    'an update past MAX_SAFE_INTEGER',
+    `export function f(): number {
+      for (let i = 0; i <= 9007199254740991; i++) {
+        invariant(0 <= i && i <= 9007199254740991);
+        decreases(9007199254740991 - i);
+      }
+      return 0;
+    }`,
+    { line: 3, column: 46, message: 'Unsafe integer arithmetic' },
+  ],
+  [
+    'a wrong for...of sum invariant',
+    `export function f(xs: readonly number[]): number {
+      requires(xs.length <= 1000 && forall(0, xs.length, (j) => 0 <= xs[j] && xs[j] <= 100));
+      let t = 0;
+      for (const [i, x] of xs.entries()) {
+        invariant(0 <= t && t <= 99 * i);
+        t += x;
+      }
+      return t;
+    }`,
+    { line: 6, column: 19, message: 'Loop invariant not preserved' },
+  ],
+  [
+    'a for...of sum that can overflow',
+    `export function f(xs: readonly number[]): number {
+      let t = 0;
+      for (const x of xs) {
+        t += x;
+      }
+      return t;
+    }`,
+    { line: 5, column: 9, message: 'Unsafe integer arithmetic' },
+  ],
+  [
+    'a nested loop whose inner index escapes the outer bound',
+    `export function f(xs: readonly number[]): number {
+      let t = 0;
+      for (let i = 0; i < xs.length; i++) {
+        for (let j = 0; j <= i; j++) {
+          invariant(0 <= j && j <= i + 1);
+          decreases(i + 1 - j);
+          if (xs[j + 1] === 0) t = 1;
+        }
+      }
+      return t;
+    }`,
+    { line: 8, column: 15, message: 'Array index out of bounds' },
+  ],
+])('rejects %s', async (_, body, diagnostic) => {
+  const report = await check(body);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toContainEqual(diagnostic);
+});
+
+test.each([
+  ['for (const k in xs) {}', 'for...in is unsupported. Use for...of over a readonly array or a counted for loop'],
+  [
+    'for (const x of [1, 2]) {}',
+    'for...of is only supported over a readonly array parameter. Strings, Maps, Sets and other iterables are unsupported',
+  ],
+  ['for (let x of xs) {}', 'Expected for (const x of xs) or for (const [i, x] of xs.entries())'],
+  ['for (const [i] of xs.entries()) {}', 'Expected for (const [i, x] of xs.entries()) over a readonly array parameter'],
+  ['for (const x of xs) { invariant(x >= 0); }', "Unknown or unsupported variable 'x'"],
+  ['for (const x of xs) n = x;', 'Unsupported for without a block'],
+  ['for (const n of xs) {}', 'Shadowing is unsupported'],
+  ['for (let i = 0; ; i++) {}', 'Unsupported for loop without a condition'],
+  ['for (n = 0; n < 2; n++) {}', 'Expected a let declaration in the for initializer'],
+  ['for (let i = 0; i < 2; f(xs)) {}', 'Expected an update such as i++, i--, i += c or i -= c'],
+  [
+    'for (let i = 0; i < 2; i++) { continue; }',
+    'Unsupported statement: ContinueStatement. Put requires, ensures and decreases first.',
+  ],
+  [
+    'for (let i = 0; i < 2; i++) { break; }',
+    'Unsupported statement: BreakStatement. Put requires, ensures and decreases first.',
+  ],
+])('rejects %s', async (loop, message) => {
+  const report = await check(`export function f(xs: readonly number[]): number {
+      let n = 0;
+      ${loop}
+      return n;
+    }`);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
+});
+
+test('native clauses attach to for loops and the emitted JavaScript keeps them', async () => {
+  const path = fixture(
+    `export function sum(xs: readonly number[]): number
+  requires xs.length <= 1000 && forall(0, xs.length, j => 0 <= xs[j] && xs[j] <= 100);
+  ensures 0 <= result && result <= 100 * xs.length;
+{
+  let t = 0;
+  for (const [i, x] of xs.entries())
+    invariant 0 <= t && t <= 100 * i;
+  {
+    t += x;
+  }
+  return t;
+}
+
+export function evens(n: number): number
+  requires 0 <= n && n <= 1000;
+  ensures result <= n;
+{
+  let c = 0;
+  for (let i = 0; i < n; i += 2)
+    invariant 0 <= i && i - 1 <= n && i % 2 === 0;
+    invariant 0 <= c && 2 * c <= i;
+    decreases n - i;
+  {
+    c++;
+  }
+  return c;
+}
+
+export function positives(xs: readonly bigint[]): bigint
+  ensures result >= 0n;
+{
+  let c = 0n;
+  for (const x of xs)
+    invariant c >= 0n;
+  {
+    if (x > 0n) c++;
+  }
+  return c;
+}`,
+    'rts',
+  );
+  const result = await compile([path]);
+  expect(result.diagnostics).toEqual([]);
+  const js = result.outputs[0]!.javascript;
+  expect(js).toContain('for (const [i, x] of xs.entries())');
+  expect(js).toContain('for (let i = 0; i < n; i += 2)');
+  expect(js).not.toContain('invariant');
+  const { sum, evens, positives } = await import('data:text/javascript,' + encodeURIComponent(js));
+  expect(sum([1, 2, 3])).toBe(6);
+  expect(evens(5)).toBe(3);
+  expect(positives([1n, 0n, 2n])).toBe(2n);
+
+  const wrong = await verify([
+    fixture(
+      `export function f(n: number): number
+  requires 0 <= n;
+{
+  let c = 0;
+  for (let i = 0; i < n; i++)
+    invariant 0 <= i && i <= n && c === i + 1;
+  {
+    c++;
+  }
+  return c;
+}`,
+      'rts',
+    ),
+  ]);
+  expect(wrong.diagnostics).toEqual([
+    expect.objectContaining({ line: 6, column: 15, message: 'Loop invariant failed on entry' }),
+  ]);
+});

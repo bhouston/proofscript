@@ -68,6 +68,18 @@ Use `@requires` for caller obligations, `@ensures` for guarantees about `result`
 
 For methods that read or write fields, see [Class methods](classes.md).
 
+## Loop over an array
+
+JSDoc tags describe functions only. A [counted `for` loop or `for...of`](rts.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. [count.js](https://github.com/bhouston/rattlescript/blob/main/examples/count.js) imports `invariant` to bound the count by the number of elements processed so far.
+
+```js
+let count = 0;
+for (const [i, amount] of amounts.entries()) {
+  invariant(0 <= count && count <= i);
+  if (amount > 0n) count++;
+}
+```
+
 ## Use helpers in TypeScript or JavaScript
 
 Use imported contract helpers in a supported function and keep your current build pipeline. Both forms use the same proof engine.

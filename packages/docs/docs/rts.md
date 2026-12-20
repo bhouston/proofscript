@@ -184,6 +184,22 @@ A final update such as `i += 3` or `i = i + 3` (or `i++` for a step of one) lets
 
 The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. Keep the prefix invariant and bounds in the first-match example to prove the stronger result. Inferred clauses add no runtime checks.
 
+### Loop with for and for...of
+
+A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as `invariant(...)` and `decreases(...)` calls at the start of the body in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
+
+`for (const x of xs)` visits each element of a readonly array parameter with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
+
+```text
+for (const [i, x] of xs.entries())
+  invariant 0 <= total && total <= 100 * i;
+{
+  total += x;
+}
+```
+
+Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. `for...of` over strings, `Map`, `Set`, array literals or other iterables, `for...in`, `for await`, `break` and `continue` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
+
 ### Give a scalar type an invariant
 
 [byte.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/byte.rts) defines a byte as a number that satisfies a named predicate.

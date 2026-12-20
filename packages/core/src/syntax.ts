@@ -123,7 +123,8 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     ) {
       return error(first.start, 'Expected a function contract after an explicit return type');
     }
-    if (loop && tokens[i - 1]?.text !== ')') return error(first.start, 'Expected a loop invariant after while (...)');
+    if (loop && tokens[i - 1]?.text !== ')')
+      return error(first.start, 'Expected a loop invariant after while (...) or for (...)');
     const labels = new Set<string>();
     let opening = assertion ? '' : '{ ';
     do {
