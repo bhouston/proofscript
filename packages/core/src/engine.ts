@@ -1045,11 +1045,14 @@ class Execution {
         // Finding one model is enough for a non-vacuity check. Try unit
         // inputs before bit-blasting products of many symbolic coordinates.
         // A float32 parameter also introduces a binary32 round-trip
-        // constraint, even if the contract itself only mentions an index.
+        // constraint. Guarded float indices can also make finding a single
+        // feasible value expensive because of the integer projection.
         // Never carry the extra constraints into the guarantee checks.
         if (
           q.expectSat &&
-          (fn.params.some((p) => p.sort === 'float32') || args.filter((a) => a.sort === 'float64').length >= 4)
+          (this.checkedIntegers.size > 0 ||
+            fn.params.some((p) => p.sort === 'float32') ||
+            args.filter((a) => a.sort === 'float64').length >= 4)
         ) {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const sample = new this.ctx.Solver();
