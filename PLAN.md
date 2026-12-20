@@ -14,6 +14,7 @@ The spike asks whether a TypeScript-like language can check contracts at build t
 | Check type invariants             | Enforce [a byte range](examples/native/byte.pts) on inputs, outputs, local declarations and assignments.                                                             |
 | Check existing JavaScript         | Verify [JSDoc contracts](examples/discount.js) without a runtime import. Check callers against proven postconditions.                                                |
 | Verify scalar floating-point code | Check [binary64 clamping](examples/float64/clamp.pts), reproduce a [rounded sum](examples/failing/rounding.pts) and test signed zeros, NaN, overflow and subnormals. |
+| Mix numeric types                 | [Scale a sample](examples/native/samples.pts) using a checked integer index and explicit binary32 rounding. Reject unsafe narrowing and integer intermediates.       |
 
 ## Next experiments
 

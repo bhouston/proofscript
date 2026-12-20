@@ -151,16 +151,55 @@ The second command intentionally fails. See the [example guide](examples/README.
 | `.js`        | JSDoc contract tags                            | Comments only. No runtime checks or imports                                                                                       |
 | `.ts`, `.js` | Imported helpers, with JSDoc types for JS      | Your build retains calls. `requires`, `assert` and `invariant` throw on failure. `ensures` and `decreases` do no runtime checking |
 
+## Mix integers and floats
+
+Use `int` for an index and `float64` for data that can include fractions, NaN or infinities. You can use both in one function without a CLI flag. This example reads a sample and rounds the scaled result once.
+
+```ts
+export function sample(values: readonly float64[], index: int, gain: float32): float32
+  requires 0 <= index && index < values.length;
+  ensures Object.is(result, Math.fround(values[index] * gain));
+{
+  return Math.fround(values[index] * gain);
+}
+```
+
+Run `pnpm proofscript build examples/native/samples.pts`. The [same module](examples/native/samples.pts) sums binary64 values using an integer loop counter and termination measure.
+
+| Declaration | What ProofScript checks                                                                                                             |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `int`       | A JavaScript safe integer, including either sign of zero. Integer addition, subtraction and multiplication must each stay in range. |
+| `float64`   | A JavaScript number with IEEE 754 binary64 rounding and special values.                                                             |
+| `float32`   | A number representable in binary32. Use `Math.fround(x)` to request rounding.                                                       |
+| `bigint`    | An arbitrary-precision integer. Implicit arithmetic with the other types is rejected.                                               |
+
+The first three types emit as `number` in declarations. They introduce no runtime casts. External callers must satisfy the declared input types. For example, `0.1` needs rounding before it can be passed as a `float32`. The verifier checks arguments at verified call sites, annotated local writes and return values.
+
+### Arithmetic and conversions
+
+- In mixed functions, a safe integer literal such as `2` starts as an `int`. A decimal point or exponent selects binary64, so `2.0` forces floating-point arithmetic. An integer token like `9007199254740993` that would silently round is rejected.
+- Integer division with `/` produces binary64. Mixing `int` and a float promotes the integer exactly. JavaScript evaluates arithmetic on two `float32` values in binary64 too. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
+- An `int` destination requires proof that the value is a safe integer. A guard or precondition such as `Number.isSafeInteger(x)` can establish this. Neither widening nor narrowing changes the sign of zero.
+- An integer overflow fails even when a later operation would bring the value back into range. For instance, `(9007199254740991 + 2) - 9007199254740991` fails at the addition.
+- Readonly arrays support these scalar element types. Indices, bounded quantifier limits and loop measures can stay integer-valued while the data uses floats. Number remainder is unsupported. Complex conversions can reach the solver timeout.
+
+### Select a default for each function
+
+Using a numeric annotation activates mixed checking in that function. Plain `number` then means `float64`. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. Unannotated locals follow their initializer, so write `let total: float64 = 0` for a floating-point accumulator.
+
+Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from 'proofscript'`. In JavaScript, use a JSDoc type such as `@param {import('proofscript').int} index`. To opt all functions into mixed checking, use `--mixed` or `{ numericMode: 'mixed' }`.
+
 ## Check floating-point code
 
-JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. ProofScript provides two ways to reason about `number`.
+JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. For code without numeric annotations, select a default with the CLI or API.
 
-| Mode                     | Input domain                                                              | Arithmetic                                                    |
-| ------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Default (`safe-integer`) | Safe integers                                                             | Checks that intermediate results stay in range                |
-| `--float64`              | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even |
+| Mode                     | Input domain                                                              | Arithmetic                                                         |
+| ------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Default (`safe-integer`) | Safe integers                                                             | Checks that intermediate results stay in range                     |
+| `--float64`              | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even      |
+| `--mixed`                | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](#mix-integers-and-floats) |
 
-The mode applies to the whole invocation, including imported functions. Both modes emit ordinary JavaScript. Use `bigint` for exact integer arithmetic.
+The selected default applies to imported functions too. All modes emit ordinary JavaScript. Use `bigint` for arbitrary-precision integer arithmetic.
 
 ```sh
 pnpm check --float64 examples/float64/clamp.pts examples/float64/reciprocal.js
@@ -187,7 +226,7 @@ export function clampUnit(x: number): number
 In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](examples/float64/reciprocal.js) for JSDoc examples.
 
 - Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. Float mode loads the ES pack automatically.
-- Float mode currently rejects remainder, other Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. A solver timeout produces a diagnostic.
+- For unannotated functions, `--float64` currently rejects remainder, other Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. A solver timeout produces a diagnostic.
 - With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.
 
 ## Specify an algorithm
@@ -279,7 +318,7 @@ Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattl
 | Mutation and ownership                      | Borrow checking, linear types, verified unsafe code  | **Partial**. Mutable scalar locals and read-only views. No ownership proofs                       |
 | Quantified specifications                   | AnTT propositions                                    | **Partial**. Bounded integer `forall` and `exists`                                                |
 | Type invariants and ghost models            | AnTT models and proof-only fields                    | **Partial**. Scalar refinements, proof-only snapshots and pure specification functions            |
-| Floating point                              | Proof obligations for some floating-point operations | **Partial**. Opt-in [scalar IEEE 754 binary64](#check-floating-point-code)                        |
+| Floating point                              | Proof obligations for some floating-point operations | **Partial**. [Mixed integers, binary64 and explicit binary32 rounding](#mix-integers-and-floats)  |
 | Handwritten proofs and independent checking | AnTT proofs and kernel checking                      | **Partial**. Optional checked linear certificates for unsatisfiable queries                       |
 | Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler       | **No**. The emitter, TypeScript, Z3 and runtime are trusted                                       |
 
@@ -289,7 +328,7 @@ The [parser](src/syntax.ts) lowers native clauses to typed annotations. The [fro
 
 - Use named synchronous functions, explicit scalar return types, `const`, `let`, assignments, branches, ternaries, short-circuit logic and direct calls. Contracts go before executable statements. Native files are standalone. TS and JS can use unaliased named relative imports with unique function names per connected group.
 - For a `while` loop, provide one or more `invariant` clauses and a `decreases` measure. ProofScript checks the initial state, an arbitrary iteration, and progress. Direct recursion uses the function's postconditions as the induction hypothesis for smaller arguments. Mutual recursion is unsupported.
-- By default, **every `number` input is assumed to be a safe integer**. Select [float mode](#check-floating-point-code) to include fractions, infinities, NaN and signed zeros.
+- In functions without numeric annotations or flags, `number` inputs are assumed to be safe integers. Select [float mode](#check-floating-point-code) to include fractions, infinities, NaN and signed zeros.
 - Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.
 - A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.
 - Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The engine limits each query to three seconds and each function analysis to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.

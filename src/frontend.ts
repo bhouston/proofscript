@@ -1,5 +1,6 @@
 import { proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
+import { isArray } from './ir.js';
 import type { Diagnostic, Expr, Fn, Location, Param, Sort, Stmt } from './ir.js';
 import type { Libraries } from './library.js';
 import ts from 'typescript';
@@ -76,7 +77,74 @@ function parameterName(param: ts.ParameterDeclaration) {
   return param.name;
 }
 
-function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker): Param['sort'] {
+type Numeric = 'number' | 'float64' | 'float32';
+interface Policy {
+  mixed: boolean;
+  floating: boolean;
+  defaultSort: Numeric;
+}
+function numeric(sort: Sort): sort is Numeric {
+  return sort === 'number' || sort === 'float64' || sort === 'float32';
+}
+
+function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker): Numeric | undefined {
+  if (
+    type &&
+    ts.isImportTypeNode(type) &&
+    ts.isLiteralTypeNode(type.argument) &&
+    ts.isStringLiteral(type.argument.literal) &&
+    type.argument.literal.text === 'proofscript' &&
+    type.qualifier &&
+    ts.isIdentifier(type.qualifier)
+  ) {
+    const name = type.qualifier.text;
+    if (name === 'int') return 'number';
+    if (name === 'float64' || name === 'float32') return name;
+  }
+  if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
+  const binding = checker.getSymbolAtLocation(type.typeName)?.declarations?.[0];
+  if (!binding || !ts.isImportSpecifier(binding)) return;
+  const module = binding.parent.parent.parent.moduleSpecifier;
+  if (!ts.isStringLiteral(module) || module.text !== 'proofscript') return;
+  const name = (binding.propertyName ?? binding.name).text;
+  if (name === 'int') return 'number';
+  if (name === 'float64' || name === 'float32') return name;
+}
+
+function numericDefaults(
+  node: ts.FunctionDeclaration,
+  checker: ts.TypeChecker,
+  legacyFloat: boolean,
+  forceMixed: boolean,
+): Policy {
+  const tags = ts.getJSDocTags(node).filter((t) => t.tagName.text === 'numeric');
+  const mode = tags[0]?.comment;
+  if (tags.length && (tags.length !== 1 || (mode !== 'int' && mode !== 'float64')))
+    fail(tags[0], 'Expected @numeric int or @numeric float64');
+  function annotated(n: ts.Node): boolean {
+    return (
+      ((ts.isTypeReferenceNode(n) || ts.isImportTypeNode(n)) && !!annotationSort(n, checker)) ||
+      !!ts.forEachChild(n, annotated)
+    );
+  }
+  const mixed =
+    forceMixed ||
+    !!tags.length ||
+    annotated(node) ||
+    node.parameters.some((param) => {
+      const t = ts.getJSDocType(param);
+      return t && annotated(t);
+    }) ||
+    !!annotationSort(ts.getJSDocReturnType(node), checker);
+  const floating = mixed || legacyFloat;
+  return { mixed, floating, defaultSort: floating && mode !== 'int' ? 'float64' : 'number' };
+}
+
+function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Sort {
+  return base === 'number' ? (annotationSort(type, checker) ?? policy.defaultSort) : base;
+}
+
+function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, policy: Policy): Param['sort'] {
   const annotation = param.type ?? ts.getJSDocType(param);
   if (
     annotation &&
@@ -86,13 +154,13 @@ function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker):
   ) {
     const element = annotation.type.elementType;
     if (element.kind === ts.SyntaxKind.BigIntKeyword) return 'bigint[]';
-    if (element.kind === ts.SyntaxKind.NumberKeyword) return 'number[]';
+    if (element.kind === ts.SyntaxKind.NumberKeyword || annotationSort(element, checker)) {
+      const sort = declared('number', element, checker, policy);
+      if (sort === 'float32') return 'float32[]';
+      return sort === 'number' ? 'number[]' : 'float64[]';
+    }
   }
-  return primitive(checker.getTypeAtLocation(param), param);
-}
-
-function isArray(sort: Param['sort'] | undefined): sort is 'number[]' | 'bigint[]' {
-  return sort === 'bigint[]' || sort === 'number[]';
+  return declared(primitive(checker.getTypeAtLocation(param), param), annotation, checker, policy);
 }
 
 type Scope = Map<string, Param['sort']>;
@@ -101,6 +169,7 @@ interface Typed {
   sort: Sort;
 }
 interface Signature {
+  policy: Policy;
   declaration: ts.FunctionDeclaration;
   fn: Fn;
   // Library parameters retain their original names here, even though the
@@ -108,13 +177,24 @@ interface Signature {
   objects: Libraries;
 }
 
+function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
+  if (value.sort === sort || (value.sort === 'float32' && sort === 'float64')) return value.expr;
+  if (!numeric(value.sort) || !numeric(sort)) fail(node, `Expected ${sort}, got ${value.sort}`);
+  return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
+}
+function common(a: Sort, b: Sort, node: ts.Node): Sort {
+  if (a === b) return a;
+  if (numeric(a) && numeric(b)) return 'float64';
+  fail(node, `Expected ${a}, got ${b}`);
+}
+
 function lowerBody(
-  { declaration, fn, objects }: Signature,
+  { declaration, fn, objects, policy }: Signature,
   signatures: Map<string, Signature>,
   checker: ts.TypeChecker,
   libs: Libraries,
-  float64: boolean,
 ) {
+  const { mixed, floating: float64 } = policy;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   let inContract = true;
   let loopDepth = 0;
@@ -134,7 +214,11 @@ function lowerBody(
     if (!predicate) return;
     if (fn.spec) fail(type, 'Specifications must use unrefined primitive types');
     const loc = location(at);
-    const expr: Expr = { kind: 'call', name: predicate, args: [{ kind: 'var', name, loc }], loc };
+    const target = signatures.get(predicate)?.fn.params[0]?.sort;
+    if (!target || isArray(target)) fail(type, 'Invalid refinement parameter');
+    const actual = declared(primitive(checker.getTypeAtLocation(type), type), type, checker, policy);
+    const input = convert({ sort: actual, expr: { kind: 'var', name, loc } }, target, type);
+    const expr: Expr = { kind: 'call', name: predicate, args: [input], loc };
     return { expr, refinement: type.typeName.text };
   }
   function write(stmt: Stmt, type: ts.TypeNode | undefined, name: string, at: ts.Node): Stmt[] {
@@ -143,11 +227,8 @@ function lowerBody(
   }
 
   function expected(node: ts.Expression, scope: Scope, sort: Sort): Expr {
-    const value = expression(node, scope);
-    if (value.sort !== sort) fail(node, `Expected ${sort}, got ${value.sort}`);
-    return value.expr;
+    return convert(expression(node, scope), sort, node);
   }
-
   function expression(node: ts.Expression, scope: Scope): Typed {
     const loc = location(node);
     if (ts.isParenthesizedExpression(node)) return expression(node.expression, scope);
@@ -160,7 +241,10 @@ function lowerBody(
         (node.text === 'NaN' || node.text === 'Infinity') &&
         binding?.valueDeclaration?.getSourceFile().hasNoDefaultLib
       )
-        return { sort: 'number', expr: { kind: 'literal', loc, value: node.text === 'NaN' ? NaN : Infinity } };
+        return {
+          sort: 'float64',
+          expr: { kind: 'literal', loc, floating: true, value: node.text === 'NaN' ? NaN : Infinity },
+        };
       const sort = scope.get(node.text);
       if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
       if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
@@ -185,15 +269,23 @@ function lowerBody(
         ) {
           if (!checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
             fail(node, 'Expected the global Number object');
-          return { sort: 'number', expr: { kind: 'literal', loc, value: Number[key] } };
+          const floating = float64 && (!mixed || !Number.isSafeInteger(Number[key]));
+          return {
+            sort: floating ? 'float64' : 'number',
+            expr: { kind: 'literal', loc, floating, value: Number[key] },
+          };
         }
         if (
           (key === 'MIN_SAFE_INTEGER' || key === 'MAX_SAFE_INTEGER') &&
-          libs.get('NumberConstructor')?.intrinsics?.has(key)
+          (mixed || libs.get('NumberConstructor')?.intrinsics?.has(key))
         ) {
           const binding = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
           if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
-          return { sort: 'number', expr: { kind: 'literal', loc, value: Number[key] } };
+          const floating = float64 && (!mixed || !Number.isSafeInteger(Number[key]));
+          return {
+            sort: floating ? 'float64' : 'number',
+            expr: { kind: 'literal', loc, floating, value: Number[key] },
+          };
         }
       }
       const object = objects.get(name);
@@ -216,7 +308,17 @@ function lowerBody(
         return { sort: 'number', expr: { loc, kind: 'length', name } };
       }
       const index = expected(node.argumentExpression, scope, 'number');
-      return { sort: sort === 'bigint[]' ? 'bigint' : 'number', expr: { loc, kind: 'index', name, index } };
+      return {
+        sort:
+          sort === 'bigint[]'
+            ? 'bigint'
+            : sort === 'float64[]'
+              ? 'float64'
+              : sort === 'float32[]'
+                ? 'float32'
+                : 'number',
+        expr: { loc, kind: 'index', name, index },
+      };
     }
     if (ts.isBigIntLiteral(node)) {
       return {
@@ -228,7 +330,12 @@ function lowerBody(
       const value = Number(node.text);
       if (!float64 && !Number.isSafeInteger(value))
         fail(node, 'Only safe integer literals are supported. Try --float64');
-      return { sort: 'number', expr: { loc, kind: 'literal', value } };
+      const raw = node.getText().replaceAll('_', '');
+      const integral = /^(?:[0-9]+|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+)$/.test(raw);
+      if (mixed && integral && (!Number.isFinite(value) || BigInt(raw) !== BigInt(value)))
+        fail(node, 'Integer literal loses precision in binary64. Use bigint or an explicitly rounded value');
+      const floating = float64 && (!mixed || !integral || !Number.isSafeInteger(value));
+      return { sort: floating ? 'float64' : 'number', expr: { loc, kind: 'literal', value, floating } };
     }
     if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
       return {
@@ -245,14 +352,22 @@ function lowerBody(
     if (ts.isBinaryExpression(node)) {
       const op = binaryOperators[node.operatorToken.kind as keyof typeof binaryOperators];
       if (!op) fail(node.operatorToken, 'Unsupported binary operator');
-      const { sort, expr: left } = expression(node.left, scope);
-      const right = expected(node.right, scope, sort);
+      const a = expression(node.left, scope),
+        b = expression(node.right, scope);
+      let sort = common(a.sort, b.sort, node);
       if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
         fail(node, `Invalid operands for ${op}`);
       }
-      if (float64 && op === '%' && sort === 'number') fail(node, 'Unsupported float64 remainder');
-      if ((op === '/' || op === '%') && sort !== 'bigint' && !float64)
+      if (op === '%' && numeric(sort))
+        fail(
+          node,
+          float64 ? 'Unsupported float64 remainder' : 'Unsupported division or remainder on numbers. Use bigint',
+        );
+      if (op === '/' && sort === 'number' && !mixed)
         fail(node, 'Unsupported division or remainder on numbers. Use bigint');
+      if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
+      const left = convert(a, sort, node.left),
+        right = convert(b, sort, node.right);
       return {
         sort: op === '+' || op === '-' || op === '*' || op === '/' || op === '%' ? sort : 'boolean',
         expr: { loc, kind: 'binary', op, left, right },
@@ -260,8 +375,11 @@ function lowerBody(
     }
     if (ts.isConditionalExpression(node)) {
       const test = expected(node.condition, scope, 'boolean');
-      const { sort, expr: yes } = expression(node.whenTrue, scope);
-      const other = expected(node.whenFalse, scope, sort);
+      const a = expression(node.whenTrue, scope),
+        b = expression(node.whenFalse, scope);
+      const sort = common(a.sort, b.sort, node);
+      const yes = convert(a, sort, node.whenTrue),
+        other = convert(b, sort, node.whenFalse);
       return { sort, expr: { loc, kind: 'conditional', test, yes, else: other } };
     }
     if (
@@ -278,27 +396,43 @@ function lowerBody(
         if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
           fail(node, 'Expected the global Object object');
         if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
-        const [left, right] = node.arguments.map((arg) => expected(arg, scope, 'number'));
+        const [left, right] = node.arguments.map((arg) => expected(arg, scope, 'float64'));
         return { sort: 'boolean', expr: { kind: 'binary', op: 'is', loc, left, right } };
       }
-      if (name === 'Number' && method.startsWith('is') && libs.get('NumberConstructor')?.intrinsics?.has(method)) {
+      if (
+        name === 'Number' &&
+        method.startsWith('is') &&
+        (libs.get('NumberConstructor')?.intrinsics?.has(method) ||
+          (mixed && ['isNaN', 'isFinite', 'isInteger', 'isSafeInteger'].includes(method)))
+      ) {
         const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
         if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
         if (node.arguments.length !== 1) fail(node, 'Expected one argument to Number.' + method);
         const args = [expression(node.arguments[0]!, scope).expr];
         return { sort: 'boolean', expr: { kind: 'math', loc, method, args } };
       }
-      if (name === 'Math' && libs.get('Math')?.intrinsics?.has(method)) {
+      if (
+        name === 'Math' &&
+        (libs.get('Math')?.intrinsics?.has(method) ||
+          (mixed && ['abs', 'sign', 'min', 'max', 'fround'].includes(method)))
+      ) {
         const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
         if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Math object');
-        if (float64 && !['abs', 'sign', 'min', 'max'].includes(method))
-          fail(node, 'Unsupported float64 Math.' + method);
+
         const variadic = method === 'min' || method === 'max';
         const arity = method === 'imul' ? 2 : 1;
         if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
           fail(node, 'Invalid argument count for Math.' + method);
-        const args = node.arguments.map((arg) => expected(arg, scope, 'number'));
-        return { sort: 'number', expr: { kind: 'math', loc, method, args } };
+        const operands = node.arguments.map((arg) => expression(arg, scope));
+        const floating =
+          method === 'fround' || operands.some((value) => value.sort === 'float64' || value.sort === 'float32');
+        if (floating && !['abs', 'sign', 'min', 'max', 'fround'].includes(method))
+          fail(node, 'Unsupported float64 Math.' + method);
+        const args = operands.map((value, i) => convert(value, floating ? 'float64' : 'number', node.arguments[i]));
+        return {
+          sort: method === 'fround' ? 'float32' : floating ? 'float64' : 'number',
+          expr: { kind: 'math', loc, method, args },
+        };
       }
       const spec = objects.get(name)?.methods.get(method);
       if (!spec) fail(node, 'Unsupported library method');
@@ -313,7 +447,7 @@ function lowerBody(
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
       const op = marker(checker, node);
       if (op === 'forall' || op === 'exists') {
-        if (float64) fail(node, 'Quantifiers need integer bounds and are unsupported in float64 mode');
+        if (float64 && !mixed) fail(node, 'Quantifiers need integer bounds and are unsupported in float64 mode');
         if (!proofContext()) fail(node, 'Quantifiers are proof-only');
         const [lo, hi, predicate] = node.arguments;
         if (
@@ -369,7 +503,8 @@ function lowerBody(
 
   function measure(arg: ts.Expression, scope: Scope): Expr {
     const value = expression(arg, scope);
-    if (float64 && value.sort === 'number') fail(arg, 'Use a bigint termination measure in float64 mode');
+    if (value.sort === 'float64' || value.sort === 'float32')
+      fail(arg, 'Use a bigint termination measure in float64 mode');
     if (value.sort === 'boolean') fail(arg, 'Expected numeric decreases measure');
     return value.expr;
   }
@@ -436,7 +571,12 @@ function lowerBody(
         const name = d.name.text;
         if (scope.has(name) || objects.has(name)) fail(d, 'Shadowing is unsupported');
         if (ghost) inContract = true;
-        const { expr, sort } = expression(d.initializer, scope);
+        const initial = expression(d.initializer, scope);
+        const annotation = d.type ?? ts.getJSDocType(d);
+        const sort = annotation
+          ? declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy)
+          : initial.sort;
+        const expr = convert(initial, sort, d);
         if (ghost) {
           inContract = false;
           const binding = checker.getSymbolAtLocation(d.name);
@@ -541,7 +681,10 @@ function lowerBody(
           const resultType = checker.getTypeAtLocation(param);
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
-          if (!(resultType.flags & ts.TypeFlags.Unknown) && primitive(resultType, param) !== fn.sort)
+          if (
+            !(resultType.flags & ts.TypeFlags.Unknown) &&
+            primitive(resultType, param) !== (numeric(fn.sort) ? 'number' : fn.sort)
+          )
             fail(param, 'Result type does not match function return type');
           fn.ensures.push({
             result,
@@ -567,7 +710,7 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
     !ts.isStringLiteral(node.moduleSpecifier) ||
     !clause ||
     clause.name ||
-    clause.isTypeOnly ||
+    (clause.isTypeOnly && node.moduleSpecifier.text !== 'proofscript') ||
     !clause.namedBindings ||
     !ts.isNamedImports(clause.namedBindings)
   )
@@ -592,7 +735,11 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
       fail(node, 'Ambiguous relative import. Use the exact implementation path');
   }
   for (const specifier of clause.namedBindings.elements) {
-    if (specifier.isTypeOnly) fail(specifier, 'Type imports are unsupported');
+    if (clause.isTypeOnly || specifier.isTypeOnly) {
+      if (contracts && ['int', 'float64', 'float32'].includes((specifier.propertyName ?? specifier.name).text))
+        continue;
+      fail(specifier, 'Type imports are unsupported');
+    }
     if (contracts) continue;
     if (specifier.propertyName) fail(specifier, 'Relative imports cannot use aliases');
     const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
@@ -607,6 +754,7 @@ export function lower(
   checker: ts.TypeChecker,
   libs: Libraries = new Map(),
   float64 = false,
+  forceMixed = false,
 ): { functions: Fn[]; diagnostics: Diagnostic[] } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -643,6 +791,7 @@ export function lower(
         if (signatures.has(name)) fail(node, 'Duplicate function');
         const objects: Libraries = new Map();
         const params: Param[] = [];
+        const numericPolicy = numericDefaults(node, checker, float64, forceMixed);
         const names = new Set<string>();
         for (const param of node.parameters) {
           const id = parameterName(param).text;
@@ -653,22 +802,30 @@ export function lower(
             type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments
               ? libs.get(type.typeName.text)
               : undefined;
-          if (float64 && library) fail(param, 'Library object parameters are unsupported in float64 mode');
+          if (float64 && !numericPolicy.mixed && library)
+            fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
           if (library) {
             objects.set(id, library);
             for (const [field, range] of library.fields) params.push({ name: id + '.' + field, sort: 'number', range });
           } else {
-            const sort = parameterSort(param, checker);
-            if (float64 && isArray(sort)) fail(param, 'Array parameters are unsupported in float64 mode');
+            const sort = parameterSort(param, checker, numericPolicy);
+            if (float64 && !numericPolicy.mixed && isArray(sort))
+              fail(param, 'Array parameters are unsupported in float64 mode');
             params.push({ name: id, sort });
           }
         }
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
-        const sort = primitive(checker.getReturnTypeOfSignature(signature), node);
+        const sort = declared(
+          primitive(checker.getReturnTypeOfSignature(signature), node),
+          node.type ?? ts.getJSDocReturnType(node),
+          checker,
+          numericPolicy,
+        );
         signatures.set(name, {
           declaration: node,
+          policy: numericPolicy,
           objects,
           fn: { spec: proofOnly(node), loc: location(node), name, params, sort, requires: [], ensures: [], body: [] },
         });
@@ -683,7 +840,8 @@ export function lower(
         !pred?.spec ||
         pred.params.length !== 1 ||
         pred.sort !== 'boolean' ||
-        pred.params[0].sort !== alias.type.getText()
+        (pred.params[0].sort !== alias.type.getText() &&
+          !(alias.type.getText() === 'number' && pred.params[0].sort === 'float64'))
       )
         fail(alias, 'Expected a unary boolean specification on ' + alias.type.getText());
       function checkUse(node: ts.Node) {
@@ -700,7 +858,7 @@ export function lower(
       }
       checkUse(file);
     });
-  for (const entry of signatures.values()) attempt(() => lowerBody(entry, signatures, checker, libs, float64));
+  for (const entry of signatures.values()) attempt(() => lowerBody(entry, signatures, checker, libs));
   if (sources[0] && !signatures.size && !diagnostics.length)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
   return {

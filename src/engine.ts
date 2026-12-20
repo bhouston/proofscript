@@ -2,10 +2,9 @@ import * as fp from './float64.js';
 import type { Options } from './verify.js';
 import { decode } from './bytes.js';
 import { certifyUnsat } from './certificates.js';
+import { isArray } from './ir.js';
 import type { Expr, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import { init, type Context, type Bool, type Arith, type Model, type FP } from 'z3-solver';
-
-type Value = Arith | Bool | FP;
 
 let context: Promise<Context> | undefined;
 function getContext() {
@@ -16,13 +15,22 @@ function safe(x: Arith): Bool {
   return x.ge(Number.MIN_SAFE_INTEGER).and(x.le(Number.MAX_SAFE_INTEGER));
 }
 
-function display(ctx: Context, model: Model, x: Value): string {
+function display(ctx: Context, model: Model, term: Term): string {
+  if (term.sort === 'number' && term.negativeZero && ctx.isTrue(model.eval(term.negativeZero, true))) return '-0';
+  const x = term.z;
   if (ctx.isFP(x)) return fp.displayFloat(ctx, model, x);
   const v = model.eval(x, true);
   return ctx.isIntVal(v) ? v.value().toString() : v.toString();
 }
 
-type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool } | { sort: 'number' | 'bigint'; z: Arith };
+type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool } | IntegerTerm;
+type IntegerTerm = fp.IntegerTerm;
+function minusZero(value: IntegerTerm) {
+  return value.negativeZero ?? value.z.ctx.Bool.val(false);
+}
+function signed(value: IntegerTerm) {
+  return value.z.lt(0).or(minusZero(value));
+}
 type Env = Map<string, Term>;
 type Exit = { path: Bool; result: Term };
 interface Query {
@@ -46,6 +54,23 @@ function bool(z: Bool): Term {
   return { sort: 'boolean', z };
 }
 
+function compareIntegers(op: string, a: Arith, b: Arith) {
+  switch (op) {
+    case '===':
+      return a.eq(b);
+    case '!==':
+      return a.neq(b);
+    case '<':
+      return a.lt(b);
+    case '<=':
+      return a.le(b);
+    case '>':
+      return a.gt(b);
+    case '>=':
+      return a.ge(b);
+  }
+}
+
 function predicate(term: Term, loc: Location): Bool {
   if (term.sort !== 'boolean') throw new Unsupported(loc, 'Expected a boolean');
   return term.z;
@@ -55,7 +80,11 @@ function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term
   if (a.sort === 'boolean' && b.sort === 'boolean') return bool(ctx.If(test, a.z, b.z));
   if (a.sort === 'float64' && b.sort === 'float64') return fp.floating(ctx.If(test, a.z, b.z));
   if (a.sort !== 'boolean' && a.sort !== 'float64' && a.sort === b.sort) {
-    return { sort: a.sort, z: ctx.If(test, a.z, b.z) };
+    return {
+      sort: a.sort,
+      z: ctx.If(test, a.z, b.z),
+      negativeZero: a.negativeZero || b.negativeZero ? ctx.If(test, minusZero(a), minusZero(b)) : undefined,
+    };
   }
   throw new Unsupported(loc, 'Mismatched branch types');
 }
@@ -64,7 +93,10 @@ function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term
 // subexpression is evaluated, including short-circuiting in contracts.
 class Execution {
   private queries: (Query | { assume: Bool })[] = [];
-  private arrays = new Map<string, { length: Arith; sort: 'number' | 'bigint'; read: (index: Arith) => Arith }>();
+  private arrays = new Map<
+    string,
+    { length: Arith; sort: 'number' | 'bigint' | 'float64' | 'float32'; read: (index: Arith) => Term }
+  >();
   // One immutable sequence per receiver. Range projection stays inside
   // quantifiers and keeps two reads at equal offsets consistent.
   private cells = new Map<string, (index: Arith) => Arith>();
@@ -80,6 +112,8 @@ class Execution {
     const x = read(index);
     return this.ctx.If(x.ge(min).and(x.le(max)), x, this.ctx.Int.val(min));
   }
+  // Optimization hint only. We still guard each rewrite with the predicate.
+  private readonly checkedIntegers = new Set<number>();
   private fresh = 0;
   private measures = new Map<Fn, Arith>();
   private remaining = 10_000;
@@ -93,21 +127,29 @@ class Execution {
     private options: Options,
   ) {}
 
-  private get float64() {
-    return this.options.numericMode === 'float64';
-  }
-
   private termSort(sort: Sort) {
-    return this.float64 && sort === 'number' ? 'float64' : sort;
+    return sort === 'float32' ? 'float64' : sort;
   }
 
   private symbol(sort: Term['sort'], name: string): Term {
     if (sort === 'boolean') return bool(this.ctx.Bool.const(name));
     if (sort === 'float64') return fp.floating(this.ctx.Float.const(name, this.ctx.Float.sort64()));
-    return { sort, z: this.ctx.Int.const(name) };
+    const z = this.ctx.Int.const(name);
+    return {
+      sort,
+      z,
+      negativeZero: sort === 'number' ? z.eq(0).and(this.ctx.Bool.const(name + 'MinusZero')) : undefined,
+    };
   }
 
-  private arithmetic(sort: Exclude<Sort, 'boolean'>, z: Arith, path: Bool, loc: Location): Term {
+  // Totalize the projection outside the guarded safe range. The conversion
+  // obligation still rejects every reachable non-integer or out-of-range input.
+  private project(x: FP) {
+    const n = this.ctx.ToInt(x.toReal());
+    return this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+  }
+
+  private arithmetic(sort: IntegerTerm['sort'], z: Arith, path: Bool, loc: Location, negativeZero?: Bool): Term {
     if (sort === 'number') {
       this.queries.push({
         loc,
@@ -115,7 +157,7 @@ class Execution {
         formula: path.and(safe(z).not()),
       });
     }
-    return { sort, z };
+    return { sort, z, negativeZero };
   }
 
   private expr(e: Expr, env: Env, path: Bool): Term {
@@ -126,9 +168,40 @@ class Execution {
       case 'literal':
         if (typeof e.value === 'boolean') return bool(this.ctx.Bool.val(e.value));
         if (typeof e.value === 'bigint') return { sort: 'bigint', z: this.ctx.Int.val(e.value) };
-        if (this.float64) return fp.floating(this.ctx.Float.val(e.value, this.ctx.Float.sort64()));
+        if (e.floating) return fp.floating(this.ctx.Float.val(e.value, this.ctx.Float.sort64()));
         if (!Number.isSafeInteger(e.value)) throw new Unsupported(loc, 'Expected a safe integer literal');
         return { sort: 'number', z: this.ctx.Int.val(e.value) };
+      case 'convert': {
+        const source = evaluate(e.operand);
+        if (source.sort !== 'number' && source.sort !== 'float64')
+          throw new Unsupported(loc, 'Expected a numeric conversion');
+        const value =
+          source.sort === 'float64' ? source.z : (source.original ?? fp.promote(source.z, source.negativeZero));
+        if (e.target === 'number') {
+          if (source.sort === 'float64' && source.integer) return source.integer;
+          this.queries.push({
+            loc,
+            message: 'Conversion to int requires a safe integer',
+            formula: path.and(fp.classify('isSafeInteger', fp.floating(value)).not()),
+          });
+          return {
+            sort: 'number',
+            original: value,
+            z: this.project(value),
+            negativeZero: value.isZero().and(value.isNegative()),
+          };
+        }
+        if (e.target === 'float32') {
+          this.queries.push({
+            loc,
+            message: 'Conversion to float32 loses precision. Use Math.fround',
+            formula: path.and(value.neq(fp.fround(value))),
+          });
+        }
+        // Conversion preserves the JS value. Retain the original term so
+        // round trips never need to invert a symbolic FP conversion.
+        return source.sort === 'float64' ? source : { ...fp.floating(value), integer: source };
+      }
       case 'var': {
         const value = env.get(e.name);
         if (!value) throw new Unsupported(loc, 'Unknown variable ' + e.name);
@@ -146,10 +219,7 @@ class Execution {
           message: 'Array index out of bounds',
           formula: path.and(index.z.lt(0).or(index.z.ge(a.length))),
         });
-        const z = a.read(index.z);
-        // A pointwise projection covers every possible safe-number array.
-        // It remains inside a binder when the index is a quantified variable.
-        return { sort: a.sort, z: a.sort === 'number' ? this.ctx.If(safe(z), z, this.ctx.Int.val(0)) : z };
+        return a.read(index.z);
       }
       case 'quantifier': {
         if (this.quantifierDepth >= 8 || ++this.quantifiers > 64)
@@ -181,7 +251,12 @@ class Execution {
           if (e.op === '-') return fp.floating(v.z.neg());
           throw new Unsupported(loc, 'Expected numeric negation');
         }
-        if (e.op === '-' && v.sort !== 'boolean') return { sort: v.sort, z: v.z.neg() };
+        if (e.op === '-' && v.sort !== 'boolean')
+          return {
+            sort: v.sort,
+            z: v.z.neg(),
+            negativeZero: v.sort === 'number' ? v.z.eq(0).and(minusZero(v).not()) : undefined,
+          };
         throw new Unsupported(loc, 'Unsupported unary operation ' + e.op);
       }
       case 'binary': {
@@ -196,21 +271,64 @@ class Execution {
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
           const test = fp.compare(e.op, a.z, b.z);
-          if (test) return bool(test);
+          if (test) {
+            // In the safe-integer case use the same projection as a later
+            // narrowing. This keeps index and range proofs in integer arithmetic.
+            if (e.op !== 'is' && !!a.integer !== !!b.integer) {
+              const x = a.integer ? b : a;
+              if (!this.checkedIntegers.has(x.z.id())) return bool(test);
+              const left = a.integer?.z ?? this.project(a.z);
+              const right = b.integer?.z ?? this.project(b.z);
+              const exact = compareIntegers(e.op, left, right);
+              if (exact) return bool(this.ctx.If(fp.classify('isSafeInteger', x), exact, test));
+            }
+            return bool(test);
+          }
           const result = fp.arithmetic(this.ctx, e.op, a.z, b.z);
+          if (result && e.op === '/' && a.integer && b.integer) {
+            // The largest finite quotient of two safe integers has magnitude
+            // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
+            result.finiteCondition = b.integer.z.neq(0);
+            result.nanCondition = a.integer.z.eq(0).and(b.integer.z.eq(0));
+          }
           if (result) return result;
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
         if (e.op === '===') return bool(a.z.eq(b.z));
         if (e.op === '!==') return bool(a.z.neq(b.z));
         if (a.sort === 'boolean' || b.sort === 'boolean') throw new Unsupported(loc, 'Expected integers');
+        const comparison = compareIntegers(e.op, a.z, b.z);
+        if (comparison) return bool(comparison);
         switch (e.op) {
           case '+':
-            return this.arithmetic(a.sort, a.z.add(b.z), path, loc);
+            return this.arithmetic(
+              a.sort,
+              a.z.add(b.z),
+              path,
+              loc,
+              a.sort === 'number' ? minusZero(a).and(minusZero(b)) : undefined,
+            );
           case '-':
-            return this.arithmetic(a.sort, a.z.sub(b.z), path, loc);
+            return this.arithmetic(
+              a.sort,
+              a.z.sub(b.z),
+              path,
+              loc,
+              a.sort === 'number' ? minusZero(a).and(b.z.eq(0)).and(minusZero(b).not()) : undefined,
+            );
           case '*':
-            return this.arithmetic(a.sort, a.z.mul(b.z), path, loc);
+            return this.arithmetic(
+              a.sort,
+              a.z.mul(b.z),
+              path,
+              loc,
+              a.sort === 'number'
+                ? a.z
+                    .eq(0)
+                    .or(b.z.eq(0))
+                    .and(signed(a).xor(signed(b)))
+                : undefined,
+            );
           case '/':
           case '%': {
             if (a.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint division');
@@ -221,14 +339,6 @@ class Execution {
             const quotient = this.ctx.If(a.z.lt(0).xor(b.z.lt(0)), mag.neg(), mag);
             return { sort: 'bigint', z: e.op === '/' ? quotient : a.z.sub(quotient.mul(b.z)) };
           }
-          case '<':
-            return bool(a.z.lt(b.z));
-          case '<=':
-            return bool(a.z.le(b.z));
-          case '>':
-            return bool(a.z.gt(b.z));
-          case '>=':
-            return bool(a.z.ge(b.z));
           default:
             throw new Unsupported(loc, 'Unsupported operator ' + e.op);
         }
@@ -242,24 +352,27 @@ class Execution {
         // its static sort determines the answer, to check intermediate safety.
         if (['isNaN', 'isFinite', 'isInteger', 'isSafeInteger'].includes(e.method)) {
           const value = evaluate(e.args[0]);
-          if (value.sort === 'float64') return bool(fp.classify(e.method, value));
+          if (value.sort === 'float64') {
+            if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
+            return bool(fp.classify(e.method, value));
+          }
           return bool(this.ctx.Bool.val(value.sort === 'number' && e.method !== 'isNaN'));
         }
-        if (this.float64) {
-          const args = e.args.map((arg) => {
-            const term = evaluate(arg);
+        const terms = e.args.map((arg) => evaluate(arg));
+        if (terms[0]?.sort === 'float64') {
+          const args = terms.map((term) => {
             if (term.sort !== 'float64') throw new Unsupported(loc, 'Expected binary64 operands');
             return term.z;
           });
-          const value = fp.math(this.ctx, e.method, args);
+          const value = e.method === 'fround' ? fp.fround(args[0]) : fp.math(this.ctx, e.method, args);
           if (!value) throw new Unsupported(loc, 'Unsupported float64 Math.' + e.method);
           return fp.floating(value);
         }
-        const args = e.args.map((arg) => {
-          const term = evaluate(arg);
+        const integers = terms.map((term) => {
           if (term.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
-          return term.z;
+          return term;
         });
+        const args = integers.map((term) => term.z);
         const [a, b] = args;
         const choose = this.ctx.If;
         let z: Arith;
@@ -299,7 +412,13 @@ class Execution {
           default:
             throw new Unsupported(loc, 'Unknown Math intrinsic');
         }
-        return { sort: 'number', z };
+        let negativeZero: Bool | undefined;
+        if (['sign', 'floor', 'ceil', 'trunc', 'round'].includes(e.method)) negativeZero = integers[0].negativeZero;
+        if (e.method === 'min' || e.method === 'max') {
+          const signs = integers.map(signed);
+          negativeZero = z.eq(0).and(e.method === 'min' ? this.ctx.Or(...signs) : this.ctx.And(...signs));
+        }
+        return { sort: 'number', z, negativeZero };
       }
       case 'read': {
         const length = env.get(e.name + '.' + (e.spec.lengthField ?? 'length'));
@@ -330,7 +449,7 @@ class Execution {
         const arrays: typeof caller = new Map();
         const args = e.args.map((x, i): Term => {
           const param = fn.params[i];
-          if (!param || (param.sort !== 'number[]' && param.sort !== 'bigint[]')) return evaluate(x);
+          if (!param || !isArray(param.sort)) return evaluate(x);
           const value = x.kind === 'var' ? caller.get(x.name) : undefined;
           if (!value || value.sort + '[]' !== param.sort) throw new Unsupported(x.loc, 'Incorrect array argument');
           arrays.set(param.name, value);
@@ -473,7 +592,7 @@ class Execution {
     const env: Env = new Map();
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
-      if (sort === 'bigint[]' || sort === 'number[]') return;
+      if (isArray(sort)) return;
       if (arg.sort !== this.termSort(sort)) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
@@ -522,6 +641,8 @@ class Execution {
     if (previous || summary) {
       const symbol = 'result' + this.fresh++;
       const result = this.symbol(this.termSort(fn.sort), symbol);
+      if (fn.sort === 'float32' && result.sort === 'float64')
+        this.queries.push({ assume: path.implies(result.z.eq(fp.fround(result.z))) });
       if (result.sort === 'number') this.queries.push({ assume: path.implies(safe(result.z)) });
       for (const post of fn.ensures) {
         const scope = new Map(env).set(post.result, result);
@@ -568,25 +689,46 @@ class Execution {
     let path = this.ctx.Bool.val(true);
     const args = fn.params.map(({ name, sort, range }, i): Term => {
       const symbol = 'p' + i;
-      if (this.float64 && sort === 'number') return this.symbol('float64', symbol);
+      if (sort === 'float64' || sort === 'float32') {
+        const z = this.ctx.Float.const(symbol, this.ctx.Float.sort64());
+        if (sort === 'float32') path = path.and(z.eq(fp.fround(z)));
+        return fp.floating(z);
+      }
       if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
       const z = this.ctx.Int.const(symbol);
       if (sort === 'number') path = path.and(safe(z));
       if (range) path = path.and(z.ge(range.min)).and(z.le(range.max));
-      if (sort === 'bigint[]' || sort === 'number[]') {
+      if (isArray(sort)) {
         // Z3's sort() constructs a logical sort, unrelated to Array.prototype.sort.
         // oxlint-disable-next-line unicorn/no-array-sort
         const intSort = this.ctx.Int.sort();
-        const values = this.ctx.Array.const('cells' + i, intSort, intSort);
-        this.arrays.set(name, {
-          length: z,
-          sort: sort === 'bigint[]' ? 'bigint' : 'number',
-          read: (index) => values.select(index),
-        });
+        if (sort === 'float64[]' || sort === 'float32[]') {
+          const values = this.ctx.Array.const('cells' + i, intSort, this.ctx.Float.sort64());
+          this.arrays.set(name, {
+            length: z,
+            sort: sort === 'float32[]' ? 'float32' : 'float64',
+            read: (index) => fp.floating(sort === 'float32[]' ? fp.fround(values.select(index)) : values.select(index)),
+          });
+        } else {
+          const values = this.ctx.Array.const('cells' + i, intSort, intSort);
+          // oxlint-disable-next-line unicorn/no-array-sort
+          const signs = this.ctx.Array.const('signs' + i, intSort, this.ctx.Bool.sort());
+          this.arrays.set(name, {
+            length: z,
+            sort: sort === 'bigint[]' ? 'bigint' : 'number',
+            read: (index) => {
+              const raw = values.select(index);
+              if (sort === 'bigint[]') return { sort: 'bigint', z: raw };
+              // Project pointwise, including under bounded quantifiers.
+              const value = this.ctx.If(safe(raw), raw, this.ctx.Int.val(0));
+              return { sort: 'number', z: value, negativeZero: value.eq(0).and(signs.select(index)) };
+            },
+          });
+        }
         path = path.and(z.ge(0)).and(z.le(0xffffffff));
         return { sort: 'number', z };
       }
-      return { sort, z };
+      return this.symbol(sort, symbol);
     });
     this.invoke(fn, args, path);
 
@@ -611,13 +753,13 @@ class Execution {
             const counterexample = Object.fromEntries(
               fn.params.map(({ name }, i) => [
                 this.arrays.has(name) ? name + '.length' : name,
-                display(this.ctx, model, args[i]!.z),
+                display(this.ctx, model, args[i]!),
               ]),
             );
             if (q.result) {
               let key = '$result';
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
-              counterexample[key] = display(this.ctx, model, q.result.z);
+              counterexample[key] = display(this.ctx, model, q.result);
             }
             const abstract = this.fresh > 0 || this.arrays.size > 0 || fn.params.some((p) => p.range);
             return { ...q.loc, message: q.message, counterexample, ...(abstract ? { abstract: true } : {}) };
@@ -662,6 +804,7 @@ function dependencies(fn: Fn) {
         expr(e.right);
         break;
       case 'unary':
+      case 'convert':
         expr(e.operand);
         break;
       case 'conditional':

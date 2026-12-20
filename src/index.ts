@@ -1,3 +1,8 @@
+// Type-only proof annotations. These have no runtime representation.
+export type int = number;
+export type float64 = number;
+export type float32 = number;
+
 /** Check a caller obligation at runtime and assume it during verification. */
 export function requires(condition: boolean): void {
   if (!condition) throw new Error('Precondition failed');
