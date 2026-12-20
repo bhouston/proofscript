@@ -1,4 +1,4 @@
-import { implicationEdits, singleExpression } from './contract-expression.js';
+import { contractEdits, singleExpression } from './contract-expression.js';
 import ts from 'typescript';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
@@ -99,7 +99,7 @@ export function annotate(
     expression: number;
     origin: number;
     length: number;
-    edits: ReturnType<typeof implicationEdits>;
+    edits: ReturnType<typeof contractEdits>;
   }[] = [];
   let cursor = 0;
   let text = '';
@@ -123,7 +123,7 @@ export function annotate(
       text += prefix + kind + '(';
       if (kind === 'ensures') text += '/** @param {ReturnType<typeof ' + fn.name.text + '>} result */ (result) => ';
       const expression = text.length;
-      const edits = implicationEdits(expr);
+      const edits = contractEdits(expr);
       let from = 0;
       for (const edit of edits) {
         text += expr.slice(from, edit.start) + edit.text;

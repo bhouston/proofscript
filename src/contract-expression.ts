@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { limitEdits } from './numeric-limits.js';
 
 // The generated statement must have exactly one expression. Reject text that
 // could terminate the wrapper, introduce comments or inject another statement.
@@ -17,7 +18,7 @@ export function singleExpression(text: string): boolean {
 // Implication is syntax inside a proof clause. Lower it before type checking so
 // a guard narrows the consequent just as it does in an ordinary disjunction.
 // Process call nodes, not text matches, to handle nested calls and commas.
-export function implicationEdits(text: string, base = 0) {
+function implicationEdits(text: string, base: number) {
   const edits: { start: number; end: number; text: string }[] = [];
   if (!text.includes('implies')) return edits;
   const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
@@ -52,4 +53,12 @@ export function implicationEdits(text: string, base = 0) {
   }
   visit(source);
   return edits;
+}
+
+// Both rewrites refer to the original expression. Numeric limits replace
+// property accesses while implications replace only delimiters and the callee.
+export function contractEdits(text: string, base = 0, declaresImplies = false) {
+  const edits = limitEdits(text, base);
+  if (!declaresImplies) edits.push(...implicationEdits(text, base));
+  return edits.toSorted((a, b) => a.start - b.start);
 }

@@ -1,3 +1,4 @@
+import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
 import type { Piece } from './mutation.js';
@@ -179,7 +180,7 @@ export function bitwiseSource(
       !raw.trimStart().startsWith(text)
     )
       throw new Error('Expected a single mask postcondition expression');
-    const file = ts.createSourceFile('mask.js', '(' + text + ')', ts.ScriptTarget.ES2022, true);
+    const file = ts.createSourceFile('mask.js', '(' + expandLimits(text) + ')', ts.ScriptTarget.ES2022, true);
     const stmt = file.statements[0];
     if (
       (file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length ||

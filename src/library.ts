@@ -1,3 +1,4 @@
+import { rangePair } from './numeric-limits.js';
 import { externalMethod, type ExternalMethod } from './external.js';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -112,11 +113,10 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       const tagsOnType = ts.getJSDocTags(node);
       if (tagsOnType.length) {
         const tag = tagsOnType[0];
-        const bounds = typeof tag.comment === 'string' && /^(-?\d+)\s+(-?\d+)$/.exec(tag.comment.trim());
+        const bounds = typeof tag.comment === 'string' && rangePair(tag.comment);
         if (tagsOnType.length !== 1 || tag.tagName.text !== 'elements' || !bounds)
           reject(node, 'Expected @elements min max');
-        const min = Number(bounds[1]),
-          max = Number(bounds[2]);
+        const { min, max } = bounds;
         if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max)
           reject(node, 'Invalid element range');
         lib.elements = { min, max };
@@ -169,10 +169,9 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         if (member.type?.kind !== ts.SyntaxKind.NumberKeyword)
           reject(member, 'Expected a numeric field or read method');
         const range = tags.find((tag) => tag.tagName.text === 'range')?.comment;
-        const pair = typeof range === 'string' && /^(-?\d+)\s+(-?\d+)$/.exec(range.trim());
+        const pair = typeof range === 'string' && rangePair(range);
         if (!pair) reject(member, 'Expected @range min max');
-        const min = Number(pair[1]),
-          max = Number(pair[2]);
+        const { min, max } = pair;
         if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max)
           reject(member, 'Invalid safe integer range');
         if (ts.isPropertySignature(member)) {

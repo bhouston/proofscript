@@ -1,3 +1,4 @@
+import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
 import type { Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
@@ -90,7 +91,7 @@ export function arrayReduction(
     const text = typeof t.comment === 'string' ? t.comment.trim() : '';
     const raw = fn.getSourceFile().text.slice(t.tagName.end, t.end);
     if (!text || !/^\s+/.test(raw) || !raw.trimStart().startsWith(text)) return '';
-    return t.tagName.text + ' ' + text;
+    return t.tagName.text + ' ' + expandLimits(text);
   });
   const post = contracts.at(-1);
   const exists = post?.match(/^ensures result\s*===\s*someAtLeast\(\s*(\w+)\s*,\s*(0|[1-9]\d*)\s*\)$/);

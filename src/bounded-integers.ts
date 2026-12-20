@@ -1,3 +1,4 @@
+import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
 import type { Methods } from './methods.js';
 import { singleExpression } from './contract-expression.js';
@@ -44,7 +45,7 @@ export function boundedIntegers(fn: ts.FunctionDeclaration, tags: readonly ts.JS
     const raw = source.text.slice(tag.tagName.end, tag.end);
     if (!singleExpression(text) || !/^\s+/.test(raw) || !raw.trimStart().startsWith(text))
       throw new Error('Expected a single integer contract');
-    return text;
+    return expandLimits(text);
   }
   function bounds(tag: ts.JSDocTag) {
     const range = comment(tag).match(/^uintRange\(\s*([a-zA-Z_]\w*)\s*,\s*(\d+)\s*\)$/);

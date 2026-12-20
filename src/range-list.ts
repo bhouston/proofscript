@@ -1,3 +1,4 @@
+import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
 import type { Piece } from './mutation.js';
 
@@ -20,7 +21,7 @@ export function rangeListSource(
     const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
     if (!text || !/^\s+/.test(raw) || !raw.trimStart().startsWith(text))
       throw new Error('Expected a range list contract');
-    return tag.tagName.text + ' ' + text;
+    return tag.tagName.text + ' ' + expandLimits(text);
   });
   const field = /^requires writableRanges\(\s*this\.([A-Za-z_]\w*)\s*\)$/.exec(specs[0]!)?.[1];
   const [line] = method.body!.statements;

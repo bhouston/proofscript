@@ -1,4 +1,4 @@
-import { implicationEdits } from './contract-expression.js';
+import { contractEdits } from './contract-expression.js';
 import ts from 'typescript';
 import type { Diagnostic } from './ir.js';
 
@@ -134,11 +134,9 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       }
       if (depth || j === i + 1 || !tokens[j])
         return error(keyword.start, 'Expected a complete contract ending in a semicolon');
-      const expressionStart = tokens[i + 1].start;
-      if (!declaresImplies) {
-        for (const edit of implicationEdits(input.slice(expressionStart, tokens[j].start), expressionStart))
-          edits.push({ ...edit, clause });
-      }
+      const start = tokens[i]!.end;
+      for (const edit of contractEdits(input.slice(start, tokens[j]!.start), start, declaresImplies))
+        edits.push({ ...edit, clause });
       edits.push({ start: tokens[j]!.start, end: tokens[j]!.start, text: ')' });
       i = j + 1;
       if (assertion) break;

@@ -46,7 +46,12 @@ test('checks arbitrary array lengths with separate extremum and threshold obliga
   expect((await check(scan, 'safe-integer')).diagnostics).toHaveLength(1);
 });
 test('strict threshold comparison misses the primitive restart value', async () => {
-  const result = await check(scan.replace('@ensures ', '@ensures threshold: ').replace('>=65535', '>65535'));
+  const result = await check(
+    scan
+      .replace('@ensures ', '@ensures threshold: ')
+      .replace('data, 65535', 'data, Uint16.MAX_VALUE')
+      .replace('>=65535', '>65535'),
+  );
   expect(result.diagnostics[0]).toMatchObject({ clause: 'threshold', line: 2 });
   expect(result.diagnostics[0]?.counterexample?.x).toBe('65535');
 });

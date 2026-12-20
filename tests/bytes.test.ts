@@ -19,7 +19,7 @@ test('reconstructs overlapping Buffer reads from stable indexed bytes', async ()
       requires 0 <= i && i <= b.length - 4;
       ensures result === b[i] + 256 * b[i+1] + 65536 * b[i+2] + 16777216 * b[i+3];
       ensures result === b.readUInt16LE(i) + 65536 * b.readUInt16LE(i + 2);
-      ensures 0 <= result && result <= 4294967295;
+      ensures 0 <= result && result <= Uint32.MAX_VALUE;
     {
       assert b.readUInt8(i) === b[i];
       assert b.readUInt16BE(i) === 256 * b[i] + b[i+1];

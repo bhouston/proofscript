@@ -18,7 +18,7 @@ The bounds follow the Web IDL field types. Layout offsets can be negative. Range
 
 ```text
 function setup(gl: WebGL2RenderingContext, instances: number): number
-  requires 0 <= instances && instances <= 2147483647;
+  requires 0 <= instances && instances <= Int32.MAX_VALUE;
 {
   gl.frontFace(gl.CCW);
   gl.cullFace(gl.BACK);
