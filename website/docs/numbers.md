@@ -109,3 +109,26 @@ All error checks require finite outputs and references and an explicit finite no
 The expression language supports numeric literals, domain names, unary minus, `+`, `-`, `*`, `/`, `Math.abs`, `Math.sqrt`, `Math.sin`, `Math.cos` and a conditional guarded by `Number.isFinite(expression)`. It assumes standard binary64 operations with gradual underflow, correctly rounded square root and unmodified intrinsics. For sine and cosine the only trusted bounds are [−1, 1] for finite arguments and NaN for nonfinite arguments. No transcendental accuracy estimate is assumed.
 
 Rounded operations are monotone on rectangles split at zero signs and infinities. The checker encloses the corner results, tracking NaN separately. It can lose correlations between repeated variables and between a guard and its branches. A proof requires the entire enclosure to satisfy the contract. A single failing output with no possible successful value gives `refuted`. Other failures to prove give `inconclusive`. The diagnostic list flags possible overflow, division by zero, tiny products or quotients (including exact subnormals), and possible cancellation from opposing terms. It inspects both branches, so a warning can concern an unreachable intermediate.
+
+## Error guarantees on methods
+
+Use `--isolated --float64` to check error predicates in ordinary method postconditions. The checker runs the method body and enforces the guarantee on the returned value or updated fields. These predicates also have runtime implementations exported by `rattlescript`.
+
+```js
+class Span {
+  /**
+   * @return {number}
+   * @requires -2 <= this.lo && this.lo <= this.hi && this.hi <= 2
+   * @ensures center: withinMidpoint(result, this.lo, this.hi, 4.440892098500626e-16)
+   */
+  center() {
+    return (this.lo + this.hi) * 0.5;
+  }
+}
+```
+
+`withinMidpoint(value, a, b, tolerance)` requires finite arguments and compares the value against the exact mathematical midpoint. The solver checks the real inequality `|2 value − a − b| ≤ 2 tolerance`. An additional sufficient condition speeds up the common rounded sum followed by halving. For endpoints of magnitude at most L ≤ 2¹⁰²², the sum stays finite. Rounding the sum then halving contributes at most L × 2⁻⁵³ plus three quarters of the least subnormal. Here L = 2 and a budget of 2⁻⁵¹ covers both contributions. The sufficient condition checks that the observed result equals the rounded computation. Other results still face the exact inequality.
+
+`withinAbsolute(value, reference, tolerance)`, `withinRelative(value, reference, tolerance)` and `withinUlps(value, reference, tolerance)` use the interval API's budget definitions. The reference expression itself evaluates in binary64. All operands must be finite, and a relative reference must be nonzero. Write a finite nonnegative literal for the tolerance, with a safe integer for ULP distance. A solver timeout remains inconclusive.
+
+For a method writing a box center into a possibly aliased target, use `@ensures withinMidpoint(target.x, old(this.min.x), old(this.max.x), 0)` to demand exactness. On the pinned Three.js Box2 this rejects an overflowing point box, the span from zero to the smallest subnormal, and the span from 1 to the next representable value. The latter has midpoint error exactly 2⁻⁵³. Run `pnpm exec vitest run tests/error-methods.test.ts` for the passing budget and negative controls.

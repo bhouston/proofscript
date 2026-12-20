@@ -1,3 +1,4 @@
+import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import { support, type Assumption, type Support } from './premises.js';
 import type { ProofPass, Proof } from './incremental.js';
@@ -439,6 +440,12 @@ class Execution {
             if (term.sort !== 'float64') throw new Unsupported(loc, 'Expected binary64 operands');
             return term.z;
           });
+          if (errorChecks.includes(e.method)) {
+            const budget = e.args.at(-1)!;
+            if (budget.kind !== 'literal' || typeof budget.value !== 'number')
+              throw new Unsupported(loc, 'Expected literal error budget');
+            return bool(fp.withinError(e.method, args, budget.value));
+          }
           if (e.method === 'sqrt') return fp.sqrt(terms[0]);
           if (fp.trigArity(e.method)) {
             this.fresh++;

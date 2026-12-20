@@ -1,0 +1,93 @@
+import { cpSync, readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { afterAll, test, expect } from 'vitest';
+import { verify } from '../src/verify.js';
+import { withinAbsolute, withinRelative, withinUlps, withinMidpoint } from '../src/index.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'error-methods-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const options = { numericMode: 'float64', isolated: true } as const;
+async function method(body: string, condition: string, pre = 'true') {
+  const path = join(dir, 'span.js');
+  writeFileSync(
+    path,
+    `class Span {
+ /** @return {number}
+  * @requires ${pre}
+  * @ensures budget: ${condition}
+  */
+ center(){return ${body};}
+}`,
+  );
+  return verify([path], options);
+}
+test('the midpoint of any span in [-2,2] is finite and within 2^-51', async () => {
+  const pre = '-2 <= this.lo && this.lo <= this.hi && this.hi <= 2';
+  const post = 'withinMidpoint(result, this.lo, this.hi, 4.440892098500626e-16)';
+  expect(await method('(this.lo+this.hi)*0.5', post, pre)).toEqual({ verified: ['Span.center'], diagnostics: [] });
+  const bad = await method('(this.lo+this.hi)*0.25', post, 'this.lo === 1 && this.hi === 2');
+  expect(bad.diagnostics[0]).toMatchObject({ clause: 'budget', message: 'Postcondition failed' });
+});
+test('absolute, relative and ULP error obligations match the exact runtime predicates', async () => {
+  const cases = [
+    ['withinAbsolute(result,1,1)', '-5e-324', withinAbsolute(-Number.MIN_VALUE, 1, 1)],
+    ['withinAbsolute(result,1,0.25)', '1.25', withinAbsolute(1.25, 1, 0.25)],
+    ['withinRelative(result,5e-324,0.75)', '1e-323', withinRelative(2 * Number.MIN_VALUE, Number.MIN_VALUE, 0.75)],
+    ['withinRelative(result,-1,0.25)', '-0.75', withinRelative(-0.75, -1, 0.25)],
+    ['withinRelative(result,0,1)', '0', withinRelative(0, 0, 1)],
+    ['withinUlps(result,-0,0)', '0', withinUlps(0, -0, 0)],
+    ['withinUlps(result,-5e-324,3)', '5e-324', withinUlps(Number.MIN_VALUE, -Number.MIN_VALUE, 3)],
+    ['withinMidpoint(result,0,5e-324,0)', '0', withinMidpoint(0, 0, Number.MIN_VALUE, 0)],
+    ['withinMidpoint(result,0,5e-324,5e-324)', '0', withinMidpoint(0, 0, Number.MIN_VALUE, Number.MIN_VALUE)],
+  ] as const;
+  for (const [post, value, pass] of cases) {
+    const checked = await method(value, post);
+    if (pass) expect(checked, post).toEqual({ verified: ['Span.center'], diagnostics: [] });
+    else expect(checked.diagnostics[0], post).toMatchObject({ clause: 'budget', message: 'Postcondition failed' });
+  }
+});
+test('rejects implicit or invalid budgets', async () => {
+  for (const post of [
+    'withinAbsolute(result,1,this.lo)',
+    'withinRelative(result,1,-1)',
+    'withinUlps(result,1,0.5)',
+    'withinAbsolute(result,1,1e999)',
+    'withinMidpoint(result,0,1)',
+  ]) {
+    expect((await method('1', post)).diagnostics.length, post).toBeGreaterThan(0);
+  }
+});
+test('pinned Box2.getCenter with a named, independent two-axis postcondition', async () => {
+  const math = 'submodules/three.js/src/math';
+  cpSync(math, dir, { recursive: true });
+  const path = join(dir, 'Box2.js');
+  const source = readFileSync(path, 'utf8');
+  const marker = ' */\n\tgetCenter( target )';
+  expect(source).toContain(marker);
+  for (const [a, b, budget, pass] of [
+    ['1', '1.0000000000000002', '1.1102230246251565e-16', true],
+    ['1', '1.0000000000000002', '0', false],
+    ['0', '5e-324', '0', false],
+    ['1e308', '1e308', '1', false],
+    ['-1e308', '-1e308', '1', false],
+  ] as const) {
+    const annotated = source.replace(
+      marker,
+      ` * @requires Object.is(this.min.x,${a}) && Object.is(this.max.x,${b})
+ * @requires Object.is(this.min.y,0) && Object.is(this.max.y,0)
+ * @ensures horizontal: withinMidpoint(target.x,old(this.min.x),old(this.max.x),${budget})
+ * @ensures vertical: withinMidpoint(target.y,old(this.min.y),old(this.max.y),0)
+${marker}`,
+    );
+    writeFileSync(path, annotated);
+    const report = await verify([path], options);
+    if (pass) {
+      expect(report.diagnostics).toEqual([]);
+      expect(report.verified).toContain('Box2.getCenter');
+    } else {
+      expect(report.diagnostics[0], a).toMatchObject({ clause: 'horizontal', message: 'Postcondition failed' });
+      expect(report.diagnostics[0]?.counterexample).toBeDefined();
+    }
+  }
+}, 60000);

@@ -1,3 +1,4 @@
+import { errorChecks } from './error-budget.js';
 import { recordFields, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
 import { trigArity } from './float64.js';
@@ -600,6 +601,20 @@ function lowerBody(
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
       const op = marker(checker, node);
+      if (op && errorChecks.includes(op)) {
+        if (!float64 || !proofContext()) fail(node, 'Expected a binary64 proof context');
+        const budget = node.arguments.at(-1);
+        if (
+          node.arguments.length !== (op === 'withinMidpoint' ? 4 : 3) ||
+          !budget ||
+          !ts.isNumericLiteral(budget) ||
+          !Number.isFinite(Number(budget.text)) ||
+          (op === 'withinUlps' && !Number.isSafeInteger(Number(budget.text)))
+        )
+          fail(node, 'Expected explicit nonnegative finite literal tolerance (safe integer for ULP)');
+        const args = node.arguments.map((arg) => expected(arg, scope, 'float64'));
+        return { sort: 'boolean', expr: { kind: 'math', loc, method: op, args } };
+      }
       if (op === 'forall' || op === 'exists') {
         if (float64 && !mixed) fail(node, 'Quantifiers need integer bounds and are unsupported in float64 mode');
         if (!proofContext()) fail(node, 'Quantifiers are proof-only');
