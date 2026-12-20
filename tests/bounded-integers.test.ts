@@ -1,0 +1,65 @@
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'proofscript-integer-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+async function check(source: string, float64 = true) {
+  const file = join(dir, 'size' + ++id + '.js');
+  writeFileSync(file, source);
+  return verify([file], { isolated: true, numericMode: float64 ? 'float64' : 'safe-integer' });
+}
+const fixture = `import {CHUNK} from './size.js';
+/** @param {number} n
+ * @requires uintRange(n, 100)
+ * @ensures result >= n
+ * @ensures result % 4 === 0
+ * @ensures result < n + 4
+ */
+function align(n){return n + (4 - n % CHUNK) % CHUNK;}
+/** @param {number} [x=1]
+ * @requires uintRange(x, 10)
+ * @ensures result >= x * x
+ */
+function square(x=1){const size=x*x;return align(size);}
+`;
+writeFileSync(join(dir, 'size.js'), 'export const CHUNK=4; throw new Error();');
+test('bounded integers prove minimal alignment and expand the real callee', async () => {
+  expect(await check(fixture)).toEqual({ verified: ['align', 'square'], diagnostics: [] });
+  const bad = await check(fixture.replace('(4 - n % CHUNK) % CHUNK', '(4 - n % CHUNK)'));
+  expect(bad.diagnostics[0]?.message).toBe('Postcondition failed');
+  expect((await check(fixture, false)).diagnostics[0]?.message).toContain('float64');
+});
+test('negative dividend remainder truncates toward zero', async () => {
+  const f = `/** @param {number} n
+  * @requires uintRange(n,100)
+  * @ensures result <= 0
+  */
+ function neg(n){ return (0 - n) % 4; }`;
+  expect((await check(f)).verified).toEqual(['neg']);
+});
+test.each([
+  ['x, 10', 'x, 11'],
+  ['x*x', '9007199254740991+x-9007199254740991'],
+  ['n + 4', 'n + 9007199254740991'],
+  ['n % CHUNK', 'n % 0'],
+  ['n % CHUNK', 'n / 4'],
+  ['n % CHUNK', 'n % n'],
+  ['n, 100', 'n, 1.5'],
+  ['x*x', 'Math.random()'],
+  ['x*x', 'align(x);const align=4'],
+  ['x*x', 'x; size=3'],
+  ['n, 100', 'n, 9007199254740992'],
+  ['@ensures result >= n', '@requires n >= 0'],
+  ['@ensures result >= n', '@ensures Object.is(result,0)'],
+  ['x*x', 'square(x)'],
+  ['n % CHUNK', 'n % MISSING'],
+  ['x*x', 'align()'],
+  ['x*x', 'x;return x'],
+  ['n % CHUNK', '(n % CHUNK) + (CHUNK - CHUNK) / 2'],
+])('rejects unproved integer computation %s -> %s', async (from, to) => {
+  expect((await check(fixture.replace(from, to))).diagnostics.length).toBeGreaterThan(0);
+});

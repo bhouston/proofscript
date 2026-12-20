@@ -106,7 +106,7 @@ export class Methods {
       if (!bindings || !ts.isNamedImports(bindings) || !/^\.\.?\/.*\.js$/.test(path)) continue;
       const binding = bindings.elements.find((item) => item.name.text === id.text);
       if (!binding) continue;
-      const method = ts.findAncestor(id, ts.isMethodDeclaration);
+      const method = ts.findAncestor(id, (n) => ts.isMethodDeclaration(n) || ts.isFunctionDeclaration(n));
       if (!method) return;
       const shadows = (n: ts.Node): boolean =>
         (ts.isVariableDeclaration(n) && (!ts.isIdentifier(n.name) || n.name.text === id.text)) ||
