@@ -19,7 +19,10 @@ const refinements = new WeakMap<ts.SourceFile, Map<string, string>>();
 export function refinement(file: ts.SourceFile, name: string) {
   return refinements.get(file)?.get(name);
 }
-const modifiers = new WeakMap<ts.SourceFile, Set<number>>();
+const modifiers = new WeakMap<ts.SourceFile, Map<number, string>>();
+export function isLemma(node: ts.Node): boolean {
+  return modifiers.get(node.getSourceFile())?.get(node.getStart()) === 'lemma';
+}
 export function proofOnly(node: ts.Node): boolean {
   return modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false;
 }
@@ -38,7 +41,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   const scanner = ts.createScanner(ts.ScriptTarget.ES2022, true, ts.LanguageVariant.Standard, input);
   const tokens: Token[] = [];
   const edits: Edit[] = [];
-  const erased: number[] = [];
+  const erased = new Map<number, string>();
   const aliases = new Map<string, string>();
   const error = (offset: number, message: string): Diagnostic => {
     const pos = original.getLineAndCharacterOfPosition(offset);
@@ -69,12 +72,16 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       i += 6;
       continue;
     }
-    if (first.text === 'spec' || first.text === 'ghost') {
+    if (
+      first.text === 'spec' ||
+      first.text === 'ghost' ||
+      (first.text === 'lemma' && tokens[i + 1]?.text === 'function')
+    ) {
       const next = tokens[i + 1];
-      const kind = first.text === 'spec' ? 'function' : 'const';
-      if (next?.text !== kind || tokens[i - 1]?.text === 'export')
+      const kind = first.text === 'ghost' ? 'const' : 'function';
+      if (next?.text !== kind || ['export', 'default', 'async', 'declare'].includes(tokens[i - 1]?.text))
         return error(first.start, 'Expected private ' + first.text + ' ' + kind);
-      erased.push(next.start);
+      erased.set(next.start, first.text);
       edits.push({ start: first.start, end: first.end, text: '' });
       continue;
     }
@@ -167,13 +174,13 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     bind(source) {
       let delta = 0,
         index = 0;
-      const positions = new Set<number>();
-      for (const pos of erased) {
+      const positions = new Map<number, string>();
+      for (const [pos, kind] of erased) {
         while (index < edits.length && edits[index].end <= pos) {
           const edit = edits[index++];
           delta += edit.text.length - (edit.end - edit.start);
         }
-        positions.add(pos + delta);
+        positions.set(pos + delta, kind);
       }
       modifiers.set(source, positions);
       refinements.set(source, aliases);

@@ -1,0 +1,15 @@
+// An interleaved attribute must fit within a vertex stride.
+lemma function fits(stride: bigint, offset: bigint, width: bigint): void
+  requires 0n <= offset && 0n < width && offset + width <= stride;
+  ensures offset + width - 1n < stride;
+{
+  assert offset + width <= stride;
+}
+
+export function lastComponent(stride: bigint, offset: bigint, width: bigint): bigint
+  requires 0n <= offset && 0n < width && offset + width <= stride;
+  ensures 0n <= result && result < stride;
+{
+  fits(stride, offset, width);
+  return offset + width - 1n;
+}

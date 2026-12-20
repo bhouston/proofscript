@@ -29,7 +29,7 @@ export async function reviewFunction(
   fn: Fn,
   check: (variant: Fn) => Promise<Diagnostic | undefined>,
 ): Promise<ReviewCase[]> {
-  if (fn.spec || !fn.ensures.length || fn.decreases) return [];
+  if (fn.spec || fn.lemma || !fn.ensures.length || fn.decreases) return [];
   const results: ReviewCase[] = [];
   for (const [replacement, expr] of candidates(fn)) {
     const base = { file: fn.loc.file, name: fn.name, replacement };

@@ -1,6 +1,6 @@
 import { trigArity } from './float64.js';
 import { scalar, numeric, convert as convertScalar, type Typed } from './scalar.js';
-import { proofOnly, refinement } from './syntax.js';
+import { isLemma, proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
 import { isArray } from './ir.js';
 import type { Diagnostic, Expr, ExternalCall, Fn, Location, Param, Sort, Stmt } from './ir.js';
@@ -211,7 +211,7 @@ function lowerBody(
   let quantified = false;
   const ghosts = new Set<ts.Symbol>();
   function proofContext() {
-    return !loopTest && (inContract || inAssertion || fn.spec);
+    return !loopTest && (inContract || inAssertion || fn.spec || fn.lemma);
   }
 
   // A scalar refinement is a named predicate. Translate it into ordinary
@@ -256,7 +256,7 @@ function lowerBody(
       fail(call, 'Expected the global ' + receiver + ' object');
     if (!mixed && spec.float64 !== float64)
       fail(call, spec.name + ' requires ' + (spec.float64 ? 'float64' : 'safe-integer') + ' mode');
-    if (inContract || inAssertion || quantified || fn.spec)
+    if (inContract || inAssertion || quantified || fn.spec || fn.lemma)
       fail(call, 'External methods are only supported in executable code');
     if (call.typeArguments || call.arguments.length !== spec.params.length)
       fail(call, 'Invalid argument count for ' + spec.name);
@@ -264,7 +264,7 @@ function lowerBody(
     return { kind: 'external', loc: location(call), receiver, spec, args };
   }
 
-  function expression(node: ts.Expression, scope: Scope): Typed {
+  function expression(node: ts.Expression, scope: Scope, lemmaStatement = false): Typed {
     const loc = location(node);
     const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope), fail);
     if (simple) return simple;
@@ -475,12 +475,14 @@ function lowerBody(
       const target = signatures.get(name);
       if (!target || !resolveSymbol(node.expression, checker)?.declarations?.includes(target.declaration))
         return fail(node, 'Only direct calls to verified functions are supported');
-      if (target.returnsVoid) fail(node, 'Void functions cannot be used as values');
-      if (target.fn.spec) {
+      if (target.fn.lemma) {
+        if (!lemmaStatement) fail(node, 'Call a lemma only as a standalone proof statement');
+      } else if (target.returnsVoid) fail(node, 'Void functions cannot be used as values');
+      else if (target.fn.spec) {
         if (!proofContext()) fail(node, 'Specification functions are proof-only');
         if (fn.spec && target.declaration.getStart() >= declaration.getStart())
           fail(node, 'Specifications can only reference earlier specifications');
-      } else if (inContract || quantified || fn.spec) fail(node, 'Calls inside contracts are unsupported');
+      } else if (inContract || quantified || fn.spec || fn.lemma) fail(node, 'Calls inside contracts are unsupported');
       if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
       if (node.arguments.length !== target.fn.params.length) fail(node, 'Wrong argument count');
       const args = node.arguments.map((arg, i): Expr => {
@@ -640,6 +642,16 @@ function lowerBody(
     }
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
+      if (
+        ts.isIdentifier(call.expression) &&
+        !call.questionDotToken &&
+        signatures.get(call.expression.text)?.fn.lemma
+      ) {
+        inContract = true;
+        const { expr } = expression(call, scope, true);
+        inContract = false;
+        return [{ kind: 'lemma', expr, loc }];
+      }
       const method = external(call, scope);
       if (method) return [method];
       if (!call.questionDotToken && marker(checker, call) === 'assert' && call.arguments.length === 1) {
@@ -689,7 +701,7 @@ function lowerBody(
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
           fn.decreases = measure(arg, params);
         } else {
-          if (returnsVoid) fail(call, 'Void functions have no result for ensures');
+          if (returnsVoid && !fn.lemma) fail(call, 'Void functions have no result for ensures');
           if (
             !ts.isArrowFunction(arg) ||
             arg.parameters.length !== 1 ||
@@ -706,13 +718,14 @@ function lowerBody(
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
           if (
+            !fn.lemma &&
             !(resultType.flags & ts.TypeFlags.Unknown) &&
             primitive(resultType, param) !== (numeric(fn.sort) ? 'number' : fn.sort)
           )
             fail(param, 'Result type does not match function return type');
           fn.ensures.push({
             result,
-            expr: expected(arg.body, new Map(params).set(result, fn.sort), 'boolean'),
+            expr: expected(arg.body, fn.lemma ? params : new Map(params).set(result, fn.sort), 'boolean'),
           });
         }
         continue;
@@ -721,6 +734,8 @@ function lowerBody(
     inContract = false;
     fn.body.push(...statement(node, locals));
   }
+  if (fn.lemma && (!fn.ensures.length || fn.decreases))
+    fail(declaration, 'Lemmas require a guarantee and cannot declare decreases');
   if (returnsVoid) fn.body.push(complete(fn.loc));
 }
 
@@ -844,7 +859,10 @@ export function lower(
         if (!signature) return fail(node, 'Missing function signature');
         const result = checker.getReturnTypeOfSignature(signature);
         const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
-        if (returnsVoid && proofOnly(node)) fail(node, 'Specifications require a scalar result');
+        const lemma = isLemma(node);
+        if (lemma && (node.modifiers?.length || objects.size || node.type?.kind !== ts.SyntaxKind.VoidKeyword))
+          fail(node, 'Expected a private lemma with scalar or array parameters and a void return type');
+        if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
         const sort = returnsVoid
           ? 'boolean'
           : declared(primitive(result, node), node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
@@ -853,7 +871,17 @@ export function lower(
           policy: numericPolicy,
           returnsVoid,
           objects,
-          fn: { spec: proofOnly(node), loc: location(node), name, params, sort, requires: [], ensures: [], body: [] },
+          fn: {
+            lemma,
+            spec: proofOnly(node) && !lemma,
+            loc: location(node),
+            name,
+            params,
+            sort,
+            requires: [],
+            ensures: [],
+            body: [],
+          },
         });
       });
   for (const alias of aliases)

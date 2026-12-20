@@ -89,7 +89,7 @@ After a group verifies, the checker independently tries replacing each eligible 
 
 Use `--json` or `reviewContracts(paths, options)` from `proofscript/verify` to see every case in `review`. An `allowed` case includes a model where results differ, which may be abstract. An `equivalent` case proved equality. A `rejected` candidate failed verification. An `inconclusive` case could not be decided. The CLI highlights allowed and inconclusive cases without changing the normal verification exit code.
 
-Review skips specifications, functions without guarantees, functions with a recursion measure and isolated methods or specialized projections with synthetic names. Passing this finite set of checks cannot establish that a specification is complete. Use `--review` separately from `build` and `--gen-tests`.
+Review skips specifications, lemmas, functions without guarantees, functions with a recursion measure and isolated methods or specialized projections with synthetic names. Passing this finite set of checks cannot establish that a specification is complete. Use `--review` separately from `build` and `--gen-tests`.
 
 ### Turn counterexamples into regression tests
 
@@ -486,6 +486,23 @@ export function firstNonzero(items: readonly bigint[]): number
 - A `spec function` names a pure expression. It must be private, contain one return statement and be defined on all its inputs. Specifications can compose earlier specifications.
 - A `ghost const` records a proof-only value. The compiler rejects references to it in executable conditions or results. Neither the snapshot nor the specification function appears in emitted code.
 - Once a callee is proven, callers can rely on its declared postconditions. If those guarantees are too weak, strengthen the contract. The verifier still expands functions without postconditions.
+
+### Reuse a proof in a native module
+
+A private `lemma function` proves a property of its inputs. For example, [stride.pts](examples/native/stride.pts) checks that the last component of an interleaved attribute lies within a vertex stride.
+
+```text
+lemma function fits(stride: bigint, offset: bigint, width: bigint): void
+  requires 0n <= offset && 0n < width && offset + width <= stride;
+  ensures offset + width - 1n < stride;
+{
+  assert offset + width <= stride;
+}
+```
+
+Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. ProofScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
+
+Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Recursion, library effects, calls to executable functions and using a lemma as a value are unsupported.
 
 ### Infer bounds and progress for an integer scan
 
