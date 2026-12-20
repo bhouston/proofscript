@@ -1,7 +1,10 @@
 import type { Bool } from 'z3-solver';
 
+/** A group of related facts considered together during evidence collection. */
 export interface Premise {
+  /** Source of these facts in the proof. */
   kind: 'external' | 'field' | 'read' | 'callee' | 'callback';
+  /** Identifier of the declaration, field, read or callback supplying the facts. */
   name: string;
 }
 
@@ -10,8 +13,11 @@ export interface Assumption {
   source?: Premise;
 }
 
+/** A sufficient set of premise groups for one proof obligation, with fixed path conditions. */
 export interface Support {
+  /** True if removing any remaining group admits a violation. Other sufficient sets may exist. */
   minimal: boolean;
+  /** Groups retained after trying to remove each one. A timeout can leave redundant groups. */
   used: Premise[];
 }
 

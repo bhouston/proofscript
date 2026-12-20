@@ -18,7 +18,11 @@ import { solve, type GoalEvidence } from './engine.js';
 import type { ReviewCase } from './review.js';
 import type { Diagnostic, Fn, Report } from './ir.js';
 export type { GoalEvidence } from './engine.js';
-export type Evidence = Assumptions & { goals: GoalEvidence[] };
+/** Proof inputs and successful solver queries for one verified function. */
+export type Evidence = Assumptions & {
+  /** Queries in verification order. Several paths can lead to the same source position. */
+  goals: GoalEvidence[];
+};
 export type { Assumptions } from './assumptions.js';
 export type { ReviewCase } from './review.js';
 export type { Diagnostic, Report } from './ir.js';
@@ -65,13 +69,15 @@ function groups(program: ts.Program, files: string[]): string[][] {
   return components;
 }
 
+/** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
   /** Require checked linear certificates for all unsatisfiability proofs. */
   requireCertificates?: boolean;
+  /** Trusted packs to load. Use `es`, `dom`, `node` or a path to a .d.ts pack. */
   contracts?: string[];
-  /** Allow only these resolved pack paths, including implicit packs. */
+  /** Allow only these packs, including the implicit `es` pack in float64 mode. An empty list rejects all packs. */
   approvedContracts?: string[];
-  /** Default numeric policy. Explicit numeric types enable mixed checking locally. */
+  /** How to interpret numbers without an explicit numeric type. Defaults to `safe-integer`. */
   numericMode?: 'safe-integer' | 'float64' | 'mixed';
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
@@ -79,31 +85,110 @@ export interface Options {
   isolated?: boolean;
 }
 
-/** Check source without executing it or loading the project's build configuration. */
+/**
+ * Check source files without executing them or reading project build settings.
+ *
+ * @param paths - One or more JavaScript, TypeScript or .rts paths, relative to the working directory or absolute.
+ * @param config - Numeric policy, contract packs and verification scope.
+ * @returns Verified names and diagnostics. Inspect `diagnostics` even when the promise resolves.
+ * @throws Error for invalid configuration, including an empty file list.
+ * @example
+ * ```ts
+ * import { verify } from '@rattlescript/core';
+ *
+ * const report = await verify(['examples/discount.js']);
+ * for (const issue of report.diagnostics) {
+ *   console.error(issue.file, issue.line, issue.message);
+ * }
+ * ```
+ */
 export async function verify(paths: string[], config: Options = {}): Promise<Report> {
   const { verified, diagnostics } = await analyze(paths, false, config);
   return { verified, diagnostics };
 }
 
-/** List proof inputs for each verified function, including its dependencies. */
-export async function verifyWithAssumptions(paths: string[], config: Options = {}) {
+/** Result of {@link verifyWithAssumptions}. */
+export interface AssumptionReport extends Report {
+  /** Proof inputs for each successfully verified function. */
+  assumptions: Assumptions[];
+}
+
+/**
+ * List the inputs to each successful proof, including transitive dependencies.
+ *
+ * @param paths - Source files accepted by {@link verify}.
+ * @param config - Verification settings.
+ * @returns The verification report and an `assumptions` array. Trusted declarations
+ * describe what the verifier assumed about external code, not a check of that code.
+ */
+export async function verifyWithAssumptions(paths: string[], config: Options = {}): Promise<AssumptionReport> {
   const assumptions: Assumptions[] = [];
   const { verified, diagnostics } = await analyze(paths, false, config, { assumptions });
   return { verified, diagnostics, assumptions };
 }
 
-/** Report each successful proof query with its function's transitive proof inputs. */
-export async function verifyWithEvidence(paths: string[], config: Options = {}) {
+/** Result of {@link verifyWithEvidence}. */
+export interface EvidenceReport extends Report {
+  /** Successful proofs with their inputs and ordered goals. */
+  evidence: Evidence[];
+}
+
+/**
+ * Inspect individual proof obligations and the assumptions used to discharge them.
+ *
+ * @param paths - Source files accepted by {@link verify}.
+ * @param config - Set `requireCertificates` to require independent checks of unsatisfiable linear queries.
+ * @returns The verification report and an `evidence` array for successful functions.
+ * Each entry contains the proof inputs and ordered {@link GoalEvidence} records.
+ * @example
+ * ```ts
+ * import { verifyWithEvidence } from '@rattlescript/core';
+ *
+ * const report = await verifyWithEvidence(['examples/discount.js']);
+ * for (const proof of report.evidence) {
+ *   console.log(proof.name, proof.goals.map(goal => goal.method));
+ * }
+ * ```
+ */
+export async function verifyWithEvidence(paths: string[], config: Options = {}): Promise<EvidenceReport> {
   const evidence: Evidence[] = [];
   const { verified, diagnostics } = await analyze(paths, false, config, { evidence });
   return { verified, diagnostics, evidence };
 }
 
-/** Reuse successful proofs from the previous completed edit in this session. */
+/** Result of checking a project with {@link createVerificationSession}. */
+export interface SessionReport extends Report {
+  /** Number of functions submitted for fresh verification. */
+  checked: number;
+  /** Number of successful proofs carried over from the previous call. */
+  reused: number;
+}
+
+/**
+ * Create an in-memory verifier for repeated checks of one project.
+ *
+ * @returns A session whose `verify` method tracks how many functions were checked
+ * or reused from the previous completed call. Pass all root files on every call.
+ * @example
+ * ```ts
+ * import { createVerificationSession } from '@rattlescript/core';
+ *
+ * const session = createVerificationSession();
+ * const files = ['examples/discount.js'];
+ * await session.verify(files);
+ * const { checked, reused } = await session.verify(files);
+ * ```
+ */
 export function createVerificationSession() {
   let previous: { options: Options; proofs: ProofPass['next'] } | undefined;
   return {
-    async verify(paths: string[], config: Options = {}) {
+    /**
+     * Check the current sources and retain successful proofs for the next call.
+     * @param paths - Complete set of project roots.
+     * @param config - Changing verification settings invalidates cached proofs.
+     * @returns A report with counts of freshly checked and reused proofs.
+     */
+    async verify(paths: string[], config: Options = {}): Promise<SessionReport> {
       // Capture the settings before the first await, including the pack list.
       const options: Options = {
         numericMode: config.numericMode,
@@ -123,15 +208,61 @@ export function createVerificationSession() {
   };
 }
 
-/** Review successful contracts without changing normal verification results. */
-export async function reviewContracts(paths: string[], config: Options = {}) {
+/** Result of {@link reviewContracts}. */
+export interface ReviewReport extends Report {
+  /** One outcome per candidate replacement tried. */
+  review: ReviewCase[];
+}
+
+/**
+ * Look for alternative return values that satisfy the same guarantees.
+ *
+ * @param paths - Source files accepted by {@link verify}.
+ * @param config - Verification settings.
+ * @returns The verification report and a `review` array of {@link ReviewCase} results.
+ * An allowed replacement can reveal a missing guarantee. The candidate set is finite.
+ */
+export async function reviewContracts(paths: string[], config: Options = {}): Promise<ReviewReport> {
   const review: ReviewCase[] = [];
   const { verified, diagnostics } = await analyze(paths, false, config, { review });
   return { verified, diagnostics, review };
 }
 
-/** Return a node:test module relative to testFile, without writing or running it. */
-export async function verifyWithTests(paths: string[], testFile: string, config: Options = {}) {
+/** Result of {@link verifyWithTests}. */
+export interface TestGenerationReport extends Report {
+  /** Source of a Node test module, or undefined when no diagnostic can be replayed. */
+  tests: string | undefined;
+  /** Counts and explanations for the diagnostics considered for replay. */
+  generation: {
+    /** Number of generated test cases. */
+    generated: number;
+    /** Number of diagnostics without a generated test. */
+    skipped: number;
+    /** One entry for each skipped diagnostic. */
+    reasons: {
+      /** Zero-based index in the diagnostics array. */
+      diagnostic: number;
+      /** Reason code, such as `abstract-model` or `native-module`. */
+      reason: string;
+    }[];
+  };
+}
+
+/**
+ * Turn replayable postcondition failures into source code for Node’s test runner.
+ *
+ * @param paths - Source files to verify.
+ * @param testFile - Intended path of the generated module, used to compute relative imports.
+ * @param config - Verification settings.
+ * @returns The report, a `tests` string when cases are available, and `generation`
+ * counts and skip reasons. Each reason references a zero-based diagnostic index.
+ * This function neither writes files nor runs the generated tests.
+ */
+export async function verifyWithTests(
+  paths: string[],
+  testFile: string,
+  config: Options = {},
+): Promise<TestGenerationReport> {
   const cases: string[] = [];
   const reasons: { diagnostic: number; reason: string }[] = [];
   const { verified, diagnostics } = await analyze(paths, false, config, { tests: { file: testFile, cases, reasons } });
@@ -141,10 +272,48 @@ export async function verifyWithTests(paths: string[], testFile: string, config:
   return { verified, diagnostics, tests, generation: { generated: cases.length, skipped: reasons.length, reasons } };
 }
 
-export type Output = ReturnType<typeof emit> & { name: string; arrayScans?: string[] };
+/** One native module emitted by {@link compile}. */
+export type Output = {
+  /** Source basename without the .rts extension. */
+  name: string;
+  /** Executable ES module source. */
+  javascript: string;
+  /** TypeScript declaration file contents. */
+  declarations: string;
+  /** Checked exports that scan a complete array, in function.parameter form. */
+  arrayScans?: string[];
+};
 
-/** Build standalone native modules in memory. Emit nothing if any input fails. */
-export async function compile(paths: string[], config: Options & { checkedExports?: boolean } = {}) {
+/** Verification options for building native modules. */
+export interface CompileOptions extends Options {
+  /** Emit runtime checks for exported arguments and preconditions. Defaults to false. */
+  checkedExports?: boolean;
+}
+
+/** Result of compiling all requested modules together. */
+export interface CompileReport extends Report {
+  /** One output per requested module, or an empty array on failure. */
+  outputs: Output[];
+}
+
+/**
+ * Verify native modules and compile the requested roots in memory.
+ *
+ * @param paths - One or more .rts files with distinct output basenames.
+ * @param config - Verification settings and optional runtime argument checks.
+ * @returns The verification report and compiled outputs. Any diagnostic leaves the output list empty.
+ * @throws Error for invalid configuration, non-native inputs or colliding output names.
+ * @example
+ * ```ts
+ * import { compile } from '@rattlescript/core';
+ *
+ * const report = await compile(['examples/native/discount.rts'], { checkedExports: true });
+ * for (const output of report.outputs) {
+ *   console.log(output.name, output.javascript, output.declarations);
+ * }
+ * ```
+ */
+export async function compile(paths: string[], config: CompileOptions = {}): Promise<CompileReport> {
   if (paths.some((file) => !file.endsWith('.rts'))) throw new Error('Build expects .rts source files');
   if (new Set(paths.map((path) => basename(path).toLowerCase())).size !== paths.length)
     throw new Error('Duplicate output file names');
@@ -154,7 +323,7 @@ export async function compile(paths: string[], config: Options & { checkedExport
 async function analyze(
   paths: string[],
   build: boolean,
-  config: Options & { checkedExports?: boolean },
+  config: CompileOptions,
   {
     tests,
     pass,
@@ -168,7 +337,7 @@ async function analyze(
     pass?: ProofPass;
     review?: ReviewCase[];
   } = {},
-): Promise<Report & { outputs: Output[] }> {
+): Promise<CompileReport> {
   const mode = config.numericMode ?? 'safe-integer';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
   const float64 = mode === 'float64';

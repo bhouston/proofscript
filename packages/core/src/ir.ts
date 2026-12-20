@@ -8,16 +8,24 @@ export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return sort === 'bigint[]' || sort === 'number[]' || sort === 'float64[]' || sort === 'float32[]';
 }
 
+/** A source position in the original input. */
 export interface Location {
+  /** Path or diagnostic source identifier. */
   file: string;
+  /** One-based line number. */
   line: number;
+  /** One-based column number. */
   column: number;
 }
+/** An error or an obligation that the verifier could not establish. */
 export interface Diagnostic extends Location {
+  /** Description of the problem or failed obligation. */
   message: string;
-  /** Optional source label of the postcondition at this location. */
+  /** Label of the failing postcondition, when named in the source. */
   clause?: string;
+  /** True when a model may describe an unreachable state, for example after a loop. */
   abstract?: boolean;
+  /** Model values keyed by name and formatted as strings, when available. */
   counterexample?: Record<string, string>;
 }
 export interface Param {
@@ -88,7 +96,10 @@ export interface Fn {
   ensures: { result: string; expr: Expr; refinement?: string }[];
   body: Stmt[];
 }
+/** Common result of a verification run. An empty diagnostics array means the check passed. */
 export interface Report {
+  /** Names of functions whose obligations were established. */
   verified: string[];
+  /** Source errors, unsupported constructs and unsuccessful proof obligations. */
   diagnostics: Diagnostic[];
 }

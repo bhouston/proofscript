@@ -1,2 +1,15 @@
+/**
+ * Check JavaScript, TypeScript and RattleScript contracts from Node.js.
+ *
+ * Start with {@link verify} to check existing code or {@link compile} to build
+ * a native module. Use {@link requires} and {@link ensures} inside TypeScript
+ * functions to specify caller obligations and return guarantees.
+ *
+ * @packageDocumentation
+ */
 export * from './annotations.js';
 export * from './verify.js';
+export type { FieldAccess } from './field-access.js';
+export type { Support, Premise } from './premises.js';
+export type { Location } from './ir.js';
+export type { TrustedDeclaration } from './assumptions.js';

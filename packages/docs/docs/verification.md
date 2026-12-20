@@ -11,6 +11,14 @@ The [parser](https://github.com/bhouston/rattlescript/blob/main/packages/core/sr
 - A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.
 - Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The engine limits each query to three seconds and each function analysis to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
 
+## How RattleScript checks its own arithmetic
+
+Run `pnpm check:core` from a checkout to verify [the arithmetic helpers](https://github.com/bhouston/rattlescript/blob/main/packages/core/src/verified-arithmetic.js) used in interval analysis and contract pack validation. The check loads no trusted packs and requires a checked linear certificate for each unsatisfiable query.
+
+For example, when multiplying two intervals, the analyzer computes four endpoint products. The lower bound must be at most each product and equal to one of them. The second condition rules out an implementation that always returns a smaller value. The upper bound has the corresponding maximum guarantee.
+
+The check also covers safe integer limits, the lower bound used for signed remainders and the accepted ranges for encoded byte reads. It assumes callers meet each helper’s preconditions. The parser, solver integration, certificate checker and compiler remain outside these proofs.
+
 ## How it compares with Rattle
 
 RattleScript takes inspiration from [Anthropic’s Rattle](https://github.com/anthropics/rattle). Both let you specify what a function must do and check that its implementation meets those requirements. RattleScript uses Z3 to check source code and trusts the JavaScript emitter and runtime.

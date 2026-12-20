@@ -1,6 +1,10 @@
+/** Data properties an isolated method assumes on one object. */
 export interface FieldAccess {
+  /** Object path relative to the receiver or a parameter. */
   root: string;
+  /** Fields that must be readable own data properties. */
   read: string[];
+  /** Fields that must be writable own data properties. */
   write: string[];
 }
 

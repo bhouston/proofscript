@@ -36,12 +36,17 @@ function signed(value: IntegerTerm) {
 }
 type Env = Map<string, Term>;
 type Exit = { path: Bool; result: Term; fields?: Term[] };
+/** One successful query recorded by {@link verifyWithEvidence}. */
 export interface GoalEvidence extends Location {
-  /** The violation ruled out, or the consistency check for a precondition. */
+  /** Assumption groups sufficient to rule out a violation. Absent on satisfiability checks. */
   support?: Support;
+  /** Violation ruled out or consistency condition checked. */
   violation: string;
+  /** Source label for a named postcondition. */
   clause?: string;
+  /** `sat` witnesses consistent preconditions. `unsat` rules out a violation. */
   result: 'sat' | 'unsat';
+  /** Whether the verifier used the solver alone or also checked a linear certificate. */
   method: 'solver' | 'checked-linear-certificate';
 }
 

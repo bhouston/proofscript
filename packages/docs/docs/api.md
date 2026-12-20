@@ -1,4 +1,6 @@
-# CLI and API
+# Core API guide
+
+Browse the [generated API reference](api/core/index.md) for function signatures, options and report fields.
 
 `check` accepts mixed sources and optional `--json`. `build` accepts native files and writes to `build/` by default. Any failed verification blocks all emission for that invocation. Old files from earlier builds remain on disk. The CLI exits with 0 for success, 1 for diagnostics, and 2 for usage or configuration errors.
 

@@ -5,19 +5,40 @@ import type { Signature } from './frontend.js';
 import { isArray, type Location } from './ir.js';
 import type { Libraries } from './library.js';
 
-interface TrustedDeclaration extends Location {
+/** An external declaration the verifier relied on without checking its implementation. */
+export interface TrustedDeclaration extends Location {
+  /** Qualified name of the declaration in its pack. */
   name: string;
+  /** Declaration text captured from the pack. */
   declaration: string;
 }
 
+/** Conservative inventory of inputs to a successful proof, including transitive dependencies. */
 export interface Assumptions extends Location {
+  /** Verified function or method. */
   name: string;
+  /** Whole-module analysis or an isolated JavaScript projection. */
   scope: 'module' | 'isolated';
+  /** Effective numeric policy for this function. */
   numericMode: 'mixed' | 'float64' | 'safe-integer';
+  /** Interpretation of an unqualified number in this function. */
   defaultNumber: 'float64' | 'safe-integer';
-  parameters: { name: string; sort: string; dense?: true; stable?: true }[];
+  /** Lowered input names and types, including any density and stability assumptions. */
+  parameters: {
+    /** Name in the lowered function signature. */
+    name: string;
+    /** Internal type, such as bigint or float64. */
+    sort: string;
+    /** Array indices must all be present. */
+    dense?: true;
+    /** Array contents must remain unchanged during the call. */
+    stable?: true;
+  }[];
+  /** Receiver and argument accesses when isolated analysis can track them. */
   fields?: FieldAccess[];
+  /** Reachable function names, including indirect dependencies. */
   callees: string[];
+  /** External declarations used by this function or its callees. */
   trusted: TrustedDeclaration[];
 }
 

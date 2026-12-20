@@ -30,7 +30,24 @@ module.exports = {
       },
     ],
   ],
-  plugins: [[clidoc, { input: 'rattlescript.json', outputDir: 'docs/cli', basePath: '/cli' }]],
+  plugins: [
+    [
+      'docusaurus-plugin-typedoc',
+      {
+        id: 'core',
+        entryPoints: ['../core/src/index.ts'],
+        tsconfig: '../core/tsconfig.json',
+        out: 'docs/api/core',
+        readme: 'none',
+        entryFileName: 'index',
+        sidebar: { autoConfiguration: false },
+        disableSources: true,
+        hidePageHeader: true,
+        hideBreadcrumbs: true,
+      },
+    ],
+    [clidoc, { input: 'rattlescript.json', outputDir: 'docs/cli', basePath: '/cli' }],
+  ],
   themeConfig: {
     prism: { theme: codeTheme(false), darkTheme: codeTheme(true) },
     navbar: {
@@ -39,6 +56,7 @@ module.exports = {
         { to: '/docs', label: 'Get started' },
         { to: '/docs/jsdoc', label: 'JSDoc' },
         { to: '/docs/rts', label: '.rts' },
+        { to: '/docs/api/core/', label: 'API' },
         { to: '/docs/cli', label: 'CLI' },
         { href: 'https://github.com/bhouston/rattlescript', label: 'GitHub', position: 'right' },
       ],

@@ -1,12 +1,20 @@
 import { isArray, type Diagnostic, type Expr, type Fn } from './ir.js';
 
+/** One candidate replacement considered by {@link reviewContracts}. */
 export interface ReviewCase {
+  /** Source file containing the reviewed function. */
   file: string;
+  /** Function under review. */
   name: string;
+  /** Candidate expression used instead of the original return value. */
   replacement: string;
+  /** An allowed expression can differ while satisfying the contract. An equivalent one always agrees. A rejected one violates the contract. Inconclusive means the check could not decide. */
   status: 'allowed' | 'rejected' | 'equivalent' | 'inconclusive';
+  /** Explanation of a rejected or inconclusive result. */
   reason?: string;
+  /** Model showing how an allowed replacement differs from the implementation. */
   counterexample?: Record<string, string>;
+  /** True when the difference may depend on an abstract solver state. */
   abstract?: boolean;
 }
 

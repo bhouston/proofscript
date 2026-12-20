@@ -1,3 +1,4 @@
+import { maximumProduct, minimumProduct, remainderLower, safeInterval } from './verified-arithmetic.js';
 import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
 import type { Methods } from './methods.js';
@@ -6,12 +7,11 @@ import type { Piece } from './mutation.js';
 
 type Value = { text: string; min: bigint; max: bigint };
 type Frame = Map<string, Value>;
-const limit = BigInt(Number.MAX_SAFE_INTEGER);
 
 // An exact integer projection for binary64. Check every intermediate, even
 // in the specification. None of the accepted operations can observe -0.
 function bounded(text: string, min: bigint, max: bigint): Value {
-  if (min < -limit || max > limit) throw new Error('Potentially unsafe integer intermediate');
+  if (!safeInterval(min, max)) throw new Error('Potentially unsafe integer intermediate');
   return { text, min, max };
 }
 function literal(text: string): Value {
@@ -23,14 +23,10 @@ function combine(a: Value, op: string, b: Value) {
   if (op === '+') return bounded(text, a.min + b.min, a.max + b.max);
   if (op === '-') return bounded(text, a.min - b.max, a.max - b.min);
   if (op === '*') {
-    const products = [a.min * b.min, a.min * b.max, a.max * b.min, a.max * b.max];
-    return bounded(
-      text,
-      products.reduce((x, y) => (x < y ? x : y)),
-      products.reduce((x, y) => (x > y ? x : y)),
-    );
+    const products = [a.min * b.min, a.min * b.max, a.max * b.min, a.max * b.max] as const;
+    return bounded(text, minimumProduct(...products), maximumProduct(...products));
   }
-  if (op === '%' && b.min > 0n && b.min === b.max) return bounded(text, a.min < 0n ? 1n - b.max : 0n, b.max - 1n);
+  if (op === '%' && b.min > 0n && b.min === b.max) return bounded(text, remainderLower(a.min, b.max), b.max - 1n);
   throw new Error('Expected integer arithmetic with positive constant modulus');
 }
 

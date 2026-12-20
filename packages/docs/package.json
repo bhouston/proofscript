@@ -3,7 +3,8 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "build": "docusaurus build",
+    "build": "pnpm check:api && docusaurus build",
+    "check:api": "typedoc --emit none --validation.notDocumented true --treatWarningsAsErrors --tsconfig ../core/tsconfig.json ../core/src/index.ts",
     "dev": "docusaurus start --port 4000"
   },
   "dependencies": {
@@ -12,5 +13,11 @@
     "@docusaurus/preset-classic": "^3.10.2",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "docusaurus-plugin-typedoc": "^1.4.3",
+    "typedoc": "^0.28.20",
+    "typedoc-plugin-markdown": "^4.14.1",
+    "typescript": "~5.9.3"
   }
 }

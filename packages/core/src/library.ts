@@ -1,3 +1,4 @@
+import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
 import { externalMethod, type ExternalMethod } from './external.js';
 import { resolve } from 'node:path';
@@ -210,7 +211,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
               reject(member, 'Expected @encoding le, be or view');
             if (![1, 2, 4].includes(width)) reject(member, 'Expected @encoding width 1, 2 or 4');
             const modulus = 256 ** width;
-            if (!((min === 0 && max === modulus - 1) || (min === -modulus / 2 && max === modulus / 2 - 1)))
+            if (!matchesEncodingRange(min, max, modulus / 2))
               reject(member, 'Integer range does not match @encoding width');
             if (
               (encoding === 'view') !== (name === 'DataView') ||

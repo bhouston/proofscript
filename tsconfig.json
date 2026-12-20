@@ -1,7 +1,9 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true
   },
-  "include": ["scripts", "tests", "vitest.config.ts", "packages/core/src", "packages/cli/src"]
+  "include": ["scripts/**/*.ts", "tests", "vitest.config.ts", "packages/core/src", "packages/cli/src"]
 }

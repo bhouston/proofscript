@@ -34,6 +34,7 @@ jobs:
       - name: Check formatting
         run: pnpm exec oxfmt --check .
       - run: pnpm test --coverage
+      - run: pnpm check:core
       - run: pnpm check:three
       - run: node packages/cli/dist/cli.js check examples/*.ts examples/*.js
       - run: node packages/cli/dist/cli.js build --contracts es,dom,node examples/native/*.rts examples/platform/*.rts
