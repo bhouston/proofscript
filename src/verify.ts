@@ -7,12 +7,13 @@ import { contractPath, loadLibraries } from './library.js';
 import { lower } from './frontend.js';
 import { parse, type Parsed } from './syntax.js';
 import { annotate } from './jsdoc.js';
+import { guardExports } from './guards.js';
 import { emit } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import { solve } from './engine.js';
 import type { ReviewCase } from './review.js';
-import type { Diagnostic, Report, Fn } from './ir.js';
+import type { Diagnostic, Fn, Report } from './ir.js';
 export type { ReviewCase } from './review.js';
 export type { Diagnostic, Report } from './ir.js';
 
@@ -117,10 +118,10 @@ export async function verifyWithTests(paths: string[], testFile: string, config:
   return { verified, diagnostics, tests, generation: { generated: cases.length, skipped: reasons.length, reasons } };
 }
 
-export type Output = ReturnType<typeof emit> & { name: string };
+export type Output = ReturnType<typeof emit> & { name: string; arrayScans?: string[] };
 
 /** Build standalone native modules in memory. Emit nothing if any input fails. */
-export async function compile(paths: string[], config: Options = {}) {
+export async function compile(paths: string[], config: Options & { checkedExports?: boolean } = {}) {
   if (paths.some((file) => !file.endsWith('.pts'))) throw new Error('Build expects .pts source files');
   if (new Set(paths.map((path) => basename(path).toLowerCase())).size !== paths.length)
     throw new Error('Duplicate output file names');
@@ -130,7 +131,7 @@ export async function compile(paths: string[], config: Options = {}) {
 async function analyze(
   paths: string[],
   build: boolean,
-  config: Options,
+  config: Options & { checkedExports?: boolean },
   {
     tests,
     pass,
@@ -226,6 +227,7 @@ async function analyze(
       return source;
     }),
   );
+  const guarded = new Map<string, Fn[]>();
   for (const group of groups(program, files)) {
     const sources: ts.SourceFile[] = [];
     for (const file of group) {
@@ -262,6 +264,7 @@ async function analyze(
       continue;
     }
     const checked = await solve(functions, config, { pass, review });
+    if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);
     report.verified.push(
       ...checked.verified.map((name) =>
         config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name,
@@ -302,8 +305,16 @@ async function analyze(
   if (build && !report.diagnostics.length) {
     for (const path of native.keys()) {
       const source = program.getSourceFile(path)!;
-      outputs.push({ name: basename(path, '.pts.ts'), ...emit(source, checker) });
+      const output: Output = { name: basename(path, '.pts.ts'), ...emit(source, checker) };
+      const functions = guarded.get(path);
+      if (functions) {
+        const result = guardExports(output.javascript, functions, native.get(path)!);
+        output.javascript = result.javascript;
+        output.arrayScans = result.scans;
+        report.diagnostics.push(...result.diagnostics);
+      }
+      outputs.push(output);
     }
   }
-  return { ...report, outputs };
+  return { ...report, outputs: report.diagnostics.length ? [] : outputs };
 }

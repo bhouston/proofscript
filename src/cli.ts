@@ -4,9 +4,11 @@ import { relative, join } from 'node:path';
 import { compile, reviewContracts, verify as verifySources, verifyWithTests, type Options } from './verify.js';
 
 const usage =
-  'Usage: proofscript check [--review] [--isolated] [--json] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts> ...';
+  'Usage: proofscript check [--review] [--isolated] [--json] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--checked-exports] [--outDir dir] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts> ...';
 const [command, ...args] = process.argv.slice(2);
 const build = command === 'build';
+const checkedExports = build && args.includes('--checked-exports');
+if (checkedExports) args.splice(args.indexOf('--checked-exports'), 1);
 const testIndex = args.indexOf('--gen-tests');
 const testFile = testIndex < 0 ? undefined : args.splice(testIndex, 2)[1];
 const reviewIndex = args.indexOf('--review');
@@ -53,10 +55,11 @@ if (command === '--help' || command === '-h') {
       contracts: packs,
       inlineCalls: inlineIndex >= 0,
     };
-    const report = build ? await compile(paths, options) : await verify(paths, options);
+    const report = build ? await compile(paths, { ...options, checkedExports }) : await verify(paths, options);
     if ('outputs' in report && Array.isArray(report.outputs) && report.outputs.length) {
       mkdirSync(dir, { recursive: true });
       for (const output of report.outputs) {
+        for (const scan of output.arrayScans ?? []) console.log('Checked export scans ' + scan);
         writeFileSync(join(dir, output.name + '.js'), output.javascript);
         writeFileSync(join(dir, output.name + '.d.ts'), output.declarations);
       }
