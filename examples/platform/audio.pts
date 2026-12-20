@@ -1,0 +1,11 @@
+// Read a signed 24-bit PCM sample from an uncompressed little-endian stream.
+// The high byte carries the sign and the two low bytes are unsigned.
+export function pcm24(bytes: Buffer, offset: number): number
+  requires 0 <= offset && offset <= bytes.length - 3;
+  ensures -8388608 <= result && result <= 8388607;
+{
+  const low = bytes[offset];
+  const middle = bytes[offset + 1];
+  const high = bytes.readInt8(offset + 2);
+  return low + 256 * middle + 65536 * high;
+}

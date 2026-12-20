@@ -64,7 +64,54 @@ examples/failing/broken.pts:3:11  Postcondition failed
 
 Only `-1n` exposes this mistake. Change the condition to `x < 0n` in a copy and rerun the check.
 
-### Keep existing TypeScript and JavaScript
+## Verify plain JavaScript with JSDoc
+
+Use ordinary JSDoc types and add one contract expression per line. The verifier checks these comments without changing your JavaScript. No import or build step is needed to run the function.
+
+### Check a discount
+
+In [discount.js](examples/discount.js), the price and coupon must be nonnegative. The result must stay between zero and the original price. The last clause also rules out a function that always returns zero for small coupons.
+
+```js
+/**
+ * Apply a fixed discount to a price in cents.
+ * @param {bigint} price
+ * @param {bigint} coupon
+ * @returns {bigint}
+ * @requires price >= 0n && coupon >= 0n
+ * @ensures result >= 0n && result <= price
+ * @ensures coupon >= price || result + coupon === price
+ */
+export function discount(price, coupon) {
+  return coupon >= price ? 0n : price - coupon;
+}
+```
+
+### Prove an array access is in bounds
+
+In [lookup.js](examples/lookup.js), the caller must supply a valid index. Try removing the upper bound in a copy. ProofScript will find a length and index for which the access would fail.
+
+```js
+/**
+ * Return the requested sample from a dense array.
+ * @param {readonly number[]} samples
+ * @param {number} index
+ * @returns {number}
+ * @requires 0 <= index && index < samples.length
+ * @ensures result === samples[index]
+ */
+export function lookup(samples, index) {
+  return samples[index];
+}
+```
+
+```sh
+pnpm check examples/discount.js examples/lookup.js
+```
+
+Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately.
+
+### Use helpers in TypeScript or JavaScript
 
 Use imported contract helpers in a supported function and keep your current build pipeline. Both forms use the same proof engine.
 
@@ -88,7 +135,57 @@ The second command intentionally fails. See the [example guide](examples/README.
 | Source       | How contracts are written                      | Runtime behavior                                                                                                                  |
 | ------------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `.pts`       | Native clauses before function and loop bodies | ProofScript erases every proof clause, including proof-only `assert`                                                              |
+| `.js`        | JSDoc contract tags                            | Comments only. No runtime checks or imports                                                                                       |
 | `.ts`, `.js` | Imported helpers, with JSDoc types for JS      | Your build retains calls. `requires`, `assert` and `invariant` throw on failure. `ensures` and `decreases` do no runtime checking |
+
+## Specify an algorithm
+
+A search can return a matching index and still skip the first match. The [first-match example](examples/native/first.pts) proves a stronger guarantee by describing the entire prefix before the result.
+
+```text
+// The prefix before the result contains no matches.
+spec function allZero(items: readonly bigint[], end: number): boolean {
+  return end <= items.length && forall(0, end, i => items[i] === 0n);
+}
+
+export function firstNonzero(items: readonly bigint[]): number
+  ensures 0 <= result && result <= items.length;
+  ensures allZero(items, result);
+  ensures result === items.length || items[result] !== 0n;
+  ensures (result < items.length) === exists(0, items.length, i => items[i] !== 0n);
+{
+  let index = 0;
+  while (index < items.length && items[index] === 0n)
+    invariant 0 <= index && index <= items.length;
+    invariant allZero(items, index);
+    decreases items.length - index;
+  {
+    ghost const before = index;
+    index = index + 1;
+    assert before < index;
+  }
+  return index;
+}
+```
+
+- `forall(lo, hi, i => ...)` checks every integer in the half-open interval. `exists` requires at least one witness. On an empty interval, `forall` is true and `exists` is false. Even an existential predicate must be defined at every candidate index.
+- A `spec function` names a pure expression. It must be private, contain one return statement and be defined on all its inputs. Specifications can compose earlier specifications.
+- A `ghost const` records a proof-only value. The compiler rejects references to it in executable conditions or results. Neither the snapshot nor the specification function appears in emitted code.
+- Once a callee is proven, callers can rely on its declared postconditions. If those guarantees are too weak, strengthen the contract. The verifier still expands functions without postconditions.
+
+### Give a scalar type an invariant
+
+[byte.pts](examples/native/byte.pts) defines a byte as a number that satisfies a named predicate.
+
+```text
+spec function isByte(value: number): boolean {
+  return 0 <= value && value <= 255;
+}
+
+export type Byte = number where isByte;
+```
+
+ProofScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct scalar annotations. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
 
 ## Library contracts
 
@@ -99,11 +196,11 @@ pnpm check --contracts es,dom,node examples/platform/*.pts
 pnpm proofscript build --contracts es,dom,node --outDir build/platform examples/platform/*.pts
 ```
 
-| Pack                              | Modeled subset                                   | Example                                                 |
-| --------------------------------- | ------------------------------------------------ | ------------------------------------------------------- |
-| [es](contracts/es/index.d.ts)     | Integer Math operations and integer typed arrays | [Clamp a color adjustment](examples/platform/pixel.pts) |
-| [dom](contracts/dom/index.d.ts)   | Canvas and ImageData dimensions                  | [Align an image](examples/platform/canvas.pts)          |
-| [node](contracts/node/index.d.ts) | Buffer length, offsets and unsigned read ranges  | [Read a 24-bit value](examples/platform/buffer.pts)     |
+| Pack                              | Modeled subset                                                                    | Example                                                 |
+| --------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| [es](contracts/es/index.d.ts)     | Math, Number, typed arrays, ArrayBuffer and DataView                              | [Clamp a color adjustment](examples/platform/pixel.pts) |
+| [dom](contracts/dom/index.d.ts)   | Canvas, image, video and WebGL dimensions, collection lengths, HTTP status        | [Align an image](examples/platform/canvas.pts)          |
+| [node](contracts/node/index.d.ts) | Buffer indexing, bounds, signed and unsigned integer decoding in both byte orders | [Read a 24-bit value](examples/platform/buffer.pts)     |
 
 For your own API, pass a path such as `--contracts ./sensor.d.ts`. Only the documented declaration subset is supported. Review these assumptions as carefully as the code. An inaccurate pack can invalidate a proof.
 
@@ -120,9 +217,10 @@ Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattl
 | Bounds and arithmetic obligations           | Index, overflow, division and other checks           | **Partial**. Dense arrays, integer ranges and bigint division by zero                             |
 | Loop invariants and termination             | Invariants and decreasing measures                   | **Supported** for [annotated while loops](examples/native/scan.pts)                               |
 | Recursive proofs                            | Recursive functions with measures                    | **Partial**. [Direct induction](examples/native/triangular.pts) with a decreasing integer measure |
-| Calls across modules                        | Crates and contracts                                 | **Partial**. Named relative imports in TS and JS, checked from source                             |
+| Calls across modules                        | Crates and contracts                                 | **Partial**. Named TS and JS imports with modular reasoning from proven contracts                 |
 | Mutation and ownership                      | Borrow checking, linear types, verified unsafe code  | **Partial**. Mutable scalar locals and read-only views. No ownership proofs                       |
-| Type invariants and ghost models            | AnTT models and proof-only fields                    | **No** user-defined ghost state or type invariants                                                |
+| Quantified specifications                   | AnTT propositions                                    | **Partial**. Bounded integer `forall` and `exists`                                                |
+| Type invariants and ghost models            | AnTT models and proof-only fields                    | **Partial**. Scalar refinements, proof-only snapshots and pure specification functions            |
 | Floating point                              | Proof obligations for some floating-point operations | **No** general IEEE-754 semantics                                                                 |
 | Handwritten proofs and independent checking | AnTT proofs and kernel checking                      | **No** independent proof certificates                                                             |
 | Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler       | **No**. The emitter, TypeScript, Z3 and runtime are trusted                                       |
@@ -136,7 +234,7 @@ The [parser](src/syntax.ts) lowers native clauses to typed annotations. The [fro
 - Use `bigint` for exact integers. **Every `number` input is assumed to be a safe integer.** Intermediate integer results are checked. Fractions, infinities, NaN and observable distinctions between signed zeros are outside the model.
 - Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.
 - A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.
-- Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The engine limits each query to three seconds and each function analysis to 10,000 expression visits. Actual stack, time and memory limits are outside the model.
+- Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The engine limits each query to three seconds and each function analysis to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
 
 ## CLI and API
 

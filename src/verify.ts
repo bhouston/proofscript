@@ -4,6 +4,7 @@ import ts from 'typescript';
 import { contractPath, loadLibraries } from './library.js';
 import { lower } from './frontend.js';
 import { parse, type Parsed } from './syntax.js';
+import { annotate } from './jsdoc.js';
 import { emit } from './emit.js';
 import { solve } from './engine.js';
 import type { Diagnostic, Report } from './ir.js';
@@ -114,9 +115,25 @@ async function analyze(paths: string[], build: boolean, config: Options): Promis
   };
   const host = ts.createCompilerHost(options);
   const read = host.getSourceFile.bind(host);
+  const js = new Map<string, Parsed>();
+  const jsErrors = new Map<string, Diagnostic>();
   host.getSourceFile = (path, ...args) => {
-    const parsed = native.get(path);
-    return parsed ? ts.createSourceFile(path, parsed.text, ts.ScriptTarget.ES2022, true) : read(path, ...args);
+    let parsed = native.get(path);
+    if (!parsed) {
+      const original = read(path, ...args);
+      if (!original || !path.endsWith('.js')) return original;
+      const annotated = annotate(path, original.text);
+      if (!annotated) return original;
+      if ('message' in annotated) {
+        jsErrors.set(path, annotated);
+        return original;
+      }
+      js.set(path, annotated);
+      parsed = annotated;
+    }
+    const source = ts.createSourceFile(path, parsed.text, ts.ScriptTarget.ES2022, true);
+    parsed.bind(source);
+    return source;
   };
   const definitions = [...new Set((config.contracts ?? []).map(contractPath))];
   const program = ts.createProgram([...files, ...definitions], options, host);
@@ -148,6 +165,11 @@ async function analyze(paths: string[], build: boolean, config: Options): Promis
         reject('TypeScript diagnostic suppressions are unsupported');
         continue;
       }
+      const annotationError = jsErrors.get(file);
+      if (annotationError) {
+        report.diagnostics.push(annotationError);
+        continue;
+      }
       const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)];
       if (errors.length) {
         report.diagnostics.push(...errors.map(diagnostic));
@@ -165,7 +187,7 @@ async function analyze(paths: string[], build: boolean, config: Options): Promis
     report.verified.push(...checked.verified);
     report.diagnostics.push(...checked.diagnostics);
   }
-  report.diagnostics = report.diagnostics.map((d) => native.get(d.file)?.original(d) ?? d);
+  report.diagnostics = report.diagnostics.map((d) => (native.get(d.file) ?? js.get(d.file))?.original(d) ?? d);
   const outputs: Output[] = [];
   if (build && !report.diagnostics.length) {
     for (const path of native.keys()) {

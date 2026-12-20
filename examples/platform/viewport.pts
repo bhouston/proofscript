@@ -1,0 +1,7 @@
+// Count pixels in a bounded WebGL drawing buffer using its actual dimensions.
+export function pixelCount(gl: WebGL2RenderingContext): number
+  requires gl.drawingBufferWidth <= 16384 && gl.drawingBufferHeight <= 16384;
+  ensures 0 <= result && result <= 268435456;
+{
+  return gl.drawingBufferWidth * gl.drawingBufferHeight;
+}

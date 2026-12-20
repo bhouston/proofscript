@@ -2,6 +2,7 @@
 export function readUInt24LE(bytes: Buffer, offset: number): number
   requires 0 <= offset && offset <= bytes.length - 3;
   ensures 0 <= result && result <= 16777215;
+  ensures result === bytes[offset] + 256 * bytes[offset + 1] + 65536 * bytes[offset + 2];
 {
   const low = bytes.readUInt16LE(offset);
   const high = bytes.readUInt8(offset + 2);

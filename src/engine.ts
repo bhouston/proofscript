@@ -1,3 +1,4 @@
+import { decode } from './bytes.js';
 import type { Expr, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import { init, type Context, type Bool, type Arith, type Model } from 'z3-solver';
 
@@ -59,9 +60,26 @@ function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term
 class Execution {
   private queries: (Query | { assume: Bool })[] = [];
   private arrays = new Map<string, { length: Arith; sort: 'number' | 'bigint'; read: (index: Arith) => Arith }>();
+  // One immutable sequence per receiver. Range projection stays inside
+  // quantifiers and keeps two reads at equal offsets consistent.
+  private cells = new Map<string, (index: Arith) => Arith>();
+  private cell(receiver: string, index: Arith, min: number, max: number) {
+    let read = this.cells.get(receiver);
+    if (!read) {
+      // oxlint-disable-next-line unicorn/no-array-sort
+      const sort = this.ctx.Int.sort();
+      const raw = this.ctx.Array.const('view' + this.cells.size, sort, sort);
+      read = (i) => raw.select(i);
+      this.cells.set(receiver, read);
+    }
+    const x = read(index);
+    return this.ctx.If(x.ge(min).and(x.le(max)), x, this.ctx.Int.val(min));
+  }
   private fresh = 0;
   private measures = new Map<Fn, Arith>();
   private remaining = 10_000;
+  private quantifierDepth = 0;
+  private quantifiers = 0;
 
   constructor(
     private ctx: Context,
@@ -107,9 +125,32 @@ class Execution {
           formula: path.and(index.z.lt(0).or(index.z.ge(a.length))),
         });
         const z = a.read(index.z);
-        // Instantiate element range only for the cells actually referenced.
-        if (a.sort === 'number') this.queries.push({ assume: safe(z) });
-        return { sort: a.sort, z };
+        // A pointwise projection covers every possible safe-number array.
+        // It remains inside a binder when the index is a quantified variable.
+        return { sort: a.sort, z: a.sort === 'number' ? this.ctx.If(safe(z), z, this.ctx.Int.val(0)) : z };
+      }
+      case 'quantifier': {
+        if (this.quantifierDepth >= 8 || ++this.quantifiers > 64)
+          throw new Unsupported(loc, 'Quantifier budget exceeded');
+        this.quantifierDepth++;
+        const first = this.queries.length;
+        const lower = evaluate(e.lower);
+        const upper = evaluate(e.upper);
+        if (lower.sort !== 'number' || upper.sort !== 'number')
+          throw new Unsupported(loc, 'Expected safe integer bounds');
+        const index = this.ctx.Int.const('bound' + this.fresh++);
+        const range = index.ge(lower.z).and(index.lt(upper.z));
+        const scope = new Map(env).set(e.name, { sort: 'number', z: index });
+        // Definedness queries use an arbitrary free index, even for exists.
+        // Bind it only in the predicate, never in the enclosing path.
+        const body = predicate(this.expr(e.body, scope, path.and(range)), e.body.loc);
+        this.quantifierDepth--;
+        for (let i = first; i < this.queries.length; i++) {
+          if ('assume' in this.queries[i]!) throw new Unsupported(loc, 'Impure quantified expression');
+        }
+        return bool(
+          e.op === 'forall' ? this.ctx.ForAll([index], range.implies(body)) : this.ctx.Exists([index], range.and(body)),
+        );
       }
       case 'unary': {
         const v = evaluate(e.operand);
@@ -163,11 +204,18 @@ class Execution {
         return select(this.ctx, test, evaluate(e.yes, path.and(test)), evaluate(e.else, path.and(test.not())), loc);
       }
       case 'math': {
-        const [a, b] = e.args.map((arg) => {
+        // Classification never coerces its argument. Evaluate it even when
+        // its static sort determines the answer, to check intermediate safety.
+        if (['isNaN', 'isFinite', 'isInteger', 'isSafeInteger'].includes(e.method)) {
+          const value = evaluate(e.args[0]);
+          return bool(this.ctx.Bool.val(value.sort === 'number' && e.method !== 'isNaN'));
+        }
+        const args = e.args.map((arg) => {
           const term = evaluate(arg);
           if (term.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
           return term.z;
         });
+        const [a, b] = args;
         const choose = this.ctx.If;
         let z: Arith;
         switch (e.method) {
@@ -175,11 +223,25 @@ class Execution {
             z = choose(a.lt(0), a.neg(), a);
             break;
           case 'min':
-            z = choose(a.lt(b), a, b);
+            z = args.reduce((x, y) => choose(x.lt(y), x, y));
             break;
           case 'max':
-            z = choose(a.gt(b), a, b);
+            z = args.reduce((x, y) => choose(x.gt(y), x, y));
             break;
+          case 'imul':
+            // Shift before taking the modulus to produce a signed 32-bit result.
+            z = a
+              .mul(b)
+              .add(2 ** 31)
+              .mod(2 ** 32)
+              .sub(2 ** 31);
+            break;
+          case 'clz32': {
+            const bits = a.mod(2 ** 32);
+            z = this.ctx.Int.val(32);
+            for (let i = 0; i < 32; i++) z = choose(bits.ge(2 ** i), this.ctx.Int.val(31 - i), z);
+            break;
+          }
           case 'sign':
             z = choose(a.lt(0), this.ctx.Int.val(-1), choose(a.gt(0), this.ctx.Int.val(1), this.ctx.Int.val(0)));
             break;
@@ -195,8 +257,9 @@ class Execution {
         return { sort: 'number', z };
       }
       case 'read': {
-        const length = env.get(e.name + '.length');
+        const length = env.get(e.name + '.' + (e.spec.lengthField ?? 'length'));
         const offset = evaluate(e.offset);
+        const endian = e.littleEndian && predicate(evaluate(e.littleEndian), e.littleEndian.loc);
         if (length?.sort !== 'number' || offset.sort !== 'number')
           throw new Unsupported(loc, 'Expected numeric offset and length');
         this.queries.push({
@@ -204,6 +267,12 @@ class Execution {
           message: 'Read out of bounds: ' + e.method,
           formula: path.and(offset.z.lt(0).or(offset.z.add(e.spec.width).gt(length.z))),
         });
+        if (e.method === 'indexed read') {
+          return { sort: 'number', z: this.cell(e.name, offset.z, e.spec.min, e.spec.max) };
+        }
+        if (e.spec.encoding) {
+          return { sort: 'number', z: decode(this.ctx, e.spec, offset.z, endian, (i) => this.cell(e.name, i, 0, 255)) };
+        }
         const result = this.ctx.Int.const('read' + this.fresh++);
         this.queries.push({ assume: path.implies(result.ge(e.spec.min).and(result.le(e.spec.max))) });
         return { sort: 'number', z: result };
@@ -224,6 +293,14 @@ class Execution {
         });
         this.arrays = arrays;
         try {
+          if (fn.spec) {
+            const statement = fn.body[0];
+            if (fn.body.length !== 1 || statement?.kind !== 'return')
+              throw new Unsupported(loc, 'Expected a single specification expression');
+            const scope: Env = new Map(fn.params.map((p, i) => [p.name, args[i]!]));
+            return this.expr(statement.expr, scope, path);
+          }
+          if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
           return this.invoke(fn, args, path, loc);
         } finally {
           this.arrays = caller;
@@ -329,7 +406,7 @@ class Execution {
         const test = predicate(value, stmt.loc);
         this.queries.push({
           loc: stmt.loc,
-          message: 'Assertion failed',
+          message: stmt.refinement ? 'Type invariant failed: ' + stmt.refinement : 'Assertion failed',
           formula: path.and(test.not()),
         });
         path = path.and(test);
@@ -370,7 +447,8 @@ class Execution {
         expectSat: true,
       });
     }
-    if (fn.decreases) {
+    const summary = call && !fn.spec && fn.ensures.length > 0;
+    if (fn.decreases && (previous || !summary)) {
       const rank = this.expr(fn.decreases, env, path);
       if (rank.sort === 'boolean') throw new Unsupported(fn.decreases.loc, 'Expected integer recursion measure');
       this.queries.push({
@@ -384,21 +462,22 @@ class Execution {
           message: 'Recursive call did not strictly decrease',
           formula: path.and(rank.z.ge(previous)),
         });
-        // Induction hypothesis: every smaller legal call terminates with a
-        // correctly typed result on which the postconditions hold and are defined.
-        // The assumptions follow the proof obligations in solver order.
-        const symbol = 'result' + this.fresh++;
-        const result: Term =
-          fn.sort === 'boolean' ? bool(this.ctx.Bool.const(symbol)) : { sort: fn.sort, z: this.ctx.Int.const(symbol) };
-        if (result.sort === 'number') this.queries.push({ assume: path.implies(safe(result.z)) });
-        for (const post of fn.ensures) {
-          const scope = new Map(env).set(post.result, result);
-          const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
-          this.queries.push({ assume: path.implies(test) });
-        }
-        return result;
+      } else this.measures.set(fn, rank.z);
+    }
+    // A proven callee, or a smaller legal recursive call by induction,
+    // supplies exactly its declared guarantees. Assumptions enter the solver
+    // only after the precondition and termination obligations above.
+    if (previous || summary) {
+      const symbol = 'result' + this.fresh++;
+      const result: Term =
+        fn.sort === 'boolean' ? bool(this.ctx.Bool.const(symbol)) : { sort: fn.sort, z: this.ctx.Int.const(symbol) };
+      if (result.sort === 'number') this.queries.push({ assume: path.implies(safe(result.z)) });
+      for (const post of fn.ensures) {
+        const scope = new Map(env).set(post.result, result);
+        const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
+        this.queries.push({ assume: path.implies(test) });
       }
-      this.measures.set(fn, rank.z);
+      return result;
     }
     const exits: Exit[] = [];
     const fallthrough = this.block(fn.body, new Map(env), path, exits);
@@ -415,7 +494,7 @@ class Execution {
       const test = predicate(this.expr(post.expr, scope, path), post.expr.loc);
       this.queries.push({
         loc: post.expr.loc,
-        message: 'Postcondition failed',
+        message: post.refinement ? 'Return type invariant failed: ' + post.refinement : 'Postcondition failed',
         formula: path.and(test.not()),
         result,
       });
@@ -493,7 +572,7 @@ class Execution {
   }
 }
 
-// Calls occur only in executable code, never in contracts or loop measures.
+// Specification functions can be referenced from any contract.
 function dependencies(fn: Fn) {
   const calls = new Map<string, Location>();
   function expr(e: Expr) {
@@ -503,6 +582,12 @@ function dependencies(fn: Fn) {
         break;
       case 'read':
         expr(e.offset);
+        if (e.littleEndian) expr(e.littleEndian);
+        break;
+      case 'quantifier':
+        expr(e.lower);
+        expr(e.upper);
+        expr(e.body);
         break;
       case 'call':
         calls.set(e.name, e.loc);
@@ -528,6 +613,8 @@ function dependencies(fn: Fn) {
   function stmt(s: Stmt) {
     if (s.kind === 'while') {
       expr(s.test);
+      s.invariants.forEach(expr);
+      expr(s.decreases);
       s.body.forEach(stmt);
     } else if (s.kind === 'if') {
       expr(s.test);
@@ -535,6 +622,9 @@ function dependencies(fn: Fn) {
       s.else.forEach(stmt);
     } else expr(s.expr);
   }
+  fn.requires.forEach(expr);
+  fn.ensures.forEach((post) => expr(post.expr));
+  if (fn.decreases) expr(fn.decreases);
   fn.body.forEach(stmt);
   return calls;
 }

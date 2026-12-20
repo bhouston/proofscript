@@ -1,6 +1,7 @@
+import { proofOnly } from './syntax.js';
 import ts from 'typescript';
 
-const markers = new Set(['requires', 'ensures', 'assert', 'invariant', 'decreases']);
+const markers = new Set(['requires', 'ensures', 'assert', 'invariant', 'decreases', 'forall', 'exists']);
 
 /** Emit a verified standalone module. The checker must own the original AST. */
 export function emit(source: ts.SourceFile, checker: ts.TypeChecker): { javascript: string; declarations: string } {
@@ -31,6 +32,7 @@ export function emit(source: ts.SourceFile, checker: ts.TypeChecker): { javascri
 
   const erase: ts.TransformerFactory<ts.SourceFile> = (context) => {
     const visit: ts.Visitor = (node) => {
+      if ((ts.isVariableStatement(node) || ts.isFunctionDeclaration(node)) && proofOnly(node)) return undefined;
       if (ts.isImportDeclaration(node) && imports.has(node)) return undefined;
       if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
         const binding = checker.getSymbolAtLocation(node.expression.expression);

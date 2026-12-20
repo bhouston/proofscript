@@ -8,6 +8,9 @@ export interface Range {
 }
 export interface ReadMethod extends Range {
   width: number;
+  encoding?: 'le' | 'be' | 'view';
+  lengthField?: 'byteLength';
+  littleEndian?: boolean;
 }
 export interface Library {
   elements?: Range;
@@ -22,6 +25,53 @@ export function contractPath(name: string) {
     return fileURLToPath(new URL('../contracts/' + name + '/index.d.ts', import.meta.url));
   if (!name.endsWith('.d.ts')) throw new Error('Expected es, dom, node or a .d.ts path');
   return resolve(name);
+}
+
+function numericParameter(p: ts.ParameterDeclaration) {
+  return (
+    ts.isIdentifier(p.name) &&
+    p.name.text !== 'this' &&
+    p.type?.kind === ts.SyntaxKind.NumberKeyword &&
+    !p.questionToken &&
+    !p.dotDotDotToken &&
+    !p.initializer
+  );
+}
+
+function validIntrinsic(receiver: string, key: string, member: ts.MethodSignature | ts.PropertySignature) {
+  if (ts.isPropertySignature(member))
+    return (
+      receiver === 'NumberConstructor' &&
+      ['MAX_SAFE_INTEGER', 'MIN_SAFE_INTEGER'].includes(key) &&
+      member.type?.kind === ts.SyntaxKind.NumberKeyword &&
+      member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
+    );
+  if (member.typeParameters) return false;
+  const args = member.parameters;
+  if (receiver === 'NumberConstructor')
+    return (
+      ['isFinite', 'isInteger', 'isSafeInteger', 'isNaN'].includes(key) &&
+      member.type?.kind === ts.SyntaxKind.BooleanKeyword &&
+      args.length === 1 &&
+      numericParameter(args[0])
+    );
+  if (member.type?.kind !== ts.SyntaxKind.NumberKeyword) return false;
+  if (key === 'min' || key === 'max') {
+    const rest = args[0];
+    return (
+      (args.length === 1 &&
+        rest.dotDotDotToken &&
+        rest.type &&
+        ts.isArrayTypeNode(rest.type) &&
+        rest.type.elementType.kind === ts.SyntaxKind.NumberKeyword) ||
+      (args.length === 2 && args.every(numericParameter))
+    );
+  }
+  return (
+    ['abs', 'floor', 'ceil', 'round', 'sign', 'trunc', 'imul', 'clz32'].includes(key) &&
+    args.length === (key === 'imul' ? 2 : 1) &&
+    args.every(numericParameter)
+  );
 }
 
 // A deliberately small, data-only vocabulary. Invalid definitions must never
@@ -58,32 +108,45 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
           reject(node, 'Invalid element range');
         lib.elements = { min, max };
       }
+      let hasIndex = false;
       for (const member of node.members) {
+        const tags = ts.getJSDocTags(member);
+        if (ts.isIndexSignatureDeclaration(member)) {
+          if (
+            !lib.elements ||
+            hasIndex ||
+            tags.length ||
+            member.parameters.length !== 1 ||
+            !numericParameter(member.parameters[0]) ||
+            member.type.kind !== ts.SyntaxKind.NumberKeyword ||
+            !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
+          )
+            reject(member, 'Expected one readonly numeric index signature with @elements');
+          hasIndex = true;
+          continue;
+        }
         if (
           (!ts.isPropertySignature(member) && !ts.isMethodSignature(member)) ||
           !ts.isIdentifier(member.name) ||
-          member.type?.kind !== ts.SyntaxKind.NumberKeyword ||
           member.questionToken
         )
-          reject(member, 'Expected a required numeric field or read method');
+          reject(member, 'Expected a required field or method');
         const key = member.name.text;
-        if (lib.fields.has(key) || lib.methods.has(key)) reject(member, 'Duplicate member ' + key);
-        const tags = ts.getJSDocTags(member);
-        if (name === 'Math') {
-          const arity = ['max', 'min'].includes(key) ? 2 : 1;
+        if (lib.fields.has(key) || lib.methods.has(key) || lib.intrinsics?.has(key))
+          reject(member, 'Duplicate member ' + key);
+        if (name === 'Math' || name === 'NumberConstructor') {
           if (
-            !['abs', 'min', 'max', 'floor', 'ceil', 'round', 'sign', 'trunc'].includes(key) ||
-            !ts.isMethodSignature(member) ||
             tags.length !== 1 ||
             tags[0].tagName.text !== 'intrinsic' ||
-            member.parameters.length !== arity ||
-            member.parameters.some((p) => p.type?.kind !== ts.SyntaxKind.NumberKeyword) ||
-            lib.intrinsics?.has(key)
+            tags[0].comment ||
+            !validIntrinsic(name, key, member)
           )
-            reject(member, 'Invalid Math intrinsic');
+            reject(member, 'Invalid ' + name + ' intrinsic');
           (lib.intrinsics ??= new Set()).add(key);
           continue;
         }
+        if (member.type?.kind !== ts.SyntaxKind.NumberKeyword)
+          reject(member, 'Expected a numeric field or read method');
         const range = tags.find((tag) => tag.tagName.text === 'range')?.comment;
         const pair = typeof range === 'string' && /^(-?\d+)\s+(-?\d+)$/.exec(range.trim());
         if (!pair) reject(member, 'Expected @range min max');
@@ -96,30 +159,60 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
             reject(member, 'Expected readonly property with only @range');
           lib.fields.set(key, { min, max });
         } else {
-          const param = member.parameters[0];
           const reads = tags.find((tag) => tag.tagName.text === 'reads')?.comment;
           const width = Number(reads);
+          const encodingTag = tags.find((tag) => tag.tagName.text === 'encoding');
+          const [offset, endian] = member.parameters;
           if (
-            tags.length !== 2 ||
+            tags.length !== (encodingTag ? 3 : 2) ||
             typeof reads !== 'string' ||
             !/^\d+$/.test(reads.trim()) ||
             !Number.isSafeInteger(width) ||
             width < 1 ||
+            width > 4 ||
             member.typeParameters ||
-            member.parameters.length !== 1 ||
-            !ts.isIdentifier(param.name) ||
-            param.name.text === 'this' ||
-            param.type?.kind !== ts.SyntaxKind.NumberKeyword ||
-            param.questionToken ||
-            param.dotDotDotToken ||
-            param.initializer
+            !offset ||
+            !numericParameter(offset) ||
+            member.parameters.length > 2 ||
+            (endian &&
+              (name !== 'DataView' ||
+                !ts.isIdentifier(endian.name) ||
+                !endian.questionToken ||
+                endian.type?.kind !== ts.SyntaxKind.BooleanKeyword ||
+                endian.initializer ||
+                endian.dotDotDotToken))
           )
             reject(member, 'Expected @reads width and a single required numeric offset');
-          lib.methods.set(key, { width, min, max });
+          const spec: ReadMethod = { width, min, max };
+          if (encodingTag) {
+            const encoding = encodingTag.comment;
+            if (encoding !== 'le' && encoding !== 'be' && encoding !== 'view')
+              reject(member, 'Expected @encoding le, be or view');
+            if (![1, 2, 4].includes(width)) reject(member, 'Expected @encoding width 1, 2 or 4');
+            const modulus = 256 ** width;
+            if (!((min === 0 && max === modulus - 1) || (min === -modulus / 2 && max === modulus / 2 - 1)))
+              reject(member, 'Integer range does not match @encoding width');
+            if (
+              (encoding === 'view') !== (name === 'DataView') ||
+              Boolean(endian) !== (encoding === 'view' && width > 1)
+            )
+              reject(member, 'Incompatible @encoding and byte order parameter');
+            if (lib.elements && (lib.elements.min !== 0 || lib.elements.max !== 255))
+              reject(member, 'Encoded reads require unsigned byte elements');
+            spec.encoding = encoding;
+          }
+          if (name === 'DataView') spec.lengthField = 'byteLength';
+          if (endian) spec.littleEndian = true;
+          lib.methods.set(key, spec);
         }
       }
-      if ((lib.methods.size || lib.elements) && (!lib.fields.has('length') || lib.fields.get('length')!.min < 0))
-        reject(node, 'Read methods require a nonnegative length field');
+      if (lib.elements && (lib.fields.get('length')?.min ?? -1) < 0)
+        reject(node, 'Indexed reads require a nonnegative length field');
+      if (lib.methods.size) {
+        const field = name === 'DataView' ? 'byteLength' : 'length';
+        const range = lib.fields.get(field);
+        if (!range || range.min < 0) reject(node, 'Read methods require a nonnegative ' + field + ' field');
+      }
     }
     if (!source.statements.length) reject(source, 'Empty contract pack');
   }
