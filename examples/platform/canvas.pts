@@ -1,0 +1,8 @@
+// Place an image against the right edge without cropping it.
+export function rightAlignedX(canvas: HTMLCanvasElement, image: ImageData): number
+  requires image.width <= canvas.width && image.height <= canvas.height;
+  ensures 0 <= result && result <= canvas.width;
+  ensures result + image.width === canvas.width;
+{
+  return canvas.width - image.width;
+}

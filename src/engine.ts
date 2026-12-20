@@ -162,6 +162,20 @@ class Execution {
         const test = predicate(evaluate(e.test), loc);
         return select(this.ctx, test, evaluate(e.yes, path.and(test)), evaluate(e.else, path.and(test.not())), loc);
       }
+      case 'read': {
+        const length = env.get(e.name + '.length');
+        const offset = evaluate(e.offset);
+        if (length?.sort !== 'number' || offset.sort !== 'number')
+          throw new Unsupported(loc, 'Expected numeric offset and length');
+        this.queries.push({
+          loc,
+          message: 'Read out of bounds: ' + e.method,
+          formula: path.and(offset.z.lt(0).or(offset.z.add(e.spec.width).gt(length.z))),
+        });
+        const result = this.ctx.Int.const('read' + this.fresh++);
+        this.queries.push({ assume: path.implies(result.ge(e.spec.min).and(result.le(e.spec.max))) });
+        return { sort: 'number', z: result };
+      }
       case 'call': {
         const fn = this.functions.find((f) => f.name === e.name);
         if (!fn) throw new Unsupported(loc, 'Unknown function ' + e.name);
@@ -383,11 +397,12 @@ class Execution {
 
   async check(fn: Fn): Promise<Diagnostic | undefined> {
     let path = this.ctx.Bool.val(true);
-    const args = fn.params.map(({ name, sort }, i): Term => {
+    const args = fn.params.map(({ name, sort, range }, i): Term => {
       const symbol = 'p' + i;
       if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
       const z = this.ctx.Int.const(symbol);
       if (sort === 'number') path = path.and(safe(z));
+      if (range) path = path.and(z.ge(range.min)).and(z.le(range.max));
       if (sort === 'bigint[]' || sort === 'number[]') {
         // Z3's sort() constructs a logical sort, unrelated to Array.prototype.sort.
         // oxlint-disable-next-line unicorn/no-array-sort
@@ -450,6 +465,9 @@ function dependencies(fn: Fn) {
   const calls = new Map<string, Location>();
   function expr(e: Expr) {
     switch (e.kind) {
+      case 'read':
+        expr(e.offset);
+        break;
       case 'call':
         calls.set(e.name, e.loc);
         e.args.forEach(expr);

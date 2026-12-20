@@ -1,6 +1,7 @@
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { contractPath, loadLibraries } from './library.js';
 import { lower } from './frontend.js';
 import { parse, type Parsed } from './syntax.js';
 import { emit } from './emit.js';
@@ -50,23 +51,27 @@ function groups(program: ts.Program, files: string[]): string[][] {
   return components;
 }
 
+export interface Options {
+  contracts?: string[];
+}
+
 /** Check source without executing it or loading the project's build configuration. */
-export async function verify(paths: string[]): Promise<Report> {
-  const { verified, diagnostics } = await analyze(paths, false);
+export async function verify(paths: string[], config: Options = {}): Promise<Report> {
+  const { verified, diagnostics } = await analyze(paths, false, config);
   return { verified, diagnostics };
 }
 
 export type Output = ReturnType<typeof emit> & { name: string };
 
 /** Build standalone native modules in memory. Emit nothing if any input fails. */
-export async function compile(paths: string[]) {
+export async function compile(paths: string[], config: Options = {}) {
   if (paths.some((file) => !file.endsWith('.pts'))) throw new Error('Build expects .pts source files');
   if (new Set(paths.map((path) => basename(path).toLowerCase())).size !== paths.length)
     throw new Error('Duplicate output file names');
-  return analyze(paths, true);
+  return analyze(paths, true, config);
 }
 
-async function analyze(paths: string[], build: boolean): Promise<Report & { outputs: Output[] }> {
+async function analyze(paths: string[], build: boolean, config: Options): Promise<Report & { outputs: Output[] }> {
   const report: Report = { verified: [], diagnostics: [] };
   const roots = [...new Set(paths.map((path) => resolve(path)))];
   if (!roots.length) throw new Error('Provide at least one source file');
@@ -113,8 +118,19 @@ async function analyze(paths: string[], build: boolean): Promise<Report & { outp
     const parsed = native.get(path);
     return parsed ? ts.createSourceFile(path, parsed.text, ts.ScriptTarget.ES2022, true) : read(path, ...args);
   };
-  const program = ts.createProgram(files, options, host);
+  const definitions = [...new Set((config.contracts ?? []).map(contractPath))];
+  const program = ts.createProgram([...files, ...definitions], options, host);
+  // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
+  const libs = loadLibraries(
+    definitions.map((path) => {
+      const source = program.getSourceFile(path);
+      if (!source) throw new Error('Cannot read contract pack ' + path);
+      const problem = program.getSyntacticDiagnostics(source)[0];
+      if (problem) throw new Error(path + ' ' + diagnostic(problem).message);
+      return source;
+    }),
+  );
   for (const group of groups(program, files)) {
     const sources: ts.SourceFile[] = [];
     for (const file of group) {
@@ -140,7 +156,7 @@ async function analyze(paths: string[], build: boolean): Promise<Report & { outp
       sources.push(source);
     }
     if (sources.length !== group.length) continue;
-    const { functions, diagnostics } = lower(sources, checker);
+    const { functions, diagnostics } = lower(sources, checker, libs);
     if (diagnostics.length) {
       report.diagnostics.push(...diagnostics);
       continue;

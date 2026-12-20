@@ -1,4 +1,5 @@
 import type { Diagnostic, Expr, Fn, Location, Param, Sort, Stmt } from './ir.js';
+import type { Libraries } from './library.js';
 import ts from 'typescript';
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -100,12 +101,20 @@ interface Typed {
 interface Signature {
   declaration: ts.FunctionDeclaration;
   fn: Fn;
+  // Library parameters retain their original names here, even though the
+  // solver sees only the individual scalar fields.
+  objects: Libraries;
 }
 
-function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signature>, checker: ts.TypeChecker) {
+function lowerBody(
+  { declaration, fn, objects }: Signature,
+  signatures: Map<string, Signature>,
+  checker: ts.TypeChecker,
+) {
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   let inContract = true;
   let loopDepth = 0;
+  let inAssertion = false;
 
   function expected(node: ts.Expression, scope: Scope, sort: Sort): Expr {
     const value = expression(node, scope);
@@ -117,6 +126,7 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
     const loc = location(node);
     if (ts.isParenthesizedExpression(node)) return expression(node.expression, scope);
     if (ts.isIdentifier(node)) {
+      if (objects.has(node.text)) fail(node, 'Whole library objects cannot be used as values');
       const sort = scope.get(node.text);
       if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
       if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
@@ -128,6 +138,12 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
       ts.isIdentifier(node.expression)
     ) {
       const name = node.expression.text;
+      const object = objects.get(name);
+      if (object) {
+        if (!ts.isPropertyAccessExpression(node) || !object.fields.has(node.name.text))
+          fail(node, 'Expected a declared library field');
+        return { sort: 'number', expr: { loc, kind: 'var', name: name + '.' + node.name.text } };
+      }
       const sort = scope.get(name);
       if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
       if (ts.isPropertyAccessExpression(node)) {
@@ -181,12 +197,29 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
       const other = expected(node.whenFalse, scope, sort);
       return { sort, expr: { loc, kind: 'conditional', test, yes, else: other } };
     }
+    if (
+      ts.isCallExpression(node) &&
+      !node.questionDotToken &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      !node.expression.questionDotToken &&
+      ts.isIdentifier(node.expression.expression)
+    ) {
+      if (inContract || inAssertion) fail(node, 'Library reads inside contracts are unsupported');
+      const name = node.expression.expression.text;
+      const method = node.expression.name.text;
+      const spec = objects.get(name)?.methods.get(method);
+      if (!spec) fail(node, 'Unsupported library method');
+      if (node.arguments.length !== 1) fail(node, 'Expected one library read offset');
+      const offset = expected(node.arguments[0]!, scope, 'number');
+      return { sort: 'number', expr: { loc, kind: 'read', name, method, offset, spec } };
+    }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
       if (inContract) fail(node, 'Calls inside contracts are unsupported');
       const name = node.expression.text;
       const target = signatures.get(name);
       if (!target || !resolveSymbol(node.expression, checker)?.declarations?.includes(target.declaration))
         return fail(node, 'Only direct calls to verified functions are supported');
+      if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
       if (node.arguments.length !== target.fn.params.length) fail(node, 'Wrong argument count');
       const args = node.arguments.map((arg, i): Expr => {
         const sort = target.fn.params[i]!.sort;
@@ -268,7 +301,7 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
       return node.declarationList.declarations.map((d) => {
         if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
         const name = d.name.text;
-        if (scope.has(name)) fail(d, 'Shadowing is unsupported');
+        if (scope.has(name) || objects.has(name)) fail(d, 'Shadowing is unsupported');
         const { expr, sort } = expression(d.initializer, scope);
         scope.set(name, sort);
         return { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr };
@@ -297,7 +330,10 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
       if (!call.questionDotToken && marker(checker, call) === 'assert' && call.arguments.length === 1) {
-        return [{ loc, kind: 'assert', expr: expected(call.arguments[0]!, scope, 'boolean') }];
+        inAssertion = true;
+        const expr = expected(call.arguments[0]!, scope, 'boolean');
+        inAssertion = false;
+        return [{ loc, kind: 'assert', expr }];
       }
     }
     return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);
@@ -328,7 +364,7 @@ function lowerBody({ declaration, fn }: Signature, signatures: Map<string, Signa
           }
           const param = arg.parameters[0]!;
           const result = parameterName(param).text;
-          if (params.has(result)) fail(param, 'Result cannot shadow a parameter');
+          if (params.has(result) || objects.has(result)) fail(param, 'Result cannot shadow a parameter');
           const resultType = checker.getTypeAtLocation(param);
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
@@ -381,6 +417,7 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
 export function lower(
   source: ts.SourceFile | ts.SourceFile[],
   checker: ts.TypeChecker,
+  libs: Libraries = new Map(),
 ): { functions: Fn[]; diagnostics: Diagnostic[] } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -410,16 +447,31 @@ export function lower(
         }
         const name = node.name.text;
         if (signatures.has(name)) fail(node, 'Duplicate function');
-        const params = node.parameters.map((param) => ({
-          name: parameterName(param).text,
-          sort: parameterSort(param, checker),
-        }));
-        if (new Set(params.map((p) => p.name)).size !== params.length) fail(node, 'Duplicate parameter');
+        const objects: Libraries = new Map();
+        const params: Param[] = [];
+        const names = new Set<string>();
+        for (const param of node.parameters) {
+          const id = parameterName(param).text;
+          if (names.has(id)) fail(param, 'Duplicate parameter');
+          names.add(id);
+          const type = param.type ?? ts.getJSDocType(param);
+          const library =
+            type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments
+              ? libs.get(type.typeName.text)
+              : undefined;
+          if (library) {
+            objects.set(id, library);
+            for (const [field, range] of library.fields) params.push({ name: id + '.' + field, sort: 'number', range });
+          } else {
+            params.push({ name: id, sort: parameterSort(param, checker) });
+          }
+        }
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
         const sort = primitive(checker.getReturnTypeOfSignature(signature), node);
         signatures.set(name, {
           declaration: node,
+          objects,
           fn: { loc: location(node), name, params, sort, requires: [], ensures: [], body: [] },
         });
       });

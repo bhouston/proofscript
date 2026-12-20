@@ -1,3 +1,4 @@
+import type { Range, ReadMethod } from './library.js';
 export type Sort = 'bigint' | 'number' | 'boolean';
 export interface Location {
   file: string;
@@ -9,6 +10,7 @@ export interface Diagnostic extends Location {
   counterexample?: Record<string, string>;
 }
 export interface Param {
+  range?: Range;
   name: string;
   sort: Sort | 'bigint[]' | 'number[]';
 }
@@ -20,6 +22,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'conditional'; test: Expr; yes: Expr; else: Expr }
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
+  | { kind: 'read'; name: string; method: string; offset: Expr; spec: ReadMethod }
   | { kind: 'call'; name: string; args: Expr[] }
 );
 export type Stmt = { loc: Location } & (

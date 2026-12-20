@@ -4,11 +4,13 @@ import { relative, join } from 'node:path';
 import { compile, verify } from './verify.js';
 
 const usage =
-  'Usage: proofscript check [--json] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] <file.pts> ...';
+  'Usage: proofscript check [--json] [--contracts names] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--contracts names] <file.pts> ...';
 const [command, ...args] = process.argv.slice(2);
 const build = command === 'build';
 const option = build ? args.indexOf('--outDir') : -1;
 const dir = option < 0 ? 'build' : args.splice(option, 2)[1];
+const contractIndex = args.indexOf('--contracts');
+const packs = contractIndex < 0 ? [] : args.splice(contractIndex, 2)[1]?.split(',');
 const json = args.includes('--json');
 const paths = args.filter((arg) => arg !== '--json');
 if (command === '--help' || command === '-h') {
@@ -16,6 +18,8 @@ if (command === '--help' || command === '-h') {
 } else if (
   (!build && command !== 'check') ||
   !dir ||
+  !packs ||
+  packs.includes('') ||
   (build && json) ||
   !paths.length ||
   paths.some((path) => path.startsWith('-'))
@@ -24,7 +28,7 @@ if (command === '--help' || command === '-h') {
   process.exitCode = 2;
 } else {
   try {
-    const report = build ? await compile(paths) : await verify(paths);
+    const report = build ? await compile(paths, { contracts: packs }) : await verify(paths, { contracts: packs });
     if ('outputs' in report && Array.isArray(report.outputs) && report.outputs.length) {
       mkdirSync(dir, { recursive: true });
       for (const output of report.outputs) {
