@@ -64,7 +64,7 @@ export function lookup(samples, index) {
 pnpm check examples/discount.js examples/lookup.js
 ```
 
-Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately.
+Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. Contract tags in a `.ts` or `.rts` file are an error, because RattleScript would not check them. Use the imported helpers below in TypeScript and native clauses in `.rts`.
 
 For methods that read or write fields, see [Class methods](classes.md).
 
