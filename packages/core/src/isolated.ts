@@ -14,6 +14,7 @@ import { Methods, scalarDefault, hasMethodCall, checkBindings, namedType } from 
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import type { Parsed } from './syntax.js';
+import { errorChecks } from './error-budget.js';
 
 type ErrorAt = (offset: number, message: string) => Diagnostic;
 
@@ -134,7 +135,13 @@ function methodSource(
   if (
     useTokens ||
     ts.getJSDocReturnType(method)?.kind === ts.SyntaxKind.VoidKeyword ||
-    tags.some((t) => t.tagName.text === 'snapshot') ||
+    tags.some(
+      (t) =>
+        t.tagName.text === 'snapshot' ||
+        (t.tagName.text === 'ensures' &&
+          typeof t.comment === 'string' &&
+          errorChecks.some((check) => new RegExp('\\b' + check + '\\s*\\(').test(String(t.comment)))),
+    ) ||
     body.statements.some(ts.isSwitchStatement) ||
     readsCell(body) ||
     hasMethodCall(body) ||
@@ -378,6 +385,17 @@ export function isolate(
   for (const offset of unbound) return error(offset, 'Expected a contract on a function or instance method');
   if (pieces.some((piece) => piece.postcondition || piece.precondition))
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@rattlescript/core';\n" });
+  const imports = errorChecks.filter((check) =>
+    pieces.some((piece) => piece.postcondition && piece.text.includes('post$$' + check)),
+  );
+  if (imports.length)
+    pieces.push({
+      origin: 0,
+      text:
+        '\nimport { ' +
+        imports.map((check) => check + ' as post$$' + check).join(', ') +
+        " } from '@rattlescript/core';\n",
+    });
   const input = pieces.map((p) => p.text).join('');
   const parsed = annotate(input);
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');

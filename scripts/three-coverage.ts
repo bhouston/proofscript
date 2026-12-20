@@ -118,13 +118,14 @@ export function publish(root: string, paths: string[], proofs: Proof[], diagnost
     .map((r) => r.id)
     .toSorted();
   writeFileSync(out + '/baseline.txt', [revision, digest, ...verified, ''].join('\n'));
+  const results = { revision: digest === expected ? revision : null, digest, byDirectory, byFile, changes, rows };
+  writeFileSync(out + '/results.json', JSON.stringify(results, null, 2));
+  // Keep local reports usable without a server. Escape markup from the source
+  // inventory so no declaration can close the embedded JSON element.
+  const template = readFileSync(new URL('./three-report.html', import.meta.url), 'utf8');
   writeFileSync(
-    out + '/results.json',
-    JSON.stringify(
-      { revision: digest === expected ? revision : null, digest, byDirectory, byFile, changes, rows },
-      null,
-      2,
-    ),
+    out + '/index.html',
+    template.replace('REPORT_JSON', () => JSON.stringify(results).replaceAll('<', '\\u003c')),
   );
   const report = [
     '## Three.js verification',

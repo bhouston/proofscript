@@ -1,31 +1,10 @@
+import { predicate, rank, type BoundContract } from './error-budget.js';
+export type { BoundContract } from './error-budget.js';
 import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
 
 /** A single input or a closed interval of binary64 values. */
 export type Binary64Domain = number | readonly [number, number];
-/** Required finiteness, inclusive bounds or error budget. */
-export type BoundContract =
-  | {
-      /** Condition to check. */
-      kind: 'finite';
-    }
-  | {
-      /** Condition to check. */
-      kind: 'between';
-      /** Inclusive lower bound. */
-      min: number;
-      /** Inclusive upper bound. */
-      max: number;
-    }
-  | {
-      /** Condition to check. */
-      kind: 'absolute' | 'relative' | 'ulp';
-      /** Expected result. */
-      reference: number;
-      /** Maximum permitted error in the selected metric. */
-      tolerance: number;
-    };
-
 /** Enclosure of possible results including a separate NaN flag. */
 export interface Binary64Range {
   /** Both endpoints are NaN if no ordered value is possible. */
@@ -50,54 +29,6 @@ export interface BoundResult {
 const tiny = Number.MIN_VALUE;
 const normal = 2 ** -1022;
 const largest = Number.MAX_VALUE;
-const sign = 1n << 63n;
-const unit = 1n << 1074n;
-const bits = new DataView(new ArrayBuffer(8));
-
-function encoding(value: number) {
-  bits.setFloat64(0, value);
-  return bits.getBigUint64(0);
-}
-
-// Monotone bit rank, with -0 immediately below +0.
-function rank(value: number) {
-  const word = encoding(value);
-  return word >= sign ? ~word + sign : word;
-}
-
-// Exact signed multiples of the least subnormal. Subtracting endpoints or
-// multiplying a relative budget in binary64 could round a failure into a pass.
-function units(value: number) {
-  const word = encoding(Math.abs(value));
-  const exponent = word >> 52n;
-  const magnitude = exponent === 0n ? word : ((word & ((1n << 52n) - 1n)) + (1n << 52n)) << (exponent - 1n);
-  return value < 0 ? -magnitude : magnitude;
-}
-function abs(value: bigint) {
-  return value < 0n ? -value : value;
-}
-
-function predicate(contract: BoundContract) {
-  if (contract.kind === 'finite') return Number.isFinite;
-  if (contract.kind === 'between') {
-    const { min, max } = contract;
-    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) throw new Error('Expected ordered finite bounds');
-    return (x: number) => min <= x && x <= max;
-  }
-  const { reference, tolerance, kind } = contract;
-  if (!Number.isFinite(reference) || !Number.isFinite(tolerance) || tolerance < 0)
-    throw new Error('Expected finite reference and finite nonnegative tolerance');
-  if (kind === 'ulp') {
-    if (!Number.isSafeInteger(tolerance)) throw new Error('Expected a safe integer ULP tolerance');
-    return (x: number) => Number.isFinite(x) && abs(rank(x) - rank(reference)) <= BigInt(tolerance);
-  }
-  if (kind === 'absolute')
-    return (x: number) => Number.isFinite(x) && abs(units(x) - units(reference)) <= units(tolerance);
-  if (kind !== 'relative' || reference === 0) throw new Error('Expected relative contract with nonzero reference');
-  return (x: number) =>
-    Number.isFinite(x) && abs(units(x) - units(reference)) * unit <= units(tolerance) * abs(units(reference));
-}
-
 function hull(values: number[]): Binary64Range {
   const ordered = values.filter((x) => !Number.isNaN(x));
   return {

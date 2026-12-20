@@ -136,3 +136,5 @@ export function assertDataFields(
   for (const key of read) check(key, false);
   for (const key of write) check(key, true);
 }
+
+export { withinAbsolute, withinRelative, withinUlps, withinMidpoint } from './error-budget.js';

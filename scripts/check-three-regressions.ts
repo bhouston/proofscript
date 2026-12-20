@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deepStrictEqual } from 'node:assert';
@@ -40,6 +40,51 @@ try {
   const { Sphere } = await mathModule('Sphere');
   deepStrictEqual(new Sphere(new Vector3(), 1e200).containsPoint(new Vector3(2e200, 2e200, 2e200)), true);
   console.log('✓ Reproduced the inverseLerp midpoint and sphere containment failures');
+
+  // Compare the same ray against three queries. The direction has unit
+  // length in binary64, but multiplying the two small factors gives -0.
+  const { Ray } = await mathModule('Ray');
+  const { Plane } = await mathModule('Plane');
+  const plane = new Plane(new Vector3(1, 0, 0), 0);
+  const ray = new Ray(new Vector3(1e-300, 0, 0), new Vector3(-1e-300, 1, 0));
+  deepStrictEqual(ray.direction.length(), 1);
+  deepStrictEqual(ray.distanceToPlane(plane), 1);
+  deepStrictEqual(ray.intersectPlane(plane, new Vector3()), new Vector3(0, 1, 0));
+  deepStrictEqual(ray.intersectsPlane(plane), false);
+
+  // Keep the method body intact and challenge it with the independent hit
+  // above. Copy sibling classes for isolated method resolution.
+  const mathDir = join(dir, 'math');
+  cpSync('submodules/three.js/src/math', mathDir, { recursive: true });
+  const rayFile = join(mathDir, 'Ray.js');
+  const raySource = readFileSync(rayFile, 'utf8');
+  const inputs = {
+    'this.origin.x': 1e-300,
+    'this.origin.y': 0,
+    'this.origin.z': 0,
+    'this.direction.x': -1e-300,
+    'this.direction.y': 1,
+    'this.direction.z': 0,
+    'plane.normal.x': 1,
+    'plane.normal.y': 0,
+    'plane.normal.z': 0,
+    'plane.constant': 0,
+  };
+  const requires = Object.entries(inputs)
+    .map(([key, value]) => ' * @requires Object.is( ' + key + ', ' + value + ' )')
+    .join('\n');
+  const probe = raySource.replace(
+    /\* @ensures result === \( distance === 0 \|\| slope \* distance < 0 \)/,
+    requires + '\n * @ensures hit: result === true',
+  );
+  if (probe === raySource) throw new Error('Missing Ray.intersectsPlane contract');
+  writeFileSync(rayFile, probe);
+  const claim = await verify([rayFile], { isolated: true, numericMode: 'float64' });
+  deepStrictEqual(
+    claim.diagnostics.map((d) => [d.message, d.clause]),
+    [['Postcondition failed', 'hit']],
+  );
+  console.log('✓ Ray.intersectsPlane misses a forward hit when the product underflows');
 
   // Runtime samples for suggestions that require multiple calls.
   const { Matrix3 } = await mathModule('Matrix3');
