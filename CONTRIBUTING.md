@@ -20,9 +20,11 @@ For verifier changes, add a positive case and a counterexample that would pass i
 
 CI runs `pnpm package:check` to test the packed library and CLI together. See [Releasing](RELEASING.md) for the manual release workflow.
 
-Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds and contract range checks require checked linear certificates and load no trusted packs. The [report](https://github.com/bhouston/rattlescript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
+Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and load no trusted packs. The [report](https://github.com/bhouston/rattlescript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
 
-CI checks the names of verified functions, guarantees, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
+The certificate checker participates in checking its own arithmetic. These proofs cover witness terms, coefficient limits, strict inequalities, conjunction sizes and pivot multipliers. Independent runtime and mutation tests exercise the checker separately. This leaves translation and the overall checker in the trusted base.
+
+CI checks the names of verified functions, guarantees, explicit preconditions, numeric mode, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
 
 ## Documentation
 
