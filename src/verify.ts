@@ -54,6 +54,8 @@ function groups(program: ts.Program, files: string[]): string[][] {
 
 export interface Options {
   contracts?: string[];
+  /** Expand direct calls to verified functions without a decreases measure. */
+  inlineCalls?: boolean;
 }
 
 /** Check source without executing it or loading the project's build configuration. */
@@ -183,7 +185,7 @@ async function analyze(paths: string[], build: boolean, config: Options): Promis
       report.diagnostics.push(...diagnostics);
       continue;
     }
-    const checked = await solve(functions);
+    const checked = await solve(functions, config);
     report.verified.push(...checked.verified);
     report.diagnostics.push(...checked.diagnostics);
   }
