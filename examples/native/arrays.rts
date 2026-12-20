@@ -1,0 +1,24 @@
+// Inline pure callbacks over readonly dense arrays.
+// Each callback obligation is checked for every element.
+export function allInRange(scores: readonly number[]): boolean
+  ensures result === forall(0, scores.length, i => 0 <= scores[i] && scores[i] <= 100);
+{
+  return scores.every((s) => 0 <= s && s <= 100);
+}
+
+export function firstFailing(scores: readonly number[], pass: number): number
+  ensures -1 <= result && result < scores.length;
+  ensures result === -1 || scores[result] < pass;
+  ensures forall(0, result === -1 ? scores.length : result, i => scores[i] >= pass);
+{
+  return scores.findIndex((s) => s < pass);
+}
+
+export function curve(scores: readonly number[], bonus: number): readonly number[]
+  requires 0 <= bonus && bonus <= 10;
+  requires scores.every((s) => 0 <= s && s <= 100);
+  ensures result.length === scores.length;
+  ensures result.every((s, i) => s === scores[i] + bonus && s <= 110);
+{
+  return scores.map((s) => s + bonus);
+}

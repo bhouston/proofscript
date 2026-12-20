@@ -44,6 +44,16 @@ pnpm check examples/count.js
   Remove the invariant and `count++` may overflow, because the verifier
   knows nothing about `count` in an arbitrary iteration.
 
+## Check array callbacks
+
+```sh
+pnpm check examples/curve.js examples/native/arrays.rts
+```
+
+- [curve.js](curve.js) and [arrays.rts](native/arrays.rts) use `every`,
+  `findIndex` and `map` with inline arrow callbacks. Remove the score range
+  precondition to see the callback's addition overflow.
+
 ## Debug a counterexample
 
 ```sh

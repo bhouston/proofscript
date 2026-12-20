@@ -109,6 +109,19 @@ test.each([
       return t;
     }`,
   ],
+  [
+    'for...of visits a mapped const array and calls a callback on its element',
+    `export function f(xs: readonly number[]): number {
+      requires(xs.every((x) => 0 <= x && x <= 10));
+      const ys = xs.map((x) => x + 1);
+      let c = 0;
+      for (const [i, y] of ys.entries()) {
+        invariant(0 <= c && c <= i);
+        if (ys.some((z) => z === y)) c++;
+      }
+      return c;
+    }`,
+  ],
 ])('verifies when %s', async (_, body) => {
   expect((await check(body)).diagnostics).toEqual([]);
 });
@@ -213,6 +226,20 @@ test.each([
     }`,
     { line: 8, column: 15, message: 'Array index out of bounds' },
   ],
+  [
+    'a callback decrement the invariant forbids',
+    `export function f(xs: readonly number[]): number {
+      requires(xs.every((x) => 0 <= x && x <= 10));
+      const ys = xs.map((x) => x + 1);
+      let c = 0;
+      for (const y of ys) {
+        invariant(c >= 0);
+        if (ys.every((z) => z <= y)) c = c - 1;
+      }
+      return c;
+    }`,
+    { line: 7, column: 19, message: 'Loop invariant not preserved' },
+  ],
 ])('rejects %s', async (_, body, diagnostic) => {
   const report = await check(body);
   expect(report.verified).toEqual([]);
@@ -223,10 +250,10 @@ test.each([
   ['for (const k in xs) {}', 'for...in is unsupported. Use for...of over a readonly array or a counted for loop'],
   [
     'for (const x of [1, 2]) {}',
-    'for...of is only supported over a readonly array parameter. Strings, Maps, Sets and other iterables are unsupported',
+    'for...of is only supported over a readonly array parameter or const array local. Strings, Maps, Sets and other iterables are unsupported',
   ],
   ['for (let x of xs) {}', 'Expected for (const x of xs) or for (const [i, x] of xs.entries())'],
-  ['for (const [i] of xs.entries()) {}', 'Expected for (const [i, x] of xs.entries()) over a readonly array parameter'],
+  ['for (const [i] of xs.entries()) {}', 'Expected for (const [i, x] of xs.entries()) over a readonly array'],
   ['for (const x of xs) { invariant(x >= 0); }', "Unknown or unsupported variable 'x'"],
   ['for (const x of xs) n = x;', 'Unsupported for without a block'],
   ['for (const n of xs) {}', 'Shadowing is unsupported'],

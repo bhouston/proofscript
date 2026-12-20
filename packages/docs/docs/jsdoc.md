@@ -80,6 +80,25 @@ for (const [i, amount] of amounts.entries()) {
 }
 ```
 
+## Check array callbacks
+
+JSDoc contracts and function bodies can use `every`, `some`, `findIndex` and `map` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks). Declare an array result with `@returns {readonly number[]}`. In [curve.js](https://github.com/bhouston/rattlescript/blob/main/examples/curve.js),
+
+```js
+/**
+ * @param {readonly number[]} scores
+ * @param {number} bonus
+ * @returns {readonly number[]}
+ * @requires 0 <= bonus && bonus <= 10
+ * @requires scores.every((s) => 0 <= s && s <= 100)
+ * @ensures result.length === scores.length
+ * @ensures result.every((s, i) => s === scores[i] + bonus)
+ */
+export function curve(scores, bonus) {
+  return scores.map((s) => s + bonus);
+}
+```
+
 ## Use helpers in TypeScript or JavaScript
 
 Use imported contract helpers in a supported function and keep your current build pipeline. Both forms use the same proof engine.

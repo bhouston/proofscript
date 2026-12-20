@@ -60,6 +60,28 @@ Use a fresh object literal with inline `readonly` fields of type `bigint`, `numb
 
 Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
 
+## Check array callbacks
+
+In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
+
+```ts
+export function curve(scores: readonly number[], bonus: number): readonly number[]
+  requires 0 <= bonus && bonus <= 10;
+  requires scores.every((s) => 0 <= s && s <= 100);
+  ensures result.length === scores.length;
+  ensures result.every((s, i) => s === scores[i] + bonus && s <= 110);
+{
+  return scores.map((s) => s + bonus);
+}
+```
+
+Remove the second precondition and the addition can overflow for some element. The checker reports `Unsafe integer arithmetic` inside the callback even though no contract mentions it.
+
+- A callback is an arrow with one or two simple parameters and an expression body or `{ return e; }`. It can read captured bindings, other arrays and call specification functions inside contracts. It cannot call executable functions or library methods. Callback parameters cannot shadow other bindings.
+- Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some` and `findIndex` at the first match.
+- Bind a `map` result or an array-returning call directly to a `const`, or return it. Contracts and callers can use `result.length`, `result[i]`, quantifiers and callbacks on the result. A literal such as `[a, b]` is also an array value. The emitted JavaScript keeps the original call.
+- `find` is rejected because its result can be `undefined`. Use `findIndex` and an indexed read. `filter`, `reduce`, other array methods, function references, a `thisArg` and the third `array` callback parameter are also rejected.
+
 ## Specify an algorithm
 
 A search can return a matching index and still skip the first match. The [first-match example](https://github.com/bhouston/rattlescript/blob/main/examples/native/first.rts) proves a stronger guarantee by describing the entire prefix before the result.
@@ -188,7 +210,7 @@ The verifier checks the inferred clauses on entry and across an arbitrary iterat
 
 A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as `invariant(...)` and `decreases(...)` calls at the start of the body in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
 
-`for (const x of xs)` visits each element of a readonly array parameter with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
+`for (const x of xs)` visits each element of a readonly array parameter or `const` array local (such as a `map` result) with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
 
 ```text
 for (const [i, x] of xs.entries())
