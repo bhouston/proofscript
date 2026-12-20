@@ -64,6 +64,19 @@ examples/failing/broken.pts:3:11  Postcondition failed
 
 Only `-1n` exposes this mistake. Change the condition to `x < 0n` in a copy and rerun the check.
 
+### Turn counterexamples into regression tests
+
+Inspired by [TheoremTS](https://github.com/theoremts/theorem), `check --gen-tests` writes a Node test that calls the original export with the solver’s inputs and checks the failed postcondition. Generation never executes your module. Running the test does.
+
+```sh
+pnpm check --gen-tests clamp.test.mjs examples/failing/clamp.ts
+node --test clamp.test.mjs
+```
+
+The first command exits with 1 because verification failed. The generated test fails too. Change the high branch to `return high;` and rerun the same test to confirm the fix. Use the project's TypeScript loader (for example, `node --import tsx --test clamp.test.mjs`) if Node cannot import the source directly.
+
+Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
+
 ## Verify plain JavaScript with JSDoc
 
 Use ordinary JSDoc types and add one contract expression per line. The verifier checks these comments without changing your JavaScript. No import or build step is needed to run the function.
@@ -248,19 +261,6 @@ const { outputs, diagnostics } = await compile(['examples/platform/pixel.pts'], 
 ```
 
 The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm pack` to try the package locally in another project.
-
-### Turn counterexamples into regression tests
-
-Inspired by [TheoremTS](https://github.com/theoremts/theorem), `check --gen-tests` writes a Node test that calls the original export with the solver’s inputs and checks the failed postcondition. Generation never executes your module. Running the test does.
-
-```sh
-pnpm check --gen-tests clamp.test.mjs examples/failing/clamp.ts
-node --test clamp.test.mjs
-```
-
-The first command exits with 1 because verification failed. The generated test fails too. Change the high branch to `return high;` and rerun the same test to confirm the fix. Use the project's TypeScript loader (for example, `node --import tsx --test clamp.test.mjs`) if Node cannot import the source directly.
-
-Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
 
 ## Development
 
