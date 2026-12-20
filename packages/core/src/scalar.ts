@@ -13,6 +13,9 @@ const binaryOperators = {
   [ts.SyntaxKind.GreaterThanEqualsToken]: '>=',
   [ts.SyntaxKind.EqualsEqualsEqualsToken]: '===',
   [ts.SyntaxKind.ExclamationEqualsEqualsToken]: '!==',
+  // Loose equality is strict equality once both operands share a primitive sort (common() rejects mixed sorts).
+  [ts.SyntaxKind.EqualsEqualsToken]: '===',
+  [ts.SyntaxKind.ExclamationEqualsToken]: '!==',
   [ts.SyntaxKind.AmpersandAmpersandToken]: '&&',
   [ts.SyntaxKind.BarBarToken]: '||',
 } as const;
@@ -37,6 +40,11 @@ export function convert(
   if (!numeric(value.sort) || !numeric(sort)) fail(node, `Expected ${sort}, got ${value.sort}`);
   return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
 }
+function common(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, message: string) => never): Sort {
+  if (a === b) return a;
+  if (numeric(a) && numeric(b)) return 'float64';
+  fail(node, `Expected ${a}, got ${b}`);
+}
 // Keep scalar operators and sort checks identical in source and pack predicates.
 export function scalar(
   node: ts.Expression,
@@ -46,12 +54,6 @@ export function scalar(
   expression: (node: ts.Expression) => Typed,
   fail: (node: ts.Node, message: string) => never,
 ): Typed | undefined {
-  function common(a: Sort, b: Sort): Sort {
-    if (a === b) return a;
-    if (numeric(a) && numeric(b)) return 'float64';
-    fail(node, `Expected ${a}, got ${b}`);
-  }
-
   function expected(child: ts.Expression, sort: Sort) {
     return convert(expression(child), sort, child, fail);
   }
@@ -94,43 +96,78 @@ export function scalar(
           (['&', '|', '^', '<<', '>>>'].includes(token) ? '. Bitwise operators require --isolated' : ''),
       );
     }
-    const a = expression(node.left),
-      b = expression(node.right);
-    let sort = common(a.sort, b.sort);
-    if (op === '||' && (sort === 'float64' || sort === 'float32')) {
-      const left = convert(a, 'float64', node.left, fail);
-      const right = convert(b, 'float64', node.right, fail);
-      return { sort: 'float64', expr: { loc, kind: 'binary', op, left, right } };
-    }
-    if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
-      fail(node, `Invalid operands for ${op}`);
-    }
-    if (
-      op === '%' &&
-      numeric(sort) &&
-      !(sort === 'number' && b.expr.kind === 'literal' && typeof b.expr.value === 'number' && b.expr.value > 0)
-    )
-      fail(
-        node,
-        float64 ? 'Unsupported float64 remainder' : 'Unsupported division or remainder on numbers. Use bigint',
-      );
-    if (op === '/' && sort === 'number' && !mixed)
-      fail(node, 'Unsupported division or remainder on numbers. Use bigint');
-    if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
-    const left = convert(a, sort, node.left, fail),
-      right = convert(b, sort, node.right, fail);
-    return {
-      sort: op === '+' || op === '-' || op === '*' || op === '/' || op === '%' ? sort : 'boolean',
-      expr: { loc, kind: 'binary', op, left, right },
-    };
+    return binary(
+      node,
+      loc,
+      op,
+      node.left,
+      expression(node.left),
+      node.right,
+      expression(node.right),
+      float64,
+      mixed,
+      fail,
+    );
   }
   if (ts.isConditionalExpression(node)) {
     const test = expected(node.condition, 'boolean');
     const a = expression(node.whenTrue),
       b = expression(node.whenFalse);
-    const sort = common(a.sort, b.sort);
+    const sort = common(a.sort, b.sort, node, fail);
     const yes = convert(a, sort, node.whenTrue, fail),
       other = convert(b, sort, node.whenFalse, fail);
     return { sort, expr: { loc, kind: 'conditional', test, yes, else: other } };
   }
+}
+
+const compoundOperators = {
+  [ts.SyntaxKind.PlusEqualsToken]: '+',
+  [ts.SyntaxKind.MinusEqualsToken]: '-',
+  [ts.SyntaxKind.AsteriskEqualsToken]: '*',
+  [ts.SyntaxKind.SlashEqualsToken]: '/',
+  [ts.SyntaxKind.PercentEqualsToken]: '%',
+} as const;
+/** The arithmetic operator `x op= e` (or `x++`/`x--`) desugars to, if supported. */
+export function compoundOperator(kind: ts.SyntaxKind): '+' | '-' | '*' | '/' | '%' | undefined {
+  if (kind === ts.SyntaxKind.PlusPlusToken) return '+';
+  if (kind === ts.SyntaxKind.MinusMinusToken) return '-';
+  return compoundOperators[kind as keyof typeof compoundOperators];
+}
+
+/** Type and lower `a op b`; shared by binary expressions and desugared compound assignments. */
+export function binary(
+  node: ts.Node,
+  loc: Location,
+  op: string,
+  leftNode: ts.Expression,
+  a: Typed,
+  rightNode: ts.Expression,
+  b: Typed,
+  float64: boolean,
+  mixed: boolean,
+  fail: (node: ts.Node, message: string) => never,
+): Typed {
+  let sort = common(a.sort, b.sort, node, fail);
+  if (op === '||' && (sort === 'float64' || sort === 'float32')) {
+    const left = convert(a, 'float64', leftNode, fail);
+    const right = convert(b, 'float64', rightNode, fail);
+    return { sort: 'float64', expr: { loc, kind: 'binary', op, left, right } };
+  }
+  if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
+    fail(node, `Invalid operands for ${op}`);
+  }
+  if (
+    op === '%' &&
+    numeric(sort) &&
+    !(sort === 'number' && b.expr.kind === 'literal' && typeof b.expr.value === 'number' && b.expr.value > 0)
+  )
+    fail(node, float64 ? 'Unsupported float64 remainder' : 'Unsupported division or remainder on numbers. Use bigint');
+  if (op === '/' && sort === 'number' && !mixed) fail(node, 'Unsupported division or remainder on numbers. Use bigint');
+  if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
+  const left = convert(a, sort, leftNode, fail),
+    right = convert(b, sort, rightNode, fail);
+  return {
+    sort: op === '+' || op === '-' || op === '*' || op === '/' || op === '%' ? sort : 'boolean',
+    expr: { loc, kind: 'binary', op, left, right },
+  };
 }

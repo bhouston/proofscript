@@ -4,7 +4,14 @@ import { errorChecks } from './error-budget.js';
 import { recordFields, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
 import { trigArity } from './float64.js';
-import { scalar, numeric, convert as convertScalar, type Typed } from './scalar.js';
+import {
+  scalar,
+  numeric,
+  binary as scalarBinary,
+  compoundOperator,
+  convert as convertScalar,
+  type Typed,
+} from './scalar.js';
 import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
 import { isArray } from './ir.js';
@@ -871,13 +878,22 @@ function lowerBody(
         );
       });
     }
-    if (
-      ts.isExpressionStatement(node) &&
-      ts.isBinaryExpression(node.expression) &&
-      (node.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken ||
-        node.expression.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
-    ) {
-      const { left, right } = node.expression;
+    const update = ts.isExpressionStatement(node) ? node.expression : undefined;
+    const assignment =
+      update &&
+      ts.isBinaryExpression(update) &&
+      (update.operatorToken.kind === ts.SyntaxKind.EqualsToken || compoundOperator(update.operatorToken.kind))
+        ? update
+        : undefined;
+    // `x++`, `++x`, `x--` and `--x` as whole statements desugar to `x = x ± 1`.
+    const step =
+      update &&
+      (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) &&
+      compoundOperator(update.operator)
+        ? update
+        : undefined;
+    if (assignment || step) {
+      const left = assignment ? assignment.left : step!.operand;
       if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals');
       const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
       const sort = scope.get(left.text);
@@ -896,11 +912,32 @@ function lowerBody(
             !(binding.parent.flags & ts.NodeFlags.Let)))
       )
         fail(left, 'Assignment only supported for let locals');
-      let expr = expected(right, scope, sort);
-      if (node.expression.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) {
-        if ((sort !== 'number' && sort !== 'bigint') || expr.kind !== 'literal')
-          fail(node, 'Expected an integer literal increment');
-        expr = { kind: 'binary', op: '+', left: expected(left, scope, sort), right: expr, loc };
+      let expr: Expr;
+      if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken) expr = expected(assignment.right, scope, sort);
+      else {
+        // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
+        const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator)!;
+        const one: Typed =
+          sort === 'bigint'
+            ? { sort, expr: { loc, kind: 'literal', value: 1n } }
+            : {
+                sort: float64 && !mixed ? 'float64' : 'number',
+                expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
+              };
+        const right = assignment ? assignment.right : left;
+        const value = scalarBinary(
+          update!,
+          loc,
+          op,
+          left,
+          expression(left, scope),
+          right,
+          assignment ? expression(right, scope) : one,
+          float64,
+          mixed,
+          fail,
+        );
+        expr = convert(value, sort, update!);
       }
       return write(
         { loc, kind: 'assign', name: left.text, expr },
