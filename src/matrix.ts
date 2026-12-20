@@ -109,7 +109,7 @@ export class MatrixStorage {
 // Recognize forward unit-stride loops with a fixed bound. A copy has one
 // ordered cell assignment. A search is a conjunction of negated predicates,
 // with a single early exit and no writes allowed by the caller.
-export function unrollLoop(loop: ts.ForStatement) {
+export function unrollLoop(loop: ts.ForStatement, bound: (target: ts.Expression) => { count: number; limit: string }) {
   const { initializer, condition, incrementor, statement } = loop;
   if (
     !initializer ||
@@ -128,14 +128,15 @@ export function unrollLoop(loop: ts.ForStatement) {
     !ts.isBinaryExpression(condition) ||
     condition.left.getText() !== index ||
     condition.operatorToken.kind !== ts.SyntaxKind.LessThanToken ||
-    !ts.isNumericLiteral(condition.right) ||
     !incrementor ||
     !ts.isPostfixUnaryExpression(incrementor) ||
     incrementor.operator !== ts.SyntaxKind.PlusPlusToken ||
     incrementor.operand.getText() !== index
   )
     throw new Error('Expected a constant upper bound and unit stride');
-  const count = Number(condition.right.text);
+  const { count, limit } = ts.isNumericLiteral(condition.right)
+    ? { count: Number(condition.right.text), limit: undefined }
+    : bound(condition.right);
   if (!Number.isInteger(count) || count < 1 || count > 64) throw new Error('Expected a loop bound from 1 to 64');
   const test = statement.statements.at(-1);
   if (
@@ -145,8 +146,10 @@ export function unrollLoop(loop: ts.ForStatement) {
     ts.isBinaryExpression(test.expression) &&
     test.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
     ts.isElementAccessExpression(test.expression.left)
-  )
+  ) {
+    if (limit) throw new Error('Variable loop bounds require a read-only search');
     return { index, count, copy: { left: test.expression.left, right: test.expression.right } };
+  }
   if (!test || !ts.isIfStatement(test) || test.elseStatement) throw new Error('Expected a final conditional exit');
   const exits = ts.isBlock(test.thenStatement) ? test.thenStatement.statements : [test.thenStatement];
   const exit = exits[0];
@@ -154,13 +157,20 @@ export function unrollLoop(loop: ts.ForStatement) {
     exits.length !== 1 ||
     !exit ||
     !ts.isReturnStatement(exit) ||
-    exit.expression?.kind !== ts.SyntaxKind.FalseKeyword
+    (exit.expression?.kind !== ts.SyntaxKind.FalseKeyword && exit.expression?.kind !== ts.SyntaxKind.TrueKeyword)
   )
-    throw new Error('Expected return false on failure');
+    throw new Error('Expected a Boolean literal on search exit');
   const locals = statement.statements.slice(0, -1).flatMap((line) => {
     if (!ts.isVariableStatement(line) || !(line.declarationList.flags & ts.NodeFlags.Const))
       throw new Error('Expected only constants before the loop predicate');
     return [...line.declarationList.declarations];
   });
-  return { index, count, locals, predicate: test.expression };
+  return {
+    index,
+    count,
+    limit,
+    locals,
+    predicate: test.expression,
+    some: exit.expression.kind === ts.SyntaxKind.TrueKeyword,
+  };
 }

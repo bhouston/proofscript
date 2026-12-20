@@ -71,3 +71,30 @@ test('a leading rejection short-circuits the following call and checks its preco
   const bad = await check(contract, 'if (this.max.negative()) return false; return this.min.valid();');
   expect(bad.diagnostics[0]?.message).toMatch(/Precondition failed/);
 });
+
+test('a bounded search ignores inactive entries and rejects a stale pool scan', async () => {
+  const contract = `@requires this.points.length === 2
+    * @requires this.count <= 2
+    * @ensures result === ((this.count > 0 && this.points[0].x < 0) || (this.count > 1 && this.points[1].x < 0))`;
+  const body = 'for(let i=0;i<this.count;i++){if(this.points[i].negative()) return true;} return false;';
+  expect((await check(contract, body)).diagnostics).toEqual([]);
+  expect((await check(contract, body.replace('this.count', '2'))).diagnostics[0]?.message).toBe('Postcondition failed');
+  expect((await check(contract.replace('this.count <= 2', 'true'), body)).diagnostics[0]?.message).toMatch(
+    /upper bound/,
+  );
+  expect((await check(contract.replace('this.count <= 2', 'this.count <= 3'), body)).diagnostics[0]?.message).toMatch(
+    /out of bounds/,
+  );
+});
+
+test('search guards cover both the current count and earlier successful exits', async () => {
+  const contract = `@requires this.points.length === 2
+    * @requires this.count <= 2
+    * @requires this.count <= 0 || this.points[0].x >= 0
+    * @ensures result === (this.count > 0)`;
+  const body = 'for(let i=0;i<this.count;i++){if(this.points[i].valid()) return true;} return false;';
+  expect((await check(contract, body)).diagnostics).toEqual([]);
+  expect((await check(contract.replace('this.count <= 0', 'this.count <= 1'), body)).diagnostics[0]?.message).toMatch(
+    /Precondition failed/,
+  );
+});

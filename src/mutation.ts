@@ -47,6 +47,7 @@ export function mutationSource(
   const aliases = new Aliases(roots);
   const matrix = new MatrixStorage(method.parameters);
   const arrays = new ObjectArrays();
+  const scanBounds = new Map<string, number>();
   const fields = new Set<string>();
   let writes = 0;
   let comparesIdentity = false;
@@ -328,7 +329,18 @@ export function mutationSource(
       }
       if (ts.isForStatement(stmt)) {
         if (rejected) throw new Error('Unsupported search after early return');
-        const loop = unrollLoop(stmt);
+        const loop = unrollLoop(stmt, (target) => {
+          if (
+            !ts.isPropertyAccessExpression(target) ||
+            target.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+            target.questionDotToken
+          )
+            throw new Error('Expected a fixed loop bound or bounded receiver field');
+          const limit = scalar(expression(target, env, 'body'));
+          const count = scanBounds.get(limit);
+          if (count === undefined) throw new Error('Expected an explicit upper bound for ' + target.getText());
+          return { count, limit };
+        });
         const { index, count } = loop;
         if (env.has(index) || temporaries.has(index)) throw new Error('Expected a fresh loop counter');
         if (loop.copy) {
@@ -342,8 +354,11 @@ export function mutationSource(
           }
           continue;
         }
-        if (stmt !== body.at(-2) || last.expression.kind !== ts.SyntaxKind.TrueKeyword)
-          throw new Error('Expected a final search loop followed by return true');
+        if (
+          stmt !== body.at(-2) ||
+          last.expression.kind !== (loop.some ? ts.SyntaxKind.FalseKeyword : ts.SyntaxKind.TrueKeyword)
+        )
+          throw new Error('Expected a final search loop followed by the opposite Boolean');
         const { locals, predicate } = loop;
         const prior = guard;
         const loopWrites = writes;
@@ -351,7 +366,8 @@ export function mutationSource(
         for (let i = 0; i < count; i++) {
           // Calls in a later iteration are reachable only if all previous
           // tests passed. Keep earlier predicates in scalar snapshots.
-          guard = prior ? '(' + prior + ') && ' + passed : passed;
+          const enabled = loop.limit ? '(' + i + ' < ' + loop.limit + ')' : 'true';
+          guard = (prior ? '(' + prior + ') && ' : '') + passed + ' && ' + enabled;
           const iteration = new Map(env).set(index, String(i));
           for (const local of locals) {
             if (
@@ -365,11 +381,11 @@ export function mutationSource(
           }
           const failed = scalar(expression(predicate, iteration, 'body'));
           if (writes !== loopWrites) throw new Error('Loop body must be read-only');
-          passed = scalar(capture(passed + ' && !(' + failed + ')'));
+          passed = scalar(capture(passed + ' && !(' + enabled + ' && (' + failed + '))'));
         }
         guard = prior;
         active.delete(m);
-        return passed;
+        return loop.some ? '!' + passed : passed;
       }
       if (ts.isVariableStatement(stmt) && stmt.declarationList.flags & ts.NodeFlags.Let) {
         for (const d of stmt.declarationList.declarations) {
@@ -540,6 +556,15 @@ export function mutationSource(
     for (const [tag, predicate] of predicates) {
       origin = tag.getStart();
       const check = scalar(expression(predicate, scope, 'requires'));
+      let clause = predicate;
+      while (ts.isParenthesizedExpression(clause)) clause = clause.expression;
+      if (
+        ts.isBinaryExpression(clause) &&
+        clause.operatorToken.kind === ts.SyntaxKind.LessThanEqualsToken &&
+        ts.isPropertyAccessExpression(clause.left) &&
+        ts.isNumericLiteral(clause.right)
+      )
+        scanBounds.set(scalar(expression(clause.left, scope, 'requires')), Number(clause.right.text));
       if (/^!alias\$[\w$]+$/.test(check)) aliases.exclude(check.slice(1));
       requires.push({ origin, text: ' * @requires ' + check + '\n' });
     }
