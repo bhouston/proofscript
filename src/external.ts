@@ -1,3 +1,4 @@
+import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
 import { scalar, type Typed } from './scalar.js';
 import type { Expr, Location, Sort } from './ir.js';
@@ -53,7 +54,7 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
     if (kind === 'ensures' && sort === 'void') reject(tag, 'Void methods only support @requires');
     const text = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
     if (!text || /[;\r\n\u2028\u2029]|\/[/*]/u.test(text)) reject(tag, 'Expected one expression after @' + kind);
-    const ast = ts.createSourceFile('predicate.ts', text, ts.ScriptTarget.ES2022, true);
+    const ast = ts.createSourceFile('predicate.ts', expandLimits(text), ts.ScriptTarget.ES2022, true);
     const statement = ast.statements[0];
     // The parser recovers malformed input. Never trust a recovered expression.
     const { parseDiagnostics } = ast as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };

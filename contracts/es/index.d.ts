@@ -135,286 +135,286 @@ interface NumberConstructor {
 }
 
 interface ArrayBuffer {
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteLength: number;
 }
 
 interface DataView {
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteLength: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteOffset: number;
 
   /**
-   * @range -128 127
+   * @range Int8.MIN_VALUE Int8.MAX_VALUE
    * @reads 1
    * @encoding view
    */
   getInt8(byteOffset: number): number;
 
   /**
-   * @range 0 255
+   * @range 0 Uint8.MAX_VALUE
    * @reads 1
    * @encoding view
    */
   getUint8(byteOffset: number): number;
 
   /**
-   * @range -32768 32767
+   * @range Int16.MIN_VALUE Int16.MAX_VALUE
    * @reads 2
    * @encoding view
    */
   getInt16(byteOffset: number, littleEndian?: boolean): number;
 
   /**
-   * @range 0 65535
+   * @range 0 Uint16.MAX_VALUE
    * @reads 2
    * @encoding view
    */
   getUint16(byteOffset: number, littleEndian?: boolean): number;
 
   /**
-   * @range -2147483648 2147483647
+   * @range Int32.MIN_VALUE Int32.MAX_VALUE
    * @reads 4
    * @encoding view
    */
   getInt32(byteOffset: number, littleEndian?: boolean): number;
 
   /**
-   * @range 0 4294967295
+   * @range 0 Uint32.MAX_VALUE
    * @reads 4
    * @encoding view
    */
   getUint32(byteOffset: number, littleEndian?: boolean): number;
 }
 
-/** @elements -128 127 */
+/** @elements Int8.MIN_VALUE Int8.MAX_VALUE */
 interface Int8Array {
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly length: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteLength: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteOffset: number;
   /** @range 1 1 */
   readonly BYTES_PER_ELEMENT: number;
 
   /**
    * @requires -this.length <= index && index < this.length
-   * @ensures -128 <= result && result <= 127
+   * @ensures Int8.MIN_VALUE <= result && result <= Int8.MAX_VALUE
    */
   at(index: number): number;
 
-  /** @ensures !result || (this.length > 0 && -128 <= searchElement && searchElement <= 127) */
+  /** @ensures !result || (this.length > 0 && Int8.MIN_VALUE <= searchElement && searchElement <= Int8.MAX_VALUE) */
   includes(searchElement: number): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (-128 <= searchElement && searchElement <= 127)
+   * @ensures result === -1 || (Int8.MIN_VALUE <= searchElement && searchElement <= Int8.MAX_VALUE)
    */
   indexOf(searchElement: number): number;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (-128 <= searchElement && searchElement <= 127)
+   * @ensures result === -1 || (Int8.MIN_VALUE <= searchElement && searchElement <= Int8.MAX_VALUE)
    */
   lastIndexOf(searchElement: number): number;
 }
 
-/** @elements 0 255 */
+/** @elements 0 Uint8.MAX_VALUE */
 interface Uint8Array {
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly length: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteLength: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteOffset: number;
   /** @range 1 1 */
   readonly BYTES_PER_ELEMENT: number;
 
   /**
    * @requires -this.length <= index && index < this.length
-   * @ensures 0 <= result && result <= 255
+   * @ensures 0 <= result && result <= Uint8.MAX_VALUE
    */
   at(index: number): number;
 
-  /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= 255) */
+  /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= Uint8.MAX_VALUE) */
   includes(searchElement: number): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (0 <= searchElement && searchElement <= 255)
+   * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint8.MAX_VALUE)
    */
   indexOf(searchElement: number): number;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (0 <= searchElement && searchElement <= 255)
+   * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint8.MAX_VALUE)
    */
   lastIndexOf(searchElement: number): number;
 }
 
-/** @elements 0 255 */
+/** @elements 0 Uint8.MAX_VALUE */
 interface Uint8ClampedArray {
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly length: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteLength: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteOffset: number;
   /** @range 1 1 */
   readonly BYTES_PER_ELEMENT: number;
 
   /**
    * @requires -this.length <= index && index < this.length
-   * @ensures 0 <= result && result <= 255
+   * @ensures 0 <= result && result <= Uint8.MAX_VALUE
    */
   at(index: number): number;
 
-  /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= 255) */
+  /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= Uint8.MAX_VALUE) */
   includes(searchElement: number): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (0 <= searchElement && searchElement <= 255)
+   * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint8.MAX_VALUE)
    */
   indexOf(searchElement: number): number;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (0 <= searchElement && searchElement <= 255)
+   * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint8.MAX_VALUE)
    */
   lastIndexOf(searchElement: number): number;
 }
 
-/** @elements -32768 32767 */
+/** @elements Int16.MIN_VALUE Int16.MAX_VALUE */
 interface Int16Array {
   /** @range 0 4503599627370495 */
   readonly length: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteLength: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteOffset: number;
   /** @range 2 2 */
   readonly BYTES_PER_ELEMENT: number;
 
   /**
    * @requires -this.length <= index && index < this.length
-   * @ensures -32768 <= result && result <= 32767
+   * @ensures Int16.MIN_VALUE <= result && result <= Int16.MAX_VALUE
    */
   at(index: number): number;
 
-  /** @ensures !result || (this.length > 0 && -32768 <= searchElement && searchElement <= 32767) */
+  /** @ensures !result || (this.length > 0 && Int16.MIN_VALUE <= searchElement && searchElement <= Int16.MAX_VALUE) */
   includes(searchElement: number): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (-32768 <= searchElement && searchElement <= 32767)
+   * @ensures result === -1 || (Int16.MIN_VALUE <= searchElement && searchElement <= Int16.MAX_VALUE)
    */
   indexOf(searchElement: number): number;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (-32768 <= searchElement && searchElement <= 32767)
+   * @ensures result === -1 || (Int16.MIN_VALUE <= searchElement && searchElement <= Int16.MAX_VALUE)
    */
   lastIndexOf(searchElement: number): number;
 }
 
-/** @elements 0 65535 */
+/** @elements 0 Uint16.MAX_VALUE */
 interface Uint16Array {
   /** @range 0 4503599627370495 */
   readonly length: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteLength: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteOffset: number;
   /** @range 2 2 */
   readonly BYTES_PER_ELEMENT: number;
 
   /**
    * @requires -this.length <= index && index < this.length
-   * @ensures 0 <= result && result <= 65535
+   * @ensures 0 <= result && result <= Uint16.MAX_VALUE
    */
   at(index: number): number;
 
-  /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= 65535) */
+  /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= Uint16.MAX_VALUE) */
   includes(searchElement: number): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (0 <= searchElement && searchElement <= 65535)
+   * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint16.MAX_VALUE)
    */
   indexOf(searchElement: number): number;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (0 <= searchElement && searchElement <= 65535)
+   * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint16.MAX_VALUE)
    */
   lastIndexOf(searchElement: number): number;
 }
 
-/** @elements -2147483648 2147483647 */
+/** @elements Int32.MIN_VALUE Int32.MAX_VALUE */
 interface Int32Array {
   /** @range 0 2251799813685247 */
   readonly length: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteLength: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteOffset: number;
   /** @range 4 4 */
   readonly BYTES_PER_ELEMENT: number;
 
   /**
    * @requires -this.length <= index && index < this.length
-   * @ensures -2147483648 <= result && result <= 2147483647
+   * @ensures Int32.MIN_VALUE <= result && result <= Int32.MAX_VALUE
    */
   at(index: number): number;
 
-  /** @ensures !result || (this.length > 0 && -2147483648 <= searchElement && searchElement <= 2147483647) */
+  /** @ensures !result || (this.length > 0 && Int32.MIN_VALUE <= searchElement && searchElement <= Int32.MAX_VALUE) */
   includes(searchElement: number): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (-2147483648 <= searchElement && searchElement <= 2147483647)
+   * @ensures result === -1 || (Int32.MIN_VALUE <= searchElement && searchElement <= Int32.MAX_VALUE)
    */
   indexOf(searchElement: number): number;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (-2147483648 <= searchElement && searchElement <= 2147483647)
+   * @ensures result === -1 || (Int32.MIN_VALUE <= searchElement && searchElement <= Int32.MAX_VALUE)
    */
   lastIndexOf(searchElement: number): number;
 }
 
-/** @elements 0 4294967295 */
+/** @elements 0 Uint32.MAX_VALUE */
 interface Uint32Array {
   /** @range 0 2251799813685247 */
   readonly length: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteLength: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly byteOffset: number;
   /** @range 4 4 */
   readonly BYTES_PER_ELEMENT: number;
 
   /**
    * @requires -this.length <= index && index < this.length
-   * @ensures 0 <= result && result <= 4294967295
+   * @ensures 0 <= result && result <= Uint32.MAX_VALUE
    */
   at(index: number): number;
 
-  /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= 4294967295) */
+  /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= Uint32.MAX_VALUE) */
   includes(searchElement: number): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (0 <= searchElement && searchElement <= 4294967295)
+   * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint32.MAX_VALUE)
    */
   indexOf(searchElement: number): number;
 
   /**
    * @ensures -1 <= result && result < this.length
-   * @ensures result === -1 || (0 <= searchElement && searchElement <= 4294967295)
+   * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint32.MAX_VALUE)
    */
   lastIndexOf(searchElement: number): number;
 }
