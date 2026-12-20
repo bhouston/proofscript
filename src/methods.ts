@@ -3,9 +3,19 @@ import ts from 'typescript';
 
 // Dispatch in isolated mode is static. A class is identified by its declaration,
 // not by its spelling in the importing module. Never execute imported modules.
-export type ClassRef = { file: ts.SourceFile; name: string };
+export type ClassRef = { file: ts.SourceFile; name: string; element?: ClassRef };
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
+  if (
+    type &&
+    ts.isTypeReferenceNode(type) &&
+    ts.isIdentifier(type.typeName) &&
+    type.typeName.text === 'Array' &&
+    type.typeArguments?.length === 1
+  ) {
+    const element = namedType(type.typeArguments[0]);
+    if (element) return { file: type.getSourceFile(), name: 'Array', element };
+  }
   if (type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName))
     return { file: type.getSourceFile(), name: type.typeName.text };
 }
@@ -65,8 +75,19 @@ export class Methods {
     }
   }
 
+  private classDeclaration(type: ClassRef) {
+    let cls = this.declaration(type, ts.isClassDeclaration);
+    if (!cls && /^\w+$/.test(type.name)) {
+      // A JSDoc-only type can name a class in a sibling module.
+      const path = resolve(dirname(type.file.fileName), type.name + '.js');
+      if (ts.sys.fileExists(path))
+        cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
+    }
+    return cls;
+  }
+
   resolve(type: ClassRef) {
-    const cls = this.declaration(type, ts.isClassDeclaration);
+    const cls = this.classDeclaration(type);
     if (!cls) throw new Error('Cannot resolve isolated method receiver type ' + type.name);
     return cls;
   }
@@ -111,13 +132,7 @@ export class Methods {
   // Only explicitly typed object fields can be receivers. Bare numeric
   // coordinates continue to use the ordinary stable-field model.
   field(type: ClassRef, key: string) {
-    let cls = this.declaration(type, ts.isClassDeclaration);
-    if (!cls && /^\w+$/.test(type.name)) {
-      // A JSDoc-only type can name a class in a sibling module.
-      const path = resolve(dirname(type.file.fileName), type.name + '.js');
-      if (ts.sys.fileExists(path))
-        cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
-    }
+    const cls = this.classDeclaration(type);
     if (!cls) return;
     for (const m of cls.members) {
       if (ts.isPropertyDeclaration(m) && m.name.getText() === key) return namedType(ts.getJSDocType(m));

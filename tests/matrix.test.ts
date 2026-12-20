@@ -92,3 +92,144 @@ test('rejects a missing width instead of assuming a cell exists', async () => {
   const report = await check('this.elements[0] = 1;', '@ensures result === this');
   expect(report.diagnostics[0]?.message).toContain('@requires this.elements.length');
 });
+
+function search(body: string, bound = 'i < 2', increment = 'i++') {
+  const path = join(directory, `search${++index}.js`);
+  writeFileSync(
+    path,
+    `class Pair {
+      /** @param {Pair} m
+       * ${widths}
+       * @ensures result === (this.elements[0] === m.elements[0] && this.elements[1] === m.elements[1])
+       */
+      equals(m) {
+        const a = this.elements, b = m.elements;
+        for (let i = 0; ${bound}; ${increment}) {
+          ${body}
+        }
+        return true;
+      }
+    }`,
+  );
+  return verify([path], { isolated: true, numericMode: 'float64' });
+}
+
+const compare = 'const current = a[i]; if (current !== b[i]) return false;';
+test('unrolls a read-only bounded search with a fresh constant in each iteration', async () => {
+  expect(await search(compare)).toEqual({ verified: ['Pair.equals'], diagnostics: [] });
+});
+
+test('finds a counterexample if the last cell is skipped', async () => {
+  const report = await search(compare, 'i < 1');
+  expect(report.diagnostics[0]).toMatchObject({ message: 'Postcondition failed' });
+});
+
+test.each([
+  [compare, 'i < 3', 'i++'],
+  [compare, 'i <= 1', 'i++'],
+  [compare, 'i < 2', 'i--'],
+  [compare, 'i < 2', 'i += 2'],
+  ['a[i] = 2; if (a[i] !== b[i]) return false;', 'i < 2', 'i++'],
+  ['if (a[i] !== b[i]) { return false; } else return true;', 'i < 2', 'i++'],
+  ['if (a[i] !== b[i]) return true;', 'i < 2', 'i++'],
+])('rejects unsupported or out-of-bounds loops %s %s %s', async (body, bound, increment) => {
+  const report = await search(body, bound, increment);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+function transpose(contract: string) {
+  const path = join(directory, `out${++index}.js`);
+  writeFileSync(
+    path,
+    `class Matrix {
+    /** @param {Array<number>} r
+     * @requires this.elements.length === 4
+     * ${contract}
+     * @ensures Object.is(r[2], old(this.elements[1]))
+     * @ensures Object.is(this.elements[1], old(this.elements[1]))
+     */
+    transposeIntoArray(r) {
+      const m = this.elements;
+      r[1] = m[2];
+      r[2] = m[1];
+      return this;
+    }
+  }`,
+  );
+  return verify([path], { isolated: true, numericMode: 'float64' });
+}
+
+test('finds an aliased output that overwrites an input before its last read', async () => {
+  const report = await transpose(`@requires r.length === 4
+     * @requires this.elements[1] === 1 && this.elements[2] === 2`);
+  expect(report.diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: { 'alias.this.elements.r': 'true', 'r.1': '1', 'r.2': '2' },
+  });
+});
+
+test('separate output storage preserves the input and yields the original cell', async () => {
+  const report = await transpose(`@requires r.length === 4
+     * @requires r !== this.elements`);
+  expect(report).toEqual({ verified: ['Matrix.transposeIntoArray'], diagnostics: [] });
+});
+
+test.each(['@requires true', '@requires r.length === 2'])(
+  'rejects missing or insufficient output array lengths: %s',
+  async (contract) => {
+    const report = await transpose(contract);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.length).toBeGreaterThan(0);
+  },
+);
+
+function transfer(statement: string, offset: string, initializer = '[]') {
+  const path = join(directory, `transfer${++index}.js`);
+  writeFileSync(
+    path,
+    `class Matrix {
+    /** @param {Array<number>} [a=[]]
+     * @param {number} [offset=0]
+     * @requires this.elements.length === 2
+     * @requires a.length === 3
+     * ${offset}
+     * @ensures result === a
+     * @ensures Object.is(a[0], old(a[0]))
+     * @ensures Object.is(a[1], old(this.elements[0]))
+     * @ensures Object.is(a[2], old(this.elements[1]))
+     */
+    exportValues(a = ${initializer}, offset = 0) {
+      ${statement}
+      return a;
+    }
+  }`,
+  );
+  return verify([path], { isolated: true, numericMode: 'float64' });
+}
+
+const copyLoop = 'for (let i = 0; i < 2; i++) { a[i + offset] = this.elements[i]; }';
+test('unrolls a bounded cell copy, checking every write and preserving untouched cells', async () => {
+  expect(await transfer(copyLoop, '@requires offset === 1')).toEqual({
+    verified: ['Matrix.exportValues'],
+    diagnostics: [],
+  });
+});
+
+test('checks indexing relative to a fixed offset outside a loop', async () => {
+  const body = 'a[offset] = this.elements[0]; a[offset + 1] = this.elements[1];';
+  expect(await transfer(body, '@requires offset === 1')).toEqual({
+    verified: ['Matrix.exportValues'],
+    diagnostics: [],
+  });
+});
+
+test.each([
+  ['@requires true', '[]'],
+  ['@requires offset === 2', '[]'],
+  ['@requires offset === 1', 'allocate()'],
+])('does not assume a default offset or evaluate arbitrary defaults: %s %s', async (condition, init) => {
+  const report = await transfer(copyLoop, condition, init);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});

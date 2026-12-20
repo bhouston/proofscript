@@ -82,3 +82,22 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
+
+test('pairs guarded field assignments with a stable test and sequential reads', async () => {
+  const report = await check(
+    `@requires !Number.isNaN(s)
+     * @ensures Object.is(this.x, s >= 0 ? Math.sqrt(s) : 1)
+     * @ensures Object.is(this.y, s >= 0 ? this.x : -this.x)`,
+    'if (s >= 0) { this.x = Math.sqrt(s); this.y = this.x; } else { this.x = 1; this.y = -this.x; }',
+  );
+  expect(report.diagnostics).toEqual([]);
+  expect((await check('@ensures true', 'if (s > 0) { this.x = 1; } else { this.y = 2; }')).verified).toEqual([]);
+});
+
+test('uses the defined numeric field model for optional-field fallbacks', async () => {
+  const report = await check(
+    '@requires p.x !== undefined\n     * @ensures Object.is(this.x, old(p.x))',
+    'this.x = p.x !== undefined ? p.x : 1;',
+  );
+  expect(report.diagnostics).toEqual([]);
+});

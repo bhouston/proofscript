@@ -5,6 +5,8 @@ export interface FloatTerm {
   sort: 'float64';
   z: FP;
   nonnegativeOrNaN?: boolean;
+  atMostOneOrNaN?: boolean;
+  atLeastMinusOneOrNaN?: boolean;
   nanCondition?: Bool;
   finiteCondition?: Bool;
   integer?: IntegerTerm;
@@ -64,6 +66,9 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
         };
       return floating(a.add(rounding, b));
     case '-':
+      // Correct rounding is monotone and +1 is exactly representable.
+      if (right.atMostOneOrNaN && a.eqIdentity(ctx.Float.val(1, ctx.Float.sort64())))
+        return { ...floating(a.sub(rounding, b)), nonnegativeOrNaN: true, nanCondition: classify('isNaN', right) };
       return {
         ...floating(a.sub(rounding, b)),
         nanCondition: a
@@ -73,7 +78,12 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       };
     case '*':
       if (a.eqIdentity(b))
-        return { ...floating(a.mul(rounding, b)), nonnegativeOrNaN: true, nanCondition: classify('isNaN', left) };
+        return {
+          ...floating(a.mul(rounding, b)),
+          nonnegativeOrNaN: true,
+          atMostOneOrNaN: left.atMostOneOrNaN && left.atLeastMinusOneOrNaN,
+          nanCondition: classify('isNaN', left),
+        };
       // Binary64 multiplication is commutative even for signed zero and
       // infinities. SMT has one NaN. Canonicalize operands, never regroup.
       return floating(a.id() < b.id() ? a.mul(rounding, b) : b.mul(rounding, a));
@@ -82,7 +92,10 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       // Keep the actual rounded quotient for every value-dependent query.
       return {
         ...floating(a.div(rounding, b)),
-        nanCondition: a.isNaN().or(b.isNaN()).or(a.isZero().and(b.isZero())).or(a.isInf().and(b.isInf())),
+        nanCondition: classify('isNaN', left)
+          .or(classify('isNaN', right))
+          .or(a.isZero().and(b.isZero()))
+          .or(a.isInf().and(b.isInf())),
       };
   }
 }
@@ -257,7 +270,7 @@ export function specialize(test: Bool, variable: FP, value: 0 | 1): Bool {
 // platform rounds trigonometric functions correctly. The ES declarations
 // still provide domain checks and bounds at executable call sites.
 export function trigArity(method: string): number {
-  return method === 'atan2' ? 2 : method === 'sin' || method === 'cos' ? 1 : 0;
+  return method === 'atan2' ? 2 : method === 'sin' || method === 'cos' || method === 'acos' ? 1 : 0;
 }
 
 export function trig(ctx: Context, method: string, args: FP[]): FloatTerm {
@@ -267,4 +280,68 @@ export function trig(ctx: Context, method: string, args: FP[]): FloatTerm {
       ? ctx.Function.declare('Math.' + method, sort, sort).call(args[0])
       : ctx.Function.declare('Math.' + method, sort, sort, sort).call(args[0], args[1]);
   return floating(fn);
+}
+
+// Track just the unit bounds for clamped coordinates. For min an upper
+// bound on one input suffices, while a lower bound must hold for all inputs.
+// The dual conditions apply to max. Every bound excludes NaN separately.
+export function unitBounds(ctx: Context, op: 'min' | 'max' | 'select', terms: FloatTerm[]) {
+  const one = ctx.Float.val(1, ctx.Float.sort64());
+  const zero = ctx.Float.zero(ctx.Float.sort64());
+  const nonnegative = (x: FloatTerm) => !!x.nonnegativeOrNaN || x.z.eqIdentity(zero) || x.z.eqIdentity(one);
+  const lower = (x: FloatTerm) => !!x.atLeastMinusOneOrNaN || nonnegative(x) || x.z.eqIdentity(one.neg());
+  const upper = (x: FloatTerm) =>
+    !!x.atMostOneOrNaN || x.z.eqIdentity(one.neg()) || x.z.eqIdentity(one) || x.z.eqIdentity(zero);
+  return {
+    nonnegativeOrNaN: op === 'max' ? terms.some(nonnegative) : terms.every(nonnegative),
+    atMostOneOrNaN: op === 'min' ? terms.some(upper) : terms.every(upper),
+    atLeastMinusOneOrNaN: op === 'max' ? terms.some(lower) : terms.every(lower),
+  };
+}
+
+// A guard and its negation can share a costly square root. Treat every
+// non-propositional predicate as an independent Boolean. Unsat of this
+// relaxation proves unsat of the original, but a model proves nothing.
+export async function booleanContradiction(formula: Bool) {
+  const ctx = formula.ctx;
+  const cache = new Map<number, Bool>();
+  function relax(t: Expr): Bool {
+    const previous = cache.get(t.id());
+    if (previous) return previous;
+    const op = ctx.isApp(t) ? t.decl().kind() : undefined;
+    let result: Bool;
+    switch (op) {
+      case Op.Z3_OP_TRUE:
+      case Op.Z3_OP_FALSE:
+        result = t as Bool;
+        break;
+      case Op.Z3_OP_NOT:
+        result = relax(t.arg(0)).not();
+        break;
+      case Op.Z3_OP_AND:
+        result = ctx.And(...t.children().map(relax));
+        break;
+      case Op.Z3_OP_OR:
+        result = ctx.Or(...t.children().map(relax));
+        break;
+      case Op.Z3_OP_ITE:
+        result = ctx.If(relax(t.arg(0)), relax(t.arg(1)), relax(t.arg(2)));
+        break;
+      default:
+        result = ctx.Bool.const('atom' + t.id());
+    }
+    cache.set(t.id(), result);
+    return result;
+  }
+  const test = relax(await ctx.simplify(formula));
+  if (ctx.isFalse(test)) return true;
+  if (ctx.isTrue(test)) return false;
+  const solver = new ctx.Solver();
+  try {
+    solver.set('timeout', 100);
+    solver.add(test);
+    return (await solver.check()) === 'unsat';
+  } finally {
+    solver.release();
+  }
 }

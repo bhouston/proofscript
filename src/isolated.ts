@@ -33,7 +33,19 @@ function methodSource(
   const params = new Map<string, string>();
   for (const param of method.parameters) {
     const type = ts.getJSDocType(param);
-    if (!ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken || !type)
+    // In cell methods the contracts describe the arguments after defaults
+    // have been applied. Accept only side-effect-free zero and empty-array defaults.
+    const init = param.initializer;
+    if (
+      init &&
+      !(
+        readsCell(body) &&
+        ((type?.kind === ts.SyntaxKind.NumberKeyword && init.getText() === '0') ||
+          (type?.getText() === 'Array<number>' && ts.isArrayLiteralExpression(init) && !init.elements.length))
+      )
+    )
+      return error(init.getStart(), 'Unsupported method parameter default');
+    if (!ts.isIdentifier(param.name) || param.dotDotDotToken || !type)
       return error(param.getStart(), 'Expected a required parameter with a JSDoc type');
     const id = param.name.text;
     const types = ts.isUnionTypeNode(type) ? type.types : [type];
@@ -44,6 +56,7 @@ function methodSource(
   }
   const last = body.statements.at(-1);
   if (
+    body.statements.some(ts.isSwitchStatement) ||
     readsCell(body) ||
     hasMethodCall(body) ||
     (last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword)

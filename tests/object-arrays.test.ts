@@ -1,0 +1,73 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../src/verify.js';
+
+const directory = mkdtempSync(join(tmpdir(), 'proofscript-object-arrays-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+let index = 0;
+function check(contract: string, body: string) {
+  const path = join(directory, 'case' + ++index + '.js');
+  writeFileSync(
+    path,
+    `
+    class Point {
+      negative() { return this.x < 0; }
+      /** @requires ! (this.x < 0) */
+      valid() { return true; }
+    }
+    class Bounds {
+      constructor(a, b) {
+        /** @type {Array<Point>} */
+        this.points = [a,b];
+        /** @type {Point} */
+        this.min = a;
+        /** @type {Point} */
+        this.max = b;
+      }
+      /** ${contract} */
+      test() { ${body} }
+    }`,
+  );
+  return verify([path], { isolated: true, numericMode: 'float64' });
+}
+
+const scan = (n: number) => `const points = this.points;
+    for (let i=0; i<${n}; i++) {
+      if (points[i].negative()) return false;
+    }
+    return true;`;
+
+test('unrolls a fixed scan over typed object references and checks every element', async () => {
+  const contract = `@requires this.points.length === 2
+      * @ensures result === !(this.points[0].x < 0 || this.points[1].x < 0)`;
+  expect(await check(contract, scan(2))).toEqual({ verified: ['Point.valid', 'Bounds.test'], diagnostics: [] });
+  expect((await check(contract, scan(1))).diagnostics[0]?.message).toBe('Postcondition failed');
+  expect((await check(contract, scan(3))).diagnostics[0]?.message).toMatch(/out of bounds/);
+});
+
+test.each(['', '@requires this.points.length === 1', '@requires this.points.length === 2 && true'])(
+  'requires an explicit sufficient array length %s',
+  async (req) => {
+    const report = await check(req + '\n * @ensures true', 'return this.points[1].negative();');
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.length).toBeGreaterThan(0);
+  },
+);
+
+test('checks chained writes with a shared right operand and aliased receivers', async () => {
+  const post = `@ensures this.min.x === Infinity && this.min.y === Infinity
+    * @ensures this.max.x === -Infinity`;
+  const body = 'this.min.x = this.min.y = +Infinity; this.max.x = -Infinity; return this;';
+  expect((await check(post, body)).diagnostics[0]?.counterexample).toMatchObject({ 'alias.this.min.this.max': 'true' });
+  expect((await check('@requires this.min !== this.max\n * ' + post, body)).diagnostics).toEqual([]);
+});
+
+test('a leading rejection short-circuits the following call and checks its precondition', async () => {
+  const contract = '@ensures result === !(this.min.x < 0)';
+  const result = await check(contract, 'if (this.min.negative()) return false; return this.min.valid();');
+  expect(result.diagnostics).toEqual([]);
+  const bad = await check(contract, 'if (this.max.negative()) return false; return this.min.valid();');
+  expect(bad.diagnostics[0]?.message).toMatch(/Precondition failed/);
+});
