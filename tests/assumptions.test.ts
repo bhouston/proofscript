@@ -1,0 +1,107 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { compile, verify, verifyWithAssumptions } from '../src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'proofscript-assumptions-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+test('lists only used decoding methods and their source declarations', () => {
+  const output = execFileSync(
+    process.execPath,
+    ['--import', 'tsx', 'src/cli.ts', 'check', '--assumptions', '--contracts', 'node', 'examples/platform/buffer.pts'],
+    { encoding: 'utf8' },
+  );
+  const { assumptions, diagnostics } = JSON.parse(output);
+  expect(diagnostics).toEqual([]);
+  expect(assumptions).toMatchObject([
+    {
+      name: 'readUInt24LE',
+      file: expect.stringMatching(/buffer\.pts$/),
+      line: 2,
+      numericMode: 'safe-integer',
+      trusted: [
+        { name: 'Buffer.[index]', declaration: expect.stringContaining('@elements') },
+        { name: 'Buffer.length' },
+        {
+          name: 'Buffer.readUInt16LE',
+          file: expect.stringMatching(/index\.d\.ts$/),
+          line: expect.any(Number),
+          declaration: expect.stringContaining('@encoding le'),
+        },
+        { name: 'Buffer.readUInt8' },
+      ],
+    },
+  ]);
+});
+
+test('makes an edited byte model visible even when emitted JS is identical', async () => {
+  const file = join(dir, 'sample.pts');
+  const pack = join(dir, 'pack.d.ts');
+  writeFileSync(file, 'export function read(b:Buffer): number requires b.length >= 2; { return b.readUInt16LE(0); }');
+  const check = async (order: string) => {
+    writeFileSync(
+      pack,
+      readFileSync('contracts/node/index.d.ts', 'utf8').replace('@encoding le', '@encoding ' + order),
+    );
+    const options = { contracts: [pack] };
+    const result = await verifyWithAssumptions([file], options);
+    expect(result.diagnostics).toEqual([]);
+    return { code: (await compile([file], options)).outputs[0].javascript, proof: result.assumptions[0] };
+  };
+  const a = await check('le');
+  const b = await check('be');
+  expect(a.code).toBe(b.code);
+  expect(a.proof).not.toEqual(b.proof);
+});
+
+test('records transitive assumptions once and excludes failed declarations', async () => {
+  const path = join(dir, 'caller.pts');
+  writeFileSync(
+    path,
+    `
+    function leaf(x: number): number {return Math.abs(x);}
+    function caller(x: number): number {return leaf(x);}
+    function broken():number ensures result === 1; {return 2;}
+  `,
+  );
+  const options = { contracts: ['es'] };
+  const { assumptions, ...report } = await verifyWithAssumptions([path], options);
+  expect(report).toEqual(await verify([path], options));
+  expect(assumptions).toMatchObject([
+    { name: 'leaf', trusted: [{ name: 'Math.abs' }] },
+    { name: 'caller', callees: ['leaf'], trusted: [{ name: 'Math.abs' }] },
+  ]);
+});
+
+test('reports array assumptions and per-function modes including isolated scope', async () => {
+  const { assumptions } = await verifyWithAssumptions(['examples/native/samples.pts', 'examples/lookup.js']);
+  expect(assumptions.find((x) => x.name === 'sample')).toMatchObject({
+    scope: 'module',
+    numericMode: 'mixed',
+    parameters: [
+      { name: 'values', sort: 'float64[]', dense: true, stable: true },
+      { sort: 'number' },
+      { sort: 'float32' },
+    ],
+  });
+  const isolated = await verifyWithAssumptions(['examples/lookup.js'], { isolated: true });
+  expect(isolated.assumptions[0]).toMatchObject({
+    scope: 'isolated',
+    name: 'lookup',
+    parameters: [{ name: 'samples', dense: true, stable: true }, { name: 'index' }],
+  });
+});
+
+test('includes ambient element tags without explicit index declarations and standalone calls', async () => {
+  const result = await verifyWithAssumptions(['examples/platform/pixel.pts', 'examples/platform/draw.pts'], {
+    contracts: ['es', 'dom'],
+  });
+  expect(result.diagnostics).toEqual([]);
+  const keys = result.assumptions.flatMap((a) => a.trusted.map((t) => t.name));
+  expect(keys).toContain('Uint8Array.[index]');
+  expect(keys).toContain('WebGLRenderingContext.drawArrays');
+  expect(keys).not.toContain('WebGLRenderingContext.clear');
+});

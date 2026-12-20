@@ -176,7 +176,7 @@ function inferLoop(test: Expr, scope: Scope) {
   };
 }
 
-interface Signature {
+export interface Signature {
   policy: Policy;
   returnsVoid: boolean;
   declaration: ts.FunctionDeclaration;
@@ -332,7 +332,13 @@ function lowerBody(
           const floating = float64 && (!mixed || !Number.isSafeInteger(Number[key]));
           return {
             sort: floating ? 'float64' : 'number',
-            expr: { kind: 'literal', loc, floating, value: Number[key] },
+            expr: {
+              kind: 'literal',
+              loc,
+              floating,
+              value: Number[key],
+              intrinsic: libs.get('NumberConstructor')?.intrinsics?.has(key) ? 'NumberConstructor.' + key : undefined,
+            },
           };
         }
       }
@@ -795,7 +801,7 @@ export function lower(
   libs: Libraries = new Map(),
   float64 = false,
   forceMixed = false,
-): { functions: Fn[]; diagnostics: Diagnostic[] } {
+): { functions: Fn[]; diagnostics: Diagnostic[]; signatures: Map<string, Signature> } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
   function attempt(action: () => void) {
@@ -916,6 +922,7 @@ export function lower(
   if (sources[0] && !signatures.size && !diagnostics.length)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
   return {
+    signatures,
     functions: diagnostics.length ? [] : [...signatures.values()].map((s) => s.fn),
     diagnostics,
   };
