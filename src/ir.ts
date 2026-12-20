@@ -69,6 +69,7 @@ export interface Field {
   payload?: boolean;
 }
 export interface Fn {
+  effectKey?: string;
   // Record returns carry ordered projections alongside a boolean completion
   // value. The completion value is never accessible as a source expression.
   fields?: Field[];

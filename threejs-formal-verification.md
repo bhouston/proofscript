@@ -93,6 +93,10 @@ This pass also added 77 postconditions across 11 matrix methods, including eleme
 
 Ten more quaternion methods, including multiplication in both orders, are verified subject to `@requires preservesState( this._onChangeCallback )`. The callback must return normally and preserve the modeled fields and method bindings. The empty prototype alone cannot establish this requirement because applications can replace it. The checker rejects wrappers that fail to carry the same obligation. These proofs say nothing about the correctness of arbitrary user callbacks.
 
+### Notification permissions (#115)
+
+`tests/effect-permissions.test.ts` extracts the pinned Quaternion setter into an adapted class with a callback authorized to write only `this.count`. Its component postconditions hold even with an arbitrary new count. A replacement writing `_x` through a captured receiver is rejected. Running the unmodified fork with both replacements confirms that the second changes the requested x value from 1 to 9. This violates the notification assumption and is not a new fork bug. No additional fork declarations are counted.
+
 ## Box construction and Bézier slopes
 
 RattleScript found the same aliasing bug in `Box2.setFromCenterAndSize` and `Box3.setFromCenterAndSize`. Let the center, size and lower bound be the same vector of ones and use a distinct upper bound. Writing the lower bound first changed the center to 0.5 on each axis. The upper bound became 1 instead of 1.5. Both methods now snapshot the center before updating either bound. The contracts still require distinct lower and upper bound vectors, since one vector cannot hold two different results.

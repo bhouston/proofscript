@@ -4,7 +4,33 @@ export interface FieldAccess {
   write: string[];
 }
 
-export type MethodFields = Map<string, FieldAccess[]>;
+export interface Permissions {
+  reads?: string[];
+  writes?: string[];
+  notification?: string;
+}
+export type MethodFields = Map<string, FieldAccess[]> & {
+  permissions?: Map<string, Permissions>;
+  dependencies?: Map<string, string[]>;
+};
+
+export function checkPermissions(usage: MethodFields, name: string, permissions: Permissions) {
+  const fields = usage.get(name);
+  if (!fields && (permissions.reads || permissions.writes))
+    throw new Error('Field permissions require a complete effect summary');
+  for (const { root, read, write } of fields ?? []) {
+    for (const [kind, keys, allowed] of [
+      ['read', read, permissions.reads],
+      ['write', write, permissions.writes],
+    ] as const) {
+      for (const key of keys) {
+        const path = root + '.' + key;
+        if (allowed && !allowed.includes(path)) throw new Error('Undeclared ' + kind + ' of ' + path);
+      }
+    }
+  }
+  (usage.permissions ??= new Map()).set(name, permissions);
+}
 
 // Collect body accesses while the inliner still knows each argument's
 // original path. Scalar lowering later introduces synthetic alias reads.

@@ -2,16 +2,17 @@ import ts from 'typescript';
 
 // This is an explicit obligation on the caller, never an inference from an
 // empty prototype method. A replacement callback must return normally and
-// preserve every modeled object, including aliases and captured objects.
+// preserve all modeled fields except the explicitly authorized numeric slot.
 export function notificationTag(tag: ts.JSDocTag) {
   if (tag.tagName.text !== 'requires' || typeof tag.comment !== 'string') return;
   const text = tag.comment.trim();
   const name = /^preservesState\([ \t]*this\.([A-Za-z_]\w*)[ \t]*\);?$/.exec(text)?.[1];
-  if (!name) return;
+  const grant = /^writesOnly\(\s*this\.([A-Za-z_]\w*)\s*,\s*this\.([A-Za-z_]\w*)\s*\);?$/.exec(text);
+  if (!name && !grant) return;
   const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
   if (!/^[ \t]+/.test(raw) || !raw.trimStart().startsWith(text))
     throw new Error('Expected a single-line notification contract');
-  return name;
+  return { name: name ?? grant![1], field: grant?.[2] };
 }
 
 function effect(method: ts.MethodDeclaration) {
@@ -21,10 +22,14 @@ function effect(method: ts.MethodDeclaration) {
 }
 
 export function notification(method: ts.MethodDeclaration, callers: Set<ts.MethodDeclaration>, receiver: string) {
-  const name = effect(method);
-  if (!name) return;
-  if (receiver !== 'this' || [...callers].some((caller) => effect(caller) !== name))
-    throw new Error('Caller must require preservesState(this.' + name + ') on the same receiver');
+  const spec = effect(method);
+  if (!spec) return;
+  const { name, field } = spec;
+  if (
+    receiver !== 'this' ||
+    [...callers].some((caller) => effect(caller)?.name !== name || effect(caller)?.field !== field)
+  )
+    throw new Error('Caller must require the same notification permissions on the same receiver');
   if (!ts.isClassDeclaration(method.parent)) throw new Error('Expected a class notification');
   const members = method.parent.members.filter((member) => member.name?.getText() === name);
   const fn = members[0];
@@ -36,10 +41,55 @@ export function notification(method: ts.MethodDeclaration, callers: Set<ts.Metho
     fn.asteriskToken ||
     fn.parameters.length ||
     !fn.body ||
-    fn.body.statements.length
+    ts.getJSDocTags(fn).some((tag) => tag.tagName.text === 'requires') ||
+    (!field && fn.body.statements.length)
   )
     throw new Error('Expected an empty no-argument notification placeholder');
-  return name;
+  if (field) {
+    if (
+      method.parent.members.some(
+        (m) =>
+          m.name &&
+          (ts.isComputedPropertyName(m.name) ||
+            ((ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) &&
+              m.name.text === field &&
+              !ts.isPropertyDeclaration(m))),
+      )
+    )
+      throw new Error('Expected an ordinary numeric callback field');
+    // A concrete replacement may capture this through immutable locals.
+    // Restrict the body to unconditional numeric stores, never calls.
+    const refs = new Set(['this']);
+    for (const stmt of fn.body.statements) {
+      if (ts.isVariableStatement(stmt) && stmt.declarationList.flags & ts.NodeFlags.Const) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (
+            !ts.isIdentifier(decl.name) ||
+            !decl.initializer ||
+            !refs.has(decl.initializer.getText()) ||
+            refs.has(decl.name.text)
+          )
+            throw new Error('Expected a captured receiver');
+          refs.add(decl.name.text);
+        }
+        continue;
+      }
+      if (!ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression))
+        throw new Error('Unsupported notification or reentrancy');
+      const { left, operatorToken, right } = stmt.expression;
+      if (
+        operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !ts.isPropertyAccessExpression(left) ||
+        left.questionDotToken ||
+        !refs.has(left.expression.getText()) ||
+        left.name.text !== field ||
+        !ts.isNumericLiteral(right) ||
+        !Number.isSafeInteger(Number(right.text))
+      )
+        throw new Error('Undeclared callback effect');
+    }
+  }
+  return spec;
 }
 
 export function isNotification(method: ts.MethodDeclaration, stmt: ts.ExpressionStatement, name: string) {

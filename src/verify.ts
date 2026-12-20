@@ -198,7 +198,7 @@ async function analyze(
   const read = host.getSourceFile.bind(host);
   const originals = new Map<string, string>();
   const targets = new Map<Diagnostic, Fn[]>();
-  const usage = (assumptions || evidence) && config.isolated ? new Map<string, MethodFields>() : undefined;
+  const usage = (assumptions || evidence || pass) && config.isolated ? new Map<string, MethodFields>() : undefined;
   const js = new Map<string, Parsed>();
   const jsErrors = new Map<string, Diagnostic>();
   host.getSourceFile = (path, ...args) => {
@@ -209,7 +209,7 @@ async function analyze(
       if (tests && config.isolated) originals.set(path, original.text);
       const fields: MethodFields | undefined = usage && new Map();
       const annotated = annotate(path, original.text, config.isolated, float64, fields);
-      if (fields?.size) usage?.set(path, fields);
+      if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
       if (!annotated) return original;
       if ('message' in annotated) {
         jsErrors.set(path, annotated);
@@ -281,6 +281,16 @@ async function analyze(
       report.diagnostics.push(...diagnostics);
       continue;
     }
+    if (pass && usage)
+      for (const fn of functions) {
+        const effects = usage.get(fn.loc.file);
+        if (effects)
+          fn.effectKey = JSON.stringify([
+            effects.get(fn.name),
+            effects.permissions?.get(fn.name),
+            effects.dependencies?.get(fn.name),
+          ]);
+      }
     const goals = evidence && new Map<string, GoalEvidence[]>();
     const checked = await solve(functions, config, { pass, review, evidence: goals });
     if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);

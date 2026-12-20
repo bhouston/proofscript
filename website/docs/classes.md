@@ -143,6 +143,32 @@ Use `@requires preservesState( this.notify )` on an isolated method that calls `
 
 This is a caller obligation. If the application replaces the placeholder, its callback must return normally, preserve the modeled state of all objects including aliases and captured inputs, and leave the relevant method bindings unchanged. RattleScript does not analyze the replacement. A callback that mutates a modeled field or throws invalidates this assumption. The checker rejects a missing declaration, calls with arguments, and notifications earlier in the method.
 
+## Limit field access and notification writes
+
+In isolated scalar method contracts, add `@reads this.x, other.y` and `@writes this.z` to limit numeric data accesses. Each omitted list is unrestricted. Use `none` to forbid a kind of access. Lists are checked against inferred paths through local aliases and expanded helpers. Permissions follow the reference used for access. Granting `this.x` does not grant `other.x`, even if these objects might alias. To prove another object's value is preserved, assert the postcondition and require disjointness if needed. The assumptions report shows both inferred fields and declared permissions. Unsupported summaries fail closed.
+
+```js
+class Point {
+  notify() {
+    const p = this;
+    p.dirty = 1;
+  }
+  /** @param {number} n
+   * @requires writesOnly(this.notify, this.dirty)
+   * @reads none
+   * @writes this.x, this.dirty
+   * @ensures Object.is(this.x, n)
+   */
+  set(n) {
+    this.x = n;
+    this.notify();
+    return this;
+  }
+}
+```
+
+Like a preserving notification, the replacement must accept every entry state, return normally, avoid reentry and preserve method bindings. It may write just the specified ordinary numeric field and must not read modeled data. The checker accepts empty placeholders or unconditional safe integer literal stores through the receiver or immutable receiver aliases. External installations must independently satisfy this obligation. Each invocation gives the authorized field a fresh arbitrary numeric value, including through aliases. Wrappers must repeat the same requirement.
+
 ## Verify private temporary objects
 
 Some geometry methods reuse a vector across calls. Mark a private module declaration with `/** @scratch */ const temp = new Vector3();` when the constructor creates a distinct ordinary object and the reference stays private. Each verified entry starts with no initialized temporary fields. A call such as `temp.copy(point)` can initialize them. Subsequent inlined calls see those writes, including writes through a local alias of `temp`.
