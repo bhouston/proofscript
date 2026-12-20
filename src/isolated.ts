@@ -1,5 +1,5 @@
 import { sequenceClass, sequenceMethod } from './sequence.js';
-import { FieldUsage, type MethodFields } from './field-access.js';
+import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
 import { boundedIntegers } from './bounded-integers.js';
 import { guardedArraySource } from './array-stability.js';
@@ -248,7 +248,10 @@ export function isolate(
   const pieces: Piece[] = [];
   function contracts(node: ts.Node) {
     const tags = ts.getJSDocTags(node).filter((tag) => unbound.has(tag.getStart()));
-    for (const tag of tags) unbound.delete(tag.getStart());
+    for (const tag of tags) {
+      if (!ts.isMethodDeclaration(node) && ['reads', 'writes'].includes(tag.tagName.text)) continue;
+      unbound.delete(tag.getStart());
+    }
     return tags;
   }
   for (const statement of source.statements) {
@@ -331,7 +334,27 @@ export function isolate(
       if (statement.members.some((other) => other !== method && other.name?.getText() === method.name.getText()))
         return error(method.getStart(), 'Duplicate method in isolated class');
       try {
-        const parts = methodSource(method, statement.name.text, tags, error, methods, float64, usage);
+        const permissions: Permissions = {};
+        const clauses = tags.filter((tag) => {
+          const kind = tag.tagName.text;
+          if (
+            kind === 'requires' &&
+            typeof tag.comment === 'string' &&
+            /^(preservesState|writesOnly)\(/.test(tag.comment)
+          )
+            permissions.notification = tag.comment;
+          if (kind !== 'reads' && kind !== 'writes') return true;
+          if (permissions[kind] || typeof tag.comment !== 'string') throw new Error('Expected one ' + kind + ' list');
+          const paths = tag.comment.trim() === 'none' ? [] : tag.comment.split(',').map((p) => p.trim());
+          if (paths.some((p) => !/^\w+(?:\.\w+)+$/.test(p))) throw new Error('Expected field paths in ' + kind);
+          permissions[kind] = paths;
+          return false;
+        });
+        if (!clauses.length) throw new Error('Field permissions require a method contract');
+        const summary = usage ?? new Map();
+        const parts = methodSource(method, statement.name.text, clauses, error, methods, float64, summary);
+        if (Array.isArray(parts) && Object.keys(permissions).length)
+          checkPermissions(summary, statement.name.text + '$' + method.name.getText(), permissions);
         if (!Array.isArray(parts)) return parts;
         pieces.push(...parts);
       } catch (err) {

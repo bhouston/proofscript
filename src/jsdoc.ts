@@ -70,7 +70,7 @@ export function annotate(
   function comment(start: number, end: number, kind: ts.CommentKind) {
     if (kind !== ts.SyntaxKind.MultiLineCommentTrivia || !input.startsWith('/**', start)) return;
     const pattern = isolated
-      ? /@(?:requires|ensures|decreases|invariant|snapshot)\b/g
+      ? /@(?:requires|ensures|decreases|invariant|snapshot|reads|writes)\b/g
       : /@(?:requires|ensures|decreases|invariant)\b/g;
     for (const match of input.slice(start, end).matchAll(pattern)) unbound.add(start + match.index);
   }

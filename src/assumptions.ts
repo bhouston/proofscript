@@ -1,4 +1,4 @@
-import type { FieldAccess, MethodFields } from './field-access.js';
+import type { Permissions, FieldAccess, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { dependencies } from './engine.js';
 import type { Signature } from './frontend.js';
@@ -17,6 +17,7 @@ export interface Assumptions extends Location {
   defaultNumber: 'float64' | 'safe-integer';
   parameters: { name: string; sort: string; dense?: true; stable?: true }[];
   fields?: FieldAccess[];
+  permissions?: Permissions;
   callees: string[];
   trusted: TrustedDeclaration[];
 }
@@ -99,9 +100,11 @@ export function collectAssumptions(
     }
     reachable.delete(name);
     const fields = usage?.get(fn.loc.file)?.get(name);
+    const permissions = usage?.get(fn.loc.file)?.permissions?.get(name);
     return {
       ...fn.loc,
       ...(fields && { fields }),
+      ...(permissions && { permissions }),
       name,
       scope: isolated ? 'isolated' : 'module',
       numericMode: policy.mixed ? 'mixed' : policy.floating ? 'float64' : 'safe-integer',
