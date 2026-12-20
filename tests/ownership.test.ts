@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, expect, test } from 'vitest';
-import { verifyWithAssumptions, createVerificationSession } from '../src/verify.js';
+import { verifyWithAssumptions, createVerificationSession } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'ownership-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest';
-import { exploreNumerics, numericTests, literal } from '../src/explore-numerics.js';
+import { exploreNumerics, numericTests, literal } from '../packages/cli/src/explore-numerics.js';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 test('replays concrete witnesses and enforces the domain even while shrinking', async () => {

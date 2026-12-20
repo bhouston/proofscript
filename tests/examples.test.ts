@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { expect, test } from 'vitest';
-import { verify } from '../src/verify.js';
+import { verify } from '../packages/core/src/verify.js';
 
 test('verifies the TypeScript and JSDoc examples together', async () => {
   const report = await verify(['examples/clamp.ts', 'examples/refund.js', 'examples/blend.ts']);

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, test, expect } from 'vitest';
-import { verify, compile } from '../src/verify.js';
+import { verify, compile } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'strides-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function fixture(source: string) {

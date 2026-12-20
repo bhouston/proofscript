@@ -1,0 +1,316 @@
+# Class methods and isolated checks
+
+## Check class methods in isolation
+
+Use `pnpm check --isolated --float64 Box.js` or `verify(['Box.js'], { isolated: true, numericMode: 'float64' })` to check JSDoc contracts in a larger JavaScript file.
+
+```js
+class Box {
+  /**
+   * @param {Point} point
+   * @return {boolean}
+   * @ensures !result || this.min.x <= point.x
+   * @ensures !result || point.x <= this.max.x
+   */
+  containsX(point) {
+    return point.x >= this.min.x && point.x <= this.max.x;
+  }
+}
+```
+
+RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript assumes these conditions without checking constructors, getters, object types or aliases. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
+
+A mutating method can use local constants, write direct numeric fields of `this` with `=`, `+=`, `-=`, `*=` or `/=`, and return an object such as `this` or an output parameter. In a postcondition, `old(p.x)` means the value on entry. Use `Object.is` to check signed zero and NaN exactly.
+
+```js
+class Point {
+  /**
+   * @param {Point} p
+   * @return {Point}
+   * @ensures result === this
+   * @ensures Object.is(this.x, old(p.y))
+   * @ensures Object.is(this.y, old(p.x))
+   */
+  swapFrom(p) {
+    const x = p.x;
+    this.x = p.y;
+    this.y = x;
+    return this;
+  }
+}
+```
+
+This contract includes `point.swapFrom(point)`. Try reading `p.x` again after the first write. The verifier can then find a failure with `alias.this.p` set to true. It models identity between object arguments and the receiver, including transitive aliases. Use `@requires p !== this` only for APIs that disallow in-place use. Fields must be ordinary data properties with numeric or explicitly declared string values and writable receiver fields. Getters, proxies, direct nested assignments, and direct assignments through parameters are outside this model.
+
+A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. RattleScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. In isolated mode the solver has a ten-second budget per query. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
+
+## Check field assumptions in library tests
+
+An ordinary object with its own writable data property `x` can accept `this.x = other.x` even when the receiver is nonextensible. If `x` comes from a prototype, the same assignment may need to create a new property and can throw in strict mode. Use `assertDataFields` in a test to check the actual instances before calling a verified method.
+
+```js
+import { assertDataFields } from '@rattlescript/core';
+
+const point = Object.preventExtensions({ x: 2, y: 7 });
+const source = point;
+assertDataFields(source, { read: ['x', 'y'] });
+assertDataFields(point, { write: ['x', 'y'] });
+Point.prototype.swapFrom.call(point, source);
+```
+
+Both lists require own data properties. Reads allow read-only fields, while writes require writable fields. The helper throws a `TypeError` naming the first incompatible field. It examines descriptors without invoking getters or setters. Check value types and stability separately. Proxies are outside this guarantee because descriptor lookup itself can trigger a trap.
+
+Use `--isolated` with `--assumptions` or `--evidence` to get these lists from a verified method. Both `verifyWithAssumptions` and `verifyWithEvidence` expose the same field requirements. For the `Point.swapFrom` example, bind both names even when they refer to the same object.
+
+```js
+import { verifyWithAssumptions } from '@rattlescript/core';
+
+const report = await verifyWithAssumptions(['point.js'], { isolated: true, numericMode: 'float64' });
+const fields = report.assumptions.find((item) => item.name === 'Point.swapFrom')?.fields;
+if (!fields) throw new Error('Field requirements unavailable');
+const objects = { this: point, p: source };
+for (const entry of fields) assertDataFields(objects[entry.root], entry);
+```
+
+Each entry groups the named data fields a method body may read or write across branches and inlined calls. Compound assignments appear in both lists. A nested path such as `this.min.x` requires checking `min` on `this` before checking `x` on `this.min`. Map each root to its instance explicitly. The lists exclude contracts, default argument evaluation and method lookup. Check those assumptions separately. An empty list means no modeled body field accesses. Missing `fields` means the information is unavailable, including for specialized buffer, bitmask and indexed storage projections, scratch objects, null guards and notification callbacks.
+
+## Copy and compare string fields
+
+An isolated method can copy and compare opaque strings. Declare a parameter with `@param {string} order` or a field with `/** @type {string} */ this.order = order` in the constructor. For example, `@ensures this.order === old(other.order)` checks a copy even when the two receivers alias. A default such as `order = this.order` refers to a declared string field. Contracts see parameter values after defaults are applied. Only strict equality and inequality between strings are supported. String literals, indexing, concatenation and ordering remain unsupported.
+
+## Name an entry value
+
+An isolated instance method can use `@snapshot name = expression` to name a scalar value before the first write. Later snapshots and postconditions may refer to it. The name must be fresh and cannot be used in executable code or preconditions.
+
+```js
+class Pair {
+  /**
+   * @snapshot sum = this.x + this.y
+   * @ensures Object.is(this.x, sum)
+   * @ensures result === this
+   */
+  accumulate() {
+    this.x += this.y;
+    return this;
+  }
+}
+```
+
+## Follow calls between methods
+
+An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, RattleScript resolves the receiver from its JSDoc type, including local classes and named imports from relative `.js` files. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
+
+```js
+class Span {
+  constructor(start, end) {
+    /** @type {Point} */
+    this.start = start;
+    /** @type {Point} */
+    this.end = end;
+  }
+
+  /**
+   * @param {Point} target
+   * @ensures result === target
+   * @ensures Object.is(target.x, old(this.end.x) - old(this.start.x))
+   */
+  delta(target) {
+    return target.subtract(this.end, this.start);
+  }
+}
+
+class Point {
+  /**
+   * @param {Point} a
+   * @param {Point} b
+   */
+  subtract(a, b) {
+    this.x = a.x - b.x;
+    return this;
+  }
+}
+```
+
+RattleScript expands the actual body of `subtract`, even though it has no contract. It checks callee preconditions against the state at each call, captures scalar arguments before writes, and follows object identities through chained returns. A callee's postconditions are checked separately when its file is an input. The caller does not assume them.
+
+This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. To replay a concrete failure like the in-place swap, run `pnpm check --isolated --float64 --gen-tests swap.test.mjs Point.js` on a named exported class. The test calls its prototype method on plain objects with numeric fields, reuses one object per alias group and saves `old(field)` values before the call. It bypasses constructors. Method calls inside the body, nested fields, missing identity information and unsupported predicates are skipped. Running the test imports the original module.
+
+Isolated functions with a single return can reference module constants initialized with numeric literals, `Math.PI` and arithmetic. Isolated methods can call single-return numeric helpers in the same module or through named relative imports. Read-only calls on the right of short-circuit operators use the branch condition when checking preconditions. A JSDoc field type can also refer to a class in a same-named sibling module. Fixed matrix cells require an explicit length such as `@requires this.elements.length === 16` and ordinary dense writable numeric storage. Aliases can share the same array. Array parameters use `Array<number>` with an explicit length and fixed numeric indices. Only supplied arrays meeting the shape contract are covered. Fixed forward loops support cell copies and read-only searches with a bound of at most 64. A read-only search may also stop at a receiver field with a top-level upper bound such as `@requires this.count <= 2`. Both early success and early failure are supported. Declare the storage size separately, including nested array shapes such as `@requires this.views[0].planes.length === 6`. A guard such as `if (a !== b) b.update()` can prevent a second write to a shared object.
+
+## State-preserving notifications
+
+Use `@requires preservesState( this.notify )` on an isolated method that calls `this.notify()` immediately before `return this`. The class must declare an empty synchronous zero-argument placeholder. Every checked wrapper must repeat the same requirement on the same receiver.
+
+This is a caller obligation. If the application replaces the placeholder, its callback must return normally, preserve the modeled state of all objects including aliases and captured inputs, and leave the relevant method bindings unchanged. RattleScript does not analyze the replacement. A callback that mutates a modeled field or throws invalidates this assumption. The checker rejects a missing declaration, calls with arguments, and notifications earlier in the method.
+
+## Limit field access and notification writes
+
+In isolated scalar method contracts, add `@reads this.x, other.y` and `@writes this.z` to limit numeric data accesses. Each omitted list is unrestricted. Use `none` to forbid a kind of access. Lists are checked against inferred paths through local aliases and expanded helpers. Permissions follow the reference used for access. Granting `this.x` does not grant `other.x`, even if these objects might alias. To prove another object's value is preserved, assert the postcondition and require disjointness if needed. The assumptions report shows both inferred fields and declared permissions. Unsupported summaries fail closed.
+
+```js
+class Point {
+  notify() {
+    const p = this;
+    p.dirty = 1;
+  }
+  /** @param {number} n
+   * @requires writesOnly(this.notify, this.dirty)
+   * @reads none
+   * @writes this.x, this.dirty
+   * @ensures Object.is(this.x, n)
+   */
+  set(n) {
+    this.x = n;
+    this.notify();
+    return this;
+  }
+}
+```
+
+Like a preserving notification, the replacement must accept every entry state, return normally, avoid reentry and preserve method bindings. It may write just the specified ordinary numeric field and must not read modeled data. The checker accepts empty placeholders or unconditional safe integer literal stores through the receiver or immutable receiver aliases. External installations must independently satisfy this obligation. Each invocation gives the authorized field a fresh arbitrary numeric value, including through aliases. Wrappers must repeat the same requirement.
+
+## Protect live inputs across calls
+
+Use `@preserves` to forbid stores to specific numeric slots by identity, including stores through other paths and temporary writes that restore the original value. Combine it with `@writes` to restrict the paths the body may use. An isolated class can give its numeric representation a class-level `@invariant`.
+
+```js
+/** @invariant this.lo <= this.hi */
+class Span {
+  /** @param {Span} target
+   * @requires target !== this
+   * @preserves this.lo, this.hi
+   * @writes target.lo, target.hi
+   * @ensures result === target
+   * @ensures Object.is(target.lo, old(this.lo))
+   * @ensures Object.is(target.hi, old(this.hi))
+   */
+  copyTo(target) {
+    target.lo = this.lo;
+    target.hi = this.hi;
+    return target;
+  }
+}
+```
+
+Removing the disjointness requirement allows a store to reach the protected input. The checker expands helper bodies, including named imports, and applies their permissions to the actual paths at the call. Typed nested paths such as `target.center.x` are supported. Use ordinary stable reference fields and numeric data slots. The checker assumes invariants at entry for existing typed inputs and encountered typed members. It checks them on return and checks helper receiver and argument invariants at call boundaries. A supported inlined construction must establish its invariant. These obligations cover checked methods and their inlined code. External construction, unverified methods and arbitrary external aliases remain caller obligations.
+
+## Verify private temporary objects
+
+Some geometry methods reuse a vector across calls. Mark a private module declaration with `/** @scratch */ const temp = new Vector3();` when the constructor creates a distinct ordinary object and the reference stays private. Each verified entry starts with no initialized temporary fields. A call such as `temp.copy(point)` can initialize them. Subsequent inlined calls see those writes, including writes through a local alias of `temp`.
+
+The checker rejects uninitialized reads, conditional scratch writes, direct exports and returning a scratch object to the caller. The annotation asserts that no caller input aliases the object, no unchecked code leaks it, and execution cannot reenter while the temporary is live. Isolated verification cannot establish these guarantees for the entire module. Audit helpers and callbacks before applying the annotation.
+
+## Verify fixed-size Float64Array operations
+
+In isolated float64 mode, use `@requires disjointFloat64(this.input, this.output)` to assume two stable, non-overlapping standard Float64Array views. The first is read-only and the method returns the second. Exclude concurrent writes, resizing, detachment and custom accessors. Specify both lengths with literal equalities such as `@requires this.input.length === 6` and `@requires this.output.length === 3`.
+
+The checker tracks each cell symbolically. It accepts widths from 1 to 64, a single indexed write per loop iteration, and a counter of the form `for (let i = 0; i !== stride; ++i)`. Specify fixed stride and index values with literal equalities. Every access must resolve to an in-bounds cell. Numeric snapshots can describe intermediate expressions. A direct return of a call to an inherited helper can expand the immediate base method and check its preconditions. See [LinearInterpolant](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/interpolants/LinearInterpolant.js) for a complete contract.
+
+A void method with one `@param {Float64Array} buffer` can write in place. Use a fixed length and offsets, then specify the destination and untouched cells with `old(buffer[i])` and literal indices. Iterations see earlier writes, including overlaps. The Three.js PropertyMixer contracts check all 15 cells for two three-component layouts.
+
+Use `@requires float64View(this.array)` for one writable receiver view. Supply a fixed length, item size and index. A precondition such as `@requires this.normalized === false` can exclude a normalization branch. A postcondition such as `@ensures Object.is(this.array[0], old(this.array[0]))` checks that a write to a different vertex leaves the first component untouched.
+
+## Check numeric getters and setters
+
+Annotate the accessor itself. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field directly, for example `@ensures Object.is(this.intensity, power / Math.PI)`. Setters expose no `result`. RattleScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`. The supported bodies use numeric constants and a final return or field assignment. Other fields must be ordinary data properties. This does not model arbitrary property dispatch, proxies or chained accessors.
+
+## Verify layer masks and camera constants
+
+An isolated method with one bitwise assignment or return can use `&`, `|`, `^`, `~`, `1 << layer` and `mask >>> 0`. RattleScript checks all 32-bit input patterns and uses the low five bits of a shift count. Raw input numbers must first undergo bitwise conversion. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.
+
+Isolated methods can reference named constants from relative JavaScript imports when the exported constant is a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic. RattleScript reads the declaration without executing the module.
+
+## Name numeric limits in contracts
+
+Use `@requires uintRange(n, Uint32.MAX_VALUE)` for an unsigned 32-bit input or `@ensures Int16.MIN_VALUE <= result && result <= Int16.MAX_VALUE` for signed 16-bit bounds. RattleScript reserves these names in native `.rts` contract clauses, JavaScript contract comments and contract packs. They need no imports and create no runtime globals. Literal bounds still work.
+
+| Names                                                 | Meaning of `MIN_VALUE` and `MAX_VALUE`                              |
+| ----------------------------------------------------- | ------------------------------------------------------------------- |
+| `Int8`, `Int16`, `Int32`, `Uint8`, `Uint16`, `Uint32` | Inclusive integer endpoints as numbers                              |
+| `Int64`, `Uint64`                                     | Exact endpoints as bigint literals, for bigint expressions only     |
+| `Float16`, `Float32`, `Float64`                       | Smallest positive subnormal and largest finite number, respectively |
+
+Use `-Float64.MAX_VALUE` for the most negative finite double. A limit expands to a literal and does not change the arithmetic mode or round a value to that format. The usual restrictions on literals still apply. For example, `@range` and `@elements` accept safe integer bounds, including `Number.MAX_SAFE_INTEGER`.
+
+## Prove dense array reductions
+
+In isolated float64 mode, a top-level function taking one `Array<number>` can specify `@ensures result === someAtLeast(array, Uint16.MAX_VALUE)`. The checker recognizes a reverse unit-step scan from the last element through zero with an immediate true return on a match. For a forward scan initialized from the first element, use `@requires noNaN(array)` and `@ensures Object.is(result, firstMinimum(array))` or `firstMaximum(array)`. The empty minimum is positive infinity and the empty maximum is negative infinity. Elements must be stable ordinary numeric data properties, with no holes. The checker matches the whole loop and proves the induction step. Counterexamples name the current element `x` and, for extrema, the preceding accumulator `best`.
+
+## Model receiver state
+
+- A field typed with an inline numeric record such as `@type {{start:number,count:number}}` supports writes to its named properties. Use `@returns {void}` on straight-line assignment methods and specify their final fields without `result`.
+- A constructor can declare typed data descriptors in `Object.defineProperties(this, ...)`. Mark a private three-coordinate constant with `/** @fixedXYZ */` only when its constructor stores the three literal arguments unchanged and no other code mutates or exposes it.
+- A requirement such as `@requires this.handler === null` allows the checker to skip a guarded branch beginning with `this.handler !== null`. Checked calls must preserve the restriction. A numeric optional parameter covers supplied numeric arguments, so a fallback for `undefined` remains outside the proof.
+
+## Check bounded integer layout calculations
+
+For isolated float64 functions, `@requires uintRange(n, Uint32.MAX_VALUE)` means that `n` is an integer in the inclusive range from zero to 4,294,967,295. Provide a bound for every numeric parameter. A contract such as `@ensures result % 16 === 0`, together with `@ensures result >= n` and `@ensures result < n + 16`, proves minimal alignment.
+
+RattleScript checks bounds on every intermediate operation in the body and specification before reasoning with exact integers. The subset includes addition, subtraction, multiplication, remainder by a positive constant, and comparisons that cannot distinguish signed zeros. Calls expand simple local functions, checking argument bounds. Numeric imports and helper bindings must remain stable.
+
+## Guard reads across array effects
+
+In an isolated, no-argument scan, declare ordinary dense receiver arrays with `@requires denseArray(this.items)` or fixed numeric typed views with `@requires typedView(this.values)`. The fields and method bindings must stay stable, with ordinary data properties and standard array methods. In bounds-only checks, elements can be records. For numeric result checks, use elements in the selected numeric domain.
+
+```js
+class List {
+  /** @requires denseArray(this.items)
+   * @ensures validArrayReads()
+   */
+  first() {
+    const saved = this.items;
+    if (saved.length > 0) {
+      this.reset(saved);
+      if (saved.length > 0) {
+        return saved[0];
+      }
+      return 0;
+    }
+    return 0;
+  }
+  reset(alias) {
+    alias.length = 0;
+  }
+}
+```
+
+Every indexed access needs a current bound. Removing the second check makes this example fail. Use block guards with literal indices and terminal returns. For numeric scans, `@ensures result === 7` also checks return values, including under guards like `if (saved[0] === 7)`. Writes invalidate the affected element facts. Truncating to zero invalidates length and element facts. A full `subarray()` shares storage, while a full `slice()` copies it. Distinct receiver fields may share storage unless declared with `@requires disjointStorage(this.a, this.b)` after both inputs.
+
+Synchronous helper bodies are expanded through wrappers. A helper with an empty body preserves facts under static dispatch. Declare replaceable callbacks with `@requires unknownEffects(this.callback)` to forget all array facts, including those reachable via captures. Calls must return normally and retain the declared storage shapes and field bindings. The checker conservatively forgets invalidated facts, so a reported counterexample may require runtime confirmation.
+
+## Check interleaved views and update ranges
+
+A single view can use `@requires float64View(this.data.array)` with fixed stride, offset, index and length. The checker recognizes a getter that directly returns this view. Verify the selected cells and unchanged neighbors with `old(this.data.array[0])` and other fixed indices.
+
+For range lists, `@requires writableRanges(this.updateRanges)` assumes a stable ordinary extensible array with writable length, configurable entries and standard push semantics. Exclude holes, proxies and indexed setters. Appending also requires `this.updateRanges.length < Uint32.MAX_VALUE`. The contract `@ensures appendedRange(this.updateRanges, start, count)` checks an in-place append of one record with exact numeric fields and an unchanged prefix. The checker matches the single operation structurally and checks field values symbolically. A clear operation can specify `@ensures this.updateRanges.length === 0`.
+
+For several pushes, specify the entire suffix with `@ensures appended(this.updateRanges, {start, count}, {start: next, count: size})` and require `this.updateRanges.length + 2 <= Uint32.MAX_VALUE`. The checker accepts only direct pushes of fresh flat records made from numeric parameters. It checks each field with `Object.is`, in sequence order. Field enumeration order is outside the contract. No statement can modify the original prefix, including through a local alias.
+
+The [bounded queue](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/queue.js) uses `@invariant boundedSequence(this.items, this.capacity)`. Run `pnpm check --isolated examples/isolated/queue.js`. The constructor takes a `validCapacity` integer from zero through 4,294,967,295 and creates a fresh empty array. Each method assumes the invariant at entry and must preserve it on exit. An append needs room for the entire suffix. A shift needs a nonempty queue. A clear resets the same array in place. The checker rejects unmodeled members, including unannotated mutators. Check the whole class for diagnostics before relying on its invariant.
+
+This model assumes ordinary writable receiver fields and exclusive control of an extensible dense array with writable length, writable and configurable indexed data properties, and standard `push` and `shift`. Exclude proxies, inherited setters, subclass overrides and outside mutation. The verifier models lengths and capacity as exact integers and payloads as binary64 values. It does not enforce ownership at runtime.
+
+## Check Three.js contracts
+
+The [verification report](https://github.com/bhouston/rattlescript/blob/main/threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
+
+The submodule pins the [annotated Three.js fork](https://github.com/bhouston/three.js/tree/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7). From a checkout with dependencies installed, run
+
+```sh
+git-dedup submodule update --init --depth 1 submodules/three.js
+pnpm check:three
+```
+
+To check a single file and follow its method calls, run
+
+```sh
+pnpm check --isolated --float64 submodules/three.js/src/math/Vector3.js
+```
+
+The command discovers tagged JavaScript files throughout Three.js `src`, reports math and non-math counts separately, and compares verified names with the declarations carrying postconditions. The denominator counts top-level function declarations and methods of top-level classes, including static methods. It excludes constructors and nested functions. Getter and setter coverage is reported separately. A passing declaration establishes only its stated contracts under the documented assumptions.
+
+For example, `Vector3.lengthSq` excludes NaN coordinates, checks the binary64 sum of squares and guarantees a nonnegative result. Overflow to infinity is allowed. `Vector3.crossVectors` specifies each component using the original inputs, even when an input is the destination. The interpolation checks distinguish endpoint behavior from the rounded calculation between endpoints. None of these guarantees a general error bound against real arithmetic.
+
+For a declaration-level comparison, open `coverage/three/changes.md` after `pnpm check:three`. CI also publishes the `three-coverage` artifact. Its `results.json` records the fork revision, counts by file and directory, and the status of each inventoried declaration. The inventory includes constructors and static members as exclusions. For the eligible coverage percentage, divide verified declarations by all entries except exclusions.
+
+Start with a missing contract. State a property that callers need, then verify the original method and deliberately break the implementation in a test copy. Check that the mutation fails for the expected reason. Count gains against the previous baseline before updating it. A wrapper proof, an adapted fixture and a runtime example each provide useful evidence without adding a directly verified declaration.

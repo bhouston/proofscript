@@ -1,0 +1,240 @@
+import { contractEdits } from './contract-expression.js';
+import ts from 'typescript';
+import type { Diagnostic } from './ir.js';
+
+interface Token {
+  start: number;
+  end: number;
+  text: string;
+}
+interface Edit {
+  clause?: string;
+  start: number;
+  end: number;
+  text: string;
+}
+// Keep proof-only modifiers out of the executable AST. Track the exact
+// declaration rather than trusting synthetic names or comments in user code.
+const refinements = new WeakMap<ts.SourceFile, Map<string, string>>();
+export function refinement(file: ts.SourceFile, name: string) {
+  return refinements.get(file)?.get(name);
+}
+const modifiers = new WeakMap<ts.SourceFile, Map<number, string>>();
+export function isNative(source: ts.SourceFile) {
+  return modifiers.has(source);
+}
+export function isLemma(node: ts.Node): boolean {
+  return modifiers.get(node.getSourceFile())?.get(node.getStart()) === 'lemma';
+}
+export function proofOnly(node: ts.Node): boolean {
+  return modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false;
+}
+export interface Parsed {
+  imports?: string[];
+  bind(file: ts.SourceFile): void;
+  text: string;
+  original(d: Diagnostic): Diagnostic;
+}
+const clauses = new Set(['requires', 'ensures', 'invariant', 'decreases', 'assert']);
+const prefix = '__rattlescript_';
+
+// Read native contract clauses at token boundaries. Keep expressions in
+// TypeScript's grammar and track each edit for diagnostics in the original file.
+export function parse(file: string, input: string): Parsed | Diagnostic {
+  const original = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
+  const scanner = ts.createScanner(ts.ScriptTarget.ES2022, true, ts.LanguageVariant.Standard, input);
+  const tokens: Token[] = [];
+  const edits: Edit[] = [];
+  const erased = new Map<number, string>();
+  const aliases = new Map<string, string>();
+  const error = (offset: number, message: string): Diagnostic => {
+    const pos = original.getLineAndCharacterOfPosition(offset);
+    return { file, line: pos.line + 1, column: pos.character + 1, message };
+  };
+  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
+    const text = scanner.getTokenText();
+    const start = scanner.getTokenPos();
+    if (text.includes('\\') || text.startsWith(prefix)) return error(start, 'Reserved or escaped identifier');
+    tokens.push({ start, end: scanner.getTextPos(), text });
+  }
+  // A pre-existing specification or helper named implies keeps its own semantics.
+  const declaresImplies = tokens.some((token, i) => token.text === 'function' && tokens[i + 1]?.text === 'implies');
+  for (let i = 0; i < tokens.length; i++) {
+    const first = tokens[i]!;
+    if (first.text === 'type' && tokens[i + 2]?.text === '=' && tokens[i + 4]?.text === 'where') {
+      const name = tokens[i + 1].text;
+      const predicate = tokens[i + 5];
+      if (
+        !['bigint', 'number', 'boolean'].includes(tokens[i + 3].text) ||
+        !predicate ||
+        !/^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(predicate.text) ||
+        tokens[i + 6]?.text !== ';' ||
+        aliases.has(name)
+      )
+        return error(first.start, 'Expected type Name = scalar where predicate;');
+      aliases.set(name, predicate.text);
+      edits.push({ start: tokens[i + 4].start, end: predicate.end, text: '' });
+      i += 6;
+      continue;
+    }
+    if (
+      first.text === 'spec' ||
+      first.text === 'ghost' ||
+      (first.text === 'lemma' && tokens[i + 1]?.text === 'function')
+    ) {
+      const next = tokens[i + 1];
+      const kind = first.text === 'ghost' ? 'const' : 'function';
+      const exported = tokens[i - 1]?.text === 'export';
+      if (
+        next?.text !== kind ||
+        (exported && first.text === 'ghost') ||
+        ['default', 'async', 'declare'].includes(tokens[i - 1]?.text)
+      )
+        return error(first.start, 'Expected private ' + first.text + ' ' + kind);
+      erased.set(exported ? tokens[i - 1].start : next.start, first.text);
+      edits.push({ start: first.start, end: first.end, text: '' });
+      continue;
+    }
+    if (!clauses.has(first.text)) continue;
+    const assertion = first.text === 'assert';
+    const loop = first.text === 'invariant' || (first.text === 'decreases' && tokens[i - 1]?.text === ')');
+    let resultType = tokens[i - 1]?.text;
+    // Copy inline readonly result types into the generated ensures parameter.
+    let record = false;
+    if (!assertion && !loop && resultType === '}') {
+      let j = i - 1;
+      while (tokens[j]?.text === '}') {
+        while (j >= 0 && tokens[j].text !== '{') j--;
+        if (tokens[j - 1]?.text !== '|') break;
+        j -= 2;
+      }
+      if (tokens[j - 1]?.text === ':' && tokens[j - 2]?.text === ')') {
+        resultType = input.slice(tokens[j].start, tokens[i - 1].end);
+        record = true;
+      }
+    }
+    if (
+      !assertion &&
+      !loop &&
+      !record &&
+      ((!['bigint', 'boolean', 'number', 'int', 'float64', 'float32', 'void'].includes(resultType) &&
+        !aliases.has(resultType)) ||
+        tokens[i - 2]?.text !== ':')
+    ) {
+      return error(first.start, 'Expected a function contract after an explicit return type');
+    }
+    if (loop && tokens[i - 1]?.text !== ')') return error(first.start, 'Expected a loop invariant after while (...)');
+    const labels = new Set<string>();
+    let opening = assertion ? '' : '{ ';
+    do {
+      const keyword = tokens[i]!;
+      const allowed = assertion ? ['assert'] : loop ? ['invariant', 'decreases'] : ['requires', 'ensures', 'decreases'];
+      if (!allowed.includes(keyword.text)) return error(keyword.start, 'Misplaced contract clause');
+      const arrow = keyword.text === 'ensures' ? '(result: ' + resultType + ') => ' : '';
+      let clause: string | undefined;
+      if (keyword.text === 'ensures' && tokens[i + 2]?.text === ':') {
+        const label = tokens[i + 1]!;
+        clause = label.text;
+        if (!/^[A-Za-z_]\w*$/.test(clause)) return error(label.start, 'Expected a postcondition name');
+        if (labels.has(clause)) return error(label.start, 'Duplicate postcondition name: ' + clause);
+        labels.add(clause);
+        i += 2;
+      }
+      edits.push({
+        start: keyword.start,
+        end: tokens[i]!.end,
+        clause,
+        text: opening + prefix + keyword.text + '(' + arrow,
+      });
+      opening = '';
+      let depth = 0;
+      let j = i + 1;
+      for (; j < tokens.length && tokens[j]!.text !== ';'; j++) {
+        const token = tokens[j]!;
+        if (token.text === '(') depth++;
+        if (token.text === ')') depth--;
+        if (
+          depth < 0 ||
+          (token.text === ',' && depth === 0) ||
+          ['{', '}'].includes(token.text) ||
+          clauses.has(token.text)
+        ) {
+          return error(token.start, 'Expected a contract expression ending in a semicolon');
+        }
+      }
+      if (depth || j === i + 1 || !tokens[j])
+        return error(keyword.start, 'Expected a complete contract ending in a semicolon');
+      const start = tokens[i]!.end;
+      for (const edit of contractEdits(input.slice(start, tokens[j]!.start), start, declaresImplies))
+        edits.push({ ...edit, clause });
+      edits.push({ start: tokens[j]!.start, end: tokens[j]!.start, text: ')' });
+      i = j + 1;
+      if (assertion) break;
+    } while (clauses.has(tokens[i]?.text));
+    if (assertion) {
+      i--;
+      continue;
+    }
+    const brace = tokens[i];
+    if (brace?.text !== '{') return error(first.start, 'Expected a block following the contract');
+    edits.push({ start: brace.start, end: brace.end, text: ' ' });
+  }
+
+  let text = '';
+  let cursor = 0;
+  const offsets: number[] = [];
+  for (const edit of edits) {
+    text += input.slice(cursor, edit.start);
+    offsets.push(text.length);
+    text += edit.text;
+    cursor = edit.end;
+  }
+  text += input.slice(cursor);
+  const end = text.length;
+  text +=
+    '\nimport { type int, type float64, type float32, type IncreasingBigInt, type GrowingStep, forall, exists, ' +
+    [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') +
+    " } from '@rattlescript/core';\n";
+  const generated = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
+  const imports: string[] = [];
+  for (const node of generated.statements) {
+    if (!ts.isImportDeclaration(node) || node.getStart(generated) >= end) continue;
+    const specifier = node.moduleSpecifier;
+    if (!ts.isStringLiteral(specifier) || !/^\.\.?\/.+\.rts$/.test(specifier.text))
+      return error(0, 'Expected a relative .rts proof import');
+    imports.push(specifier.text);
+  }
+  return {
+    imports,
+    text,
+    bind(source) {
+      let delta = 0,
+        index = 0;
+      const positions = new Map<number, string>();
+      for (const [pos, kind] of erased) {
+        while (index < edits.length && edits[index].end <= pos) {
+          const edit = edits[index++];
+          delta += edit.text.length - (edit.end - edit.start);
+        }
+        positions.set(pos + delta, kind);
+      }
+      modifiers.set(source, positions);
+      refinements.set(source, aliases);
+    },
+    original(d) {
+      const offset = generated.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
+      for (let i = edits.length - 1; i >= 0; i--) {
+        const edit = edits[i]!;
+        const delta = offset - offsets[i]!;
+        if (delta < 0) continue;
+        const start = delta < edit.text.length ? edit.start : edit.end + delta - edit.text.length;
+        return {
+          ...d,
+          ...error(Math.min(input.length, start), d.message),
+          ...(edit.clause && { clause: edit.clause }),
+        };
+      }
+      return { ...d, file };
+    },
+  };
+}

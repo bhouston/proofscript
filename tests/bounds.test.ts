@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest';
-import { verifyBounds, type Binary64Domain } from '../src/verify.js';
+import { verifyBounds, type Binary64Domain } from '../packages/core/src/verify.js';
 
 const finite = { kind: 'finite' } as const;
 const tiny = Number.MIN_VALUE;

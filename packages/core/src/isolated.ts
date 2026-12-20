@@ -1,0 +1,418 @@
+import { sequenceClass, sequenceMethod } from './sequence.js';
+import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
+import { arrayReduction } from './array-reductions.js';
+import { boundedIntegers } from './bounded-integers.js';
+import { guardedArraySource } from './array-stability.js';
+import { rangeListSource } from './range-list.js';
+import { accessorParameters } from './accessors.js';
+import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
+import { stringDefault } from './string-tokens.js';
+import ts from 'typescript';
+import { bufferSource } from './buffers.js';
+import { Methods, scalarDefault, hasMethodCall, checkBindings, namedType } from './methods.js';
+import { mutationSource, type Piece } from './mutation.js';
+import type { Diagnostic } from './ir.js';
+import type { Parsed } from './syntax.js';
+
+type ErrorAt = (offset: number, message: string) => Diagnostic;
+
+// In isolated mode a method is checked as a pure function of the numeric
+// fields it reads. Encode paths with $ so even nested reads retain their
+// exact source width. Only simple paths are accepted.
+function readsCell(node: ts.Node): boolean {
+  return ts.isElementAccessExpression(node) || !!ts.forEachChild(node, readsCell);
+}
+
+function methodSource(
+  method: ts.MethodDeclaration,
+  owner: string,
+  tags: readonly ts.JSDocTag[],
+  error: ErrorAt,
+  methods: Methods,
+  float64: boolean,
+  usage?: MethodFields,
+) {
+  const source = method.getSourceFile();
+  const body = method.body!;
+  const start = tags[0]!.parent.getStart();
+  const raw = source.text.slice(start, body.end);
+  if (!ts.isIdentifier(method.name) || method.modifiers?.length || method.asteriskToken || /[$\\]/.test(raw + owner))
+    return error(method.getStart(), 'Expected a simple instance method without $ or escapes');
+  const name = owner + '$' + method.name.text;
+  if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
+    return error(method.getStart(), 'Use the numeric mode option for isolated methods');
+  if (
+    tags.some(
+      (t) =>
+        t.tagName.text === 'requires' && typeof t.comment === 'string' && /^(denseArray|typedView)\(/.test(t.comment),
+    )
+  )
+    return guardedArraySource(method, name, tags, methods);
+  const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
+  let useTokens = tokens.size > 0;
+  let invariant = methods.invariants({ file: source, name: owner }).length > 0;
+  const objects = new Set(['this']);
+  const params = new Map<string, string>();
+  for (const param of method.parameters) {
+    const type = ts.getJSDocType(param);
+    // Method contracts describe parameter values after defaults have been applied.
+    const init = param.initializer;
+    if (
+      init &&
+      !scalarDefault(param) &&
+      !stringDefault(param, tokens) &&
+      !(
+        readsCell(body) &&
+        ((type?.kind === ts.SyntaxKind.NumberKeyword && init.getText() === '0') ||
+          (type?.getText() === 'Array<number>' && ts.isArrayLiteralExpression(init) && !init.elements.length))
+      )
+    )
+      return error(init.getStart(), 'Unsupported method parameter default');
+    if (!ts.isIdentifier(param.name) || param.dotDotDotToken || !type)
+      return error(param.getStart(), 'Expected a required parameter with a JSDoc type');
+    const id = param.name.text;
+    const types = ts.isUnionTypeNode(type) ? type.types : [type];
+    if (params.has(id) || objects.has(id)) return error(param.getStart(), 'Duplicate method parameter');
+    if (types.every((t) => ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName))) {
+      objects.add(id);
+      for (const member of types) {
+        const ref = namedType(member);
+        if (ref && methods.invariants(ref).length) {
+          if (types.length > 1) return error(param.getStart(), 'Ambiguous type invariant on union parameter');
+          invariant = true;
+        }
+        if (ref && methods.stringFields(ref)?.size) {
+          if (types.length > 1) return error(param.getStart(), 'Ambiguous string fields on a union parameter');
+          useTokens = true;
+        }
+      }
+    } else if (type.kind === ts.SyntaxKind.StringKeyword) {
+      useTokens = true;
+      params.set(id, 'bigint');
+    } else if (['number', 'boolean', 'bigint'].includes(type.getText())) params.set(id, type.getText());
+    else return error(param.getStart(), 'Unsupported isolated method parameter type');
+  }
+  if (invariant || ts.getJSDocTags(method).some((t) => t.tagName.text === 'preserves'))
+    return mutationSource(method, name, tags, objects, params, error, methods, usage);
+  if (
+    method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array') ||
+    tags.some(
+      (t) =>
+        t.tagName.text === 'requires' &&
+        typeof t.comment === 'string' &&
+        /^(disjointFloat64|float64View)\(/.test(t.comment),
+    )
+  ) {
+    if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
+    return bufferSource(method, name, tags, params, error, methods, tokens);
+  }
+  if (
+    tags.some(
+      (t) => t.tagName.text === 'requires' && typeof t.comment === 'string' && t.comment.startsWith('writableRanges('),
+    )
+  ) {
+    if (!float64) return error(method.getStart(), 'Range lists require float64 mode');
+    if (
+      tags.some(
+        (t) => t.tagName.text === 'ensures' && typeof t.comment === 'string' && /^appended\s*\(/.test(t.comment),
+      )
+    ) {
+      const field =
+        typeof tags[0]?.comment === 'string' &&
+        /^writableRanges\(\s*this\.([A-Za-z_]\w*)\s*\)$/.exec(tags[0].comment.trim())?.[1];
+      if (!field || tokens.has(field)) return error(method.getStart(), 'Expected a writable sequence');
+      return sequenceMethod(method, name, tags.slice(1), 'this.' + field);
+    }
+    return rangeListSource(method, name, tags, params, tokens);
+  }
+  if (!useTokens && maskMethod(body, tags)) return bitwiseSource(method, name, tags, objects, params);
+  const last = body.statements.at(-1);
+  if (
+    useTokens ||
+    ts.getJSDocReturnType(method)?.kind === ts.SyntaxKind.VoidKeyword ||
+    tags.some((t) => t.tagName.text === 'snapshot') ||
+    body.statements.some(ts.isSwitchStatement) ||
+    readsCell(body) ||
+    hasMethodCall(body) ||
+    (last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword)
+  )
+    return mutationSource(method, name, tags, objects, params, error, methods, usage);
+  const accesses = usage && new FieldUsage();
+  const chars = raw.split('');
+  let problem: Diagnostic | undefined;
+  function visit(node: ts.Node, base: number) {
+    if (ts.isPropertyAccessExpression(node)) {
+      let root: ts.Expression = node;
+      while (ts.isPropertyAccessExpression(root)) root = root.expression;
+      if (objects.has(root.getText())) {
+        const path = node.getText();
+        if (!/^\w+(?:\.\w+)+$/.test(path)) {
+          problem = error(base + node.getStart(), 'Expected a simple numeric field path');
+          return;
+        }
+        if (accesses && base === 0) {
+          const [first, ...keys] = path.split('.');
+          let parent = first!;
+          for (const key of keys) {
+            accesses.add(parent, key, 'read');
+            parent += '.' + key;
+          }
+        }
+        const field = path.replaceAll('.', '$');
+        params.set(field, 'number');
+        const offset = base + node.getStart() - start;
+        chars.splice(offset, field.length, ...field);
+        return;
+      }
+    }
+    if ((ts.isIdentifier(node) || node.kind === ts.SyntaxKind.ThisKeyword) && objects.has(node.getText()))
+      problem = error(base + node.getStart(), 'Object inputs may only be used in numeric field reads');
+    ts.forEachChild(node, (child) => visit(child, base));
+  }
+  visit(body, 0);
+  for (const tag of tags) {
+    const text = source.text.slice(tag.tagName.end, tag.end);
+    const expr = ts.createSourceFile('contract.js', text, ts.ScriptTarget.ES2022, true);
+    visit(expr, tag.tagName.end);
+  }
+  if (problem) return problem;
+  if (usage) accesses?.save(usage, name);
+  const type = ts.getJSDocReturnType(method);
+  if (type && !['number', 'boolean', 'bigint'].includes(type.getText()))
+    return error(type.getStart(), 'Expected a scalar method result');
+  const header = ['/**', ...Array.from(params, ([id, t]) => ' * @param {' + t + '} ' + id)];
+  if (type) header.push(' * @return {' + type.getText() + '}');
+  const slice = (from: number, to: number) => chars.slice(from - start, to - start).join('');
+  return [
+    { origin: start, text: header.join('\n') + '\n' },
+    ...tags.map((tag) => ({ origin: tag.getStart(), text: slice(tag.getStart(), tag.end) + '\n' })),
+    { origin: method.getStart(), text: '*/\nfunction ' + name + '(' + [...params.keys()].join(',') + ') ' },
+    { origin: body.getStart(), text: slice(body.getStart(), body.end) + '\n' },
+  ];
+}
+
+function closedNumericExpression(node: ts.Expression): boolean {
+  if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
+  if (ts.isParenthesizedExpression(node)) return closedNumericExpression(node.expression);
+  return (
+    ts.isBinaryExpression(node) &&
+    ['+', '-', '*', '/'].includes(node.operatorToken.getText()) &&
+    closedNumericExpression(node.left) &&
+    closedNumericExpression(node.right)
+  );
+}
+
+// Copy only closed numeric initializers. A single return has no local
+// declarations, and a parameter with the same name takes precedence.
+function constants(fn: ts.FunctionDeclaration): Piece[] {
+  const body = fn.body;
+  if (
+    !body ||
+    body.statements.length !== 1 ||
+    !ts.isReturnStatement(body.statements[0]!) ||
+    fn.parameters.some((p) => !ts.isIdentifier(p.name))
+  )
+    return [];
+  const names = new Set<string>();
+  function visit(node: ts.Node) {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(body);
+  for (const param of fn.parameters) names.delete(param.name.getText());
+  const parts: Piece[] = [];
+  for (const stmt of fn.getSourceFile().statements) {
+    if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
+    for (const d of stmt.declarationList.declarations) {
+      if (
+        !ts.isIdentifier(d.name) ||
+        !names.has(d.name.text) ||
+        !d.initializer ||
+        !closedNumericExpression(d.initializer) ||
+        /[$\\]/.test(d.getText())
+      )
+        continue;
+      parts.push({ origin: d.getStart(), text: 'const ' + d.getText() + ';\n' });
+    }
+  }
+  return parts;
+}
+
+export function isolate(
+  source: ts.SourceFile,
+  unbound: Set<number>,
+  error: ErrorAt,
+  annotate: (input: string) => Parsed | Diagnostic | undefined,
+  float64 = false,
+  usage?: MethodFields,
+): Parsed | Diagnostic {
+  const methods = new Methods();
+  try {
+    checkBindings(source);
+  } catch (e) {
+    return error(0, (e as Error).message);
+  }
+  const pieces: Piece[] = [];
+  function contracts(node: ts.Node) {
+    const tags = ts.getJSDocTags(node).filter((tag) => unbound.has(tag.getStart()));
+    for (const tag of tags) {
+      if (!ts.isMethodDeclaration(node) && ['reads', 'writes', 'preserves'].includes(tag.tagName.text)) continue;
+      unbound.delete(tag.getStart());
+    }
+    return tags;
+  }
+  for (const statement of source.statements) {
+    if (ts.isFunctionDeclaration(statement)) {
+      const tags = contracts(statement);
+      if (!tags.length) continue;
+      if (
+        tags.some(
+          (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),
+        )
+      ) {
+        const parts = arrayReduction(statement, tags, float64, error);
+        if (!Array.isArray(parts)) return parts;
+        pieces.push(...parts);
+        continue;
+      }
+      if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
+        return error(statement.getStart(), 'Snapshots require an instance method');
+      if (statement.getText().includes('$') || statement.getText().includes('\\'))
+        return error(statement.getStart(), 'Reserved $ or escape in isolated function');
+      if (tags.some((t) => typeof t.comment === 'string' && t.comment.startsWith('uintRange('))) {
+        if (!float64) return error(statement.getStart(), 'uintRange requires float64 mode');
+        try {
+          pieces.push(...boundedIntegers(statement, tags, methods));
+        } catch (e) {
+          return error(statement.getStart(), (e as Error).message);
+        }
+        continue;
+      }
+      const origin = statement.getFullStart();
+      const bindings = constants(statement);
+      if (!bindings.length) pieces.push({ origin, text: statement.getFullText() + '\n' });
+      else {
+        const split = statement.body!.getStart() + 1;
+        pieces.push({ origin, text: source.text.slice(origin, split) + '\n' }, ...bindings, {
+          origin: split,
+          text: source.text.slice(split, statement.end) + '\n',
+        });
+      }
+    }
+    if (!ts.isClassDeclaration(statement) || !statement.name) continue;
+    const classTags = contracts(statement);
+    if (
+      classTags.length &&
+      !classTags.every(
+        (t) =>
+          t.tagName.text === 'invariant' && typeof t.comment === 'string' && !t.comment.startsWith('boundedSequence('),
+      )
+    ) {
+      try {
+        pieces.push(...sequenceClass(statement, classTags, contracts));
+      } catch (e) {
+        return error(statement.getStart(), (e as Error).message);
+      }
+      continue;
+    }
+    for (const method of statement.members) {
+      if (ts.isGetAccessorDeclaration(method) || ts.isSetAccessorDeclaration(method)) {
+        const tags = contracts(method);
+        if (!tags.length) continue;
+        try {
+          if (statement.name.text.includes('$') || ts.getJSDocTags(method).some((t) => t.tagName.text === 'numeric'))
+            throw new Error('Expected a plain accessor without a numeric mode override');
+          const name =
+            statement.name.text + (ts.isGetAccessorDeclaration(method) ? '$get$' : '$set$') + method.name.getText();
+          const parts = mutationSource(
+            method,
+            name,
+            tags,
+            new Set(['this']),
+            accessorParameters(method),
+            error,
+            methods,
+            usage,
+          );
+          if (!Array.isArray(parts)) return parts;
+          pieces.push(...parts);
+        } catch (e) {
+          return error(method.getStart(), (e as Error).message);
+        }
+        continue;
+      }
+      if (!ts.isMethodDeclaration(method) || !method.body) continue;
+      const tags = contracts(method);
+      if (!tags.length) continue;
+      if (statement.members.some((other) => other !== method && other.name?.getText() === method.name.getText()))
+        return error(method.getStart(), 'Duplicate method in isolated class');
+      try {
+        const permissions: Permissions = {};
+        const clauses = tags.filter((tag) => {
+          const kind = tag.tagName.text;
+          if (
+            kind === 'requires' &&
+            typeof tag.comment === 'string' &&
+            /^(preservesState|writesOnly)\(/.test(tag.comment)
+          )
+            permissions.notification = tag.comment;
+          if (kind !== 'reads' && kind !== 'writes' && kind !== 'preserves') return true;
+          if (permissions[kind] || typeof tag.comment !== 'string') throw new Error('Expected one ' + kind + ' list');
+          const paths = tag.comment.trim() === 'none' ? [] : tag.comment.split(',').map((p) => p.trim());
+          if (paths.some((p) => !/^\w+(?:\.\w+)+$/.test(p))) throw new Error('Expected field paths in ' + kind);
+          permissions[kind] = paths;
+          return false;
+        });
+        if (!clauses.length) throw new Error('Field permissions require a method contract');
+        const summary = usage ?? new Map();
+        const parts = methodSource(method, statement.name.text, clauses, error, methods, float64, summary);
+        if (Array.isArray(parts) && Object.keys(permissions).length)
+          checkPermissions(summary, statement.name.text + '$' + method.name.getText(), permissions);
+        if (!Array.isArray(parts)) return parts;
+        pieces.push(...parts);
+      } catch (err) {
+        return error(method.getStart(), (err as Error).message);
+      }
+    }
+  }
+  for (const offset of unbound) return error(offset, 'Expected a contract on a function or instance method');
+  if (pieces.some((piece) => piece.postcondition || piece.precondition))
+    pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@rattlescript/core';\n" });
+  const input = pieces.map((p) => p.text).join('');
+  const parsed = annotate(input);
+  if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
+  const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
+  function original(d: Diagnostic) {
+    let offset = projected.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
+    for (const piece of pieces) {
+      if (offset < piece.text.length) {
+        const mapped = { ...d, ...error(Math.min(source.end, piece.origin + offset), d.message) };
+        if (piece.abstract) mapped.abstract = true;
+        if (piece.generatedPostOrigin !== undefined && d.message.endsWith('Postcondition failed'))
+          Object.assign(mapped, error(piece.generatedPostOrigin, d.message));
+        if (piece.precondition)
+          Object.assign(
+            mapped,
+            error(
+              piece.origin,
+              d.message.replace('Assertion failed', 'Precondition failed calling ' + piece.precondition),
+            ),
+          );
+        if (piece.postcondition)
+          Object.assign(mapped, error(piece.origin, d.message.replace('Assertion failed', 'Postcondition failed')));
+        if (d.counterexample)
+          mapped.counterexample = Object.fromEntries(
+            Object.entries(maskInputs(d.counterexample)).map(([k, v]) => [
+              k.startsWith('$') ? k : k.replaceAll('$', '.'),
+              piece.stringInputs?.has(k) ? JSON.stringify('token' + v) : v,
+            ]),
+          );
+        return mapped;
+      }
+      offset -= piece.text.length;
+    }
+    return d;
+  }
+  if ('message' in parsed) return original(parsed);
+  return { ...parsed, original: (d) => original(parsed.original(d)) };
+}
