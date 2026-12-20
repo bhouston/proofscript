@@ -1,3 +1,4 @@
+import { recordFields, recordValues } from './records.js';
 import { trigArity } from './float64.js';
 import { scalar, numeric, convert as convertScalar, type Typed } from './scalar.js';
 import { isLemma, proofOnly, refinement } from './syntax.js';
@@ -274,6 +275,14 @@ function lowerBody(
   let loopTest = false;
   let quantified = false;
   const ghosts = new Set<ts.Symbol>();
+  // Record values cannot escape. Only a direct field read on a known binding
+  // can use one, including in the result parameter of a postcondition.
+  const records = new Map<ts.Symbol, NonNullable<Fn['fields']>>();
+  function bindRecord(id: ts.Identifier, fields: NonNullable<Fn['fields']>) {
+    const binding = checker.getSymbolAtLocation(id);
+    if (!binding) fail(id, 'Unbound record');
+    records.set(binding, fields);
+  }
   function proofContext() {
     return !loopTest && (inContract || inAssertion || fn.spec || fn.lemma);
   }
@@ -328,7 +337,7 @@ function lowerBody(
     return { kind: 'external', loc: location(call), receiver, spec, args };
   }
 
-  function expression(node: ts.Expression, scope: Scope, lemmaStatement = false): Typed {
+  function expression(node: ts.Expression, scope: Scope, lemmaStatement = false, bind?: string): Typed {
     const loc = location(node);
     const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope), fail);
     if (simple) return simple;
@@ -346,7 +355,9 @@ function lowerBody(
     }
     if (ts.isIdentifier(node)) {
       if (objects.has(node.text)) fail(node, 'Whole library objects cannot be used as values');
-      const binding = checker.getSymbolAtLocation(node);
+      const binding = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node);
       if (binding && ghosts.has(binding) && !proofContext()) fail(node, 'Ghost values cannot affect executable code');
       if (
         float64 &&
@@ -368,6 +379,15 @@ function lowerBody(
       ts.isIdentifier(node.expression)
     ) {
       const name = node.expression.text;
+      const fields = records.get(checker.getSymbolAtLocation(node.expression)!);
+      if (fields && ts.isPropertyAccessExpression(node)) {
+        const field = fields.find((f) => f.name === node.name.text);
+        if (!field) return fail(node, 'Unknown record field');
+        return {
+          sort: field.sort,
+          expr: { kind: 'var', name: name + '.' + field.name, loc, ...(field.payload && { guard: name + '.ok' }) },
+        };
+      }
       if (name === 'Number' && ts.isPropertyAccessExpression(node)) {
         const key = node.name.text;
         if (
@@ -577,7 +597,11 @@ function lowerBody(
         }
         return expected(arg, scope, sort);
       });
-      return { sort: target.fn.sort, expr: { loc, kind: 'call', name, args, ...(callback && { callback }) } };
+      if (target.fn.fields && !bind) fail(node, 'Bind a record call directly to a const');
+      return {
+        sort: target.fn.sort,
+        expr: { loc, kind: 'call', name, args, ...(target.fn.fields && { bind }), ...(callback && { callback }) },
+      };
     }
     return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
   }
@@ -646,6 +670,10 @@ function lowerBody(
       if (loopDepth) fail(node, 'Unsupported return inside a loop');
       if (returnsVoid && !node.expression) return [complete(loc)];
       if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
+      if (fn.fields) {
+        const fields = recordValues(node.expression, fn.fields, (e, sort) => expected(e, scope, sort), fail);
+        return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
+      }
       return [{ loc, kind: 'return', expr: expected(node.expression, scope, fn.sort) }];
     }
     if (ts.isIfStatement(node)) {
@@ -669,9 +697,19 @@ function lowerBody(
       return node.declarationList.declarations.flatMap((d) => {
         if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
         const name = d.name.text;
-        if (scope.has(name) || objects.has(name)) fail(d, 'Shadowing is unsupported');
+        if (scope.has(name) || scope.has('#record:' + name) || objects.has(name)) fail(d, 'Shadowing is unsupported');
         if (ghost) inContract = true;
-        const initial = expression(d.initializer, scope);
+        const initial = expression(
+          d.initializer,
+          scope,
+          false,
+          !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
+        );
+        if (initial.expr.kind === 'call' && initial.expr.bind) {
+          scope.set('#record:' + name, 'boolean');
+          bindRecord(d.name, signatures.get(initial.expr.name)!.fn.fields!);
+          return [{ loc: location(d), kind: 'const', name, expr: initial.expr } as Stmt];
+        }
         const annotation = d.type ?? ts.getJSDocType(d);
         const sort = annotation
           ? declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy)
@@ -796,19 +834,21 @@ function lowerBody(
           }
           const param = arg.parameters[0]!;
           const result = parameterName(param).text;
+          if (fn.fields) bindRecord(parameterName(param), fn.fields);
           if (params.has(result) || objects.has(result)) fail(param, 'Result cannot shadow a parameter');
           const resultType = checker.getTypeAtLocation(param);
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
           if (
             !fn.lemma &&
+            !fn.fields &&
             !(resultType.flags & ts.TypeFlags.Unknown) &&
             primitive(resultType, param) !== (numeric(fn.sort) ? 'number' : fn.sort)
           )
             fail(param, 'Result type does not match function return type');
           fn.ensures.push({
             result,
-            expr: expected(arg.body, fn.lemma ? params : new Map(params).set(result, fn.sort), 'boolean'),
+            expr: expected(arg.body, fn.lemma || fn.fields ? params : new Map(params).set(result, fn.sort), 'boolean'),
           });
         }
         continue;
@@ -956,15 +996,19 @@ export function lower(
         if (lemma && (node.modifiers?.length || objects.size || node.type?.kind !== ts.SyntaxKind.VoidKeyword))
           fail(node, 'Expected a private lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
-        const sort = returnsVoid
-          ? 'boolean'
-          : declared(primitive(result, node), node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
+        const fields = recordFields(node.type, numericPolicy.defaultSort, fail);
+        if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
+        const sort =
+          returnsVoid || fields
+            ? 'boolean'
+            : declared(primitive(result, node), node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
         signatures.set(name, {
           declaration: node,
           policy: numericPolicy,
           returnsVoid,
           objects,
           fn: {
+            ...(fields && { fields }),
             ...(callback && { callback }),
             lemma,
             spec: proofOnly(node) && !lemma,

@@ -90,10 +90,25 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     if (!clauses.has(first.text)) continue;
     const assertion = first.text === 'assert';
     const loop = first.text === 'invariant' || (first.text === 'decreases' && tokens[i - 1]?.text === ')');
-    const resultType = tokens[i - 1]?.text;
+    let resultType = tokens[i - 1]?.text;
+    // Copy inline readonly result types into the generated ensures parameter.
+    let record = false;
+    if (!assertion && !loop && resultType === '}') {
+      let j = i - 1;
+      while (tokens[j]?.text === '}') {
+        while (j >= 0 && tokens[j].text !== '{') j--;
+        if (tokens[j - 1]?.text !== '|') break;
+        j -= 2;
+      }
+      if (tokens[j - 1]?.text === ':' && tokens[j - 2]?.text === ')') {
+        resultType = input.slice(tokens[j].start, tokens[i - 1].end);
+        record = true;
+      }
+    }
     if (
       !assertion &&
       !loop &&
+      !record &&
       ((!['bigint', 'boolean', 'number', 'int', 'float64', 'float32', 'void'].includes(resultType) &&
         !aliases.has(resultType)) ||
         tokens[i - 2]?.text !== ':')
