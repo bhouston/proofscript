@@ -6,7 +6,7 @@ import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
 import type { Options, QueryTiming } from './verify.js';
 import { decode } from './bytes.js';
-import { certifyUnsat } from './certificates.js';
+import { certifyUnsat, type ProofTape } from './certificates.js';
 import { isArray } from './ir.js';
 import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import { init, type Context, type Bool, type Arith, type Model, type FP } from 'z3-solver';
@@ -934,7 +934,7 @@ class Execution {
     return { result, output };
   }
 
-  async check(fn: Fn, goals?: GoalEvidence[]): Promise<Diagnostic | undefined> {
+  async check(fn: Fn, goals?: GoalEvidence[], tape?: ProofTape): Promise<Diagnostic | undefined> {
     let path = this.ctx.Bool.val(true);
     const args = fn.params.map(({ name, sort, range }, i): Term => {
       const symbol = 'p' + i;
@@ -1011,6 +1011,18 @@ class Execution {
           continue;
         }
         goal++;
+        if (tape?.replay) {
+          const reason = tape.step(
+            fn.loc.file,
+            fn.name,
+            goal,
+            [...assumptions.map((a) => a.assume), q.formula],
+            !!q.expectSat,
+          );
+          if (reason) return { ...q.loc, message: reason + ' for ' + q.message };
+          // Only feasibility still uses the solver during replay.
+          if (!q.expectSat) continue;
+        }
         const attempt = async <T extends string>(
           strategy: QueryTiming['strategy'],
           timeoutMs: number,
@@ -1056,6 +1068,7 @@ class Execution {
         // feasible value expensive because of the integer projection.
         // Never carry the extra constraints into the guarantee checks.
         if (
+          !tape &&
           q.expectSat &&
           (this.checkedIntegers.size > 0 ||
             fn.params.some((p) => p.sort === 'float32') ||
@@ -1128,7 +1141,18 @@ class Execution {
           }
         }
         if (status === 'unsat' && q.expectSat) return { ...q.loc, message: q.message };
+        if (tape && !tape.replay) {
+          const reason = tape.step(
+            fn.loc.file,
+            fn.name,
+            goal,
+            [...assumptions.map((a) => a.assume), q.formula],
+            !!q.expectSat,
+          );
+          if (reason) return { ...q.loc, message: reason + ' for ' + q.message };
+        }
         if (
+          !tape &&
           requireCertificates &&
           status === 'unsat' &&
           !certifyUnsat([...assumptions.map((a) => a.assume), q.formula])
@@ -1214,7 +1238,12 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
 export async function solve(
   functions: Fn[],
   options: Options = {},
-  { pass, review, evidence }: { pass?: ProofPass; review?: ReviewCase[]; evidence?: Map<string, GoalEvidence[]> } = {},
+  {
+    pass,
+    review,
+    evidence,
+    tape,
+  }: { tape?: ProofTape; pass?: ProofPass; review?: ReviewCase[]; evidence?: Map<string, GoalEvidence[]> } = {},
 ): Promise<Report> {
   const ctx = await getContext();
   const report: Report = { verified: [], diagnostics: [] };
@@ -1252,7 +1281,7 @@ export async function solve(
       const check = async () => {
         for (const fn of members) {
           const items: GoalEvidence[] | undefined = evidence && [];
-          const diagnostic = await new Execution(ctx, functions, options, groups).check(fn, items);
+          const diagnostic = await new Execution(ctx, functions, options, groups).check(fn, items, tape);
           if (diagnostic) return diagnostic;
           if (items) goals.set(fn.name, items);
         }

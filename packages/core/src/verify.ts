@@ -4,6 +4,8 @@ export type { PropertySuggestion } from './properties.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { MethodFields } from './field-access.js';
 import { declarationIndex, collectAssumptions, type Assumptions } from './assumptions.js';
+import { ProofTape, type LinearProof } from './certificates.js';
+export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
 import { ProofPass } from './incremental.js';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -181,6 +183,41 @@ export async function verifyWithEvidence(paths: string[], config: Options = {}):
   const evidence: Evidence[] = [];
   const { verified, diagnostics } = await analyze(paths, false, config, { evidence });
   return { verified, diagnostics, evidence };
+}
+
+/** Verification results with optional replay evidence. */
+export interface LinearProofReport extends Report {
+  /** Complete recording, absent when verification fails. */
+  proof?: LinearProof;
+}
+
+/** Record exact integer weights for each branch. Publish only complete proofs. */
+export async function generateLinearProof(paths: string[], config: Options = {}): Promise<LinearProofReport> {
+  const tape = new ProofTape();
+  const { verified, diagnostics } = await analyze(paths, false, { ...config, requireCertificates: true }, { tape });
+  return { verified, diagnostics, proof: diagnostics.length ? undefined : tape.recording };
+}
+
+/** Rebuild the current obligations and validate each serialized step in order. */
+export async function replayLinearProof(paths: string[], input: unknown, config: Options = {}): Promise<Report> {
+  const invalid = (message: string): Report => ({
+    verified: [],
+    diagnostics: [{ file: paths[0] ?? '<proof>', line: 1, column: 1, message }],
+  });
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    !('format' in input) ||
+    input.format !== 'rattlescript-linear-v1' ||
+    !('steps' in input) ||
+    !Array.isArray(input.steps)
+  )
+    return invalid('Unsupported linear proof format');
+  const tape = new ProofTape({ format: input.format, steps: input.steps });
+  const { verified, diagnostics } = await analyze(paths, false, { ...config, requireCertificates: true }, { tape });
+  if (diagnostics.length) return { verified: [], diagnostics };
+  if (tape.remaining) return invalid('Stale proof contains unused steps');
+  return { verified, diagnostics };
 }
 
 /** Result of checking a project with {@link createVerificationSession}. */
@@ -361,6 +398,7 @@ async function analyze(
   build: boolean,
   config: CompileOptions,
   {
+    tape,
     source: proposal,
     tests,
     pass,
@@ -368,6 +406,7 @@ async function analyze(
     assumptions,
     evidence,
   }: {
+    tape?: ProofTape;
     source?: string;
     evidence?: Evidence[];
     assumptions?: Assumptions[];
@@ -505,7 +544,7 @@ async function analyze(
           ]);
       }
     const goals = evidence && new Map<string, GoalEvidence[]>();
-    const checked = await solve(functions, config, { pass, review, evidence: goals });
+    const checked = await solve(functions, config, { pass, review, evidence: goals, tape });
     if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);
     const display = (name: string) =>
       config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
