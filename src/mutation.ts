@@ -1,3 +1,4 @@
+import { FieldUsage, type MethodFields } from './field-access.js';
 import { expandLimits } from './numeric-limits.js';
 import { nullField, absentGuard } from './null-guard.js';
 import type { Accessor } from './accessors.js';
@@ -56,8 +57,10 @@ export function mutationSource(
   params: Map<string, string>,
   error: (offset: number, message: string) => Diagnostic,
   methods: Methods,
+  usage?: MethodFields,
 ): Piece[] | Diagnostic {
   const start = method.getStart();
+  const accesses = usage && new FieldUsage();
   const roots = new Set<string>();
   const aliases = new Aliases(roots);
   const scratch = new Scratch();
@@ -155,6 +158,7 @@ export function mutationSource(
     const expr = (x: ts.Expression): Value => expression(x, env, phase);
     const num = (x: ts.Expression) => scalar(expr(x));
     if (ts.isElementAccessExpression(n)) {
+      accesses?.unsupported();
       const ref = expr(n.expression);
       if (typeof ref === 'string' || ref instanceof StringToken) throw new Error('Expected matrix storage');
       if (ref.type?.element) {
@@ -180,7 +184,10 @@ export function mutationSource(
         const constant = methods.numericImport(n);
         if (constant !== undefined) return constant;
         const ref = scratch.resolve(n, methods);
-        if (ref) return ref;
+        if (ref) {
+          accesses?.unsupported();
+          return ref;
+        }
       }
       throw new Error('Unknown method binding ' + n.getText());
     }
@@ -188,6 +195,7 @@ export function mutationSource(
       if (n.expression.getText() === 'Math' && n.name.text === 'PI') return String(Math.PI);
       const base = expr(n.expression);
       if (typeof base === 'string' || base instanceof StringToken) throw new Error('Expected an object field');
+      if (phase === 'body') accesses?.add(base.root, n.name.text, 'read');
       return readField(base, n.name.text, phase === 'requires');
     }
     if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.PlusToken && n.operand.getText() === 'Infinity')
@@ -367,6 +375,7 @@ export function mutationSource(
   function cell(left: ts.ElementAccessExpression, env: Scope) {
     const receiver = env.get('this') as Reference;
     const self = reference(left.expression, env);
+    accesses?.unsupported();
     const key = matrix.index(left, self.width, env);
     if (!matrix.isArray(self.root) && self.root !== matrix.storage(receiver.root).root)
       throw new Error('Only receiver matrix and numeric output array writes are supported');
@@ -375,6 +384,7 @@ export function mutationSource(
 
   function run(m: ts.MethodDeclaration, args: Scope): Value {
     const notify = notification(m, active, (args.get('this') as Reference).root);
+    if (notify) accesses?.unsupported();
     active.add(m);
     const env = new Map(args);
     const body = m.body!.statements;
@@ -388,6 +398,7 @@ export function mutationSource(
       obligation('switch (unreachable default)', matches.join(' || '));
       let selected = '0';
       for (const [i, arm] of selection.arms.entries()) {
+        accesses?.add(self.root, arm.field, selection.read ? 'read' : 'write');
         const previous = scalar(readField(self, arm.field, false));
         if (arm.value !== undefined) {
           const value = scalar(env.get(arm.value)!);
@@ -621,6 +632,7 @@ export function mutationSource(
           const base = reference(dest.expression, env);
           if (!base.type || base.type.element) throw new Error('Expected a typed receiver member');
           scalar(readField(base, dest.name.text, false));
+          accesses?.add(base.root, dest.name.text, 'write');
           targets.push({ root: base.root, key: dest.name.text });
           node = node.right;
         }
@@ -653,6 +665,8 @@ export function mutationSource(
         writes++;
         continue;
       }
+      accesses?.add(self.root, key, 'write');
+      if (op !== '=') accesses?.add(self.root, key, 'read');
       const temporary = scratch.owns(self.root);
       const field = temporary && op === '=' ? '' : readField(self, key, false);
       const nextValue = expression(right, env, 'body');
@@ -703,6 +717,7 @@ export function mutationSource(
             )
           )
             throw new Error('Expected an ordinary untyped null field');
+          accesses?.unsupported();
           absent.add(field);
           continue;
         }
@@ -798,6 +813,7 @@ export function mutationSource(
       if (tokens.has(field)) stringInputs.add(id);
       params.set(id, tokens.has(field) ? 'bigint' : 'number');
     }
+  if (usage) accesses?.save(usage, name);
   if (stringInputs.size) for (const piece of statements) piece.stringInputs = stringInputs;
   // A read-only scan without identity comparisons admits every input as
   // distinct. Avoid cubic alias constraints for long arrays of objects.

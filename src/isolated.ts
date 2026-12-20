@@ -1,3 +1,4 @@
+import { FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
 import { boundedIntegers } from './bounded-integers.js';
 import { rangeListSource } from './range-list.js';
@@ -27,6 +28,7 @@ function methodSource(
   error: ErrorAt,
   methods: Methods,
   float64: boolean,
+  usage?: MethodFields,
 ) {
   const source = method.getSourceFile();
   const body = method.body!;
@@ -106,7 +108,8 @@ function methodSource(
     hasMethodCall(body) ||
     (last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword)
   )
-    return mutationSource(method, name, tags, objects, params, error, methods);
+    return mutationSource(method, name, tags, objects, params, error, methods, usage);
+  const accesses = usage && new FieldUsage();
   const chars = raw.split('');
   let problem: Diagnostic | undefined;
   function visit(node: ts.Node, base: number) {
@@ -118,6 +121,14 @@ function methodSource(
         if (!/^\w+(?:\.\w+)+$/.test(path)) {
           problem = error(base + node.getStart(), 'Expected a simple numeric field path');
           return;
+        }
+        if (accesses && base === 0) {
+          const [first, ...keys] = path.split('.');
+          let parent = first!;
+          for (const key of keys) {
+            accesses.add(parent, key, 'read');
+            parent += '.' + key;
+          }
         }
         const field = path.replaceAll('.', '$');
         params.set(field, 'number');
@@ -137,6 +148,7 @@ function methodSource(
     visit(expr, tag.tagName.end);
   }
   if (problem) return problem;
+  if (usage) accesses?.save(usage, name);
   const type = ts.getJSDocReturnType(method);
   if (type && !['number', 'boolean', 'bigint'].includes(type.getText()))
     return error(type.getStart(), 'Expected a scalar method result');
@@ -204,6 +216,7 @@ export function isolate(
   error: ErrorAt,
   annotate: (input: string) => Parsed | Diagnostic | undefined,
   float64 = false,
+  usage?: MethodFields,
 ): Parsed | Diagnostic {
   const methods = new Methods();
   try {
@@ -273,6 +286,7 @@ export function isolate(
             accessorParameters(method),
             error,
             methods,
+            usage,
           );
           if (!Array.isArray(parts)) return parts;
           pieces.push(...parts);
@@ -287,7 +301,7 @@ export function isolate(
       if (statement.members.some((other) => other !== method && other.name?.getText() === method.name.getText()))
         return error(method.getStart(), 'Duplicate method in isolated class');
       try {
-        const parts = methodSource(method, statement.name.text, tags, error, methods, float64);
+        const parts = methodSource(method, statement.name.text, tags, error, methods, float64, usage);
         if (!Array.isArray(parts)) return parts;
         pieces.push(...parts);
       } catch (err) {

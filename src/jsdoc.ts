@@ -1,3 +1,4 @@
+import type { MethodFields } from './field-access.js';
 import { contractEdits, singleExpression } from './contract-expression.js';
 import ts from 'typescript';
 import { isolate } from './isolated.js';
@@ -12,6 +13,7 @@ export function annotate(
   input: string,
   isolated = false,
   float64 = false,
+  usage?: MethodFields,
 ): Parsed | Diagnostic | undefined {
   if (!isolated && !/@(?:requires|ensures|decreases)\b/.test(input)) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
@@ -87,7 +89,7 @@ export function annotate(
   const issue = inspect(source);
   if (issue) return issue;
   if (isolated) {
-    const parsed = isolate(source, unbound, diagnostic, (text) => annotate(file, text), float64);
+    const parsed = isolate(source, unbound, diagnostic, (text) => annotate(file, text), float64, usage);
     if ('message' in parsed) return labeled(parsed);
     return { ...parsed, original: (d) => labeled(parsed.original(d)) };
   }

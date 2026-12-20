@@ -228,7 +228,21 @@ assertDataFields(point, { write: ['x', 'y'] });
 Point.prototype.swapFrom.call(point, source);
 ```
 
-List the required fields yourself. Both lists require own data properties. Reads allow read-only fields, while writes require writable fields. The helper throws a `TypeError` naming the first incompatible field. It examines descriptors without invoking getters or setters. Check value types and stability separately. Proxies are outside this guarantee because descriptor lookup itself can trigger a trap.
+Both lists require own data properties. Reads allow read-only fields, while writes require writable fields. The helper throws a `TypeError` naming the first incompatible field. It examines descriptors without invoking getters or setters. Check value types and stability separately. Proxies are outside this guarantee because descriptor lookup itself can trigger a trap.
+
+Use `--isolated` with `--assumptions` or `--evidence` to get these lists from a verified method. Both `verifyWithAssumptions` and `verifyWithEvidence` expose the same field requirements. For the `Point.swapFrom` example, bind both names even when they refer to the same object.
+
+```js
+import { verifyWithAssumptions } from 'proofscript/verify';
+
+const report = await verifyWithAssumptions(['point.js'], { isolated: true, numericMode: 'float64' });
+const fields = report.assumptions.find((item) => item.name === 'Point.swapFrom')?.fields;
+if (!fields) throw new Error('Field requirements unavailable');
+const objects = { this: point, p: source };
+for (const entry of fields) assertDataFields(objects[entry.root], entry);
+```
+
+Each entry groups the named data fields a method body may read or write across branches and inlined calls. Compound assignments appear in both lists. A nested path such as `this.min.x` requires checking `min` on `this` before checking `x` on `this.min`. Map each root to its instance explicitly. The lists exclude contracts, default argument evaluation and method lookup. Check those assumptions separately. An empty list means no modeled body field accesses. Missing `fields` means the information is unavailable, including for specialized buffer, bitmask and indexed storage projections, scratch objects, null guards and notification callbacks.
 
 ### Copy and compare string fields
 

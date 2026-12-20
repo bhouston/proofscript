@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify, verifyWithAssumptions } from '../src/verify.js';
+import { compile, verify, verifyWithAssumptions, verifyWithEvidence } from '../src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'proofscript-assumptions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -104,4 +104,90 @@ test('includes ambient element tags without explicit index declarations and stan
   expect(keys).toContain('Uint8Array.[index]');
   expect(keys).toContain('WebGLRenderingContext.drawArrays');
   expect(keys).not.toContain('WebGLRenderingContext.clear');
+});
+
+test('maps inlined field accesses to callers and keeps possibly aliased paths separate', async () => {
+  const path = join(dir, 'point.js');
+  writeFileSync(
+    path,
+    `class Point {
+    /** @param {Point} source */
+    copy(source) { this.x = source.x; return this; }
+
+    /**
+     * @param {Point} other
+     * @ensures Object.is(this.x, old(other.x))
+     */
+    wrapper(other) { return this.copy(other); }
+
+    /**
+     * @param {Point} target
+     * @ensures result === target
+     */
+    reverse(target) { return target.copy(this); }
+
+    /** @ensures result === this */
+    inPlace() { return this.copy(this); }
+
+    /** @ensures result === this */
+    compound() { this.y += this.x; this.y += this.x; return this; }
+
+    /** @ensures Object.is(result, this.min.x) */
+    minimum() { return this.min.x; }
+  }`,
+  );
+  const report = await verifyWithAssumptions([path], { isolated: true, numericMode: 'float64' });
+  expect(report.diagnostics).toEqual([]);
+  expect(Object.fromEntries(report.assumptions.map((item) => [item.name, item.fields]))).toEqual({
+    'Point.wrapper': [
+      { root: 'this', read: [], write: ['x'] },
+      { root: 'other', read: ['x'], write: [] },
+    ],
+    'Point.reverse': [
+      { root: 'target', read: [], write: ['x'] },
+      { root: 'this', read: ['x'], write: [] },
+    ],
+    'Point.inPlace': [{ root: 'this', read: ['x'], write: ['x'] }],
+    'Point.compound': [{ root: 'this', read: ['x', 'y'], write: ['y'] }],
+    'Point.minimum': [
+      { root: 'this', read: ['min'], write: [] },
+      { root: 'this.min', read: ['x'], write: [] },
+    ],
+  });
+});
+
+test('distinguishes branch unions, empty accesses and unavailable descriptor lists', async () => {
+  const path = join(dir, 'branches.js');
+  writeFileSync(
+    path,
+    `class Point {
+    /** @param {boolean} horizontal
+     * @ensures result === this
+     */
+    clear(horizontal) {
+      if (horizontal) this.x = 0;
+      else this.y = 0;
+      return this;
+    }
+
+    /** @ensures result === 0 */
+    zero() { return 0; }
+
+    /** @requires this.listener === null
+     * @ensures result === this
+     */
+    reset() { this.x = 0; this.listener = null; return this; }
+  }`,
+  );
+  const report = await verifyWithAssumptions([path], { isolated: true, numericMode: 'float64' });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.assumptions).toMatchObject([
+    { name: 'Point.clear', fields: [{ root: 'this', read: [], write: ['x', 'y'] }] },
+    { name: 'Point.zero', fields: [] },
+    { name: 'Point.reset' },
+  ]);
+  expect(report.assumptions[2]).not.toHaveProperty('fields');
+  const proof = await verifyWithEvidence([path], { isolated: true, numericMode: 'float64' });
+  expect(proof.diagnostics).toEqual([]);
+  expect(proof.evidence.map(({ fields }) => fields)).toEqual(report.assumptions.map(({ fields }) => fields));
 });

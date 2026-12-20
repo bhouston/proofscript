@@ -1,3 +1,4 @@
+import type { FieldAccess, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { dependencies } from './engine.js';
 import type { Signature } from './frontend.js';
@@ -15,6 +16,7 @@ export interface Assumptions extends Location {
   numericMode: 'mixed' | 'float64' | 'safe-integer';
   defaultNumber: 'float64' | 'safe-integer';
   parameters: { name: string; sort: string; dense?: true; stable?: true }[];
+  fields?: FieldAccess[];
   callees: string[];
   trusted: TrustedDeclaration[];
 }
@@ -57,6 +59,7 @@ export function collectAssumptions(
   libs: Libraries,
   index: ReturnType<typeof declarationIndex>,
   isolated: boolean,
+  usage?: Map<string, MethodFields>,
 ): Assumptions[] {
   const types = new Map([...libs].map(([name, lib]) => [lib, name]));
   const direct = new Map<string, { trusted: Set<string>; calls: string[] }>();
@@ -95,8 +98,10 @@ export function collectAssumptions(
       for (const callee of use.calls) reachable.add(callee);
     }
     reachable.delete(name);
+    const fields = usage?.get(fn.loc.file)?.get(name);
     return {
       ...fn.loc,
+      ...(fields && { fields }),
       name,
       scope: isolated ? 'isolated' : 'module',
       numericMode: policy.mixed ? 'mixed' : policy.floating ? 'float64' : 'safe-integer',
