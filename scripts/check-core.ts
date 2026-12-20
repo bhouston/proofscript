@@ -6,6 +6,7 @@ import { verifyWithEvidence, type Options } from '@rattlescript/core';
 const certificatePolicy: Options = { approvedContracts: [], requireCertificates: true };
 const modules: Record<string, Options> = {
   'core/src/verified-arithmetic.js': certificatePolicy,
+  'core/src/verified-certificates.js': certificatePolicy,
   'core/src/verified-ranges.js': certificatePolicy,
 };
 
@@ -16,6 +17,8 @@ const proofs: {
   key: string;
   name: string;
   clauses: string[];
+  requires: string[];
+  mode: string;
   trusted: string[];
   queries: number;
   certified: boolean;
@@ -27,11 +30,17 @@ for (const pkg of ['core', 'cli']) {
     const key = pkg + '/src/' + path.replaceAll('\\', '/');
     const file = 'packages/' + key;
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-    const names = [];
+    const signatures = new Map<string, string[]>();
     for (const node of source.statements) {
       if (ts.isFunctionDeclaration(node) && node.body && node.name) {
         declarations++;
-        names.push(node.name.text);
+        signatures.set(
+          node.name.text,
+          ts
+            .getJSDocTags(node)
+            .filter((tag) => tag.tagName.text === 'requires')
+            .map((tag) => ts.getTextOfJSDocComment(tag.comment)?.trim() ?? ''),
+        );
       }
       if (ts.isClassDeclaration(node))
         for (const member of node.members) {
@@ -49,8 +58,8 @@ for (const pkg of ['core', 'cli']) {
     ok(options, 'Missing self-check policy for ' + key);
     const report = await verifyWithEvidence([file], options);
     deepStrictEqual(report.diagnostics, []);
-    deepStrictEqual(report.evidence.map((e) => e.name).toSorted(), names.toSorted());
-    for (const { name, goals, trusted } of report.evidence) {
+    deepStrictEqual(report.evidence.map((e) => e.name).toSorted(), [...signatures.keys()].toSorted());
+    for (const { name, goals, trusted, numericMode } of report.evidence) {
       const clauses = [
         ...new Set(goals.flatMap((g) => (g.clause && g.result === 'unsat' ? [g.clause] : []))),
       ].toSorted();
@@ -60,6 +69,8 @@ for (const pkg of ['core', 'cli']) {
         key,
         name,
         clauses,
+        requires: signatures.get(name)!,
+        mode: numericMode,
         trusted: trusted.map((t) => t.name).toSorted(),
         queries: goals.length,
         certified: !!options.requireCertificates,
@@ -68,10 +79,12 @@ for (const pkg of ['core', 'cli']) {
   }
   inventory[pkg] = declarations;
 }
-const snapshot = proofs.map(({ key, name, clauses, trusted, certified }) => ({
+const snapshot = proofs.map(({ key, name, clauses, requires, mode, trusted, certified }) => ({
   key,
   name,
   clauses,
+  requires,
+  mode,
   trusted,
   certified,
 }));
@@ -91,12 +104,21 @@ const summary = [
       ' declarations',
   ),
   '',
-  '| Function | Named guarantees | Queries | Certificate required | Trusted declarations |',
-  '|---|---|---|---|---|',
+  '| Package | Function | Mode | Requires | Named guarantees | Queries | Certificate required | Trusted declarations |',
+  '|---|---|---|---|---|---|---|---|',
   ...proofs.map((p) =>
-    ['', p.name, p.clauses.length, p.queries, p.certified ? 'yes' : 'no', p.trusted.join(', ') || 'none', ''].join(
-      ' | ',
-    ),
+    [
+      '',
+      p.key.split('/')[0],
+      p.name,
+      p.mode,
+      p.requires.length,
+      p.clauses.length,
+      p.queries,
+      p.certified ? 'yes' : 'no',
+      p.trusted.join(', ') || 'none',
+      '',
+    ].join(' | '),
   ),
   '',
 ].join('\n');
