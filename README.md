@@ -187,6 +187,12 @@ export type Byte = number where isByte;
 
 ProofScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct scalar annotations. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
 
+### Use a helper's implementation in a proof
+
+Suppose `next(n)` returns `n + 1n` but promises only `result > n`. By default, a caller can prove that the result increases, but cannot prove the exact increment. For a proof that depends on the implementation, pass `--inline-calls` to `check` or `build`, or set `{ inlineCalls: true }` in `verify` or `compile`. Emitted JavaScript is unchanged.
+
+Inspired by [esverify](https://github.com/levjj/esverify#supported-features), this option expands one level of direct calls to verified functions with postconditions. Calls inside the expanded body use the usual rules. Functions with a `decreases` clause keep their summaries, and functions without postconditions are expanded as usual. Preconditions still apply. Expansion shares the caller's expression budget and can make verification more expensive.
+
 ## Library contracts
 
 Like type declarations in DefinitelyTyped, [contract packs](contracts/README.md) describe libraries separately from their implementation. They give the verifier trusted facts about library behavior. Opt in explicitly.
