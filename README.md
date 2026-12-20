@@ -3,7 +3,9 @@
 [![Tests](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-RattleScript checks what a function promises to do. Write contracts in **JSDoc** on existing JavaScript or write **RattleScript modules** (`.rts`) to build verified JavaScript. Both use Z3 locally to look for inputs that break a guarantee.
+RattleScript brings the power of [Anthropic’s Rattle](https://github.com/anthropics/rattle) to JavaScript and TypeScript by letting you state and verify contracts alongside your code.
+
+Write contracts in **JSDoc** on existing JavaScript or write **RattleScript modules** (`.rts`) to build verified JavaScript. Both use Z3 locally to look for inputs that break a guarantee.
 
 [Documentation](https://bhouston.github.io/rattlescript/) · [JSDoc guide](website/docs/jsdoc.md) · [RattleScript guide](website/docs/rts.md) · [CLI reference](https://bhouston.github.io/rattlescript/docs/cli)
 
@@ -61,4 +63,4 @@ Run `pnpm check examples/failing/broken.rts`. The absolute-value function return
 
 RattleScript is experimental. A passing check covers the stated contracts and built-in checks under [the verifier’s assumptions](website/docs/verification.md). For example, `number` defaults to safe integers and external callers must honor preconditions.
 
-Explore the [examples](examples/README.md), [TypeScript API](website/docs/api.md) or [contributing guide](CONTRIBUTING.md). Inspired by [Rattle](https://github.com/anthropics/rattle). [MIT license](LICENSE).
+Explore the [examples](examples/README.md), [TypeScript API](website/docs/api.md) or [contributing guide](CONTRIBUTING.md). [MIT license](LICENSE).
