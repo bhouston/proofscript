@@ -1,0 +1,192 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify, compile } from '../src/verify.js';
+
+const options = { numericMode: 'float64' } as const;
+const directory = mkdtempSync(join(tmpdir(), 'proofscript-float-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+let id = 0;
+function fixture(source: string, extension = 'pts') {
+  const file = join(directory, 'example' + ++id + '.' + extension);
+  writeFileSync(file, source);
+  return file;
+}
+async function check(source: string) {
+  return verify([fixture(source)], options);
+}
+
+test('verifies the example and executes its emitted JavaScript at the boundaries', async () => {
+  const result = await compile(['examples/float64/clamp.pts'], options);
+  expect(result.diagnostics).toEqual([]);
+  const { clampUnit } = await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(result.outputs[0].javascript)
+  );
+  for (const x of [-Infinity, -1, -0, 0, Number.MIN_VALUE, 0.25, 1, 2, Infinity]) {
+    expect(clampUnit(x)).toBe(Math.min(1, Math.max(0, x)));
+  }
+});
+
+test('checks ordinary TypeScript and JSDoc with the same binary64 model', async () => {
+  const file = fixture(
+    `
+ import { ensures } from 'proofscript';
+ export function magnitude(x:number):number{
+   ensures((result:number)=>Number.isNaN(x) || result>=0);
+   return Math.abs(x);
+ }
+ `,
+    'ts',
+  );
+  const result = await verify([file, 'examples/float64/reciprocal.js'], options);
+  expect(result.diagnostics).toEqual([]);
+});
+
+test('finds a real rounding error, blocking code generation', async () => {
+  const report = await compile(['examples/failing/rounding.pts'], options);
+  expect(report.outputs).toEqual([]);
+  expect(report.diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: { $result: String(0.1 + 0.2) },
+  });
+});
+
+test('models double rounding boundaries, overflow, gradual underflow and division', async () => {
+  const report = await check(`
+ export function boundaries():boolean
+   ensures result;
+ {
+   assert 1 + Number.EPSILON / 2 === 1;
+   assert 1 + Number.EPSILON > 1;
+   assert Number.MAX_VALUE * 2 === Infinity;
+   assert Number.MIN_VALUE === 5e-324;
+   assert Object.is(-Number.MIN_VALUE / 2, -0);
+   assert Number.isNaN(0 / 0);
+   assert 1 / 0 === Number.POSITIVE_INFINITY;
+   assert 1 / -0 === Number.NEGATIVE_INFINITY;
+   assert Number.isNaN(Infinity - Infinity);
+   return 3 / 2 === 1.5;
+ }`);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('distinguishes SameValue from strict equality for both zeros and NaN', async () => {
+  const report = await check(`
+ export function equality(x:number):boolean
+   ensures result;
+ {
+  assert 0 === -0 && !Object.is(0,-0);
+  assert (x !== x) === Number.isNaN(x);
+  assert Object.is(x,x);
+  assert Object.is(x,NaN) === Number.isNaN(x);
+  assert (x >= 0 || x < 0) === !Number.isNaN(x);
+  assert !Number.isNaN(x) || !(x <= x);
+  return Object.is(Math.sign(-0),-0);
+ }`);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test.each(['NaN', 'Infinity', '-Infinity', '-0', '5e-324', '-1.5'])(
+  'prints exact model values for %s',
+  async (value) => {
+    const result = await check(`
+ function echo(x:number):number
+  requires Object.is(x,${value});
+  ensures !Object.is(result,x);
+ {return x;}`);
+    expect(result.diagnostics[0]).toMatchObject({
+      message: 'Postcondition failed',
+      counterexample: { x: value, $result: value },
+    });
+  },
+);
+
+test('checks classification against JavaScript at the exponent and safe integer boundaries', async () => {
+  const values = [
+    NaN,
+    Infinity,
+    -Infinity,
+    0,
+    -0,
+    Number.MIN_VALUE,
+    -Number.MIN_VALUE,
+    1,
+    -3.5,
+    0.5,
+    1 + Number.EPSILON,
+    2 ** 51 + 0.5,
+    2 ** 52 - 0.5,
+    2 ** 52,
+    2 ** 53 - 1,
+    2 ** 53,
+    Number.MAX_VALUE,
+  ];
+  const lines = values.map((x) => {
+    const input = Object.is(x, -0) ? '-0' : String(x);
+    return ['isFinite', 'isNaN', 'isInteger', 'isSafeInteger']
+      .map((name) => {
+        const method = Number[name as 'isFinite' | 'isNaN' | 'isInteger' | 'isSafeInteger'];
+        return `assert Number.${name}(${input}) === ${method(x)};`;
+      })
+      .join('\n');
+  });
+  const report = await check('function classify():boolean {' + lines.join('\n') + ' return true; }');
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('preserves signed zeros, NaN and infinities in Math operations', async () => {
+  const report = await check(`
+ function extremes(x:number):number
+   ensures Object.is(result,x);
+ {
+   assert Object.is(Math.abs(-0),0);
+   assert Object.is(Math.min(0,-0),-0);
+   assert Object.is(Math.min(-0,0),-0);
+   assert Object.is(Math.max(0,-0),0);
+   assert Object.is(Math.max(-0,0),0);
+   assert Number.isNaN(Math.min(1,NaN,x));
+   assert Number.isNaN(Math.max(NaN,0));
+   assert Math.sign(-Infinity) === -1 && Math.sign(Infinity) === 1;
+   return Math.max(-Infinity, Math.min(x, Infinity));
+ }`);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('uses binary64 throughout spec functions, branches and proven call summaries', async () => {
+  const report = await check(`
+ spec function finite(x:number):boolean {return Number.isFinite(x);}
+ type Finite = number where finite;
+ function positive(x:Finite):Finite
+   ensures result >= 0;
+ {
+   let value=x;
+   if(x<0) value=-x;
+   return value;
+ }
+ function use(x:Finite):boolean
+   ensures result;
+ {return positive(x)>=0;}
+ `);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('safe-integer mode remains the default and float mode checks all inputs', async () => {
+  const path = fixture('function reflexive(x:number):boolean ensures result; {return x===x;}');
+  expect((await verify([path])).diagnostics).toEqual([]);
+  expect((await verify([path], options)).diagnostics[0].counterexample?.x).toBe('NaN');
+  expect((await verify(['examples/failing/rounding.pts'])).diagnostics[0].message).toMatch(/safe integer/);
+});
+
+test.each([
+  ['function f(x:number):number {return x%3;}', /remainder/],
+  ['function f(x:number):number {return Math.floor(x);}', /Math.floor/],
+  ['function f(x:readonly number[]):number {return x[0];}', /Array parameters/],
+  ['function f(x:DataView):number {return x.byteLength;}', /Library object/],
+  ['function f(x:number):number decreases x; {return x;}', /bigint termination/],
+  ['function f(x:number):number ensures forall(0,1,i=>true); {return x;}', /Quantifiers/],
+] as const)('fails closed on unsupported constructs %s', async (source, pattern) => {
+  const report = await check(source);
+  expect(report.diagnostics[0]?.message).toMatch(pattern);
+  expect(report.verified).toEqual([]);
+});

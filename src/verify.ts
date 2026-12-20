@@ -54,6 +54,8 @@ function groups(program: ts.Program, files: string[]): string[][] {
 
 export interface Options {
   contracts?: string[];
+  /** Apply one numeric model throughout the source and all its dependencies. */
+  numericMode?: 'safe-integer' | 'float64';
 }
 
 /** Check source without executing it or loading the project's build configuration. */
@@ -73,6 +75,9 @@ export async function compile(paths: string[], config: Options = {}) {
 }
 
 async function analyze(paths: string[], build: boolean, config: Options): Promise<Report & { outputs: Output[] }> {
+  const mode = config.numericMode ?? 'safe-integer';
+  if (mode !== 'safe-integer' && mode !== 'float64') throw new Error('Invalid numeric mode');
+  const float64 = mode === 'float64';
   const report: Report = { verified: [], diagnostics: [] };
   const roots = [...new Set(paths.map((path) => resolve(path)))];
   if (!roots.length) throw new Error('Provide at least one source file');
@@ -135,7 +140,8 @@ async function analyze(paths: string[], build: boolean, config: Options): Promis
     parsed.bind(source);
     return source;
   };
-  const definitions = [...new Set((config.contracts ?? []).map(contractPath))];
+  const packs = config.contracts ?? [];
+  const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
   const program = ts.createProgram([...files, ...definitions], options, host);
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
@@ -178,12 +184,12 @@ async function analyze(paths: string[], build: boolean, config: Options): Promis
       sources.push(source);
     }
     if (sources.length !== group.length) continue;
-    const { functions, diagnostics } = lower(sources, checker, libs);
+    const { functions, diagnostics } = lower(sources, checker, libs, float64);
     if (diagnostics.length) {
       report.diagnostics.push(...diagnostics);
       continue;
     }
-    const checked = await solve(functions);
+    const checked = await solve(functions, float64);
     report.verified.push(...checked.verified);
     report.diagnostics.push(...checked.diagnostics);
   }

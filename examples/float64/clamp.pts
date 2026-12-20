@@ -1,0 +1,9 @@
+// Accept infinities, exclude NaN, and guarantee a finite normalized result.
+export function clampUnit(x: number): number
+  requires !Number.isNaN(x);
+  ensures Number.isFinite(result);
+  ensures 0 <= result && result <= 1;
+  ensures x < 0 || x > 1 || result === x;
+{
+  return Math.min(1, Math.max(0, x));
+}
