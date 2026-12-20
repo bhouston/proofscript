@@ -421,7 +421,13 @@ class Execution {
             };
           }
           if (e.method === 'abs')
-            return { ...fp.floating(value), nonnegativeOrNaN: true, nanCondition: fp.classify('isNaN', terms[0]) };
+            return {
+              ...fp.floating(value),
+              nonnegativeOrNaN: true,
+              atLeastMinusOneOrNaN: true,
+              atMostOneOrNaN: terms[0].atLeastMinusOneOrNaN && terms[0].atMostOneOrNaN,
+              nanCondition: fp.classify('isNaN', terms[0]),
+            };
           return fp.floating(value);
         }
         const integers = terms.map((term) => {
@@ -868,8 +874,31 @@ class Execution {
           continue;
         solver.push();
         solver.add(q.formula);
+        // Finding one model is enough for a non-vacuity check. Try unit
+        // inputs before bit-blasting products of many symbolic coordinates.
+        // Pop the extra constraints before checking any actual guarantees.
+        if (q.expectSat && args.filter((a) => a.sort === 'float64').length >= 4) {
+          const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
+          const sample = new this.ctx.Solver();
+          try {
+            sample.set('timeout', 250);
+            sample.add(solver.assertions());
+            for (const arg of args) if (arg.sort === 'float64') sample.add(arg.z.eq(one));
+            if ((await sample.check()) === 'sat') {
+              witness?.release();
+              witness = sample.model();
+              solver.pop();
+              continue;
+            }
+          } finally {
+            sample.release();
+          }
+        }
         let status = await solver.check();
-        if (status === 'sat' && q.expectSat) witness = solver.model();
+        if (status === 'sat' && q.expectSat) {
+          witness?.release();
+          witness = solver.model();
+        }
         // After a timeout, try a concrete violation at unit inputs or at the
         // precondition witness. Keep the original query and all assumptions,
         // leaving alias choices symbolic. Restricted unsat proves nothing.

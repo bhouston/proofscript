@@ -182,3 +182,39 @@ test.each(['@ensures', '@requires true; return 1', '@ensures (this.x', '@ensures
     expect(report.diagnostics[0]).toMatchObject({ file: path, line: 2 });
   },
 );
+
+test('isolated scalar returns can read closed numeric constants with parameter shadowing', async () => {
+  const path = fixture(`
+    const turn = Math.PI * 2;
+    throw new Error('never load the host module');
+    /** @param {number} x
+     * @ensures Object.is(result, x * (Math.PI * 2))
+     */
+    function radians(x) { return x * turn; }
+    /** @param {number} turn
+     * @ensures Object.is(result, turn)
+     */
+    function shadow(turn) { return turn; }
+  `);
+  const options = { isolated: true, numericMode: 'float64' } as const;
+  expect((await verify([path], options)).verified).toEqual(['radians', 'shadow']);
+  for (const declaration of ['let factor = 2;', 'const factor = external();']) {
+    const invalid = fixture(declaration + '\n/** @ensures result === 2 */\nfunction read(){return factor;}');
+    expect((await verify([invalid], options)).verified).toEqual([]);
+  }
+});
+
+test('a unit witness proves only satisfiability and does not restrict postconditions', async () => {
+  const path = fixture(`
+    /** @param {number} a
+     * @param {number} b
+     * @param {number} c
+     * @param {number} d
+     * @requires a >= 1 && b >= 1 && c >= 1 && d >= 1
+     * @ensures result === 1
+     */
+    function first(a,b,c,d){return a;}
+  `);
+  const report = await verify([path], { isolated: true, numericMode: 'float64' });
+  expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+});

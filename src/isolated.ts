@@ -106,6 +106,53 @@ function methodSource(
   ];
 }
 
+function closedNumericExpression(node: ts.Expression): boolean {
+  if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
+  if (ts.isParenthesizedExpression(node)) return closedNumericExpression(node.expression);
+  return (
+    ts.isBinaryExpression(node) &&
+    ['+', '-', '*', '/'].includes(node.operatorToken.getText()) &&
+    closedNumericExpression(node.left) &&
+    closedNumericExpression(node.right)
+  );
+}
+
+// Copy only closed numeric initializers. A single return has no local
+// declarations, and a parameter with the same name takes precedence.
+function constants(fn: ts.FunctionDeclaration): Piece[] {
+  const body = fn.body;
+  if (
+    !body ||
+    body.statements.length !== 1 ||
+    !ts.isReturnStatement(body.statements[0]!) ||
+    fn.parameters.some((p) => !ts.isIdentifier(p.name))
+  )
+    return [];
+  const names = new Set<string>();
+  function visit(node: ts.Node) {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(body);
+  for (const param of fn.parameters) names.delete(param.name.getText());
+  const parts: Piece[] = [];
+  for (const stmt of fn.getSourceFile().statements) {
+    if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
+    for (const d of stmt.declarationList.declarations) {
+      if (
+        !ts.isIdentifier(d.name) ||
+        !names.has(d.name.text) ||
+        !d.initializer ||
+        !closedNumericExpression(d.initializer) ||
+        /[$\\]/.test(d.getText())
+      )
+        continue;
+      parts.push({ origin: d.getStart(), text: 'const ' + d.getText() + ';\n' });
+    }
+  }
+  return parts;
+}
+
 export function isolate(
   source: ts.SourceFile,
   unbound: Set<number>,
@@ -129,7 +176,15 @@ export function isolate(
       if (statement.getText().includes('$') || statement.getText().includes('\\'))
         return error(statement.getStart(), 'Reserved $ or escape in isolated function');
       const origin = statement.getFullStart();
-      pieces.push({ origin, text: statement.getFullText() + '\n' });
+      const bindings = constants(statement);
+      if (!bindings.length) pieces.push({ origin, text: statement.getFullText() + '\n' });
+      else {
+        const split = statement.body!.getStart() + 1;
+        pieces.push({ origin, text: source.text.slice(origin, split) + '\n' }, ...bindings, {
+          origin: split,
+          text: source.text.slice(split, statement.end) + '\n',
+        });
+      }
     }
     if (!ts.isClassDeclaration(statement) || !statement.name) continue;
     for (const method of statement.members) {

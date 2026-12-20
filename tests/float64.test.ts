@@ -434,3 +434,15 @@ test('square root guards can discharge repeated predicates but still expose real
   expect(report.verified).toEqual(['guarded']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });
+
+test('absolute value preserves a two-sided unit bound but requires both sides', async () => {
+  const report = await check(`
+    function angle(a: number, b: number, c: number, d: number): number
+      requires !Number.isNaN(a * b + c * d);
+      ensures Object.is(result, Math.acos(Math.abs(Math.max(-1, Math.min(1, a * b + c * d)))));
+    { return Math.acos(Math.abs(Math.max(-1, Math.min(1, a * b + c * d)))); }
+    function wrong(): number ensures result <= 1; { return Math.abs(Math.min(1, -2)); }
+  `);
+  expect(report.verified).toEqual(['angle']);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { $result: '2' } }]);
+});
