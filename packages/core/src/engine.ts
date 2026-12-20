@@ -302,7 +302,7 @@ class Execution {
     if (!array) throw new Unsupported(e.loc, 'Expected an array binding');
     if (this.quantifierDepth >= 8 || ++this.quantifiers > 64)
       throw new Unsupported(e.loc, 'Quantifier budget exceeded');
-    const init = this.expr(e.init, env, path);
+    const initial = this.expr(e.init, env, path);
     this.quantifierDepth++;
     const first = this.queries.length;
     const state = (acc: Term, i: Arith) => {
@@ -320,8 +320,8 @@ class Execution {
     };
     const assumed = (scope: Env) =>
       this.ctx.And(...e.invariants.map((inv) => predicate(this.expr(inv, scope, this.ctx.Bool.val(false)), inv.loc)));
-    establish(state(init, this.ctx.Int.val(0)), path, 'Reduce invariant failed on entry');
-    const acc = this.symbol(init.sort, 'acc' + this.fresh++);
+    establish(state(initial, this.ctx.Int.val(0)), path, 'Reduce invariant failed on entry');
+    const acc = this.symbol(initial.sort, 'acc' + this.fresh++);
     const index = this.ctx.Int.const('bound' + this.fresh++);
     let step = path.and(index.ge(0)).and(index.lt(array.length));
     if (acc.sort === 'number') step = step.and(safe(acc.z));
@@ -334,11 +334,11 @@ class Execution {
     for (let i = first; i < this.queries.length; i++) {
       if ('assume' in this.queries[i]!) throw new Unsupported(e.loc, 'Impure reduce callback');
     }
-    const result = this.symbol(init.sort, 'reduced' + this.fresh++);
+    const result = this.symbol(initial.sort, 'reduced' + this.fresh++);
     const same =
-      result.sort === 'number' && init.sort === 'number'
-        ? result.z.eq(init.z).and(minusZero(result).eq(minusZero(init)))
-        : (result.z as Bool).eq(init.z as Bool);
+      result.sort === 'number' && initial.sort === 'number'
+        ? result.z.eq(initial.z).and(minusZero(result).eq(minusZero(initial)))
+        : (result.z as Bool).eq(initial.z as Bool);
     const facts = [array.length.eq(0).implies(same), assumed(state(result, array.length))];
     if (result.sort === 'number') facts.push(safe(result.z));
     this.queries.push({ assume: path.implies(this.ctx.And(...facts)) });
