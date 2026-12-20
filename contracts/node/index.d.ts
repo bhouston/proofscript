@@ -74,4 +74,28 @@ interface Buffer {
    * @encoding be
    */
   readInt32BE(offset: number): number;
+
+  /**
+   * @requires 1 <= byteLength && byteLength <= 6
+   * @requires 0 <= offset && offset <= this.length - byteLength
+   * @ensures 0 <= result && result <= 281474976710655
+   * @ensures byteLength > 1 || result <= 255
+   * @ensures byteLength > 2 || result <= 65535
+   * @ensures byteLength > 3 || result <= 16777215
+   * @ensures byteLength > 4 || result <= 4294967295
+   * @ensures byteLength > 5 || result <= 1099511627775
+   */
+  readUIntLE(offset: number, byteLength: number): number;
+
+  /**
+   * @requires 1 <= byteLength && byteLength <= 6
+   * @requires 0 <= offset && offset <= this.length - byteLength
+   * @ensures 0 <= result && result <= 281474976710655
+   * @ensures byteLength > 1 || result <= 255
+   * @ensures byteLength > 2 || result <= 65535
+   * @ensures byteLength > 3 || result <= 16777215
+   * @ensures byteLength > 4 || result <= 4294967295
+   * @ensures byteLength > 5 || result <= 1099511627775
+   */
+  readUIntBE(offset: number, byteLength: number): number;
 }

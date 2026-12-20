@@ -99,3 +99,51 @@ test('checks dimensions, collection lengths and status ranges against DOM declar
   );
   expect(report).toEqual({ verified: ['bounds'], diagnostics: [] });
 });
+
+test('caps storage bindings by both the available bytes and the WebGPU limit', async () => {
+  const { storageBindingSize } = await load('webgpu', 'dom');
+  const limits = { maxStorageBufferBindingSize: 1024 };
+  expect(storageBindingSize({ size: 4096 }, 256, limits)).toBe(1024);
+  expect(storageBindingSize({ size: 4096 }, 3840, limits)).toBe(256);
+  expect(storageBindingSize({ size: 4096 }, 4096, limits)).toBe(0);
+  const size = 2 ** 33;
+  expect(storageBindingSize({ size }, size - 512, limits)).toBe(512);
+});
+
+test('models WebGPU metadata without imposing 32-bit bounds on buffer sizes', async () => {
+  const report = await check(
+    `
+    function metadata(texture: GPUTexture, queries: GPUQuerySet, info: GPUAdapterInfo, message: GPUCompilationMessage, limits: GPUSupportedLimits): boolean
+      ensures result;
+    {
+      return texture.width >= 0 && texture.height <= 4294967295 && texture.depthOrArrayLayers >= 0 &&
+        texture.mipLevelCount >= 0 && texture.sampleCount >= 0 && texture.usage <= 4294967295 &&
+        queries.count >= 0 && info.subgroupMaxSize <= 4294967295 && message.offset >= 0 &&
+        limits.maxComputeWorkgroupsPerDimension <= 4294967295;
+    }
+    function tooSmall(buffer: GPUBuffer): number
+      ensures result <= 4294967295;
+    { return buffer.size; }
+    `,
+    'dom',
+  );
+  expect(report.verified).toEqual(['metadata']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test('models WebGL shader metadata and exact context constants', async () => {
+  const report = await check(
+    `
+    function shader(gl: WebGLRenderingContext, gl2: WebGL2RenderingContext, active: WebGLActiveInfo, format: WebGLShaderPrecisionFormat): boolean
+      ensures result;
+    {
+      return gl.TRIANGLES === 4 && gl.RGBA === gl2.RGBA && gl.UNSIGNED_BYTE === 5121 &&
+        gl2.INVALID_INDEX === 4294967295 && active.type <= 4294967295 &&
+        active.size <= 2147483647 && format.rangeMin >= -2147483648 &&
+        format.rangeMax <= 2147483647 && format.precision <= 2147483647;
+    }
+    `,
+    'dom',
+  );
+  expect(report).toEqual({ verified: ['shader'], diagnostics: [] });
+});

@@ -3,7 +3,7 @@ import type { Options } from './verify.js';
 import { decode } from './bytes.js';
 import { certifyUnsat } from './certificates.js';
 import { isArray } from './ir.js';
-import type { Expr, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
+import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import { init, type Context, type Bool, type Arith, type Model, type FP } from 'z3-solver';
 
 let context: Promise<Context> | undefined;
@@ -420,6 +420,11 @@ class Execution {
         }
         return { sort: 'number', z, negativeZero };
       }
+      case 'external': {
+        const result = this.external(e, env, path);
+        if (!result) throw new Unsupported(loc, 'Expected a non-void external method');
+        return result;
+      }
       case 'read': {
         const length = env.get(e.name + '.' + (e.spec.lengthField ?? 'length'));
         const offset = evaluate(e.offset);
@@ -563,6 +568,10 @@ class Execution {
         path = this.loop(stmt, env, path);
         continue;
       }
+      if (stmt.kind === 'external') {
+        this.external(stmt, env, path);
+        continue;
+      }
       const value = this.expr(stmt.expr, env, path);
       if (stmt.kind === 'return') {
         exits.push({ path, result: value });
@@ -584,6 +593,44 @@ class Execution {
     return path;
   }
 
+  private preconditions(fn: Pick<Fn, 'name' | 'requires'>, env: Env, path: Bool, call?: Location) {
+    for (const e of fn.requires) {
+      const test = predicate(this.expr(e, env, path), e.loc);
+      if (call) {
+        this.queries.push({
+          loc: call,
+          message: 'Precondition failed calling ' + fn.name,
+          formula: path.and(test.not()),
+        });
+      }
+      path = path.and(test);
+    }
+    return path;
+  }
+
+  private external(call: ExternalCall, caller: Env, path: Bool): Term | undefined {
+    const { spec, receiver, loc } = call;
+    const env: Env = new Map();
+    // Bind actuals once, in caller scope. Receiver fields and backing bytes
+    // are stable by the pack contract, even across void commands.
+    call.args.forEach((arg, i) => env.set(spec.params[i]!.name, this.expr(arg, caller, path)));
+    for (const field of spec.fields) {
+      const value = caller.get(receiver + '.' + field);
+      if (!value) throw new Unsupported(loc, 'Unknown receiver field ' + field);
+      env.set('this.' + field, value);
+    }
+    path = this.preconditions(spec, env, path, loc);
+    if (spec.sort === 'void') return;
+    const result = this.symbol(this.termSort(spec.sort), 'external' + this.fresh++);
+    if (result.sort === 'number') this.queries.push({ assume: path.implies(safe(result.z)) });
+    env.set('result', result);
+    for (const post of spec.ensures) {
+      const test = predicate(this.expr(post, env, path), post.loc);
+      this.queries.push({ assume: path.implies(test) });
+    }
+    return result;
+  }
+
   private invoke(fn: Fn, args: Term[], path: Bool, call?: Location): Term {
     const loc = call ?? fn.loc;
     const entry = path;
@@ -596,17 +643,7 @@ class Execution {
       if (arg.sort !== this.termSort(sort)) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
-    for (const e of fn.requires) {
-      const test = predicate(this.expr(e, env, path), e.loc);
-      if (call) {
-        this.queries.push({
-          loc,
-          message: 'Precondition failed calling ' + fn.name,
-          formula: path.and(test.not()),
-        });
-      }
-      path = path.and(test);
-    }
+    path = this.preconditions(fn, env, path, call);
     if (!call && fn.requires.length) {
       this.queries.push({
         loc,
@@ -783,6 +820,7 @@ function dependencies(fn: Fn) {
   const calls = new Map<string, Location>();
   function expr(e: Expr) {
     switch (e.kind) {
+      case 'external':
       case 'math':
         e.args.forEach(expr);
         break;
@@ -827,7 +865,8 @@ function dependencies(fn: Fn) {
       expr(s.test);
       s.yes.forEach(stmt);
       s.else.forEach(stmt);
-    } else expr(s.expr);
+    } else if (s.kind === 'external') s.args.forEach(expr);
+    else expr(s.expr);
   }
   fn.requires.forEach(expr);
   fn.ensures.forEach((post) => expr(post.expr));

@@ -1,3 +1,4 @@
+import type { ExternalMethod } from './external.js';
 import type { Range, ReadMethod } from './library.js';
 // 'number' is the original exact safe-integer sort. Float32 values
 // are represented by binary64 terms constrained to the binary32 subset.
@@ -22,7 +23,15 @@ export interface Param {
   name: string;
   sort: Sort | ArraySort;
 }
+export interface ExternalCall {
+  kind: 'external';
+  loc: Location;
+  receiver: string;
+  spec: ExternalMethod;
+  args: Expr[];
+}
 export type Expr = { loc: Location } & (
+  | ExternalCall
   | { kind: 'literal'; value: bigint | boolean | number; floating?: boolean }
   | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr }
   | { kind: 'var'; name: string }
@@ -37,6 +46,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'call'; name: string; args: Expr[] }
 );
 export type Stmt = { loc: Location } & (
+  | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'return' | 'assert'; expr: Expr; refinement?: string }
   | { kind: 'while'; test: Expr; invariants: Expr[]; decreases: Expr; body: Stmt[] }

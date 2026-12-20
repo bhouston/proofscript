@@ -1,0 +1,5 @@
+// Set the full viewport and submit one triangle. The caller sets up the program and vertex data.
+export function drawTriangle(gl: WebGLRenderingContext): void {
+  gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}

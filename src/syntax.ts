@@ -83,7 +83,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     if (
       !assertion &&
       !loop &&
-      ((!['bigint', 'boolean', 'number', 'int', 'float64', 'float32'].includes(resultType) &&
+      ((!['bigint', 'boolean', 'number', 'int', 'float64', 'float32', 'void'].includes(resultType) &&
         !aliases.has(resultType)) ||
         tokens[i - 2]?.text !== ':')
     ) {

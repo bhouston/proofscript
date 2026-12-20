@@ -1,3 +1,4 @@
+import { externalMethod, type ExternalMethod } from './external.js';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -17,6 +18,7 @@ export interface Library {
   intrinsics?: Set<string>;
   fields: Map<string, Range>;
   methods: Map<string, ReadMethod>;
+  external: Map<string, ExternalMethod>;
 }
 export type Libraries = Map<string, Library>;
 
@@ -83,6 +85,15 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
       throw new Error(source.fileName + ':' + line + ' ' + reason);
     }
+    // TypeScript can silently detach a JSDoc block, e.g. when a second
+    // block intervenes. A lost precondition would make calls unsound.
+    const unbound = new Set<number>();
+    const scanner = ts.createScanner(ts.ScriptTarget.ES2022, false, ts.LanguageVariant.Standard, source.text);
+    for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+      if (token !== ts.SyntaxKind.MultiLineCommentTrivia || !scanner.getTokenText().startsWith('/**')) continue;
+      for (const match of scanner.getTokenText().matchAll(/@(?:requires|ensures|float64)\b/g))
+        unbound.add(scanner.getTokenPos() + match.index);
+    }
     for (const node of source.statements) {
       if (
         !ts.isInterfaceDeclaration(node) ||
@@ -94,7 +105,9 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         reject(node, 'Expected an ambient interface with members');
       const name = node.name.text;
       if (libs.has(name)) reject(node, 'Duplicate interface ' + name);
-      const lib: Library = { fields: new Map(), methods: new Map() };
+      const lib: Library = { fields: new Map(), methods: new Map(), external: new Map() };
+      if (name === 'Math' || name === 'NumberConstructor') lib.intrinsics = new Set();
+      const pending = new Map<string, ts.MethodSignature>();
       libs.set(name, lib);
       const tagsOnType = ts.getJSDocTags(node);
       if (tagsOnType.length) {
@@ -132,9 +145,17 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         )
           reject(member, 'Expected a required field or method');
         const key = member.name.text;
-        if (lib.fields.has(key) || lib.methods.has(key) || lib.intrinsics?.has(key))
+        if (lib.fields.has(key) || lib.methods.has(key) || pending.has(key) || lib.intrinsics?.has(key))
           reject(member, 'Duplicate member ' + key);
-        if (name === 'Math' || name === 'NumberConstructor') {
+        if (
+          ts.isMethodSignature(member) &&
+          tags.some((t) => t.tagName.text === 'requires' || t.tagName.text === 'ensures')
+        ) {
+          for (const tag of tags) unbound.delete(tag.getStart(source));
+          pending.set(key, member);
+          continue;
+        }
+        if (lib.intrinsics) {
           if (
             tags.length !== 1 ||
             tags[0].tagName.text !== 'intrinsic' ||
@@ -142,7 +163,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
             !validIntrinsic(name, key, member)
           )
             reject(member, 'Invalid ' + name + ' intrinsic');
-          (lib.intrinsics ??= new Set()).add(key);
+          lib.intrinsics.add(key);
           continue;
         }
         if (member.type?.kind !== ts.SyntaxKind.NumberKeyword)
@@ -206,6 +227,8 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
           lib.methods.set(key, spec);
         }
       }
+      // Resolve this.field after all fields have been declared.
+      for (const [key, member] of pending) lib.external.set(key, externalMethod(name + '.' + key, member, lib, reject));
       if (lib.elements && (lib.fields.get('length')?.min ?? -1) < 0)
         reject(node, 'Indexed reads require a nonnegative length field');
       if (lib.methods.size) {
@@ -213,6 +236,10 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         const range = lib.fields.get(field);
         if (!range || range.min < 0) reject(node, 'Read methods require a nonnegative ' + field + ' field');
       }
+    }
+    for (const offset of unbound) {
+      const line = source.getLineAndCharacterOfPosition(offset).line + 1;
+      throw new Error(source.fileName + ':' + line + ' Expected a contract tag on a method');
     }
     if (!source.statements.length) reject(source, 'Empty contract pack');
   }

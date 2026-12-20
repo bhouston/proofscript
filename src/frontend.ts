@@ -1,7 +1,8 @@
+import { scalar, numeric, convert as convertScalar, type Typed } from './scalar.js';
 import { proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
 import { isArray } from './ir.js';
-import type { Diagnostic, Expr, Fn, Location, Param, Sort, Stmt } from './ir.js';
+import type { Diagnostic, Expr, ExternalCall, Fn, Location, Param, Sort, Stmt } from './ir.js';
 import type { Libraries } from './library.js';
 import ts from 'typescript';
 
@@ -16,22 +17,6 @@ function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   if (clause.isTypeOnly || !ts.isStringLiteral(source) || source.text !== 'proofscript') return;
   return (binding.propertyName ?? binding.name).text;
 }
-
-const binaryOperators = {
-  [ts.SyntaxKind.PlusToken]: '+',
-  [ts.SyntaxKind.MinusToken]: '-',
-  [ts.SyntaxKind.AsteriskToken]: '*',
-  [ts.SyntaxKind.SlashToken]: '/',
-  [ts.SyntaxKind.PercentToken]: '%',
-  [ts.SyntaxKind.LessThanToken]: '<',
-  [ts.SyntaxKind.LessThanEqualsToken]: '<=',
-  [ts.SyntaxKind.GreaterThanToken]: '>',
-  [ts.SyntaxKind.GreaterThanEqualsToken]: '>=',
-  [ts.SyntaxKind.EqualsEqualsEqualsToken]: '===',
-  [ts.SyntaxKind.ExclamationEqualsEqualsToken]: '!==',
-  [ts.SyntaxKind.AmpersandAmpersandToken]: '&&',
-  [ts.SyntaxKind.BarBarToken]: '||',
-} as const;
 
 function location(node: ts.Node): Location {
   const source = node.getSourceFile();
@@ -83,10 +68,6 @@ interface Policy {
   floating: boolean;
   defaultSort: Numeric;
 }
-function numeric(sort: Sort): sort is Numeric {
-  return sort === 'number' || sort === 'float64' || sort === 'float32';
-}
-
 function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker): Numeric | undefined {
   if (
     type &&
@@ -164,12 +145,9 @@ function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, 
 }
 
 type Scope = Map<string, Param['sort']>;
-interface Typed {
-  expr: Expr;
-  sort: Sort;
-}
 interface Signature {
   policy: Policy;
+  returnsVoid: boolean;
   declaration: ts.FunctionDeclaration;
   fn: Fn;
   // Library parameters retain their original names here, even though the
@@ -177,19 +155,18 @@ interface Signature {
   objects: Libraries;
 }
 
-function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
-  if (value.sort === sort || (value.sort === 'float32' && sort === 'float64')) return value.expr;
-  if (!numeric(value.sort) || !numeric(sort)) fail(node, `Expected ${sort}, got ${value.sort}`);
-  return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
+// A void entry point has a single internal completion value. It is
+// never visible to the source program or emitted into JavaScript.
+function complete(loc: Location): Stmt {
+  return { kind: 'return', loc, expr: { kind: 'literal', loc, value: true } };
 }
-function common(a: Sort, b: Sort, node: ts.Node): Sort {
-  if (a === b) return a;
-  if (numeric(a) && numeric(b)) return 'float64';
-  fail(node, `Expected ${a}, got ${b}`);
+
+function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
+  return convertScalar(value, sort, node, fail);
 }
 
 function lowerBody(
-  { declaration, fn, objects, policy }: Signature,
+  { declaration, fn, objects, returnsVoid, policy }: Signature,
   signatures: Map<string, Signature>,
   checker: ts.TypeChecker,
   libs: Libraries,
@@ -229,9 +206,37 @@ function lowerBody(
   function expected(node: ts.Expression, scope: Scope, sort: Sort): Expr {
     return convert(expression(node, scope), sort, node);
   }
+
+  function external(call: ts.CallExpression, scope: Scope): ExternalCall | undefined {
+    const access = call.expression;
+    if (
+      call.questionDotToken ||
+      !ts.isPropertyAccessExpression(access) ||
+      access.questionDotToken ||
+      !ts.isIdentifier(access.expression)
+    )
+      return;
+    const receiver = access.expression.text;
+    const global = receiver === 'Math' ? 'Math' : receiver === 'Number' ? 'NumberConstructor' : undefined;
+    const object = objects.get(receiver);
+    const spec = (object ?? (global && libs.get(global)))?.external.get(access.name.text);
+    if (!spec) return;
+    if (!object && !checker.getSymbolAtLocation(access.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+      fail(call, 'Expected the global ' + receiver + ' object');
+    if (!mixed && spec.float64 !== float64)
+      fail(call, spec.name + ' requires ' + (spec.float64 ? 'float64' : 'safe-integer') + ' mode');
+    if (inContract || inAssertion || quantified || fn.spec)
+      fail(call, 'External methods are only supported in executable code');
+    if (call.typeArguments || call.arguments.length !== spec.params.length)
+      fail(call, 'Invalid argument count for ' + spec.name);
+    const args = call.arguments.map((arg, i) => expected(arg, scope, spec.params[i]!.sort));
+    return { kind: 'external', loc: location(call), receiver, spec, args };
+  }
+
   function expression(node: ts.Expression, scope: Scope): Typed {
     const loc = location(node);
-    if (ts.isParenthesizedExpression(node)) return expression(node.expression, scope);
+    const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope), fail);
+    if (simple) return simple;
     if (ts.isIdentifier(node)) {
       if (objects.has(node.text)) fail(node, 'Whole library objects cannot be used as values');
       const binding = checker.getSymbolAtLocation(node);
@@ -320,68 +325,6 @@ function lowerBody(
         expr: { loc, kind: 'index', name, index },
       };
     }
-    if (ts.isBigIntLiteral(node)) {
-      return {
-        sort: 'bigint',
-        expr: { loc, kind: 'literal', value: BigInt(node.text.slice(0, -1)) },
-      };
-    }
-    if (ts.isNumericLiteral(node)) {
-      const value = Number(node.text);
-      if (!float64 && !Number.isSafeInteger(value))
-        fail(node, 'Only safe integer literals are supported. Try --float64');
-      const raw = node.getText().replaceAll('_', '');
-      const integral = /^(?:[0-9]+|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+)$/.test(raw);
-      if (mixed && integral && (!Number.isFinite(value) || BigInt(raw) !== BigInt(value)))
-        fail(node, 'Integer literal loses precision in binary64. Use bigint or an explicitly rounded value');
-      const floating = float64 && (!mixed || !integral || !Number.isSafeInteger(value));
-      return { sort: floating ? 'float64' : 'number', expr: { loc, kind: 'literal', value, floating } };
-    }
-    if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
-      return {
-        sort: 'boolean',
-        expr: { loc, kind: 'literal', value: node.kind === ts.SyntaxKind.TrueKeyword },
-      };
-    }
-    if (ts.isPrefixUnaryExpression(node)) {
-      const { sort, expr: operand } = expression(node.operand, scope);
-      const op = ts.tokenToString(node.operator);
-      if (sort === 'boolean' ? op !== '!' : op !== '-') fail(node, 'Unsupported unary operation');
-      return { sort, expr: { loc, kind: 'unary', op: op!, operand } };
-    }
-    if (ts.isBinaryExpression(node)) {
-      const op = binaryOperators[node.operatorToken.kind as keyof typeof binaryOperators];
-      if (!op) fail(node.operatorToken, 'Unsupported binary operator');
-      const a = expression(node.left, scope),
-        b = expression(node.right, scope);
-      let sort = common(a.sort, b.sort, node);
-      if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
-        fail(node, `Invalid operands for ${op}`);
-      }
-      if (op === '%' && numeric(sort))
-        fail(
-          node,
-          float64 ? 'Unsupported float64 remainder' : 'Unsupported division or remainder on numbers. Use bigint',
-        );
-      if (op === '/' && sort === 'number' && !mixed)
-        fail(node, 'Unsupported division or remainder on numbers. Use bigint');
-      if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
-      const left = convert(a, sort, node.left),
-        right = convert(b, sort, node.right);
-      return {
-        sort: op === '+' || op === '-' || op === '*' || op === '/' || op === '%' ? sort : 'boolean',
-        expr: { loc, kind: 'binary', op, left, right },
-      };
-    }
-    if (ts.isConditionalExpression(node)) {
-      const test = expected(node.condition, scope, 'boolean');
-      const a = expression(node.whenTrue, scope),
-        b = expression(node.whenFalse, scope);
-      const sort = common(a.sort, b.sort, node);
-      const yes = convert(a, sort, node.whenTrue),
-        other = convert(b, sort, node.whenFalse);
-      return { sort, expr: { loc, kind: 'conditional', test, yes, else: other } };
-    }
     if (
       ts.isCallExpression(node) &&
       !node.questionDotToken &&
@@ -434,6 +377,11 @@ function lowerBody(
           expr: { kind: 'math', loc, method, args },
         };
       }
+      const call = external(node, scope);
+      if (call) {
+        if (call.spec.sort === 'void') return fail(node, 'Void method requires a standalone statement');
+        return { sort: call.spec.sort, expr: call };
+      }
       const spec = objects.get(name)?.methods.get(method);
       if (!spec) fail(node, 'Unsupported library method');
       if (!spec.encoding && (inContract || inAssertion || fn.spec))
@@ -475,6 +423,7 @@ function lowerBody(
       const target = signatures.get(name);
       if (!target || !resolveSymbol(node.expression, checker)?.declarations?.includes(target.declaration))
         return fail(node, 'Only direct calls to verified functions are supported');
+      if (target.returnsVoid) fail(node, 'Void functions cannot be used as values');
       if (target.fn.spec) {
         if (!proofContext()) fail(node, 'Specification functions are proof-only');
         if (fn.spec && target.declaration.getStart() >= declaration.getStart())
@@ -544,8 +493,10 @@ function lowerBody(
   function statement(node: ts.Statement, scope: Scope): Stmt[] {
     const loc = location(node);
     if (ts.isWhileStatement(node)) return [loop(node, scope)];
-    if (ts.isReturnStatement(node) && node.expression) {
+    if (ts.isReturnStatement(node)) {
       if (loopDepth) fail(node, 'Unsupported return inside a loop');
+      if (returnsVoid && !node.expression) return [complete(loc)];
+      if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
       return [{ loc, kind: 'return', expr: expected(node.expression, scope, fn.sort) }];
     }
     if (ts.isIfStatement(node)) {
@@ -619,6 +570,8 @@ function lowerBody(
     }
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
+      const method = external(call, scope);
+      if (method) return [method];
       if (!call.questionDotToken && marker(checker, call) === 'assert' && call.arguments.length === 1) {
         inAssertion = true;
         const expr = expected(call.arguments[0]!, scope, 'boolean');
@@ -666,6 +619,7 @@ function lowerBody(
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
           fn.decreases = measure(arg, params);
         } else {
+          if (returnsVoid) fail(call, 'Void functions have no result for ensures');
           if (
             !ts.isArrowFunction(arg) ||
             arg.parameters.length !== 1 ||
@@ -697,6 +651,7 @@ function lowerBody(
     inContract = false;
     fn.body.push(...statement(node, locals));
   }
+  if (returnsVoid) fn.body.push(complete(fn.loc));
 }
 
 function resolveSymbol(name: ts.Identifier, checker: ts.TypeChecker) {
@@ -817,15 +772,16 @@ export function lower(
         }
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
-        const sort = declared(
-          primitive(checker.getReturnTypeOfSignature(signature), node),
-          node.type ?? ts.getJSDocReturnType(node),
-          checker,
-          numericPolicy,
-        );
+        const result = checker.getReturnTypeOfSignature(signature);
+        const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
+        if (returnsVoid && proofOnly(node)) fail(node, 'Specifications require a scalar result');
+        const sort = returnsVoid
+          ? 'boolean'
+          : declared(primitive(result, node), node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
         signatures.set(name, {
           declaration: node,
           policy: numericPolicy,
+          returnsVoid,
           objects,
           fn: { spec: proofOnly(node), loc: location(node), name, params, sort, requires: [], ensures: [], body: [] },
         });

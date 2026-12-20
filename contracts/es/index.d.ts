@@ -1,6 +1,12 @@
-// Only the safe-integer subset. These functions use the verifier's built-in
-// mathematical semantics, including inside specification expressions.
+// Intrinsics use built-in semantics and can appear inside specifications.
 interface Math {
+  /**
+   * @float64
+   * @requires x >= 0
+   * @ensures result >= 0
+   */
+  sqrt(x: number): number;
+
   /** @intrinsic */
   abs(x: number): number;
   /** @intrinsic */
@@ -102,6 +108,9 @@ interface Int8Array {
   readonly byteOffset: number;
   /** @range 1 1 */
   readonly BYTES_PER_ELEMENT: number;
+
+  /** @ensures -1 <= result && result < this.length */
+  indexOf(searchElement: number): number;
 }
 
 /** @elements 0 255 */
@@ -114,6 +123,9 @@ interface Uint8Array {
   readonly byteOffset: number;
   /** @range 1 1 */
   readonly BYTES_PER_ELEMENT: number;
+
+  /** @ensures -1 <= result && result < this.length */
+  indexOf(searchElement: number): number;
 }
 
 /** @elements 0 255 */
@@ -126,6 +138,9 @@ interface Uint8ClampedArray {
   readonly byteOffset: number;
   /** @range 1 1 */
   readonly BYTES_PER_ELEMENT: number;
+
+  /** @ensures -1 <= result && result < this.length */
+  indexOf(searchElement: number): number;
 }
 
 /** @elements -32768 32767 */
@@ -138,6 +153,9 @@ interface Int16Array {
   readonly byteOffset: number;
   /** @range 2 2 */
   readonly BYTES_PER_ELEMENT: number;
+
+  /** @ensures -1 <= result && result < this.length */
+  indexOf(searchElement: number): number;
 }
 
 /** @elements 0 65535 */
@@ -150,6 +168,9 @@ interface Uint16Array {
   readonly byteOffset: number;
   /** @range 2 2 */
   readonly BYTES_PER_ELEMENT: number;
+
+  /** @ensures -1 <= result && result < this.length */
+  indexOf(searchElement: number): number;
 }
 
 /** @elements -2147483648 2147483647 */
@@ -162,6 +183,9 @@ interface Int32Array {
   readonly byteOffset: number;
   /** @range 4 4 */
   readonly BYTES_PER_ELEMENT: number;
+
+  /** @ensures -1 <= result && result < this.length */
+  indexOf(searchElement: number): number;
 }
 
 /** @elements 0 4294967295 */
@@ -174,4 +198,7 @@ interface Uint32Array {
   readonly byteOffset: number;
   /** @range 4 4 */
   readonly BYTES_PER_ELEMENT: number;
+
+  /** @ensures -1 <= result && result < this.length */
+  indexOf(searchElement: number): number;
 }
