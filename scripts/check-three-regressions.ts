@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { deepStrictEqual } from 'node:assert';
 import { pathToFileURL } from 'node:url';
 import { assertDataFields } from '../src/index.js';
-import { verify, verifyWithAssumptions } from '../src/verify.js';
+import { suggestProperties, verify, verifyWithAssumptions } from '../src/verify.js';
+
+const mathModule = (name: string) => import(pathToFileURL('submodules/three.js/src/math/' + name + '.js').href);
+
+function close(x: number, y: number, tolerance: number) {
+  if (!(Math.abs(x - y) <= tolerance)) throw new Error(`Expected ${x} within ${tolerance} of ${y}`);
+}
 
 // Replace the formula contract with independent expected values. Separate
 // queries let the solver propagate the exact inputs before bit-blasting.
@@ -14,6 +20,49 @@ const dir = mkdtempSync(join(tmpdir(), 'rattlescript-three-'));
 try {
   // Exercise the fork's actual implementation with conditional guarantees.
   const math = readFileSync('submodules/three.js/src/math/MathUtils.js', 'utf8');
+  // Keep the implementation and its original contract together.
+  const inverse = math.indexOf('function inverseLerp(');
+  const inverseFile = join(dir, 'inverse.js');
+  writeFileSync(inverseFile, math.slice(math.lastIndexOf('/**', inverse), math.indexOf('\n}', inverse) + 2));
+  deepStrictEqual(await verify([inverseFile], { isolated: true, numericMode: 'float64' }), {
+    verified: ['inverseLerp'],
+    diagnostics: [],
+  });
+  const [midpoint] = await suggestProperties(inverseFile);
+  deepStrictEqual(midpoint?.status, 'refuted');
+  deepStrictEqual(midpoint?.counterexample?.$result, '0');
+
+  const { inverseLerp } = await mathModule('MathUtils');
+  deepStrictEqual(inverseLerp(-1e308, 1e308, 0), 0);
+  const { Vector3 } = await mathModule('Vector3');
+  const [containment] = await suggestProperties('submodules/three.js/src/math/Sphere.js');
+  deepStrictEqual(containment?.name, 'Sphere.containsPoint');
+  deepStrictEqual(containment?.status, 'refuted');
+  const { Sphere } = await mathModule('Sphere');
+  deepStrictEqual(new Sphere(new Vector3(), 1e200).containsPoint(new Vector3(2e200, 2e200, 2e200)), true);
+  console.log('✓ Reproduced the inverseLerp midpoint and sphere containment failures');
+
+  // Runtime samples for suggestions that require multiple calls.
+  const { Matrix3 } = await mathModule('Matrix3');
+  const vector = new Vector3(0.3, 0.4, -0);
+  const copy = new Vector3().copy(vector);
+  const clone = vector.clone();
+  if (clone === vector) throw new Error('clone returned its receiver');
+  deepStrictEqual(copy, vector);
+  deepStrictEqual(clone, vector);
+  const array = [11, 0, 0, 0, 22];
+  deepStrictEqual(new Vector3().fromArray(vector.toArray(array, 1), 1), vector);
+  deepStrictEqual([array[0], array[4]], [11, 22]);
+  const delta = new Vector3(-0.1, 0.6, 1);
+  const restored = clone.add(delta).sub(delta);
+  for (const axis of ['x', 'y', 'z']) close(restored[axis], vector[axis], 1e-15);
+  close(copy.normalize().length(), 1, 1e-12);
+  const matrix = new Matrix3().set(2, 1, 0, 0, 3, 0, 0, 0, 1);
+  deepStrictEqual(matrix.clone().transpose().transpose(), matrix);
+  const product = matrix.clone().multiply(matrix.clone().invert());
+  for (let i = 0; i < 9; i++) close(product.elements[i], i % 4 === 0 ? 1 : 0, 1e-12);
+  console.log('✓ Vector and matrix property samples passed at runtime');
+
   const clamp = math.indexOf('function clamp(');
   const fragment = math.slice(math.lastIndexOf('/**', clamp), math.indexOf('\n}', clamp) + 2);
   const named = fragment.replace('value >= min || result === min', 'lower: implies(value < min, result === min)');
