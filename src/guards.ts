@@ -1,0 +1,129 @@
+import { basename } from 'node:path';
+import ts from 'typescript';
+import { isArray, type Diagnostic, type Expr, type Fn, type Location } from './ir.js';
+import type { Parsed } from './syntax.js';
+
+function scalar(name: string, sort: string): string {
+  switch (sort) {
+    case 'number':
+      return `globalThis.Number.isSafeInteger(${name})`;
+    case 'float64':
+      return `typeof ${name} === "number"`;
+    case 'float32':
+      return `typeof ${name} === "number" && globalThis.Object.is(globalThis.Math.fround(${name}), ${name})`;
+    default:
+      return `typeof ${name} === "${sort}"`;
+  }
+}
+
+// Emit only the executable fragment. In particular, a verified specification
+// call cannot be retained because its definition is erased from the module.
+function predicate(e: Expr): string | undefined {
+  switch (e.kind) {
+    case 'literal':
+      if (e.value === -Infinity) return '(-globalThis.Infinity)';
+      if (typeof e.value === 'number' && !Number.isFinite(e.value)) return `globalThis.${e.value}`;
+      if (Object.is(e.value, -0)) return '(-0)';
+      return String(e.value) + (typeof e.value === 'bigint' ? 'n' : '');
+    case 'var':
+      return e.name;
+    case 'length':
+      return e.name + '.length';
+    case 'index': {
+      const i = predicate(e.index);
+      return i && `${e.name}[${i}]`;
+    }
+    case 'convert':
+      return predicate(e.operand);
+    case 'unary': {
+      const value = predicate(e.operand);
+      return value && `(${e.op}(${value}))`;
+    }
+    case 'binary': {
+      const a = predicate(e.left);
+      const b = predicate(e.right);
+      if (!a || !b) return;
+      return e.op === 'is' ? `globalThis.Object.is(${a}, ${b})` : `(${a} ${e.op} ${b})`;
+    }
+    case 'conditional': {
+      const a = predicate(e.test);
+      const b = predicate(e.yes);
+      const c = predicate(e.else);
+      return a && b && c && `(${a} ? ${b} : ${c})`;
+    }
+    case 'math': {
+      const args = e.args.map(predicate);
+      if (args.includes(undefined)) return;
+      const owner = e.method.startsWith('is') ? 'Number' : 'Math';
+      return `globalThis.${owner}.${e.method}(${args.join(', ')})`;
+    }
+  }
+}
+
+// Insert guards only in the JavaScript output. Leave the proof AST and
+// declaration emitter untouched, and preserve names and default exports.
+export function guardExports(javascript: string, functions: Fn[], parsed: Parsed) {
+  const source = ts.createSourceFile('output.js', javascript, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+  const diagnostics: Diagnostic[] = [];
+  const scans: string[] = [];
+  let output = '';
+  let cursor = 0;
+  for (const node of source.statements) {
+    if (
+      !ts.isFunctionDeclaration(node) ||
+      !node.name ||
+      !node.body ||
+      !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
+    )
+      continue;
+    const fn = functions.find((f) => f.name === node.name!.text)!;
+    const error = (loc: Location, message: string) => parsed.original({ ...loc, message });
+    const failure = (loc: Location, message: string) => {
+      const d = error(loc, message);
+      return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${fn.name} ${message}`)});`;
+    };
+    if (
+      functions.some((f) => f.name === 'globalThis') ||
+      node.parameters.some((p) => p.name.getText() === 'globalThis') ||
+      node.body.statements.some(
+        (s) =>
+          ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.name.getText() === 'globalThis'),
+      )
+    ) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot shadow globalThis'));
+      continue;
+    }
+    if (
+      node.parameters.length !== fn.params.length ||
+      fn.params.some((p, i) => p.range || p.name !== node.parameters[i].name.getText())
+    ) {
+      diagnostics.push(error(fn.loc, 'Checked exports require scalar or readonly array parameters'));
+      continue;
+    }
+    const offset = node.body.getStart() + 1;
+    const checks: string[] = [];
+    for (const p of fn.params) {
+      const fail = failure(fn.loc, 'invalid argument ' + p.name);
+      if (isArray(p.sort)) {
+        scans.push(fn.name + '.' + p.name);
+        const check = scalar('__proofscript_cell.value', p.sort.slice(0, -2));
+        checks.push(
+          `if (!globalThis.Array.isArray(${p.name})) ${fail}`,
+          `for (let __proofscript_i = 0; __proofscript_i < ${p.name}.length; __proofscript_i++) {
+        const __proofscript_cell = globalThis.Object.getOwnPropertyDescriptor(${p.name}, __proofscript_i);
+        if (!__proofscript_cell || !globalThis.Object.hasOwn(__proofscript_cell, "value") || !(${check})) ${fail}
+    }`,
+        );
+      } else checks.push(`if (!(${scalar(p.name, p.sort)})) ${fail}`);
+    }
+    for (const req of fn.requires) {
+      const expr = predicate(req);
+      if (!expr) diagnostics.push(error(req.loc, 'Unsupported precondition in checked export ' + fn.name));
+      else checks.push(`if (!(${expr})) ${failure(req.loc, 'precondition failed')}`);
+    }
+    output += javascript.slice(cursor, offset);
+    if (checks.length) output += '\n    ' + checks.join('\n    ');
+    cursor = offset;
+  }
+  return { javascript: output + javascript.slice(cursor), diagnostics, scans };
+}
