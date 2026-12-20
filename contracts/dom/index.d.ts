@@ -1,169 +1,169 @@
 // DOM tree positions and collection sizes. Live values must stay stable during the call.
 interface Document {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly childElementCount: number;
 }
 
 interface DocumentFragment {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly childElementCount: number;
 }
 
 interface Element {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly childElementCount: number;
 
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly clientWidth: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly clientHeight: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly clientLeft: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly clientTop: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly scrollWidth: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly scrollHeight: number;
 }
 
 interface HTMLElement {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly childElementCount: number;
 
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly clientWidth: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly clientHeight: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly clientLeft: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly clientTop: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly scrollWidth: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly scrollHeight: number;
 
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetWidth: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetHeight: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetLeft: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: number;
 }
 
 interface CharacterData {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly length: number;
 }
 
 interface Text {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly length: number;
 }
 
 interface DOMTokenList {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly length: number;
 }
 
 interface NamedNodeMap {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly length: number;
 }
 
 interface Storage {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly length: number;
 }
 
 interface History {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly length: number;
 }
 
 interface FileList {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly length: number;
 }
 
 interface Range {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly startOffset: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly endOffset: number;
 }
 
 interface StaticRange {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly startOffset: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly endOffset: number;
 }
 
 interface URLSearchParams {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly size: number;
 }
 
 interface Window {
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly innerWidth: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly innerHeight: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly outerWidth: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly outerHeight: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly screenX: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly screenY: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly length: number;
 }
 
 interface Screen {
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly width: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly height: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly availWidth: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly availHeight: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly colorDepth: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly pixelDepth: number;
 }
 
 // 64-bit fields are restricted to JavaScript safe integers.
 interface Blob {
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly size: number;
 }
 
 interface File {
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly size: number;
-  /** @range -9007199254740991 9007199254740991 */
+  /** @range Number.MIN_SAFE_INTEGER Number.MAX_SAFE_INTEGER */
   readonly lastModified: number;
 }
 
 interface WebSocket {
   /** @range 0 3 */
   readonly readyState: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly bufferedAmount: number;
 }
 
 interface OffscreenCanvas {
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly width: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly height: number;
 }
 
@@ -228,52 +228,52 @@ interface Path2D {
 }
 
 interface HTMLCanvasElement {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly width: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly height: number;
 }
 
 interface ImageData {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly width: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly height: number;
 }
 
 interface ImageBitmap {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly width: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly height: number;
 }
 
 interface HTMLImageElement {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly width: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly height: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly naturalWidth: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly naturalHeight: number;
 }
 
 interface HTMLVideoElement {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly width: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly height: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly videoWidth: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly videoHeight: number;
 }
 
 interface WebGLRenderingContext {
-  /** @range 0 2147483647 */
+  /** @range 0 Int32.MAX_VALUE */
   readonly drawingBufferWidth: number;
-  /** @range 0 2147483647 */
+  /** @range 0 Int32.MAX_VALUE */
   readonly drawingBufferHeight: number;
   /** @range 0 0 */
   readonly POINTS: number;
@@ -361,33 +361,33 @@ interface WebGLRenderingContext {
   clear(mask: number): void;
 
   /**
-   * @requires -2147483648 <= x && x <= 2147483647
-   * @requires -2147483648 <= y && y <= 2147483647
-   * @requires 0 <= width && width <= 2147483647
-   * @requires 0 <= height && height <= 2147483647
+   * @requires Int32.MIN_VALUE <= x && x <= Int32.MAX_VALUE
+   * @requires Int32.MIN_VALUE <= y && y <= Int32.MAX_VALUE
+   * @requires 0 <= width && width <= Int32.MAX_VALUE
+   * @requires 0 <= height && height <= Int32.MAX_VALUE
    */
   viewport(x: number, y: number, width: number, height: number): void;
 
   /**
-   * @requires -2147483648 <= x && x <= 2147483647
-   * @requires -2147483648 <= y && y <= 2147483647
-   * @requires 0 <= width && width <= 2147483647
-   * @requires 0 <= height && height <= 2147483647
+   * @requires Int32.MIN_VALUE <= x && x <= Int32.MAX_VALUE
+   * @requires Int32.MIN_VALUE <= y && y <= Int32.MAX_VALUE
+   * @requires 0 <= width && width <= Int32.MAX_VALUE
+   * @requires 0 <= height && height <= Int32.MAX_VALUE
    */
   scissor(x: number, y: number, width: number, height: number): void;
 
   /**
    * @requires mode === this.POINTS || mode === this.LINES || mode === this.LINE_LOOP || mode === this.LINE_STRIP || mode === this.TRIANGLES || mode === this.TRIANGLE_STRIP || mode === this.TRIANGLE_FAN
-   * @requires 0 <= first && first <= 2147483647
-   * @requires 0 <= count && count <= 2147483647
+   * @requires 0 <= first && first <= Int32.MAX_VALUE
+   * @requires 0 <= count && count <= Int32.MAX_VALUE
    */
   drawArrays(mode: number, first: number, count: number): void;
 }
 
 interface WebGL2RenderingContext {
-  /** @range 0 2147483647 */
+  /** @range 0 Int32.MAX_VALUE */
   readonly drawingBufferWidth: number;
-  /** @range 0 2147483647 */
+  /** @range 0 Int32.MAX_VALUE */
   readonly drawingBufferHeight: number;
   /** @range 0 0 */
   readonly POINTS: number;
@@ -481,74 +481,74 @@ interface WebGL2RenderingContext {
   readonly RG: number;
   /** @range 35345 35345 */
   readonly UNIFORM_BUFFER: number;
-  /** @range 4294967295 4294967295 */
+  /** @range Uint32.MAX_VALUE Uint32.MAX_VALUE */
   readonly INVALID_INDEX: number;
 
   /**
-   * @requires -2147483648 <= x && x <= 2147483647
-   * @requires -2147483648 <= y && y <= 2147483647
-   * @requires 0 <= width && width <= 2147483647
-   * @requires 0 <= height && height <= 2147483647
+   * @requires Int32.MIN_VALUE <= x && x <= Int32.MAX_VALUE
+   * @requires Int32.MIN_VALUE <= y && y <= Int32.MAX_VALUE
+   * @requires 0 <= width && width <= Int32.MAX_VALUE
+   * @requires 0 <= height && height <= Int32.MAX_VALUE
    */
   viewport(x: number, y: number, width: number, height: number): void;
 
   /**
-   * @requires -2147483648 <= x && x <= 2147483647
-   * @requires -2147483648 <= y && y <= 2147483647
-   * @requires 0 <= width && width <= 2147483647
-   * @requires 0 <= height && height <= 2147483647
+   * @requires Int32.MIN_VALUE <= x && x <= Int32.MAX_VALUE
+   * @requires Int32.MIN_VALUE <= y && y <= Int32.MAX_VALUE
+   * @requires 0 <= width && width <= Int32.MAX_VALUE
+   * @requires 0 <= height && height <= Int32.MAX_VALUE
    */
   scissor(x: number, y: number, width: number, height: number): void;
 
   /**
    * @requires mode === this.POINTS || mode === this.LINES || mode === this.LINE_LOOP || mode === this.LINE_STRIP || mode === this.TRIANGLES || mode === this.TRIANGLE_STRIP || mode === this.TRIANGLE_FAN
-   * @requires 0 <= first && first <= 2147483647
-   * @requires 0 <= count && count <= 2147483647
+   * @requires 0 <= first && first <= Int32.MAX_VALUE
+   * @requires 0 <= count && count <= Int32.MAX_VALUE
    */
   drawArrays(mode: number, first: number, count: number): void;
 
   /**
    * @requires mode === this.POINTS || mode === this.LINES || mode === this.LINE_LOOP || mode === this.LINE_STRIP || mode === this.TRIANGLES || mode === this.TRIANGLE_STRIP || mode === this.TRIANGLE_FAN
-   * @requires 0 <= first && first <= 2147483647
-   * @requires 0 <= count && count <= 2147483647
-   * @requires 0 <= instanceCount && instanceCount <= 2147483647
+   * @requires 0 <= first && first <= Int32.MAX_VALUE
+   * @requires 0 <= count && count <= Int32.MAX_VALUE
+   * @requires 0 <= instanceCount && instanceCount <= Int32.MAX_VALUE
    */
   drawArraysInstanced(mode: number, first: number, count: number, instanceCount: number): void;
 }
 
 interface WebGLActiveInfo {
-  /** @range 0 2147483647 */
+  /** @range 0 Int32.MAX_VALUE */
   readonly size: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly type: number;
 }
 
 interface WebGLShaderPrecisionFormat {
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly rangeMin: number;
-  /** @range -2147483648 2147483647 */
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly rangeMax: number;
-  /** @range 0 2147483647 */
+  /** @range 0 Int32.MAX_VALUE */
   readonly precision: number;
 }
 
 interface NodeList {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly length: number;
 }
 
 interface HTMLCollection {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly length: number;
 }
 
 interface Response {
-  /** @range 0 65535 */
+  /** @range 0 Uint16.MAX_VALUE */
   readonly status: number;
 }
 
 interface XMLHttpRequest {
-  /** @range 0 65535 */
+  /** @range 0 Uint16.MAX_VALUE */
   readonly status: number;
   /** @range 0 4 */
   readonly readyState: number;
@@ -556,131 +556,131 @@ interface XMLHttpRequest {
 
 // WebGPU 64-bit sizes and source locations must fit in a JavaScript safe integer.
 interface GPUBuffer {
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly size: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly usage: number;
 }
 
 interface GPUTexture {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly width: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly height: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly depthOrArrayLayers: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly mipLevelCount: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly sampleCount: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly usage: number;
 }
 
 interface GPUQuerySet {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly count: number;
 }
 
 interface GPUCompilationMessage {
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly lineNum: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly linePos: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly offset: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly length: number;
 }
 
 interface GPUAdapterInfo {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly subgroupMinSize: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly subgroupMaxSize: number;
 }
 
 interface GPUSupportedLimits {
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxTextureDimension1D: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxTextureDimension2D: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxTextureDimension3D: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxTextureArrayLayers: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxBindGroups: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxBindGroupsPlusVertexBuffers: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxImmediateSize: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxBindingsPerBindGroup: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxDynamicUniformBuffersPerPipelineLayout: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxDynamicStorageBuffersPerPipelineLayout: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxSampledTexturesPerShaderStage: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxSamplersPerShaderStage: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxStorageBuffersPerShaderStage: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxStorageBuffersInVertexStage: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxStorageBuffersInFragmentStage: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxStorageTexturesPerShaderStage: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxStorageTexturesInVertexStage: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxStorageTexturesInFragmentStage: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxUniformBuffersPerShaderStage: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly maxUniformBufferBindingSize: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly maxStorageBufferBindingSize: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly minUniformBufferOffsetAlignment: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly minStorageBufferOffsetAlignment: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxVertexBuffers: number;
-  /** @range 0 9007199254740991 */
+  /** @range 0 Number.MAX_SAFE_INTEGER */
   readonly maxBufferSize: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxVertexAttributes: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxVertexBufferArrayStride: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxInterStageShaderVariables: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxColorAttachments: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxColorAttachmentBytesPerSample: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxComputeWorkgroupStorageSize: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxComputeInvocationsPerWorkgroup: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxComputeWorkgroupSizeX: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxComputeWorkgroupSizeY: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxComputeWorkgroupSizeZ: number;
-  /** @range 0 4294967295 */
+  /** @range 0 Uint32.MAX_VALUE */
   readonly maxComputeWorkgroupsPerDimension: number;
 }
 
 // Use the portable maxComputeWorkgroupsPerDimension limit.
 interface GPUComputePassEncoder {
   /**
-   * @requires 0 <= x && x <= 65535
-   * @requires 0 <= y && y <= 65535
-   * @requires 0 <= z && z <= 65535
+   * @requires 0 <= x && x <= Uint16.MAX_VALUE
+   * @requires 0 <= y && y <= Uint16.MAX_VALUE
+   * @requires 0 <= z && z <= Uint16.MAX_VALUE
    */
   dispatchWorkgroups(x: number, y: number, z: number): void;
 }
@@ -688,30 +688,30 @@ interface GPUComputePassEncoder {
 // Only argument representability is checked. Attachment and buffer bounds depend on encoder state.
 interface GPURenderPassEncoder {
   /**
-   * @requires 0 <= x && x <= 4294967295
-   * @requires 0 <= y && y <= 4294967295
-   * @requires 0 <= width && width <= 4294967295
-   * @requires 0 <= height && height <= 4294967295
+   * @requires 0 <= x && x <= Uint32.MAX_VALUE
+   * @requires 0 <= y && y <= Uint32.MAX_VALUE
+   * @requires 0 <= width && width <= Uint32.MAX_VALUE
+   * @requires 0 <= height && height <= Uint32.MAX_VALUE
    */
   setScissorRect(x: number, y: number, width: number, height: number): void;
 
-  /** @requires 0 <= reference && reference <= 4294967295 */
+  /** @requires 0 <= reference && reference <= Uint32.MAX_VALUE */
   setStencilReference(reference: number): void;
 
   /**
-   * @requires 0 <= vertexCount && vertexCount <= 4294967295
-   * @requires 0 <= instanceCount && instanceCount <= 4294967295
-   * @requires 0 <= firstVertex && firstVertex <= 4294967295
-   * @requires 0 <= firstInstance && firstInstance <= 4294967295
+   * @requires 0 <= vertexCount && vertexCount <= Uint32.MAX_VALUE
+   * @requires 0 <= instanceCount && instanceCount <= Uint32.MAX_VALUE
+   * @requires 0 <= firstVertex && firstVertex <= Uint32.MAX_VALUE
+   * @requires 0 <= firstInstance && firstInstance <= Uint32.MAX_VALUE
    */
   draw(vertexCount: number, instanceCount: number, firstVertex: number, firstInstance: number): void;
 
   /**
-   * @requires 0 <= indexCount && indexCount <= 4294967295
-   * @requires 0 <= instanceCount && instanceCount <= 4294967295
-   * @requires 0 <= firstIndex && firstIndex <= 4294967295
-   * @requires -2147483648 <= baseVertex && baseVertex <= 2147483647
-   * @requires 0 <= firstInstance && firstInstance <= 4294967295
+   * @requires 0 <= indexCount && indexCount <= Uint32.MAX_VALUE
+   * @requires 0 <= instanceCount && instanceCount <= Uint32.MAX_VALUE
+   * @requires 0 <= firstIndex && firstIndex <= Uint32.MAX_VALUE
+   * @requires Int32.MIN_VALUE <= baseVertex && baseVertex <= Int32.MAX_VALUE
+   * @requires 0 <= firstInstance && firstInstance <= Uint32.MAX_VALUE
    */
   drawIndexed(
     indexCount: number,
@@ -724,19 +724,19 @@ interface GPURenderPassEncoder {
 
 interface GPURenderBundleEncoder {
   /**
-   * @requires 0 <= vertexCount && vertexCount <= 4294967295
-   * @requires 0 <= instanceCount && instanceCount <= 4294967295
-   * @requires 0 <= firstVertex && firstVertex <= 4294967295
-   * @requires 0 <= firstInstance && firstInstance <= 4294967295
+   * @requires 0 <= vertexCount && vertexCount <= Uint32.MAX_VALUE
+   * @requires 0 <= instanceCount && instanceCount <= Uint32.MAX_VALUE
+   * @requires 0 <= firstVertex && firstVertex <= Uint32.MAX_VALUE
+   * @requires 0 <= firstInstance && firstInstance <= Uint32.MAX_VALUE
    */
   draw(vertexCount: number, instanceCount: number, firstVertex: number, firstInstance: number): void;
 
   /**
-   * @requires 0 <= indexCount && indexCount <= 4294967295
-   * @requires 0 <= instanceCount && instanceCount <= 4294967295
-   * @requires 0 <= firstIndex && firstIndex <= 4294967295
-   * @requires -2147483648 <= baseVertex && baseVertex <= 2147483647
-   * @requires 0 <= firstInstance && firstInstance <= 4294967295
+   * @requires 0 <= indexCount && indexCount <= Uint32.MAX_VALUE
+   * @requires 0 <= instanceCount && instanceCount <= Uint32.MAX_VALUE
+   * @requires 0 <= firstIndex && firstIndex <= Uint32.MAX_VALUE
+   * @requires Int32.MIN_VALUE <= baseVertex && baseVertex <= Int32.MAX_VALUE
+   * @requires 0 <= firstInstance && firstInstance <= Uint32.MAX_VALUE
    */
   drawIndexed(
     indexCount: number,

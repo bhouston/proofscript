@@ -63,3 +63,15 @@ test.each([
 ])('rejects unproved integer computation %s -> %s', async (from, to) => {
   expect((await check(fixture.replace(from, to))).diagnostics.length).toBeGreaterThan(0);
 });
+
+test('named uintRange includes its exact upper endpoint', async () => {
+  const source = `/** @param {number} n
+ * @requires uintRange(n, Uint32.MAX_VALUE)
+ * @ensures result <= Uint32.MAX_VALUE
+ */
+function identity(n){return n;}`;
+  expect(await check(source)).toEqual({ verified: ['identity'], diagnostics: [] });
+  const bad = await check(source.replace('<=', '<'));
+  expect(bad.diagnostics[0]?.counterexample).toBeDefined();
+  expect((await check(source.replace('Uint32', 'Uint64'))).verified).toEqual([]);
+});

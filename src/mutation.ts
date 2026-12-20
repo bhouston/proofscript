@@ -1,3 +1,4 @@
+import { expandLimits } from './numeric-limits.js';
 import { nullField, absentGuard } from './null-guard.js';
 import type { Accessor } from './accessors.js';
 import { StringToken, stringDefault } from './string-tokens.js';
@@ -35,7 +36,7 @@ function contract(tag: ts.JSDocTag) {
   const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
   if (!singleExpression(value) || /\$/.test(value) || !/^[ \t]+/.test(raw) || !raw.trimStart().startsWith(value))
     throw new Error('Expected a single-line contract expression');
-  const parsed = ts.createSourceFile('contract.js', '(' + value + ')', ts.ScriptTarget.ES2022, true);
+  const parsed = ts.createSourceFile('contract.js', '(' + expandLimits(value) + ')', ts.ScriptTarget.ES2022, true);
   const { parseDiagnostics } = parsed as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
   if (parseDiagnostics.length || parsed.statements.length !== 1 || !ts.isExpressionStatement(parsed.statements[0]!))
     throw new Error('Expected a single contract expression');

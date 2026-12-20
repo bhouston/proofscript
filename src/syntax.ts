@@ -1,3 +1,4 @@
+import { limitEdits } from './numeric-limits.js';
 import ts from 'typescript';
 import type { Diagnostic } from './ir.js';
 
@@ -115,6 +116,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       }
       if (depth || j === i + 1 || !tokens[j])
         return error(keyword.start, 'Expected a complete contract ending in a semicolon');
+      edits.push(...limitEdits(input.slice(keyword.end, tokens[j]!.start), keyword.end));
       edits.push({ start: tokens[j]!.start, end: tokens[j]!.start, text: ')' });
       i = j + 1;
       if (assertion) break;

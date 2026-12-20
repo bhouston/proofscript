@@ -12,7 +12,7 @@ exclusive upper bound on the returned index then proves the byte access safe.
 ```text
 export function pick(c: NodeCrypto, b: Buffer): number
   requires 1 <= b.length && b.length < 281474976710656;
-  ensures 0 <= result && result <= 255;
+  ensures 0 <= result && result <= Uint8.MAX_VALUE;
 {
   return b[c.randomInt(0, b.length)];
 }
