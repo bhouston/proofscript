@@ -35,6 +35,14 @@ function signed(value: IntegerTerm) {
 }
 type Env = Map<string, Term>;
 type Exit = { path: Bool; result: Term };
+export interface GoalEvidence extends Location {
+  /** The violation ruled out, or the consistency check for a precondition. */
+  violation: string;
+  clause?: string;
+  result: 'sat' | 'unsat';
+  method: 'solver' | 'checked-linear-certificate';
+}
+
 interface Query {
   loc: Location;
   message: string;
@@ -818,7 +826,7 @@ class Execution {
     return result;
   }
 
-  async check(fn: Fn): Promise<Diagnostic | undefined> {
+  async check(fn: Fn, goals?: GoalEvidence[]): Promise<Diagnostic | undefined> {
     let path = this.ctx.Bool.val(true);
     const args = fn.params.map(({ name, sort, range }, i): Term => {
       const symbol = 'p' + i;
@@ -874,14 +882,23 @@ class Execution {
       // Alias-sensitive binary64 checks can exceed three seconds on CI.
       // Give isolated proofs more time without relaxing any obligation.
       solver.set('timeout', this.options.isolated ? 10000 : 3000);
+      const record = (q: Query) =>
+        goals?.push({
+          ...q.loc,
+          violation: q.message,
+          result: q.expectSat ? 'sat' : 'unsat',
+          method: requireCertificates && !q.expectSat ? 'checked-linear-certificate' : 'solver',
+        });
       for (const q of this.queries) {
         if ('assume' in q) {
           solver.add(q.assume);
           if (requireCertificates) assumptions.push(q.assume);
           continue;
         }
-        if (!requireCertificates && !q.expectSat && this.hasSqrt && (await fp.booleanContradiction(q.formula)))
+        if (!requireCertificates && !q.expectSat && this.hasSqrt && (await fp.booleanContradiction(q.formula))) {
+          record(q);
           continue;
+        }
         solver.push();
         solver.add(q.formula);
         // Finding one model is enough for a non-vacuity check. Try unit
@@ -902,6 +919,7 @@ class Execution {
             if ((await sample.check()) === 'sat') {
               witness?.release();
               witness = sample.model();
+              record(q);
               solver.pop();
               continue;
             }
@@ -956,6 +974,7 @@ class Execution {
         if (status === 'unsat' && q.expectSat) return { ...q.loc, message: q.message };
         if (requireCertificates && status === 'unsat' && !certifyUnsat([...assumptions, q.formula]))
           return { ...q.loc, message: 'No checked linear certificate for ' + q.message };
+        record(q);
         solver.pop();
       }
     } finally {
@@ -1030,7 +1049,7 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
 export async function solve(
   functions: Fn[],
   options: Options = {},
-  { pass, review }: { pass?: ProofPass; review?: ReviewCase[] } = {},
+  { pass, review, evidence }: { pass?: ProofPass; review?: ReviewCase[]; evidence?: Map<string, GoalEvidence[]> } = {},
 ): Promise<Report> {
   const ctx = await getContext();
   const report: Report = { verified: [], diagnostics: [] };
@@ -1054,13 +1073,15 @@ export async function solve(
         if (!(await visit(callee))) throw new Unsupported(loc, 'Unverified callee ' + name);
         if (pass) inputs.push(proofs.get(callee)!);
       }
-      const check = () => new Execution(ctx, functions, options).check(fn);
+      const goals: GoalEvidence[] | undefined = evidence && [];
+      const check = () => new Execution(ctx, functions, options).check(fn, goals);
       const { diagnostic, proof } = pass
         ? await pass.prove(fn, inputs, check)
         : { diagnostic: await check(), proof: undefined };
       if (proof) proofs.set(fn, proof);
       if (diagnostic) report.diagnostics.push(diagnostic);
       else {
+        if (goals) evidence!.set(fn.name, goals);
         report.verified.push(fn.name);
         checked.set(fn, true);
         return true;
