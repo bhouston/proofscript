@@ -1,0 +1,176 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { compile, verify } from '../packages/core/src/verify.js';
+
+// Compound assignment, statement-level ++/-- and same-sort loose equality are
+// desugared to forms the checker already supports; each must keep every
+// obligation of the long form.
+const dir = mkdtempSync(join(tmpdir(), 'rattle-compound-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+function fixture(text: string, ext: string) {
+  const file = join(dir, 'input' + ++id + '.' + ext);
+  writeFileSync(file, text);
+  return file;
+}
+const prelude = "import { ensures, requires } from '@rattlescript/core';\n";
+async function check(body: string, numericMode?: 'float64' | 'mixed', ext = 'ts') {
+  const report = await verify([fixture((ext === 'ts' ? prelude : '') + body, ext)], numericMode ? { numericMode } : {});
+  return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
+}
+
+const overflow = (update: string) => `
+    export function ok(a: number, y: number): number {
+      requires(a >= -100 && a <= 100 && y >= -100 && y <= 100);
+      let x = a; ${update};
+      return x;
+    }
+    export function unsafe(a: number, y: number): number { let x = a; ${update}; return x; }`;
+
+test.each([
+  ['x -= y', 'x = x - y'],
+  ['x *= y', 'x = x * y'],
+  ['x += y', 'x = x + y'],
+  ['x++', 'x = x + 1'],
+  ['++x', 'x = x + 1'],
+  ['x--', 'x = x - 1'],
+  ['--x', 'x = x - 1'],
+])('safe-integer %s keeps the overflow obligation of %s', async (short, long) => {
+  const compact = await check(overflow(short));
+  expect(compact).toEqual(await check(overflow(long)));
+  expect(compact).toEqual({ verified: ['ok'], messages: ['Unsafe integer arithmetic'] });
+});
+
+test('flags decrements below MIN_SAFE_INTEGER and increments above MAX_SAFE_INTEGER', async () => {
+  for (const [bound, update] of [
+    ['-9007199254740991', 'x -= 1'],
+    ['-9007199254740991', 'x--'],
+    ['9007199254740991', 'x++'],
+    ['9007199254740991', '++x'],
+  ])
+    expect(
+      await check(`export function f(a: number): number { requires(a === ${bound}); let x = a; ${update}; return x; }`),
+    ).toEqual({ verified: [], messages: ['Unsafe integer arithmetic'] });
+});
+
+test('bigint compound updates are exact', async () => {
+  expect(
+    await check(`
+    export function ok(a: bigint, y: bigint): bigint { ensures((r: bigint) => r === (a - y + 1n) * 2n); let x = a; x -= y; x++; x *= 2n; return x; }
+    export function wrong(a: bigint): bigint { ensures((r: bigint) => r === a); let x = a; x--; return x; }`),
+  ).toEqual({ verified: ['ok'], messages: ['Postcondition failed'] });
+});
+
+test('float64 updates keep signed-zero and rounding semantics', async () => {
+  const result = await check(
+    `
+    export function minusZero(a: number): number { ensures((r: number) => Object.is(r, a)); let x = a; x -= 0; return x; }
+    export function plusZero(a: number): number { ensures((r: number) => Object.is(r, a)); let x = a; x += 0; return x; }
+    export function increment(a: number): number { ensures((r: number) => r !== a); let x = a; x++; return x; }
+    export function parameter(a: number): number { ensures((r: number) => r === a * 0.5 || a !== a); a *= 0.5; return a; }`,
+    'float64',
+  );
+  // -0 + 0 is +0 and x + 1 === x for large or infinite x, so both of those must fail.
+  expect(result).toEqual({
+    verified: ['minusZero', 'parameter'],
+    messages: ['Postcondition failed', 'Postcondition failed'],
+  });
+});
+
+test('integer refinements are rechecked after compound and step updates', async () => {
+  const result = await check(
+    `function below() {
+  /** @type {uint8} */
+  let x = 0;
+  x -= 1;
+  return x;
+}
+function above() {
+  /** @type {uint8} */
+  let x = 255;
+  x++;
+  return x;
+}
+function ok() {
+  /** @type {uint8} */
+  let x = 255;
+  x--;
+  return x;
+}`,
+    undefined,
+    'js',
+  );
+  expect(result).toEqual({
+    verified: ['ok'],
+    messages: ['Type invariant failed: uint8', 'Type invariant failed: uint8'],
+  });
+});
+
+test('loop counters can use ++', async () => {
+  expect(
+    await check(`export function count(n: number): number {
+      requires(n >= 0 && n <= 1000);
+      ensures((r: number) => r === n);
+      let i = 0;
+      while (i < n) { i++; }
+      return i;
+    }`),
+  ).toEqual({ verified: ['count'], messages: [] });
+});
+
+test('loose equality between same-sort primitives is strict equality', async () => {
+  expect(
+    await check(`
+    export function ne(a: number, b: number): boolean { ensures((r: boolean) => r === (a !== b)); return a != b; }
+    export function big(a: bigint, b: bigint): boolean { ensures((r: boolean) => r === (a === b)); return a == b; }
+    export function flag(a: boolean, b: boolean): boolean { ensures((r: boolean) => r === !(a === b)); return a != b; }
+    export function wrong(a: number, b: number): boolean { ensures((r: boolean) => r); return a == b; }`),
+  ).toEqual({ verified: ['ne', 'big', 'flag'], messages: ['Postcondition failed'] });
+  expect(
+    await check(`export function nan(a: number): boolean { ensures((r: boolean) => r); return a == a; }`, 'float64'),
+  ).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test.each([
+  ['export function f(a: number, b: bigint): boolean { return a == b; }', 'have no overlap'],
+  ['export function f(a: number, b: string): boolean { return a == b; }', 'have no overlap'],
+  ['export function f(a: number): boolean { return a == null; }', 'Unsupported expression'],
+  ['export function f(a: number): number { let x = a; let y = 0; y = x++; return y; }', 'Unsupported expression'],
+  ['export function f(a: number): number { let x = a; x /= 2; return x; }', 'Unsupported division'],
+  ['export function f(a: number): number { a -= 1; return a; }', 'Assignment only supported for let locals'],
+])('still rejects %s', async (body, message) => {
+  const { verified, messages } = await check(body);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('RattleScript compound updates verify and emit runnable JavaScript', async () => {
+  const result = await compile([
+    fixture(
+      `export function step(a: number, y: number): number
+  requires a >= 0 && a <= 10 && y >= 0 && y <= 10;
+  ensures result === (a != y ? 2 * (a - y + 1) : 1);
+{
+  let x = a;
+  x -= y;
+  x++;
+  if (a != y) { x *= 2; }
+  return x;
+}`,
+      'rts',
+    ),
+  ]);
+  expect(result.diagnostics).toEqual([]);
+  const { step } = await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(result.outputs[0]!.javascript)
+  );
+  for (const [a, y] of [
+    [0, 0],
+    [10, 0],
+    [3, 7],
+    [7, 7],
+  ])
+    expect(step(a, y)).toBe(a != y ? 2 * (a - y + 1) : 1);
+});
