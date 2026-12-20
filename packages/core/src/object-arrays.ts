@@ -1,3 +1,4 @@
+import { validArrayLength } from './verified-es.js';
 import ts from 'typescript';
 import type { ClassRef } from './methods.js';
 
@@ -24,7 +25,7 @@ export class ObjectArrays {
     if (!owner) return;
     const width = Number(right.text);
     const root = owner + '$' + base.name.text;
-    if (!Number.isInteger(width) || width < 0 || width > 0xffffffff) throw new Error('Invalid object array length');
+    if (!validArrayLength(width, true)) throw new Error('Invalid object array length');
     if (this.widths.has(root) && this.widths.get(root) !== width) throw new Error('Conflicting object array lengths');
     this.widths.set(root, width);
   }

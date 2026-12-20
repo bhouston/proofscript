@@ -1,4 +1,5 @@
 import { fitsWindow } from './verified-ranges.js';
+import { roundStoreValue } from './verified-rounding.js';
 // Executable reference semantics for aligned, homogeneous fixed-length
 // views. Use one store per backing buffer. Positions in the store are bytes.
 const formats: Record<ViewFormat, { bytes: number; signed: boolean }> = {
@@ -49,7 +50,7 @@ export class TypedStore {
   write(byte: number, value: number, normalized = false) {
     checkRange(byte, this.bytes, this.byteLength);
     if (byte % this.bytes) throw new RangeError('Unaligned write');
-    if (this.format === 'Float32') value = Math.fround(value);
+    if (this.format === 'Float32') value = roundStoreValue(value);
     else if (this.format !== 'Float64') {
       const { signed } = formats[this.format];
       const modulus = 2 ** (8 * this.bytes);

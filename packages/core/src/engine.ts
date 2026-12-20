@@ -1011,7 +1011,7 @@ class Execution {
     try {
       // Alias-sensitive binary64 checks can exceed three seconds on CI.
       // Give isolated proofs more time without relaxing any obligation.
-      const budget = this.options.isolated ? 10000 : 3000;
+      const budget = this.options.queryTimeoutMs ?? (this.options.isolated ? 10000 : 3000);
       solver.set('timeout', budget);
       let goal = 0;
       const record = async (q: Query) =>

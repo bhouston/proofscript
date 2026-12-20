@@ -1,3 +1,4 @@
+import { possibleUnderflow, possibleCancellation } from './verified-es.js';
 import { predicate, rank, type BoundContract } from './error-budget.js';
 export type { BoundContract } from './error-budget.js';
 import ts from 'typescript';
@@ -27,7 +28,7 @@ export interface BoundResult {
 }
 
 const tiny = Number.MIN_VALUE;
-const normal = 2 ** -1022;
+
 const largest = Number.MAX_VALUE;
 function hull(values: number[]): Binary64Range {
   const ordered = values.filter((x) => !Number.isNaN(x));
@@ -120,13 +121,8 @@ export function verifyBounds(
           if (op === '/' && y === 0) possible.add('division-by-zero');
           if (!Number.isFinite(x) || !Number.isFinite(y) || (op === '/' && y === 0)) continue;
           if (!Number.isFinite(value)) possible.add('overflow');
-          if ((op === '*' || op === '/') && x !== 0 && y !== 0 && Math.abs(value) < normal) possible.add('underflow');
-          if (
-            ((op === '+' && Math.sign(x) === -Math.sign(y)) || (op === '-' && Math.sign(x) === Math.sign(y))) &&
-            x !== 0 &&
-            y !== 0
-          )
-            possible.add('cancellation');
+          if ((op === '*' || op === '/') && possibleUnderflow(x, y, value)) possible.add('underflow');
+          if ((op === '+' || op === '-') && possibleCancellation(x, y, op === '-')) possible.add('cancellation');
         }
       return hull(results);
     }

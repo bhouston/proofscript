@@ -1,3 +1,4 @@
+import { validArrayLength, validMatrixIndex, validLoopCount } from './verified-es.js';
 import ts from 'typescript';
 import type { Aliases } from './alias.js';
 
@@ -51,8 +52,7 @@ export class MatrixStorage {
     else return;
     if (!objects.has(owner)) return;
     const width = Number(right.text);
-    if (!Number.isInteger(width) || width < 1 || width > 0xffffffff)
-      throw new Error('Expected a positive JavaScript array length');
+    if (!validArrayLength(width, false)) throw new Error('Expected a positive JavaScript array length');
     if (this.widths.has(owner) && this.widths.get(owner) !== width) throw new Error('Conflicting elements lengths');
     this.widths.set(owner, width);
   }
@@ -82,7 +82,7 @@ export class MatrixStorage {
     };
     if (!width || access.questionDotToken) throw new Error('Expected a fixed numeric array');
     const index = value(access.argumentExpression);
-    if (!Number.isInteger(index) || index < 0 || index >= width) throw new Error('Matrix element index out of bounds');
+    if (!validMatrixIndex(index, width)) throw new Error('Matrix element index out of bounds');
     return String(index);
   }
 
@@ -137,7 +137,7 @@ export function unrollLoop(loop: ts.ForStatement, bound: (target: ts.Expression)
   const { count, limit } = ts.isNumericLiteral(condition.right)
     ? { count: Number(condition.right.text), limit: undefined }
     : bound(condition.right);
-  if (!Number.isInteger(count) || count < 1 || count > 64) throw new Error('Expected a loop bound from 1 to 64');
+  if (!validLoopCount(count)) throw new Error('Expected a loop bound from 1 to 64');
   const test = statement.statements.at(-1);
   if (
     statement.statements.length === 1 &&

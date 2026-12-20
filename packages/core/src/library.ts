@@ -67,7 +67,7 @@ function validIntrinsic(receiver: string, key: string, member: ts.MethodSignatur
   if (ts.isPropertySignature(member))
     return (
       receiver === 'NumberConstructor' &&
-      ['MAX_SAFE_INTEGER', 'MIN_SAFE_INTEGER'].includes(key) &&
+      ['MAX_SAFE_INTEGER', 'MIN_SAFE_INTEGER', 'MAX_VALUE', 'MIN_VALUE'].includes(key) &&
       member.type?.kind === ts.SyntaxKind.NumberKeyword &&
       member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
     );
@@ -93,7 +93,7 @@ function validIntrinsic(receiver: string, key: string, member: ts.MethodSignatur
     );
   }
   return (
-    ['abs', 'floor', 'ceil', 'round', 'sign', 'trunc', 'imul', 'clz32'].includes(key) &&
+    ['abs', 'fround', 'floor', 'ceil', 'round', 'sign', 'trunc', 'imul', 'clz32'].includes(key) &&
     args.length === (key === 'imul' ? 2 : 1) &&
     args.every((arg) => numericParameter(arg))
   );

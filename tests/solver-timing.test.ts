@@ -22,3 +22,16 @@ test('reports attempts and reuses completed proofs even with a different trace l
   });
   expect(warm.reused).toBe(cold.checked);
 });
+
+test('explicit solver budgets apply to main queries and invalidate session reuse', async () => {
+  const session = createVerificationSession();
+  const paths = ['examples/native/samples.rts'];
+  for (const queryTimeoutMs of [5000, 6000]) {
+    const events: QueryTiming[] = [];
+    const result = await session.verify(paths, { queryTimeoutMs, onQuery: (e) => events.push(e) });
+    expect(result.diagnostics).toEqual([]);
+    expect(events.some((e) => e.timeoutMs === queryTimeoutMs)).toBe(true);
+  }
+  for (const queryTimeoutMs of [0, -1, 1.5, NaN, Infinity, 2147483648])
+    await expect(session.verify(paths, { queryTimeoutMs })).rejects.toThrow('queryTimeoutMs');
+});

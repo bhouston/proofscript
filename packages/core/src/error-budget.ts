@@ -1,3 +1,5 @@
+import { validBounds, validBudget, inBounds } from './verified-es.js';
+
 /** Required finiteness, inclusive bounds or error budget. */
 export type BoundContract =
   | {
@@ -52,12 +54,11 @@ export function predicate(contract: BoundContract) {
   if (contract.kind === 'finite') return Number.isFinite;
   if (contract.kind === 'between') {
     const { min, max } = contract;
-    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) throw new Error('Expected ordered finite bounds');
-    return (x: number) => min <= x && x <= max;
+    if (!validBounds(min, max)) throw new Error('Expected ordered finite bounds');
+    return (x: number) => inBounds(x, min, max);
   }
   const { reference, tolerance, kind } = contract;
-  if (!Number.isFinite(reference) || !Number.isFinite(tolerance) || tolerance < 0)
-    throw new Error('Expected finite reference and finite nonnegative tolerance');
+  if (!validBudget(reference, tolerance)) throw new Error('Expected finite reference and finite nonnegative tolerance');
   if (kind === 'ulp') {
     if (!Number.isSafeInteger(tolerance)) throw new Error('Expected a safe integer ULP tolerance');
     return (x: number) => Number.isFinite(x) && abs(rank(x) - rank(reference)) <= BigInt(tolerance);
