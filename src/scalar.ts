@@ -46,7 +46,7 @@ export function scalar(
   expression: (node: ts.Expression) => Typed,
   fail: (node: ts.Node, message: string) => never,
 ): Typed | undefined {
-  function common(a: Sort, b: Sort, node: ts.Node): Sort {
+  function common(a: Sort, b: Sort): Sort {
     if (a === b) return a;
     if (numeric(a) && numeric(b)) return 'float64';
     fail(node, `Expected ${a}, got ${b}`);
@@ -89,7 +89,7 @@ export function scalar(
     if (!op) fail(node.operatorToken, 'Unsupported binary operator');
     const a = expression(node.left),
       b = expression(node.right);
-    let sort = common(a.sort, b.sort, node);
+    let sort = common(a.sort, b.sort);
     if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
       fail(node, `Invalid operands for ${op}`);
     }
@@ -112,7 +112,7 @@ export function scalar(
     const test = expected(node.condition, 'boolean');
     const a = expression(node.whenTrue),
       b = expression(node.whenFalse);
-    const sort = common(a.sort, b.sort, node);
+    const sort = common(a.sort, b.sort);
     const yes = convert(a, sort, node.whenTrue, fail),
       other = convert(b, sort, node.whenFalse, fail);
     return { sort, expr: { loc, kind: 'conditional', test, yes, else: other } };
