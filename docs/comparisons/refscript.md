@@ -1,0 +1,30 @@
+# ProofScript and RefScript
+
+[RefScript](https://github.com/UCSD-PL/refscript) is a research checker for TypeScript. Its strongest lesson for ProofScript is how to **infer routine loop bounds** while leaving the programmer in charge of what a function promises. ProofScript at `4abf229` already supports [scalar refinements](../../examples/native/byte.pts) such as a byte constrained to the range 0 through 255. RefScript also lets a refinement refer to another argument, so an index can carry information about which array it belongs to.
+
+## Which facts should a programmer have to write?
+
+Consider a loop that walks an array from left to right. In the [Refined TypeScript paper’s reduce example](https://ranjitjhala.github.io/static/refinement_types_for_typescript.pdf#page=4), the callback expects an index valid for the array being reduced. The checker tracks the initial and updated values of the loop counter separately. It generates constraints at the point where those values meet on successive iterations. Solving them and using the loop guard lets it establish that the index passed to the callback is in bounds. The author supplies the callback contract and the checker works out the local arithmetic.
+
+In [ProofScript’s findNonzero](../../examples/native/scan.pts), the programmer writes both of these clauses.
+
+```text
+invariant 0 <= index && index <= items.length;
+decreases items.length - index;
+```
+
+The distinction between `<=` and `<` matters. An empty array starts with the counter equal to the length. An all-zero array ends there. Only inside the guarded read must the index be strictly smaller. A suggestion based on copying the guard verbatim would fail on both cases.
+
+ProofScript’s explicit clauses give a reviewer a short explanation of why the scan stays in range and terminates. The [engine](../../src/engine.ts) checks the invariant on entry and after an iteration, and checks progress separately. The cost shows up when porting a collection of ordinary loops. The [frontend](../../src/frontend.ts) rejects a missing invariant before the solver can help. RefScript’s inference reduces that burden, though proving an access safe leaves termination as a separate question.
+
+## When is a length stable?
+
+A read-only view can still refer to an array that another reference can shrink. [RefScript’s array interface](https://goto.ucsd.edu/~pvekris/docs/pvekris-thesis.pdf#page=130) distinguishes read-only access from immutability. The latter permits a precise relationship between the length property and the array’s logical length. This distinction guards against stale bounds, but also makes it harder to verify a scan over a shared mutable collection.
+
+[ProofScript assumes dense, stable arrays](../../README.md#what-is-checked) for the scan. This keeps the contract small and works well for synchronous code with controlled inputs. If support expands to arbitrary callbacks, a callback that removes the last element could invalidate an earlier length check. Any inference feature needs to respect that limit.
+
+## Action items for ProofScript
+
+1. **Suggest simple bounds first.** For a zero-based counter incremented by one under a strict length guard, suggest the inclusive invariant above. Test the empty, all-zero and early-exit cases. Keep the termination measure explicit.
+2. **Verify every suggestion.** Reuse the existing entry and preservation checks before displaying a candidate. Change the increment to two and confirm that the suggestion disappears because the counter can overshoot.
+3. **Track stability across calls.** Before extending inference to callbacks, record which array each bound depends on. Test that a call capable of shrinking an alias blocks reuse of the bound until a fresh check establishes it.
