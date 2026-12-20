@@ -34,18 +34,18 @@ function combine(a: Row, b: Row, scaleA = 1n, scaleB = 1n): Row {
 
 // Bounded Fourier-Motzkin elimination finds candidate weights. Incomplete
 // over integers (e.g. 2*x = 1), so absence of a witness must fail closed.
-function refute(rows: Row[], spend: () => void): boolean {
+function refute(rows: Row[], spend: () => void): string[] | undefined {
   let pool = rows.map((row, i) => ({ row, weights: new Map([[i, 1n]]) }));
   while (pool.length) {
     const pivot = pool[0].row;
     const variable = [...pivot.keys()].find((key) => key !== constant);
     if (variable === undefined) {
       const { weights } = pool.shift()!;
-      if ((pivot.get(constant) ?? 0n) < 0n)
-        return checkWitness(
-          rows,
-          rows.map((_, i) => weights.get(i) ?? 0n),
-        );
+      if ((pivot.get(constant) ?? 0n) < 0n) {
+        const result = rows.map((_, i) => weights.get(i) ?? 0n);
+        if (checkWitness(rows, result)) return result.map(String);
+        throw new Uncertified();
+      }
       continue;
     }
     const coefficient = (item: (typeof pool)[number]) => item.row.get(variable) ?? 0n;
@@ -62,7 +62,6 @@ function refute(rows: Row[], spend: () => void): boolean {
     }
     pool = next;
   }
-  return false;
 }
 
 // Translate the original query, never a solver-simplified formula. Each
@@ -90,7 +89,7 @@ function compare(a: Row, b: Row, op: Op, neg: boolean): Cases {
   }
 }
 
-export function certifyUnsat(formulas: Bool[]): boolean {
+function translate<T>(formulas: Bool[], finish: (branches: Cases, spend: () => void) => T): T | undefined {
   let budget = 10000;
   function spend() {
     if (--budget < 0) throw new Uncertified();
@@ -159,9 +158,87 @@ export function certifyUnsat(formulas: Bool[]): boolean {
         );
       branches = and(branches, [...arm(false), ...arm(true)]);
     }
-    return branches.every((rows) => refute(rows, spend));
+    return finish(branches, spend);
   } catch (error) {
-    if (error instanceof Uncertified) return false;
+    if (error instanceof Uncertified) return;
     throw error;
+  }
+}
+
+function generate(formulas: Bool[]) {
+  return translate(formulas, (branches, spend) =>
+    branches.map((rows) => {
+      const weights = refute(rows, spend);
+      if (!weights) throw new Uncertified();
+      return weights;
+    }),
+  );
+}
+
+export function certifyUnsat(formulas: Bool[]): boolean {
+  return generate(formulas) !== undefined;
+}
+
+interface Goal {
+  file: string;
+  name: string;
+  goal: number;
+  formulas: string[];
+}
+type Step = Goal & ({ rule: 'feasibility' } | { rule: 'linear-combination'; weights: string[][] });
+export interface LinearProof {
+  format: 'rattlescript-linear-v1';
+  steps: Step[];
+}
+
+// The recording never supplies a row, a branch count or a premise to the
+// verifier. Rebuild all of them from the unsimplified symbolic query.
+export class ProofTape {
+  private cursor = 0;
+  readonly recording: LinearProof = { format: 'rattlescript-linear-v1', steps: [] };
+  constructor(readonly replay?: LinearProof) {}
+  get remaining() {
+    return (this.replay?.steps.length ?? 0) - this.cursor;
+  }
+
+  step(file: string, name: string, goal: number, formulas: Bool[], feasible: boolean): string | undefined {
+    const expected: Goal = { file, name, goal, formulas: formulas.map((f) => f.sexpr()) };
+    if (!this.replay) {
+      if (feasible) this.recording.steps.push({ ...expected, rule: 'feasibility' });
+      else {
+        const weights = generate(formulas);
+        if (!weights) return 'Unsupported linear proof step or certificate search limit';
+        this.recording.steps.push({ ...expected, rule: 'linear-combination', weights });
+      }
+      return;
+    }
+    const step = this.replay.steps[this.cursor++];
+    if (!step) return 'Missing proof step';
+    if (step.rule !== (feasible ? 'feasibility' : 'linear-combination')) return 'Unsupported or unexpected proof step';
+    if (
+      step.file !== file ||
+      step.name !== name ||
+      step.goal !== goal ||
+      !Array.isArray(step.formulas) ||
+      step.formulas.length !== expected.formulas.length ||
+      expected.formulas.some((s, i) => step.formulas[i] !== s)
+    )
+      return 'Stale proof step (goal or premises changed)';
+    if (step.rule === 'feasibility') return; // The engine still checks satisfiability.
+    const valid = translate(formulas, (branches) => {
+      if (!Array.isArray(step.weights) || branches.length !== step.weights.length) return false;
+      return branches.every((rows, i) => {
+        const weights = step.weights[i];
+        if (!Array.isArray(weights) || weights.length !== rows.length) return false;
+        const parsed: bigint[] = [];
+        for (const weight of weights) {
+          if (typeof weight !== 'string' || weight.length > 1234 || !/^(0|[1-9]\d*)$/.test(weight)) return false;
+          parsed.push(BigInt(weight));
+        }
+        return checkWitness(rows, parsed);
+      });
+    });
+    if (valid === undefined) return 'Unsupported linear proof step or translation limit';
+    if (!valid) return 'Invalid linear proof weights';
   }
 }
