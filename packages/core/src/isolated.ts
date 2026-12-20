@@ -8,7 +8,7 @@ import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
 import { stringDefault } from './string-tokens.js';
 import ts from 'typescript';
 import { bufferSource } from './buffers.js';
-import { Methods, hasMethodCall, checkBindings, namedType } from './methods.js';
+import { Methods, scalarDefault, hasMethodCall, checkBindings, namedType } from './methods.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import type { Parsed } from './syntax.js';
@@ -50,6 +50,7 @@ function methodSource(
     const init = param.initializer;
     if (
       init &&
+      !scalarDefault(param) &&
       !stringDefault(param, tokens) &&
       !(
         readsCell(body) &&

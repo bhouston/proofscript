@@ -1,0 +1,115 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { suggestProperties } from '../packages/core/src/verify.js';
+import { inspectProperties } from '../packages/core/src/properties.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-properties-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+function fixture(input: string) {
+  const file = join(dir, 'case.js');
+  writeFileSync(file, input);
+  return file;
+}
+const params = `/**
+ * @param {number} a
+ * @param {number} b
+ * @param {number} t
+ * @return {number}
+`;
+test('suggests and checks bounds and endpoint properties independently', async () => {
+  const input =
+    params +
+    ' */ function clamp(a,b,t){return Math.max(b,Math.min(a,t));}\n' +
+    params +
+    ' */ function lerp(a,b,t){return a;}';
+  const file = fixture(input);
+  const suggestions = await suggestProperties(file);
+  expect(suggestions.map((s) => [s.name, s.status])).toEqual([
+    ['clamp', 'proved'],
+    ['lerp', 'proved'],
+    ['lerp', 'refuted'],
+  ]);
+  expect(readFileSync(file, 'utf8')).toBe(input);
+  expect(await suggestProperties(fixture('function clamp(x){return x;}'))).toEqual([]);
+});
+test('a preexisting failure is not evidence against a suggestion', async () => {
+  const input = params + ' * @ensures result !== a\n */ function lerp(a,b,t){return a;}';
+  expect((await suggestProperties(fixture(input))).map((s) => s.status)).toEqual(['inconclusive', 'inconclusive']);
+});
+test('a successful probe cannot establish a general property', async () => {
+  const inputs: string[] = [];
+  const result = await inspectProperties(
+    'probe.js',
+    params + ' */ function inverseLerp(a,b,t){return a;}',
+    async (input) => {
+      inputs.push(input);
+      return {
+        verified: ['inverseLerp'],
+        diagnostics:
+          inputs.length === 1 ? [] : [{ file: 'probe.js', line: 1, column: 1, message: 'Inconclusive solver result' }],
+      };
+    },
+  );
+  expect(inputs[0]).toContain('@requires');
+  expect(inputs[1]).not.toContain('@requires');
+  expect(result[0]?.status).toBe('inconclusive');
+});
+test('suggestions use vector widths and actual buffer writes and identify relational checks', async () => {
+  const file = fixture(`class Vector2{
+ /** @param {Vector2} v
+  * @return {Vector2} */
+ copy(v){this.x=v.x;this.y=v.y;return this;}
+ normalize(){} clone(){} add(v){return v;}
+ /** @param {Array<number>} array
+  * @param {number} offset
+  * @return {Array<number>}
+  * @requires offset === 0
+  * @requires array.length === 3
+  * @ensures result === array
+  */
+ toArray(array,offset){array[offset]=this.x;array[offset+1]=this.y;return array;}
+ }
+ class Matrix3 { transpose(){} invert(){} }
+ class Sphere { containsPoint(p){return p.x<this.radius;} }
+ class Box2 { getCenter(t){return t.addVectors(this.min,this.max);} }
+ class Other { toArray(buffer){return buffer;} write(values){values[0]=1;} }`);
+  const suggestions = await suggestProperties(file);
+  expect(suggestions.filter((s) => s.status === 'proved').map((s) => s.property)).toEqual([
+    'Object.is(this.x, old(v.x))',
+    'Object.is(this.y, old(v.y))',
+    'Object.is(array[2], old(array[2]))',
+  ]);
+  expect(suggestions.filter((s) => s.status === 'unsupported').map((s) => s.name)).toEqual([
+    'Vector2.normalize',
+    'Vector2.clone',
+    'Vector2.add',
+    'Vector2.toArray',
+    'Matrix3.transpose',
+    'Matrix3.invert',
+    'Sphere.containsPoint',
+    ...Array(2).fill('Box2.getCenter'),
+    'Other.write',
+  ]);
+});
+test('rejects non-JavaScript paths', async () => {
+  await expect(suggestProperties('example.ts')).rejects.toThrow('JavaScript');
+});
+
+test('an accidental extra write violates the independent frame', async () => {
+  const file = fixture(`class Vector2 {
+ /** @param {Array<number>} a
+  * @param {number} i
+  * @return {Array<number>}
+  * @requires i === 0
+  * @requires a.length === 3
+  * @ensures result === a
+  */
+ toArray(a,i){a[i]=this.x;a[i+1]=this.y;a[i+2]=1;return a;}
+}`);
+  expect((await suggestProperties(file))[0]).toMatchObject({
+    status: 'refuted',
+    property: 'Object.is(a[2], old(a[2]))',
+  });
+});
