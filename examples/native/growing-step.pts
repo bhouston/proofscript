@@ -1,0 +1,26 @@
+// The same proof works for bigint and readonly record contexts.
+function twiceWith<T>(step: GrowingStep<T>, n: bigint, context: T): bigint
+  ensures result > n + 1n;
+{
+  return step(step(n, context), context);
+}
+
+function addSquare(n: bigint, delta: bigint): bigint {
+  return n + delta * delta + 1n;
+}
+
+function addOffset(n: bigint, amount: { readonly offset: bigint }): bigint {
+  return n + amount.offset * amount.offset + 1n;
+}
+
+export function scalarStep(n: bigint, delta: bigint): bigint
+  ensures result > n + 1n;
+{
+  return twiceWith(addSquare, n, delta);
+}
+
+export function recordStep(n: bigint, delta: bigint): bigint
+  ensures result > n + 1n;
+{
+  return twiceWith(addOffset, n, { offset: delta });
+}

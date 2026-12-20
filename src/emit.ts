@@ -3,6 +3,7 @@ import ts from 'typescript';
 
 const markers = new Set([
   'IncreasingBigInt',
+  'GrowingStep',
   'int',
   'float64',
   'float32',
