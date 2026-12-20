@@ -263,13 +263,40 @@ class Execution {
         const a = evaluate(e.left);
         if (e.op === '&&' || e.op === '||') {
           const left = predicate(a, loc);
-          const right = predicate(evaluate(e.right, path.and(e.op === '&&' ? left : left.not())), loc);
+          let right = predicate(evaluate(e.right, path.and(e.op === '&&' ? left : left.not())), loc);
+          // In a guarded property (t !== 0 || ...), the second operand can
+          // use the known value of t. Keep the original guard on all paths.
+          const guard = e.left;
+          if (
+            guard.kind === 'binary' &&
+            guard.op === (e.op === '||' ? '!==' : '===') &&
+            guard.left.kind === 'var' &&
+            guard.right.kind === 'literal' &&
+            guard.right.floating &&
+            (guard.right.value === 0 || guard.right.value === 1)
+          ) {
+            const term = env.get(guard.left.name);
+            if (term?.sort === 'float64') right = fp.specialize(right, term.z, guard.right.value);
+          }
           return bool(e.op === '&&' ? left.and(right) : left.or(right));
         }
         const b = evaluate(e.right);
         if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
+          // Structural equality lets the solver propagate literal inputs.
+          // Strict equality admits either signed zero and never matches NaN.
+          if ((e.op === '===' || e.op === '!==') && e.right.kind === 'literal' && e.right.floating) {
+            const equal = Number.isNaN(e.right.value)
+              ? this.ctx.Bool.val(false)
+              : e.right.value === 0
+                ? a.z.isZero()
+                : a.z.eq(b.z);
+            return bool(e.op === '===' ? equal : equal.not());
+          }
+          // Avoid bit-blasting a complete binary64 product for a sign check.
+          if (e.op === '>=' && a.nonnegativeOrNaN && b.z.eqIdentity(this.ctx.Float.zero(this.ctx.Float.sort64())))
+            return bool(fp.classify('isNaN', a).not());
           const test = fp.compare(e.op, a.z, b.z);
           if (test) {
             // In the safe-integer case use the same projection as a later
@@ -284,7 +311,7 @@ class Execution {
             }
             return bool(test);
           }
-          const result = fp.arithmetic(this.ctx, e.op, a.z, b.z);
+          const result = fp.arithmetic(this.ctx, e.op, a, b);
           if (result && e.op === '/' && a.integer && b.integer) {
             // The largest finite quotient of two safe integers has magnitude
             // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
@@ -364,8 +391,11 @@ class Execution {
             if (term.sort !== 'float64') throw new Unsupported(loc, 'Expected binary64 operands');
             return term.z;
           });
+          if (e.method === 'sqrt') return fp.sqrt(terms[0]);
           const value = e.method === 'fround' ? fp.fround(args[0]) : fp.math(this.ctx, e.method, args);
           if (!value) throw new Unsupported(loc, 'Unsupported float64 Math.' + e.method);
+          if (e.method === 'abs')
+            return { ...fp.floating(value), nonnegativeOrNaN: true, nanCondition: fp.classify('isNaN', terms[0]) };
           return fp.floating(value);
         }
         const integers = terms.map((term) => {
@@ -621,6 +651,10 @@ class Execution {
     }
     path = this.preconditions(spec, env, path, loc);
     if (spec.sort === 'void') return;
+    if (spec.name === 'Math.sqrt' && spec.sort === 'float64' && spec.params.length === 1) {
+      const value = env.get(spec.params[0].name);
+      if (value?.sort === 'float64') return fp.sqrt(value);
+    }
     const result = this.symbol(this.termSort(spec.sort), 'external' + this.fresh++);
     if (result.sort === 'number') this.queries.push({ assume: path.implies(safe(result.z)) });
     env.set('result', result);
@@ -707,13 +741,20 @@ class Execution {
         this.queries.push({ assume: path.implies(test) });
         continue;
       }
-      const test = predicate(this.expr(post.expr, scope, path), post.expr.loc);
-      this.queries.push({
-        loc: post.expr.loc,
-        message: post.refinement ? 'Return type invariant failed: ' + post.refinement : 'Postcondition failed',
-        formula: path.and(test.not()),
-        result,
-      });
+      // Keep expensive floating-point arithmetic on its own return path.
+      // A guard proving an endpoint result should not need to solve a division
+      // on another path. Calls still receive the merged result above.
+      const cases = result.sort === 'float64' ? exits : [{ path, result }];
+      for (const exit of cases) {
+        scope.set(post.result, exit.result);
+        const test = predicate(this.expr(post.expr, scope, exit.path), post.expr.loc);
+        this.queries.push({
+          loc: post.expr.loc,
+          message: post.refinement ? 'Return type invariant failed: ' + post.refinement : 'Postcondition failed',
+          formula: exit.path.and(test.not()),
+          result: exit.result,
+        });
+      }
     }
     // At call sites the symbolic values at loop exits are fresh symbols.
     // Restrict their use to actual return paths, only if this call ran.
@@ -772,6 +813,8 @@ class Execution {
     const { requireCertificates } = this.options;
     const assumptions: Bool[] = [];
     const solver = new this.ctx.Solver();
+    let retry: typeof solver | undefined;
+    let witness: Model | undefined;
     try {
       solver.set('timeout', 3000);
       for (const q of this.queries) {
@@ -782,10 +825,29 @@ class Execution {
         }
         solver.push();
         solver.add(q.formula);
-        const status = await solver.check();
+        let status = await solver.check();
+        if (status === 'sat' && q.expectSat) witness = solver.model();
+        // After a timeout, try a concrete violation at unit inputs or at the
+        // precondition witness. Keep the original query and all assumptions,
+        // leaving alias choices symbolic. Restricted unsat proves nothing.
+        if (status === 'unknown' && !q.expectSat && args.some((arg) => arg.sort === 'float64')) {
+          const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
+          for (const sample of witness ? [undefined, witness] : [undefined]) {
+            retry?.release();
+            retry = new this.ctx.Solver();
+            retry.set('timeout', 500);
+            retry.add(solver.assertions());
+            for (const arg of args)
+              if (arg.sort === 'float64') retry.add(arg.z.eq(sample ? sample.eval(arg.z, true) : one));
+            if ((await retry.check()) === 'sat') {
+              status = 'sat';
+              break;
+            }
+          }
+        }
         if (status === 'unknown') return { ...q.loc, message: 'Inconclusive solver result for ' + q.message };
         if (status === 'sat' && !q.expectSat) {
-          const model = solver.model();
+          const model = (retry ?? solver).model();
           try {
             const counterexample = Object.fromEntries(
               fn.params.map(({ name }, i) => [
@@ -810,6 +872,8 @@ class Execution {
         solver.pop();
       }
     } finally {
+      witness?.release();
+      retry?.release();
       solver.release();
     }
   }

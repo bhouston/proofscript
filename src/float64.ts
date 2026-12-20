@@ -1,9 +1,10 @@
-import type { Arith, Bool, Context, FP, Model } from 'z3-solver';
+import { Z3_decl_kind as Op, type Expr, type Arith, type Bool, type Context, type FP, type Model } from 'z3-solver';
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP };
 export interface FloatTerm {
   sort: 'float64';
   z: FP;
+  nonnegativeOrNaN?: boolean;
   nanCondition?: Bool;
   finiteCondition?: Bool;
   integer?: IntegerTerm;
@@ -11,6 +12,19 @@ export interface FloatTerm {
 
 export function floating(z: FP): FloatTerm {
   return { sort: 'float64', z };
+}
+
+// The smallest positive input has a normal square root. A finite
+// nonnegative input therefore never underflows or overflows here.
+export function sqrt(input: FloatTerm): FloatTerm {
+  const x = input.z;
+  const invalid = input.nonnegativeOrNaN ? classify('isNaN', input) : x.ge(0).not();
+  return {
+    ...floating(x.sqrt(x.ctx.FloatRM.RNE())),
+    nonnegativeOrNaN: true,
+    nanCondition: invalid,
+    finiteCondition: invalid.or(x.isInf()).not(),
+  };
 }
 
 // IEEE comparison treats zeros as equal and NaN as unordered. SMT structural
@@ -34,15 +48,35 @@ export function compare(op: string, a: FP, b: FP): Bool | undefined {
   }
 }
 
-export function arithmetic(ctx: Context, op: string, a: FP, b: FP): FloatTerm | undefined {
+export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: FloatTerm): FloatTerm | undefined {
+  const a = left.z;
+  const b = right.z;
   const rounding = ctx.FloatRM.RNE();
   switch (op) {
     case '+':
+      // Two nonnegative values cannot produce opposite infinities. This
+      // preserves an exact NaN test even if a sum of squares overflows.
+      if (left.nonnegativeOrNaN && right.nonnegativeOrNaN)
+        return {
+          ...floating(a.add(rounding, b)),
+          nonnegativeOrNaN: true,
+          nanCondition: classify('isNaN', left).or(classify('isNaN', right)),
+        };
       return floating(a.add(rounding, b));
     case '-':
-      return floating(a.sub(rounding, b));
+      return {
+        ...floating(a.sub(rounding, b)),
+        nanCondition: a
+          .isNaN()
+          .or(b.isNaN())
+          .or(a.isInf().and(a.eq(b))),
+      };
     case '*':
-      return floating(a.mul(rounding, b));
+      if (a.eqIdentity(b))
+        return { ...floating(a.mul(rounding, b)), nonnegativeOrNaN: true, nanCondition: classify('isNaN', left) };
+      // Binary64 multiplication is commutative even for signed zero and
+      // infinities. SMT has one NaN. Canonicalize operands, never regroup.
+      return floating(a.id() < b.id() ? a.mul(rounding, b) : b.mul(rounding, a));
     case '/':
       // Classifying a quotient does not require solving a 53-bit division.
       // Keep the actual rounded quotient for every value-dependent query.
@@ -153,4 +187,50 @@ export function promote(x: Arith, negativeZero?: Bool): FP {
 export function fround(x: FP): FP {
   const ctx = x.ctx;
   return ctx.substitute(conversions(ctx).round, [ctx.Float.const('value', ctx.Float.sort64()), x]) as FP;
+}
+
+// Reducing endpoint weights before bit-blasting avoids a symbolic 53-bit
+// multiplication. All rewrites preserve signed zero and exceptional values.
+export function specialize(test: Bool, variable: FP, value: 0 | 1): Bool {
+  const ctx = test.ctx;
+  if (!ctx.isConst(variable) || variable.decl().kind() !== Op.Z3_OP_UNINTERPRETED) return test;
+  const sort = ctx.Float.sort64();
+  const positive = ctx.Float.zero(sort);
+  const negative = ctx.Float.zero(sort, true);
+  const one = ctx.Float.val(1, sort);
+  const zero = (x: FP) => x.eqIdentity(positive) || x.eqIdentity(negative);
+  function substitute(replacement: FP): Bool {
+    const cache = new Map<number, Expr>();
+    function rewrite(term: Expr): Expr {
+      if (term.eqIdentity(variable)) return replacement;
+      if (!ctx.isApp(term) || !term.numArgs()) return term;
+      const prior = cache.get(term.id());
+      if (prior) return prior;
+      const args = term.children().map(rewrite);
+      const [rm, a, b] = args;
+      const op = term.decl().kind();
+      let result: Expr | undefined;
+      if (args.length === 3 && ctx.isFP(a) && ctx.isFP(b) && rm.eqIdentity(ctx.FloatRM.RNE())) {
+        if (op === Op.Z3_OP_FPA_SUB && a.eqIdentity(one)) {
+          if (b.eqIdentity(one)) result = positive;
+          if (zero(b)) result = one;
+        }
+        if (op === Op.Z3_OP_FPA_MUL) {
+          if (a.eqIdentity(one)) result = b;
+          if (b.eqIdentity(one)) result = a;
+          if (zero(a) || zero(b)) {
+            const [z, x] = zero(a) ? [a, b] : [b, a];
+            const signed = ctx.If(x.isNegative(), z.neg(), z);
+            result = ctx.If(x.isNaN().or(x.isInf()), ctx.Float.val(NaN, sort), signed);
+          }
+        }
+      }
+      result ??= term.decl().call(...args);
+      cache.set(term.id(), result);
+      return result;
+    }
+    return rewrite(test) as Bool;
+  }
+  // JavaScript strict equality does not distinguish the two zeros.
+  return value === 1 ? substitute(one) : ctx.If(variable.eq(positive), substitute(positive), substitute(negative));
 }

@@ -1,0 +1,3 @@
+[submodule "submodules/three.js"]
+	path = submodules/three.js
+	url = https://github.com/bhouston/three.js.git

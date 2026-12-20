@@ -4,7 +4,7 @@ import { relative, join } from 'node:path';
 import { compile, verify as verifySources, verifyWithTests, type Options } from './verify.js';
 
 const usage =
-  'Usage: proofscript check [--json] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts> ...';
+  'Usage: proofscript check [--isolated] [--json] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts> ...';
 const [command, ...args] = process.argv.slice(2);
 const build = command === 'build';
 const testIndex = args.indexOf('--gen-tests');
@@ -20,7 +20,9 @@ const inlineIndex = args.indexOf('--inline-calls');
 if (inlineIndex >= 0) args.splice(inlineIndex, 1);
 const json = args.includes('--json');
 const numericMode = args.includes('--mixed') ? 'mixed' : args.includes('--float64') ? 'float64' : 'safe-integer';
-const paths = args.filter((arg) => arg !== '--json' && arg !== '--float64' && arg !== '--mixed');
+const paths = args.filter(
+  (arg) => arg !== '--isolated' && arg !== '--json' && arg !== '--float64' && arg !== '--mixed',
+);
 if (command === '--help' || command === '-h') {
   console.log(usage);
   console.log('  check --gen-tests file.test.mjs  Save concrete postcondition failures as Node tests');
@@ -39,7 +41,12 @@ if (command === '--help' || command === '-h') {
   process.exitCode = 2;
 } else {
   try {
-    const options: Options = { numericMode, contracts: packs, inlineCalls: inlineIndex >= 0 };
+    const options: Options = {
+      numericMode,
+      isolated: args.includes('--isolated'),
+      contracts: packs,
+      inlineCalls: inlineIndex >= 0,
+    };
     const report = build ? await compile(paths, options) : await verify(paths, options);
     if ('outputs' in report && Array.isArray(report.outputs) && report.outputs.length) {
       mkdirSync(dir, { recursive: true });
