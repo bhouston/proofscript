@@ -535,3 +535,6 @@ async function analyze(
   }
   return { ...report, outputs: report.diagnostics.length ? [] : outputs };
 }
+
+export { verifyComponentStore, type ComponentLayout } from './component-store.js';
+export { TypedStore, TypedView, type ViewFormat } from './typed-view.js';

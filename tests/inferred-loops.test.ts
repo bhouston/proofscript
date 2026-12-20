@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify } from '../packages/core/src/verify.js';
+import { compile, verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-inferred-loops-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -53,9 +53,9 @@ test('checks the arrayMin traversal from Three.js utils with integer elements an
 });
 
 test.each([
-  ['1', 'i + 1', 'Loop invariant failed on entry (inferred 0 <= i && i <= xs.length)'],
-  ['0', 'i + 2', 'Loop invariant not preserved (inferred 0 <= i && i <= xs.length)'],
-  ['0', 'i', 'Loop measure did not strictly decrease (inferred xs.length - i)'],
+  ['1', 'i + 1', 'Supply an explicit loop invariant (Loop invariant failed on entry)'],
+  ['0', 'i + 2', 'Supply an explicit loop invariant (Loop invariant not preserved)'],
+  ['0', 'i', 'Supply an explicit loop decreases clause (Loop measure did not strictly decrease)'],
 ])('checks %s then %s against inferred clauses', async (start, update, message) => {
   const report = await verify([
     fixture(`function f(xs: readonly number[]): number {
@@ -97,4 +97,29 @@ test.each(['i < 5 || i === 6', 'i <= 5', 'i < 1 + 2'])('requests explicit clause
   }`),
   ]);
   expect(report.diagnostics[0]?.message).toMatch(/Unsupported loop/);
+});
+
+test('only publishes the candidates that passed all loop obligations', async () => {
+  const scan = (step: number, annotation = '') =>
+    fixture(`function scan(xs: readonly number[]): number {
+ let i = 0;
+ while (i < xs.length) ${annotation} { i = i + ${step}; }
+ return i;
+ }`);
+  const unit = await verifyWithEvidence([scan(1)]);
+  expect(unit.evidence[0].goals.map((g) => g.violation)).toEqual(
+    expect.arrayContaining([
+      'Loop invariant not preserved (inferred 0 <= i && i <= xs.length)',
+      'Loop measure did not strictly decrease (inferred xs.length - i)',
+    ]),
+  );
+  // Adapt the index traversal of Box3.setFromArray, including incomplete triples.
+  for (const step of [2, 3]) {
+    const result = await verifyWithEvidence([scan(step)]);
+    expect(result.evidence).toEqual([]);
+    expect(result.diagnostics[0].message).toMatch(/explicit loop invariant/);
+    expect(result.diagnostics[0].message).not.toMatch(/i <=/);
+    const explicit = await verify([scan(step, 'invariant 0 <= i && i <= xs.length;')]);
+    expect(explicit.diagnostics[0].message).toBe('Loop invariant not preserved');
+  }
 });

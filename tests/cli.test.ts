@@ -24,7 +24,11 @@ test('CLI separates verification failures from usage errors', () => {
 
 test('OpenCLI describes the same file commands and flags as help', () => {
   const { commands } = JSON.parse(run('__opencli'));
-  expect(Object.keys(commands).toSorted()).toEqual(['rattlescript build', 'rattlescript check']);
+  expect(Object.keys(commands).toSorted()).toEqual([
+    'rattlescript build',
+    'rattlescript check',
+    'rattlescript explore-aliases',
+  ]);
   for (const name of ['check', 'build']) {
     const command = commands['rattlescript ' + name];
     expect(command.args).toMatchObject([{ name: 'files', required: true, variadic: true }]);
