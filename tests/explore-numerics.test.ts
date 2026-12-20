@@ -41,3 +41,54 @@ test('special inputs require opt-in and keep their JS spellings', async () => {
   expect(r.results.map((x) => x.failures)).toEqual([0, 3]);
   expect(r.results[1].examples).toEqual([NaN, Infinity, -Infinity].map(literal));
 });
+
+test('rejects malformed numeric fixtures and exploration limits', async () => {
+  const p = { name: 'finite', accepts: () => true, holds: Number.isFinite };
+  for (const [seed, budget] of [
+    [-1, 1],
+    [2 ** 32, 1],
+    [1, 0],
+    [1, 0.5],
+  ])
+    await expect(exploreNumerics([p], seed, budget)).rejects.toThrow(/uint32/);
+  await expect(exploreNumerics([p, p], 1, 1)).rejects.toThrow(/Duplicate/);
+  await expect(exploreNumerics([{ ...p, holds: () => undefined as unknown as boolean }], 1, 1)).rejects.toThrow(
+    /synchronous boolean/,
+  );
+});
+
+test('distinguishes symbolic proof, no eligible code and unreplayable counterexamples', async () => {
+  const source = `/**
+ * @param {number} x
+ * @requires x === 2
+ * @ensures result === 1
+ */
+function f(x){return x;}`;
+  const probe = (name: string, code = source, parameter = 'x') => ({
+    name,
+    accepts: () => true,
+    holds: () => true,
+    symbolic: { source: code, parameter },
+  });
+  const report = await exploreNumerics(
+    [
+      probe('proved', source.replace('result === 1', 'result === 2')),
+      probe('no eligible code', '// empty'),
+      probe('unknown parameter', source, 'y'),
+      probe('passes at runtime'),
+      { ...probe('out of domain'), accepts: () => false },
+      { ...probe('smaller witness'), holds: (x: number) => x < 1 },
+    ],
+    0,
+    1,
+  );
+  expect(report.results.map((r) => r.symbolic?.status)).toEqual([
+    'proved',
+    'unreplayable',
+    'unreplayable',
+    'unreplayable',
+    'unreplayable',
+    'replayed',
+  ]);
+  expect(report.results.at(-1)?.minimized).toBe('1');
+});

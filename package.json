@@ -42,6 +42,7 @@
     "tsx": "^4.23.16",
     "typescript": "~5.9.3",
     "vitest": "^5.1.2",
+    "vitest-command-line": "^0.9.1",
     "z3-solver": "^5.5.0"
   },
   "engines": {
