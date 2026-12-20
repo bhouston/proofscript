@@ -28,9 +28,9 @@ test('a generic step consumes Three.js update ranges, including a zero count', a
       ensures result > index + 1n;
     { return twice(next, index, { count: count }); }
   `;
-  const dir = mkdtempSync(join(tmpdir(), 'proofscript-three-step-'));
+  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-three-step-'));
   try {
-    const file = join(dir, 'ranges.pts');
+    const file = join(dir, 'ranges.rts');
     writeFileSync(file, source);
     const result = await compile([file], { checkedExports: true });
     expect(result.diagnostics).toEqual([]);

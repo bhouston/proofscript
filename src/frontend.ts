@@ -17,7 +17,7 @@ function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   if (!binding || !ts.isImportSpecifier(binding) || binding.isTypeOnly) return;
   const clause = binding.parent.parent;
   const source = clause.parent.moduleSpecifier;
-  if (clause.isTypeOnly || !ts.isStringLiteral(source) || source.text !== 'proofscript') return;
+  if (clause.isTypeOnly || !ts.isStringLiteral(source) || source.text !== 'rattlescript') return;
   return (binding.propertyName ?? binding.name).text;
 }
 
@@ -60,7 +60,7 @@ function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeCheck
   return (
     (clause.isTypeOnly || binding.isTypeOnly) &&
     ts.isStringLiteral(source) &&
-    source.text === 'proofscript' &&
+    source.text === 'rattlescript' &&
     (binding.propertyName ?? binding.name).text === (generic ? 'GrowingStep' : 'IncreasingBigInt')
   );
 }
@@ -91,7 +91,7 @@ function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker):
     ts.isImportTypeNode(type) &&
     ts.isLiteralTypeNode(type.argument) &&
     ts.isStringLiteral(type.argument.literal) &&
-    type.argument.literal.text === 'proofscript' &&
+    type.argument.literal.text === 'rattlescript' &&
     type.qualifier &&
     ts.isIdentifier(type.qualifier)
   ) {
@@ -103,7 +103,7 @@ function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker):
   const binding = checker.getSymbolAtLocation(type.typeName)?.declarations?.[0];
   if (!binding || !ts.isImportSpecifier(binding)) return;
   const module = binding.parent.parent.parent.moduleSpecifier;
-  if (!ts.isStringLiteral(module) || module.text !== 'proofscript') return;
+  if (!ts.isStringLiteral(module) || module.text !== 'rattlescript') return;
   const name = (binding.propertyName ?? binding.name).text;
   if (name === 'int') return 'number';
   if (name === 'float64' || name === 'float32') return name;
@@ -925,15 +925,15 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
     !ts.isStringLiteral(node.moduleSpecifier) ||
     !clause ||
     clause.name ||
-    (clause.isTypeOnly && node.moduleSpecifier.text !== 'proofscript') ||
+    (clause.isTypeOnly && node.moduleSpecifier.text !== 'rattlescript') ||
     !clause.namedBindings ||
     !ts.isNamedImports(clause.namedBindings)
   )
     fail(node, 'Only named value imports are supported');
   const path = node.moduleSpecifier.text;
-  const contracts = path === 'proofscript';
+  const contracts = path === 'rattlescript';
   if (!contracts && !path.startsWith('./') && !path.startsWith('../'))
-    fail(node, 'Only proofscript and relative imports are supported');
+    fail(node, 'Only rattlescript and relative imports are supported');
   if (!contracts) {
     const source = node.getSourceFile();
     const requested = resolve(dirname(source.fileName), path);

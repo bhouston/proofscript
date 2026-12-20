@@ -5,17 +5,17 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-web-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-web-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string, pack: string) {
-  const file = join(dir, 'test.pts');
+  const file = join(dir, 'test.rts');
   writeFileSync(file, source);
   return verify([file], { contracts: [pack] });
 }
 
 async function load(example: string, pack: string) {
-  const report = await compile([`examples/platform/${example}.pts`], { contracts: [pack] });
+  const report = await compile([`examples/platform/${example}.rts`], { contracts: [pack] });
   expect(report.diagnostics).toEqual([]);
   expect(report.outputs).toHaveLength(1);
   return import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0].javascript));

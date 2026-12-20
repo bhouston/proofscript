@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, createVerificationSession, verify, verifyWithAssumptions } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-callbacks-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-callbacks-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-function save(source: string, name = 'example.pts') {
+function save(source: string, name = 'example.rts') {
   const file = join(dir, name);
   writeFileSync(file, source);
   return file;
@@ -35,7 +35,7 @@ test('one abstract proof serves both concrete implementations and leaves runtime
 
 test('TypeScript aliases resolve by binding and assumption reports expose the callback', async () => {
   const file = save(
-    `import { type IncreasingBigInt as Step, ensures } from "proofscript";
+    `import { type IncreasingBigInt as Step, ensures } from "rattlescript";
   function twice(f: Step, n: bigint): bigint { ensures((r: bigint) => r > n + 1n); return f(f(n)); }
   function increment(n: bigint): bigint { return n + 1n; }
   export function run(n: bigint): bigint { return twice(increment, n); }`,
@@ -118,7 +118,7 @@ test('a structurally identical function type cannot provide the growth assumptio
 test('a function imported from another module cannot discharge the callback obligation', async () => {
   const other = save('export function step(n: bigint): bigint { return n + 1n; }', 'step.ts');
   const file = save(
-    `import type { IncreasingBigInt } from 'proofscript';
+    `import type { IncreasingBigInt } from 'rattlescript';
     import { step } from './step.js';
     function twice(f: IncreasingBigInt, n: bigint): bigint { return f(f(n)); }
     export function run(n: bigint): bigint { return twice(step,n); }`,

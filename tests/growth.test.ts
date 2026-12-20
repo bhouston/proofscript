@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-growth-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-growth-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const boundary = 2 ** 53;
 
 test.each([1n, 10n])('two bigint calls guarantee growth with step %s', async (step) => {
-  const file = join(dir, 'bigint.pts');
+  const file = join(dir, 'bigint.rts');
   writeFileSync(
     file,
     `
@@ -33,7 +33,7 @@ test.each([1n, 10n])('two bigint calls guarantee growth with step %s', async (st
 });
 
 test('two binary64 increments stall at an integer input of 2 ** 53', async () => {
-  const file = join(dir, 'binary64.pts');
+  const file = join(dir, 'binary64.rts');
   const check = (guarantee: string) => {
     writeFileSync(
       file,

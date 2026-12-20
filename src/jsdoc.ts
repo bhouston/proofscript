@@ -6,7 +6,7 @@ import type { Diagnostic } from './ir.js';
 import type { Parsed } from './syntax.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
-const prefix = '__proofscript_js_';
+const prefix = '__rattlescript_js_';
 
 export function annotate(
   file: string,
@@ -150,7 +150,7 @@ export function annotate(
   text += input.slice(cursor);
   const end = text.length;
   text +=
-    '\nimport { ' + [...markers].map((name) => name + ' as ' + prefix + name).join(', ') + " } from 'proofscript';\n";
+    '\nimport { ' + [...markers].map((name) => name + ' as ' + prefix + name).join(', ') + " } from 'rattlescript';\n";
   let generated: ts.SourceFile | undefined;
   return {
     text,

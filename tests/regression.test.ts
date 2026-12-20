@@ -57,14 +57,14 @@ export function lengthOf(a) { return a.length; }
   const other = files.source + '.ts';
   writeFileSync(
     other,
-    `import { ensures, forall } from 'proofscript';
+    `import { ensures, forall } from 'rattlescript';
 export function bad(x: number): number {
   ensures((y: number) => forall(0, 2, i => y > i));
   return x;
 }`,
   );
   const { tests, diagnostics, generation } = await verifyWithTests(
-    [files.source, other, 'examples/failing/broken.pts'],
+    [files.source, other, 'examples/failing/broken.rts'],
     files.output,
   );
   expect(diagnostics.map((d) => d.message)).toEqual(Array(4).fill('Postcondition failed'));

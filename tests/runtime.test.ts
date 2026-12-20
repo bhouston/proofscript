@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { compile } from '../src/verify.js';
 
 async function load(name: string, pack: string) {
-  const report = await compile([`examples/platform/${name}.pts`], { contracts: [pack] });
+  const report = await compile([`examples/platform/${name}.rts`], { contracts: [pack] });
   expect(report.diagnostics).toEqual([]);
   expect(report.outputs).toHaveLength(1);
   const source = report.outputs[0].javascript;

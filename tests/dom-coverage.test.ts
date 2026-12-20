@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-dom-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-dom-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string) {
-  const file = join(dir, 'dom.pts');
+  const file = join(dir, 'dom.rts');
   writeFileSync(file, source);
   return verify([file], { contracts: ['dom'] });
 }

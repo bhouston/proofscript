@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, createVerificationSession, verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-imports-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-imports-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function save(name: string, source: string) {
-  const path = join(dir, name + '.pts');
+  const path = join(dir, name + '.rts');
   writeFileSync(path, source);
   return path;
 }
@@ -26,7 +26,7 @@ test('an imported specification and prefix lemma are verified once and erased ac
   const caller = (name: string) =>
     save(
       name,
-      `import {extend, zeroPrefix} from './prefix.pts';
+      `import {extend, zeroPrefix} from './prefix.rts';
     export function ${name}(a: readonly bigint[], i:number):number
     requires 0 <= i && i < a.length;
     requires zeroPrefix(a,i) && a[i] === 0n;
@@ -55,7 +55,7 @@ test('weakened and false imported guarantees invalidate the dependent proof', as
     );
   const client = save(
     'client',
-    `import {positive} from './growth.pts';
+    `import {positive} from './growth.rts';
   function use(x:bigint):void { positive(x*x); assert x*x>=0n; }`,
   );
   const session = createVerificationSession();
@@ -76,12 +76,12 @@ test('a weakened imported specification invalidates a transitive client', async 
   edit('>');
   save(
     'bridge',
-    `import {allowed} from './condition.pts';
+    `import {allowed} from './condition.rts';
   export spec function positiveInput(n:bigint):boolean {return allowed(n);}`,
   );
   const path = save(
     'transitive',
-    `import {positiveInput} from './bridge.pts';
+    `import {positiveInput} from './bridge.rts';
   export function use(n:bigint):bigint requires positiveInput(n); ensures result > 0n; {return n;}`,
   );
   const session = createVerificationSession();
@@ -97,19 +97,19 @@ test('a weakened imported specification invalidates a transitive client', async 
 });
 
 test('proof imports cannot be circular', async () => {
-  const path = save('one', `import {two} from './two.pts'; export lemma function one():void ensures true; {two();}`);
-  save('two', `import {one} from './one.pts'; export lemma function two():void ensures true; {one();}`);
+  const path = save('one', `import {two} from './two.rts'; export lemma function one():void ensures true; {two();}`);
+  save('two', `import {one} from './one.rts'; export lemma function two():void ensures true; {one();}`);
   const r = await compile([path]);
   expect(r.outputs).toEqual([]);
   expect(r.diagnostics[0].message).toContain('Circular proof import');
 });
 
 test.each([
-  "import {run} from './lib.pts';",
-  "import {p as q} from './lib.pts';",
-  "import {p} from './lib.pts'; function leak():boolean{return p();}",
+  "import {run} from './lib.rts';",
+  "import {p as q} from './lib.rts';",
+  "import {p} from './lib.rts'; function leak():boolean{return p();}",
   "import {p} from './lib.js';",
-  "import {p} from './missing.pts';",
+  "import {p} from './missing.rts';",
 ])('rejects unsupported imports or use in executable code %s', async (source) => {
   save('lib', 'export function run():bigint{return 1n;} export spec function p():boolean{return true;}');
   const r = await verify([save('unsupported', source)]);

@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-jsdoc-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-jsdoc-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(code: string) {
@@ -60,7 +60,7 @@ export function broken() { return positive(0n); }`);
 });
 
 test('combines comments, helper imports and a recursive termination measure', async () => {
-  const path = fixture(`import { requires as assume } from 'proofscript';
+  const path = fixture(`import { requires as assume } from 'rattlescript';
 /**
  * @param {bigint} x
  * @returns {bigint}

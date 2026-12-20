@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-scene-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-scene-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 function check(source: string) {

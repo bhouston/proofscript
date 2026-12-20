@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithAssumptions, verifyWithEvidence } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-assumptions-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-assumptions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 test('lists only used decoding methods and their source declarations', () => {
   const output = execFileSync(
     process.execPath,
-    ['--import', 'tsx', 'src/cli.ts', 'check', '--assumptions', '--contracts', 'node', 'examples/platform/buffer.pts'],
+    ['--import', 'tsx', 'src/cli.ts', 'check', '--assumptions', '--contracts', 'node', 'examples/platform/buffer.rts'],
     { encoding: 'utf8' },
   );
   const { assumptions, diagnostics } = JSON.parse(output);
@@ -19,7 +19,7 @@ test('lists only used decoding methods and their source declarations', () => {
   expect(assumptions).toMatchObject([
     {
       name: 'readUInt24LE',
-      file: expect.stringMatching(/buffer\.pts$/),
+      file: expect.stringMatching(/buffer\.rts$/),
       line: 2,
       numericMode: 'safe-integer',
       trusted: [
@@ -38,7 +38,7 @@ test('lists only used decoding methods and their source declarations', () => {
 });
 
 test('makes an edited byte model visible even when emitted JS is identical', async () => {
-  const file = join(dir, 'sample.pts');
+  const file = join(dir, 'sample.rts');
   const pack = join(dir, 'pack.d.ts');
   writeFileSync(file, 'export function read(b:Buffer): number requires b.length >= 2; { return b.readUInt16LE(0); }');
   const check = async (order: string) => {
@@ -58,7 +58,7 @@ test('makes an edited byte model visible even when emitted JS is identical', asy
 });
 
 test('records transitive assumptions once and excludes failed declarations', async () => {
-  const path = join(dir, 'caller.pts');
+  const path = join(dir, 'caller.rts');
   writeFileSync(
     path,
     `
@@ -77,7 +77,7 @@ test('records transitive assumptions once and excludes failed declarations', asy
 });
 
 test('reports array assumptions and per-function modes including isolated scope', async () => {
-  const { assumptions } = await verifyWithAssumptions(['examples/native/samples.pts', 'examples/lookup.js']);
+  const { assumptions } = await verifyWithAssumptions(['examples/native/samples.rts', 'examples/lookup.js']);
   expect(assumptions.find((x) => x.name === 'sample')).toMatchObject({
     scope: 'module',
     numericMode: 'mixed',
@@ -96,7 +96,7 @@ test('reports array assumptions and per-function modes including isolated scope'
 });
 
 test('includes ambient element tags without explicit index declarations and standalone calls', async () => {
-  const result = await verifyWithAssumptions(['examples/platform/pixel.pts', 'examples/platform/draw.pts'], {
+  const result = await verifyWithAssumptions(['examples/platform/pixel.rts', 'examples/platform/draw.rts'], {
     contracts: ['es', 'dom'],
   });
   expect(result.diagnostics).toEqual([]);

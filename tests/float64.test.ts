@@ -6,10 +6,10 @@ import { verify, compile, verifyWithTests } from '../src/verify.js';
 
 const literal = (n: number) => (Object.is(n, -0) ? '-0' : String(n));
 const options = { numericMode: 'float64' } as const;
-const directory = mkdtempSync(join(tmpdir(), 'proofscript-float-'));
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-float-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
-function fixture(source: string, extension = 'pts') {
+function fixture(source: string, extension = 'rts') {
   const file = join(directory, 'example' + ++id + '.' + extension);
   writeFileSync(file, source);
   return file;
@@ -19,7 +19,7 @@ async function check(source: string) {
 }
 
 test('verifies the example and executes its emitted JavaScript at the boundaries', async () => {
-  const result = await compile(['examples/float64/clamp.pts'], options);
+  const result = await compile(['examples/float64/clamp.rts'], options);
   expect(result.diagnostics).toEqual([]);
   const { clampUnit } = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(result.outputs[0].javascript)
@@ -32,7 +32,7 @@ test('verifies the example and executes its emitted JavaScript at the boundaries
 test('checks ordinary TypeScript and JSDoc with the same binary64 model', async () => {
   const file = fixture(
     `
- import { ensures } from 'proofscript';
+ import { ensures } from 'rattlescript';
  export function magnitude(x:number):number{
    ensures((result:number)=>Number.isNaN(x) || result>=0);
    return Math.abs(x);
@@ -45,7 +45,7 @@ test('checks ordinary TypeScript and JSDoc with the same binary64 model', async 
 });
 
 test('finds a real rounding error, blocking code generation', async () => {
-  const report = await compile(['examples/failing/rounding.pts'], options);
+  const report = await compile(['examples/failing/rounding.rts'], options);
   expect(report.outputs).toEqual([]);
   expect(report.diagnostics[0]).toMatchObject({
     message: 'Postcondition failed',
@@ -176,7 +176,7 @@ test('safe-integer mode remains the default and float mode checks all inputs', a
   const path = fixture('function reflexive(x:number):boolean ensures result; {return x===x;}');
   expect((await verify([path])).diagnostics).toEqual([]);
   expect((await verify([path], options)).diagnostics[0].counterexample?.x).toBe('NaN');
-  expect((await verify(['examples/failing/rounding.pts'])).diagnostics[0].message).toMatch(/safe integer/);
+  expect((await verify(['examples/failing/rounding.rts'])).diagnostics[0].message).toMatch(/safe integer/);
 });
 
 test.each([

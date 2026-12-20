@@ -4,26 +4,26 @@ import { join } from 'node:path';
 import { afterAll, test, expect } from 'vitest';
 import { compile } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-compile-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-compile-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 async function build(text: string) {
-  const file = join(dir, 'test.pts');
+  const file = join(dir, 'test.rts');
   writeFileSync(file, text);
   return compile([file]);
 }
 
 test('emits executable modules with no proof annotations or dependencies', async () => {
   const report = await compile([
-    'examples/native/clamp.pts',
-    'examples/native/scan.pts',
-    'examples/native/triangular.pts',
+    'examples/native/clamp.rts',
+    'examples/native/scan.rts',
+    'examples/native/triangular.rts',
   ]);
   expect(report.diagnostics).toEqual([]);
   expect(report.outputs).toHaveLength(3);
   for (const output of report.outputs) {
-    expect(output.javascript).not.toMatch(/import|proofscript|assert|requires|ensures|invariant|decreases/);
+    expect(output.javascript).not.toMatch(/import|rattlescript|assert|requires|ensures|invariant|decreases/);
     expect(output.declarations).toContain('export declare function');
-    expect(output.declarations).not.toMatch(/import|proofscript/);
+    expect(output.declarations).not.toMatch(/import|rattlescript/);
     const module = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(output.javascript));
     if (output.name === 'clamp') {
       expect(module.clamp(-4n, 0n, 3n)).toBe(0n);
@@ -36,7 +36,7 @@ test('emits executable modules with no proof annotations or dependencies', async
 });
 
 test('failed proof blocks all emission', async () => {
-  const result = await compile(['examples/native/clamp.pts', 'examples/failing/broken.pts']);
+  const result = await compile(['examples/native/clamp.rts', 'examples/failing/broken.rts']);
   expect(result.diagnostics[0]?.message).toBe('Postcondition failed');
   expect(result.outputs).toEqual([]);
 });

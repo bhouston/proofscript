@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-implies-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-implies-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
-function fixture(code: string, suffix = '.pts') {
+function fixture(code: string, suffix = '.rts') {
   const path = join(dir, ++index + suffix);
   writeFileSync(path, code);
   return path;

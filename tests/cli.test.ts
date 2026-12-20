@@ -3,11 +3,11 @@ import { expect, test } from 'vitest';
 
 const cli = ['--import', 'tsx', 'src/cli.ts'];
 
-test('CLI returns structured output on success', () => {
-  const output = execFileSync(process.execPath, [...cli, 'check', '--json', 'examples/refund.js'], {
-    encoding: 'utf8',
-  });
-  expect(JSON.parse(output)).toEqual({ verified: ['refund'], diagnostics: [] });
+const run = (...args: string[]) => execFileSync(process.execPath, [...cli, ...args], { encoding: 'utf8' });
+
+test('CLI reports every input file in structured output', () => {
+  const output = run('check', '--json', 'examples/refund.js', 'examples/native/discount.rts');
+  expect(JSON.parse(output)).toEqual({ verified: ['refund', 'discount'], diagnostics: [] });
 }, 15000);
 
 test('CLI separates verification failures from usage errors', () => {
@@ -21,3 +21,17 @@ test('CLI separates verification failures from usage errors', () => {
   expect(empty.status).toBe(2);
   expect(empty.stderr).toContain('Usage');
 }, 15000);
+
+test('OpenCLI describes the same file commands and flags as help', () => {
+  const { commands } = JSON.parse(run('__opencli'));
+  expect(Object.keys(commands).toSorted()).toEqual(['rattlescript build', 'rattlescript check']);
+  for (const name of ['check', 'build']) {
+    const command = commands['rattlescript ' + name];
+    expect(command.args).toMatchObject([{ name: 'files', required: true, variadic: true }]);
+    const help = run(name, '--help');
+    for (const flag of command.flags) expect(help).toContain('--' + flag.name);
+    expect(command.flags).toContainEqual(
+      expect.objectContaining({ name: name === 'check' ? 'gen-tests' : 'checked-exports' }),
+    );
+  }
+});

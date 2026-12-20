@@ -4,17 +4,17 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, compile } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-es-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-es-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function check(code: string) {
-  const path = join(dir, 'sample' + ++id + '.pts');
+  const path = join(dir, 'sample' + ++id + '.rts');
   writeFileSync(path, code);
   return verify([path], { contracts: ['es'] });
 }
 
 test('emits a working PCM sample reader with both byte orders', async () => {
-  const { outputs, diagnostics } = await compile(['examples/platform/es.pts'], { contracts: ['es'] });
+  const { outputs, diagnostics } = await compile(['examples/platform/es.rts'], { contracts: ['es'] });
   expect(diagnostics).toEqual([]);
   const { limitedSample } = await import('data:text/javascript,' + encodeURIComponent(outputs[0].javascript));
   const view = new DataView(new Uint8Array([0, 1, 255]).buffer);
@@ -144,5 +144,5 @@ test.each([
 ] as const)('rejects an invalid ES-style pack %s', async (declaration, reason) => {
   const file = join(dir, 'pack' + ++id + '.d.ts');
   writeFileSync(file, declaration);
-  await expect(verify(['examples/native/clamp.pts'], { contracts: [file] })).rejects.toThrow(reason);
+  await expect(verify(['examples/native/clamp.rts'], { contracts: [file] })).rejects.toThrow(reason);
 });

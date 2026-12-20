@@ -5,19 +5,19 @@ import { afterAll, test, expect } from 'vitest';
 import { compile } from '../src/verify.js';
 import { forall, exists } from '../src/index.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-spec-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-spec-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function build(text: string) {
-  const file = join(dir, 'test.pts');
+  const file = join(dir, 'test.rts');
   writeFileSync(file, text);
   return compile([file]);
 }
 
 test('the emitted first-match algorithm is independent of every proof construct', async () => {
-  const { outputs, diagnostics } = await compile(['examples/native/first.pts']);
+  const { outputs, diagnostics } = await compile(['examples/native/first.rts']);
   expect(diagnostics).toEqual([]);
   const { javascript, declarations } = outputs[0];
-  expect(javascript + declarations).not.toMatch(/before|allZero|forall|exists|proofscript|ghost/);
+  expect(javascript + declarations).not.toMatch(/before|allZero|forall|exists|rattlescript|ghost/);
   const { firstNonzero } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
   for (let length = 0; length <= 8; length++) {
     for (let bits = 0; bits < 1 << length; bits++) {
@@ -29,7 +29,7 @@ test('the emitted first-match algorithm is independent of every proof construct'
 });
 
 test('the first-match proof fails when the algorithm skips an initial match', async () => {
-  const source = readFileSync('examples/native/first.pts', 'utf8');
+  const source = readFileSync('examples/native/first.rts', 'utf8');
   const report = await build(source.replace('let index = 0;', 'let index = items.length > 0 ? 1 : 0;'));
   expect(report.outputs).toEqual([]);
   expect(report.diagnostics[0].message).toMatch(/invariant failed on entry/i);

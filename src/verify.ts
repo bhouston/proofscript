@@ -145,7 +145,7 @@ export type Output = ReturnType<typeof emit> & { name: string; arrayScans?: stri
 
 /** Build standalone native modules in memory. Emit nothing if any input fails. */
 export async function compile(paths: string[], config: Options & { checkedExports?: boolean } = {}) {
-  if (paths.some((file) => !file.endsWith('.pts'))) throw new Error('Build expects .pts source files');
+  if (paths.some((file) => !file.endsWith('.rts'))) throw new Error('Build expects .rts source files');
   if (new Set(paths.map((path) => basename(path).toLowerCase())).size !== paths.length)
     throw new Error('Duplicate output file names');
   return analyze(paths, true, config);
@@ -183,7 +183,7 @@ async function analyze(
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
-    paths: { proofscript: [contracts] },
+    paths: { rattlescript: [contracts] },
     strict: true,
     allowJs: true,
     checkJs: true,
@@ -353,7 +353,7 @@ async function analyze(
   if (build && !report.diagnostics.length) {
     for (const path of files) {
       const source = program.getSourceFile(path)!;
-      const output: Output = { name: basename(path, '.pts.ts'), ...emit(source, checker) };
+      const output: Output = { name: basename(path, '.rts.ts'), ...emit(source, checker) };
       const functions = guarded.get(path);
       if (functions) {
         const result = guardExports(output.javascript, functions, native.get(path)!);

@@ -54,15 +54,15 @@ test('certifies only contradictions, including under nested guards', async () =>
 });
 
 test('certifies clamp and preserves counterexamples', async () => {
-  expect(await verify(['examples/native/clamp.pts'], options)).toEqual({ verified: ['clamp'], diagnostics: [] });
-  const report = await verify(['examples/failing/broken.pts'], options);
+  expect(await verify(['examples/native/clamp.rts'], options)).toEqual({ verified: ['clamp'], diagnostics: [] });
+  const report = await verify(['examples/failing/broken.rts'], options);
   expect(report.diagnostics[0]?.counterexample?.x).toBe('-1');
 });
 
 test('blocks emission for a true nonlinear claim in certificate mode only', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proofscript-'));
+  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-'));
   try {
-    const file = join(dir, 'square.pts');
+    const file = join(dir, 'square.rts');
     writeFileSync(file, 'export function square(x: bigint): bigint ensures result >= 0n; { return x * x; }');
     expect((await compile([file])).outputs).toHaveLength(1);
     const report = await compile([file], options);

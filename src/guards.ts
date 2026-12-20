@@ -106,12 +106,12 @@ export function guardExports(javascript: string, functions: Fn[], parsed: Parsed
       const fail = failure(fn.loc, 'invalid argument ' + p.name);
       if (isArray(p.sort)) {
         scans.push(fn.name + '.' + p.name);
-        const check = scalar('__proofscript_cell.value', p.sort.slice(0, -2));
+        const check = scalar('__rattlescript_cell.value', p.sort.slice(0, -2));
         checks.push(
           `if (!globalThis.Array.isArray(${p.name})) ${fail}`,
-          `for (let __proofscript_i = 0; __proofscript_i < ${p.name}.length; __proofscript_i++) {
-        const __proofscript_cell = globalThis.Object.getOwnPropertyDescriptor(${p.name}, __proofscript_i);
-        if (!__proofscript_cell || !globalThis.Object.hasOwn(__proofscript_cell, "value") || !(${check})) ${fail}
+          `for (let __rattlescript_i = 0; __rattlescript_i < ${p.name}.length; __rattlescript_i++) {
+        const __rattlescript_cell = globalThis.Object.getOwnPropertyDescriptor(${p.name}, __rattlescript_i);
+        if (!__rattlescript_cell || !globalThis.Object.hasOwn(__rattlescript_cell, "value") || !(${check})) ${fail}
     }`,
         );
       } else checks.push(`if (!(${scalar(p.name, p.sort)})) ${fail}`);

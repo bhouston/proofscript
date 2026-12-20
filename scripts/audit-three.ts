@@ -9,7 +9,7 @@ import { compile, verifyWithEvidence } from '../src/verify.js';
 
 const math = resolve('submodules/three.js/src/math');
 const load = (name: string) => import(pathToFileURL(join(math, name + '.js')).href);
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-audit-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-audit-'));
 try {
   // Use a private copy because restricting lerp globally would remove
   // coverage of extrapolation. The executable source stays unchanged.
@@ -33,7 +33,7 @@ try {
 
   // Axis-aligned segments only. A same-sign half-sum avoids overflow.
   // Prove the two exact test families independently of Three.js.
-  const record = join(dir, 'segment.pts');
+  const record = join(dir, 'segment.rts');
   writeFileSync(
     record,
     `export function segment(a:number,b:number):{readonly center:number; readonly radius:number}

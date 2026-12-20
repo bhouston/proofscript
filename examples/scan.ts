@@ -1,4 +1,4 @@
-import { decreases, ensures, invariant } from 'proofscript';
+import { decreases, ensures, invariant } from 'rattlescript';
 
 // The length is a sentinel for "no match". The short-circuit checks keep
 // the read in bounds even for an empty array.

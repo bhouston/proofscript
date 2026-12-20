@@ -36,7 +36,7 @@ export interface Parsed {
   original(d: Diagnostic): Diagnostic;
 }
 const clauses = new Set(['requires', 'ensures', 'invariant', 'decreases', 'assert']);
-const prefix = '__proofscript_';
+const prefix = '__rattlescript_';
 
 // Read native contract clauses at token boundaries. Keep expressions in
 // TypeScript's grammar and track each edit for diagnostics in the original file.
@@ -194,14 +194,14 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   text +=
     '\nimport { type int, type float64, type float32, type IncreasingBigInt, type GrowingStep, forall, exists, ' +
     [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') +
-    " } from 'proofscript';\n";
+    " } from 'rattlescript';\n";
   const generated = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
   const imports: string[] = [];
   for (const node of generated.statements) {
     if (!ts.isImportDeclaration(node) || node.getStart(generated) >= end) continue;
     const specifier = node.moduleSpecifier;
-    if (!ts.isStringLiteral(specifier) || !/^\.\.?\/.+\.pts$/.test(specifier.text))
-      return error(0, 'Expected a relative .pts proof import');
+    if (!ts.isStringLiteral(specifier) || !/^\.\.?\/.+\.rts$/.test(specifier.text))
+      return error(0, 'Expected a relative .rts proof import');
     imports.push(specifier.text);
   }
   return {

@@ -1,22 +1,22 @@
 # Platform contracts
 
-A contract pack gives ProofScript a small, trusted model of an external API.
+A contract pack gives RattleScript a small, trusted model of an external API.
 Load only the declarations you need. The verifier assumes the ranges and
 read behavior you declare. It cannot check that the host honors them.
 
 ```sh
-pnpm check --contracts es,dom,node examples/platform/*.pts
+pnpm check --contracts es,dom,node examples/platform/*.rts
 ```
 
 ```ts
-import { verify } from 'proofscript/verify';
+import { verify } from 'rattlescript/verify';
 
-const report = await verify(['examples/platform/buffer.pts'], { contracts: ['node'] });
+const report = await verify(['examples/platform/buffer.rts'], { contracts: ['node'] });
 ```
 
 ## JavaScript standard library
 
-The [ES guide](es/README.md) covers the supported Math and Number operations, integer typed arrays, ArrayBuffer and DataView. The [pixel example](../examples/platform/pixel.pts) verifies a clamped adjustment. The [audio example](../examples/platform/es.pts) reads the last two bytes of a DataView with a caller-selected byte order.
+The [ES guide](es/README.md) covers the supported Math and Number operations, integer typed arrays, ArrayBuffer and DataView. The [pixel example](../examples/platform/pixel.rts) verifies a clamped adjustment. The [audio example](../examples/platform/es.rts) reads the last two bytes of a DataView with a caller-selected byte order.
 
 ## Browser APIs
 
@@ -30,7 +30,7 @@ Both interfaces expose dimensions as
 so the pack allows every integer from 0 to 4,294,967,295 inclusive.
 This is a conservative bound. A browser can impose smaller allocation limits.
 
-[The canvas example](../examples/platform/canvas.pts) finds the left
+[The canvas example](../examples/platform/canvas.rts) finds the left
 coordinate of a right-aligned image. It assumes both dimensions fit.
 A canvas can be resized in JavaScript. Its dimensions must remain stable
 for the duration of the verified call.
@@ -41,7 +41,7 @@ dimensions, [HTMLImageElement](https://html.spec.whatwg.org/multipage/embedded-c
 dimensions including `naturalWidth` and `naturalHeight`, and
 [HTMLVideoElement](https://html.spec.whatwg.org/multipage/media.html#htmlvideoelement)
 dimensions including `videoWidth` and `videoHeight`.
-[The square crop example](../examples/platform/video.pts) uses the decoded frame size.
+[The square crop example](../examples/platform/video.rts) uses the decoded frame size.
 The element's layout may differ.
 
 Other supported fields include the following.
@@ -60,7 +60,7 @@ Other supported fields include the following.
 Use the same `dom` pack for both APIs.
 
 ```sh
-pnpm check --contracts dom examples/platform/draw.pts examples/platform/webgpu.pts
+pnpm check --contracts dom examples/platform/draw.rts examples/platform/webgpu.rts
 ```
 
 [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and
@@ -68,7 +68,7 @@ pnpm check --contracts dom examples/platform/draw.pts examples/platform/webgpu.p
 `drawingBufferWidth` and `drawingBufferHeight` as nonnegative sizes of
 type `GLsizei`, a signed 32-bit integer. The pack permits zero and makes
 no assumption that the drawing buffer matches the canvas.
-[The pixel count example](../examples/platform/viewport.pts) bounds each
+[The pixel count example](../examples/platform/viewport.rts) bounds each
 dimension before multiplying to keep the area within the safe integer range.
 
 The pack also gives exact values for selected context constants such as
@@ -79,7 +79,7 @@ The pack also gives exact values for selected context constants such as
 For [WebGPU](https://www.w3.org/TR/webgpu/), pass objects such as
 `GPUTexture`, `GPUBuffer` and `GPUSupportedLimits` directly to verified functions.
 For example, pass `device.limits` from the caller.
-[The storage binding example](../examples/platform/webgpu.pts) caps the
+[The storage binding example](../examples/platform/webgpu.rts) caps the
 remaining bytes in a buffer at `limits.maxStorageBufferBindingSize`.
 
 The pack covers texture dimensions, mip and sample counts, buffer sizes,
@@ -89,8 +89,8 @@ compilation message locations. Unsigned 32-bit fields allow 0 through
 message locations), the caller must supply values within JavaScript's safe
 integer range. Only use fields exposed by the target browser.
 
-[The drawing example](../examples/platform/draw.pts) sets a viewport and
-draws one triangle. ProofScript checks signed 32-bit coordinates and nonnegative
+[The drawing example](../examples/platform/draw.rts) sets a viewport and
+draws one triangle. RattleScript checks signed 32-bit coordinates and nonnegative
 signed 32-bit sizes for `viewport` and `scissor`. For `drawArrays`, it checks
 the seven primitive modes and nonnegative signed 32-bit values for `first` and
 `count`. For `GPUComputePassEncoder.dispatchWorkgroups(x, y, z)`, supply all
@@ -126,13 +126,13 @@ all bytes fit and bounds the result by the selected width. Only the fixed-width
 readers above model the exact value from the underlying bytes.
 
 As a [Uint8Array subclass](https://nodejs.org/api/buffer.html#buffer),
-a Buffer also supports indexed reads with values from 0 to 255. ProofScript
+a Buffer also supports indexed reads with values from 0 to 255. RattleScript
 requires `0 <= index && index < length` before each read.
-[The PCM audio example](../examples/platform/audio.pts) combines two
+[The PCM audio example](../examples/platform/audio.rts) combines two
 indexed bytes with a signed high byte to decode a 24-bit sample.
 
-[The buffer example](../examples/platform/buffer.pts) combines two reads
-into a 24-bit value. ProofScript checks both offsets and the result range.
+[The buffer example](../examples/platform/buffer.rts) combines two reads
+into a 24-bit value. RattleScript checks both offsets and the result range.
 The final postcondition gives the exact value in terms of three indexed bytes.
 Swapping LE and BE breaks the proof. Reads on the same receiver share stable bytes.
 
@@ -163,7 +163,7 @@ interface Sensor {
 ### Specify allowed method arguments
 
 Add a method to an ambient interface in a pack. Each `@requires` is an
-obligation for the caller. After proving those obligations, ProofScript can
+obligation for the caller. After proving those obligations, RattleScript can
 use each `@ensures` as a trusted fact about the return value.
 
 ```ts
@@ -199,7 +199,7 @@ The verifier reports a counterexample when it finds one.
   or use `void` for commands with only preconditions. Overloads are unsupported.
 - Refer to parameters by name, fields as `this.field`, and the return value as
   `result` in postconditions. Scalar literals, arithmetic, comparisons, boolean
-  operators and conditional expressions follow ProofScript's usual rules.
+  operators and conditional expressions follow RattleScript's usual rules.
   Calls and indexing inside these clauses are unsupported.
 - Call methods directly in executable code. Each call gets a fresh result.
   Store it in a local to reuse it or check an assertion about it. A `void`

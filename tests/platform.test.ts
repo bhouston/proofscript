@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-platform-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-platform-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function fixture(name: string, code: string) {
@@ -14,7 +14,7 @@ function fixture(name: string, code: string) {
 }
 
 test('proves both platform examples with explicit packs', async () => {
-  const report = await verify(['examples/platform/canvas.pts', 'examples/platform/buffer.pts'], {
+  const report = await verify(['examples/platform/canvas.rts', 'examples/platform/buffer.rts'], {
     contracts: ['dom', 'node'],
   });
   expect(report.diagnostics).toEqual([]);
@@ -22,14 +22,14 @@ test('proves both platform examples with explicit packs', async () => {
 }, 30_000);
 
 test('does not silently load the Node pack', async () => {
-  const report = await verify(['examples/platform/buffer.pts']);
+  const report = await verify(['examples/platform/buffer.rts']);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
 
 test('rejects a read one byte beyond the last valid offset', async () => {
   const source = fixture(
-    'past-end.pts',
+    'past-end.rts',
     `
     export function pastEnd(bytes: Buffer): number {
       return bytes.readUInt8(bytes.length);
@@ -48,7 +48,7 @@ test.each([
   ['readUInt32LE', 4, 4294967295],
 ] as const)('checks the last legal %s read and its result range', async (method, width, max) => {
   const source = fixture(
-    'boundary.pts',
+    'boundary.rts',
     `
     export function last(bytes: Buffer): number
       requires bytes.length >= ${width};
@@ -62,7 +62,7 @@ test.each([
 
 test('requires enough bytes for the entire read', async () => {
   const source = fixture(
-    'short.pts',
+    'short.rts',
     `
     export function truncated(bytes: Buffer): number
       requires bytes.length === 3;
@@ -84,7 +84,7 @@ test('accepts an explicit local declaration file and uses both endpoints', async
     }`,
   );
   const source = fixture(
-    'sensor.pts',
+    'sensor.rts',
     `
     export function deficit(sensor: Sensor): number
       ensures 0 <= result && result <= 100;
@@ -103,11 +103,11 @@ test.each([
   ['/** @range 0 255\n * @reads 1 */\nread(offset: number): number;', /nonnegative length/],
 ] as const)('rejects a malformed pack member %s', async (member, reason) => {
   const pack = fixture('invalid.d.ts', `interface Invalid {\n${member}\n}`);
-  await expect(verify(['examples/native/clamp.pts'], { contracts: [pack] })).rejects.toThrow(reason);
+  await expect(verify(['examples/native/clamp.rts'], { contracts: [pack] })).rejects.toThrow(reason);
 });
 
 test('verifies pixel clamping with a typed array and Math functions', async () => {
-  expect(await verify(['examples/platform/pixel.pts'], { contracts: ['es'] })).toEqual({
+  expect(await verify(['examples/platform/pixel.rts'], { contracts: ['es'] })).toEqual({
     verified: ['adjustChannel'],
     diagnostics: [],
   });
@@ -115,7 +115,7 @@ test('verifies pixel clamping with a typed array and Math functions', async () =
 
 test('uses exact integer semantics for Math in contracts', async () => {
   const source = fixture(
-    'math.pts',
+    'math.rts',
     `
     export function magnitude(x: number): number
       ensures result === Math.max(-x, x);
@@ -131,7 +131,7 @@ test('uses exact integer semantics for Math in contracts', async () => {
 
 test('never applies global Math semantics to a shadowing parameter', async () => {
   const source = fixture(
-    'shadow.pts',
+    'shadow.rts',
     `
     export function shadow(Math: Math, x: number): number {
       return Math.abs(x);
@@ -142,7 +142,7 @@ test('never applies global Math semantics to a shadowing parameter', async () =>
 
 test('checks typed array indices and signed element ranges', async () => {
   const source = fixture(
-    'samples.pts',
+    'samples.rts',
     `
     export function signed(samples: Int16Array): number
       requires samples.length > 0;

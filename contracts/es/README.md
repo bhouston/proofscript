@@ -3,16 +3,16 @@
 Load the [ES pack](index.d.ts) when checking code that uses the supported JavaScript built-ins.
 
 ```sh
-pnpm check --contracts es examples/platform/es.pts examples/platform/pixel.pts
+pnpm check --contracts es examples/platform/es.rts examples/platform/pixel.rts
 ```
 
-The [audio example](../../examples/platform/es.pts) reads the last two bytes of a view. Its precondition establishes that both bytes exist. The signed read produces a value between −32,768 and 32,767, then the function limits the sample to the requested peak.
+The [audio example](../../examples/platform/es.rts) reads the last two bytes of a view. Its precondition establishes that both bytes exist. The signed read produces a value between −32,768 and 32,767, then the function limits the sample to the requested peak.
 
 ## Numbers and Math
 
-This table describes the default safe-integer mode. For floating-point values, see [binary64 mode](../../README.md#check-floating-point-code).
+This table describes the default safe-integer mode. For floating-point values, see [binary64 mode](../../website/docs/numbers.md#check-floating-point-code).
 
-By default, ProofScript assumes every `number` input is a safe integer. Validate this assumption at the JavaScript boundary. A proof of `Number.isSafeInteger(x)` inside a verified function relies on this assumption. The verifier checks intermediate arithmetic even inside predicates, so testing `Number.isSafeInteger(x + 1)` still requires proof that the addition stays in range.
+By default, RattleScript assumes every `number` input is a safe integer. Validate this assumption at the JavaScript boundary. A proof of `Number.isSafeInteger(x)` inside a verified function relies on this assumption. The verifier checks intermediate arithmetic even inside predicates, so testing `Number.isSafeInteger(x + 1)` still requires proof that the addition stays in range.
 
 | Expression                                                    | Model                                                                    |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -25,11 +25,11 @@ By default, ProofScript assumes every `number` input is a safe integer. Validate
 | `Math.imul`                                                   | Low 32 bits of the product interpreted as a signed integer               |
 | `Math.clz32`                                                  | Leading zero bits in the low 32 bits, including 32 for zero              |
 
-These expressions work in contracts. ProofScript assumes the global objects and methods are unchanged. Signed zeros compare equally. Empty calls to `Math.min` and `Math.max` would produce infinities and are unsupported.
+These expressions work in contracts. RattleScript assumes the global objects and methods are unchanged. Signed zeros compare equally. Empty calls to `Math.min` and `Math.max` would produce infinities and are unsupported.
 
 ### Floating-point Math calls
 
-In float64 mode, ProofScript checks these additional calls in executable code. Every argument must exclude NaN. A finite argument must also exclude both infinities. Use `Number.isFinite(x)` or `!Number.isNaN(x)` in a precondition or branch guard as appropriate.
+In float64 mode, RattleScript checks these additional calls in executable code. Every argument must exclude NaN. A finite argument must also exclude both infinities. Use `Number.isFinite(x)` or `!Number.isNaN(x)` in a precondition or branch guard as appropriate.
 
 | Method on `Math`                | Input domain        | Result guarantee                                                          |
 | ------------------------------- | ------------------- | ------------------------------------------------------------------------- |
@@ -51,7 +51,7 @@ In float64 mode, ProofScript checks these additional calls in executable code. E
 
 - `ArrayBuffer` exposes `byteLength`.
 - `DataView` exposes `byteLength`, `byteOffset`, and the integer readers `getInt8`, `getUint8`, `getInt16`, `getUint16`, `getInt32` and `getUint32`. For a read of width `w`, the caller must establish `0 <= offset && offset <= view.byteLength - w`. Offsets are relative to the view. The optional boolean byte order argument on multibyte reads is evaluated and checked. Both orders have the same output range.
-- Signed and unsigned 8-, 16- and 32-bit integer typed arrays and `Uint8ClampedArray` expose `length`, `byteOffset`, `byteLength` and `BYTES_PER_ELEMENT`. Indexing requires `0 <= index && index < array.length`. The [pixel example](../../examples/platform/pixel.pts) proves a channel stays in range.
+- Signed and unsigned 8-, 16- and 32-bit integer typed arrays and `Uint8ClampedArray` expose `length`, `byteOffset`, `byteLength` and `BYTES_PER_ELEMENT`. Indexing requires `0 <= index && index < array.length`. The [pixel example](../../examples/platform/pixel.rts) proves a channel stays in range.
 
 The model assumes valid attached buffers, stable sizes and offsets, and ordinary host implementations. Field ranges are independent. The verifier does not derive a relationship between `byteLength` and `length`. Indexed reads from a given typed array use a stable sequence of integers. DataView reads decode shared bytes within one view, using big endian by default or little endian when the flag is true. The model does not infer shared storage between different parameters. Contents must stay stable during a verified call.
 
@@ -59,7 +59,7 @@ The model assumes valid attached buffers, stable sizes and offsets, and ordinary
 
 The [typed array methods](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-properties-of-the-%typedarray%-prototype-object) below take one safe integer argument. Use them in executable code. The verifier checks the argument and assumes the result satisfies the method's contract.
 
-| Call                               | What ProofScript checks or proves                                                      |
+| Call                               | What RattleScript checks or proves                                                     |
 | ---------------------------------- | -------------------------------------------------------------------------------------- |
 | `a.at(i)`                          | Requires `-a.length <= i && i < a.length`. The result is in the array's element range. |
 | `a.indexOf(x)`, `a.lastIndexOf(x)` | Returns −1 or a valid index. An empty array or an out-of-range value always gives −1.  |

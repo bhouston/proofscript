@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-queue-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-queue-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const queue = readFileSync('examples/isolated/queue.js', 'utf8');
 let id = 0;
