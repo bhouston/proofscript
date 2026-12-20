@@ -559,7 +559,7 @@ export function firstNonzero(items: readonly bigint[]): number
 ```
 
 - `forall(lo, hi, i => ...)` checks every integer in the half-open interval. `exists` requires at least one witness. On an empty interval, `forall` is true and `exists` is false. Even an existential predicate must be defined at every candidate index.
-- A `spec function` names a pure expression. It must be private, contain one return statement and be defined on all its inputs. Specifications can compose earlier specifications.
+- A `spec function` names a pure expression. It must contain one return statement and be defined on all its inputs. Specifications can compose earlier specifications.
 - A `ghost const` records a proof-only value. The compiler rejects references to it in executable conditions or results. Neither the snapshot nor the specification function appears in emitted code.
 - Once a callee is proven, callers can rely on its declared postconditions. If those guarantees are too weak, strengthen the contract. The verifier still expands functions without postconditions.
 
@@ -579,6 +579,43 @@ lemma function fits(stride: bigint, offset: bigint, width: bigint): void
 Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. ProofScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
 
 Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Mutual recursion, library effects, calls to executable functions and using a lemma as a value are unsupported.
+
+### Share proofs between native modules
+
+Mark a proof with `export spec function` or `export lemma function`. For example, save these declarations in `prefix.pts`.
+
+```ts
+export spec function zeroPrefix(a: readonly bigint[], end: number): boolean {
+  return end <= a.length && forall(0, end, i => a[i] === 0n);
+}
+
+export lemma function extend(a: readonly bigint[], i: number): void
+  requires 0 <= i && i < a.length;
+  requires zeroPrefix(a, i) && a[i] === 0n;
+  ensures zeroPrefix(a, i + 1);
+{}
+```
+
+A neighboring module can import both names.
+
+```ts
+import { extend, zeroPrefix } from './prefix.pts';
+
+export function advance(a: readonly bigint[], i: number): number
+  requires 0 <= i && i < a.length;
+  requires zeroPrefix(a, i) && a[i] === 0n;
+  ensures zeroPrefix(a, result);
+{
+  extend(a, i);
+  return i + 1;
+}
+```
+
+Pass the caller to `check` or `build`. ProofScript follows relative `.pts` imports, checks each dependency once and emits only the requested modules. The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
+
+Use unique function names throughout a connected group. Cycles, aliases, default imports and importing executable functions are unsupported.
+
+### Prove a lemma by induction
 
 A lemma can call itself with an explicit integer measure. In [monotone.pts](examples/native/monotone.pts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
 
@@ -701,7 +738,7 @@ Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattl
 
 The [parser](src/syntax.ts) lowers native clauses to typed annotations. The [frontend](src/frontend.ts) uses the TypeScript compiler API in strict mode and lowers supported code to a small [intermediate representation](src/ir.ts). The [engine](src/engine.ts) follows branches symbolically and asks Z3, running in WebAssembly, whether any permitted input violates a proof obligation.
 
-- Use named synchronous functions, explicit scalar or [readonly record](#verify-a-record-result) return types, `const`, `let`, assignments, branches, ternaries, short-circuit logic and direct calls. Contracts go before executable statements. Native files are standalone. TS and JS can use unaliased named relative imports with unique function names per connected group.
+- Use named synchronous functions, explicit scalar or [readonly record](#verify-a-record-result) return types, `const`, `let`, assignments, branches, ternaries, short-circuit logic and direct calls. Contracts go before executable statements. Native files may import named proofs from relative .pts paths. TS and JS can use unaliased named relative imports with unique function names per connected group.
 - For a `while` loop, provide one or more `invariant` clauses and a `decreases` measure or use [integer scan inference](#infer-bounds-and-progress-for-an-integer-scan). ProofScript checks the initial state, an arbitrary iteration, and progress. Direct recursion uses the function's postconditions as the induction hypothesis for smaller arguments. Mutual recursion is unsupported.
 - In functions without numeric annotations or flags, `number` inputs are assumed to be safe integers. Select [float mode](#check-floating-point-code) to include fractions, infinities, NaN and signed zeros.
 - Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.

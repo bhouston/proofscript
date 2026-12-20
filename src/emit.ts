@@ -24,18 +24,17 @@ export function emit(source: ts.SourceFile, checker: ts.TypeChecker): { javascri
   for (const node of source.statements) {
     if (!ts.isImportDeclaration(node)) continue;
     const names = node.importClause?.namedBindings;
-    if (
-      !ts.isStringLiteral(node.moduleSpecifier) ||
-      node.moduleSpecifier.text !== 'proofscript' ||
-      !names ||
-      !ts.isNamedImports(names) ||
-      node.importClause?.name
-    ) {
+    if (!ts.isStringLiteral(node.moduleSpecifier) || !names || !ts.isNamedImports(names) || node.importClause?.name) {
       throw new Error('Only named contract imports can be erased');
     }
     for (const spec of names.elements) {
       const binding = checker.getSymbolAtLocation(spec.name);
-      if (!binding || !markers.has((spec.propertyName ?? spec.name).text))
+      if (
+        !binding ||
+        (node.moduleSpecifier.text === 'proofscript'
+          ? !markers.has((spec.propertyName ?? spec.name).text)
+          : !checker.getAliasedSymbol(binding).declarations?.some(proofOnly))
+      )
         throw new Error('Unrecognized contract import');
       bindings.add(binding);
     }

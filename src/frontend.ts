@@ -1,7 +1,7 @@
 import { recordFields, recordValues } from './records.js';
 import { trigArity } from './float64.js';
 import { scalar, numeric, convert as convertScalar, type Typed } from './scalar.js';
-import { isLemma, proofOnly, refinement } from './syntax.js';
+import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
 import { isArray } from './ir.js';
 import type { Diagnostic, Expr, ExternalCall, Fn, Location, Param, Sort, Stmt } from './ir.js';
@@ -581,7 +581,11 @@ function lowerBody(
       } else if (target.returnsVoid) fail(node, 'Void functions cannot be used as values');
       else if (target.fn.spec) {
         if (!proofContext()) fail(node, 'Specification functions are proof-only');
-        if (fn.spec && target.declaration.getStart() >= declaration.getStart())
+        if (
+          fn.spec &&
+          target.declaration.getSourceFile() === declaration.getSourceFile() &&
+          target.declaration.getStart() >= declaration.getStart()
+        )
           fail(node, 'Specifications can only reference earlier specifications');
       } else if (inContract || quantified || fn.spec || fn.lemma) fail(node, 'Calls inside contracts are unsupported');
       if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
@@ -795,16 +799,13 @@ function lowerBody(
   if (fn.spec) {
     const body = declaration.body!.statements;
     if (
-      declaration.modifiers?.length ||
+      declaration.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword) ||
       objects.size ||
       body.length !== 1 ||
       !ts.isReturnStatement(body[0]) ||
       !body[0].expression
     )
-      return fail(
-        declaration,
-        'A private specification must contain one return expression and use scalar or array parameters',
-      );
+      return fail(declaration, 'A specification must contain one return expression and use scalar or array parameters');
     fn.body.push(...statement(body[0], params));
     return;
   }
@@ -894,7 +895,10 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
       requested.endsWith('.js') &&
       !ts.sys.fileExists(requested) &&
       resolved === requested.slice(0, -3) + '.ts';
-    if (!resolved || (!tsBuild && resolved !== requested))
+    if (isNative(source)) {
+      if (!target || !isNative(target) || resolved !== requested + '.ts' || !clause.namedBindings.elements.length)
+        fail(node, 'Expected a named native proof import');
+    } else if ((target && isNative(target)) || !resolved || (!tsBuild && resolved !== requested))
       fail(node, 'Ambiguous relative import. Use the exact implementation path');
   }
   for (const specifier of clause.namedBindings.elements) {
@@ -911,6 +915,8 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
     const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
     if (!declaration || !ts.isFunctionDeclaration(declaration) || !sources.includes(declaration.getSourceFile()))
       fail(specifier, 'Import must resolve to a supplied function declaration');
+    if (isNative(node.getSourceFile()) && !proofOnly(declaration))
+      fail(specifier, 'Native imports require a specification or lemma');
   }
 }
 
@@ -993,8 +999,13 @@ export function lower(
         const result = checker.getReturnTypeOfSignature(signature);
         const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
-        if (lemma && (node.modifiers?.length || objects.size || node.type?.kind !== ts.SyntaxKind.VoidKeyword))
-          fail(node, 'Expected a private lemma with scalar or array parameters and a void return type');
+        if (
+          lemma &&
+          (node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword) ||
+            objects.size ||
+            node.type?.kind !== ts.SyntaxKind.VoidKeyword)
+        )
+          fail(node, 'Expected a lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
         const fields = recordFields(node.type, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
