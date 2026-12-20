@@ -258,6 +258,24 @@ A formula contract alone would allow the original intermediate overflow. We chec
 
 In the getter the product of intensity and width overflowed before height could reduce it. The repair multiplies the dimensions first when that intermediate overflows for finite factors. In the setter the area conversion factor overflowed and the division yielded zero. The repair divides by π and then each dimension in sequence when the scale overflows for finite inputs. The ordinary finite path keeps its operation order. The independent checks run in `pnpm check:three` alongside the interpolation cases, without counting the same declarations twice. Neither repair proves accuracy for every magnitude or eliminates underflow.
 
+### Geometry indices, scene transforms and animation timing
+
+At [f69644d](https://github.com/bhouston/three.js/tree/f69644dc618a70d2472602839940cf3d5a24660d), the non-math tally reached **55 of 3,241 functions and methods** with 241 postconditions. The six light accessors and math coverage were unchanged. No Three.js behavior change was required by this wave.
+
+| File                           | New proofs | New postconditions | Guarantee                                                                                          |
+| ------------------------------ | ---------- | ------------------ | -------------------------------------------------------------------------------------------------- |
+| `utils.js`                     | 3          | 3                  | Index-width threshold and the first minimum and maximum                                            |
+| `core/BufferGeometry.js`       | 1          | 2                  | Both draw-range fields receive their supplied values                                               |
+| `core/Object3D.js`             | 4          | 32                 | Local translations return the receiver, preserve its quaternion and apply the rotated displacement |
+| `core/Timer.js`                | 5          | 15                 | Millisecond-to-second conversion, timescale and step state                                         |
+| `animation/AnimationAction.js` | 2          | 6                  | Synchronization and stopping an inactive warp                                                      |
+
+**Index scans.** For a stable dense numeric array, `arrayNeedsUint32` returns true exactly when some element is at least 65,535. Three.js reserves that boundary for primitive restart. The checker matches the complete loop structure, including the empty case, initial index, bounds and unit step. The solver checks the comparison against the specification for an arbitrary element. For `arrayMin` and `arrayMax` it checks the update of an arbitrary accumulator. This induction rule covers all ordinary array lengths. The extrema require no NaNs, return the corresponding infinity on empty input and retain the first of tied signed zeros. Negative fixtures changing `>=` to `>` or `<` to `<=` exposed the missing boundary and the changed zero sign respectively. Neither deliberate change is in Three.js. The draw-range proof does not validate caller-supplied bounds against the index buffer.
+
+**Local transforms.** The checker expands the vector operations in `translateOnAxis`, `translateX`, `translateY` and `translateZ`. The generic axis can be the position vector. The proof uses entry coordinates, distinct position and quaternion objects, stable quaternion reads, a private temporary and immutable private basis vectors. It checks the binary64 formula. Unit quaternion validity, normalization, parent transforms and arbitrary overrides remain open.
+
+**Timing.** The proof of `Timer.update` assumes a numeric timestamp and a null page-visibility handler. It checks the previous and current timestamps, scaled delta, accumulated elapsed time, and preservation of start time and scale. The browser clock and hidden-page path remain unchecked. The two new action proofs require null time-scale interpolation and restoration fields. They cover `syncWith` and `stopWarping` without an active warp. They make no monotonicity claim for arbitrary time inputs.
+
 ## Reproduce the checks
 
 From the ProofScript repository root, use the pinned submodule and run the source checker.

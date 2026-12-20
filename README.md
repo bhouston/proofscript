@@ -263,6 +263,16 @@ An isolated method with one bitwise assignment or return can use `&`, `|`, `^`, 
 
 Isolated methods can reference named constants from relative JavaScript imports when the exported constant is a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic. ProofScript reads the declaration without executing the module.
 
+### Prove dense array reductions
+
+In isolated float64 mode, a top-level function taking one `Array<number>` can specify `@ensures result === someAtLeast(array, 65535)`. The checker recognizes a reverse unit-step scan from the last element through zero with an immediate true return on a match. For a forward scan initialized from the first element, use `@requires noNaN(array)` and `@ensures Object.is(result, firstMinimum(array))` or `firstMaximum(array)`. The empty minimum is positive infinity and the empty maximum is negative infinity. Elements must be stable ordinary numeric data properties, with no holes. The checker matches the whole loop and proves the induction step. Counterexamples name the current element `x` and, for extrema, the preceding accumulator `best`.
+
+### Model receiver state
+
+- A field typed with an inline numeric record such as `@type {{start:number,count:number}}` supports writes to its named properties. Use `@returns {void}` on straight-line assignment methods and specify their final fields without `result`.
+- A constructor can declare typed data descriptors in `Object.defineProperties(this, ...)`. Mark a private three-coordinate constant with `/** @fixedXYZ */` only when its constructor stores the three literal arguments unchanged and no other code mutates or exposes it.
+- A requirement such as `@requires this.handler === null` allows the checker to skip a guarded branch beginning with `this.handler !== null`. Checked calls must preserve the restriction. A numeric optional parameter covers supplied numeric arguments, so a fallback for `undefined` remains outside the proof.
+
 ### Check Three.js contracts
 
 The [verification report](threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
