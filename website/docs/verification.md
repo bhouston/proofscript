@@ -13,7 +13,9 @@ The [parser](https://github.com/bhouston/rattlescript/blob/main/src/syntax.ts) l
 
 ## How it compares with Rattle
 
-Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), its [backend theorem](https://github.com/anthropics/rattle/blob/main/rattle/compiler/backend/refinement/README.md) and [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md).
+RattleScript takes inspiration from [Anthropic’s Rattle](https://github.com/anthropics/rattle). Both let you specify what a function must do and check that its implementation meets those requirements. RattleScript uses Z3 to check source code and trusts the JavaScript emitter and runtime.
+
+This comparison draws on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), its [backend theorem](https://github.com/anthropics/rattle/blob/main/rattle/compiler/backend/refinement/README.md) and [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md).
 
 | Feature                                     | Rattle                                               | RattleScript today                                                                                                                                   |
 | ------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -4,7 +4,9 @@ slug: /
 
 # Get started
 
-RattleScript checks contracts before you run your code. A precondition describes what the caller must provide. A postcondition describes what the implementation must guarantee for every permitted input.
+RattleScript brings the power of [Anthropic’s Rattle](https://github.com/anthropics/rattle) to JavaScript and TypeScript by letting you state and verify contracts alongside your code.
+
+A precondition describes what the caller must provide. A postcondition describes what the implementation must guarantee for every permitted input.
 
 Use Node.js 26 and pnpm 12.16.1 from a [RattleScript checkout](https://github.com/bhouston/rattlescript).
 
