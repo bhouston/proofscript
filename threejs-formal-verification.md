@@ -374,3 +374,9 @@ The method writes the center into the target before measuring the diagonal. When
 Set both x coordinates to `1e308` with all other coordinates zero. Both [Box2.getCenter](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box2.js#L189) and [Box3.getCenter](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box3.js#L258) return positive infinity on x. Repeating with `-1e308` gives negative infinity. Each box is nonempty and its center should equal its sole point.
 
 The vector sum overflows before multiplication by one half. A repair could halve the operands first when the sum of finite components overflows. Retain the original order for tiny components, since halving a subnormal first can lose it.
+
+## Pairwise alias exploration (#108)
+
+Run `pnpm rattlescript explore-aliases scripts/box3-aliases.mjs --budget 64 --gen-tests box3.test.mjs`, then `node --test box3.test.mjs`. Both commands intentionally exit 1 on the pinned fork at `a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7`. The fresh sphere passes. Sharing the center with either endpoint changes the radius from the expected 2 to 1 on the original segment. The fixture snapshots the midpoint and half-distance before the call. It rejects coincident endpoint identities. Four configurations were considered, one excluded by that precondition, and both failures still reproduce after reducing the segment length to 1 and starting radius to 0. Reading the size before writing the center passes both regressions in the adapted test implementation.
+
+This runtime experiment independently reproduces the existing Box3 finding. It adds no formally verified declarations or new bugs.
