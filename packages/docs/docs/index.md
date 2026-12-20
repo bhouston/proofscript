@@ -8,7 +8,7 @@ RattleScript brings the power of [Anthropic’s Rattle](https://github.com/anthr
 
 A precondition describes what the caller must provide. A postcondition describes what the implementation must guarantee for every permitted input.
 
-Use Node.js 26 and pnpm 12.16.1 from a [RattleScript checkout](https://github.com/bhouston/rattlescript).
+Use the Node.js version in `.nvmrc` (26) and pnpm 12.16.1 from a [RattleScript checkout](https://github.com/bhouston/rattlescript). The published packages run on Node.js 22.12 or later.
 
 ```sh
 pnpm install --frozen-lockfile

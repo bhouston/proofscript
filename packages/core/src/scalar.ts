@@ -86,7 +86,14 @@ export function scalar(
   }
   if (ts.isBinaryExpression(node)) {
     const op = binaryOperators[node.operatorToken.kind as keyof typeof binaryOperators];
-    if (!op) fail(node.operatorToken, 'Unsupported binary operator');
+    if (!op) {
+      const token = node.operatorToken.getText();
+      fail(
+        node.operatorToken,
+        `Unsupported binary operator ${token}` +
+          (['&', '|', '^', '<<', '>>>'].includes(token) ? '. Bitwise operators require --isolated' : ''),
+      );
+    }
     const a = expression(node.left),
       b = expression(node.right);
     let sort = common(a.sort, b.sort);

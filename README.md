@@ -11,7 +11,7 @@ Write contracts in **JSDoc** on existing JavaScript or write **RattleScript modu
 
 ## Try it
 
-From a checkout with Node.js 26 and pnpm 12.16.1, run `pnpm install --frozen-lockfile` and `pnpm build`.
+From a checkout with the Node.js version in `.nvmrc` (26) and pnpm 12.16.1, run `pnpm install --frozen-lockfile` and `pnpm build`. The published packages run on Node.js 22.12 or later.
 
 Both examples apply a coupon to a price in cents. The caller supplies nonnegative values (`requires`). The function promises to stay within the original price range and subtract the exact coupon amount when the coupon is smaller than the price (`ensures`).
 
