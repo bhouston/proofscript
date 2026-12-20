@@ -1,4 +1,11 @@
 import { Z3_decl_kind as Op, type Expr, type Bool } from 'z3-solver';
+import {
+  fitsCoefficient,
+  fitsConjunction,
+  pivotMagnitude,
+  strictOffset,
+  validWitnessTerm,
+} from './verified-certificates.js';
 
 // A row denotes sum(coeff_i * x_i) + constant >= 0. Z3 AST IDs
 // identify variables within the live input DAG. -1 denotes the constant.
@@ -9,25 +16,31 @@ const constant = -1;
 // elimination. A nonnegative sum of true rows cannot be a negative constant.
 export function checkWitness(rows: Row[], weights: bigint[]): boolean {
   if (rows.length !== weights.length) return false;
-  const sum: Row = new Map();
+  // Keep an explicit constant so a missing offset cannot pass vacuously.
+  const sum: Row = new Map([[constant, 0n]]);
   for (const [i, row] of rows.entries()) {
     const weight = weights[i];
     if (typeof weight !== 'bigint' || weight < 0n) return false;
     for (const [key, value] of row) sum.set(key, (sum.get(key) ?? 0n) + value * weight);
   }
-  if ((sum.get(constant) ?? 0n) >= 0n) return false;
-  sum.delete(constant);
-  return [...sum.values()].every((value) => value === 0n);
+  for (const [key, value] of sum) if (!validWitnessTerm(value, key)) return false;
+  return true;
 }
 
 class Uncertified extends Error {}
+
+const coefficientLimit = 1n << 4096n;
+function setCoefficient(row: Row, key: number, value: bigint) {
+  if (!fitsCoefficient(value, coefficientLimit)) throw new Uncertified();
+  if (value) row.set(key, value);
+  else row.delete(key);
+}
 
 function combine(a: Row, b: Row, scaleA = 1n, scaleB = 1n): Row {
   const result: Row = new Map();
   for (const key of new Set([...a.keys(), ...b.keys()])) {
     const value = (a.get(key) ?? 0n) * scaleA + (b.get(key) ?? 0n) * scaleB;
-    if (value < -(1n << 4096n) || value > 1n << 4096n) throw new Uncertified();
-    if (value) result.set(key, value);
+    setCoefficient(result, key, value);
   }
   return result;
 }
@@ -54,9 +67,11 @@ function refute(rows: Row[], spend: () => void): string[] | undefined {
     for (const a of pool.filter((item) => coefficient(item) > 0n)) {
       for (const b of negative) {
         spend();
+        const scaleA = pivotMagnitude(coefficient(b));
+        const scaleB = pivotMagnitude(coefficient(a));
         next.push({
-          row: combine(a.row, b.row, -coefficient(b), coefficient(a)),
-          weights: combine(a.weights, b.weights, -coefficient(b), coefficient(a)),
+          row: combine(a.row, b.row, scaleA, scaleB),
+          weights: combine(a.weights, b.weights, scaleA, scaleB),
         });
       }
     }
@@ -71,7 +86,11 @@ function compare(a: Row, b: Row, op: Op, neg: boolean): Cases {
   // Integer strictness: a > b iff a - b - 1 >= 0.
   const ge = combine(a, b, 1n, -1n),
     le = combine(b, a, 1n, -1n);
-  const strict = (row: Row) => combine(row, new Map([[constant, -1n]]));
+  // Each freshly combined row is consumed once.
+  const strict = (row: Row) => {
+    setCoefficient(row, constant, strictOffset(row.get(constant) ?? 0n));
+    return row;
+  };
   switch (op) {
     case Op.Z3_OP_GE:
       return [[neg ? strict(le) : ge]];
@@ -99,7 +118,7 @@ function translate<T>(formulas: Bool[], finish: (branches: Cases, spend: () => v
     for (const a of left)
       for (const b of right) {
         spend();
-        if (a.length + b.length > 128) throw new Uncertified();
+        if (!fitsConjunction(a.length, b.length)) throw new Uncertified();
         result.push([...a, ...b]);
       }
     return result;
