@@ -16,20 +16,7 @@ const report = await verify(['examples/platform/buffer.pts'], { contracts: ['nod
 
 ## JavaScript standard library
 
-The [es pack](es/index.d.ts) enables exact safe-integer models for
-`Math.abs`, `Math.sign`, two-argument `Math.min` and `Math.max`, and the
-identity operations `Math.floor`, `Math.ceil`, `Math.trunc` and `Math.round`
-on integer inputs. These work inside contracts too. The verifier assumes
-the global methods are unchanged. The `@intrinsic` tag selects the built-in
-model for that method.
-
-The same pack models indexed reads of signed and unsigned 8-, 16- and
-32-bit integer typed arrays and `Uint8ClampedArray`. Its `@elements min max`
-tag gives the inclusive range of an in-bounds read. Bind a read to a local
-before asserting properties about its value. Each read gets an independent
-symbolic value, so two reads of one index may differ in the model.
-
-Try the [pixel adjustment example](../examples/platform/pixel.pts).
+The [ES guide](es/README.md) covers the supported Math and Number operations, integer typed arrays, ArrayBuffer and DataView. The [pixel example](../examples/platform/pixel.pts) verifies a clamped adjustment. The [audio example](../examples/platform/es.pts) reads the last two bytes of a DataView with a caller-selected byte order.
 
 ## Browser APIs
 
@@ -99,8 +86,8 @@ indexed bytes with a signed high byte to decode a 24-bit sample.
 
 [The buffer example](../examples/platform/buffer.pts) combines two reads
 into a 24-bit value. ProofScript checks both offsets and the result range.
-The pack leaves byte order and the relationship between reads unspecified,
-so the proof cannot detect swapping LE and BE.
+The final postcondition gives the exact value in terms of three indexed bytes.
+Swapping LE and BE breaks the proof. Reads on the same receiver share stable bytes.
 
 ## Add a local pack
 
@@ -120,9 +107,12 @@ interface Sensor {
   required numeric offset and a numeric result. Put `@range` and
   `@reads width` on separate JSDoc lines as in [the Node pack](node/index.d.ts).
 - Use the interface directly as a parameter type. Read fields in contracts
-  or executable code. Call read methods only in executable code. Forwarding
+  or executable code. Reads with only a range and width are allowed in executable code.
+  For exact integer reads, add `@encoding le` or `@encoding be` with a width of 1, 2 or 4
+  and the matching signed or unsigned range. DataView uses `@encoding view`.
+  Encoded reads and indexed elements are also available in proof expressions. Forwarding
   the platform object to another function is unsupported.
 
-Review packs as trusted code. Supply objects with stable fields, ordinary
+Review packs as trusted code. Supply objects with stable fields, stable contents, ordinary
 side-effect-free reads, and no detached or changing backing storage. A
 proxy, overridden method, or inaccurate declaration can invalidate a proof.
