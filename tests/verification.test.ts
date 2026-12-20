@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../src/verify.js';
-import { assert, ensures, requires } from '../src/index.js';
+import { verify } from '../packages/core/src/verify.js';
+import { assert, ensures, requires } from '../packages/core/src/index.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -25,7 +25,7 @@ test('runtime preconditions and assertions throw, postconditions are static', ()
 
 test('follows boolean paths and skips unreachable arithmetic', async () => {
   const report = await check(`
-    import { ensures as post, assert as prove } from 'rattlescript';
+    import { ensures as post, assert as prove } from '@rattlescript/core';
     function next(x: number, enabled: boolean): number {
       post((r: number) => !enabled || r >= x);
       if (!enabled) return x;
@@ -38,7 +38,7 @@ test('follows boolean paths and skips unreachable arithmetic', async () => {
 
 test('preserves exact bigint counterexamples and negative values', async () => {
   const { diagnostics } = await check(`
-    import { requires, ensures } from 'rattlescript';
+    import { requires, ensures } from '@rattlescript/core';
     function bad(x: bigint): bigint {
       requires(x === -123456789012345678901234567890n);
       ensures((r: bigint) => r >= 0n);
@@ -60,7 +60,7 @@ test.each([
   ['postcondition type', 'ensures((r: number) => r >= 0); return x;', /Result type/],
 ] as const)('rejects %s', async (_, body, expected) => {
   const report = await check(`
-    import { assert, requires, ensures } from 'rattlescript';
+    import { assert, requires, ensures } from '@rattlescript/core';
     function f(x: bigint): bigint { ${body} }`);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toMatch(expected);
@@ -82,7 +82,7 @@ test('follows relative imports once and verifies callers against imported contra
   writeFileSync(
     util,
     `
-    import { requires } from 'rattlescript';
+    import { requires } from '@rattlescript/core';
     export function dec(x: bigint): bigint {
       requires(x > 0n);
       return x - 1n;
@@ -118,7 +118,7 @@ test('rejects a TypeScript resolution that hides the JavaScript implementation',
     input,
     `
     import { answer } from './dep.js';
-    import { assert } from 'rattlescript';
+    import { assert } from '@rattlescript/core';
     export function run() { assert(answer() === 1n); return answer(); }
   `,
   );

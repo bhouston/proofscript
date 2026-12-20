@@ -1,0 +1,39 @@
+{
+  "name": "@rattlescript/core",
+  "version": "0.1.0",
+  "description": "Experimental static contract verification for JSDoc, RattleScript and TypeScript with Z3",
+  "homepage": "https://bhouston.github.io/rattlescript/",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bhouston/rattlescript.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist",
+    "contracts/*/index.d.ts"
+  ],
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsc",
+    "tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "typescript": "~5.9.3",
+    "z3-solver": "^5.5.0"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

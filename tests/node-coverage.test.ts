@@ -5,7 +5,7 @@ import { SocketAddress } from 'node:net';
 import * as os from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify } from '../src/verify.js';
+import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(os.tmpdir(), 'rattlescript-node-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

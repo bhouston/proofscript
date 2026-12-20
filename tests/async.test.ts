@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { expect, test, vi } from 'vitest';
-import { verifyAsync, type AsyncOptions } from '../src/verify.js';
+import { verifyAsync, type AsyncOptions } from '../packages/core/src/verify.js';
 
 function check(body: string, options?: AsyncOptions) {
   return verifyAsync('async function task(signal,state,buffer){' + body + '}', options);

@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { reviewContracts, verify } from '../src/verify.js';
-import { reviewFunction } from '../src/review.js';
+import { reviewContracts, verify } from '../packages/core/src/verify.js';
+import { reviewFunction } from '../packages/core/src/review.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-review-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -92,7 +92,7 @@ test('an inconclusive proof or equivalence check is never a surviving alternativ
 });
 
 test('CLI separates advisory output from diagnostics and rejects incompatible modes', () => {
-  const cli = ['--import', 'tsx', 'src/cli.ts'];
+  const cli = ['--import', 'tsx', 'packages/cli/src/cli.ts'];
   const args = ['check', '--review', 'examples/native/scan.rts'];
   const run = (...flags: string[]) => execFileSync(process.execPath, [...cli, ...args, ...flags], { encoding: 'utf8' });
   expect(run()).toContain('findNonzero: return items.length — allowed');

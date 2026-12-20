@@ -1,0 +1,134 @@
+# Numeric modes
+
+## Mix integers and floats
+
+Use `int` for an index and `float64` for data that can include fractions, NaN or infinities. You can use both in one function without a CLI flag. This example reads a sample and rounds the scaled result once.
+
+```ts
+export function sample(values: readonly float64[], index: int, gain: float32): float32
+  requires 0 <= index && index < values.length;
+  ensures Object.is(result, Math.fround(values[index] * gain));
+{
+  return Math.fround(values[index] * gain);
+}
+```
+
+Run `pnpm rattlescript build examples/native/samples.rts`. The [same module](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
+
+| Declaration | What RattleScript checks                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `int`       | A JavaScript safe integer, including either sign of zero. Integer addition, subtraction and multiplication must each stay in range. |
+| `float64`   | A JavaScript number with IEEE 754 binary64 rounding and special values.                                                             |
+| `float32`   | A number representable in binary32. Use `Math.fround(x)` to request rounding.                                                       |
+| `bigint`    | An arbitrary-precision integer. Implicit arithmetic with the other types is rejected.                                               |
+
+The first three types emit as `number` in declarations. They introduce no runtime casts. External callers must satisfy the declared input types. For example, `0.1` needs rounding before it can be passed as a `float32`. The verifier checks arguments at verified call sites, annotated local writes and return values.
+
+### Arithmetic and conversions
+
+- In mixed functions, a safe integer literal such as `2` starts as an `int`. A decimal point or exponent selects binary64, so `2.0` forces floating-point arithmetic. An integer token like `9007199254740993` that would silently round is rejected.
+- Integer division with `/` produces binary64. Mixing `int` and a float promotes the integer exactly. JavaScript evaluates arithmetic on two `float32` values in binary64 too. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
+- An `int` destination requires proof that the value is a safe integer. A guard or precondition such as `Number.isSafeInteger(x)` can establish this. Neither widening nor narrowing changes the sign of zero.
+- An integer overflow fails even when a later operation would bring the value back into range. For instance, `(9007199254740991 + 2) - 9007199254740991` fails at the addition.
+- Readonly arrays support these scalar element types. Indices, bounded quantifier limits and loop measures can stay integer-valued while the data uses floats. Number remainder is unsupported. Complex conversions can reach the solver timeout.
+
+### Select a default for each function
+
+Using a numeric annotation activates mixed checking in that function. Plain `number` then means `float64`. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. Unannotated locals follow their initializer, so write `let total: float64 = 0` for a floating-point accumulator.
+
+Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@rattlescript/core'`. In JavaScript, use a JSDoc type such as `@param {import('@rattlescript/core').int} index`. To opt all functions into mixed checking, use `--mixed` or `{ numericMode: 'mixed' }`.
+
+## Check floating-point code
+
+JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. For code without numeric annotations, select a default with the CLI or API.
+
+| Mode                     | Input domain                                                              | Arithmetic                                                                   |
+| ------------------------ | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Default (`safe-integer`) | Safe integers                                                             | Checks that intermediate results stay in range                               |
+| `--float64`              | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even                |
+| `--mixed`                | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](numbers.md#mix-integers-and-floats) |
+
+The selected default applies to imported functions too. All modes emit ordinary JavaScript. Use `bigint` for arbitrary-precision integer arithmetic.
+
+```sh
+pnpm check --float64 examples/float64/clamp.rts examples/float64/reciprocal.js
+pnpm rattlescript build --float64 examples/float64/clamp.rts
+pnpm check --float64 examples/failing/rounding.rts
+```
+
+The last command intentionally fails. Adding `0.1` and `0.2` produces `0.30000000000000004`, so the postcondition `result === 0.3` is false.
+
+The [clamp example](https://github.com/bhouston/rattlescript/blob/main/examples/float64/clamp.rts) permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
+
+```text
+// Accept infinities, exclude NaN, and guarantee a finite normalized result.
+export function clampUnit(x: number): number
+  requires !Number.isNaN(x);
+  ensures Number.isFinite(result);
+  ensures 0 <= result && result <= 1;
+  ensures x < 0 || x > 1 || result === x;
+{
+  return Math.min(1, Math.max(0, x));
+}
+```
+
+In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](https://github.com/bhouston/rattlescript/blob/main/examples/float64/reciprocal.js) for JSDoc examples.
+
+- Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. Float mode loads the ES pack automatically. The model assumes correctly rounded IEEE 754 square root. Executable `Math.sqrt(x)` requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
+- Numeric `x || y` with floating-point operands evaluates the fallback for either signed zero or NaN. RattleScript models `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round` in binary64. In particular, `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
+- `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2` are deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack for domain checks and range guarantees. The model supplies no trigonometric identities or accuracy bounds, and counterexamples involving these functions can be abstract.
+- For unannotated functions, `--float64` currently rejects remainder, unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. After a timeout on a possible violation, the checker can retry with floating-point arguments fixed to one or to values satisfying the preconditions. Only a counterexample can be established this way. Otherwise the diagnostic remains inconclusive.
+- With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.
+
+## Binary64 intervals and error budgets
+
+`verifyBounds` checks one arithmetic expression against explicit input domains. Use it for small numerical kernels when a conservative range suffices. A proof covers the supplied expression and input box only. This API is separate from file verification and never changes a solver premise.
+
+```js
+import { verifyBounds } from '@rattlescript/core';
+
+const report = verifyBounds(
+  'Number.isFinite(a + b) ? (a + b) * 0.5 : a * 0.5 + b * 0.5',
+  { a: 1e308, b: 1e308 },
+  { kind: 'ulp', reference: 1e308, tolerance: 0 },
+);
+```
+
+The result is `proved` even though `possible` includes overflow in the guard. Each input is a single JavaScript number (including NaN or infinity) or an ordered inclusive pair without NaN. Use `[-0, 0]` for both zero signs. The returned `range` gives ordered extrema and a separate `mayNaN` flag. Two NaN extrema mean that no ordered value is possible.
+
+| Contract kind | Required fields                       | Test                                                                    |
+| ------------- | ------------------------------------- | ----------------------------------------------------------------------- |
+| `finite`      | None                                  | All outputs are finite                                                  |
+| `between`     | Ordered finite `min` and `max`        | Inclusive numeric bounds                                                |
+| `absolute`    | `reference`, `tolerance`              | Absolute difference at most the tolerance                               |
+| `relative`    | Nonzero `reference`, `tolerance`      | Absolute difference at most the tolerance times the reference magnitude |
+| `ulp`         | `reference`, safe integer `tolerance` | Distance in ordered binary64 encodings, with −0 and +0 one step apart   |
+
+All error checks require finite outputs and references and an explicit finite nonnegative budget. Absolute and relative checks use exact integer multiples of the least subnormal to avoid rounding the comparison. Choose a budget justified by the application. The checker supplies no default accuracy or automatic input restrictions.
+
+The expression language supports numeric literals, domain names, unary minus, `+`, `-`, `*`, `/`, `Math.abs`, `Math.sqrt`, `Math.sin`, `Math.cos` and a conditional guarded by `Number.isFinite(expression)`. It assumes standard binary64 operations with gradual underflow, correctly rounded square root and unmodified intrinsics. For sine and cosine the only trusted bounds are [−1, 1] for finite arguments and NaN for nonfinite arguments. No transcendental accuracy estimate is assumed.
+
+Rounded operations are monotone on rectangles split at zero signs and infinities. The checker encloses the corner results, tracking NaN separately. It can lose correlations between repeated variables and between a guard and its branches. A proof requires the entire enclosure to satisfy the contract. A single failing output with no possible successful value gives `refuted`. Other failures to prove give `inconclusive`. The diagnostic list flags possible overflow, division by zero, tiny products or quotients (including exact subnormals), and possible cancellation from opposing terms. It inspects both branches, so a warning can concern an unreachable intermediate.
+
+## Error guarantees on methods
+
+Use `--isolated --float64` to check error predicates in ordinary method postconditions. The checker runs the method body and enforces the guarantee on the returned value or updated fields. These predicates also have runtime implementations exported by `@rattlescript/core`.
+
+```js
+class Span {
+  /**
+   * @return {number}
+   * @requires -2 <= this.lo && this.lo <= this.hi && this.hi <= 2
+   * @ensures center: withinMidpoint(result, this.lo, this.hi, 4.440892098500626e-16)
+   */
+  center() {
+    return (this.lo + this.hi) * 0.5;
+  }
+}
+```
+
+`withinMidpoint(value, a, b, tolerance)` requires finite arguments and compares the value against the exact mathematical midpoint. The solver checks the real inequality `|2 value − a − b| ≤ 2 tolerance`. An additional sufficient condition speeds up the common rounded sum followed by halving. For endpoints of magnitude at most L ≤ 2¹⁰²², the sum stays finite. Rounding the sum then halving contributes at most L × 2⁻⁵³ plus three quarters of the least subnormal. Here L = 2 and a budget of 2⁻⁵¹ covers both contributions. The sufficient condition checks that the observed result equals the rounded computation. Other results still face the exact inequality.
+
+`withinAbsolute(value, reference, tolerance)`, `withinRelative(value, reference, tolerance)` and `withinUlps(value, reference, tolerance)` use the interval API's budget definitions. The reference expression itself evaluates in binary64. All operands must be finite, and a relative reference must be nonzero. Write a finite nonnegative literal for the tolerance, with a safe integer for ULP distance. A solver timeout remains inconclusive.
+
+For a method writing a box center into a possibly aliased target, use `@ensures withinMidpoint(target.x, old(this.min.x), old(this.max.x), 0)` to demand exactness. On the pinned Three.js Box2 this rejects an overflowing point box, the span from zero to the smallest subnormal, and the span from 1 to the next representable value. The latter has midpoint error exactly 2⁻⁵³. Run `pnpm exec vitest run tests/error-methods.test.ts` for the passing budget and negative controls.

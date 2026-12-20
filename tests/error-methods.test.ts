@@ -2,8 +2,8 @@ import { cpSync, readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:f
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, test, expect } from 'vitest';
-import { verify } from '../src/verify.js';
-import { withinAbsolute, withinRelative, withinUlps, withinMidpoint } from '../src/index.js';
+import { verify } from '../packages/core/src/verify.js';
+import { withinAbsolute, withinRelative, withinUlps, withinMidpoint } from '@rattlescript/core';
 
 const dir = mkdtempSync(join(tmpdir(), 'error-methods-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

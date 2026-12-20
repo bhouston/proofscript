@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, createVerificationSession, verifyWithAssumptions } from '../src/verify.js';
+import { compile, createVerificationSession, verifyWithAssumptions } from '../packages/core/src/verify.js';
 
 const example = 'examples/native/growing-step.rts';
 const source = readFileSync(example, 'utf8');
@@ -32,7 +32,7 @@ test('one parametric proof, two concrete contexts and executable dispatch', asyn
 
 test('type-only imports support an explicitly read-only context', async () => {
   const file = save(
-    `import type {GrowingStep as Step} from 'rattlescript';
+    `import type {GrowingStep as Step} from '@rattlescript/core';
     function apply<A>(step:Step<A>, x:bigint, ctx:A): bigint {return step(x,ctx);}
     function inc(x:bigint, ctx:{readonly d:bigint}):bigint {return x+ctx.d*ctx.d+1n;}
     export function run(x:bigint): bigint {return apply(inc,x,{d:2n});}`,

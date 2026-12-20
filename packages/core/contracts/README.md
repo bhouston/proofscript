@@ -1,0 +1,217 @@
+# Platform contracts
+
+A contract pack gives RattleScript a small, trusted model of an external API.
+Load only the declarations you need. The verifier assumes the ranges and
+read behavior you declare. It cannot check that the host honors them.
+
+```sh
+pnpm check --contracts es,dom,node examples/platform/*.rts
+```
+
+```ts
+import { verify } from '@rattlescript/core';
+
+const report = await verify(['examples/platform/buffer.rts'], { contracts: ['node'] });
+```
+
+## JavaScript standard library
+
+The [ES guide](es/README.md) covers the supported Math and Number operations, integer typed arrays, ArrayBuffer and DataView. The [pixel example](../../../examples/platform/pixel.rts) verifies a clamped adjustment. The [audio example](../../../examples/platform/es.rts) reads the last two bytes of a DataView with a caller-selected byte order.
+
+## Browser APIs
+
+The [DOM guide](dom/README.md) covers layout measurements, file sizes, canvas paths and graphics call arguments.
+
+The [dom pack](dom/index.d.ts) models the width and height of
+[HTMLCanvasElement](https://html.spec.whatwg.org/multipage/canvas.html#htmlcanvaselement)
+and [ImageData](https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#imagedata).
+Both interfaces expose dimensions as
+[Web IDL unsigned long](https://webidl.spec.whatwg.org/#idl-unsigned-long),
+so the pack allows every integer from 0 to 4,294,967,295 inclusive.
+This is a conservative bound. A browser can impose smaller allocation limits.
+
+[The canvas example](../../../examples/platform/canvas.rts) finds the left
+coordinate of a right-aligned image. It assumes both dimensions fit.
+A canvas can be resized in JavaScript. Its dimensions must remain stable
+for the duration of the verified call.
+
+The same unsigned bounds apply to
+[ImageBitmap](https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#imagebitmap)
+dimensions, [HTMLImageElement](https://html.spec.whatwg.org/multipage/embedded-content.html#htmlimageelement)
+dimensions including `naturalWidth` and `naturalHeight`, and
+[HTMLVideoElement](https://html.spec.whatwg.org/multipage/media.html#htmlvideoelement)
+dimensions including `videoWidth` and `videoHeight`.
+[The square crop example](../../../examples/platform/video.rts) uses the decoded frame size.
+The element's layout may differ.
+
+Other supported fields include the following.
+
+- [NodeList and HTMLCollection](https://dom.spec.whatwg.org/#old-style-collections)
+  provide unsigned 32-bit lengths. A live collection must stay unchanged during the call.
+- [Response](https://fetch.spec.whatwg.org/#response-class) and
+  [XMLHttpRequest](https://xhr.spec.whatwg.org/#interface-xmlhttprequest)
+  expose status as a [Web IDL unsigned short](https://webidl.spec.whatwg.org/#idl-unsigned-short).
+  The model permits 0 through 65,535, including zero for an unavailable status.
+  [XMLHttpRequest.readyState](https://xhr.spec.whatwg.org/#the-readystate-attribute)
+  ranges from 0 through 4.
+
+### WebGL and WebGPU
+
+Use the same `dom` pack for both APIs.
+
+```sh
+pnpm check --contracts dom examples/platform/draw.rts examples/platform/webgpu.rts
+```
+
+[WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and
+[WebGL 2](https://registry.khronos.org/webgl/specs/latest/2.0/) expose
+`drawingBufferWidth` and `drawingBufferHeight` as nonnegative sizes of
+type `GLsizei`, a signed 32-bit integer. The pack permits zero and makes
+no assumption that the drawing buffer matches the canvas.
+[The pixel count example](../../../examples/platform/viewport.rts) bounds each
+dimension before multiplying to keep the area within the safe integer range.
+
+The pack also gives exact values for selected context constants such as
+`gl.TRIANGLES`, `gl.RGBA` and WebGL 2's `gl.INVALID_INDEX`. It models
+`WebGLActiveInfo.size` and `.type`, plus the range and precision fields of
+`WebGLShaderPrecisionFormat`.
+
+For [WebGPU](https://www.w3.org/TR/webgpu/), pass objects such as
+`GPUTexture`, `GPUBuffer` and `GPUSupportedLimits` directly to verified functions.
+For example, pass `device.limits` from the caller.
+[The storage binding example](../../../examples/platform/webgpu.rts) caps the
+remaining bytes in a buffer at `limits.maxStorageBufferBindingSize`.
+
+The pack covers texture dimensions, mip and sample counts, buffer sizes,
+usage flags, device limits, query counts, adapter subgroup sizes and shader
+compilation message locations. Unsigned 32-bit fields allow 0 through
+4,294,967,295. For 64-bit fields (buffer and binding sizes and compilation
+message locations), the caller must supply values within JavaScript's safe
+integer range. Only use fields exposed by the target browser.
+
+[The drawing example](../../../examples/platform/draw.rts) sets a viewport and
+draws one triangle. RattleScript checks signed 32-bit coordinates and nonnegative
+signed 32-bit sizes for `viewport` and `scissor`. For `drawArrays`, it checks
+the seven primitive modes and nonnegative signed 32-bit values for `first` and
+`count`. For `GPUComputePassEncoder.dispatchWorkgroups(x, y, z)`, supply all
+three dimensions. The pack uses 0 through 65,535 per dimension, a portable
+subset of the [WebGPU limits](https://www.w3.org/TR/webgpu/#limits).
+
+These checks cover the declared arguments. The caller must still provide the
+right GPU state, pipelines, vertex data, alignment and live resources.
+
+## Node buffers
+
+See the [Node guide](node/README.md) for more examples and supported interfaces.
+
+The [node pack](node/index.d.ts) uses the largest
+[documented Buffer length](https://nodejs.org/api/buffer.html#bufferconstantsmax_length)
+across supported architectures as its upper bound. The supported reads
+require an explicit integer offset. Each call must satisfy
+`0 <= offset && offset <= length - width`.
+
+| Node method                                                                                                                                        | Width in bytes |          Inclusive result range |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------: | ------------------------------: |
+| [readUInt8](https://nodejs.org/api/buffer.html#bufreaduint8offset)                                                                                 |              1 |                           0–255 |
+| [readUInt16LE](https://nodejs.org/api/buffer.html#bufreaduint16leoffset), [readUInt16BE](https://nodejs.org/api/buffer.html#bufreaduint16beoffset) |              2 |                        0–65,535 |
+| [readUInt32LE](https://nodejs.org/api/buffer.html#bufreaduint32leoffset), [readUInt32BE](https://nodejs.org/api/buffer.html#bufreaduint32beoffset) |              4 |                 0–4,294,967,295 |
+| [readInt8](https://nodejs.org/api/buffer.html#bufreadint8offset)                                                                                   |              1 |                     −128 to 127 |
+| [readInt16LE](https://nodejs.org/api/buffer.html#bufreadint16leoffset), [readInt16BE](https://nodejs.org/api/buffer.html#bufreadint16beoffset)     |              2 |               −32,768 to 32,767 |
+| [readInt32LE](https://nodejs.org/api/buffer.html#bufreadint32leoffset), [readInt32BE](https://nodejs.org/api/buffer.html#bufreadint32beoffset)     |              4 | −2,147,483,648 to 2,147,483,647 |
+
+[readUIntLE](https://nodejs.org/api/buffer.html#bufreaduintleoffset-bytelength)
+and [readUIntBE](https://nodejs.org/api/buffer.html#bufreaduintbeoffset-bytelength)
+accept an offset and a byte length from 1 through 6. The verifier checks that
+all bytes fit and bounds the result by the selected width. Only the fixed-width
+readers above model the exact value from the underlying bytes.
+
+As a [Uint8Array subclass](https://nodejs.org/api/buffer.html#buffer),
+a Buffer also supports indexed reads with values from 0 to 255. RattleScript
+requires `0 <= index && index < length` before each read.
+[The PCM audio example](../../../examples/platform/audio.rts) combines two
+indexed bytes with a signed high byte to decode a 24-bit sample.
+
+[The buffer example](../../../examples/platform/buffer.rts) combines two reads
+into a 24-bit value. RattleScript checks both offsets and the result range.
+The final postcondition gives the exact value in terms of three indexed bytes.
+Swapping LE and BE breaks the proof. Reads on the same receiver share stable bytes.
+
+## Add a local pack
+
+Save an ambient interface in `./sensor.d.ts` and pass its path in
+`{ contracts: ['./sensor.d.ts'] }`.
+
+```ts
+interface Sensor {
+  /** @range 0 100 */
+  readonly humidity: number;
+}
+```
+
+- Give each required, readonly numeric field an inclusive `@range min max`
+  using safe integer bounds.
+- A reader also needs a nonnegative `length` field and a method with one
+  required numeric offset and a numeric result. Put `@range` and
+  `@reads width` on separate JSDoc lines as in [the Node pack](node/index.d.ts).
+- Use the interface directly as a parameter type. Read fields in contracts
+  or executable code. Reads with only a range and width are allowed in executable code.
+  For exact integer reads, add `@encoding le` or `@encoding be` with a width of 1, 2 or 4
+  and the matching signed or unsigned range. DataView uses `@encoding view`.
+  Encoded reads and indexed elements are also available in proof expressions. Forwarding
+  the platform object to another function is unsupported.
+
+### Specify allowed method arguments
+
+Add a method to an ambient interface in a pack. Each `@requires` is an
+obligation for the caller. After proving those obligations, RattleScript can
+use each `@ensures` as a trusted fact about the return value.
+
+```ts
+interface WindowReader {
+  /** @range 0 Uint16.MAX_VALUE */
+  readonly length: number;
+
+  /**
+   * @requires 0 <= start && start <= end
+   * @requires end <= this.length
+   * @ensures result === end - start
+   */
+  span(start: number, end: number): number;
+}
+```
+
+A caller can establish the bounds using its own preconditions or control flow.
+
+```text
+export function remaining(reader: WindowReader, start: number): number
+  requires 0 <= start && start <= reader.length;
+  ensures 0 <= result && result <= reader.length;
+{
+  return reader.span(start, reader.length);
+}
+```
+
+Removing the caller's `requires` makes the check fail at `reader.span`.
+The verifier reports a counterexample when it finds one.
+
+- Put at least one clause on the method, one expression per JSDoc line.
+  Use named, required `number`, `boolean` or `bigint` parameters. Return a scalar
+  or use `void` for commands with only preconditions. Overloads are unsupported.
+- Refer to parameters by name, fields as `this.field`, and the return value as
+  `result` in postconditions. Scalar literals, arithmetic, comparisons, boolean
+  operators and conditional expressions follow RattleScript's usual rules.
+  Calls and indexing inside these clauses are unsupported.
+- Call methods directly in executable code. Each call gets a fresh result.
+  Store it in a local to reuse it or check an assertion about it. A `void`
+  entry point can have preconditions and early returns.
+- Instance methods use safe-integer mode. Static methods on `Math` and
+  `NumberConstructor` can instead opt into floating-point mode with a
+  separate `@float64` tag, as in the [ES pack](es/index.d.ts).
+- Calls must preserve every modeled field and byte, including through aliases.
+  Effects outside this model, such as recording GPU commands, are allowed.
+  A method's declared return type and postconditions must hold for every
+  permitted input. Inconsistent guarantees can invalidate later proofs.
+
+Review packs as trusted code. Supply objects with stable fields, stable contents, ordinary
+side-effect-free reads, and no detached or changing backing storage. A
+proxy, overridden method, or inaccurate declaration can invalidate a proof.
