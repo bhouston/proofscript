@@ -1,0 +1,17 @@
+spec function isByte(value: number): boolean {
+  return 0 <= value && value <= 255;
+}
+
+export type Byte = number where isByte;
+
+export function saturatingAdd(a: Byte, b: Byte): Byte
+  ensures result === (a + b > 255 ? 255 : a + b);
+{
+  const sum = a + b;
+  const channel: Byte = sum > 255 ? 255 : sum;
+  return channel;
+}
+
+export function brighten(channel: Byte): Byte {
+  return saturatingAdd(channel, 16);
+}

@@ -30,7 +30,7 @@ export type Expr = { loc: Location } & (
 );
 export type Stmt = { loc: Location } & (
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
-  | { kind: 'return' | 'assert'; expr: Expr }
+  | { kind: 'return' | 'assert'; expr: Expr; refinement?: string }
   | { kind: 'while'; test: Expr; invariants: Expr[]; decreases: Expr; body: Stmt[] }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
 );
@@ -42,7 +42,7 @@ export interface Fn {
   sort: Sort;
   requires: Expr[];
   decreases?: Expr;
-  ensures: { result: string; expr: Expr }[];
+  ensures: { result: string; expr: Expr; refinement?: string }[];
   body: Stmt[];
 }
 export interface Report {

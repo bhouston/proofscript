@@ -1,4 +1,4 @@
-import { proofOnly } from './syntax.js';
+import { proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
 import type { Diagnostic, Expr, Fn, Location, Param, Sort, Stmt } from './ir.js';
 import type { Libraries } from './library.js';
@@ -123,6 +123,22 @@ function lowerBody(
   const ghosts = new Set<ts.Symbol>();
   function proofContext() {
     return !loopTest && (inContract || inAssertion || fn.spec);
+  }
+
+  // A scalar refinement is a named predicate. Translate it into ordinary
+  // obligations so calls, local writes and returns all use the same solver.
+  function obligation(type: ts.TypeNode | undefined, name: string, at: ts.Node) {
+    if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
+    const predicate = refinement(declaration.getSourceFile(), type.typeName.text);
+    if (!predicate) return;
+    if (fn.spec) fail(type, 'Specifications must use unrefined primitive types');
+    const loc = location(at);
+    const expr: Expr = { kind: 'call', name: predicate, args: [{ kind: 'var', name, loc }], loc };
+    return { expr, refinement: type.typeName.text };
+  }
+  function write(stmt: Stmt, type: ts.TypeNode | undefined, name: string, at: ts.Node): Stmt[] {
+    const check = obligation(type, name, at);
+    return check ? [stmt, { kind: 'assert', loc: location(at), ...check }] : [stmt];
   }
 
   function expected(node: ts.Expression, scope: Scope, sort: Sort): Expr {
@@ -383,7 +399,7 @@ function lowerBody(
       const flags = node.declarationList.flags & ts.NodeFlags.BlockScoped;
       if (flags !== ts.NodeFlags.Const && flags !== ts.NodeFlags.Let)
         fail(node, 'Only let and const declarations are supported');
-      return node.declarationList.declarations.map((d) => {
+      return node.declarationList.declarations.flatMap((d) => {
         if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
         const name = d.name.text;
         if (scope.has(name) || objects.has(name)) fail(d, 'Shadowing is unsupported');
@@ -396,7 +412,12 @@ function lowerBody(
           ghosts.add(binding);
         }
         scope.set(name, sort);
-        return { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr };
+        return write(
+          { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr },
+          d.type,
+          name,
+          d,
+        );
       });
     }
     if (
@@ -417,7 +438,12 @@ function lowerBody(
         !(binding.parent.flags & ts.NodeFlags.Let)
       )
         fail(left, 'Assignment only supported for let locals');
-      return [{ loc, kind: 'assign', name: left.text, expr: expected(right, scope, sort) }];
+      return write(
+        { loc, kind: 'assign', name: left.text, expr: expected(right, scope, sort) },
+        binding.type,
+        left.text,
+        node,
+      );
     }
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
@@ -431,6 +457,13 @@ function lowerBody(
     return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);
   }
 
+  for (const parameter of declaration.parameters) {
+    const required = obligation(parameter.type, parameterName(parameter).text, parameter);
+    if (required) fn.requires.push(required.expr);
+  }
+  const resultName = '#return';
+  const guarantee = obligation(declaration.type, resultName, declaration.type ?? declaration);
+  if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
   if (fn.spec) {
     const body = declaration.body!.statements;
     if (
@@ -553,10 +586,15 @@ export function lower(
     }
   }
 
+  const aliases: ts.TypeAliasDeclaration[] = [];
   const sources = Array.isArray(source) ? source : [source];
   for (const file of sources)
     for (const node of file.statements)
       attempt(() => {
+        if (ts.isTypeAliasDeclaration(node) && refinement(file, node.name.text)) {
+          aliases.push(node);
+          return;
+        }
         if (ts.isImportDeclaration(node)) return checkImport(node, sources, checker);
         if (
           !ts.isFunctionDeclaration(node) ||
@@ -599,6 +637,33 @@ export function lower(
           fn: { spec: proofOnly(node), loc: location(node), name, params, sort, requires: [], ensures: [], body: [] },
         });
       });
+  for (const alias of aliases)
+    attempt(() => {
+      const file = alias.getSourceFile();
+      const name = alias.name.text;
+      if (libs.has(name)) fail(alias, 'Refinement conflicts with a library type');
+      const pred = signatures.get(refinement(file, name)!)?.fn;
+      if (
+        !pred?.spec ||
+        pred.params.length !== 1 ||
+        pred.sort !== 'boolean' ||
+        pred.params[0].sort !== alias.type.getText()
+      )
+        fail(alias, 'Expected a unary boolean specification on ' + alias.type.getText());
+      function checkUse(node: ts.Node) {
+        if (
+          ts.isTypeReferenceNode(node) &&
+          ts.isIdentifier(node.typeName) &&
+          node.typeName.text === name &&
+          !ts.isParameter(node.parent) &&
+          !ts.isFunctionDeclaration(node.parent) &&
+          !ts.isVariableDeclaration(node.parent)
+        )
+          fail(node, 'Use a refinement directly on a parameter, return or local');
+        ts.forEachChild(node, checkUse);
+      }
+      checkUse(file);
+    });
   for (const entry of signatures.values()) attempt(() => lowerBody(entry, signatures, checker, libs));
   if (sources[0] && !signatures.size && !diagnostics.length)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });

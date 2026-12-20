@@ -13,6 +13,10 @@ interface Edit {
 }
 // Keep proof-only modifiers out of the executable AST. Track the exact
 // declaration rather than trusting synthetic names or comments in user code.
+const refinements = new WeakMap<ts.SourceFile, Map<string, string>>();
+export function refinement(file: ts.SourceFile, name: string) {
+  return refinements.get(file)?.get(name);
+}
 const modifiers = new WeakMap<ts.SourceFile, Set<number>>();
 export function proofOnly(node: ts.Node): boolean {
   return modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false;
@@ -33,6 +37,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   const tokens: Token[] = [];
   const edits: Edit[] = [];
   const erased: number[] = [];
+  const aliases = new Map<string, string>();
   const error = (offset: number, message: string): Diagnostic => {
     const pos = original.getLineAndCharacterOfPosition(offset);
     return { file, line: pos.line + 1, column: pos.character + 1, message };
@@ -46,6 +51,22 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   }
   for (let i = 0; i < tokens.length; i++) {
     const first = tokens[i]!;
+    if (first.text === 'type' && tokens[i + 2]?.text === '=' && tokens[i + 4]?.text === 'where') {
+      const name = tokens[i + 1].text;
+      const predicate = tokens[i + 5];
+      if (
+        !['bigint', 'number', 'boolean'].includes(tokens[i + 3].text) ||
+        !predicate ||
+        !/^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(predicate.text) ||
+        tokens[i + 6]?.text !== ';' ||
+        aliases.has(name)
+      )
+        return error(first.start, 'Expected type Name = scalar where predicate;');
+      aliases.set(name, predicate.text);
+      edits.push({ start: tokens[i + 4].start, end: predicate.end, text: '' });
+      i += 6;
+      continue;
+    }
     if (first.text === 'spec' || first.text === 'ghost') {
       const next = tokens[i + 1];
       const kind = first.text === 'spec' ? 'function' : 'const';
@@ -59,7 +80,12 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     const assertion = first.text === 'assert';
     const loop = first.text === 'invariant';
     const resultType = tokens[i - 1]?.text;
-    if (!assertion && !loop && (!['bigint', 'boolean', 'number'].includes(resultType) || tokens[i - 2]?.text !== ':')) {
+    if (
+      !assertion &&
+      !loop &&
+      ((!['bigint', 'boolean', 'number'].includes(resultType) && !aliases.has(resultType)) ||
+        tokens[i - 2]?.text !== ':')
+    ) {
       return error(first.start, 'Expected a function contract after an explicit return type');
     }
     if (loop && tokens[i - 1]?.text !== ')') return error(first.start, 'Expected a loop invariant after while (...)');
@@ -130,6 +156,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
         positions.add(pos + delta);
       }
       modifiers.set(source, positions);
+      refinements.set(source, aliases);
     },
     original(d) {
       const offset = generated.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);

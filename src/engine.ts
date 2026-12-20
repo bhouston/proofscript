@@ -385,7 +385,7 @@ class Execution {
         const test = predicate(value, stmt.loc);
         this.queries.push({
           loc: stmt.loc,
-          message: 'Assertion failed',
+          message: stmt.refinement ? 'Type invariant failed: ' + stmt.refinement : 'Assertion failed',
           formula: path.and(test.not()),
         });
         path = path.and(test);
@@ -473,7 +473,7 @@ class Execution {
       const test = predicate(this.expr(post.expr, scope, path), post.expr.loc);
       this.queries.push({
         loc: post.expr.loc,
-        message: 'Postcondition failed',
+        message: post.refinement ? 'Return type invariant failed: ' + post.refinement : 'Postcondition failed',
         formula: path.and(test.not()),
         result,
       });
