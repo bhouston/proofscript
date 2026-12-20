@@ -34,6 +34,16 @@ pnpm check examples/scan.ts examples/transfer.ts examples/division.ts
   remainder for signed `bigint` durations. With `-1500n` milliseconds,
   JavaScript yields `-1n` whole seconds and `-500n` leftover milliseconds.
 
+## Check array callbacks
+
+```sh
+pnpm check examples/curve.js examples/native/arrays.rts
+```
+
+- [curve.js](curve.js) and [arrays.rts](native/arrays.rts) use `every`,
+  `findIndex` and `map` with inline arrow callbacks. Remove the score range
+  precondition to see the callback's addition overflow.
+
 ## Debug a counterexample
 
 ```sh
