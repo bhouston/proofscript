@@ -29,7 +29,11 @@ const clear = `class Queue {
 }`;
 
 test('appends one range without changing the existing prefix', async () => {
-  for (const text of [append, append.replace('{start,count}', '{count: count, start: start}')])
+  for (const text of [
+    append,
+    append.replace('4294967295', 'Uint32.MAX_VALUE'),
+    append.replace('{start,count}', '{count: count, start: start}'),
+  ])
     expect(await check(text)).toEqual({ verified: ['Queue.add'], diagnostics: [] });
   const bad = await check(append.replace('{start,count}', '{start:count,count:start}'));
   expect(bad.diagnostics[0]?.message).toBe('Postcondition failed');

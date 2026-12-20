@@ -168,7 +168,7 @@ use each `@ensures` as a trusted fact about the return value.
 
 ```ts
 interface WindowReader {
-  /** @range 0 65535 */
+  /** @range 0 Uint16.MAX_VALUE */
   readonly length: number;
 
   /**

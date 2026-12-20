@@ -218,3 +218,30 @@ test('a unit witness proves only satisfiability and does not restrict postcondit
   const report = await verify([path], { isolated: true, numericMode: 'float64' });
   expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
 });
+
+test('named limits keep integer widths and bigint precision', async () => {
+  const path =
+    fixture(`/** @ensures result === Uint32.MAX_VALUE && Int8.MIN_VALUE === -128 && Int16.MAX_VALUE === 32767 */
+function word(){return 4294967295;}
+/** @ensures result === Uint64.MAX_VALUE && Int64.MIN_VALUE === -9223372036854775808n && Int64.MAX_VALUE === 9223372036854775807n */
+function wide(){return 18446744073709551615n;}`);
+  expect(await verify([path])).toEqual({ verified: ['word', 'wide'], diagnostics: [] });
+});
+
+test('floating limits distinguish the least positive value from the lower finite bound', async () => {
+  const path =
+    fixture(`/** @ensures result === -Float64.MAX_VALUE && Float16.MAX_VALUE === 65504 && Float32.MAX_VALUE === 3.4028234663852886e38
+ * @ensures Float16.MIN_VALUE === 5.960464477539063e-8 && Float32.MIN_VALUE === 1.401298464324817e-45 && Float64.MIN_VALUE === 5e-324
+ */
+function low(){return -1.7976931348623157e308;}`);
+  expect(await verify([path], { numericMode: 'float64' })).toEqual({ verified: ['low'], diagnostics: [] });
+});
+
+test.each(['Uint24.MAX_VALUE', 'Uint32.MAX_VAL', 'other.Uint32.MAX_VALUE', 'Uint64.MAX_VALUE'])(
+  'rejects unknown, nested or incompatible number limit %s',
+  async (limit) => {
+    const path = fixture(`/** @ensures result <= ${limit} */
+function word(){return 1;}`);
+    expect((await verify([path])).diagnostics.length).toBeGreaterThan(0);
+  },
+);
