@@ -1,3 +1,4 @@
+import { implicationEdits } from './contract-expression.js';
 import ts from 'typescript';
 import type { Diagnostic } from './ir.js';
 
@@ -49,6 +50,8 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     if (text.includes('\\') || text.startsWith(prefix)) return error(start, 'Reserved or escaped identifier');
     tokens.push({ start, end: scanner.getTextPos(), text });
   }
+  // A pre-existing specification or helper named implies keeps its own semantics.
+  const declaresImplies = tokens.some((token, i) => token.text === 'function' && tokens[i + 1]?.text === 'implies');
   for (let i = 0; i < tokens.length; i++) {
     const first = tokens[i]!;
     if (first.text === 'type' && tokens[i + 2]?.text === '=' && tokens[i + 4]?.text === 'where') {
@@ -115,6 +118,9 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       }
       if (depth || j === i + 1 || !tokens[j])
         return error(keyword.start, 'Expected a complete contract ending in a semicolon');
+      const expressionStart = tokens[i + 1].start;
+      if (!declaresImplies)
+        edits.push(...implicationEdits(input.slice(expressionStart, tokens[j].start), expressionStart));
       edits.push({ start: tokens[j]!.start, end: tokens[j]!.start, text: ')' });
       i = j + 1;
       if (assertion) break;

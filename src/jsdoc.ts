@@ -1,4 +1,4 @@
-import { singleExpression } from './contract-expression.js';
+import { implicationEdits, singleExpression } from './contract-expression.js';
 import ts from 'typescript';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
@@ -54,7 +54,15 @@ export function annotate(
   if (issue) return issue;
   if (isolated) return isolate(source, unbound, diagnostic, (text) => annotate(file, text), float64);
   if (!unbound.size) return;
-  const spans: { start: number; end: number; tag: number; expression: number; origin: number; length: number }[] = [];
+  const spans: {
+    start: number;
+    end: number;
+    tag: number;
+    expression: number;
+    origin: number;
+    length: number;
+    edits: ReturnType<typeof implicationEdits>;
+  }[] = [];
   let cursor = 0;
   let text = '';
   for (const fn of source.statements) {
@@ -77,14 +85,21 @@ export function annotate(
       text += prefix + kind + '(';
       if (kind === 'ensures') text += '/** @param {ReturnType<typeof ' + fn.name.text + '>} result */ (result) => ';
       const expression = text.length;
-      text += expr + ');';
+      const edits = implicationEdits(expr);
+      let from = 0;
+      for (const edit of edits) {
+        text += expr.slice(from, edit.start) + edit.text;
+        from = edit.end;
+      }
+      text += expr.slice(from) + ');';
       spans.push({
         start,
         end: text.length,
         tag: tag.getStart(),
         expression,
         origin: tag.tagName.end + leading.length,
-        length: expr.length,
+        length: text.length - expression - 2,
+        edits,
       });
     }
   }
@@ -107,8 +122,20 @@ export function annotate(
       for (const span of spans) {
         if (offset < span.start) break;
         if (offset < span.end) {
-          const delta = offset - span.expression;
-          origin = delta >= 0 && delta < span.length ? span.origin + delta : span.tag;
+          let delta = offset - span.expression;
+          if (delta >= span.length) {
+            origin = span.tag;
+            break;
+          }
+          for (const edit of span.edits) {
+            if (delta < edit.start) break;
+            if (delta < edit.start + edit.text.length) {
+              delta = edit.start;
+              break;
+            }
+            delta += edit.end - edit.start - edit.text.length;
+          }
+          origin = delta >= 0 ? span.origin + delta : span.tag;
           break;
         }
         origin -= span.end - span.start;

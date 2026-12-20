@@ -260,6 +260,15 @@ export function mutationSource(
       return '(' + num(n.condition) + ' ? ' + num(n.whenTrue) + ' : ' + num(n.whenFalse) + ')';
     if (ts.isCallExpression(n) && !n.questionDotToken) {
       const fn = n.expression;
+      if (
+        phase !== 'body' &&
+        ts.isIdentifier(fn) &&
+        fn.text === 'implies' &&
+        n.arguments.length === 2 &&
+        !n.typeArguments &&
+        !n.arguments.hasTrailingComma
+      )
+        return '(!(' + num(n.arguments[0]) + ') || (' + num(n.arguments[1]) + '))';
       if (phase === 'body' && ts.isIdentifier(fn) && !env.has(fn.text)) {
         const { fn: target, body } = methods.helper({ file: n.getSourceFile(), name: fn.text });
         if (++calls > 128 || target.parameters.length !== n.arguments.length) throw new Error('Invalid helper call');
