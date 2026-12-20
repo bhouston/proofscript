@@ -12,8 +12,9 @@ We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a
 | [654a2c3](https://github.com/bhouston/three.js/tree/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) |             311 / 556 | Harmonic sampling, angle conversions, normal and direction transforms, ray and sphere transforms |
 | [8c66767](https://github.com/bhouston/three.js/tree/8c667672d9df22571ce2b1945170a9d9ea3203ed) |             313 / 556 | Bounded active-view searches                                                                     |
 | [cd8a0dc](https://github.com/bhouston/three.js/tree/cd8a0dc9ee8f08a2a1f39c8d7e68accfd2f05ff8) |             323 / 556 | Quaternion updates with explicit callback effects                                                |
+| [6a5ea2d](https://github.com/bhouston/three.js/tree/6a5ea2d54d6ff6201823f63aa0a8ec23a4e5a7f5) |             331 / 556 | Private temporary vectors and Bézier endpoints                                                   |
 
-At cd8a0dc, ProofScript verified **323 of 556 declarations (58.1%)** with zero diagnostics. The other 233 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
+At 6a5ea2d, ProofScript verified **331 of 556 declarations (59.5%)** with zero diagnostics. The other 225 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
 
 A passing declaration satisfies its written postconditions for inputs meeting its preconditions under the model below. Some contracts verify a formula component by component. Stronger checks ask independent questions, such as whether interpolation returns its endpoint, whether a result lies in range or whether a method still works when an input doubles as the output. Proving the formula alone can miss all three.
 
@@ -88,6 +89,16 @@ This pass also added 77 postconditions across 11 matrix methods, including eleme
 ## Quaternion notifications
 
 Ten more quaternion methods, including multiplication in both orders, are verified subject to `@requires preservesState( this._onChangeCallback )`. The callback must return normally and preserve the modeled fields and method bindings. The empty prototype alone cannot establish this requirement because applications can replace it. The checker rejects wrappers that fail to carry the same obligation. These proofs say nothing about the correctness of arbitrary user callbacks.
+
+## Box construction and Bézier slopes
+
+ProofScript found the same aliasing bug in `Box2.setFromCenterAndSize` and `Box3.setFromCenterAndSize`. Let the center, size and lower bound be the same vector of ones and use a distinct upper bound. Writing the lower bound first changed the center to 0.5 on each axis. The upper bound became 1 instead of 1.5. Both methods now snapshot the center before updating either bound. The contracts still require distinct lower and upper bound vectors, since one vector cannot hold two different results.
+
+In `Box3`, the existing `_vector` is passed to an external `getVertexPosition` implementation. The verified methods use the private `_v0` instead. This avoids assuming that a vector passed to an external callback remains private.
+
+The proofs assume that a declared temporary object stays private and that no callback reenters while it is in use. Each read must follow initialization during the call.
+
+ProofScript also refuted the endpoint slope guarantee for the internal helper `cubicBezierSlope(0, 0, 0, 1e308, -1e308)`. Subtracting the two distant controls overflows. Multiplication by the zero weight then gives NaN instead of the expected slope of zero. The fork evaluates the endpoint derivative directly at 0 and 1, and preserves the original formula elsewhere. Both endpoint derivatives and the cubic value helper's finite-input endpoints were checked. This does not establish that ordinary public interpolation calls can reach this extreme input.
 
 ## Related fixes on separate Three.js branches
 

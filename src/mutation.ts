@@ -4,6 +4,7 @@ import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
 import { MatrixStorage, unrollLoop } from './matrix.js';
 import { ObjectArrays } from './object-arrays.js';
+import { Scratch } from './scratch.js';
 import { Aliases } from './alias.js';
 import { hasMethodCall, Methods, namedType, type ClassRef } from './methods.js';
 import type { Diagnostic } from './ir.js';
@@ -46,6 +47,7 @@ export function mutationSource(
   const start = method.getStart();
   const roots = new Set<string>();
   const aliases = new Aliases(roots);
+  const scratch = new Scratch();
   const matrix = new MatrixStorage(method.parameters);
   const arrays = new ObjectArrays();
   const scanBounds = new Map<string, number>();
@@ -89,6 +91,7 @@ export function mutationSource(
   }
 
   function readField(ref: Reference, key: string, before: boolean): Value {
+    if (scratch.owns(ref.root)) return scratch.read(ref.root, key);
     if (ref.type?.element) {
       if (key !== 'length') throw new Error('Expected an object array length or index');
       return String(arrays.width(ref.root));
@@ -135,6 +138,10 @@ export function mutationSource(
       const value = env.get(n.getText());
       if (value !== undefined) return value;
       if (['Infinity', 'NaN'].includes(n.getText())) return n.getText();
+      if (phase === 'body' && ts.isIdentifier(n)) {
+        const ref = scratch.resolve(n, methods);
+        if (ref) return ref;
+      }
       throw new Error('Unknown method binding ' + n.getText());
     }
     if (ts.isPropertyAccessExpression(n) && !n.questionDotToken && ts.isIdentifier(n.name)) {
@@ -181,6 +188,7 @@ export function mutationSource(
       if (conditional && count !== writes) throw new Error('Conditional method writes are unsupported');
       if (typeof a !== 'string' && typeof b !== 'string' && (op === '===' || op === '!==')) {
         if (a.root === b.root) return op === '===' ? 'true' : 'false';
+        if (scratch.owns(a.root) || scratch.owns(b.root)) return op === '===' ? 'false' : 'true';
         comparesIdentity = true;
         roots.add(a.root);
         roots.add(b.root);
@@ -276,6 +284,7 @@ export function mutationSource(
     const selection = componentSwitch(m);
     if (selection) {
       const self = env.get('this') as Reference;
+      if (scratch.owns(self.root)) throw new Error('Scratch switches are unsupported');
       const index = scalar(env.get(selection.index)!);
       const matches = selection.arms.map((arm) => '(' + index + ' === ' + arm.label + ')');
       if (m === method) origin = body[0]!.getStart();
@@ -445,6 +454,7 @@ export function mutationSource(
           const a = arm(yes[i]!, test),
             b = arm(no[i]!, '!' + test);
           if (a.field !== b.field) throw new Error('Expected matching field assignments');
+          if (scratch.owns(receiver.root)) throw new Error('Conditional scratch writes are unsupported');
           scalar(readField(receiver, a.field, false));
           aliases.write(receiver.root, a.field, scalar(capture(test + ' ? ' + a.value + ' : ' + b.value)));
           writes++;
@@ -526,9 +536,14 @@ export function mutationSource(
       else throw new Error('Expected a direct numeric assignment to this.field');
       // Compound assignments read their left operand before evaluating
       // the right operand. Reads already refer to immutable snapshots.
-      const previous = scalar(readField(self, key, false));
+      const temporary = scratch.owns(self.root);
+      const previous = temporary && op === '=' ? '' : scalar(readField(self, key, false));
       const value = scalar(expression(right, env, 'body'));
       const rhs = op === '=' ? value : previous + ' ' + op[0] + ' (' + value + ')';
+      if (temporary) {
+        scratch.write(self.root, key, scalar(capture(rhs)), guard);
+        continue;
+      }
       aliases.write(self.root, key, scalar(capture(rhs)));
       writes++;
     }
@@ -573,6 +588,7 @@ export function mutationSource(
       requires.push({ origin, text: ' * @requires ' + check + '\n' });
     }
     const result = capture(run(method, scope));
+    if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
     if (writes > 0 === (typeof result === 'string'))
       throw new Error('Mutating methods must return an object and read-only methods must return a scalar');
     scope.set('result', result);
