@@ -79,3 +79,66 @@ test('checks implicit packs even when reusing a session and blocks CLI emission'
   expect(run.stderr).toContain('Unapproved contract pack');
   expect(existsSync(out)).toBe(false);
 });
+
+test('audits the premises of each goal separately and never uses a later assumption', async () => {
+  const pack = join(dir, 'meter.d.ts');
+  const file = join(dir, 'meter.pts');
+  writeFileSync(
+    pack,
+    `interface Meter {
+    /** @range 1 100 */
+    readonly capacity: number;
+    /** @range 2 100 */
+    readonly unused: number;
+    /** @ensures result === 7 */
+    sample(): number;
+    /** @ensures result === 8 */
+    spare(): number;
+  }`,
+  );
+  const source = `function read(m: Meter): number
+    ensures value: result === 7;
+    ensures positive: m.capacity > 0;
+    ensures independent: true;
+  {
+    const a = m.sample();
+    const b = m.spare();
+    return a;
+  }`;
+  writeFileSync(file, source);
+  const options = { contracts: [pack] };
+  const report = await verifyWithEvidence([file], options);
+  expect(report.diagnostics).toEqual([]);
+  const [read] = report.evidence;
+  expect(read.trusted).toHaveLength(4);
+  const facts = Object.fromEntries(read.goals.filter((g) => g.clause).map((g) => [g.clause, g.support]));
+  expect(facts).toEqual({
+    value: { minimal: true, used: [{ kind: 'external', name: 'Meter.sample' }] },
+    positive: { minimal: true, used: [{ kind: 'field', name: 'm.capacity' }] },
+    independent: { minimal: true, used: [] },
+  });
+  writeFileSync(file, source.replace('return a;', 'return b;'));
+  expect((await verifyWithEvidence([file], options)).diagnostics[0].clause).toBe('value');
+});
+
+test('proof support names only necessary callee summaries, including in certificate mode', async () => {
+  const file = join(dir, 'calls.pts');
+  writeFileSync(
+    file,
+    `
+    function a(n:bigint):bigint ensures result > n; { return n+1n; }
+    function b(n:bigint):bigint ensures result < n; { return n-1n; }
+    function caller(n:bigint):bigint requires n > 0n; ensures result > n; {
+      const unused = b(n);
+      return a(n);
+    }`,
+  );
+  const report = await verifyWithEvidence([file], { requireCertificates: true });
+  expect(report.diagnostics).toEqual([]);
+  const goals = report.evidence.at(-1)!.goals;
+  expect(goals[0].support).toBeUndefined();
+  expect(goals.at(-1)).toMatchObject({
+    method: 'checked-linear-certificate',
+    support: { minimal: true, used: [{ kind: 'callee', name: 'a' }] },
+  });
+});

@@ -8,7 +8,7 @@ A search that always reports “no match” can pass a weak contract. Try `pnpm 
 
 | Study                       | Done | Partial | Open |
 | --------------------------- | ---: | ------: | ---: |
-| [Rattle](rattle.md)         |    3 |       3 |    4 |
+| [Rattle](rattle.md)         |    7 |       1 |    2 |
 | [TheoremTS](theoremts.md)   |    3 |       0 |    0 |
 | [formver-ts](formver-ts.md) |    3 |       0 |    0 |
 | [RefScript](refscript.md)   |    1 |       1 |    1 |
@@ -16,9 +16,13 @@ A search that always reports “no match” can pass a weak contract. Try `pnpm 
 | [JaVerT](javert.md)         |    3 |       0 |    0 |
 | [Dafny](dafny.md)           |    3 |       0 |    0 |
 | [Verus](verus.md)           |    3 |       0 |    0 |
-| **Total**                   |   22 |       4 |    5 |
+| **Total**                   |   26 |       2 |    3 |
 
-The next shared priorities are callback contracts that account for captured state, reusable specifications across modules, and immutable compound results.
+The latest changes cover [record results, proof imports and bounded queues](rattle.md), [generic callbacks with readonly context](esverify.md) and [per-goal evidence](../../tests/evidence.test.ts). These milestones cover the specific examples in each action. The [Rattle capability tables](rattle.md) describe where support is still narrower.
+
+See the [fork experiments and open box failures](../../threejs-formal-verification.md#sequence-contracts-and-stronger-checks-on-the-fork) for direct checks, adaptations and counterexamples.
+
+The next priorities are to allow explicit callback write sets, suppress incorrect inferred bounds, invalidate array facts after potentially mutating calls, and distinguish normal completion from exceptions and cancellation.
 
 ## Which tool offers the most useful idea?
 
@@ -91,5 +95,5 @@ On the pinned Three.js fork (`ff0605d`), four new sessions in one Node 26.3.0 pr
 2. **Done** · **Make conditional guarantees easier to read.** Prototype proof-only `implies` in JSDoc. Test a guarded array read on empty input and a floating-point comparison with `NaN`. The [implication tests](../../tests/implies.test.ts) exercise both edge cases.
 3. **Partial** · **Automate routine annotations.** Suggest both a counter bound and a decreasing measure for a unit-step scan. Verify each suggestion independently. With a step of two, suppress the inclusive upper bound if the counter can overshoot. [Inference](../../tests/inferred-loops.test.ts) proves both clauses for simple scans. An invalid inferred bound produces a diagnostic instead of disappearing.
 4. **Done** · **Make failures reproducible.** Generate tests that preserve object identity. Reproduce the in-place swap failure from TheoremTS’s comparison and explain skipped cases. The [replay tests](../../tests/regression.test.ts) run the in-place swap before and after its repair.
-5. **Done** · **Expand proof reuse.** Begin with erased lemmas, then introduce contracts for pure callbacks. Reject an identity callback where strict growth is required and verify that lemma calls leave emitted JavaScript unchanged. [Private recursive lemmas](../../tests/lemmas.test.ts) are available. [IncreasingBigInt](../../examples/native/callbacks.pts) supports the strict-growth case for named arithmetic callbacks.
+5. **Done** · **Expand proof reuse.** Begin with erased lemmas, then introduce contracts for pure callbacks. Reject an identity callback where strict growth is required and verify that lemma calls leave emitted JavaScript unchanged. [Imported lemmas](../../tests/proof-imports.test.ts) let multiple modules share a proof. [IncreasingBigInt](../../examples/native/callbacks.pts) supports the strict-growth case for named arithmetic callbacks.
 6. **Done** · **Reduce edit latency.** Measure unchanged checks and one-function edits in a persistent process. Compare diagnostics with clean runs after changing a callee contract, a library declaration or numeric mode. Require matching results before enabling reuse. The [session tests](../../tests/incremental.test.ts) compare reuse with clean verification. The measurements above cover one actual edit.

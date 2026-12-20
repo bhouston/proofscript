@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { contractPath, loadLibraries } from './library.js';
 import { lower } from './frontend.js';
-import { parse, type Parsed } from './syntax.js';
+import type { Parsed } from './syntax.js';
+import { nativeSources } from './proof-imports.js';
 import { annotate } from './jsdoc.js';
 import { guardExports } from './guards.js';
 import { emit } from './emit.js';
@@ -176,28 +177,7 @@ async function analyze(
   if (config.isolated && (build || roots.some((file) => !file.endsWith('.js'))))
     throw new Error('Isolated verification requires JavaScript inputs');
   if (!roots.length) throw new Error('Provide at least one source file');
-  const files: string[] = [];
-  const native = new Map<string, Parsed>();
-  for (const path of roots) {
-    if (!path.endsWith('.pts')) {
-      files.push(path);
-      continue;
-    }
-    const input = ts.sys.readFile(path);
-    if (input === undefined) {
-      report.diagnostics.push({ file: path, line: 1, column: 1, message: 'Cannot read input file' });
-      continue;
-    }
-    const parsed = parse(path, input);
-    if ('message' in parsed) {
-      report.diagnostics.push(parsed);
-      continue;
-    }
-    const key = path + '.ts';
-    if (ts.sys.fileExists(key)) throw new Error('Reserved compiler path already exists: ' + key);
-    native.set(key, parsed);
-    files.push(key);
-  }
+  const { files, native } = nativeSources(roots, report.diagnostics);
   const contracts = fileURLToPath(new URL('./index', import.meta.url));
   const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2022,
@@ -214,6 +194,7 @@ async function analyze(
     moduleDetection: ts.ModuleDetectionKind.Force,
   };
   const host = ts.createCompilerHost(options);
+  host.fileExists = (path) => native.has(path) || ts.sys.fileExists(path);
   const read = host.getSourceFile.bind(host);
   const originals = new Map<string, string>();
   const targets = new Map<Diagnostic, Fn[]>();
@@ -370,7 +351,7 @@ async function analyze(
   }
   const outputs: Output[] = [];
   if (build && !report.diagnostics.length) {
-    for (const path of native.keys()) {
+    for (const path of files) {
       const source = program.getSourceFile(path)!;
       const output: Output = { name: basename(path, '.pts.ts'), ...emit(source, checker) };
       const functions = guarded.get(path);

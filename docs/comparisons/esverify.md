@@ -20,6 +20,8 @@ The esverify example also exposes a numerical pitfall. Its increment function re
 
 The [native example](../../examples/native/callbacks.pts) now proves `twice` using `IncreasingBigInt` as the first parameter of a private function. Both `increment` and `addTen` pass. Substituting the identity produces a counterexample at the argument. The caller must supply a named function from the same module with a single arithmetic return.
 
+[GrowingStep<T>](../../examples/native/growing-step.pts) takes a further step. A helper can forward an opaque context to a callback. The caller can supply a bigint or a fresh record with one readonly bigint field. For example, adding `context.delta * context.delta` fails strict growth at zero even if the current caller supplies a positive value. Adding another `1n` makes the [proof work for every context](../../tests/growing-step.test.ts). A captured write or a stronger precondition falls outside this pure contract.
+
 ProofScript’s [parameter representation](../../src/ir.ts) has no general function sort. Its [isolated notification rule](../../website/docs/classes.md#state-preserving-notifications) lets a method require that a replacement callback preserve state, but the checker leaves that obligation to the caller. This narrow rule keeps the implementation small and supports existing mutable JavaScript classes. A general callback contract would also need to account for exceptions and writes through captured aliases.
 
 ## Action items for ProofScript

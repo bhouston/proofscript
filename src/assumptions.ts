@@ -107,12 +107,15 @@ export function collectAssumptions(
       numericMode: policy.mixed ? 'mixed' : policy.floating ? 'float64' : 'safe-integer',
       defaultNumber: policy.defaultSort === 'number' ? 'safe-integer' : 'float64',
       parameters: [
-        ...(fn.callback ? [{ name: fn.callback, sort: 'IncreasingBigInt' }] : []),
+        ...(fn.callback
+          ? [{ name: fn.callback, sort: fn.callbackContext ? 'GrowingStep<T>' : 'IncreasingBigInt' }]
+          : []),
         ...fn.params.map(({ name: parameter, sort }) => ({
           name: parameter,
           sort,
           ...(isArray(sort) && { dense: true as const, stable: true as const }),
         })),
+        ...(fn.callbackContext ? [{ name: fn.callbackContext, sort: 'T' }] : []),
       ],
       callees: [...reachable].toSorted(),
       trusted: [...trusted].toSorted().map((key) => {
