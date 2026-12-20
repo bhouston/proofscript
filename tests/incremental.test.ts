@@ -1,0 +1,99 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { createVerificationSession, verify, type Options } from '../src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'proofscript-edits-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+function write(name: string, source: string) {
+  const path = join(dir, name);
+  writeFileSync(path, source);
+  return path;
+}
+
+function edits(file: string) {
+  const session = createVerificationSession();
+  return async (checked: number, reused: number, options: Options = {}) => {
+    const result = await session.verify([file], options);
+    expect(result).toEqual({ ...(await verify([file], options)), checked, reused });
+    return result;
+  };
+}
+
+test('a body edit invalidates transitive callers but leaves unrelated functions reusable', async () => {
+  const file = write(
+    'app.ts',
+    `
+    import { leaf } from './leaf.js';
+    import { ensures } from 'proofscript';
+    function middle(): bigint { return leaf(); }
+    function top(): bigint { ensures((r: bigint) => r === 1n); return middle(); }
+    function unrelated(): bigint { return 10n; }`,
+  );
+  const leaf = (n: string) => write('leaf.ts', 'export function leaf(): bigint { return ' + n + '; }');
+  const check = edits(file);
+  leaf('1n');
+  await check(4, 0);
+  await check(0, 4);
+  leaf('2n');
+  expect((await check(3, 1)).diagnostics[0]?.message).toBe('Postcondition failed');
+  await check(1, 3);
+  leaf('true');
+  expect((await check(0, 0)).diagnostics.length).toBeGreaterThan(0);
+  leaf('1n');
+  await check(4, 0);
+});
+
+const writeContract = (op: string) =>
+  write(
+    'weak.pts',
+    `
+    function next(): bigint ensures result ${op} 1n; { return 1n; }
+    function caller(): bigint ensures result === 1n; { return next(); }`,
+  );
+
+test('rechecks after contract edits and changes to inlining and certificate settings', async () => {
+  const check = edits(writeContract('==='));
+  await check(2, 0);
+  writeContract('>=');
+  expect((await check(2, 0)).diagnostics[0]?.message).toBe('Postcondition failed');
+  const options = { inlineCalls: true, requireCertificates: false };
+  await check(2, 0, options);
+  await check(0, 2, options);
+  options.requireCertificates = true;
+  await check(2, 0, options);
+});
+
+test('a changed pack at the same path invalidates its clients', async () => {
+  const pack = (value: number) =>
+    write(
+      'device.d.ts',
+      `
+    interface Device {
+      /** @ensures result === ${value} */
+      read(): number;
+    }`,
+    );
+  const check = edits(
+    write(
+      'read.pts',
+      `
+    function read(d: Device): number ensures result === 1; { return d.read(); }`,
+    ),
+  );
+  const options = { contracts: [pack(1)] };
+  await check(1, 0, options);
+  await check(0, 1, options);
+  pack(2);
+  expect((await check(1, 0, options)).diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test('numeric mode switches force new obligations and sessions are independent', async () => {
+  const file = write('round.pts', 'function self(x: number): number ensures result === x; { return x; }');
+  const check = edits(file);
+  await check(1, 0);
+  await check(0, 1);
+  await edits(file)(1, 0);
+  expect((await check(1, 0, { numericMode: 'float64' })).diagnostics[0]?.message).toBe('Postcondition failed');
+});

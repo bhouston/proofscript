@@ -1,3 +1,4 @@
+import type { ProofPass, Proof } from './incremental.js';
 import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
 import type { Options } from './verify.js';
@@ -1025,15 +1026,21 @@ function dependencies(fn: Fn) {
   return calls;
 }
 
-export async function solve(functions: Fn[], options: Options = {}, review?: ReviewCase[]): Promise<Report> {
+export async function solve(
+  functions: Fn[],
+  options: Options = {},
+  { pass, review }: { pass?: ProofPass; review?: ReviewCase[] } = {},
+): Promise<Report> {
   const ctx = await getContext();
   const report: Report = { verified: [], diagnostics: [] };
   const byName = new Map(functions.map((fn) => [fn.name, fn]));
+  const proofs = new Map<Fn, Proof>();
   const pending = new Set<Fn>();
   const checked = new Map<Fn, boolean>();
   async function visit(fn: Fn): Promise<boolean> {
     if (checked.has(fn)) return checked.get(fn)!;
     pending.add(fn);
+    const inputs: Proof[] = [];
     try {
       for (const [name, loc] of dependencies(fn)) {
         const callee = byName.get(name);
@@ -1044,8 +1051,13 @@ export async function solve(functions: Fn[], options: Options = {}, review?: Rev
         }
         if (pending.has(callee)) throw new Unsupported(loc, 'Mutual recursion is unsupported');
         if (!(await visit(callee))) throw new Unsupported(loc, 'Unverified callee ' + name);
+        if (pass) inputs.push(proofs.get(callee)!);
       }
-      const diagnostic = await new Execution(ctx, functions, options).check(fn);
+      const check = () => new Execution(ctx, functions, options).check(fn);
+      const { diagnostic, proof } = pass
+        ? await pass.prove(fn, inputs, check)
+        : { diagnostic: await check(), proof: undefined };
+      if (proof) proofs.set(fn, proof);
       if (diagnostic) report.diagnostics.push(diagnostic);
       else {
         report.verified.push(fn.name);

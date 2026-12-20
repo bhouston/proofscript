@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { ProofPass } from './incremental.js';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -73,17 +75,40 @@ export async function verify(paths: string[], config: Options = {}): Promise<Rep
   return { verified, diagnostics };
 }
 
+/** Reuse successful proofs from the previous completed edit in this session. */
+export function createVerificationSession() {
+  let previous: { options: Options; proofs: ProofPass['next'] } | undefined;
+  return {
+    async verify(paths: string[], config: Options = {}) {
+      // Capture the settings before the first await, including the pack list.
+      const options: Options = {
+        numericMode: config.numericMode,
+        isolated: config.isolated,
+        inlineCalls: config.inlineCalls,
+        requireCertificates: config.requireCertificates,
+        contracts: config.contracts?.slice(),
+      };
+      const pass = new ProofPass(
+        previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
+      );
+      const { verified, diagnostics } = await analyze(paths, false, options, { pass });
+      previous = { options, proofs: pass.next };
+      return { verified, diagnostics, reused: pass.reused, checked: pass.checked };
+    },
+  };
+}
+
 /** Review successful contracts without changing normal verification results. */
 export async function reviewContracts(paths: string[], config: Options = {}) {
   const review: ReviewCase[] = [];
-  const { verified, diagnostics } = await analyze(paths, false, config, undefined, review);
+  const { verified, diagnostics } = await analyze(paths, false, config, { review });
   return { verified, diagnostics, review };
 }
 
 /** Return a node:test module relative to testFile, without writing or running it. */
 export async function verifyWithTests(paths: string[], testFile: string, config: Options = {}) {
   const cases: string[] = [];
-  const { verified, diagnostics } = await analyze(paths, false, config, { file: testFile, cases });
+  const { verified, diagnostics } = await analyze(paths, false, config, { tests: { file: testFile, cases } });
   const tests = cases.length
     ? "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" + cases.join('\n')
     : undefined;
@@ -104,8 +129,7 @@ async function analyze(
   paths: string[],
   build: boolean,
   config: Options,
-  tests?: { file: string; cases: string[] },
-  review?: ReviewCase[],
+  { tests, pass, review }: { tests?: { file: string; cases: string[] }; pass?: ProofPass; review?: ReviewCase[] } = {},
 ): Promise<Report & { outputs: Output[] }> {
   const mode = config.numericMode ?? 'safe-integer';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
@@ -224,7 +248,7 @@ async function analyze(
       report.diagnostics.push(...diagnostics);
       continue;
     }
-    const checked = await solve(functions, config, review);
+    const checked = await solve(functions, config, { pass, review });
     report.verified.push(
       ...checked.verified.map((name) =>
         config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name,
