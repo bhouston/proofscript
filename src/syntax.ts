@@ -20,6 +20,9 @@ export function refinement(file: ts.SourceFile, name: string) {
   return refinements.get(file)?.get(name);
 }
 const modifiers = new WeakMap<ts.SourceFile, Map<number, string>>();
+export function isNative(source: ts.SourceFile) {
+  return modifiers.has(source);
+}
 export function isLemma(node: ts.Node): boolean {
   return modifiers.get(node.getSourceFile())?.get(node.getStart()) === 'lemma';
 }
@@ -27,6 +30,7 @@ export function proofOnly(node: ts.Node): boolean {
   return modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false;
 }
 export interface Parsed {
+  imports?: string[];
   bind(file: ts.SourceFile): void;
   text: string;
   original(d: Diagnostic): Diagnostic;
@@ -50,7 +54,6 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
     const text = scanner.getTokenText();
     const start = scanner.getTokenPos();
-    if (kind === ts.SyntaxKind.ImportKeyword) return error(start, 'Native modules must be standalone');
     if (text.includes('\\') || text.startsWith(prefix)) return error(start, 'Reserved or escaped identifier');
     tokens.push({ start, end: scanner.getTextPos(), text });
   }
@@ -81,19 +84,39 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     ) {
       const next = tokens[i + 1];
       const kind = first.text === 'ghost' ? 'const' : 'function';
-      if (next?.text !== kind || ['export', 'default', 'async', 'declare'].includes(tokens[i - 1]?.text))
+      const exported = tokens[i - 1]?.text === 'export';
+      if (
+        next?.text !== kind ||
+        (exported && first.text === 'ghost') ||
+        ['default', 'async', 'declare'].includes(tokens[i - 1]?.text)
+      )
         return error(first.start, 'Expected private ' + first.text + ' ' + kind);
-      erased.set(next.start, first.text);
+      erased.set(exported ? tokens[i - 1].start : next.start, first.text);
       edits.push({ start: first.start, end: first.end, text: '' });
       continue;
     }
     if (!clauses.has(first.text)) continue;
     const assertion = first.text === 'assert';
     const loop = first.text === 'invariant' || (first.text === 'decreases' && tokens[i - 1]?.text === ')');
-    const resultType = tokens[i - 1]?.text;
+    let resultType = tokens[i - 1]?.text;
+    // Copy inline readonly result types into the generated ensures parameter.
+    let record = false;
+    if (!assertion && !loop && resultType === '}') {
+      let j = i - 1;
+      while (tokens[j]?.text === '}') {
+        while (j >= 0 && tokens[j].text !== '{') j--;
+        if (tokens[j - 1]?.text !== '|') break;
+        j -= 2;
+      }
+      if (tokens[j - 1]?.text === ':' && tokens[j - 2]?.text === ')') {
+        resultType = input.slice(tokens[j].start, tokens[i - 1].end);
+        record = true;
+      }
+    }
     if (
       !assertion &&
       !loop &&
+      !record &&
       ((!['bigint', 'boolean', 'number', 'int', 'float64', 'float32', 'void'].includes(resultType) &&
         !aliases.has(resultType)) ||
         tokens[i - 2]?.text !== ':')
@@ -167,12 +190,22 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     cursor = edit.end;
   }
   text += input.slice(cursor);
+  const end = text.length;
   text +=
-    '\nimport { type int, type float64, type float32, type IncreasingBigInt, forall, exists, ' +
+    '\nimport { type int, type float64, type float32, type IncreasingBigInt, type GrowingStep, forall, exists, ' +
     [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') +
     " } from 'proofscript';\n";
   const generated = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
+  const imports: string[] = [];
+  for (const node of generated.statements) {
+    if (!ts.isImportDeclaration(node) || node.getStart(generated) >= end) continue;
+    const specifier = node.moduleSpecifier;
+    if (!ts.isStringLiteral(specifier) || !/^\.\.?\/.+\.pts$/.test(specifier.text))
+      return error(0, 'Expected a relative .pts proof import');
+    imports.push(specifier.text);
+  }
   return {
+    imports,
     text,
     bind(source) {
       let delta = 0,
