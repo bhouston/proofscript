@@ -80,7 +80,29 @@ Remove the second precondition and the addition can overflow for some element. T
 - A callback is an arrow with one or two simple parameters and an expression body or `{ return e; }`. It can read captured bindings, other arrays and call specification functions inside contracts. It cannot call executable functions or library methods. Callback parameters cannot shadow other bindings.
 - Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some` and `findIndex` at the first match.
 - Bind a `map` result or an array-returning call directly to a `const`, or return it. Contracts and callers can use `result.length`, `result[i]`, quantifiers and callbacks on the result. A literal such as `[a, b]` is also an array value. The emitted JavaScript keeps the original call.
-- `find` is rejected because its result can be `undefined`. Use `findIndex` and an indexed read. `filter`, `reduce`, other array methods, function references, a `thisArg` and the third `array` callback parameter are also rejected.
+- `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
+- `find` is rejected because its result can be `undefined`. Use `findIndex` and an indexed read. Other array methods, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
+
+## Fold an array with reduce
+
+`reduce((acc, x) => e, init)` and `reduce((acc, x, i) => e, init)` need an explicit initial value. Without one, JavaScript throws on an empty array. `reduceRight` is rejected. Write fold invariants at the start of a block body, before the single `return`:
+
+```ts
+export function total(scores: readonly number[]): number
+  requires scores.length <= 1000000;
+  requires scores.every((s) => 0 <= s && s <= 100);
+  ensures 0 <= result && result <= 100 * scores.length;
+{
+  return scores.reduce((sum, s, i) => {
+    invariant 0 <= sum && sum <= 100 * i;
+    return sum + s;
+  }, 0);
+}
+```
+
+An invariant can refer to the accumulator, the index and captured bindings, but not to the current element. It describes the state before the element at index `i` is visited. The checker proves it by induction, like a loop invariant: the initial value satisfies it at index 0, and one step from any accumulator that satisfies it at an index below the length produces a value that satisfies it at the next index. The result satisfies the invariant at the array length. The callback's own obligations, such as overflow, are checked in that arbitrary step state.
+
+Without an invariant the accumulator is unconstrained in the step, so even a plain sum of safe integers is reported as `Unsafe integer arithmetic`. Bounds on the elements alone are not enough. The only fact known about the result is that it equals the initial value for an empty array. Invariants are erased from emitted JavaScript. In TypeScript and JavaScript, call the imported `invariant(...)` helper instead, as in loops. A `reduce` inside a native contract cannot use a block body, so it has no invariants there. A caller sees a `reduce` in a callee's postcondition as an unconstrained value. State the facts it needs as separate guarantees.
 
 ## Specify an algorithm
 

@@ -244,11 +244,112 @@ class Execution {
     return { array, index, range, body };
   }
 
+  // The kept elements in order: a strictly increasing map from result
+  // positions to source indices that hit every matching index exactly once.
+  // This definition has exactly one solution, so it can be assumed outright.
+  private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
+    const { array, index, range, body } = this.callback(e, env, path);
+    const test = predicate(body, e.body.loc);
+    const id = this.fresh++;
+    // oxlint-disable-next-line unicorn/no-array-sort
+    const intSort = this.ctx.Int.sort();
+    const length = this.ctx.Int.const('kept' + id);
+    const source = this.ctx.Array.const('keep' + id, intSort, intSort);
+    const rank = this.ctx.Array.const('rank' + id, intSort, intSort);
+    const k = this.ctx.Int.const('bound' + this.fresh++);
+    const at = (i: Arith) => source.select(i);
+    const kept = (i: Arith) => this.ctx.substitute(test, [index, i]) as Bool;
+    const n = array.length;
+    const inside = k.ge(0).and(k.lt(length));
+    const facts = [
+      length.ge(0),
+      length.le(n),
+      this.ctx.ForAll(
+        [k],
+        inside.implies(this.ctx.And(at(k).ge(k), at(k).lt(n), at(k).le(n.sub(length).add(k)), kept(at(k)))),
+      ),
+      this.ctx.ForAll(
+        [k],
+        k
+          .ge(0)
+          .and(k.add(1).lt(length))
+          .implies(at(k).lt(at(k.add(1)))),
+      ),
+      // Completeness, Skolemized: each matching index has a result position.
+      this.ctx.ForAll(
+        [index],
+        range.and(test).implies(
+          rank
+            .select(index)
+            .ge(0)
+            .and(rank.select(index).lt(length))
+            .and(at(rank.select(index)).eq(index)),
+        ),
+      ),
+      // A consequence of the definition that needs a counting argument.
+      length.eq(n).eq(this.ctx.ForAll([index], range.implies(test))),
+    ];
+    this.queries.push({ assume: this.ctx.And(...facts) });
+    return { length, sort: array.sort, read: (i) => array.read(at(i)) };
+  }
+
+  // Prove the invariants by induction over the visited prefix: the initial
+  // value satisfies them at index 0, and one step at an arbitrary index from
+  // an arbitrary accumulator preserves them. Callback obligations are checked
+  // in that arbitrary state. The result satisfies them at the array length.
+  private reduce(e: Extract<Expr, { kind: 'reduce' }>, env: Env, path: Bool): Term {
+    const array = this.arrays.get(e.name);
+    if (!array) throw new Unsupported(e.loc, 'Expected an array binding');
+    if (this.quantifierDepth >= 8 || ++this.quantifiers > 64)
+      throw new Unsupported(e.loc, 'Quantifier budget exceeded');
+    const init = this.expr(e.init, env, path);
+    this.quantifierDepth++;
+    const first = this.queries.length;
+    const state = (acc: Term, i: Arith) => {
+      const scope = new Map(env).set(e.acc, acc);
+      if (e.position) scope.set(e.position, { sort: 'number', z: i });
+      return scope;
+    };
+    const establish = (scope: Env, guard: Bool, message: string) => {
+      for (const inv of e.invariants) {
+        const check = predicate(this.expr(inv, scope, guard), inv.loc);
+        this.queries.push({ loc: inv.loc, message, formula: guard.and(check.not()) });
+        guard = guard.and(check);
+      }
+      return guard;
+    };
+    const assumed = (scope: Env) =>
+      this.ctx.And(...e.invariants.map((inv) => predicate(this.expr(inv, scope, this.ctx.Bool.val(false)), inv.loc)));
+    establish(state(init, this.ctx.Int.val(0)), path, 'Reduce invariant failed on entry');
+    const acc = this.symbol(init.sort, 'acc' + this.fresh++);
+    const index = this.ctx.Int.const('bound' + this.fresh++);
+    let step = path.and(index.ge(0)).and(index.lt(array.length));
+    if (acc.sort === 'number') step = step.and(safe(acc.z));
+    step = step.and(assumed(state(acc, index)));
+    const scope = state(acc, index).set(e.element, array.read(index));
+    const next = this.expr(e.body, scope, step);
+    if (next.sort !== acc.sort) throw new Unsupported(e.loc, 'Incorrect accumulator type');
+    establish(state(next, index.add(1)), step, 'Reduce invariant not preserved');
+    this.quantifierDepth--;
+    for (let i = first; i < this.queries.length; i++) {
+      if ('assume' in this.queries[i]!) throw new Unsupported(e.loc, 'Impure reduce callback');
+    }
+    const result = this.symbol(init.sort, 'reduced' + this.fresh++);
+    const same =
+      result.sort === 'number' && init.sort === 'number'
+        ? result.z.eq(init.z).and(minusZero(result).eq(minusZero(init)))
+        : (result.z as Bool).eq(init.z as Bool);
+    const facts = [array.length.eq(0).implies(same), assumed(state(result, array.length))];
+    if (result.sort === 'number') facts.push(safe(result.z));
+    this.queries.push({ assume: path.implies(this.ctx.And(...facts)) });
+    return result;
+  }
+
   private isArrayExpr(e: Expr) {
     return (
       e.kind === 'array' ||
       e.kind === 'elements' ||
-      (e.kind === 'iterate' && e.method === 'map') ||
+      (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
     );
   }
@@ -272,6 +373,7 @@ class Execution {
         };
       }
       case 'iterate': {
+        if (e.method === 'filter') return this.filter(e, env, path);
         if (e.method !== 'map' || !e.sort) break;
         const { array, index, body } = this.callback(e, env, path);
         const sort = e.sort.slice(0, -2) as ArrayValue['sort'];
@@ -738,7 +840,8 @@ class Execution {
         return result;
       }
       case 'iterate': {
-        if (e.method === 'map') throw new Unsupported(loc, 'Bind a map result directly to a const or return it');
+        if (e.method === 'map' || e.method === 'filter')
+          throw new Unsupported(loc, 'Bind an array result directly to a const or return it');
         const { array, index, range, body } = this.callback(e, env, path);
         const test = predicate(body, e.body.loc);
         if (e.method === 'every') return bool(this.ctx.ForAll([index], range.implies(test)));
@@ -762,6 +865,8 @@ class Execution {
         this.queries.push({ assume: missing.or(first) });
         return { sort: 'number', z: found };
       }
+      case 'reduce':
+        return this.reduce(e, env, path);
       case 'array':
       case 'elements':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
@@ -1359,6 +1464,11 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
         break;
       case 'iterate':
         expr(e.body);
+        break;
+      case 'reduce':
+        expr(e.init);
+        expr(e.body);
+        e.invariants.forEach(expr);
         break;
       case 'elements':
         e.values.forEach(expr);

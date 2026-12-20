@@ -96,8 +96,10 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       continue;
     }
     if (!clauses.has(first.text)) continue;
-    const assertion = first.text === 'assert';
-    const loop = first.text === 'invariant' || (first.text === 'decreases' && tokens[i - 1]?.text === ')');
+    // Fold invariants open an arrow block: `(acc, x, i) => { invariant e; return ...; }`.
+    const fold = first.text === 'invariant' && tokens[i - 1]?.text === '{' && tokens[i - 2]?.text === '=>';
+    const assertion = first.text === 'assert' || fold;
+    const loop = !fold && (first.text === 'invariant' || (first.text === 'decreases' && tokens[i - 1]?.text === ')'));
     let resultType = tokens[i - 1]?.text;
     // Copy inline readonly result types into the generated ensures parameter.
     let record = false;
@@ -141,7 +143,13 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     let opening = assertion ? '' : '{ ';
     do {
       const keyword = tokens[i]!;
-      const allowed = assertion ? ['assert'] : loop ? ['invariant', 'decreases'] : ['requires', 'ensures', 'decreases'];
+      const allowed = fold
+        ? ['invariant']
+        : assertion
+          ? ['assert']
+          : loop
+            ? ['invariant', 'decreases']
+            : ['requires', 'ensures', 'decreases'];
       if (!allowed.includes(keyword.text)) return error(keyword.start, 'Misplaced contract clause');
       const arrow = keyword.text === 'ensures' ? '(result: ' + resultType + ') => ' : '';
       let clause: string | undefined;
@@ -182,7 +190,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
         edits.push({ ...edit, clause });
       edits.push({ start: tokens[j]!.start, end: tokens[j]!.start, text: ')' });
       i = j + 1;
-      if (assertion) break;
+      if (assertion && !fold) break;
     } while (clauses.has(tokens[i]?.text));
     if (assertion) {
       i--;

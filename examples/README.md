@@ -41,8 +41,10 @@ pnpm check examples/curve.js examples/native/arrays.rts
 ```
 
 - [curve.js](curve.js) and [arrays.rts](native/arrays.rts) use `every`,
-  `findIndex` and `map` with inline arrow callbacks. Remove the score range
-  precondition to see the callback's addition overflow.
+  `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks.
+  Remove the score range precondition to see the callback's addition
+  overflow. Remove the fold invariant in `total` to see the running sum
+  overflow.
 
 ## Debug a counterexample
 
