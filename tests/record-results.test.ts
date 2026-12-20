@@ -129,3 +129,30 @@ test('binary64 record projections agree with Three.js Box2.getSize', async () =>
   const broken = await compile([save(source.replace('y:h-y', 'y:w-x'))], { numericMode: 'float64' });
   expect(broken.diagnostics[0].clause).toBe('height');
 });
+
+test('a generic callback helper can summarize its record with an imported predicate', async () => {
+  writeFileSync(
+    join(dir, 'growth.pts'),
+    `export spec function grew(before:bigint,after:bigint):boolean {
+    return after > before;
+  }`,
+  );
+  const file = save(`
+    import { grew } from './growth.pts';
+    function apply<T>(step:GrowingStep<T>, n:bigint, ctx:T):{readonly next:bigint}
+      ensures grew(n,result.next);
+    { return {next: step(n,ctx)}; }
+    function add(n:bigint, ctx:{readonly d:bigint}):bigint {
+      return n + ctx.d * ctx.d + 1n;
+    }
+    export function run(n:bigint):bigint ensures result > n; {
+      const pair=apply(add,n,{d:2n});
+      return pair.next;
+    }
+  `);
+  const report = await compile([file]);
+  expect(report.diagnostics).toEqual([]);
+  const output = report.outputs.find((o) => o.javascript.includes('function run'))!;
+  expect(output.javascript).not.toContain('grew');
+  expect((await load(output.javascript)).run(7n)).toBe(12n);
+});

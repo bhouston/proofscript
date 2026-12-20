@@ -192,7 +192,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   text += input.slice(cursor);
   const end = text.length;
   text +=
-    '\nimport { type int, type float64, type float32, type IncreasingBigInt, forall, exists, ' +
+    '\nimport { type int, type float64, type float32, type IncreasingBigInt, type GrowingStep, forall, exists, ' +
     [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') +
     " } from 'proofscript';\n";
   const generated = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
