@@ -4,7 +4,7 @@ import ts from 'typescript';
 
 // Dispatch in isolated mode is static. A class is identified by its declaration,
 // not by its spelling in the importing module. Never execute imported modules.
-export type ClassRef = { file: ts.SourceFile; name: string; element?: ClassRef };
+export type ClassRef = { file: ts.SourceFile; name: string; element?: ClassRef; record?: ReadonlySet<string> };
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   if (
@@ -19,6 +19,26 @@ export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   }
   if (type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName))
     return { file: type.getSourceFile(), name: type.typeName.text };
+}
+
+// Inline numeric record types describe stable storage, not class instances.
+function fieldType(type: ts.TypeNode | undefined): ClassRef | undefined {
+  if (!type || !ts.isTypeLiteralNode(type)) return namedType(type);
+  const record = new Set<string>();
+  for (const field of type.members) {
+    if (
+      !ts.isPropertySignature(field) ||
+      !ts.isIdentifier(field.name) ||
+      field.questionToken ||
+      field.modifiers?.length ||
+      field.type?.kind !== ts.SyntaxKind.NumberKeyword ||
+      record.has(field.name.text) ||
+      ['elements', '__proto__'].includes(field.name.text)
+    )
+      return;
+    record.add(field.name.text);
+  }
+  return { file: type.getSourceFile(), name: '<record>', record };
 }
 
 export function hasMethodCall(node: ts.Node): boolean {
@@ -112,6 +132,7 @@ export class Methods {
   }
 
   private classDeclaration(type: ClassRef) {
+    if (type.record) return;
     let cls = this.declaration(type, ts.isClassDeclaration);
     if (!cls && /^\w+$/.test(type.name)) {
       // A JSDoc-only type can name a class in a sibling module.
@@ -180,16 +201,45 @@ export class Methods {
     const cls = this.classDeclaration(type);
     if (!cls) return;
     for (const m of cls.members) {
-      if (ts.isPropertyDeclaration(m) && m.name.getText() === key) return namedType(ts.getJSDocType(m));
+      if (ts.isPropertyDeclaration(m) && m.name.getText() === key) return fieldType(ts.getJSDocType(m));
       if (!ts.isConstructorDeclaration(m)) continue;
       for (const s of m.body?.statements ?? []) {
+        if (
+          ts.isExpressionStatement(s) &&
+          ts.isCallExpression(s.expression) &&
+          s.expression.expression.getText() === 'Object.defineProperties' &&
+          !s.expression.questionDotToken &&
+          s.expression.arguments.length === 2 &&
+          s.expression.arguments[0]?.kind === ts.SyntaxKind.ThisKeyword
+        ) {
+          const fields = s.expression.arguments[1]!;
+          if (!ts.isObjectLiteralExpression(fields)) continue;
+          const descriptors = fields.properties.filter((p) => p.name && ts.isIdentifier(p.name) && p.name.text === key);
+          if (!descriptors.length) continue;
+          const entry = descriptors[0]!;
+          if (
+            !ts.isPropertyAssignment(entry) ||
+            !ts.isObjectLiteralExpression(entry.initializer) ||
+            descriptors.length !== 1 ||
+            fields.properties.some((p) => !p.name || !ts.isIdentifier(p.name)) ||
+            !entry.initializer.properties.every(
+              (p) =>
+                ts.isPropertyAssignment(p) &&
+                ts.isIdentifier(p.name) &&
+                ['value', 'configurable', 'enumerable', 'writable'].includes(p.name.text),
+            ) ||
+            entry.initializer.properties.filter((p) => p.name?.getText() === 'value').length !== 1
+          )
+            throw new Error('Expected an unambiguous data descriptor for ' + key);
+          return namedType(ts.getJSDocType(entry));
+        }
         if (
           !ts.isExpressionStatement(s) ||
           !ts.isBinaryExpression(s.expression) ||
           s.expression.left.getText() !== 'this.' + key
         )
           continue;
-        return namedType(ts.getJSDocType(s) ?? ts.getJSDocType(s.expression));
+        return fieldType(ts.getJSDocType(s) ?? ts.getJSDocType(s.expression));
       }
     }
   }

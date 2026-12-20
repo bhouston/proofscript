@@ -1,3 +1,4 @@
+import { arrayReduction } from './array-reductions.js';
 import { accessorParameters } from './accessors.js';
 import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
 import { stringDefault } from './string-tokens.js';
@@ -88,6 +89,7 @@ function methodSource(
   const last = body.statements.at(-1);
   if (
     useTokens ||
+    ts.getJSDocReturnType(method)?.kind === ts.SyntaxKind.VoidKeyword ||
     tags.some((t) => t.tagName.text === 'snapshot') ||
     body.statements.some(ts.isSwitchStatement) ||
     readsCell(body) ||
@@ -206,7 +208,19 @@ export function isolate(
     return tags;
   }
   for (const statement of source.statements) {
-    if (ts.isFunctionDeclaration(statement) && contracts(statement).length) {
+    if (ts.isFunctionDeclaration(statement)) {
+      const tags = contracts(statement);
+      if (!tags.length) continue;
+      if (
+        tags.some(
+          (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),
+        )
+      ) {
+        const parts = arrayReduction(statement, tags, float64, error);
+        if (!Array.isArray(parts)) return parts;
+        pieces.push(...parts);
+        continue;
+      }
       if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
         return error(statement.getStart(), 'Snapshots require an instance method');
       if (statement.getText().includes('$') || statement.getText().includes('\\'))
