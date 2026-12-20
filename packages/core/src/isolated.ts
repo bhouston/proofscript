@@ -2,6 +2,7 @@ import { sequenceClass, sequenceMethod } from './sequence.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
 import { boundedIntegers } from './bounded-integers.js';
+import { guardedArraySource } from './array-stability.js';
 import { rangeListSource } from './range-list.js';
 import { accessorParameters } from './accessors.js';
 import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
@@ -40,6 +41,13 @@ function methodSource(
   const name = owner + '$' + method.name.text;
   if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
+  if (
+    tags.some(
+      (t) =>
+        t.tagName.text === 'requires' && typeof t.comment === 'string' && /^(denseArray|typedView)\(/.test(t.comment),
+    )
+  )
+    return guardedArraySource(method, name, tags, methods);
   const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
   let useTokens = tokens.size > 0;
   const objects = new Set(['this']);
@@ -343,6 +351,7 @@ export function isolate(
     for (const piece of pieces) {
       if (offset < piece.text.length) {
         const mapped = { ...d, ...error(Math.min(source.end, piece.origin + offset), d.message) };
+        if (piece.abstract) mapped.abstract = true;
         if (piece.generatedPostOrigin !== undefined && d.message.endsWith('Postcondition failed'))
           Object.assign(mapped, error(piece.generatedPostOrigin, d.message));
         if (piece.precondition)

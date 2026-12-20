@@ -18,6 +18,7 @@ export type Piece = {
   origin: number;
   text: string;
   postcondition?: boolean;
+  abstract?: boolean;
   generatedPostOrigin?: number;
   precondition?: string;
   stringInputs?: Set<string>;
