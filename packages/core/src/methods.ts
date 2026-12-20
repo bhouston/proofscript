@@ -144,6 +144,18 @@ export class Methods {
     return cls;
   }
 
+  invariants(type: ClassRef) {
+    const cls = this.classDeclaration(type);
+    if (!cls) return [];
+    return ts
+      .getJSDocTags(cls)
+      .filter(
+        (t) =>
+          t.tagName.text === 'invariant' &&
+          !(typeof t.comment === 'string' && t.comment.startsWith('boundedSequence(')),
+      );
+  }
+
   private tokens = new Map<ts.ClassDeclaration, Set<string>>();
   stringFields(type: ClassRef) {
     const cls = this.classDeclaration(type);

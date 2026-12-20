@@ -169,6 +169,31 @@ class Point {
 
 Like a preserving notification, the replacement must accept every entry state, return normally, avoid reentry and preserve method bindings. It may write just the specified ordinary numeric field and must not read modeled data. The checker accepts empty placeholders or unconditional safe integer literal stores through the receiver or immutable receiver aliases. External installations must independently satisfy this obligation. Each invocation gives the authorized field a fresh arbitrary numeric value, including through aliases. Wrappers must repeat the same requirement.
 
+## Protect live inputs across calls
+
+Use `@preserves` to forbid stores to specific numeric slots by identity, including stores through other paths and temporary writes that restore the original value. Combine it with `@writes` to restrict the paths the body may use. An isolated class can give its numeric representation a class-level `@invariant`.
+
+```js
+/** @invariant this.lo <= this.hi */
+class Span {
+  /** @param {Span} target
+   * @requires target !== this
+   * @preserves this.lo, this.hi
+   * @writes target.lo, target.hi
+   * @ensures result === target
+   * @ensures Object.is(target.lo, old(this.lo))
+   * @ensures Object.is(target.hi, old(this.hi))
+   */
+  copyTo(target) {
+    target.lo = this.lo;
+    target.hi = this.hi;
+    return target;
+  }
+}
+```
+
+Removing the disjointness requirement allows a store to reach the protected input. The checker expands helper bodies, including named imports, and applies their permissions to the actual paths at the call. Typed nested paths such as `target.center.x` are supported. Use ordinary stable reference fields and numeric data slots. The checker assumes invariants at entry for existing typed inputs and encountered typed members. It checks them on return and checks helper receiver and argument invariants at call boundaries. A supported inlined construction must establish its invariant. These obligations cover checked methods and their inlined code. External construction, unverified methods and arbitrary external aliases remain caller obligations.
+
 ## Verify private temporary objects
 
 Some geometry methods reuse a vector across calls. Mark a private module declaration with `/** @scratch */ const temp = new Vector3();` when the constructor creates a distinct ordinary object and the reference stays private. Each verified entry starts with no initialized temporary fields. A call such as `temp.copy(point)` can initialize them. Subsequent inlined calls see those writes, including writes through a local alias of `temp`.

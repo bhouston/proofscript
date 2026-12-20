@@ -62,7 +62,10 @@ export function mutationSource(
   usage?: MethodFields,
 ): Piece[] | Diagnostic {
   const start = method.getStart();
-  const accesses = usage && new FieldUsage();
+  const monitors: ((root: string, key: string, kind: 'read' | 'write') => void)[] = [];
+  const accesses = new FieldUsage((root, key, kind) => {
+    for (const monitor of monitors) monitor(root, key, kind);
+  });
   const roots = new Set<string>();
   const aliases = new Aliases(roots);
   const scratch = new Scratch();
@@ -216,6 +219,7 @@ export function mutationSource(
       aliases.write(root, left.name.text, scalar(frame.get(right.text)!));
       writes++;
     }
+    checkInvariant(ref, 'created');
     return ref;
   }
 
@@ -250,7 +254,9 @@ export function mutationSource(
       if (type) {
         const root = ref.root + '$' + key;
 
-        return { root, type };
+        const member = { root, type };
+        remember(member);
+        return member;
       }
     }
     const token = !!(ref.type && methods.stringFields(ref.type)?.has(key));
@@ -500,13 +506,98 @@ export function mutationSource(
     return { self, key };
   }
 
+  // A field path names an entry object, independent of which formal or
+  // local aliases it later. Check protected locations at the write itself,
+  // even if the old value is restored before the method returns.
+  function permissions(m: ts.MethodDeclaration, args: Scope) {
+    const allowed = new Map<string, Set<string>>();
+    const protectedFields: { root: string; key: string }[] = [];
+    for (const tag of ts.getJSDocTags(m)) {
+      const kind = tag.tagName.text;
+      if (!['reads', 'writes', 'preserves'].includes(kind)) continue;
+      if (allowed.has(kind) || typeof tag.comment !== 'string') throw new Error('Expected one ' + kind + ' list');
+      const paths = new Set<string>();
+      allowed.set(kind, paths);
+      if (tag.comment.trim() === 'none') continue;
+      for (const entry of tag.comment.split(',')) {
+        const path = entry.trim();
+        if (!/^\w+(?:\.\w+)+$/.test(path)) throw new Error('Expected a permission path');
+        const [base, ...parts] = path.split('.');
+        let obj = args.get(base);
+        const key = parts.pop()!;
+        for (const part of parts) {
+          if (!obj || typeof obj === 'string' || obj instanceof StringToken)
+            throw new Error('Expected a typed permission path');
+          obj = readField(obj, part, false);
+        }
+        if (!obj || typeof obj === 'string' || obj instanceof StringToken)
+          throw new Error('Expected an object permission root');
+        paths.add(obj.root + '$' + key);
+        if (kind === 'preserves') {
+          scalar(readField(obj, key, false));
+          protectedFields.push({ root: obj.root, key });
+        }
+      }
+    }
+    return (root: string, key: string, kind: 'read' | 'write') => {
+      const permitted = allowed.get(kind + 's');
+      if (permitted && !permitted.has(root + '$' + key))
+        throw new Error(
+          'Undeclared ' + kind + ' of ' + root.replaceAll('$', '.') + '.' + key + ' in ' + m.name.getText(),
+        );
+      if (kind !== 'write') return;
+      for (const live of protectedFields) {
+        if (live.key !== key) continue;
+        roots.add(root);
+        obligation(
+          'preservation of ' + live.root.replaceAll('$', '.') + '.' + key,
+          '!' + aliases.identity(root, live.root),
+        );
+      }
+    };
+  }
+
+  const live = new Map<string, Reference>();
+  function remember(ref: Reference) {
+    if (!ref.type || live.has(ref.root) || fresh.has(ref.root) || !methods.invariants(ref.type).length) return;
+    if (live.size >= 32) throw new Error('Recursive or excessive type invariant expansion');
+    live.set(ref.root, ref);
+    checkInvariant(ref, 'entry');
+  }
+  function checkInvariant(ref: Reference, phase: 'entry' | 'created' | 'call' | 'exit') {
+    if (!ref.type) return;
+    for (const tag of methods.invariants(ref.type)) {
+      const env: Scope = new Map([['this', ref]]);
+      const check = scalar(expression(contract(tag), env, phase === 'entry' ? 'requires' : 'callee'));
+      if (phase === 'entry') requires.push({ origin: start, text: ' * @requires ' + check + '\n' });
+      else obligation(ref.type.name + ' invariant at ' + phase, check);
+    }
+  }
   function run(m: ts.MethodDeclaration, args: Scope): Value {
+    const argumentsWithState = [...args.values()].filter(
+      (v): v is Reference => typeof v !== 'string' && !(v instanceof StringToken),
+    );
+    if (m !== method) for (const arg of argumentsWithState) checkInvariant(arg, 'call');
+    monitors.push(permissions(m, args));
+    const out = inline(m, args);
+    if (
+      !accesses.complete &&
+      ts.getJSDocTags(m).some((tag) => ['preserves', 'reads', 'writes'].includes(tag.tagName.text))
+    )
+      throw new Error('Field permissions require a complete effect summary');
+    monitors.pop();
+    if (m !== method) for (const arg of argumentsWithState) checkInvariant(arg, 'exit');
+    return out;
+  }
+
+  function inline(m: ts.MethodDeclaration, args: Scope): Value {
     const notify = notification(m, active, (args.get('this') as Reference).root);
     if (usage) {
       const deps = (usage.dependencies ??= new Map());
       const effects = deps.get(name) ?? [];
       for (const tag of ts.getJSDocTags(m))
-        if (['reads', 'writes'].includes(tag.tagName.text) || notificationTag(tag)) effects.push(tag.getText());
+        if (['reads', 'writes', 'preserves'].includes(tag.tagName.text) || notificationTag(tag))
+          effects.push(tag.getText());
       if (effects.length) deps.set(name, effects);
     }
     active.add(m);
@@ -751,7 +842,7 @@ export function mutationSource(
         op === '=' &&
         ts.isPropertyAccessExpression(left) &&
         ts.isPropertyAccessExpression(left.expression) &&
-        left.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+        (left.expression.expression.kind === ts.SyntaxKind.ThisKeyword || ts.isIdentifier(left.expression.expression))
       ) {
         let node: ts.Expression = stmt.expression;
         const targets: { root: string; key: string }[] = [];
@@ -762,7 +853,8 @@ export function mutationSource(
             dest.questionDotToken ||
             !ts.isIdentifier(dest.name) ||
             !ts.isPropertyAccessExpression(dest.expression) ||
-            dest.expression.expression.kind !== ts.SyntaxKind.ThisKeyword
+            (dest.expression.expression.kind !== ts.SyntaxKind.ThisKeyword &&
+              !ts.isIdentifier(dest.expression.expression))
           )
             throw new Error('Expected nested receiver fields');
           const base = reference(dest.expression, env);
@@ -794,7 +886,18 @@ export function mutationSource(
         ts.isIdentifier(left.name)
       )
         key = left.name.text;
-      else throw new Error('Expected a direct numeric assignment to this.field');
+      else if (
+        ts.isPropertyAccessExpression(left) &&
+        ts.isIdentifier(left.expression) &&
+        !left.questionDotToken &&
+        ts.isIdentifier(left.name) &&
+        ts.getJSDocTags(method).some((t) => t.tagName.text === 'preserves' || t.tagName.text === 'writes')
+      ) {
+        self = reference(left.expression, env);
+        key = left.name.text;
+        if (!self.type || self.type.element || scratch.owns(self.root) || ['__proto__', 'constructor'].includes(key))
+          throw new Error('Expected a typed numeric output field');
+      } else throw new Error('Expected a direct numeric assignment to this.field');
       // Compound assignments read their left operand before evaluating
       // the right operand. Reads already refer to immutable snapshots.
       if (self.root === 'this' && absent.has(key) && op === '=' && right.kind === ts.SyntaxKind.NullKeyword) {
@@ -835,6 +938,7 @@ export function mutationSource(
   }
 
   try {
+    for (const obj of scope.values()) if (typeof obj !== 'string' && !(obj instanceof StringToken)) remember(obj);
     // Resolve widths first so that cell constraints can precede shape declarations.
     const predicates = new Map<ts.JSDocTag, ts.Expression>();
     for (const tag of tags) {
@@ -911,6 +1015,7 @@ export function mutationSource(
       )
     )
       throw new Error('Void entry points require straight-line assignments');
+    if (voidEntry && ts.isMethodDeclaration(method)) monitors.push(permissions(method, scope));
     const result = capture(
       ts.isMethodDeclaration(method) && !voidEntry
         ? run(method, scope)
@@ -936,6 +1041,7 @@ export function mutationSource(
         text: 'post$$assert(' + scalar(expression(contract(tag), postScope, 'ensures')) + ');\n',
       });
     }
+    for (const ref of live.values()) checkInvariant(ref, 'exit');
     for (const tag of tags) {
       const key = notificationTag(tag);
       if (key && fields.has(key.name)) throw new Error('Notification cannot also be a numeric field');

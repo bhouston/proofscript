@@ -51,6 +51,7 @@ function methodSource(
     return guardedArraySource(method, name, tags, methods);
   const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
   let useTokens = tokens.size > 0;
+  let invariant = methods.invariants({ file: source, name: owner }).length > 0;
   const objects = new Set(['this']);
   const params = new Map<string, string>();
   for (const param of method.parameters) {
@@ -77,6 +78,10 @@ function methodSource(
       objects.add(id);
       for (const member of types) {
         const ref = namedType(member);
+        if (ref && methods.invariants(ref).length) {
+          if (types.length > 1) return error(param.getStart(), 'Ambiguous type invariant on union parameter');
+          invariant = true;
+        }
         if (ref && methods.stringFields(ref)?.size) {
           if (types.length > 1) return error(param.getStart(), 'Ambiguous string fields on a union parameter');
           useTokens = true;
@@ -88,6 +93,8 @@ function methodSource(
     } else if (['number', 'boolean', 'bigint'].includes(type.getText())) params.set(id, type.getText());
     else return error(param.getStart(), 'Unsupported isolated method parameter type');
   }
+  if (invariant || ts.getJSDocTags(method).some((t) => t.tagName.text === 'preserves'))
+    return mutationSource(method, name, tags, objects, params, error, methods, usage);
   if (
     method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array') ||
     tags.some(
@@ -256,7 +263,7 @@ export function isolate(
   function contracts(node: ts.Node) {
     const tags = ts.getJSDocTags(node).filter((tag) => unbound.has(tag.getStart()));
     for (const tag of tags) {
-      if (!ts.isMethodDeclaration(node) && ['reads', 'writes'].includes(tag.tagName.text)) continue;
+      if (!ts.isMethodDeclaration(node) && ['reads', 'writes', 'preserves'].includes(tag.tagName.text)) continue;
       unbound.delete(tag.getStart());
     }
     return tags;
@@ -301,7 +308,13 @@ export function isolate(
     }
     if (!ts.isClassDeclaration(statement) || !statement.name) continue;
     const classTags = contracts(statement);
-    if (classTags.length) {
+    if (
+      classTags.length &&
+      !classTags.every(
+        (t) =>
+          t.tagName.text === 'invariant' && typeof t.comment === 'string' && !t.comment.startsWith('boundedSequence('),
+      )
+    ) {
       try {
         pieces.push(...sequenceClass(statement, classTags, contracts));
       } catch (e) {
@@ -350,7 +363,7 @@ export function isolate(
             /^(preservesState|writesOnly)\(/.test(tag.comment)
           )
             permissions.notification = tag.comment;
-          if (kind !== 'reads' && kind !== 'writes') return true;
+          if (kind !== 'reads' && kind !== 'writes' && kind !== 'preserves') return true;
           if (permissions[kind] || typeof tag.comment !== 'string') throw new Error('Expected one ' + kind + ' list');
           const paths = tag.comment.trim() === 'none' ? [] : tag.comment.split(',').map((p) => p.trim());
           if (paths.some((p) => !/^\w+(?:\.\w+)+$/.test(p))) throw new Error('Expected field paths in ' + kind);
