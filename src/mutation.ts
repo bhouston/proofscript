@@ -1,6 +1,8 @@
+import { componentSwitch } from './component-switch.js';
 import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
-import { MatrixStorage } from './matrix.js';
+import { MatrixStorage, unrollLoop } from './matrix.js';
+import { ObjectArrays } from './object-arrays.js';
 import { Aliases } from './alias.js';
 import { hasMethodCall, Methods, namedType, type ClassRef } from './methods.js';
 import type { Diagnostic } from './ir.js';
@@ -43,9 +45,11 @@ export function mutationSource(
   const start = method.getStart();
   const roots = new Set<string>();
   const aliases = new Aliases(roots);
-  const matrix = new MatrixStorage();
+  const matrix = new MatrixStorage(method.parameters);
+  const arrays = new ObjectArrays();
   const fields = new Set<string>();
   let writes = 0;
+  let comparesIdentity = false;
   let guard = '';
   function obligation(label: string, check: string) {
     statements.push({
@@ -83,12 +87,16 @@ export function mutationSource(
   }
 
   function readField(ref: Reference, key: string, before: boolean): Value {
+    if (ref.type?.element) {
+      if (key !== 'length') throw new Error('Expected an object array length or index');
+      return String(arrays.width(ref.root));
+    }
     if (ref.width && key === 'length') return String(ref.width);
     if (ref.width && !/^\d+$/.test(key)) throw new Error('Unsupported matrix storage property');
     if (key === 'elements') return matrix.storage(ref.root);
     // Resolve declared object members of the enclosing class lazily. This
     // keeps nested vectors distinct from their numeric coordinates.
-    if (ref.type && !ref.root.includes('$')) {
+    if (ref.type) {
       const type = methods.field(ref.type, key);
       if (type) {
         const root = ref.root + '$' + key;
@@ -107,7 +115,13 @@ export function mutationSource(
     if (ts.isElementAccessExpression(n)) {
       const ref = expr(n.expression);
       if (typeof ref === 'string') throw new Error('Expected matrix storage');
-      return readField(ref, matrix.index(n, ref.width), phase === 'requires');
+      if (ref.type?.element) {
+        const arg = n.argumentExpression;
+        const index = ts.isIdentifier(arg) ? env.get(arg.text) : ts.isNumericLiteral(arg) ? arg.text : undefined;
+        if (typeof index !== 'string') throw new Error('Expected a known object array index');
+        return arrays.read(ref.root, ref.type.element, index, !!n.questionDotToken);
+      }
+      return readField(ref, matrix.index(n, ref.width, env), phase === 'requires');
     }
     if (ts.isParenthesizedExpression(n)) return expr(n.expression);
     if (
@@ -127,6 +141,8 @@ export function mutationSource(
       if (typeof base === 'string') throw new Error('Expected an object field');
       return readField(base, n.name.text, phase === 'requires');
     }
+    if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.PlusToken && n.operand.getText() === 'Infinity')
+      return 'Infinity';
     if (
       ts.isPrefixUnaryExpression(n) &&
       [ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken, ts.SyntaxKind.ExclamationToken].includes(n.operator)
@@ -140,6 +156,18 @@ export function mutationSource(
         op === ','
       )
         throw new Error('Expected a pure expression');
+      // Isolated scalar fields are required numbers, even when the host
+      // API also accepts objects with an omitted field.
+      if (
+        (op === '===' || op === '!==') &&
+        n.right.getText() === 'undefined' &&
+        ts.isPropertyAccessExpression(n.left) &&
+        ts.isIdentifier(n.left.expression) &&
+        typeof env.get(n.left.expression.text) === 'object'
+      ) {
+        num(n.left);
+        return op === '!==' ? 'true' : 'false';
+      }
       const call = hasMethodCall(n.right);
       const a = call ? capture(expr(n.left)) : expr(n.left);
       const previous = guard;
@@ -151,6 +179,7 @@ export function mutationSource(
       if (conditional && count !== writes) throw new Error('Conditional method writes are unsupported');
       if (typeof a !== 'string' && typeof b !== 'string' && (op === '===' || op === '!==')) {
         if (a.root === b.root) return op === '===' ? 'true' : 'false';
+        comparesIdentity = true;
         roots.add(a.root);
         roots.add(b.root);
         return (op === '!==' ? '!' : '') + aliases.identity(a.root, b.root);
@@ -227,15 +256,121 @@ export function mutationSource(
     throw new Error('Unsupported method expression: ' + n.getText());
   }
 
+  function cell(left: ts.ElementAccessExpression, env: Scope) {
+    const receiver = env.get('this') as Reference;
+    const self = reference(left.expression, env);
+    const key = matrix.index(left, self.width, env);
+    if (!matrix.isArray(self.root) && self.root !== matrix.storage(receiver.root).root)
+      throw new Error('Only receiver matrix and numeric output array writes are supported');
+    return { self, key };
+  }
+
   function run(m: ts.MethodDeclaration, args: Scope): Value {
     active.add(m);
     const env = new Map(args);
     const temporaries = new Set<string>();
     const body = m.body!.statements;
+    const selection = componentSwitch(m);
+    if (selection) {
+      const self = env.get('this') as Reference;
+      const index = scalar(env.get(selection.index)!);
+      const matches = selection.arms.map((arm) => '(' + index + ' === ' + arm.label + ')');
+      if (m === method) origin = body[0]!.getStart();
+      obligation('switch (unreachable default)', matches.join(' || '));
+      let selected = '0';
+      for (const [i, arm] of selection.arms.entries()) {
+        const previous = scalar(readField(self, arm.field, false));
+        if (arm.value !== undefined) {
+          const value = scalar(env.get(arm.value)!);
+          aliases.write(self.root, arm.field, scalar(capture(matches[i] + ' ? ' + value + ' : ' + previous)));
+          writes++;
+        } else selected = '(' + matches[i] + ' ? ' + previous + ' : ' + selected + ')';
+      }
+      active.delete(m);
+      return selection.read ? selected : self;
+    }
     const last = body.at(-1);
     if (!last || !ts.isReturnStatement(last) || !last.expression) throw new Error('Expected a final method return');
+    const callerGuard = guard;
+    const initialWrites = writes;
+    let rejected: string | undefined;
     for (const stmt of body.slice(0, -1)) {
       if (m === method) origin = stmt.getStart();
+      // A leading rejection gate short-circuits the remainder of a
+      // read-only predicate, including its method preconditions.
+      if (
+        stmt === body[0] &&
+        ts.isIfStatement(stmt) &&
+        !stmt.elseStatement &&
+        ts.isReturnStatement(stmt.thenStatement) &&
+        stmt.thenStatement.expression?.kind === ts.SyntaxKind.FalseKeyword
+      ) {
+        rejected = scalar(capture(expression(stmt.expression, env, 'body')));
+        guard = (callerGuard ? '(' + callerGuard + ') && ' : '') + '!' + rejected;
+        continue;
+      }
+      if (
+        ts.isIfStatement(stmt) &&
+        !stmt.elseStatement &&
+        ts.isExpressionStatement(stmt.thenStatement) &&
+        ts.isCallExpression(stmt.thenStatement.expression) &&
+        ts.isBinaryExpression(stmt.expression) &&
+        stmt.expression.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+      ) {
+        const test = scalar(expression(stmt.expression, env, 'body'));
+        if (!/^!alias\$[\w$]+$/.test(test)) throw new Error('Expected distinct object guard');
+        const prior = guard;
+        const call = stmt.thenStatement.expression;
+        guard = (prior ? '(' + prior + ') && ' : '') + test;
+        aliases.conditional(test, () => expression(call, env, 'body'));
+        guard = prior;
+        continue;
+      }
+      if (ts.isForStatement(stmt)) {
+        if (rejected) throw new Error('Unsupported search after early return');
+        const loop = unrollLoop(stmt);
+        const { index, count } = loop;
+        if (env.has(index) || temporaries.has(index)) throw new Error('Expected a fresh loop counter');
+        if (loop.copy) {
+          for (let i = 0; i < count; i++) {
+            const iteration = new Map(env).set(index, String(i));
+            const { self, key } = cell(loop.copy.left, iteration);
+            scalar(readField(self, key, false));
+            const value = scalar(expression(loop.copy.right, iteration, 'body'));
+            aliases.write(self.root, key, scalar(capture(value)));
+            writes++;
+          }
+          continue;
+        }
+        if (stmt !== body.at(-2) || last.expression.kind !== ts.SyntaxKind.TrueKeyword)
+          throw new Error('Expected a final search loop followed by return true');
+        const { locals, predicate } = loop;
+        const prior = guard;
+        const loopWrites = writes;
+        let passed = 'true';
+        for (let i = 0; i < count; i++) {
+          // Calls in a later iteration are reachable only if all previous
+          // tests passed. Keep earlier predicates in scalar snapshots.
+          guard = prior ? '(' + prior + ') && ' + passed : passed;
+          const iteration = new Map(env).set(index, String(i));
+          for (const local of locals) {
+            if (
+              !ts.isIdentifier(local.name) ||
+              !local.initializer ||
+              iteration.has(local.name.text) ||
+              temporaries.has(local.name.text)
+            )
+              throw new Error('Expected a fresh initialized loop constant');
+            iteration.set(local.name.text, capture(expression(local.initializer, iteration, 'body')));
+          }
+          const failed = scalar(expression(predicate, iteration, 'body'));
+          if (writes !== loopWrites) throw new Error('Loop body must be read-only');
+          passed = scalar(capture(passed + ' && !(' + failed + ')'));
+        }
+        guard = prior;
+        active.delete(m);
+        return passed;
+      }
       if (ts.isVariableStatement(stmt) && stmt.declarationList.flags & ts.NodeFlags.Let) {
         for (const d of stmt.declarationList.declarations) {
           if (!ts.isIdentifier(d.name) || d.initializer || env.has(d.name.text) || temporaries.has(d.name.text))
@@ -249,6 +384,52 @@ export function mutationSource(
           if (!ts.isIdentifier(d.name) || !d.initializer || env.has(d.name.text) || temporaries.has(d.name.text))
             throw new Error('Expected a fresh initialized const');
           env.set(d.name.text, capture(expression(d.initializer, env, 'body')));
+        }
+        continue;
+      }
+      // Merge matching assignments in order. Each pair sees the selected
+      // result of earlier writes. Evaluate the branch condition only once.
+      if (
+        ts.isIfStatement(stmt) &&
+        ts.isBlock(stmt.thenStatement) &&
+        stmt.elseStatement &&
+        ts.isBlock(stmt.elseStatement)
+      ) {
+        const yes = stmt.thenStatement.statements;
+        const no = stmt.elseStatement.statements;
+        if (!yes.length || yes.length !== no.length) throw new Error('Expected matching field assignments');
+        const test = scalar(capture(expression(stmt.expression, env, 'body')));
+        const receiver = env.get('this') as Reference;
+        const prior = guard;
+        function arm(node: ts.Statement, condition: string) {
+          if (
+            !ts.isExpressionStatement(node) ||
+            !ts.isBinaryExpression(node.expression) ||
+            node.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+          )
+            throw new Error('Expected simple field assignments in branches');
+          const { left, right } = node.expression;
+          if (
+            !ts.isPropertyAccessExpression(left) ||
+            left.questionDotToken ||
+            !ts.isIdentifier(left.name) ||
+            left.expression.kind !== ts.SyntaxKind.ThisKeyword
+          )
+            throw new Error('Expected a direct field of this');
+          guard = (prior ? '(' + prior + ') && ' : '') + condition;
+          const count = writes;
+          const value = scalar(expression(right, env, 'body'));
+          guard = prior;
+          if (writes !== count) throw new Error('Branch expressions may not mutate objects');
+          return { field: left.name.text, value };
+        }
+        for (let i = 0; i < yes.length; i++) {
+          const a = arm(yes[i]!, test),
+            b = arm(no[i]!, '!' + test);
+          if (a.field !== b.field) throw new Error('Expected matching field assignments');
+          scalar(readField(receiver, a.field, false));
+          aliases.write(receiver.root, a.field, scalar(capture(test + ' ? ' + a.value + ' : ' + b.value)));
+          writes++;
         }
         continue;
       }
@@ -275,6 +456,37 @@ export function mutationSource(
       if (!ts.isBinaryExpression(stmt.expression)) throw new Error('Expected a field assignment');
       const { left, right, operatorToken } = stmt.expression;
       const op = operatorToken.getText();
+      // Capture one RHS once and store it right-to-left through stable
+      // receiver members. Only direct numeric fields of typed members.
+      if (
+        op === '=' &&
+        ts.isPropertyAccessExpression(left) &&
+        ts.isPropertyAccessExpression(left.expression) &&
+        left.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+      ) {
+        let node: ts.Expression = stmt.expression;
+        const targets: { root: string; key: string }[] = [];
+        while (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+          const dest = node.left;
+          if (
+            !ts.isPropertyAccessExpression(dest) ||
+            dest.questionDotToken ||
+            !ts.isIdentifier(dest.name) ||
+            !ts.isPropertyAccessExpression(dest.expression) ||
+            dest.expression.expression.kind !== ts.SyntaxKind.ThisKeyword
+          )
+            throw new Error('Expected nested receiver fields');
+          const base = reference(dest.expression, env);
+          if (!base.type || base.type.element) throw new Error('Expected a typed receiver member');
+          scalar(readField(base, dest.name.text, false));
+          targets.push({ root: base.root, key: dest.name.text });
+          node = node.right;
+        }
+        const value = scalar(capture(scalar(expression(node, env, 'body'))));
+        for (const target of targets.toReversed()) aliases.write(target.root, target.key, value);
+        writes += targets.length;
+        continue;
+      }
       if (ts.isIdentifier(left) && temporaries.has(left.text) && op === '=') {
         env.set(left.text, capture(scalar(expression(right, env, 'body'))));
         continue;
@@ -284,10 +496,7 @@ export function mutationSource(
       let self = receiver,
         key: string;
       if (ts.isElementAccessExpression(left)) {
-        self = reference(left.expression, env);
-        key = matrix.index(left, self.width);
-        if (self.root !== matrix.storage(receiver.root).root)
-          throw new Error('Only receiver matrix writes are supported');
+        ({ self, key } = cell(left, env));
       } else if (
         ts.isPropertyAccessExpression(left) &&
         left.expression.kind === ts.SyntaxKind.ThisKeyword &&
@@ -307,6 +516,11 @@ export function mutationSource(
     if (m === method) origin = last.getStart();
     const result = expression(last.expression, env, 'body');
     active.delete(m);
+    if (rejected) {
+      guard = callerGuard;
+      if (writes !== initialWrites) throw new Error('Early return requires a read-only method');
+      return '(!' + rejected + ' && (' + scalar(result) + '))';
+    }
     return result;
   }
 
@@ -318,9 +532,11 @@ export function mutationSource(
       if (tag.tagName.text === 'requires') {
         const predicate = contract(tag);
         matrix.declare(predicate, objects);
+        arrays.declare(predicate, objects);
         predicates.set(tag, predicate);
       } else if (tag.tagName.text !== 'ensures') throw new Error('Unsupported method contract');
     }
+    for (const id of objects) if (matrix.isArray(id)) scope.set(id, matrix.storage(id));
     for (const [tag, predicate] of predicates) {
       origin = tag.getStart();
       const check = scalar(expression(predicate, scope, 'requires'));
@@ -345,8 +561,13 @@ export function mutationSource(
   }
   if (!statements.some((p) => p.postcondition)) return error(start, 'Expected a method postcondition');
   for (const obj of roots) for (const field of fields) params.set(obj + '$' + field, 'number');
-  for (const id of aliases.params()) params.set(id, 'boolean');
-  const assumptions = [...aliases.constraints([...fields]), ...matrix.constraints(roots, aliases)];
+  // A read-only scan without identity comparisons admits every input as
+  // distinct. Avoid cubic alias constraints for long arrays of objects.
+  const assumptions: string[] = [];
+  if (writes || comparesIdentity) {
+    for (const id of aliases.params()) params.set(id, 'boolean');
+    assumptions.push(...aliases.constraints([...fields]), ...matrix.constraints(roots, aliases));
+  }
   const header = [
     '/**',
     ...Array.from(params, ([id, t]) => ' * @param {' + t + '} ' + id),

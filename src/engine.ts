@@ -78,7 +78,8 @@ function predicate(term: Term, loc: Location): Bool {
 
 function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term {
   if (a.sort === 'boolean' && b.sort === 'boolean') return bool(ctx.If(test, a.z, b.z));
-  if (a.sort === 'float64' && b.sort === 'float64') return fp.floating(ctx.If(test, a.z, b.z));
+  if (a.sort === 'float64' && b.sort === 'float64')
+    return { ...fp.floating(ctx.If(test, a.z, b.z)), ...fp.unitBounds(ctx, 'select', [a, b]) };
   if (a.sort !== 'boolean' && a.sort !== 'float64' && a.sort === b.sort) {
     return {
       sort: a.sort,
@@ -114,6 +115,7 @@ class Execution {
   }
   // Optimization hint only. We still guard each rewrite with the predicate.
   private readonly checkedIntegers = new Set<number>();
+  private hasSqrt = false;
   private fresh = 0;
   private measures = new Map<Fn, Arith>();
   private remaining = 10_000;
@@ -299,8 +301,15 @@ class Execution {
             return bool(e.op === '===' ? equal : equal.not());
           }
           // Avoid bit-blasting a complete binary64 product for a sign check.
-          if (e.op === '>=' && a.nonnegativeOrNaN && b.z.eqIdentity(this.ctx.Float.zero(this.ctx.Float.sort64())))
-            return bool(fp.classify('isNaN', a).not());
+          if (e.op === '<=' || e.op === '>=') {
+            const [lower, upper] = e.op === '<=' ? [a, b] : [b, a];
+            const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
+            if (upper.nonnegativeOrNaN && lower.z.eqIdentity(this.ctx.Float.zero(this.ctx.Float.sort64())))
+              return bool(fp.classify('isNaN', upper).not());
+            if (lower.atMostOneOrNaN && upper.z.eqIdentity(one)) return bool(fp.classify('isNaN', lower).not());
+            if (upper.atLeastMinusOneOrNaN && lower.z.eqIdentity(one.neg()))
+              return bool(fp.classify('isNaN', upper).not());
+          }
           const test = fp.compare(e.op, a.z, b.z);
           if (test) {
             // In the safe-integer case use the same projection as a later
@@ -402,6 +411,15 @@ class Execution {
           }
           const value = e.method === 'fround' ? fp.fround(args[0]) : fp.math(this.ctx, e.method, args);
           if (!value) throw new Unsupported(loc, 'Unsupported float64 Math.' + e.method);
+          // Extrema select an input unless any argument is NaN.
+          if (e.method === 'min' || e.method === 'max') {
+            const inputs = terms as fp.FloatTerm[];
+            return {
+              ...fp.floating(value),
+              ...fp.unitBounds(this.ctx, e.method, inputs),
+              nanCondition: this.ctx.Or(...inputs.map((t) => fp.classify('isNaN', t))),
+            };
+          }
           if (e.method === 'abs')
             return { ...fp.floating(value), nonnegativeOrNaN: true, nanCondition: fp.classify('isNaN', terms[0]) };
           return fp.floating(value);
@@ -660,6 +678,7 @@ class Execution {
     path = this.preconditions(spec, env, path, loc);
     if (spec.sort === 'void') return;
     if (spec.name === 'Math.sqrt' && spec.sort === 'float64' && spec.params.length === 1) {
+      this.hasSqrt = true;
       const value = env.get(spec.params[0].name);
       if (value?.sort === 'float64') return fp.sqrt(value);
     }
@@ -845,6 +864,8 @@ class Execution {
           if (requireCertificates) assumptions.push(q.assume);
           continue;
         }
+        if (!requireCertificates && !q.expectSat && this.hasSqrt && (await fp.booleanContradiction(q.formula)))
+          continue;
         solver.push();
         solver.add(q.formula);
         let status = await solver.check();

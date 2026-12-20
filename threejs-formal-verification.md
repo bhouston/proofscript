@@ -8,6 +8,9 @@ We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a
 | --------------------------------------------------------------------------------------------- | --------------------: | -------------------------------------------------------------------------------------------- |
 | [8e56c33](https://github.com/bhouston/three.js/tree/8e56c33e070547a70dd3a4feb590bca418d6c580) |             134 / 556 | Scalar functions, class methods, mutation, aliasing and calls                                |
 | [0152311](https://github.com/bhouston/three.js/tree/0152311c8cbd063ed33b6bbdc0b3e3df6d5bbbfc) |             252 / 556 | Matrix storage, geometry, vector transformations, rounding, scalar helpers and interpolation |
+| [5533c77](https://github.com/bhouston/three.js/tree/5533c7782393d1eb88f0c6d4f1e2ce5dbe19459c) |             301 / 556 | Array transfers, component switches, bounded loops, guarded writes and alias repairs         |
+
+At 5533c77 the checker discharged all tagged declarations with zero diagnostics. Coverage reached 54.1%. The other 255 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
 
 A passing declaration satisfies its written postconditions for inputs meeting its preconditions under the model below. Some contracts verify a formula component by component. Stronger checks ask independent questions, such as whether interpolation returns its endpoint, whether a result lies in range or whether a method still works when an input doubles as the output. Proving the formula alone can miss all three.
 

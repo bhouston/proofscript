@@ -211,3 +211,34 @@ test('parameter assignment preserves the input used in float64 postconditions', 
   );
   expect((await verify([path], options)).verified).toEqual(['step']);
 });
+
+test('distinct receiver guards apply an update exactly once to shared objects', async () => {
+  const className = 'Value';
+  const run = (guard: string) =>
+    verify(
+      [
+        fixture(
+          'distinct',
+          `
+    class ${className} {
+      double() { this.x += this.x; return this; }
+      /** @param {${className}} other
+       * @requires this.x === 2 && other.x === 2
+       * @ensures this.x === 4 && other.x === 4
+       */
+      both(other) {
+        this.double();
+        ${guard} other.double();
+        return this;
+      }
+    }`,
+        ),
+      ],
+      options,
+    );
+  expect((await run('if (other !== this)')).verified).toEqual(['Value.both']);
+  expect((await run('')).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: { 'alias.this.other': 'true' },
+  });
+});

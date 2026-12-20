@@ -385,3 +385,52 @@ test('uses deterministic trig calls without equating different functions or supp
     { message: 'Precondition failed calling Math.cos' },
   ]);
 });
+
+test('propagates signs and NaN through extrema of squared lengths', async () => {
+  const report = await check(`
+    function radius(x:number, y:number):number
+      requires !Number.isNaN(x) && !Number.isNaN(y);
+      ensures result >= 0;
+    { return Math.sqrt(Math.max(x*x, y*y)); }
+    function negative():number ensures result >= 0; { return Math.min(4*4, -1); }
+    function invalid():number ensures result >= 0; { return Math.max(4*4, NaN*NaN); }
+  `);
+  expect(report.verified).toEqual(['radius']);
+  expect(report.diagnostics.map((d) => d.counterexample?.$result)).toEqual(['-1', 'NaN']);
+});
+
+test('propagates bounds through clamping and alternative returns without dropping NaN or outliers', async () => {
+  const report = await check(`
+    function clamp(x:number):number
+      ensures Number.isNaN(result) || (0 <= result && result <= 1);
+    { if (x < 0) return 0; if (x > 1) return 1; return Math.max(0, Math.min(1, x)); }
+    function axis(x:number):number
+      requires !Number.isNaN(x);
+      ensures result >= 0;
+    { const w = Math.max(-1,Math.min(1,x)); return Math.sqrt(1-w*w); }
+    function outside():number ensures result <= 1; { return Math.max(1,2); }
+    function negative():number ensures result >= 0; { if (true) return -1; return 0; }
+    function invalid():number ensures result >= 0; { return Math.max(0,NaN); }
+  `);
+  expect(report.verified).toEqual(['clamp', 'axis']);
+  expect(report.diagnostics.map((d) => d.counterexample?.$result)).toEqual(['2', '-1', 'NaN']);
+});
+
+test('square root guards can discharge repeated predicates but still expose real counterexamples', async () => {
+  const report = await check(`
+    function guarded(x: number, y: number): number
+      requires Number.isFinite(x) && Number.isFinite(y);
+      ensures result >= 0;
+    {
+      const r = Math.sqrt(x*x + y*y);
+      if (r === 0) return 0;
+      return Math.acos(Math.max(-1, Math.min(1,x/r)));
+    }
+    function invalid(x: number): number
+      requires x === 0;
+      ensures result > 0;
+    { return Math.sqrt(x); }
+  `);
+  expect(report.verified).toEqual(['guarded']);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
