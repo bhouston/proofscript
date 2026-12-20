@@ -314,3 +314,32 @@ To reproduce the centroid failure at 0152311, copy the math source directory to 
 ```
 
 For the smootherstep witness at 0152311, add `@requires x === 0.999999 && min === 0 && max === 1` and `@ensures result <= 1` to that function in a temporary copy of MathUtils.js. Both experiments deliberately ask for a property that fails on the indicated revision.
+
+## Open midpoint failures in MathUtils
+
+The endpoint repairs leave four interior cases open. We checked the functions from [the annotated fork at 5fbb93e](https://github.com/bhouston/three.js/blob/5fbb93e4050c13fc874f58dea9d743870955c57e/src/math/MathUtils.js) in isolated float64 mode. Direct calls in Node reproduced the same results at that revision and at [ff0605d](https://github.com/bhouston/three.js/blob/ff0605da02af57a01fc83eaff344f43d4eef6f9c/src/math/MathUtils.js).
+
+| Call                                   | Expected |  Observed |
+| -------------------------------------- | -------: | --------: |
+| `mapLinear(5e199, 0, 1e200, 0, 1e200)` |    5e199 | +Infinity |
+| `inverseLerp(-1e308, 1e308, 0)`        |      0.5 |         0 |
+| `smoothstep(0, -1e308, 1e308)`         |      0.5 |         0 |
+| `smootherstep(0, -1e308, 1e308)`       |      0.5 |         0 |
+
+The first call maps an interval onto itself. Multiplication overflows before division can recover the finite answer. In the other three calls the span overflows to positive infinity. The numerator stays finite, so the normalized coordinate becomes zero. Both smoothing polynomials should evaluate to one half at the center. Clamping their output cannot recover the lost input.
+
+To reproduce the proof, copy the documented function into a temporary JS file and replace its contract tags while keeping the parameter annotations. For `smoothstep` and `smootherstep`, use
+
+```js
+/**
+ * @param {number} x
+ * @param {number} min
+ * @param {number} max
+ * @requires x === 0 && min === -1e308 && max === 1e308
+ * @ensures midpoint: implies(x === 0, Object.is(result, 0.5))
+ */
+```
+
+Run `pnpm check --isolated --float64 --json` with the file path. The failed clause is `midpoint`. For the other rows, bind each parameter to the corresponding table argument and check the expected result with `Object.is`. These checks ask for an independent mathematical value. Restating the implemented formula as a contract permits all four errors.
+
+A possible repair is to normalize before multiplying and rescale the inputs when the span overflows. Check subnormal spans, signed zeros and endpoint behavior separately before changing the implementation.

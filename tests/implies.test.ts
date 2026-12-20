@@ -106,3 +106,18 @@ test('preserves the clause name through implication rewrites', async () => {
     });
   }
 });
+
+test('interleaves numeric limit and implication edits in source order', async () => {
+  const clause = 'small: implies(x <= Uint8.MAX_VALUE, implies(x > 0, result <= Uint8.MAX_VALUE))';
+  const native = fixture('function f(x: number): number ensures ' + clause + '; { return 256; }');
+  const js = fixture(
+    `/** @param {number} x
+   * @ensures ${clause}
+   */
+  function f(x) { return 256; }`,
+    '.js',
+  );
+  for (const file of [native, js]) {
+    expect((await verify([file])).diagnostics[0]).toMatchObject({ message: 'Postcondition failed', clause: 'small' });
+  }
+});
