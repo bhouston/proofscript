@@ -13,7 +13,11 @@ const math = (path: string) => path.startsWith('math' + sep);
 // Z3's WebAssembly heap is bounded and can retain memory across files.
 // Each batch gets a fresh solver process. No batch may silently disappear.
 if (process.argv[2] === '--batch') {
-  const report = await verifyWithAssumptions(process.argv.slice(3), { isolated: true, numericMode: 'float64' });
+  const report = await verifyWithAssumptions(process.argv.slice(3), {
+    isolated: true,
+    numericMode: 'float64',
+    queryTimeoutMs: 60000,
+  });
   process.stdout.write(JSON.stringify(report));
 } else {
   const root = 'submodules/three.js/src';
