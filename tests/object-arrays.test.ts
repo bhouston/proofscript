@@ -13,6 +13,8 @@ function check(contract: string, body: string) {
     path,
     `
     class Point {
+      /** @param {number} factor */
+      scale(factor) { this.x *= factor; return this; }
       negative() { return this.x < 0; }
       /** @requires ! (this.x < 0) */
       valid() { return true; }
@@ -42,7 +44,10 @@ const scan = (n: number) => `const points = this.points;
 test('unrolls a fixed scan over typed object references and checks every element', async () => {
   const contract = `@requires this.points.length === 2
       * @ensures result === !(this.points[0].x < 0 || this.points[1].x < 0)`;
-  expect(await check(contract, scan(2))).toEqual({ verified: ['Point.valid', 'Bounds.test'], diagnostics: [] });
+  expect(await check(contract, scan(2))).toEqual({
+    verified: ['Point.valid', 'Bounds.test'],
+    diagnostics: [],
+  });
   expect((await check(contract, scan(1))).diagnostics[0]?.message).toBe('Postcondition failed');
   expect((await check(contract, scan(3))).diagnostics[0]?.message).toMatch(/out of bounds/);
 });
@@ -60,7 +65,9 @@ test('checks chained writes with a shared right operand and aliased receivers', 
   const post = `@ensures this.min.x === Infinity && this.min.y === Infinity
     * @ensures this.max.x === -Infinity`;
   const body = 'this.min.x = this.min.y = +Infinity; this.max.x = -Infinity; return this;';
-  expect((await check(post, body)).diagnostics[0]?.counterexample).toMatchObject({ 'alias.this.min.this.max': 'true' });
+  expect((await check(post, body)).diagnostics[0]?.counterexample).toMatchObject({
+    'alias.this.min.this.max': 'true',
+  });
   expect((await check('@requires this.min !== this.max\n * ' + post, body)).diagnostics).toEqual([]);
 });
 
@@ -97,4 +104,17 @@ test('search guards cover both the current count and earlier successful exits', 
   expect((await check(contract.replace('this.count <= 0', 'this.count <= 1'), body)).diagnostics[0]?.message).toMatch(
     /Precondition failed/,
   );
+});
+
+test('ordered calls in a fixed loop preserve alias effects', async () => {
+  const contract = `@requires this.points.length === 2
+      * @requires this.points[0].x === 1
+      * @ensures this.points[0].x === 2`;
+  const body = 'for(let i=0;i<2;i++){this.points[i].scale(2);} return this;';
+  const report = await check(contract, body);
+  expect(report.diagnostics[0]?.counterexample).toMatchObject({
+    'alias.this.points.0.this.points.1': 'true',
+  });
+  const distinct = '@requires this.points[0] !== this.points[1]\n * ' + contract;
+  expect((await check(distinct, body)).diagnostics).toEqual([]);
 });

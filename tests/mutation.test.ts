@@ -91,7 +91,12 @@ test('pairs guarded field assignments with a stable test and sequential reads', 
     'if (s >= 0) { this.x = Math.sqrt(s); this.y = this.x; } else { this.x = 1; this.y = -this.x; }',
   );
   expect(report.diagnostics).toEqual([]);
-  expect((await check('@ensures true', 'if (s > 0) { this.x = 1; } else { this.y = 2; }')).verified).toEqual([]);
+  const separate = await check(
+    `@ensures Object.is(this.x, s > 0 ? 1 : old(this.x))
+     * @ensures Object.is(this.y, s > 0 ? old(this.y) : 2)`,
+    'if (s > 0) { this.x = 1; } else { this.y = 2; }',
+  );
+  expect(separate.diagnostics).toEqual([]);
 });
 
 test('uses the defined numeric field model for optional-field fallbacks', async () => {

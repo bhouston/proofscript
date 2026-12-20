@@ -19,6 +19,8 @@ function scalar(value: Value) {
   return value;
 }
 
+const branchStatements = (node?: ts.Statement) => (!node ? [] : ts.isBlock(node) ? node.statements : [node]);
+
 function contract(tag: ts.JSDocTag) {
   const value = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
   const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
@@ -231,7 +233,17 @@ export function mutationSource(
         if (['Math', 'Number', 'Object'].includes(fn.expression.getText())) {
           if (n.arguments.length > 1 && n.arguments.some(hasMethodCall))
             throw new Error('Expected simple intrinsic arguments');
-          return fn.getText() + '(' + n.arguments.map(num).join(',') + ')';
+          const call = fn.getText() + '(' + n.arguments.map(num).join(',') + ')';
+          // Keep intrinsic domain obligations inside their execution path,
+          // including calls captured by a local before the store merge.
+          // Total extrema preserve their operand bounds without an extra
+          // conditional. This matters when a clamp is the input of acos.
+          return guard &&
+            fn.expression.getText() === 'Math' &&
+            !['min', 'max'].includes(fn.name.text) &&
+            phase === 'body'
+            ? '(' + guard + ' ? ' + call + ' : 0)'
+            : call;
         }
         if (phase !== 'body') throw new Error('Method calls in contracts are unsupported');
         const receiver = reference(fn.expression, env);
@@ -279,7 +291,6 @@ export function mutationSource(
     const notify = notification(m, active, (args.get('this') as Reference).root);
     active.add(m);
     const env = new Map(args);
-    const temporaries = new Set<string>();
     const body = m.body!.statements;
     const selection = componentSwitch(m);
     if (selection) {
@@ -301,16 +312,31 @@ export function mutationSource(
       active.delete(m);
       return selection.read ? selected : self;
     }
+    const value = sequence(m, env, body, notify);
+    active.delete(m);
+    return value;
+  }
+
+  function sequence(
+    m: ts.MethodDeclaration,
+    env: Scope,
+    body: readonly ts.Statement[],
+    notify: ReturnType<typeof notification>,
+    fragment = false,
+    temporaries = new Set<string>(),
+  ): Value {
     const last = body.at(-1);
-    if (!last || !ts.isReturnStatement(last) || !last.expression) throw new Error('Expected a final method return');
+    const exit = last && ts.isReturnStatement(last) ? last.expression : undefined;
+    if (!fragment && !exit) throw new Error('Expected a final method return');
     const callerGuard = guard;
     const initialWrites = writes;
     let rejected: string | undefined;
-    for (const stmt of body.slice(0, -1)) {
+    for (const stmt of fragment ? body : body.slice(0, -1)) {
       if (m === method) origin = stmt.getStart();
       // A leading rejection gate short-circuits the remainder of a
       // read-only predicate, including its method preconditions.
       if (
+        !fragment &&
         stmt === body[0] &&
         ts.isIfStatement(stmt) &&
         !stmt.elseStatement &&
@@ -319,23 +345,6 @@ export function mutationSource(
       ) {
         rejected = scalar(capture(expression(stmt.expression, env, 'body')));
         guard = (callerGuard ? '(' + callerGuard + ') && ' : '') + '!' + rejected;
-        continue;
-      }
-      if (
-        ts.isIfStatement(stmt) &&
-        !stmt.elseStatement &&
-        ts.isExpressionStatement(stmt.thenStatement) &&
-        ts.isCallExpression(stmt.thenStatement.expression) &&
-        ts.isBinaryExpression(stmt.expression) &&
-        stmt.expression.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
-      ) {
-        const test = scalar(expression(stmt.expression, env, 'body'));
-        if (!/^!alias\$[\w$]+$/.test(test)) throw new Error('Expected distinct object guard');
-        const prior = guard;
-        const call = stmt.thenStatement.expression;
-        guard = (prior ? '(' + prior + ') && ' : '') + test;
-        aliases.conditional(test, () => expression(call, env, 'body'));
-        guard = prior;
         continue;
       }
       if (ts.isForStatement(stmt)) {
@@ -354,6 +363,10 @@ export function mutationSource(
         });
         const { index, count } = loop;
         if (env.has(index) || temporaries.has(index)) throw new Error('Expected a fresh loop counter');
+        if (loop.call) {
+          for (let i = 0; i < count; i++) expression(loop.call, new Map(env).set(index, String(i)), 'body');
+          continue;
+        }
         if (loop.copy) {
           for (let i = 0; i < count; i++) {
             const iteration = new Map(env).set(index, String(i));
@@ -366,8 +379,9 @@ export function mutationSource(
           continue;
         }
         if (
+          fragment ||
           stmt !== body.at(-2) ||
-          last.expression.kind !== (loop.some ? ts.SyntaxKind.FalseKeyword : ts.SyntaxKind.TrueKeyword)
+          exit?.kind !== (loop.some ? ts.SyntaxKind.FalseKeyword : ts.SyntaxKind.TrueKeyword)
         )
           throw new Error('Expected a final search loop followed by the opposite Boolean');
         const { locals, predicate } = loop;
@@ -395,13 +409,13 @@ export function mutationSource(
           passed = scalar(capture(passed + ' && !(' + enabled + ' && (' + failed + '))'));
         }
         guard = prior;
-        active.delete(m);
         return loop.some ? '!' + passed : passed;
       }
       if (ts.isVariableStatement(stmt) && stmt.declarationList.flags & ts.NodeFlags.Let) {
         for (const d of stmt.declarationList.declarations) {
-          if (!ts.isIdentifier(d.name) || d.initializer || env.has(d.name.text) || temporaries.has(d.name.text))
+          if (!ts.isIdentifier(d.name) || env.has(d.name.text) || temporaries.has(d.name.text))
             throw new Error('Expected a fresh temporary');
+          if (d.initializer) env.set(d.name.text, capture(scalar(expression(d.initializer, env, 'body'))));
           temporaries.add(d.name.text);
         }
         continue;
@@ -414,56 +428,10 @@ export function mutationSource(
         }
         continue;
       }
-      // Merge matching assignments in order. Each pair sees the selected
-      // result of earlier writes. Evaluate the branch condition only once.
-      if (
-        ts.isIfStatement(stmt) &&
-        ts.isBlock(stmt.thenStatement) &&
-        stmt.elseStatement &&
-        ts.isBlock(stmt.elseStatement)
-      ) {
-        const yes = stmt.thenStatement.statements;
-        const no = stmt.elseStatement.statements;
-        if (!yes.length || yes.length !== no.length) throw new Error('Expected matching field assignments');
-        const test = scalar(capture(expression(stmt.expression, env, 'body')));
-        const receiver = env.get('this') as Reference;
-        const prior = guard;
-        function arm(node: ts.Statement, condition: string) {
-          if (
-            !ts.isExpressionStatement(node) ||
-            !ts.isBinaryExpression(node.expression) ||
-            node.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken
-          )
-            throw new Error('Expected simple field assignments in branches');
-          const { left, right } = node.expression;
-          if (
-            !ts.isPropertyAccessExpression(left) ||
-            left.questionDotToken ||
-            !ts.isIdentifier(left.name) ||
-            left.expression.kind !== ts.SyntaxKind.ThisKeyword
-          )
-            throw new Error('Expected a direct field of this');
-          guard = (prior ? '(' + prior + ') && ' : '') + condition;
-          const count = writes;
-          const value = scalar(expression(right, env, 'body'));
-          guard = prior;
-          if (writes !== count) throw new Error('Branch expressions may not mutate objects');
-          return { field: left.name.text, value };
-        }
-        for (let i = 0; i < yes.length; i++) {
-          const a = arm(yes[i]!, test),
-            b = arm(no[i]!, '!' + test);
-          if (a.field !== b.field) throw new Error('Expected matching field assignments');
-          if (scratch.owns(receiver.root)) throw new Error('Conditional scratch writes are unsupported');
-          scalar(readField(receiver, a.field, false));
-          aliases.write(receiver.root, a.field, scalar(capture(test + ' ? ' + a.value + ' : ' + b.value)));
-          writes++;
-        }
-        continue;
-      }
       // A required numeric argument cannot be undefined. Accept only a
       // leading defaulting guard, before any reassignment or local binding.
       if (
+        !fragment &&
         stmt === body[0] &&
         ts.isIfStatement(stmt) &&
         !stmt.elseStatement &&
@@ -476,6 +444,43 @@ export function mutationSource(
         )
       )
         continue;
+      if (ts.isIfStatement(stmt)) {
+        if (rejected || [...temporaries].some((id) => !env.has(id)))
+          throw new Error('Unsupported control flow across an uninitialized temporary or rejection gate');
+        const yes = branchStatements(stmt.thenStatement);
+        let no = branchStatements(stmt.elseStatement);
+        const returns = yes.length > 0 && ts.isReturnStatement(yes[yes.length - 1]!);
+        if (returns && !stmt.elseStatement && !fragment) no = body.slice(body.indexOf(stmt) + 1);
+        const noReturns = no.length > 0 && ts.isReturnStatement(no[no.length - 1]!);
+        if (returns !== noReturns || (returns && fragment)) throw new Error('Expected matching branch exits');
+        const value = scalar(expression(stmt.expression, env, 'body'));
+        const test = /^!alias\$[\w$]+$/.test(value) ? value : scalar(capture(value));
+        const prior = guard;
+        const select = (a: string, b: string) => scalar(capture('(' + test + ' ? ' + a + ' : ' + b + ')'));
+        const yesScope = new Map(env),
+          noScope = new Map(env);
+        const [a, b] = aliases.branch(
+          test,
+          (take) => {
+            guard = (prior ? '(' + prior + ') && ' : '') + (take ? test : '!(' + test + ')');
+            const out = sequence(m, take ? yesScope : noScope, take ? yes : no, notify, !returns, new Set(temporaries));
+            guard = prior;
+            return out;
+          },
+          select,
+        );
+        if (returns) {
+          if (typeof a === 'string' && typeof b === 'string') return select(a, b);
+          if (typeof a !== 'string' && typeof b !== 'string' && a.root === b.root) return a;
+          throw new Error('Expected the same object identity on every return');
+        }
+        for (const id of temporaries) {
+          const left = scalar(yesScope.get(id)!),
+            right = scalar(noScope.get(id)!);
+          if (left !== right) env.set(id, select(left, right));
+        }
+        continue;
+      }
       if (!ts.isExpressionStatement(stmt)) throw new Error('Expected a straight-line method body');
       if (ts.isCallExpression(stmt.expression)) {
         if (notify && isNotification(m, stmt, notify)) continue;
@@ -547,9 +552,9 @@ export function mutationSource(
       aliases.write(self.root, key, scalar(capture(rhs)));
       writes++;
     }
-    if (m === method) origin = last.getStart();
-    const result = expression(last.expression, env, 'body');
-    active.delete(m);
+    if (fragment) return env.get('this')!;
+    if (m === method) origin = last!.getStart();
+    const result = expression(exit!, env, 'body');
     if (rejected) {
       guard = callerGuard;
       if (writes !== initialWrites) throw new Error('Early return requires a read-only method');
@@ -569,7 +574,8 @@ export function mutationSource(
         matrix.declare(predicate, objects);
         arrays.declare(predicate, objects);
         predicates.set(tag, predicate);
-      } else if (tag.tagName.text !== 'ensures') throw new Error('Unsupported method contract');
+      } else if (tag.tagName.text !== 'ensures' && tag.tagName.text !== 'snapshot')
+        throw new Error('Unsupported method contract');
     }
     for (const id of objects) if (matrix.isArray(id)) scope.set(id, matrix.storage(id));
     for (const [tag, predicate] of predicates) {
@@ -587,18 +593,36 @@ export function mutationSource(
       if (/^!alias\$[\w$]+$/.test(check)) aliases.exclude(check.slice(1));
       requires.push({ origin, text: ' * @requires ' + check + '\n' });
     }
+    // Snapshots only name scalar entry expressions. They are not available
+    // to executable code, and they do not introduce assumptions.
+    const postScope = new Map(scope);
+    for (const tag of tags) {
+      if (tag.tagName.text !== 'snapshot') continue;
+      origin = tag.getStart();
+      const parsed = contract(tag);
+      const def = ts.isParenthesizedExpression(parsed) ? parsed.expression : parsed;
+      if (
+        !ts.isBinaryExpression(def) ||
+        def.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !ts.isIdentifier(def.left) ||
+        postScope.has(def.left.text) ||
+        /^(result|old|Math|Object|Number|NaN|Infinity|undefined)$/.test(def.left.text)
+      )
+        throw new Error('Expected a fresh snapshot name and scalar expression');
+      postScope.set(def.left.text, capture(scalar(expression(def.right, postScope, 'requires'))));
+    }
     const result = capture(run(method, scope));
     if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
     if (writes > 0 === (typeof result === 'string'))
       throw new Error('Mutating methods must return an object and read-only methods must return a scalar');
-    scope.set('result', result);
+    postScope.set('result', result);
     for (const tag of tags) {
       if (tag.tagName.text !== 'ensures') continue;
       origin = tag.getStart();
       statements.push({
         origin,
         postcondition: true,
-        text: 'post$$assert(' + scalar(expression(contract(tag), scope, 'ensures')) + ');\n',
+        text: 'post$$assert(' + scalar(expression(contract(tag), postScope, 'ensures')) + ');\n',
       });
     }
     for (const tag of tags) {

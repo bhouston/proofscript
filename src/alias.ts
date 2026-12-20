@@ -27,28 +27,44 @@ export class Aliases {
 
   private writes = new Map<string, Map<string, string>>();
 
-  // Evaluate a conditional call against its own store, then replay
-  // the ordered writes with their entry values on the skipped path.
-  private log?: [string, string, string][];
-  conditional(test: string, run: () => void) {
-    if (this.log) throw new Error('Nested conditional writes are unsupported');
+  // Fork each path from the same store. Read the final value of every
+  // changed location through its aliases before committing any merge. An
+  // unchanged arm contributes the entry value, including earlier writes.
+  branch<T>(test: string, arm: (yes: boolean) => T, select: (yes: string, no: string) => string): [T, T] {
     const before = this.writes;
-    this.writes = new Map([...before].map(([field, history]) => [field, new Map(history)]));
-    const log: [string, string, string][] = [];
-    this.log = log;
-    const excluded = /^!alias\$[\w$]+$/.test(test) ? test.slice(1) : undefined;
-    const temporary = excluded && !this.distinct.has(excluded);
-    if (temporary) this.distinct.add(excluded);
-    run();
-    if (temporary) this.distinct.delete(excluded);
-    this.log = undefined;
+    const changed = new Map<string, Set<string>>();
+    const evaluate = (yes: boolean) => {
+      this.writes = new Map([...before].map(([field, history]) => [field, new Map(history)]));
+      const excluded = /^!alias\$[\w$]+$/.test(test) && yes ? test.slice(1) : undefined;
+      const temporary = excluded && !this.distinct.has(excluded);
+      if (temporary) this.distinct.add(excluded);
+      const result = arm(yes);
+      if (temporary) this.distinct.delete(excluded);
+      for (const [field, history] of this.writes) {
+        for (const [root, value] of history) {
+          if (before.get(field)?.get(root) === value) continue;
+          if (!changed.has(field)) changed.set(field, new Set());
+          changed.get(field)!.add(root);
+        }
+      }
+      return { result, store: this.writes };
+    };
+    const yes = evaluate(true);
+    const no = evaluate(false);
+    for (const [field, roots] of changed)
+      for (const root of roots) {
+        this.writes = yes.store;
+        const a = this.read(root, field);
+        this.writes = no.store;
+        const b = this.read(root, field);
+        this.writes = before;
+        this.write(root, field, select(a, b));
+      }
     this.writes = before;
-    for (const [root, field, value] of log)
-      this.write(root, field, '(' + test + ' ? ' + value + ' : ' + this.read(root, field) + ')');
+    return [yes.result, no.result];
   }
 
   write(root: string, field: string, value: string) {
-    this.log?.push([root, field, value]);
     const history = this.writes.get(field) ?? new Map<string, string>();
     history.delete(root);
     history.set(root, value);

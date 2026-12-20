@@ -56,6 +56,7 @@ function methodSource(
   }
   const last = body.statements.at(-1);
   if (
+    tags.some((t) => t.tagName.text === 'snapshot') ||
     body.statements.some(ts.isSwitchStatement) ||
     readsCell(body) ||
     hasMethodCall(body) ||
@@ -173,6 +174,8 @@ export function isolate(
   }
   for (const statement of source.statements) {
     if (ts.isFunctionDeclaration(statement) && contracts(statement).length) {
+      if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
+        return error(statement.getStart(), 'Snapshots require an instance method');
       if (statement.getText().includes('$') || statement.getText().includes('\\'))
         return error(statement.getStart(), 'Reserved $ or escape in isolated function');
       const origin = statement.getFullStart();
