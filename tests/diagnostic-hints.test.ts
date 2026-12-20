@@ -66,10 +66,10 @@ test.each([
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
 });
 
-test('suggests --isolated for a class in a TypeScript file', async () => {
+test('suggests --isolated for a class in a .rts file', async () => {
   const path = fixture(
-    'export class Box { id(x: number) { return x; } }\n/** @ensures result === x */\nexport function f(x: number): number { return x; }\n',
-    '.ts',
+    'class Box { id(x: number) { return x; } }\nfunction f(x: bigint): bigint\n  ensures result === x;\n{ return x; }\n',
+    '.rts',
   );
   expect((await verify([path])).diagnostics.map((d) => d.message)).toEqual([
     'Unsupported top-level class. Use --isolated on a .js file',
