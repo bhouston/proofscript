@@ -85,6 +85,7 @@ test.each([
   ['this.bits |= 1 << index;', 'if (index) this.bits |= 1 << index;', 'mask assignment or return'],
   ['1 << index;', '4294967296 | index;', 'unsigned 32-bit literal'],
   ['1 << index;', '((index | 0) === 0) | 1;', 'bitwise number'],
+  ['!== 0', '!==', 'Invalid mask postcondition'],
   ['!== 0', '|| 0', 'boolean in mask contract'],
   ['!== 0', '!== 0; true', 'single mask postcondition'],
 ])('rejects ill-typed or unsupported mask change %s → %s', async (before, after, message) => {

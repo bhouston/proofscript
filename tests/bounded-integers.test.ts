@@ -118,6 +118,7 @@ test.each([
   ['return n +', 'const n=0; return n +', 'fresh integer variable'],
   ['return n + (4 - n % CHUNK) % CHUNK;', 'return;', 'final integer return'],
   ['result >= n', 'result >= n; return true', 'single integer contract'],
+  ['result >= n', 'result >=', 'Invalid integer postcondition'],
   ['result >= n', 'result + n', 'integer comparison'],
 ])('diagnoses invalid integer projection %s → %s', async (from, to, message) => {
   const report = await check(fixture.replace(from, to));
