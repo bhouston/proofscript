@@ -1,11 +1,12 @@
 import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
+import { MatrixStorage } from './matrix.js';
 import { Aliases } from './alias.js';
 import { hasMethodCall, Methods, namedType, type ClassRef } from './methods.js';
 import type { Diagnostic } from './ir.js';
 
 export type Piece = { origin: number; text: string; postcondition?: boolean; precondition?: string };
-type Reference = { root: string; type?: ClassRef };
+type Reference = { root: string; type?: ClassRef; width?: number };
 type Value = string | Reference;
 type Scope = Map<string, Value>;
 
@@ -42,8 +43,17 @@ export function mutationSource(
   const start = method.getStart();
   const roots = new Set<string>();
   const aliases = new Aliases(roots);
+  const matrix = new MatrixStorage();
   const fields = new Set<string>();
-  let mutated = false;
+  let writes = 0;
+  let guard = '';
+  function obligation(label: string, check: string) {
+    statements.push({
+      origin,
+      precondition: label,
+      text: 'post$$assert(' + (guard ? '(' + guard + ') ? (' + check + ') : true' : check) + ');\n',
+    });
+  }
   const statements: Piece[] = [];
   const requires: Piece[] = [];
   const active = new Set<ts.MethodDeclaration>();
@@ -73,10 +83,13 @@ export function mutationSource(
   }
 
   function readField(ref: Reference, key: string, before: boolean): Value {
+    if (ref.width && key === 'length') return String(ref.width);
+    if (ref.width && !/^\d+$/.test(key)) throw new Error('Unsupported matrix storage property');
+    if (key === 'elements') return matrix.storage(ref.root);
     // Resolve declared object members of the enclosing class lazily. This
     // keeps nested vectors distinct from their numeric coordinates.
-    if (ref.type && ref.type.name === input.type.name && ref.type.file === input.type.file && !ref.root.includes('$')) {
-      const type = methods.field(input.type, key);
+    if (ref.type && !ref.root.includes('$')) {
+      const type = methods.field(ref.type, key);
       if (type) {
         const root = ref.root + '$' + key;
 
@@ -91,6 +104,11 @@ export function mutationSource(
   function expression(n: ts.Expression, env: Scope, phase: 'body' | 'requires' | 'ensures' | 'callee'): Value {
     const expr = (x: ts.Expression): Value => expression(x, env, phase);
     const num = (x: ts.Expression) => scalar(expr(x));
+    if (ts.isElementAccessExpression(n)) {
+      const ref = expr(n.expression);
+      if (typeof ref === 'string') throw new Error('Expected matrix storage');
+      return readField(ref, matrix.index(n, ref.width), phase === 'requires');
+    }
     if (ts.isParenthesizedExpression(n)) return expr(n.expression);
     if (
       ts.isNumericLiteral(n) ||
@@ -104,6 +122,7 @@ export function mutationSource(
       throw new Error('Unknown method binding ' + n.getText());
     }
     if (ts.isPropertyAccessExpression(n) && !n.questionDotToken && ts.isIdentifier(n.name)) {
+      if (n.expression.getText() === 'Math' && n.name.text === 'PI') return String(Math.PI);
       const base = expr(n.expression);
       if (typeof base === 'string') throw new Error('Expected an object field');
       return readField(base, n.name.text, phase === 'requires');
@@ -121,10 +140,15 @@ export function mutationSource(
         op === ','
       )
         throw new Error('Expected a pure expression');
-      if ((op === '&&' || op === '||') && hasMethodCall(n.right))
-        throw new Error('Conditional method calls are unsupported');
-      const a = hasMethodCall(n.right) ? capture(expr(n.left)) : expr(n.left);
+      const call = hasMethodCall(n.right);
+      const a = call ? capture(expr(n.left)) : expr(n.left);
+      const previous = guard;
+      const count = writes;
+      const conditional = call && (op === '&&' || op === '||');
+      if (conditional) guard = (previous ? previous + ' && ' : '') + (op === '||' ? '!' : '') + scalar(a);
       const b = expr(n.right);
+      guard = previous;
+      if (conditional && count !== writes) throw new Error('Conditional method writes are unsupported');
       if (typeof a !== 'string' && typeof b !== 'string' && (op === '===' || op === '!==')) {
         if (a.root === b.root) return op === '===' ? 'true' : 'false';
         roots.add(a.root);
@@ -137,12 +161,31 @@ export function mutationSource(
       return '(' + num(n.condition) + ' ? ' + num(n.whenTrue) + ' : ' + num(n.whenFalse) + ')';
     if (ts.isCallExpression(n) && !n.questionDotToken) {
       const fn = n.expression;
+      if (phase === 'body' && ts.isIdentifier(fn) && !env.has(fn.text)) {
+        const { fn: target, body } = methods.helper({ file: n.getSourceFile(), name: fn.text });
+        if (++calls > 128 || target.parameters.length !== n.arguments.length) throw new Error('Invalid helper call');
+        const frame: Scope = new Map();
+        for (const [i, p] of target.parameters.entries()) {
+          if (
+            !ts.isIdentifier(p.name) ||
+            p.initializer ||
+            p.dotDotDotToken ||
+            frame.has(p.name.text) ||
+            ts.getJSDocType(p)?.getText() !== 'number'
+          )
+            throw new Error('Expected simple numeric helper parameters');
+          frame.set(p.name.text, capture(num(n.arguments[i]!)));
+        }
+        for (const tag of ts.getJSDocTags(target))
+          if (tag.tagName.text === 'requires') obligation(fn.text, scalar(expression(contract(tag), frame, 'callee')));
+        return scalar(expression(body, frame, 'body'));
+      }
       if (
         ts.isIdentifier(fn) &&
         fn.text === 'old' &&
         phase === 'ensures' &&
         n.arguments.length === 1 &&
-        ts.isPropertyAccessExpression(n.arguments[0]!)
+        (ts.isPropertyAccessExpression(n.arguments[0]!) || ts.isElementAccessExpression(n.arguments[0]!))
       )
         return scalar(expression(n.arguments[0]!, env, 'requires'));
       if (ts.isPropertyAccessExpression(fn) && !fn.questionDotToken && ts.isIdentifier(fn.name)) {
@@ -176,11 +219,7 @@ export function mutationSource(
         for (const tag of ts.getJSDocTags(target)) {
           if (tag.tagName.text !== 'requires') continue;
           const check = scalar(expression(contract(tag), frame, 'callee'));
-          statements.push({
-            origin,
-            precondition: receiver.type.name + '.' + fn.name.text,
-            text: 'post$$assert(' + check + ');\n',
-          });
+          obligation(receiver.type.name + '.' + fn.name.text, check);
         }
         return run(target, frame);
       }
@@ -191,14 +230,23 @@ export function mutationSource(
   function run(m: ts.MethodDeclaration, args: Scope): Value {
     active.add(m);
     const env = new Map(args);
+    const temporaries = new Set<string>();
     const body = m.body!.statements;
     const last = body.at(-1);
     if (!last || !ts.isReturnStatement(last) || !last.expression) throw new Error('Expected a final method return');
     for (const stmt of body.slice(0, -1)) {
       if (m === method) origin = stmt.getStart();
+      if (ts.isVariableStatement(stmt) && stmt.declarationList.flags & ts.NodeFlags.Let) {
+        for (const d of stmt.declarationList.declarations) {
+          if (!ts.isIdentifier(d.name) || d.initializer || env.has(d.name.text) || temporaries.has(d.name.text))
+            throw new Error('Expected a fresh temporary');
+          temporaries.add(d.name.text);
+        }
+        continue;
+      }
       if (ts.isVariableStatement(stmt) && stmt.declarationList.flags & ts.NodeFlags.Const) {
         for (const d of stmt.declarationList.declarations) {
-          if (!ts.isIdentifier(d.name) || !d.initializer || env.has(d.name.text))
+          if (!ts.isIdentifier(d.name) || !d.initializer || env.has(d.name.text) || temporaries.has(d.name.text))
             throw new Error('Expected a fresh initialized const');
           env.set(d.name.text, capture(expression(d.initializer, env, 'body')));
         }
@@ -227,23 +275,34 @@ export function mutationSource(
       if (!ts.isBinaryExpression(stmt.expression)) throw new Error('Expected a field assignment');
       const { left, right, operatorToken } = stmt.expression;
       const op = operatorToken.getText();
-      if (
-        !ts.isPropertyAccessExpression(left) ||
-        left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
-        left.questionDotToken ||
-        !ts.isIdentifier(left.name) ||
-        !['=', '+=', '-=', '*=', '/='].includes(op)
+      if (ts.isIdentifier(left) && temporaries.has(left.text) && op === '=') {
+        env.set(left.text, capture(scalar(expression(right, env, 'body'))));
+        continue;
+      }
+      if (!['=', '+=', '-=', '*=', '/='].includes(op)) throw new Error('Unsupported assignment operator');
+      const receiver = env.get('this') as Reference;
+      let self = receiver,
+        key: string;
+      if (ts.isElementAccessExpression(left)) {
+        self = reference(left.expression, env);
+        key = matrix.index(left, self.width);
+        if (self.root !== matrix.storage(receiver.root).root)
+          throw new Error('Only receiver matrix writes are supported');
+      } else if (
+        ts.isPropertyAccessExpression(left) &&
+        left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        !left.questionDotToken &&
+        ts.isIdentifier(left.name)
       )
-        throw new Error('Expected a direct numeric assignment to this.field');
-      const self = env.get('this') as Reference;
-      const key = left.name.text;
+        key = left.name.text;
+      else throw new Error('Expected a direct numeric assignment to this.field');
       // Compound assignments read their left operand before evaluating
       // the right operand. Reads already refer to immutable snapshots.
       const previous = scalar(readField(self, key, false));
       const value = scalar(expression(right, env, 'body'));
       const rhs = op === '=' ? value : previous + ' ' + op[0] + ' (' + value + ')';
       aliases.write(self.root, key, scalar(capture(rhs)));
-      mutated = true;
+      writes++;
     }
     if (m === method) origin = last.getStart();
     const result = expression(last.expression, env, 'body');
@@ -252,14 +311,24 @@ export function mutationSource(
   }
 
   try {
+    // Resolve widths first so that cell constraints can precede shape declarations.
+    const predicates = new Map<ts.JSDocTag, ts.Expression>();
     for (const tag of tags) {
       origin = tag.getStart();
-      if (tag.tagName.text === 'requires')
-        requires.push({ origin, text: ' * @requires ' + scalar(expression(contract(tag), scope, 'requires')) + '\n' });
-      else if (tag.tagName.text !== 'ensures') throw new Error('Unsupported method contract');
+      if (tag.tagName.text === 'requires') {
+        const predicate = contract(tag);
+        matrix.declare(predicate, objects);
+        predicates.set(tag, predicate);
+      } else if (tag.tagName.text !== 'ensures') throw new Error('Unsupported method contract');
+    }
+    for (const [tag, predicate] of predicates) {
+      origin = tag.getStart();
+      const check = scalar(expression(predicate, scope, 'requires'));
+      if (/^!alias\$[\w$]+$/.test(check)) aliases.exclude(check.slice(1));
+      requires.push({ origin, text: ' * @requires ' + check + '\n' });
     }
     const result = capture(run(method, scope));
-    if (mutated === (typeof result === 'string'))
+    if (writes > 0 === (typeof result === 'string'))
       throw new Error('Mutating methods must return an object and read-only methods must return a scalar');
     scope.set('result', result);
     for (const tag of tags) {
@@ -277,7 +346,7 @@ export function mutationSource(
   if (!statements.some((p) => p.postcondition)) return error(start, 'Expected a method postcondition');
   for (const obj of roots) for (const field of fields) params.set(obj + '$' + field, 'number');
   for (const id of aliases.params()) params.set(id, 'boolean');
-  const assumptions = aliases.constraints([...fields]);
+  const assumptions = [...aliases.constraints([...fields]), ...matrix.constraints(roots, aliases)];
   const header = [
     '/**',
     ...Array.from(params, ([id, t]) => ' * @param {' + t + '} ' + id),

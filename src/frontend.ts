@@ -1,3 +1,4 @@
+import { trigArity } from './float64.js';
 import { scalar, numeric, convert as convertScalar, type Typed } from './scalar.js';
 import { proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
@@ -237,6 +238,18 @@ function lowerBody(
     const loc = location(node);
     const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope), fail);
     if (simple) return simple;
+    if (
+      float64 &&
+      ts.isPropertyAccessExpression(node) &&
+      !node.questionDotToken &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'Math' &&
+      node.name.text === 'PI'
+    ) {
+      if (!checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+        fail(node, 'Expected the global Math object');
+      return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
+    }
     if (ts.isIdentifier(node)) {
       if (objects.has(node.text)) fail(node, 'Whole library objects cannot be used as values');
       const binding = checker.getSymbolAtLocation(node);
@@ -335,13 +348,13 @@ function lowerBody(
       const receiver = node.expression.expression;
       const name = receiver.text;
       const method = node.expression.name.text;
-      // Specifications use the total IEEE operation. Executable calls still
+      // Specifications can refer to deterministic results. Executable calls still
       // go through the ES pack's domain obligation.
-      if (float64 && proofContext() && name === 'Math' && method === 'sqrt') {
+      if (float64 && proofContext() && name === 'Math' && (method === 'sqrt' || trigArity(method))) {
         if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
           fail(node, 'Expected the global Math object');
-        if (node.arguments.length !== 1) fail(node, 'Expected one argument to Math.sqrt');
-        const args = [expected(node.arguments[0]!, scope, 'float64')];
+        if (node.arguments.length !== (trigArity(method) || 1)) fail(node, 'Incorrect arity for Math.' + method);
+        const args = node.arguments.map((arg) => expected(arg, scope, 'float64'));
         return { sort: 'float64', expr: { kind: 'math', loc, method, args } };
       }
       if (float64 && name === 'Object' && method === 'is') {
@@ -366,7 +379,7 @@ function lowerBody(
       if (
         name === 'Math' &&
         (libs.get('Math')?.intrinsics?.has(method) ||
-          (mixed && ['abs', 'sign', 'min', 'max', 'fround'].includes(method)))
+          (mixed && ['abs', 'sign', 'min', 'max', 'fround', 'round', 'trunc', 'floor', 'ceil'].includes(method)))
       ) {
         const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
         if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Math object');
@@ -378,7 +391,7 @@ function lowerBody(
         const operands = node.arguments.map((arg) => expression(arg, scope));
         const floating =
           method === 'fround' || operands.some((value) => value.sort === 'float64' || value.sort === 'float32');
-        if (floating && !['abs', 'sign', 'min', 'max', 'fround'].includes(method))
+        if (floating && !['abs', 'sign', 'min', 'max', 'fround', 'round', 'trunc', 'floor', 'ceil'].includes(method))
           fail(node, 'Unsupported float64 Math.' + method);
         const args = operands.map((value, i) => convert(value, floating ? 'float64' : 'number', node.arguments[i]));
         return {
@@ -565,9 +578,15 @@ function lowerBody(
         !sort ||
         isArray(sort) ||
         !binding ||
-        !ts.isVariableDeclaration(binding) ||
-        !ts.isVariableDeclarationList(binding.parent) ||
-        !(binding.parent.flags & ts.NodeFlags.Let)
+        (!(
+          ts.isParameter(binding) &&
+          binding.parent === declaration &&
+          !left.text.includes('$') &&
+          sort === 'float64'
+        ) &&
+          (!ts.isVariableDeclaration(binding) ||
+            !ts.isVariableDeclarationList(binding.parent) ||
+            !(binding.parent.flags & ts.NodeFlags.Let)))
       )
         fail(left, 'Assignment only supported for let locals');
       return write(

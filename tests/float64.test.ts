@@ -181,7 +181,7 @@ test('safe-integer mode remains the default and float mode checks all inputs', a
 
 test.each([
   ['function f(x:number):number {return x%3;}', /remainder/],
-  ['function f(x:number):number {return Math.floor(x);}', /Math.floor/],
+  ['function f(x:number):number {return Math.clz32(x);}', /Math.clz32/],
   ['function f(x:readonly number[]):number {return x[0];}', /Array parameters/],
   ['function f(x:DataView):number {return x.byteLength;}', /Library object/],
   ['function f(x:number):number decreases x; {return x;}', /bigint termination/],
@@ -331,5 +331,57 @@ test('checks endpoint branches separately and finds cancellation in an unguarded
   expect(report.verified).toEqual(['inverse']);
   expect(report.diagnostics).toMatchObject([
     { message: 'Postcondition failed', counterexample: { x: '10000000000000000', y: '1', t: '1', $result: '0' } },
+  ]);
+});
+
+test('models directed rounding and Math.round ties, preserving zeros and exceptional values', async () => {
+  const report = await check(`
+    function rounding(): number
+      ensures Object.is(Math.trunc(-0.25), -0);
+      ensures Object.is(Math.ceil(-0.25), -0);
+      ensures Math.floor(-0.25) === -1;
+      ensures Object.is(Math.round(-0.5), -0);
+      ensures Math.round(-1.5) === -1 && Math.round(1.5) === 2;
+      ensures Math.round(0.49999999999999994) === 0;
+      ensures Math.round(-0.5000000000000001) === -1;
+      ensures Math.round(Infinity) === Infinity && Number.isNaN(Math.round(NaN));
+      ensures result === -2;
+    { return Math.trunc(-2.75); }
+  `);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('numeric fallback selects the right operand only for NaN and both zeros', async () => {
+  const report = await check(`
+    function fallback(x: number): number
+      ensures Object.is(result, x === 0 || Number.isNaN(x) ? 1 : x);
+    { return x || 1; }
+    function shortCircuit(): number
+      ensures result === Infinity;
+    { return Infinity || Math.sqrt(-1); }
+  `);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('uses deterministic trig calls without equating different functions or suppressing domain checks', async () => {
+  const report = await check(`
+    function angle(x: number, y: number): number
+      requires !Number.isNaN(x) && !Number.isNaN(y);
+      ensures Object.is(result, Math.atan2(y, x) + 3.141592653589793);
+    { return Math.atan2(y, x) + Math.PI; }
+    function sine(x: number): number
+      requires Number.isFinite(x);
+      ensures Object.is(result, Math.sin(x));
+    { return Math.sin(x); }
+    function wrong(x: number): number
+      requires Number.isFinite(x);
+      ensures Object.is(result, Math.cos(x));
+    { return Math.sin(x); }
+    function invalid(): number { return Math.cos(Infinity); }
+  `);
+  expect(report.verified).toEqual(['angle', 'sine']);
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', abstract: true },
+    { message: 'Precondition failed calling Math.cos' },
   ]);
 });

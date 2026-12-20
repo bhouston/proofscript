@@ -11,6 +11,7 @@ export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
 }
 
 export function hasMethodCall(node: ts.Node): boolean {
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text !== 'old') return true;
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression))
     if (!['Math', 'Object', 'Number'].includes(node.expression.expression.getText())) return true;
   return !!ts.forEachChild(node, hasMethodCall);
@@ -32,8 +33,11 @@ export class Methods {
     return source;
   }
 
-  resolve({ file, name }: ClassRef): ts.ClassDeclaration {
-    const local = file.statements.filter(ts.isClassDeclaration).filter((c) => c.name?.text === name);
+  private declaration<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
+    { file, name }: ClassRef,
+    match: (s: ts.Statement) => s is T,
+  ): T | undefined {
+    const local = file.statements.filter(match).filter((c) => c.name?.text === name);
     if (local.length === 1) return local[0]!;
     for (const node of file.statements) {
       if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
@@ -44,7 +48,7 @@ export class Methods {
       if (!binding) continue;
       const source = this.load(resolve(dirname(file.fileName), path));
       const exported = (binding.propertyName ?? binding.name).text;
-      const candidates = source.statements.filter(ts.isClassDeclaration).filter((c) => c.name?.text === exported);
+      const candidates = source.statements.filter(match).filter((c) => c.name?.text === exported);
       const cls = candidates[0];
       const direct =
         cls?.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
@@ -59,7 +63,31 @@ export class Methods {
       );
       if (cls && candidates.length === 1 && (direct || listed)) return cls;
     }
-    throw new Error('Cannot resolve isolated method receiver type ' + name);
+  }
+
+  resolve(type: ClassRef) {
+    const cls = this.declaration(type, ts.isClassDeclaration);
+    if (!cls) throw new Error('Cannot resolve isolated method receiver type ' + type.name);
+    return cls;
+  }
+
+  helper(type: ClassRef) {
+    const fn = this.declaration(type, ts.isFunctionDeclaration);
+    const stmt = fn?.body?.statements[0];
+    if (
+      !fn ||
+      fn.asteriskToken ||
+      fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
+      fn.body?.statements.length !== 1 ||
+      !stmt ||
+      !ts.isReturnStatement(stmt) ||
+      !stmt.expression ||
+      hasMethodCall(stmt.expression) ||
+      /[$\\]/.test(fn.getText()) ||
+      ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric')
+    )
+      throw new Error('Expected a pure single-return helper: ' + type.name);
+    return { fn, body: stmt.expression };
   }
 
   method(type: ClassRef, name: string) {
@@ -83,7 +111,14 @@ export class Methods {
   // Only explicitly typed object fields can be receivers. Bare numeric
   // coordinates continue to use the ordinary stable-field model.
   field(type: ClassRef, key: string) {
-    const cls = this.resolve(type);
+    let cls = this.declaration(type, ts.isClassDeclaration);
+    if (!cls && /^\w+$/.test(type.name)) {
+      // A JSDoc-only type can name a class in a sibling module.
+      const path = resolve(dirname(type.file.fileName), type.name + '.js');
+      if (ts.sys.fileExists(path))
+        cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
+    }
+    if (!cls) return;
     for (const m of cls.members) {
       if (ts.isPropertyDeclaration(m) && m.name.getText() === key) return namedType(ts.getJSDocType(m));
       if (!ts.isConstructorDeclaration(m)) continue;

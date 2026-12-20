@@ -120,6 +120,20 @@ export function math(ctx: Context, method: string, args: FP[]): FP | undefined {
   const x = args[0];
   const val = (n: number) => ctx.Float.val(n, ctx.Float.sort64());
   switch (method) {
+    case 'floor':
+    case 'ceil':
+    case 'trunc':
+    case 'round': {
+      const value = ctx.Float.const('value', ctx.Float.sort64());
+      const integral = (op: 'floor' | 'ceil' | 'trunc' | 'round') =>
+        ctx.substitute(conversions(ctx)[op], [value, x]) as FP;
+      if (method !== 'round') return integral(method);
+      // RNA rounds ties away from zero. JS breaks ties toward +Infinity,
+      // so a negative half-integer instead rounds toward zero (including
+      // -0.5 -> -0). Removing the integral part is exact for finite x.
+      const trunc = integral('trunc');
+      return ctx.If(x.sub(ctx.FloatRM.RNE(), trunc).eq(val(-0.5)), trunc, integral('round'));
+    }
     case 'abs':
       return x.abs();
     case 'sign':
@@ -155,7 +169,7 @@ export function displayFloat(ctx: Context, model: Model, x: FP): string {
 // The JS binding has no high-level constructor for these SMT conversions.
 // Parse only fixed templates once per context and substitute typed ASTs.
 // A signed 54-bit vector represents the entire safe integer interval.
-const templates = new WeakMap<Context, { promote: FP; round: FP }>();
+const templates = new WeakMap<Context, Record<'promote' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc', FP>>();
 function conversions(ctx: Context) {
   let result = templates.get(ctx);
   if (!result) {
@@ -168,7 +182,11 @@ function conversions(ctx: Context) {
     };
     result = {
       promote: parse('Int', '((_ to_fp 11 53) RNE ((_ int_to_bv 54) value))'),
-      round: parse('(_ FloatingPoint 11 53)', '((_ to_fp 11 53) RNE ((_ to_fp 8 24) RNE value))'),
+      floor: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTN value)'),
+      ceil: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTP value)'),
+      trunc: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTZ value)'),
+      round: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RNA value)'),
+      fround: parse('(_ FloatingPoint 11 53)', '((_ to_fp 11 53) RNE ((_ to_fp 8 24) RNE value))'),
     };
     templates.set(ctx, result);
   }
@@ -186,7 +204,7 @@ export function promote(x: Arith, negativeZero?: Bool): FP {
 
 export function fround(x: FP): FP {
   const ctx = x.ctx;
-  return ctx.substitute(conversions(ctx).round, [ctx.Float.const('value', ctx.Float.sort64()), x]) as FP;
+  return ctx.substitute(conversions(ctx).fround, [ctx.Float.const('value', ctx.Float.sort64()), x]) as FP;
 }
 
 // Reducing endpoint weights before bit-blasting avoids a symbolic 53-bit
@@ -233,4 +251,20 @@ export function specialize(test: Bool, variable: FP, value: 0 | 1): Bool {
   }
   // JavaScript strict equality does not distinguish the two zeros.
   return value === 1 ? substitute(one) : ctx.If(variable.eq(positive), substitute(positive), substitute(negative));
+}
+
+// Preserve identical arguments across calls without assuming that a given
+// platform rounds trigonometric functions correctly. The ES declarations
+// still provide domain checks and bounds at executable call sites.
+export function trigArity(method: string): number {
+  return method === 'atan2' ? 2 : method === 'sin' || method === 'cos' ? 1 : 0;
+}
+
+export function trig(ctx: Context, method: string, args: FP[]): FloatTerm {
+  const sort = ctx.Float.sort64();
+  const fn =
+    args.length === 1
+      ? ctx.Function.declare('Math.' + method, sort, sort).call(args[0])
+      : ctx.Function.declare('Math.' + method, sort, sort, sort).call(args[0], args[1]);
+  return floating(fn);
 }

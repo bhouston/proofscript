@@ -261,6 +261,10 @@ class Execution {
       }
       case 'binary': {
         const a = evaluate(e.left);
+        if (e.op === '||' && a.sort === 'float64') {
+          const fallback = a.z.isZero().or(fp.classify('isNaN', a));
+          return select(this.ctx, fallback, evaluate(e.right, path.and(fallback)), a, loc);
+        }
         if (e.op === '&&' || e.op === '||') {
           const left = predicate(a, loc);
           let right = predicate(evaluate(e.right, path.and(e.op === '&&' ? left : left.not())), loc);
@@ -392,6 +396,10 @@ class Execution {
             return term.z;
           });
           if (e.method === 'sqrt') return fp.sqrt(terms[0]);
+          if (fp.trigArity(e.method)) {
+            this.fresh++;
+            return fp.trig(this.ctx, e.method, args);
+          }
           const value = e.method === 'fround' ? fp.fround(args[0]) : fp.math(this.ctx, e.method, args);
           if (!value) throw new Unsupported(loc, 'Unsupported float64 Math.' + e.method);
           if (e.method === 'abs')
@@ -655,7 +663,21 @@ class Execution {
       const value = env.get(spec.params[0].name);
       if (value?.sort === 'float64') return fp.sqrt(value);
     }
-    const result = this.symbol(this.termSort(spec.sort), 'external' + this.fresh++);
+    const method = spec.name.slice('Math.'.length);
+    const abstractTrig =
+      spec.name.startsWith('Math.') &&
+      spec.sort === 'float64' &&
+      spec.params.length > 0 &&
+      spec.params.length === fp.trigArity(method) &&
+      spec.params.every((p) => p.sort === 'float64');
+    const result = abstractTrig
+      ? fp.trig(
+          this.ctx,
+          method,
+          spec.params.map((p) => (env.get(p.name) as fp.FloatTerm).z),
+        )
+      : this.symbol(this.termSort(spec.sort), 'external' + this.fresh);
+    this.fresh++;
     if (result.sort === 'number') this.queries.push({ assume: path.implies(safe(result.z)) });
     env.set('result', result);
     for (const post of spec.ensures) {
