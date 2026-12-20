@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { inspectProperties } from './properties.js';
+export type { PropertySuggestion } from './properties.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { MethodFields } from './field-access.js';
 import { declarationIndex, collectAssumptions, type Assumptions } from './assumptions.js';
@@ -65,7 +68,22 @@ function groups(program: ts.Program, files: string[]): string[][] {
   return components;
 }
 
+export interface QueryTiming {
+  file: string;
+  line: number;
+  column: number;
+  functionName: string;
+  goal: number;
+  category: 'feasibility' | 'obligation';
+  message: string;
+  strategy: 'boolean' | 'sample' | 'solver' | 'retry';
+  timeoutMs: number;
+  elapsedMs: number;
+  outcome: string;
+}
 export interface Options {
+  /** Optional solver attempt telemetry, including unsuccessful probes. */
+  onQuery?: (timing: QueryTiming) => void;
   /** Require checked linear certificates for all unsatisfiability proofs. */
   requireCertificates?: boolean;
   contracts?: string[];
@@ -116,7 +134,7 @@ export function createVerificationSession() {
       const pass = new ProofPass(
         previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
       );
-      const { verified, diagnostics } = await analyze(paths, false, options, { pass });
+      const { verified, diagnostics } = await analyze(paths, false, { ...options, onQuery: config.onQuery }, { pass });
       previous = { options, proofs: pass.next };
       return { verified, diagnostics, reused: pass.reused, checked: pass.checked };
     },
@@ -151,17 +169,28 @@ export async function compile(paths: string[], config: Options & { checkedExport
   return analyze(paths, true, config);
 }
 
+/** Review JSDoc candidates independently under the existing binary64 contract. */
+export async function suggestProperties(path: string) {
+  const file = resolve(path);
+  if (!file.endsWith('.js')) throw new Error('Property suggestions require JavaScript');
+  return inspectProperties(file, readFileSync(file, 'utf8'), (source) =>
+    analyze([file], false, { isolated: true, numericMode: 'float64' }, { source }),
+  );
+}
+
 async function analyze(
   paths: string[],
   build: boolean,
   config: Options & { checkedExports?: boolean },
   {
+    source: proposal,
     tests,
     pass,
     review,
     assumptions,
     evidence,
   }: {
+    source?: string;
     evidence?: Evidence[];
     assumptions?: Assumptions[];
     tests?: { file: string; cases: string[]; reasons: { diagnostic: number; reason: string }[] };
@@ -208,7 +237,13 @@ async function analyze(
       if (!original || !path.endsWith('.js')) return original;
       if (tests && config.isolated) originals.set(path, original.text);
       const fields: MethodFields | undefined = usage && new Map();
-      const annotated = annotate(path, original.text, config.isolated, float64, fields);
+      const annotated = annotate(
+        path,
+        proposal !== undefined && path === roots[0] ? proposal : original.text,
+        config.isolated,
+        float64,
+        fields,
+      );
       if (fields?.size) usage?.set(path, fields);
       if (!annotated) return original;
       if ('message' in annotated) {
@@ -366,3 +401,6 @@ async function analyze(
   }
   return { ...report, outputs: report.diagnostics.length ? [] : outputs };
 }
+
+export { verifyComponentStore, type ComponentLayout } from './component-store.js';
+export { TypedStore, TypedView, type ViewFormat } from './typed-view.js';

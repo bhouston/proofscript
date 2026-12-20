@@ -98,7 +98,11 @@ export function scalar(
     if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
       fail(node, `Invalid operands for ${op}`);
     }
-    if (op === '%' && numeric(sort))
+    if (
+      op === '%' &&
+      numeric(sort) &&
+      !(sort === 'number' && b.expr.kind === 'literal' && typeof b.expr.value === 'number' && b.expr.value > 0)
+    )
       fail(
         node,
         float64 ? 'Unsupported float64 remainder' : 'Unsupported division or remainder on numbers. Use bigint',
