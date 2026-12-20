@@ -48,12 +48,14 @@ export type Expr = { loc: Location } & (
 export type Stmt = { loc: Location } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
+  | { kind: 'lemma'; expr: Expr }
   | { kind: 'return' | 'assert'; expr: Expr; refinement?: string }
   | { kind: 'while'; test: Expr; invariants: Expr[]; decreases: Expr; body: Stmt[] }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
 );
 export interface Fn {
   spec?: boolean;
+  lemma?: boolean;
   loc: Location;
   name: string;
   params: Param[];

@@ -635,6 +635,7 @@ class Execution {
         continue;
       }
       const value = this.expr(stmt.expr, env, path);
+      if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
         exits.push({ path, result: value });
         return this.ctx.Bool.val(false);
@@ -734,7 +735,7 @@ class Execution {
       });
     }
     // Measured functions keep their induction boundary.
-    const inline = this.options.inlineCalls && this.callDepth === 1 && !fn.decreases;
+    const inline = this.options.inlineCalls && this.callDepth === 1 && !fn.decreases && !fn.lemma;
     const summary = call && !fn.spec && fn.ensures.length > 0 && !inline;
     if (fn.decreases && (previous || !summary)) {
       const rank = this.expr(fn.decreases, env, path);

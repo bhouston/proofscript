@@ -448,6 +448,23 @@ export function firstNonzero(items: readonly bigint[]): number
 - A `ghost const` records a proof-only value. The compiler rejects references to it in executable conditions or results. Neither the snapshot nor the specification function appears in emitted code.
 - Once a callee is proven, callers can rely on its declared postconditions. If those guarantees are too weak, strengthen the contract. The verifier still expands functions without postconditions.
 
+### Reuse a proof in a native module
+
+A private `lemma function` proves a property of its inputs. For example, [stride.pts](examples/native/stride.pts) checks that the last component of an interleaved attribute lies within a vertex stride.
+
+```text
+lemma function fits(stride: bigint, offset: bigint, width: bigint): void
+  requires 0n <= offset && 0n < width && offset + width <= stride;
+  ensures offset + width - 1n < stride;
+{
+  assert offset + width <= stride;
+}
+```
+
+Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. ProofScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
+
+Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Recursion, library effects, calls to executable functions and using a lemma as a value are unsupported.
+
 ### Give a scalar type an invariant
 
 [byte.pts](examples/native/byte.pts) defines a byte as a number that satisfies a named predicate.

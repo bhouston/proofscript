@@ -1,4 +1,4 @@
-import { proofOnly } from './syntax.js';
+import { isLemma, proofOnly } from './syntax.js';
 import ts from 'typescript';
 
 const markers = new Set([
@@ -55,7 +55,7 @@ export function emit(source: ts.SourceFile, checker: ts.TypeChecker): { javascri
       if (ts.isImportDeclaration(node) && imports.has(node)) return undefined;
       if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
         const binding = checker.getSymbolAtLocation(node.expression.expression);
-        if (binding && bindings.has(binding)) {
+        if (binding && (bindings.has(binding) || (binding.valueDeclaration && isLemma(binding.valueDeclaration)))) {
           // An unbraced branch needs a statement even when its only effect
           // was an assertion. Keep the branch and its condition intact.
           return ts.isBlock(node.parent) ? undefined : context.factory.createBlock([]);
