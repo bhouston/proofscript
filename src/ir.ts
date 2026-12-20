@@ -45,7 +45,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod }
   | { kind: 'math'; method: string; args: Expr[] }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
-  | { kind: 'call'; name: string; args: Expr[] }
+  | { kind: 'increase'; operand: Expr }
+  | { kind: 'call'; name: string; args: Expr[]; callback?: { name: string; loc: Location } }
 );
 export type Stmt = { loc: Location } & (
   | ExternalCall
@@ -63,6 +64,10 @@ export type Stmt = { loc: Location } & (
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
 );
 export interface Fn {
+  // A private function may take one abstract callback before its scalar parameters.
+  callback?: string;
+  // A concrete callback owes this proof even if it has no declared postcondition.
+  growthObligation?: Location;
   spec?: boolean;
   lemma?: boolean;
   loc: Location;

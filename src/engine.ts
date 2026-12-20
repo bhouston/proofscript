@@ -518,6 +518,15 @@ class Execution {
         this.queries.push({ assume: path.implies(result.ge(e.spec.min).and(result.le(e.spec.max))) });
         return { sort: 'number', z: result };
       }
+      case 'increase': {
+        const input = evaluate(e.operand);
+        if (input.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint callback input');
+        // Each invocation can make a different jump. Even inlining the helper
+        // must not specialize it to the concrete function supplied by a caller.
+        const z = this.ctx.Int.const('increase' + this.fresh++);
+        this.queries.push({ assume: path.implies(z.gt(input.z)) });
+        return { sort: 'bigint', z };
+      }
       case 'call': {
         const fn = this.functions.find((f) => f.name === e.name);
         if (!fn) throw new Unsupported(loc, 'Unknown function ' + e.name);
@@ -819,6 +828,17 @@ class Execution {
         });
       }
     }
+    if (!call && fn.growthObligation) {
+      const input = args[0];
+      if (input?.sort !== 'bigint' || result.sort !== 'bigint')
+        throw new Unsupported(fn.growthObligation, 'Expected bigint callback');
+      this.queries.push({
+        loc: fn.growthObligation,
+        message: 'Callback obligation failed: ' + fn.name + ' must return more than its input',
+        formula: path.and(result.z.le(input.z)),
+        result,
+      });
+    }
     // At call sites the symbolic values at loop exits are fresh symbols.
     // Restrict their use to actual return paths, only if this call ran.
     if (call) this.queries.push({ assume: entry.implies(path) });
@@ -1006,12 +1026,14 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
         break;
       case 'call':
         calls.set(e.name, e.loc);
+        if (e.callback) calls.set(e.callback.name, e.callback.loc);
         e.args.forEach(expr);
         break;
       case 'binary':
         expr(e.left);
         expr(e.right);
         break;
+      case 'increase':
       case 'unary':
       case 'convert':
         expr(e.operand);

@@ -1,0 +1,20 @@
+function twice(step: IncreasingBigInt, n: bigint): bigint
+  ensures result > n + 1n;
+{
+  return step(step(n));
+}
+
+function increment(n: bigint): bigint { return n + 1n; }
+function addTen(n: bigint): bigint { return n + 10n; }
+
+export function small(n: bigint): bigint
+  ensures result > n + 1n;
+{
+  return twice(increment, n);
+}
+
+export function large(n: bigint): bigint
+  ensures result > n + 1n;
+{
+  return twice(addTen, n);
+}
