@@ -20,6 +20,8 @@ The [ES guide](es/README.md) covers the supported Math and Number operations, in
 
 ## Browser APIs
 
+The [DOM guide](dom/README.md) covers layout measurements, file sizes, canvas paths and graphics call arguments.
+
 The [dom pack](dom/index.d.ts) models the width and height of
 [HTMLCanvasElement](https://html.spec.whatwg.org/multipage/canvas.html#htmlcanvaselement)
 and [ImageData](https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#imagedata).
