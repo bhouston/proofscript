@@ -209,6 +209,12 @@ This mode assumes the declared implementations run with stable object references
 
 Isolated functions with a single return can reference module constants initialized with numeric literals, `Math.PI` and arithmetic. Isolated methods can call single-return numeric helpers in the same module or through named relative imports. Read-only calls on the right of short-circuit operators use the branch condition when checking preconditions. A JSDoc field type can also refer to a class in a same-named sibling module. Fixed matrix cells require an explicit length such as `@requires this.elements.length === 16` and ordinary dense writable numeric storage. Aliases can share the same array. Array parameters use `Array<number>` with an explicit length and fixed numeric indices. Only supplied arrays meeting the shape contract are covered. Fixed forward loops support cell copies and read-only searches with a bound of at most 64. A read-only search may also stop at a receiver field with a top-level upper bound such as `@requires this.count <= 2`. Both early success and early failure are supported. Declare the storage size separately, including nested array shapes such as `@requires this.views[0].planes.length === 6`. A guard such as `if (a !== b) b.update()` can prevent a second write to a shared object.
 
+### State-preserving notifications
+
+Use `@requires preservesState( this.notify )` on an isolated method that calls `this.notify()` immediately before `return this`. The class must declare an empty synchronous zero-argument placeholder. Every checked wrapper must repeat the same requirement on the same receiver.
+
+This is a caller obligation. If the application replaces the placeholder, its callback must return normally, preserve the modeled state of all objects including aliases and captured inputs, and leave the relevant method bindings unchanged. ProofScript does not analyze the replacement. A callback that mutates a modeled field or throws invalidates this assumption. The checker rejects a missing declaration, calls with arguments, and notifications earlier in the method.
+
 ### Check Three.js math contracts
 
 The [verification report](threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.

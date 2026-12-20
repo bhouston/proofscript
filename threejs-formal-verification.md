@@ -11,8 +11,9 @@ We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a
 | [5533c77](https://github.com/bhouston/three.js/tree/5533c7782393d1eb88f0c6d4f1e2ce5dbe19459c) |             301 / 556 | Array transfers, component switches, bounded loops, guarded writes and alias repairs             |
 | [654a2c3](https://github.com/bhouston/three.js/tree/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) |             311 / 556 | Harmonic sampling, angle conversions, normal and direction transforms, ray and sphere transforms |
 | [8c66767](https://github.com/bhouston/three.js/tree/8c667672d9df22571ce2b1945170a9d9ea3203ed) |             313 / 556 | Bounded active-view searches                                                                     |
+| [cd8a0dc](https://github.com/bhouston/three.js/tree/cd8a0dc9ee8f08a2a1f39c8d7e68accfd2f05ff8) |             323 / 556 | Quaternion updates with explicit callback effects                                                |
 
-At 8c66767, ProofScript verified **313 of 556 declarations (56.3%)** with zero diagnostics. The other 243 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
+At cd8a0dc, ProofScript verified **323 of 556 declarations (58.1%)** with zero diagnostics. The other 233 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
 
 A passing declaration satisfies its written postconditions for inputs meeting its preconditions under the model below. Some contracts verify a formula component by component. Stronger checks ask independent questions, such as whether interpolation returns its endpoint, whether a result lies in range or whether a method still works when an input doubles as the output. Proving the formula alone can miss all three.
 
@@ -83,6 +84,10 @@ This pass also added 77 postconditions across 11 matrix methods, including eleme
 ## Active camera counts
 
 `FrustumArray.containsPoint` and `intersectsSphere` now have verified contracts for a pool of two six-plane frustums with zero, one or two active views. The result must agree with the disjunction of the active views’ plane tests. A cached inactive view cannot change it. A negative verifier fixture deliberately scans the whole pool and fails this guarantee. No Three.js defect was found in these two methods. Larger pools and initialization from cameras remain outside these contracts.
+
+## Quaternion notifications
+
+Ten more quaternion methods, including multiplication in both orders, are verified subject to `@requires preservesState( this._onChangeCallback )`. The callback must return normally and preserve the modeled fields and method bindings. The empty prototype alone cannot establish this requirement because applications can replace it. The checker rejects wrappers that fail to carry the same obligation. These proofs say nothing about the correctness of arbitrary user callbacks.
 
 ## Related fixes on separate Three.js branches
 

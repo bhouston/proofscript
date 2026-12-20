@@ -1,3 +1,4 @@
+import { notification, notificationTag, isNotification } from './notifications.js';
 import { componentSwitch } from './component-switch.js';
 import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
@@ -247,7 +248,7 @@ export function mutationSource(
         }
         if (++calls > 128 || active.has(target)) throw new Error('Recursive or excessive method expansion');
         for (const tag of ts.getJSDocTags(target)) {
-          if (tag.tagName.text !== 'requires') continue;
+          if (tag.tagName.text !== 'requires' || notificationTag(tag)) continue;
           const check = scalar(expression(contract(tag), frame, 'callee'));
           obligation(receiver.type.name + '.' + fn.name.text, check);
         }
@@ -267,6 +268,7 @@ export function mutationSource(
   }
 
   function run(m: ts.MethodDeclaration, args: Scope): Value {
+    const notify = notification(m, active, (args.get('this') as Reference).root);
     active.add(m);
     const env = new Map(args);
     const temporaries = new Set<string>();
@@ -466,6 +468,7 @@ export function mutationSource(
         continue;
       if (!ts.isExpressionStatement(stmt)) throw new Error('Expected a straight-line method body');
       if (ts.isCallExpression(stmt.expression)) {
+        if (notify && isNotification(m, stmt, notify)) continue;
         expression(stmt.expression, env, 'body');
         continue;
       }
@@ -546,6 +549,7 @@ export function mutationSource(
     for (const tag of tags) {
       origin = tag.getStart();
       if (tag.tagName.text === 'requires') {
+        if (notificationTag(tag)) continue;
         const predicate = contract(tag);
         matrix.declare(predicate, objects);
         arrays.declare(predicate, objects);
@@ -580,6 +584,10 @@ export function mutationSource(
         postcondition: true,
         text: 'post$$assert(' + scalar(expression(contract(tag), scope, 'ensures')) + ');\n',
       });
+    }
+    for (const tag of tags) {
+      const key = notificationTag(tag);
+      if (key && fields.has(key)) throw new Error('Notification cannot also be a numeric field');
     }
   } catch (e) {
     return error(origin, (e as Error).message);
