@@ -239,7 +239,7 @@ In isolated float64 mode, a top-level function taking one `Array<number>` can sp
 ## Model receiver state
 
 - A field typed with an inline numeric record such as `@type {{start:number,count:number}}` supports writes to its named properties. Use `@returns {void}` on straight-line assignment methods and specify their final fields without `result`.
-- A constructor can declare typed data descriptors in `Object.defineProperties(this, ...)`. Mark a private three-coordinate constant with `/** @fixedXYZ */` only when its constructor stores the three literal arguments unchanged and no other code mutates or exposes it.
+- A constructor can declare typed data descriptors in `Object.defineProperties(this, ...)`. Mark a private constant with `/** @fixed x y z */` only when its constructor stores each literal argument unchanged in the named field, in order, and no other code mutates or exposes it. Name one field per constructor argument. `@fixedXYZ` is a legacy alias for `@fixed x y z`.
 - A requirement such as `@requires this.handler === null` allows the checker to skip a guarded branch beginning with `this.handler !== null`. Checked calls must preserve the restriction. A numeric optional parameter covers supplied numeric arguments, so a fallback for `undefined` remains outside the proof.
 
 ## Check bounded integer layout calculations

@@ -47,19 +47,26 @@ export function stridedStore(
   const layout = clauses.find((c) => c.kind === 'requires' && c.text.startsWith('stridedFloat64('));
   const shape = layout && args(layout.text, 'stridedFloat64');
   if (!shape || shape.length !== 5) throw new Error('Expected stridedFloat64(view, stride, offset, width, index)');
-  const [view, strideKey, offsetKey, widthText, index] = shape;
+  const [view, strideKey, offsetText, widthText, index] = shape;
+  // The offset may add integer parameters, such as a component column, to fields.
+  const offsetKeys = offsetText.split('+').map((k) => k.trim());
   const width = Number(widthText);
   if (!path.test(view) || !literal.test(widthText) || !Number.isSafeInteger(width) || width < 1 || !/^\w+$/.test(index))
     throw new Error('Invalid strided layout');
-  if (
-    [strideKey, offsetKey].some((k) => k === index || k === view || k === 'this.normalized') ||
-    view === 'this.normalized'
-  )
+  const names = new Set(method.parameters.map((p) => p.name.getText()));
+  const layoutParams = new Set([index, ...offsetKeys.filter((k) => /^[A-Za-z_]\w*$/.test(k) && names.has(k))]);
+  // `@requires this.flag === false` names a field whose guarded branch is dead.
+  const guardField = (c: (typeof clauses)[number]) => {
+    const field = c.kind === 'requires' ? /^(\S+)\s*===\s*false$/.exec(c.text)?.[1] : undefined;
+    return field && path.test(field) ? field : undefined;
+  };
+  const guards = new Set(clauses.map(guardField).filter((f) => f !== undefined));
+  if ([strideKey, ...offsetKeys].some((k) => k === index || k === view || guards.has(k)) || guards.has(view))
     throw new Error('Expected independent view and layout fields');
   const variables = new Map<string, string>();
   function metadata(key: string) {
     if (literal.test(key) && Number.isSafeInteger(Number(key))) return key + 'n';
-    if (!path.test(key) && key !== index) throw new Error('Expected an integer layout field or literal');
+    if (!path.test(key) && !layoutParams.has(key)) throw new Error('Expected an integer layout field or literal');
     const id = key.replaceAll('.', '$');
     if (!variables.has(key)) {
       variables.set(key, id);
@@ -69,7 +76,7 @@ export function stridedStore(
     return id;
   }
   const stride = metadata(strideKey),
-    offset = metadata(offsetKey),
+    offset = offsetKeys.length === 1 ? metadata(offsetKeys[0]) : '(' + offsetKeys.map(metadata).join(' + ') + ')',
     row = metadata(index) + ' * ' + stride;
   const start = '(' + row + ' + ' + offset + ')';
   const length = metadata(view + '.length');
@@ -86,11 +93,12 @@ export function stridedStore(
     )
       throw new Error('Expected simple numeric store parameters');
     values.add(p.name.text);
-    if (p.name.text !== index) params.set(p.name.text, numeric ?? 'number');
+    if (!layoutParams.has(p.name.text)) params.set(p.name.text, numeric ?? 'number');
     else if (numeric && !['NonNegativeInteger', 'int', 'float64'].includes(numeric))
       throw new Error('The layout index must admit all nonnegative safe integers');
   }
   if (!values.delete(index)) throw new Error('Expected a row index parameter');
+  for (const k of layoutParams) values.delete(k);
   const post = clauses.find((c) => c.kind === 'ensures' && c.text.startsWith('writesRow('));
   const rowArgs = post && args(post.text, 'writesRow');
   if (!rowArgs || rowArgs[0] !== view || rowArgs.length !== width + 1 || rowArgs.slice(1).some((v) => !values.has(v)))
@@ -106,7 +114,6 @@ export function stridedStore(
     // Disjoint buffers embed into the same address space without overlap.
     params.set('base$$', 'bigint');
   }
-  let unnormalized = false;
   for (const c of clauses) {
     if (c === layout || c === post || c === observe) continue;
     if (c.kind === 'ensures' && /^result\s*===\s*this$/.test(c.text)) continue;
@@ -120,7 +127,7 @@ export function stridedStore(
       requirements.push('base$$ === ' + metadata(shared[2]));
     else if (range && disjoint?.length === 2 && disjoint[0] === view && disjoint[1] === range[0])
       requirements.push('base$$ >= ' + length + ' || base$$ + ' + observedLength + ' <= 0n');
-    else if (/^this\.normalized\s*===\s*false$/.test(c.text)) unnormalized = true;
+    else if (guardField(c)) continue;
     else if (eq && variables.has(eq[1])) requirements.push(variables.get(eq[1]) + ' === ' + metadata(eq[2]));
     else throw new Error('Unsupported store precondition');
   }
@@ -136,7 +143,7 @@ export function stridedStore(
     }
     const key = n.getText();
     if (!variables.has(key)) throw new Error('Unsupported store address');
-    if (key !== index) effect(key, 'read');
+    if (path.test(key)) effect(key, 'read');
     return variables.get(key)!;
   }
   const statements = method.body!.statements;
@@ -146,13 +153,8 @@ export function stridedStore(
   let cell = 'old$$';
   let adjusted = false;
   for (const stmt of statements.slice(0, -1)) {
-    if (
-      unnormalized &&
-      ts.isIfStatement(stmt) &&
-      !stmt.elseStatement &&
-      stmt.expression.getText() === 'this.normalized'
-    ) {
-      effect('this.normalized', 'read');
+    if (ts.isIfStatement(stmt) && !stmt.elseStatement && guards.has(stmt.expression.getText())) {
+      effect(stmt.expression.getText(), 'read');
       continue;
     }
     if (!ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression))

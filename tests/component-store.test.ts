@@ -2,47 +2,95 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { test, expect } from 'vitest';
-import { verifyComponentStore, TypedStore } from '../packages/core/src/verify.js';
+import ts from 'typescript';
+import { afterAll, test, expect } from 'vitest';
+import { TypedStore, verify } from '../packages/core/src/verify.js';
 
 const owner = 'InterleavedBufferAttribute';
 const core = resolve('submodules/three.js/src/core');
 const load = (name: string) => import(pathToFileURL(join(core, name + '.js')).href);
-const file = join(core, owner + '.js');
+
 const layouts = [
   { length: 1, stride: 1, width: 1, offset: 0 },
   { length: 12, stride: 6, width: 3, offset: 1 },
   { length: 35, stride: 7, width: 2, offset: 5 },
 ];
 
-test('all complete rows and arbitrary untouched backing cells', async () => {
-  for (const name of [owner, 'BufferAttribute']) {
-    expect(await verifyComponentStore(join(core, name + '.js'), name)).toEqual({
-      verified: [name + '.setComponent'],
-      diagnostics: [],
-    });
-  }
-  for (const layout of layouts) expect((await verifyComponentStore(file, owner, layout)).diagnostics).toEqual([]);
-  for (const offset of [-1, 1, 0.5])
-    expect((await verifyComponentStore(file, owner, { ...layouts[0], offset })).diagnostics).toHaveLength(1);
+// A single-component store is a width-one strided row whose offset adds the
+// column parameter to the attribute offset.
+const dir = mkdtempSync(join(tmpdir(), 'component-store-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let cases = 0;
+function check(source: string) {
+  const path = join(dir, 'case' + ++cases + '.js');
+  writeFileSync(path, source);
+  return verify([path], { isolated: true, numericMode: 'float64' });
+}
+function setComponent(interleaved: boolean) {
+  const name = interleaved ? owner : 'BufferAttribute';
+  const file = join(core, name + '.js');
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  return source.statements
+    .filter(ts.isClassDeclaration)
+    .find((s) => s.name?.text === name)!
+    .members.find((m) => m.name?.getText() === 'setComponent')!
+    .getText();
+}
+function store(interleaved: boolean, body = setComponent(interleaved), extra = '') {
+  const view = interleaved ? 'this.data.array' : 'this.array';
+  const layout = interleaved
+    ? 'this.data.array, this.data.stride, this.offset + component'
+    : 'this.array, this.itemSize, component';
+  return `class Attribute {
+ /** @param {NonNegativeInteger} index
+  * @param {NonNegativeInteger} component
+  * @param {float64} value
+  * @requires stridedFloat64(${layout}, 1, index)
+  * @requires completeRow(${view})${extra}
+  * @requires this.normalized === false
+  * @writes ${view}
+  * @ensures result === this
+  * @ensures writesRow(${view}, value)
+  */
+ ${body}
+}`;
+}
+const fixed = ({ length, stride, offset, width }: (typeof layouts)[number]) => `
+  * @requires this.data.array.length === ${length}
+  * @requires this.data.stride === ${stride}
+  * @requires this.offset === ${offset}
+  * @requires component === ${width - 1}`;
+
+test.each([true, false])('all complete rows and arbitrary untouched backing cells (interleaved %s)', async (i) => {
+  expect(await check(store(i))).toEqual({ verified: ['Attribute.setComponent'], diagnostics: [] });
+});
+
+test('fixed layouts verify and impossible layouts are rejected', async () => {
+  for (const layout of layouts) expect((await check(store(true, undefined, fixed(layout)))).diagnostics).toEqual([]);
+  expect((await check(store(true, undefined, fixed({ ...layouts[0], offset: 1 })))).diagnostics[0]?.message).toBe(
+    'Unsatisfiable preconditions',
+  );
+  for (const offset of ['-1', '0.5'])
+    expect(
+      (await check(store(true, undefined, fixed(layouts[0]).replace('this.offset === 0', 'this.offset === ' + offset))))
+        .verified,
+    ).toEqual([]);
 });
 
 test('reject neighboring writes and arithmetic overflow even if canceled later', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'component-store-'));
-  try {
-    const mutant = join(dir, 'mutant.js');
-    const original = readFileSync(file, 'utf8');
-    const store = 'this.data.array[ index * this.data.stride + this.offset + component ] = value;';
-    for (const extra of [' + 1', ' + 9007199254740991 - 9007199254740991']) {
-      writeFileSync(mutant, original.replace(store, store.replace('component ]', 'component' + extra + ' ]')));
-      const report = await verifyComponentStore(mutant, owner, layouts[1]);
-      expect(report.diagnostics[0].counterexample).toHaveProperty('index');
-    }
-    writeFileSync(mutant, original.replace(store, store + ' this.data.array[0]=0;'));
-    expect((await verifyComponentStore(mutant, owner)).diagnostics[0].message).toContain('Unsupported');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+  const body = setComponent(true);
+  const target = 'this.data.array[ index * this.data.stride + this.offset + component ] = value;';
+  expect(body).toContain(target);
+  for (const extra of [' + 1', ' + 9007199254740991 - 9007199254740991']) {
+    const mutant = body.replace(target, target.replace('component ]', 'component' + extra + ' ]'));
+    const report = await check(store(true, mutant, fixed(layouts[1])));
+    expect(report.diagnostics[0]).toMatchObject({
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    });
   }
+  const second = await check(store(true, body.replace(target, target + ' this.data.array[0]=0;')));
+  expect(second.verified).toEqual([]);
 });
 
 test('bulk copies snapshot the source for identical, overlapping and disjoint views', () => {
@@ -116,30 +164,21 @@ test('compare rounded values and all neighboring elements with actual fork sette
 });
 
 test('layout validation distinguishes equivalent indexing from unsupported storage effects', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'layout-'));
-  try {
-    const path = join(dir, 'layout.js');
-    const declaration = `class BufferAttribute {
-      setComponent(index,component,value) {
+  const declaration = `setComponent(index,component,value) {
         if(this.normalized) value = this._normalize(value);
         this.array[(index * this.itemSize) + component - 0] = value;
         return this;
-      }
-    }`;
-    const check = async (text: string) => {
-      writeFileSync(path, text);
-      return verifyComponentStore(path, 'BufferAttribute');
-    };
-    expect(await check(declaration)).toEqual({ verified: ['BufferAttribute.setComponent'], diagnostics: [] });
-    for (const text of [
-      'class BufferAttribute {}',
-      declaration.replace('return this', 'return value'),
-      declaration.replace('this.array', 'this.other'),
-      declaration.replace('component - 0', 'component % 2'),
-      declaration.replace('this.itemSize', 'this.unknown'),
-    ])
-      expect((await check(text)).diagnostics[0].message).toContain('Unsupported setComponent');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+      }`;
+  expect(await check(store(false, declaration))).toEqual({ verified: ['Attribute.setComponent'], diagnostics: [] });
+  for (const text of [
+    declaration.replace('return this', 'return value'),
+    declaration.replace('this.array[', 'this.other['),
+    declaration.replace('component - 0', 'component % 2'),
+    declaration.replace('this.itemSize', 'this.unknown'),
+  ])
+    expect((await check(store(false, text))).verified).toEqual([]);
+  // Without the guard precondition the normalization branch is not skipped.
+  expect((await check(store(false, declaration).replace('@requires this.normalized === false', ''))).verified).toEqual(
+    [],
+  );
 });

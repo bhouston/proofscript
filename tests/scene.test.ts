@@ -61,3 +61,34 @@ test.each([
   expect(report.diagnostics).toHaveLength(1);
   expect(report.diagnostics[0]?.message).not.toBe('Postcondition failed');
 });
+
+test('@fixed names any number of fields and keeps @fixedXYZ as its legacy alias', async () => {
+  const generic = source.replace('@fixedXYZ', '@fixed x y z');
+  expect(await check(generic)).toEqual({ verified: ['Scene.translate'], diagnostics: [] });
+  // The named field order decides which argument each field keeps.
+  expect((await check(generic.replace('@fixed x y z', '@fixed y x z'))).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+  const pair = source
+    .replace('constructor(x,y,z){this.x=x;this.y=y;this.z=z;}', 'constructor(x,y){this.x=x;this.y=y;}')
+    .replace('this.x+=axis.x;this.y+=axis.y;this.z+=axis.z;', 'this.x+=axis.x;this.y+=axis.y;')
+    .replace('new Position(0,0,0)', 'new Position(0,0)')
+    .replace('@fixedXYZ', '@fixed x, y')
+    .replace('new Position(1,0,0)', 'new Position(1,0)')
+    .replace(/\n\s*\* @ensures Object\.is\(this\.position\.z[^\n]*/, '');
+  expect(await check(pair)).toEqual({ verified: ['Scene.translate'], diagnostics: [] });
+  expect((await check(pair.replace('new Position(1,0)', 'new Position(1,1)'))).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+  for (const [from, to] of [
+    ['@fixed x, y', '@fixed'],
+    ['@fixed x, y', '@fixed x'],
+    ['@fixed x, y', '@fixed x x'],
+    ['@fixed x, y', '@fixed x y\n * @fixedXYZ'],
+    ['new Position(1,0)', 'new Position(1,0,0)'],
+  ]) {
+    const report = await check(pair.replace(from, to));
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]?.message).not.toBe('Postcondition failed');
+  }
+});
