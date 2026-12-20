@@ -366,3 +366,12 @@ async function analyze(
   }
   return { ...report, outputs: report.diagnostics.length ? [] : outputs };
 }
+
+export {
+  verifyBounds,
+  type BoundContract,
+  type BoundResult,
+  type Binary64Domain,
+  type Binary64Range,
+  type NumericHazard,
+} from './bounds.js';

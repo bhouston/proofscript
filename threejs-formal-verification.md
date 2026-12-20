@@ -355,6 +355,19 @@ The [sequence patch](https://github.com/bhouston/three.js/pull/381) changes anno
 | [Generic callbacks](tests/three-growing-step.test.ts) | A consumer processed real `BufferAttribute.addUpdateRange` records. A step of `count² + 1` guarantees growth. Omitting the increment failed for zero count.                 | The consumer converts counts to bigint. This checks a client of the fork, not a callback implementation in Three.js.                                                                                  |
 | [Proof evidence](scripts/audit-three.ts)              | With finite endpoints and a non-NaN product, `damp` passes `t <= 1` to `lerp`. The only external assumption needed in a completed minimization was the `Math.exp` contract. | A temporary JSDoc change asks for that bound without restricting other uses of `lerp`. It establishes neither a lower bound nor a finite result. A timeout can leave the support marked conservative. |
 
+## Binary64 interval checks (#113)
+
+Run `pnpm exec tsx scripts/audit-bounds.ts` to compare ten matched arithmetic checks and exercise the pinned fork at a0914b2. The script reproduces both point-box failures below on Box2 and Box3. Both preserve the least positive and negative subnormal in the same test. The adapted correction computes the sum first and halves each operand separately only if the sum is nonfinite. The interval checker proves the corrected center equals the sole coordinate at all four inputs. Always halving first would round the least subnormal to zero.
+
+Two more adapted checks use Vector3 arithmetic. For x in [3, 3.000000000000001], y = 4 and z = 0, the length after normalization differs from 1 by at most 2⁻⁴⁰. For x in [1, 2], y in [2, 3] and z = 0, squared distance from the origin stays in [0, 16], sufficient for containment by a radius-4 sphere. The script also calls the fork at sample points. These are expression proofs and runtime tests, with no change to direct method coverage.
+
+| Local run with Node 26   | Elapsed | Proved | Refuted | Inconclusive |
+| ------------------------ | ------: | -----: | ------: | -----------: |
+| Interval API             |  5.3 ms |      8 |       2 |            0 |
+| Isolated binary64 solver |  27.1 s |      6 |       2 |            2 |
+
+Both checks refuted the original extreme-coordinate cases. This one run measures the ten API checks, including parsing and solver initialization. File generation and fork runtime calls are outside the timers. The solver verifies complete JSDoc fixtures and checks call obligations. The interval API checks expressions directly. Timing and timeouts depend on machine load.
+
 ## Open box failures
 
 Run `pnpm exec tsx scripts/audit-three.ts` from the RattleScript root. The audit verifies a record-valued reference calculation for the three specific segments below, then compares its emitted JavaScript with calls to the actual fork. It prints discrepancies so that fixes can be retested without requiring a known bug to persist. These are runtime reproductions with a bounded reference proof. The general Three.js methods have no such proof.
