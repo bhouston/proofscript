@@ -1,0 +1,10 @@
+// Count the bytes left for a binding, capped by the device's storage binding limit.
+export function storageBindingSize(buffer: GPUBuffer, offset: number, limits: GPUSupportedLimits): number
+  requires 0 <= offset && offset <= buffer.size;
+  ensures 0 <= result && offset + result <= buffer.size;
+  ensures result <= limits.maxStorageBufferBindingSize;
+  ensures result === buffer.size - offset || result === limits.maxStorageBufferBindingSize;
+{
+  const remaining = buffer.size - offset;
+  return remaining < limits.maxStorageBufferBindingSize ? remaining : limits.maxStorageBufferBindingSize;
+}

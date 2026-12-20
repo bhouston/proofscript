@@ -225,7 +225,7 @@ export function clampUnit(x: number): number
 
 In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](examples/float64/reciprocal.js) for JSDoc examples.
 
-- Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. Float mode loads the ES pack automatically.
+- Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. Float mode loads the ES pack automatically. In executable code, `Math.sqrt(x)` requires `x >= 0` and guarantees a nonnegative result.
 - For unannotated functions, `--float64` currently rejects remainder, other Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. A solver timeout produces a diagnostic.
 - With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.
 
@@ -296,8 +296,10 @@ pnpm proofscript build --contracts es,dom,node --outDir build/platform examples/
 | Pack                              | Modeled subset                                                                    | Example                                                 |
 | --------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | [es](contracts/es/index.d.ts)     | Math, Number, typed arrays, ArrayBuffer and DataView                              | [Clamp a color adjustment](examples/platform/pixel.pts) |
-| [dom](contracts/dom/index.d.ts)   | Canvas, image, video and WebGL dimensions, collection lengths, HTTP status        | [Align an image](examples/platform/canvas.pts)          |
+| [dom](contracts/dom/index.d.ts)   | Canvas and media dimensions, collections, HTTP status, WebGL and WebGPU           | [Size a GPU binding](examples/platform/webgpu.pts)      |
 | [node](contracts/node/index.d.ts) | Buffer indexing, bounds, signed and unsigned integer decoding in both byte orders | [Read a 24-bit value](examples/platform/buffer.pts)     |
+
+[Method contracts](contracts/README.md#specify-allowed-method-arguments) let you declare allowed arguments with `@requires` and return guarantees with `@ensures`. The verifier checks each call using the caller's preconditions and control flow. For example, [drawTriangle](examples/platform/draw.pts) verifies the viewport dimensions and drawing mode before issuing WebGL commands.
 
 For your own API, pass a path such as `--contracts ./sensor.d.ts`. Only the documented declaration subset is supported. Review these assumptions as carefully as the code. An inaccurate pack can invalidate a proof.
 

@@ -42,14 +42,6 @@ dimensions including `videoWidth` and `videoHeight`.
 [The square crop example](../examples/platform/video.pts) uses the decoded frame size.
 The element's layout may differ.
 
-[WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and
-[WebGL 2](https://registry.khronos.org/webgl/specs/latest/2.0/) expose
-`drawingBufferWidth` and `drawingBufferHeight` as nonnegative sizes of
-type `GLsizei`, a signed 32-bit integer. The pack permits zero and makes
-no assumption that the drawing buffer matches the canvas.
-[The pixel count example](../examples/platform/viewport.pts) bounds each
-dimension before multiplying to keep the area within the safe integer range.
-
 Other supported fields include the following.
 
 - [NodeList and HTMLCollection](https://dom.spec.whatwg.org/#old-style-collections)
@@ -60,6 +52,51 @@ Other supported fields include the following.
   The model permits 0 through 65,535, including zero for an unavailable status.
   [XMLHttpRequest.readyState](https://xhr.spec.whatwg.org/#the-readystate-attribute)
   ranges from 0 through 4.
+
+### WebGL and WebGPU
+
+Use the same `dom` pack for both APIs.
+
+```sh
+pnpm check --contracts dom examples/platform/draw.pts examples/platform/webgpu.pts
+```
+
+[WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and
+[WebGL 2](https://registry.khronos.org/webgl/specs/latest/2.0/) expose
+`drawingBufferWidth` and `drawingBufferHeight` as nonnegative sizes of
+type `GLsizei`, a signed 32-bit integer. The pack permits zero and makes
+no assumption that the drawing buffer matches the canvas.
+[The pixel count example](../examples/platform/viewport.pts) bounds each
+dimension before multiplying to keep the area within the safe integer range.
+
+The pack also gives exact values for selected context constants such as
+`gl.TRIANGLES`, `gl.RGBA` and WebGL 2's `gl.INVALID_INDEX`. It models
+`WebGLActiveInfo.size` and `.type`, plus the range and precision fields of
+`WebGLShaderPrecisionFormat`.
+
+For [WebGPU](https://www.w3.org/TR/webgpu/), pass objects such as
+`GPUTexture`, `GPUBuffer` and `GPUSupportedLimits` directly to verified functions.
+For example, pass `device.limits` from the caller.
+[The storage binding example](../examples/platform/webgpu.pts) caps the
+remaining bytes in a buffer at `limits.maxStorageBufferBindingSize`.
+
+The pack covers texture dimensions, mip and sample counts, buffer sizes,
+usage flags, device limits, query counts, adapter subgroup sizes and shader
+compilation message locations. Unsigned 32-bit fields allow 0 through
+4,294,967,295. For 64-bit fields (buffer and binding sizes and compilation
+message locations), the caller must supply values within JavaScript's safe
+integer range. Only use fields exposed by the target browser.
+
+[The drawing example](../examples/platform/draw.pts) sets a viewport and
+draws one triangle. ProofScript checks signed 32-bit coordinates and nonnegative
+signed 32-bit sizes for `viewport` and `scissor`. For `drawArrays`, it checks
+the seven primitive modes and nonnegative signed 32-bit values for `first` and
+`count`. For `GPUComputePassEncoder.dispatchWorkgroups(x, y, z)`, supply all
+three dimensions. The pack uses 0 through 65,535 per dimension, a portable
+subset of the [WebGPU limits](https://www.w3.org/TR/webgpu/#limits).
+
+These checks cover the declared arguments. The caller must still provide the
+right GPU state, pipelines, vertex data, alignment and live resources.
 
 ## Node buffers
 
@@ -77,6 +114,12 @@ require an explicit integer offset. Each call must satisfy
 | [readInt8](https://nodejs.org/api/buffer.html#bufreadint8offset)                                                                                   |              1 |                     −128 to 127 |
 | [readInt16LE](https://nodejs.org/api/buffer.html#bufreadint16leoffset), [readInt16BE](https://nodejs.org/api/buffer.html#bufreadint16beoffset)     |              2 |               −32,768 to 32,767 |
 | [readInt32LE](https://nodejs.org/api/buffer.html#bufreadint32leoffset), [readInt32BE](https://nodejs.org/api/buffer.html#bufreadint32beoffset)     |              4 | −2,147,483,648 to 2,147,483,647 |
+
+[readUIntLE](https://nodejs.org/api/buffer.html#bufreaduintleoffset-bytelength)
+and [readUIntBE](https://nodejs.org/api/buffer.html#bufreaduintbeoffset-bytelength)
+accept an offset and a byte length from 1 through 6. The verifier checks that
+all bytes fit and bounds the result by the selected width. Only the fixed-width
+readers above model the exact value from the underlying bytes.
 
 As a [Uint8Array subclass](https://nodejs.org/api/buffer.html#buffer),
 a Buffer also supports indexed reads with values from 0 to 255. ProofScript
@@ -112,6 +155,58 @@ interface Sensor {
   and the matching signed or unsigned range. DataView uses `@encoding view`.
   Encoded reads and indexed elements are also available in proof expressions. Forwarding
   the platform object to another function is unsupported.
+
+### Specify allowed method arguments
+
+Add a method to an ambient interface in a pack. Each `@requires` is an
+obligation for the caller. After proving those obligations, ProofScript can
+use each `@ensures` as a trusted fact about the return value.
+
+```ts
+interface WindowReader {
+  /** @range 0 65535 */
+  readonly length: number;
+
+  /**
+   * @requires 0 <= start && start <= end
+   * @requires end <= this.length
+   * @ensures result === end - start
+   */
+  span(start: number, end: number): number;
+}
+```
+
+A caller can establish the bounds using its own preconditions or control flow.
+
+```text
+export function remaining(reader: WindowReader, start: number): number
+  requires 0 <= start && start <= reader.length;
+  ensures 0 <= result && result <= reader.length;
+{
+  return reader.span(start, reader.length);
+}
+```
+
+Removing the caller's `requires` makes the check fail at `reader.span`.
+The verifier reports a counterexample when it finds one.
+
+- Put at least one clause on the method, one expression per JSDoc line.
+  Use named, required `number`, `boolean` or `bigint` parameters. Return a scalar
+  or use `void` for commands with only preconditions. Overloads are unsupported.
+- Refer to parameters by name, fields as `this.field`, and the return value as
+  `result` in postconditions. Scalar literals, arithmetic, comparisons, boolean
+  operators and conditional expressions follow ProofScript's usual rules.
+  Calls and indexing inside these clauses are unsupported.
+- Call methods directly in executable code. Each call gets a fresh result.
+  Store it in a local to reuse it or check an assertion about it. A `void`
+  entry point can have preconditions and early returns.
+- Instance methods use safe-integer mode. Static methods on `Math` and
+  `NumberConstructor` can instead opt into floating-point mode with a
+  separate `@float64` tag, as in the [ES pack](es/index.d.ts).
+- Calls must preserve every modeled field and byte, including through aliases.
+  Effects outside this model, such as recording GPU commands, are allowed.
+  A method's declared return type and postconditions must hold for every
+  permitted input. Inconsistent guarantees can invalidate later proofs.
 
 Review packs as trusted code. Supply objects with stable fields, stable contents, ordinary
 side-effect-free reads, and no detached or changing backing storage. A

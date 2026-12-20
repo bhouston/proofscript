@@ -1,0 +1,120 @@
+import ts from 'typescript';
+import type { Expr, Location, Sort } from './ir.js';
+
+const binaryOperators = {
+  [ts.SyntaxKind.PlusToken]: '+',
+  [ts.SyntaxKind.MinusToken]: '-',
+  [ts.SyntaxKind.AsteriskToken]: '*',
+  [ts.SyntaxKind.SlashToken]: '/',
+  [ts.SyntaxKind.PercentToken]: '%',
+  [ts.SyntaxKind.LessThanToken]: '<',
+  [ts.SyntaxKind.LessThanEqualsToken]: '<=',
+  [ts.SyntaxKind.GreaterThanToken]: '>',
+  [ts.SyntaxKind.GreaterThanEqualsToken]: '>=',
+  [ts.SyntaxKind.EqualsEqualsEqualsToken]: '===',
+  [ts.SyntaxKind.ExclamationEqualsEqualsToken]: '!==',
+  [ts.SyntaxKind.AmpersandAmpersandToken]: '&&',
+  [ts.SyntaxKind.BarBarToken]: '||',
+} as const;
+
+export interface Typed {
+  expr: Expr;
+  sort: Sort;
+}
+
+type Numeric = 'number' | 'float64' | 'float32';
+export function numeric(sort: Sort): sort is Numeric {
+  return sort === 'number' || sort === 'float64' || sort === 'float32';
+}
+
+export function convert(
+  value: Typed,
+  sort: Sort,
+  node: ts.Node,
+  fail: (node: ts.Node, message: string) => never,
+): Expr {
+  if (value.sort === sort || (value.sort === 'float32' && sort === 'float64')) return value.expr;
+  if (!numeric(value.sort) || !numeric(sort)) fail(node, `Expected ${sort}, got ${value.sort}`);
+  return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
+}
+// Keep scalar operators and sort checks identical in source and pack predicates.
+export function scalar(
+  node: ts.Expression,
+  loc: Location,
+  float64: boolean,
+  mixed: boolean,
+  expression: (node: ts.Expression) => Typed,
+  fail: (node: ts.Node, message: string) => never,
+): Typed | undefined {
+  function common(a: Sort, b: Sort, node: ts.Node): Sort {
+    if (a === b) return a;
+    if (numeric(a) && numeric(b)) return 'float64';
+    fail(node, `Expected ${a}, got ${b}`);
+  }
+
+  function expected(child: ts.Expression, sort: Sort) {
+    return convert(expression(child), sort, child, fail);
+  }
+  if (ts.isParenthesizedExpression(node)) return expression(node.expression);
+  if (ts.isBigIntLiteral(node)) {
+    return {
+      sort: 'bigint',
+      expr: { loc, kind: 'literal', value: BigInt(node.text.slice(0, -1)) },
+    };
+  }
+  if (ts.isNumericLiteral(node)) {
+    const value = Number(node.text);
+    if (!float64 && !Number.isSafeInteger(value)) fail(node, 'Only safe integer literals are supported. Try --float64');
+    const raw = node.getText().replaceAll('_', '');
+    const integral = /^(?:[0-9]+|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+)$/.test(raw);
+    if (mixed && integral && (!Number.isFinite(value) || BigInt(raw) !== BigInt(value)))
+      fail(node, 'Integer literal loses precision in binary64. Use bigint or an explicitly rounded value');
+    const floating = float64 && (!mixed || !integral || !Number.isSafeInteger(value));
+    return { sort: floating ? 'float64' : 'number', expr: { loc, kind: 'literal', value, floating } };
+  }
+  if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
+    return {
+      sort: 'boolean',
+      expr: { loc, kind: 'literal', value: node.kind === ts.SyntaxKind.TrueKeyword },
+    };
+  }
+  if (ts.isPrefixUnaryExpression(node)) {
+    const { sort, expr: operand } = expression(node.operand);
+    const op = ts.tokenToString(node.operator);
+    if (sort === 'boolean' ? op !== '!' : op !== '-') fail(node, 'Unsupported unary operation');
+    return { sort, expr: { loc, kind: 'unary', op: op!, operand } };
+  }
+  if (ts.isBinaryExpression(node)) {
+    const op = binaryOperators[node.operatorToken.kind as keyof typeof binaryOperators];
+    if (!op) fail(node.operatorToken, 'Unsupported binary operator');
+    const a = expression(node.left),
+      b = expression(node.right);
+    let sort = common(a.sort, b.sort, node);
+    if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
+      fail(node, `Invalid operands for ${op}`);
+    }
+    if (op === '%' && numeric(sort))
+      fail(
+        node,
+        float64 ? 'Unsupported float64 remainder' : 'Unsupported division or remainder on numbers. Use bigint',
+      );
+    if (op === '/' && sort === 'number' && !mixed)
+      fail(node, 'Unsupported division or remainder on numbers. Use bigint');
+    if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
+    const left = convert(a, sort, node.left, fail),
+      right = convert(b, sort, node.right, fail);
+    return {
+      sort: op === '+' || op === '-' || op === '*' || op === '/' || op === '%' ? sort : 'boolean',
+      expr: { loc, kind: 'binary', op, left, right },
+    };
+  }
+  if (ts.isConditionalExpression(node)) {
+    const test = expected(node.condition, 'boolean');
+    const a = expression(node.whenTrue),
+      b = expression(node.whenFalse);
+    const sort = common(a.sort, b.sort, node);
+    const yes = convert(a, sort, node.whenTrue, fail),
+      other = convert(b, sort, node.whenFalse, fail);
+    return { sort, expr: { loc, kind: 'conditional', test, yes, else: other } };
+  }
+}
