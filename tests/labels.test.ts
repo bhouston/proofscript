@@ -85,3 +85,8 @@ test('prints the name in both CLI formats', () => {
   const json = spawnSync(process.execPath, [...args, '--json'], { encoding: 'utf8' });
   expect(JSON.parse(json.stdout).diagnostics[0].clause).toBe('grows');
 }, 15000);
+
+test('recognizes a numeric limit after the label', async () => {
+  const path = fixture('function bound(): number ensures limit: Uint8.MAX_VALUE === result; { return 0; }');
+  expect((await verify([path])).diagnostics[0]).toMatchObject({ clause: 'limit', message: 'Postcondition failed' });
+});

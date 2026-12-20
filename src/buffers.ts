@@ -1,3 +1,4 @@
+import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
 import type { Methods } from './methods.js';
@@ -12,7 +13,7 @@ function parse(tag: ts.JSDocTag) {
   const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
   if (!singleExpression(text) || text.includes('$') || !/^\s+/.test(raw) || !raw.trimStart().startsWith(text))
     throw new Error('Expected a buffer contract expression');
-  const file = ts.createSourceFile('buffer.js', '(' + text + ')', ts.ScriptTarget.ES2022, true);
+  const file = ts.createSourceFile('buffer.js', '(' + expandLimits(text) + ')', ts.ScriptTarget.ES2022, true);
   const line = file.statements[0];
   if (
     (file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length ||

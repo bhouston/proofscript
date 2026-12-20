@@ -70,7 +70,7 @@ For example, a negative index counts from the end. The precondition rules out an
 ```ts
 export function lastSample(samples: Int16Array): number
   requires samples.length > 0;
-  ensures -32768 <= result && result <= 32767;
+  ensures Int16.MIN_VALUE <= result && result <= Int16.MAX_VALUE;
 {
   return samples.at(-1);
 }

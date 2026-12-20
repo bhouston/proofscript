@@ -1,3 +1,4 @@
+import { expandLimits } from './numeric-limits.js';
 import { singleExpression } from './contract-expression.js';
 import ts from 'typescript';
 import { isolate } from './isolated.js';
@@ -92,7 +93,15 @@ export function annotate(
     return { ...parsed, original: (d) => labeled(parsed.original(d)) };
   }
   if (!unbound.size) return;
-  const spans: { start: number; end: number; tag: number; expression: number; origin: number; length: number }[] = [];
+  const spans: {
+    start: number;
+    end: number;
+    tag: number;
+    expression: number;
+    origin: number;
+    length: number;
+    offsets: number[];
+  }[] = [];
   let cursor = 0;
   let text = '';
   for (const fn of source.statements) {
@@ -115,14 +124,17 @@ export function annotate(
       text += prefix + kind + '(';
       if (kind === 'ensures') text += '/** @param {ReturnType<typeof ' + fn.name.text + '>} result */ (result) => ';
       const expression = text.length;
-      text += expr + ');';
+      const offsets: number[] = [];
+      const expanded = expandLimits(expr, offsets);
+      text += expanded + ');';
       spans.push({
         start,
         end: text.length,
         tag: tag.getStart(),
         expression,
         origin: tag.tagName.end + leading.length,
-        length: expr.length,
+        length: expanded.length,
+        offsets,
       });
     }
   }
@@ -146,7 +158,7 @@ export function annotate(
         if (offset < span.start) break;
         if (offset < span.end) {
           const delta = offset - span.expression;
-          origin = delta >= 0 && delta < span.length ? span.origin + delta : span.tag;
+          origin = delta >= 0 && delta < span.length ? span.origin + (span.offsets[delta] ?? delta) : span.tag;
           break;
         }
         origin -= span.end - span.start;
