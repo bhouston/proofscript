@@ -237,7 +237,7 @@ async function analyze(
     return source;
   });
   const libs = loadLibraries(declarations);
-  const index = assumptions && declarationIndex(declarations);
+  const trustedIndex = assumptions && declarationIndex(declarations);
   const guarded = new Map<string, Fn[]>();
   for (const group of groups(program, files)) {
     const sources: ts.SourceFile[] = [];
@@ -279,8 +279,8 @@ async function analyze(
     const display = (name: string) =>
       config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
     report.verified.push(...checked.verified.map(display));
-    if (assumptions && index) {
-      for (const item of collectAssumptions(checked.verified, signatures, libs, index, !!config.isolated)) {
+    if (assumptions && trustedIndex) {
+      for (const item of collectAssumptions(checked.verified, signatures, libs, trustedIndex, !!config.isolated)) {
         const parsed = native.get(item.file) ?? js.get(item.file);
         const { file, line, column } = parsed?.original({ ...item, message: '' }) ?? item;
         assumptions.push({ ...item, file, line, column, name: display(item.name), callees: item.callees.map(display) });
