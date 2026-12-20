@@ -10,7 +10,7 @@ import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic }
 import { init, type Context, type Bool, type Arith, type Model, type FP } from 'z3-solver';
 
 let context: Promise<Context> | undefined;
-function getContext() {
+export function getContext() {
   return (context ??= init().then(({ Context }) => new Context('main')));
 }
 
