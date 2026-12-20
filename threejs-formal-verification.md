@@ -219,6 +219,45 @@ ProofScript reads the imported angle conversion constant and treats tangent as a
 
 For `startAt` the checker models numeric fields, excluding an initially null start time. Wider symbolic length claims for `getValueSize` timed out. The checked case describes a two-key vector track. Both mixer proofs assume a stable 15-cell Float64Array and source offset zero. The destination begins at 3 for ordinary mixing and 12 for additive mixing. Each contract checks three updated cells and twelve unchanged cells. An overlapping copy in a negative checker fixture violated the original-value contract. This establishes that the checker observes write order. We found no corresponding violation in the two checked mixer layouts.
 
+### Second wave outside math
+
+At [fe7b821](https://github.com/bhouston/three.js/tree/fe7b82131b5d96c7e8052ec08293e0cfb0b95b2b), the combined non-math coverage reached **40 of 3,241 functions and methods** with 183 postconditions, plus **6 of 359 accessors** with 8 postconditions. Accessors have a separate denominator so that the earlier method counts remain comparable.
+
+| New file                        | Verified / total  | Postconditions | What was checked                                                                |
+| ------------------------------- | ----------------- | -------------- | ------------------------------------------------------------------------------- |
+| `core/BufferAttribute.js`       | 13 / 31 methods   | 117            | Selected values, receiver identity and all eight cells after each operation     |
+| `extras/core/Interpolations.js` | 10 / 10 functions | 13             | Exact endpoints of three exported curves and formulas for seven basis functions |
+| `lights/PointLight.js`          | 2 / 2 accessors   | 2              | Power and intensity conversion formulas                                         |
+| `lights/SpotLight.js`           | 2 / 2 accessors   | 2              | Power and intensity conversion formulas                                         |
+| `lights/RectAreaLight.js`       | 2 / 2 accessors   | 4              | Overflow handling and preservation of both dimensions                           |
+
+The attribute contracts assume a stable Float64Array with two four-component vertices, index 1 and normalization disabled. Generic component access selects component 2. The checks cover reads, scalar writes, and XY, XYZ and XYZW writes. No neighboring component was corrupted under those assumptions. Float32 rounding, normalization and arbitrary strides still need separate proofs.
+
+### Spline cancellation and signed zero
+
+We asked whether the original `CatmullRom(t, p0, p1, p2, p3)` always returns the exact selected control point at each endpoint. ProofScript rejected the claim even with small finite inputs.
+
+| Arguments             | Original result     | Required result |
+| --------------------- | ------------------- | --------------- |
+| `(1, 0, 1, 0.1, 0)`   | 0.09999999999999987 | 0.1             |
+| `(1, 0, 1e16, 1, 0)`  | 4                   | 1               |
+| `(0, 0, 1e308, 0, 0)` | NaN                 | 1e308           |
+
+At the upper endpoint, rounding prevents the cubic terms from cancelling exactly. At the lower endpoint, overflow creates an infinite coefficient that is multiplied by zero. The quadratic and cubic Bézier functions also lost the sign of a first control point of −0 when the remaining points were 1 and `t` was zero. ProofScript established a result of +0 for both. This difference is observable with `Object.is` and reciprocal arithmetic.
+
+The fork now returns the corresponding control point directly at zero and one. Both endpoint contracts pass for each exported function. The interior calculations are unchanged. There is no proof of a general interpolation error bound.
+
+### Rectangular light power overflow
+
+A formula contract alone would allow the original intermediate overflow. We checked the actual getter and setter against independently arranged finite expressions. The checker confirmed both original results and both repaired values.
+
+| Operation and finite inputs                              | Original     | Verified repair   |
+| -------------------------------------------------------- | ------------ | ----------------- |
+| Read power with intensity 1e308, width 2 and height 0.25 | +Infinity    | `5e307 * Math.PI` |
+| Set power to 1e308 with width 1e308 and height 2         | Intensity +0 | `0.5 / Math.PI`   |
+
+In the getter the product of intensity and width overflowed before height could reduce it. The repair multiplies the dimensions first when that intermediate overflows for finite factors. In the setter the area conversion factor overflowed and the division yielded zero. The repair divides by π and then each dimension in sequence when the scale overflows for finite inputs. The ordinary finite path keeps its operation order. The independent checks run in `pnpm check:three` alongside the interpolation cases, without counting the same declarations twice. Neither repair proves accuracy for every magnitude or eliminates underflow.
+
 ## Reproduce the checks
 
 From the ProofScript repository root, use the pinned submodule and run the source checker.

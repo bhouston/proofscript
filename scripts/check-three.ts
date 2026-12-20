@@ -27,13 +27,15 @@ if (process.argv[2] === '--batch') {
 
 function checkGroup(root: string, label: string, paths: string[]) {
   let postconditions = 0;
+  let totalAccessors = 0;
+  let accessorConditions = 0;
   const files: string[] = [];
   const expected: string[] = [];
   let total = 0;
   for (const path of paths) {
     const start = total,
-      previous = expected.length,
       before = postconditions;
+    let tagged = 0;
     const file = join(root, path);
     const text = readFileSync(file, 'utf8');
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true);
@@ -41,19 +43,31 @@ function checkGroup(root: string, label: string, paths: string[]) {
     for (const statement of source.statements) {
       const owner = ts.isClassDeclaration(statement) ? statement : undefined;
       for (const node of owner?.members ?? [statement]) {
+        if ((ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) && node.body) {
+          totalAccessors++;
+          const count = ts.getJSDocTags(node).filter((tag) => tag.tagName.text === 'ensures').length;
+          if (count) {
+            accessorConditions += count;
+            const kind = ts.isGetAccessorDeclaration(node) ? 'get' : 'set';
+            expected.push(owner!.name?.text + '.' + kind + '.' + node.name.getText());
+            console.log(`Contract in ${path}: ${kind} ${node.name.getText()}, ${count} postconditions`);
+          }
+          continue;
+        }
         if (!(ts.isMethodDeclaration(node) || ts.isFunctionDeclaration(node)) || !node.body) continue;
         total++;
         const count = ts.getJSDocTags(node).filter((tag) => tag.tagName.text === 'ensures').length;
         if (count) {
+          tagged++;
           postconditions += count;
           const prefix = owner ? owner.name?.text + '.' : '';
           expected.push(prefix + node.name?.getText());
         }
       }
     }
-    if (previous !== expected.length)
+    if (before !== postconditions)
       console.log(
-        `Contracts in ${path}: ${expected.length - previous}/${total - start} declarations, ${postconditions - before} postconditions`,
+        `Contracts in ${path}: ${tagged}/${total - start} declarations, ${postconditions - before} postconditions`,
       );
   }
   if (!expected.length) throw new Error('No postconditions found. Check out the annotated Three.js branch.');
@@ -76,7 +90,9 @@ function checkGroup(root: string, label: string, paths: string[]) {
     console.error(`${relative(process.cwd(), d.file)}:${d.line}:${d.column}  ${d.message}`);
     if (d.counterexample) console.error(d.abstract ? 'Abstract model' : 'Counterexample', d.counterexample);
   }
-  const count = report.verified.length;
+  const accessors = report.verified.filter((name) => /\.(get|set)\./.test(name)).length;
+  console.log(`${label} (${accessorConditions} postconditions): ${accessors}/${totalAccessors} accessors verified`);
+  const count = report.verified.length - accessors;
   console.log(
     `${label} (${postconditions} postconditions): ${count}/${total} functions and methods verified (${((100 * count) / total).toFixed(1)}%), ${report.diagnostics.length} diagnostics`,
   );

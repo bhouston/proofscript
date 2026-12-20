@@ -134,3 +134,69 @@ test.each([
 ])('rejects unsupported in-place mutation %s -> %s', async (from, to) => {
   expect((await check(inPlace.replace(from, to))).verified).toEqual([]);
 });
+
+const vertex = `class Vertex {
+  /** @type {string} */
+  label;
+  /** @param {number} i
+   * @param {number} x
+   * @requires float64View(this.data)
+   * @requires this.data.length === 4
+   * @requires this.stride === 2
+   * @requires this.normalized === false
+   * @requires i === 1
+   * @ensures result === this
+   * @ensures Object.is(this.data[2],x)
+   * @ensures Object.is(this.data[3],old(this.data[3]))
+   */
+  set(i,x) {
+    i *= this.stride;
+    if(this.normalized) x=this.normalize(x);
+    this.data[i]=x;
+    return this;
+  }
+}`;
+
+test('proves a single-view write, receiver identity and preservation of the neighboring cell', async () => {
+  expect(await check(vertex)).toEqual({ verified: ['Vertex.set'], diagnostics: [] });
+  for (const change of ['this.data[i+1]=x;', 'this.data[i]=x; this.data[i+1]=x;'])
+    expect((await check(vertex.replace('this.data[i]=x;', change))).diagnostics[0]?.message).toBe(
+      'Postcondition failed',
+    );
+});
+
+test('single-view reads capture the cell at the point of the read', async () => {
+  const read = vertex
+    .replace('result === this', 'Object.is(result,old(this.data[2]))')
+    .replace('this.data[i]=x;', 'let y=this.data[i]; this.data[i]=x;')
+    .replace('return this;', 'return y;');
+  expect((await check(read)).diagnostics).toEqual([]);
+  expect((await check(read.replace('return y;', 'return this.data[i];'))).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+});
+
+test.each([
+  ['@requires this.normalized === false', ''],
+  ['if(this.normalized)', 'if(this.other)'],
+  ['this.data[i]=x;', 'this.data[i+2]=x;'],
+  ['i *= this.stride;', 'i *= x;'],
+  ['result === this', 'result.length === 0'],
+  ['return this;', 'return this.data;'],
+  ['this.normalized === false', 'this.stride === false'],
+  ['@requires i === 1', '@requires this.label === 2\n   * @requires i === 1'],
+])('rejects unsafe single-view expressions %s -> %s', async (from, to) => {
+  expect((await check(vertex.replace(from, to))).verified).toEqual([]);
+});
+
+test('old indices use the input parameter before offset multiplication', async () => {
+  const read = vertex
+    .replace('result === this', 'Object.is(result,old(this.data[i]))')
+    .replace('i *= this.stride;', 'const first=this.data[i]; i *= this.stride;')
+    .replace('return this;', 'return first;');
+  expect((await check(read)).diagnostics).toEqual([]);
+  expect((await check(read.replace('this.data[i]; i *=', 'this.data[2]; i *='))).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+  expect((await check(vertex.replace('result === this', 'result[0] === 0'))).verified).toEqual([]);
+});

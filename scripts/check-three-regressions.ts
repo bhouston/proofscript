@@ -7,7 +7,7 @@ import { verify } from '../src/verify.js';
 // queries let the solver propagate the exact inputs before bit-blasting.
 const path = 'submodules/three.js/src/math/interpolants/LinearInterpolant.js';
 const source = readFileSync(path, 'utf8');
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-interval-'));
+const dir = mkdtempSync(join(tmpdir(), 'proofscript-three-'));
 try {
   for (const [time, expected] of [
     [-5e307, 0.25],
@@ -38,6 +38,34 @@ try {
       throw new Error(`Interpolation at ${time} failed: ${JSON.stringify(report)}`);
     console.log(`✓ LinearInterpolant.interpolate_ at ${time} yields ${expected} in component zero`);
   }
+
+  const light = readFileSync('submodules/three.js/src/lights/RectAreaLight.js', 'utf8');
+  const getter = light.replace(
+    /\* @snapshot\b(?:(?!\*\/)[^])*(?=\*\/\s*get power\s*\()/,
+    `* @requires Object.is( this.intensity, 1e308 )
+     * @requires Object.is( this.width, 2 )
+     * @requires Object.is( this.height, 0.25 )
+     * @ensures Object.is( result, 5e307 * Math.PI )
+     `,
+  );
+  const both = getter.replace(
+    /\* @snapshot\b(?:(?!\*\/)[^])*(?=\*\/\s*set power\s*\()/,
+    `* @requires Object.is( power, 1e308 )
+     * @requires Object.is( this.width, 1e308 )
+     * @requires Object.is( this.height, 2 )
+     * @ensures Object.is( this.intensity, 0.5 / Math.PI )
+     `,
+  );
+  if (getter === light || both === getter) throw new Error('Missing RectAreaLight power contract');
+  const file = join(dir, 'RectAreaLight.js');
+  writeFileSync(file, both);
+  const report = await verify([file], { isolated: true, numericMode: 'float64' });
+  if (
+    report.diagnostics.length ||
+    !['RectAreaLight.get.power', 'RectAreaLight.set.power'].every((name) => report.verified.includes(name))
+  )
+    throw new Error(`RectAreaLight power checks failed: ${JSON.stringify(report)}`);
+  console.log('✓ RectAreaLight power getter and setter preserve the two finite overflow cases');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

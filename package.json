@@ -28,7 +28,7 @@
     "test": "vitest run",
     "check": "tsx src/cli.ts check",
     "proofscript": "tsx src/cli.ts",
-    "check:three": "tsx scripts/check-three.ts && tsx scripts/check-interpolation.ts",
+    "check:three": "tsx scripts/check-three.ts && tsx scripts/check-three-regressions.ts",
     "prepack": "pnpm build",
     "format": "oxfmt .",
     "lint": "oxlint .",

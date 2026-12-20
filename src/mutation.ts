@@ -1,3 +1,4 @@
+import type { Accessor } from './accessors.js';
 import { StringToken, stringDefault } from './string-tokens.js';
 import { notification, notificationTag, isNotification } from './notifications.js';
 import { componentSwitch } from './component-switch.js';
@@ -45,7 +46,7 @@ function contract(tag: ts.JSDocTag) {
 // The caller proves preconditions at the call site. No callee guarantees are
 // assumed: even a contract-free helper is checked through its actual body.
 export function mutationSource(
-  method: ts.MethodDeclaration,
+  method: ts.MethodDeclaration | Accessor,
   name: string,
   tags: readonly ts.JSDocTag[],
   objects: Set<string>,
@@ -105,6 +106,17 @@ export function mutationSource(
   }
 
   function readField(ref: Reference, key: string, before: boolean): Value {
+    if (
+      !ts.isMethodDeclaration(method) &&
+      ts.isClassDeclaration(method.parent) &&
+      method.parent.members.some(
+        (m) =>
+          (ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) &&
+          (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) &&
+          m.name.text === key,
+      )
+    )
+      throw new Error('Nested accessor reads and writes are unsupported');
     if (scratch.owns(ref.root)) return scratch.read(ref.root, key);
     if (ref.type?.element) {
       if (key !== 'length') throw new Error('Expected an object array length or index');
@@ -351,7 +363,7 @@ export function mutationSource(
   }
 
   function sequence(
-    m: ts.MethodDeclaration,
+    m: ts.MethodDeclaration | Accessor,
     env: Scope,
     body: readonly ts.Statement[],
     notify: ReturnType<typeof notification>,
@@ -517,7 +529,7 @@ export function mutationSource(
       }
       if (!ts.isExpressionStatement(stmt)) throw new Error('Expected a straight-line method body');
       if (ts.isCallExpression(stmt.expression)) {
-        if (notify && isNotification(m, stmt, notify)) continue;
+        if (notify && ts.isMethodDeclaration(m) && isNotification(m, stmt, notify)) continue;
         expression(stmt.expression, env, 'body');
         continue;
       }
@@ -654,12 +666,16 @@ export function mutationSource(
       const entry = expression(def.right, postScope, 'requires');
       postScope.set(def.left.text, entry instanceof StringToken ? entry : capture(scalar(entry)));
     }
-    const result = capture(run(method, scope));
+    const result = capture(
+      ts.isMethodDeclaration(method)
+        ? run(method, scope)
+        : sequence(method, new Map(scope), method.body!.statements, undefined, ts.isSetAccessorDeclaration(method)),
+    );
     if (result instanceof StringToken) throw new Error('String returns are unsupported');
     if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
     if (writes > 0 === (typeof result === 'string'))
       throw new Error('Mutating methods must return an object and read-only methods must return a scalar');
-    postScope.set('result', result);
+    if (!ts.isSetAccessorDeclaration(method)) postScope.set('result', result);
     for (const tag of tags) {
       if (tag.tagName.text !== 'ensures') continue;
       origin = tag.getStart();
