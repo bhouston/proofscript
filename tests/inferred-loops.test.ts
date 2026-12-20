@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify, verifyWithEvidence } from '../src/verify.js';
+import { compile, verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-inferred-loops-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -34,7 +34,7 @@ test('checks the arrayMin traversal from Three.js utils with integer elements an
   const report = await verify([
     fixture(
       `
-    import { requires } from 'rattlescript';
+    import { requires } from '@rattlescript/core';
     export function arrayMin(array: readonly number[]): number {
       requires(array.length > 0);
       let min = array[0];

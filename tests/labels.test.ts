@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify, verifyWithTests } from '../src/verify.js';
+import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-labels-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -79,7 +79,7 @@ test('identifies the coordinate that failed in an isolated setter', async () => 
 }, 20000);
 
 test('prints the name in both CLI formats', () => {
-  const args = ['--import', 'tsx', 'src/cli.ts', 'check', fixture(native)];
+  const args = ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', fixture(native)];
   const text = spawnSync(process.execPath, args, { encoding: 'utf8' });
   expect(text.stderr).toContain('Postcondition failed [grows]');
   const json = spawnSync(process.execPath, [...args, '--json'], { encoding: 'utf8' });

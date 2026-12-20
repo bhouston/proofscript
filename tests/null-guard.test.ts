@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../src/verify.js';
+import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-null-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let number = 0;

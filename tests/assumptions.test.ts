@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify, verifyWithAssumptions, verifyWithEvidence } from '../src/verify.js';
+import { compile, verify, verifyWithAssumptions, verifyWithEvidence } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-assumptions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -11,7 +11,16 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 test('lists only used decoding methods and their source declarations', () => {
   const output = execFileSync(
     process.execPath,
-    ['--import', 'tsx', 'src/cli.ts', 'check', '--assumptions', '--contracts', 'node', 'examples/platform/buffer.rts'],
+    [
+      '--import',
+      'tsx',
+      'packages/cli/src/cli.ts',
+      'check',
+      '--assumptions',
+      '--contracts',
+      'node',
+      'examples/platform/buffer.rts',
+    ],
     { encoding: 'utf8' },
   );
   const { assumptions, diagnostics } = JSON.parse(output);
@@ -44,7 +53,7 @@ test('makes an edited byte model visible even when emitted JS is identical', asy
   const check = async (order: string) => {
     writeFileSync(
       pack,
-      readFileSync('contracts/node/index.d.ts', 'utf8').replace('@encoding le', '@encoding ' + order),
+      readFileSync('packages/core/contracts/node/index.d.ts', 'utf8').replace('@encoding le', '@encoding ' + order),
     );
     const options = { contracts: [pack] };
     const result = await verifyWithAssumptions([file], options);

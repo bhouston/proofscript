@@ -7,11 +7,11 @@ RattleScript brings the power of [Anthropic’s Rattle](https://github.com/anthr
 
 Write contracts in **JSDoc** on existing JavaScript or write **RattleScript modules** (`.rts`) to build verified JavaScript. Both use Z3 locally to look for inputs that break a guarantee.
 
-[Documentation](https://bhouston.github.io/rattlescript/) · [JSDoc guide](website/docs/jsdoc.md) · [RattleScript guide](website/docs/rts.md) · [CLI reference](https://bhouston.github.io/rattlescript/docs/cli)
+[Documentation](https://bhouston.github.io/rattlescript/) · [JSDoc guide](packages/docs/docs/jsdoc.md) · [RattleScript guide](packages/docs/docs/rts.md) · [CLI reference](https://bhouston.github.io/rattlescript/docs/cli)
 
 ## Try it
 
-From a checkout with Node.js 26 and pnpm 12.16.1, run `pnpm install --frozen-lockfile`.
+From a checkout with Node.js 26 and pnpm 12.16.1, run `pnpm install --frozen-lockfile` and `pnpm build`.
 
 Both examples apply a coupon to a price in cents. The caller supplies nonnegative values (`requires`). The function promises to stay within the original price range and subtract the exact coupon amount when the coupon is smaller than the price (`ensures`).
 
@@ -57,10 +57,14 @@ pnpm check examples/native/discount.rts
 pnpm rattlescript build examples/native/discount.rts
 ```
 
+## Packages
+
+Use [`@rattlescript/core`](packages/core) to call `verify` and `compile` directly from Node.js. [`@rattlescript/cli`](packages/cli) provides the `rattlescript` command. [`@rattlescript/docs`](packages/docs) builds the documentation site.
+
 ## See a failure
 
 Run `pnpm check examples/failing/broken.rts`. The absolute-value function returns `-1n` for `-1n`. Changing its condition from `x < -1n` to `x < 0n` fixes the counterexample.
 
-RattleScript is experimental. A passing check covers the stated contracts and built-in checks under [the verifier’s assumptions](website/docs/verification.md). For example, `number` defaults to safe integers and external callers must honor preconditions.
+RattleScript is experimental. A passing check covers the stated contracts and built-in checks under [the verifier’s assumptions](packages/docs/docs/verification.md). For example, `number` defaults to safe integers and external callers must honor preconditions.
 
-Explore the [examples](examples/README.md), [TypeScript API](website/docs/api.md) or [contributing guide](CONTRIBUTING.md). [MIT license](LICENSE).
+Explore the [examples](examples/README.md), [TypeScript API](packages/docs/docs/api.md) or [contributing guide](CONTRIBUTING.md). [MIT license](LICENSE).

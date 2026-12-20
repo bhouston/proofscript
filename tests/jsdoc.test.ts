@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../src/verify.js';
+import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-jsdoc-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -60,7 +60,7 @@ export function broken() { return positive(0n); }`);
 });
 
 test('combines comments, helper imports and a recursive termination measure', async () => {
-  const path = fixture(`import { requires as assume } from 'rattlescript';
+  const path = fixture(`import { requires as assume } from '@rattlescript/core';
 /**
  * @param {bigint} x
  * @returns {bigint}

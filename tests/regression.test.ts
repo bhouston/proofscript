@@ -1,9 +1,9 @@
-import { methodReplay } from '../src/method-replay.js';
+import { methodReplay } from '../packages/core/src/method-replay.js';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { verifyWithTests } from '../src/verify.js';
+import { verifyWithTests } from '../packages/core/src/verify.js';
 
 function fixture() {
   const dir = mkdtempSync('regression-');
@@ -57,7 +57,7 @@ export function lengthOf(a) { return a.length; }
   const other = files.source + '.ts';
   writeFileSync(
     other,
-    `import { ensures, forall } from 'rattlescript';
+    `import { ensures, forall } from '@rattlescript/core';
 export function bad(x: number): number {
   ensures((y: number) => forall(0, 2, i => y > i));
   return x;
@@ -83,7 +83,16 @@ test('CLI emits a TypeScript replay, keeps the JSON report and refuses to overwr
   const run = () =>
     spawnSync(
       process.execPath,
-      ['--import', 'tsx', 'src/cli.ts', 'check', '--json', '--gen-tests', files.output, 'examples/failing/clamp.ts'],
+      [
+        '--import',
+        'tsx',
+        'packages/cli/src/cli.ts',
+        'check',
+        '--json',
+        '--gen-tests',
+        files.output,
+        'examples/failing/clamp.ts',
+      ],
       { encoding: 'utf8' },
     );
   const before = run();

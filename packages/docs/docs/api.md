@@ -1,0 +1,78 @@
+# Core API guide
+
+Browse the [generated API reference](api/core/index.md) for function signatures, options and report fields.
+
+`check` accepts mixed sources and optional `--json`. `build` accepts native files and writes to `build/` by default. Any failed verification blocks all emission for that invocation. Old files from earlier builds remain on disk. The CLI exits with 0 for success, 1 for diagnostics, and 2 for usage or configuration errors.
+
+Use `@rattlescript/core` directly from Node.js without installing the CLI.
+
+```ts
+import { compile, verify } from '@rattlescript/core';
+
+const report = await verify(['examples/transfer.ts', 'examples/refund.js']);
+const { outputs, diagnostics } = await compile(['examples/platform/pixel.rts'], { contracts: ['es'] });
+```
+
+The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm --dir packages/core pack` to try the package locally in another project.
+
+## Reuse proofs between edits
+
+For editors and watch processes, keep one session per project. Pass the full set of root files on every edit.
+
+```ts
+import { createVerificationSession } from '@rattlescript/core';
+
+const session = createVerificationSession();
+const files = ['examples/native/scan.rts'];
+await session.verify(files);
+const report = await session.verify(files);
+console.log(report.checked, report.reused); // 0 1 for an unchanged scan
+```
+
+Each call rereads the sources and contract packs, checks types and rebuilds the verification input. A successful proof from the previous completed call is reusable when the settings, lowered function (including locations and library assumptions) and all its dependencies match. Even an implementation edit that preserves a callee’s public contract can trigger a fresh proof of its callers. Moving code to a new line can also invalidate a proof. The session keeps this data in memory and discards failed results.
+
+The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count.
+
+## Inspect proof evidence and restrict trusted packs
+
+```sh
+pnpm check --evidence --require-certificates examples/native/clamp.rts
+pnpm rattlescript build --contracts node --approved-contracts node examples/platform/buffer.rts
+```
+
+Use `verifyWithEvidence(paths, options)` from `@rattlescript/core` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
+
+For an `unsat` goal, inspect `support.used` to see which groups of assumptions suffice to prove it. These groups cover external return contracts, receiver field bounds, abstract reads, the growth contract and callee summaries. For example, a goal can depend on `Meter.sample` while another in the same function needs only the lower bound on `m.capacity`. The audit removes one group at a time and asks a separate solver whether the violation remains impossible. If `support.minimal` is true, removing any remaining group admits a violation. Other sufficient sets may exist. If a query is inconclusive or the audit reaches its time budget, the remaining set is conservative. Witnesses have no support report.
+
+This audit uses the solver even for certified proofs. The certificate covers the original query. Entry requirements, path conditions and the semantics of primitives such as byte decoding remain fixed. An empty list therefore does not imply freedom from trusted code. The enclosing function's `trusted` declarations and `callees` still enumerate conservative transitive dependencies. A method's preconditions generate caller obligations. Its declared guarantees remain trusted even when the caller's goals have certificates.
+
+By default all requested packs are allowed. Set `approvedContracts` to a list of allowed names or paths, or use `--approved-contracts es,node`. To reject all packs use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. The policy checks every requested pack, even unused ones, and the implicit `es` pack in float64 mode. An unapproved pack prevents verification and emission. Approval compares resolved paths only. Review pack contents and any changes separately.
+
+## Require checked linear certificates
+
+```ts
+const report = await verify(['examples/native/clamp.rts'], { requireCertificates: true });
+```
+
+Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), RattleScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of linear integer comparisons into cases and uses bounded Fourier–Motzkin elimination to find Farkas certificates. A separate checker uses exact `bigint` arithmetic to confirm that a nonnegative weighted sum of the inequalities in each case produces a contradiction. Certificates stay in memory.
+
+If any proof lacks a certificate, verification fails and compilation emits nothing. Even valid properties can fail this check. Nonlinear products, quantifiers, proofs requiring divisibility and large case splits can exceed the supported fragment or search budget. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.
+
+## Strided writes in isolated JavaScript
+
+Run `pnpm check --isolated --float64 examples/isolated/strided-write.js` or use `verify` with `{ isolated: true, numericMode: 'float64' }`. The [example](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/rattlescript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
+
+- `@requires stridedFloat64(this.array, this.stride, this.offset, 3, index)` describes a fixed, attached Float64Array with ordinary stable fields. The index, stride and offset are nonnegative safe integers in elements. The positive literal width must fit in the stride after the offset.
+- `@requires completeRow(this.array)` requires the indexed row through its last stride element to fit the view. Without this clause the actual writes still have to prove their bounds. An impossible layout or a complete-row claim on an empty view fails the precondition consistency check.
+- `@ensures writesRow(this.array, x, y, z)` requires the values in order starting at `index * this.stride + this.offset`. Every write must stay within this interval. A universally quantified backing-cell address checks the final value at each position, including preservation of every other cell, with `Object.is` semantics. Each address calculation is checked for safe integer arithmetic. Field permissions still apply. The evidence report includes the original range clauses under `permissions.ranges`.
+- `@ensures unchangedRange(this.saved, 0, this.saved.length)` additionally protects a half-open interval of another fixed Float64Array. By default the views may overlap in either direction. `@requires sharedFloat64(this.saved, this.array, 4)` places the start of the saved view four elements after the array origin. `@requires disjointStorage(this.array, this.saved)` rules out overlapping cells.
+
+The supported body adjusts the row index at most once, stores numeric parameters directly and returns the receiver. A normalization branch requires `@requires this.normalized === false`. This model excludes resizable or detached buffers, concurrent modification and user-defined property access.
+
+## Component writes and typed views
+
+`verifyComponentStore(file, className, layout?)` from `@rattlescript/core` returns a promise of a verification report for the Three.js-style `setComponent(index, component, value)` store. Omit the layout for symbolic lengths, strides, offsets and widths. Pass `{ length: 12, stride: 6, offset: 1, width: 3 }` to constrain metadata in elements while leaving index and component symbolic.
+
+This dedicated contract assumes ordinary stable data fields, `normalized === false`, a numeric value, a fixed attached numeric typed array, and a complete indexed row. The positive width fits within stride starting at the nonnegative offset. Component lies in [0, width). Flat attributes use offset zero and width equal to stride. The checked method must guard normalization, perform one store and return the receiver. The proof treats the converted element as opaque and checks all other backing cells. It does not verify the normalization helper or replace JSDoc checking.
+
+For executable comparisons, `new TypedStore('Float32', 64).view(4, 8)` creates an eight-element view at byte offset four. Use the same store object for shared storage. `subarray(begin, end)` shares storage and `slice(begin, end)` copies. `set(source, offset)` snapshots the source. Indices and element ranges must be nonnegative, integral and in bounds. Use `get(index)` and `put(index, value, normalized?)` for scalar access. Supported homogeneous formats include Float32/64 and signed or unsigned 8/16/32-bit integers. Integer normalization accepts the Three.js unit range, signed for signed formats. Mixed formats, resizing, shared-memory races and NaN payload identity are outside the model.

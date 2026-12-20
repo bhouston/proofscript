@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { createVerificationSession, type QueryTiming } from '../src/verify.js';
+import { createVerificationSession, type QueryTiming } from '../packages/core/src/verify.js';
 
 test('reports attempts and reuses completed proofs even with a different trace listener', async () => {
   const session = createVerificationSession();

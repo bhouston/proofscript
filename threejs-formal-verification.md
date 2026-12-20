@@ -380,7 +380,7 @@ At [5fbb93e](https://github.com/bhouston/three.js/tree/5fbb93e4050c13fc874f58dea
 
 At a0914b2 the `DirectRenderPipeline.render` runtime test calls the fork method with a renderer double. It borrows the context node, calls render and restores the original node exactly once on success and on a thrown error. Tone mapping, color space and dithering are restored in both cases. No GPU is used. This does not exercise XR, background changes, callbacks, context replacement by another writer or failures in the property setters.
 
-The separate `verifyCleanup` API in `rattlescript/verify` checks a synchronous JavaScript body such as `acquire(); try { if (early) return; use(); } finally { release(); }`. It explores both outcomes of each identifier guard, treats acquisition and release as total, and permits each use to throw a fresh exception. Every exit must release exactly once. A catch can rethrow its `error` binding. The default contract propagates the first use failure, including through nested finalizers. Set `propagate: false` for handled failures. Only one resource is modeled. Unsupported operations and path exhaustion fail closed. This adapted proof and runtime test add zero direct proofs and found no new fork bug.
+The separate `verifyCleanup` API in `@rattlescript/core` checks a synchronous JavaScript body such as `acquire(); try { if (early) return; use(); } finally { release(); }`. It explores both outcomes of each identifier guard, treats acquisition and release as total, and permits each use to throw a fresh exception. Every exit must release exactly once. A catch can rethrow its `error` binding. The default contract propagates the first use failure, including through nested finalizers. Set `propagate: false` for handled failures. Only one resource is modeled. Unsupported operations and path exhaustion fail closed. This adapted proof and runtime test add zero direct proofs and found no new fork bug.
 
 ## Reproduce the checks
 
@@ -389,6 +389,7 @@ From the RattleScript repository root, use the pinned submodule and run the sour
 ```sh
 git-dedup submodule update --init --depth 1 submodules/three.js
 pnpm install --frozen-lockfile
+pnpm build
 pnpm check:three
 pnpm check --isolated --float64 submodules/three.js/src/math/Triangle.js
 ```

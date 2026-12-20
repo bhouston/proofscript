@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { createVerificationSession, verify, type Options } from '../src/verify.js';
+import { createVerificationSession, verify, type Options } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-edits-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -26,7 +26,7 @@ test('a body edit invalidates transitive callers but leaves unrelated functions 
     'app.ts',
     `
     import { leaf } from './leaf.js';
-    import { ensures } from 'rattlescript';
+    import { ensures } from '@rattlescript/core';
     function middle(): bigint { return leaf(); }
     function top(): bigint { ensures((r: bigint) => r === 1n); return middle(); }
     function unrelated(): bigint { return 10n; }`,

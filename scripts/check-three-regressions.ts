@@ -3,8 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deepStrictEqual } from 'node:assert';
 import { pathToFileURL } from 'node:url';
-import { assertDataFields } from '../src/index.js';
-import { suggestProperties, verify, verifyWithAssumptions } from '../src/verify.js';
+import { assertDataFields, suggestProperties, verify, verifyWithAssumptions } from '@rattlescript/core';
 
 const mathModule = (name: string) => import(pathToFileURL('submodules/three.js/src/math/' + name + '.js').href);
 

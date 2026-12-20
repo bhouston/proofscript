@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test, expect } from 'vitest';
-import { verifyComponentStore, TypedStore } from '../src/verify.js';
+import { verifyComponentStore, TypedStore } from '../packages/core/src/verify.js';
 
 const owner = 'InterleavedBufferAttribute';
 const core = resolve('submodules/three.js/src/core');
