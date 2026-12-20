@@ -162,6 +162,38 @@ class Execution {
         const test = predicate(evaluate(e.test), loc);
         return select(this.ctx, test, evaluate(e.yes, path.and(test)), evaluate(e.else, path.and(test.not())), loc);
       }
+      case 'math': {
+        const [a, b] = e.args.map((arg) => {
+          const term = evaluate(arg);
+          if (term.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
+          return term.z;
+        });
+        const choose = this.ctx.If;
+        let z: Arith;
+        switch (e.method) {
+          case 'abs':
+            z = choose(a.lt(0), a.neg(), a);
+            break;
+          case 'min':
+            z = choose(a.lt(b), a, b);
+            break;
+          case 'max':
+            z = choose(a.gt(b), a, b);
+            break;
+          case 'sign':
+            z = choose(a.lt(0), this.ctx.Int.val(-1), choose(a.gt(0), this.ctx.Int.val(1), this.ctx.Int.val(0)));
+            break;
+          case 'floor':
+          case 'ceil':
+          case 'trunc':
+          case 'round':
+            z = a;
+            break;
+          default:
+            throw new Unsupported(loc, 'Unknown Math intrinsic');
+        }
+        return { sort: 'number', z };
+      }
       case 'read': {
         const length = env.get(e.name + '.length');
         const offset = evaluate(e.offset);
@@ -465,6 +497,9 @@ function dependencies(fn: Fn) {
   const calls = new Map<string, Location>();
   function expr(e: Expr) {
     switch (e.kind) {
+      case 'math':
+        e.args.forEach(expr);
+        break;
       case 'read':
         expr(e.offset);
         break;

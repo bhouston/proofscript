@@ -5,7 +5,7 @@ Load only the declarations you need. The verifier assumes the ranges and
 read behavior you declare. It cannot check that the host honors them.
 
 ```sh
-pnpm check --contracts dom,node examples/platform/*.pts
+pnpm check --contracts es,dom,node examples/platform/*.pts
 ```
 
 ```ts
@@ -13,6 +13,23 @@ import { verify } from 'proofscript/verify';
 
 const report = await verify(['examples/platform/buffer.pts'], { contracts: ['node'] });
 ```
+
+## JavaScript standard library
+
+The [es pack](es/index.d.ts) enables exact safe-integer models for
+`Math.abs`, `Math.sign`, two-argument `Math.min` and `Math.max`, and the
+identity operations `Math.floor`, `Math.ceil`, `Math.trunc` and `Math.round`
+on integer inputs. These work inside contracts too. The verifier assumes
+the global methods are unchanged. The `@intrinsic` tag selects the built-in
+model for that method.
+
+The same pack models indexed reads of signed and unsigned 8-, 16- and
+32-bit integer typed arrays and `Uint8ClampedArray`. Its `@elements min max`
+tag gives the inclusive range of an in-bounds read. Bind a read to a local
+before asserting properties about its value. Each read gets an independent
+symbolic value, so two reads of one index may differ in the model.
+
+Try the [pixel adjustment example](../examples/platform/pixel.pts).
 
 ## Browser dimensions
 

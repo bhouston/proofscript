@@ -23,6 +23,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
   | { kind: 'read'; name: string; method: string; offset: Expr; spec: ReadMethod }
+  | { kind: 'math'; method: string; args: Expr[] }
   | { kind: 'call'; name: string; args: Expr[] }
 );
 export type Stmt = { loc: Location } & (

@@ -10,15 +10,17 @@ export interface ReadMethod extends Range {
   width: number;
 }
 export interface Library {
+  elements?: Range;
+  intrinsics?: Set<string>;
   fields: Map<string, Range>;
   methods: Map<string, ReadMethod>;
 }
 export type Libraries = Map<string, Library>;
 
 export function contractPath(name: string) {
-  if (name === 'dom' || name === 'node')
+  if (name === 'es' || name === 'dom' || name === 'node')
     return fileURLToPath(new URL('../contracts/' + name + '/index.d.ts', import.meta.url));
-  if (!name.endsWith('.d.ts')) throw new Error('Expected dom, node or a .d.ts path');
+  if (!name.endsWith('.d.ts')) throw new Error('Expected es, dom, node or a .d.ts path');
   return resolve(name);
 }
 
@@ -44,6 +46,18 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       if (libs.has(name)) reject(node, 'Duplicate interface ' + name);
       const lib: Library = { fields: new Map(), methods: new Map() };
       libs.set(name, lib);
+      const tagsOnType = ts.getJSDocTags(node);
+      if (tagsOnType.length) {
+        const tag = tagsOnType[0];
+        const bounds = typeof tag.comment === 'string' && /^(-?\d+)\s+(-?\d+)$/.exec(tag.comment.trim());
+        if (tagsOnType.length !== 1 || tag.tagName.text !== 'elements' || !bounds)
+          reject(node, 'Expected @elements min max');
+        const min = Number(bounds[1]),
+          max = Number(bounds[2]);
+        if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max)
+          reject(node, 'Invalid element range');
+        lib.elements = { min, max };
+      }
       for (const member of node.members) {
         if (
           (!ts.isPropertySignature(member) && !ts.isMethodSignature(member)) ||
@@ -55,6 +69,21 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         const key = member.name.text;
         if (lib.fields.has(key) || lib.methods.has(key)) reject(member, 'Duplicate member ' + key);
         const tags = ts.getJSDocTags(member);
+        if (name === 'Math') {
+          const arity = ['max', 'min'].includes(key) ? 2 : 1;
+          if (
+            !['abs', 'min', 'max', 'floor', 'ceil', 'round', 'sign', 'trunc'].includes(key) ||
+            !ts.isMethodSignature(member) ||
+            tags.length !== 1 ||
+            tags[0].tagName.text !== 'intrinsic' ||
+            member.parameters.length !== arity ||
+            member.parameters.some((p) => p.type?.kind !== ts.SyntaxKind.NumberKeyword) ||
+            lib.intrinsics?.has(key)
+          )
+            reject(member, 'Invalid Math intrinsic');
+          (lib.intrinsics ??= new Set()).add(key);
+          continue;
+        }
         const range = tags.find((tag) => tag.tagName.text === 'range')?.comment;
         const pair = typeof range === 'string' && /^(-?\d+)\s+(-?\d+)$/.exec(range.trim());
         if (!pair) reject(member, 'Expected @range min max');
@@ -89,7 +118,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
           lib.methods.set(key, { width, min, max });
         }
       }
-      if (lib.methods.size && (!lib.fields.has('length') || lib.fields.get('length')!.min < 0))
+      if ((lib.methods.size || lib.elements) && (!lib.fields.has('length') || lib.fields.get('length')!.min < 0))
         reject(node, 'Read methods require a nonnegative length field');
     }
     if (!source.statements.length) reject(source, 'Empty contract pack');

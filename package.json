@@ -8,8 +8,9 @@
     "proofscript": "./dist/cli.js"
   },
   "files": [
-    "dist",
-    "contracts"
+    "dist/*.js",
+    "dist/*.d.ts",
+    "contracts/*/index.d.ts"
   ],
   "type": "module",
   "exports": {

@@ -110,6 +110,7 @@ function lowerBody(
   { declaration, fn, objects }: Signature,
   signatures: Map<string, Signature>,
   checker: ts.TypeChecker,
+  libs: Libraries,
 ) {
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   let inContract = true;
@@ -140,6 +141,15 @@ function lowerBody(
       const name = node.expression.text;
       const object = objects.get(name);
       if (object) {
+        if (ts.isElementAccessExpression(node) && object.elements) {
+          if (inContract || inAssertion)
+            fail(node, 'Bind the element to a local before referring to it in an assertion');
+          const offset = expected(node.argumentExpression, scope, 'number');
+          return {
+            sort: 'number',
+            expr: { kind: 'read', loc, name, offset, method: 'indexed read', spec: { ...object.elements, width: 1 } },
+          };
+        }
         if (!ts.isPropertyAccessExpression(node) || !object.fields.has(node.name.text))
           fail(node, 'Expected a declared library field');
         return { sort: 'number', expr: { loc, kind: 'var', name: name + '.' + node.name.text } };
@@ -204,9 +214,18 @@ function lowerBody(
       !node.expression.questionDotToken &&
       ts.isIdentifier(node.expression.expression)
     ) {
-      if (inContract || inAssertion) fail(node, 'Library reads inside contracts are unsupported');
-      const name = node.expression.expression.text;
+      const receiver = node.expression.expression;
+      const name = receiver.text;
       const method = node.expression.name.text;
+      if (name === 'Math' && libs.get('Math')?.intrinsics?.has(method)) {
+        const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+        if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Math object');
+        const arity = method === 'min' || method === 'max' ? 2 : 1;
+        if (node.arguments.length !== arity) fail(node, 'Expected ' + arity + ' arguments to Math.' + method);
+        const args = node.arguments.map((arg) => expected(arg, scope, 'number'));
+        return { sort: 'number', expr: { kind: 'math', loc, method, args } };
+      }
+      if (inContract || inAssertion) fail(node, 'Library reads inside contracts are unsupported');
       const spec = objects.get(name)?.methods.get(method);
       if (!spec) fail(node, 'Unsupported library method');
       if (node.arguments.length !== 1) fail(node, 'Expected one library read offset');
@@ -459,6 +478,7 @@ export function lower(
             type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments
               ? libs.get(type.typeName.text)
               : undefined;
+          if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
           if (library) {
             objects.set(id, library);
             for (const [field, range] of library.fields) params.push({ name: id + '.' + field, sort: 'number', range });
@@ -475,7 +495,7 @@ export function lower(
           fn: { loc: location(node), name, params, sort, requires: [], ensures: [], body: [] },
         });
       });
-  for (const entry of signatures.values()) attempt(() => lowerBody(entry, signatures, checker));
+  for (const entry of signatures.values()) attempt(() => lowerBody(entry, signatures, checker, libs));
   if (sources[0] && !signatures.size && !diagnostics.length)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
   return {

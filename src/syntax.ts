@@ -5,7 +5,6 @@ interface Token {
   start: number;
   end: number;
   text: string;
-  kind: ts.SyntaxKind;
 }
 interface Edit {
   start: number;
@@ -35,7 +34,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     const start = scanner.getTokenPos();
     if (kind === ts.SyntaxKind.ImportKeyword) return error(start, 'Native modules must be standalone');
     if (text.includes('\\') || text.startsWith(prefix)) return error(start, 'Reserved or escaped identifier');
-    tokens.push({ start, end: scanner.getTextPos(), text, kind });
+    tokens.push({ start, end: scanner.getTextPos(), text });
   }
   for (let i = 0; i < tokens.length; i++) {
     const first = tokens[i]!;
@@ -61,7 +60,12 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
         const token = tokens[j]!;
         if (token.text === '(') depth++;
         if (token.text === ')') depth--;
-        if (depth < 0 || ['{', '}', ',', '=>'].includes(token.text) || clauses.has(token.text)) {
+        if (
+          depth < 0 ||
+          (token.text === ',' && depth === 0) ||
+          ['{', '}', '=>'].includes(token.text) ||
+          clauses.has(token.text)
+        ) {
           return error(token.start, 'Expected a contract expression ending in a semicolon');
         }
       }

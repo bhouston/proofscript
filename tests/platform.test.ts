@@ -94,3 +94,63 @@ test('accepts an explicit local declaration file and uses both endpoints', async
   );
   expect(await verify([source], { contracts: [pack] })).toEqual({ verified: ['deficit'], diagnostics: [] });
 });
+
+test.each([
+  ['/** @range 5 4 */\nreadonly count: number;', /Invalid safe integer range/],
+  ['/** @range 0 9007199254740992 */\nreadonly count: number;', /Invalid safe integer range/],
+  ['/** @range 0 255 */\ncount: number;', /Expected readonly/],
+  ['/** @range 0 255\n * @reads 0 */\nread(offset: number): number;', /Expected @reads/],
+  ['/** @range 0 255\n * @reads 1 */\nread(offset: number): number;', /nonnegative length/],
+] as const)('rejects a malformed pack member %s', async (member, reason) => {
+  const pack = fixture('invalid.d.ts', `interface Invalid {\n${member}\n}`);
+  await expect(verify(['examples/native/clamp.pts'], { contracts: [pack] })).rejects.toThrow(reason);
+});
+
+test('verifies pixel clamping with a typed array and Math functions', async () => {
+  expect(await verify(['examples/platform/pixel.pts'], { contracts: ['es'] })).toEqual({
+    verified: ['adjustChannel'],
+    diagnostics: [],
+  });
+});
+
+test('uses exact integer semantics for Math in contracts', async () => {
+  const source = fixture(
+    'math.pts',
+    `
+    export function magnitude(x: number): number
+      ensures result === Math.max(-x, x);
+      ensures result === Math.abs(x);
+    {
+      assert Math.floor(x) === Math.ceil(x) && Math.round(x) === Math.trunc(x);
+      return x * Math.sign(x);
+    }`,
+  );
+  expect((await verify([source], { contracts: ['es'] })).diagnostics).toEqual([]);
+  expect((await verify([source])).verified).toEqual([]);
+});
+
+test('never applies global Math semantics to a shadowing parameter', async () => {
+  const source = fixture(
+    'shadow.pts',
+    `
+    export function shadow(Math: Math, x: number): number {
+      return Math.abs(x);
+    }`,
+  );
+  expect((await verify([source], { contracts: ['es'] })).verified).toEqual([]);
+});
+
+test('checks typed array indices and signed element ranges', async () => {
+  const source = fixture(
+    'samples.pts',
+    `
+    export function signed(samples: Int16Array): number
+      requires samples.length > 0;
+      ensures -32768 <= result && result <= 32767;
+    { return samples[0]; }
+    export function bad(samples: Int16Array): number { return samples[samples.length]; }`,
+  );
+  const report = await verify([source], { contracts: ['es'] });
+  expect(report.verified).toEqual(['signed']);
+  expect(report.diagnostics[0].message).toMatch(/out of bounds/);
+});
