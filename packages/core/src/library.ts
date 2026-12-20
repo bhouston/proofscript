@@ -93,7 +93,7 @@ function validIntrinsic(receiver: string, key: string, member: ts.MethodSignatur
     );
   }
   return (
-    ['abs', 'floor', 'ceil', 'round', 'sign', 'trunc', 'imul', 'clz32'].includes(key) &&
+    ['abs', 'fround', 'floor', 'ceil', 'round', 'sign', 'trunc', 'imul', 'clz32'].includes(key) &&
     args.length === (key === 'imul' ? 2 : 1) &&
     args.every((arg) => numericParameter(arg))
   );

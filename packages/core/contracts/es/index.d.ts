@@ -96,6 +96,8 @@ interface Math {
   /** @intrinsic */
   round(x: number): number;
   /** @intrinsic */
+  fround(x: number): number;
+  /** @intrinsic */
   trunc(x: number): number;
   /** @intrinsic */
   imul(a: number, b: number): number;
