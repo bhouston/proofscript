@@ -276,6 +276,26 @@ At [f69644d](https://github.com/bhouston/three.js/tree/f69644dc618a70d2472602839
 
 **Timing.** The proof of `Timer.update` assumes a numeric timestamp and a null page-visibility handler. It checks the previous and current timestamps, scaled delta, accumulated elapsed time, and preservation of start time and scale. The browser clock and hidden-page path remain unchecked. The two new action proofs require null time-scale interpolation and restoration fields. They cover `syncWith` and `stopWarping` without an active warp. They make no monotonicity claim for arbitrary time inputs.
 
+### GPU buffer layout, interleaving and update ranges
+
+At [5fbb93e](https://github.com/bhouston/three.js/tree/5fbb93e4050c13fc874f58dea9d743870955c57e), coverage outside math reached **77 of 3,241 functions and methods** with 427 postconditions, plus six accessors with eight postconditions. The complete scan covers **430 declarations and 2,230 postconditions** including math. The following rows describe additions since f69644d.
+
+| File                                 | New proofs | New postconditions | Property                                                                                       |
+| ------------------------------------ | ---------- | ------------------ | ---------------------------------------------------------------------------------------------- |
+| `renderers/common/BufferUtils.js`    | 3          | 11                 | Stride and total length alignment, sufficient space in the supplied units, and minimal padding |
+| `core/InterleavedBufferAttribute.js` | 13         | 169                | Each read or write targets the intended component and preserves adjacent data                  |
+| `core/BufferAttribute.js`            | 2          | 2                  | Append and clear update ranges in place                                                        |
+| `core/InterleavedBuffer.js`          | 2          | 2                  | Append and clear update ranges in place                                                        |
+| `textures/Texture.js`                | 2          | 2                  | Append and clear update ranges in place                                                        |
+
+**Vector length units.** The previous description of `getVectorLength` promised a byte count without specifying the input unit. We asked ProofScript whether the result always covers `count * vectorLength * 4` bytes if vector length counts 32-bit components. The checker rejected it with one vector of length five. A separate proof established that `getVectorLength(2, 4)` returns 16. Two four-component float32 vectors need 32 bytes. The function rounds each input length to a multiple of four and the total to a multiple of sixteen. It performs no component-to-byte conversion. The fork now states that the input and output use the same units. We found no renderer call site using this helper to allocate from component counts, so we retained the arithmetic. This is a documentation ambiguity with a possible allocation consequence, not an observed GPU overwrite.
+
+**Alignment domain.** The direct length functions accept integers from zero through 4,294,967,295 in these proofs. The vector calculation covers counts through 4,000,000 and lengths through 1,024. These conservative bounds let the checker discharge both helper preconditions and prove that every intermediate is a safe integer. ProofScript verifies minimal four-unit stride padding and sixteen-unit total padding. This does not certify a complete GPU layout standard or the size limits of a particular device.
+
+**Interleaved storage.** The checked layout is a stable 12-cell Float64Array with stride six, offset one and four components per vertex, with normalization disabled. Index one selects the second vertex. Generic component access selects component two. Every contract checks the return value and all twelve cells, including padding on each side. Dropping or shifting the offset in checker fixtures failed the contract.
+
+**Update ranges.** A structural rule checks the exact array operation. The symbolic proof checks the stored start and count. Existing entries survive a push, and clearing sets the same list's length to zero. This assumes a writable ordinary dense array and room to append. A fixture swapping the two parameters failed. The checked Three.js methods passed. Validation of user-supplied offsets and counts, texture row packing and actual GPU transfers remain open.
+
 ## Reproduce the checks
 
 From the ProofScript repository root, use the pinned submodule and run the source checker.

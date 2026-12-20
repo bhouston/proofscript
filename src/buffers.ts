@@ -32,6 +32,49 @@ function numeric(v: Value) {
   return v.code;
 }
 
+// Encode at most two ordinary receiver fields with a separator forbidden
+// in source identifiers. Nested views keep stride and storage on one owner.
+function fieldPath(n: ts.Expression) {
+  if (!ts.isPropertyAccessExpression(n) || n.questionDotToken || !ts.isIdentifier(n.name)) return;
+  const base = n.expression;
+  if (base.kind === ts.SyntaxKind.ThisKeyword) return n.name.text;
+  if (
+    ts.isPropertyAccessExpression(base) &&
+    !base.questionDotToken &&
+    base.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    ts.isIdentifier(base.name)
+  )
+    return base.name.text + '$' + n.name.text;
+}
+
+// The getter must forward the very same view without a call or any writes.
+// As with method inlining, dispatch is assumed to resolve to this class.
+function forwardedView(method: ts.MethodDeclaration, name: string) {
+  const owner = method.parent;
+  if (!ts.isClassDeclaration(owner)) return;
+  const matches = owner.members.filter(
+    (m) =>
+      m.name &&
+      (ts.isComputedPropertyName(m.name) ||
+        ((ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) && m.name.text === name)),
+  );
+  const getter = matches[0];
+  if (
+    matches.length !== 1 ||
+    !getter ||
+    !ts.isGetAccessorDeclaration(getter) ||
+    !ts.isIdentifier(getter.name) ||
+    getter.modifiers?.length ||
+    !getter.body ||
+    getter.body.statements.length !== 1 ||
+    getter.parameters.length ||
+    /[$\\]/.test(getter.getText())
+  )
+    return;
+  const stmt = getter.body.statements[0]!;
+  if (ts.isReturnStatement(stmt) && stmt.expression) return fieldPath(stmt.expression);
+}
+
 function shape(n: ts.Expression) {
   if (
     !ts.isCallExpression(n) ||
@@ -43,14 +86,9 @@ function shape(n: ts.Expression) {
   )
     return;
   return n.arguments.map((arg) => {
-    if (
-      !ts.isPropertyAccessExpression(arg) ||
-      arg.expression.kind !== ts.SyntaxKind.ThisKeyword ||
-      arg.questionDotToken ||
-      !ts.isIdentifier(arg.name)
-    )
-      return fail('Expected Float64Array fields');
-    return arg.name.text;
+    const key = fieldPath(arg);
+    if (!key || (n.arguments.length !== 1 && key.includes('$'))) return fail('Expected Float64Array fields');
+    return key;
   });
 }
 
@@ -75,6 +113,7 @@ export function bufferSource(
   let next = 0;
   const direct = method.parameters.find((p) => ts.getJSDocType(p)?.getText() === 'Float64Array')?.name.getText();
   let single = false;
+  let view: string | undefined;
   const disabled = new Set<string>();
   const receiver: Value = { code: 'this', cells: [] };
   let entry: string[] | undefined;
@@ -101,8 +140,11 @@ export function bufferSource(
     if (ts.isNumericLiteral(n)) return { code: n.getText(), fixed: Number(n.text) };
     if (ts.isParenthesizedExpression(n)) return read(n.expression);
     if (ts.isPropertyAccessExpression(n) && !n.questionDotToken) {
-      if (n.expression.kind === ts.SyntaxKind.ThisKeyword)
-        return fields.get(n.name.text) ?? fail('Missing receiver field contract');
+      const key = fieldPath(n);
+      if (key && fields.has(key)) return fields.get(key)!;
+      if (view && n.expression.kind === ts.SyntaxKind.ThisKeyword && forwardedView(method, n.name.text) === view)
+        return fields.get(view)!;
+      if (n.expression.kind === ts.SyntaxKind.ThisKeyword) return fail('Missing receiver field contract');
       if (n.name.text === 'length') {
         const obj = read(n.expression);
         if (obj === receiver) return fail('Expected a buffer length');
@@ -190,6 +232,12 @@ export function bufferSource(
         if (ts.isElementAccessExpression(left) && operatorToken.kind === ts.SyntaxKind.EqualsToken) {
           const { cells, i } = cell(left, env);
           cells[i] = numeric(capture(expr(right, env)));
+          continue;
+        }
+        if (ts.isIdentifier(left) && scope.has(left.text) && operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+          const value = expr(right, env);
+          if (value.fixed === undefined) return fail('Expected a fixed offset');
+          env.set(left.text, capture(value));
           continue;
         }
         if (ts.isIdentifier(left) && scope.has(left.text) && operatorToken.kind === ts.SyntaxKind.AsteriskEqualsToken) {
@@ -383,18 +431,16 @@ export function bufferSource(
         ) {
           if (widths.has(direct) && widths.get(direct) !== fixed) fail('Conflicting buffer lengths');
           widths.set(direct, fixed);
-        } else if (left.expression.kind === ts.SyntaxKind.ThisKeyword) {
-          const code = 'this$' + left.name.text;
-          params.set(code, 'number');
-          fields.set(left.name.text, { code, fixed });
-        } else if (
-          left.name.text === 'length' &&
-          ts.isPropertyAccessExpression(left.expression) &&
-          left.expression.expression.kind === ts.SyntaxKind.ThisKeyword
-        ) {
-          const key = left.expression.name.text;
+        } else if (left.name.text === 'length' && fieldPath(left.expression)) {
+          const key = fieldPath(left.expression)!;
           if (widths.has(key) && widths.get(key) !== fixed) fail('Conflicting buffer lengths');
           widths.set(key, fixed);
+        } else {
+          const key = fieldPath(left);
+          if (!key) continue;
+          const code = 'this$' + key;
+          params.set(code, 'number');
+          fields.set(key, { code, fixed });
         }
       }
     }
@@ -408,6 +454,13 @@ export function bufferSource(
       const cells = Array.from({ length: width }, (_, i) => code + '$' + i);
       for (const id of cells) params.set(id, 'number');
       (direct ? scope : fields).set(key, { code, cells });
+    }
+    if (single && keys[0]!.includes('$')) view = keys[0];
+    for (const key of fields.keys()) {
+      if (!key.includes('$')) continue;
+      const parent = key.split('$')[0]!;
+      if (!view?.startsWith(parent + '$') || fields.has(parent) || disabled.has(parent) || stringFields.has(parent))
+        fail('Expected a distinct nested view owner');
     }
     for (const key of stringFields)
       if (fields.has(key) || disabled.has(key)) fail('Conflicting string field in buffer contract');
