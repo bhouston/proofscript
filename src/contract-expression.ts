@@ -1,3 +1,6 @@
+import ts from 'typescript';
+import { limitEdits } from './numeric-limits.js';
+
 // The generated statement must have exactly one expression. Reject text that
 // could terminate the wrapper, introduce comments or inject another statement.
 // The ordinary frontend subsequently checks operators, calls and types.
@@ -10,4 +13,52 @@ export function singleExpression(text: string): boolean {
     if ((character === ')' || character === ']') && character !== stack.pop()) return false;
   }
   return !stack.length;
+}
+
+// Implication is syntax inside a proof clause. Lower it before type checking so
+// a guard narrows the consequent just as it does in an ordinary disjunction.
+// Process call nodes, not text matches, to handle nested calls and commas.
+function implicationEdits(text: string, base: number) {
+  const edits: { start: number; end: number; text: string }[] = [];
+  if (!text.includes('implies')) return edits;
+  const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
+  if ((source as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length) return edits;
+  function replace(node: ts.Node, replacement: string) {
+    edits.push({ start: base + node.getStart() - 1, end: base + node.end - 1, text: replacement });
+  }
+  function visit(node: ts.Node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'implies' &&
+      !node.questionDotToken &&
+      !node.typeArguments &&
+      node.arguments.length === 2 &&
+      !node.arguments.hasTrailingComma &&
+      !node.arguments.some(ts.isSpreadElement)
+    ) {
+      // implies(a,b) becomes (!(a)||(b)). Keep the actual negation for NaN.
+      const comma = node
+        .getChildren()
+        .find((child) => child.kind === ts.SyntaxKind.SyntaxList)!
+        .getChildren()[1]!;
+      replace(node.expression, '(!');
+      visit(node.arguments[0]);
+      replace(comma, ')||(');
+      visit(node.arguments[1]);
+      replace(node.getLastToken()!, '))');
+      return;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return edits;
+}
+
+// Both rewrites refer to the original expression. Numeric limits replace
+// property accesses while implications replace only delimiters and the callee.
+export function contractEdits(text: string, base = 0, declaresImplies = false) {
+  const edits = limitEdits(text, base);
+  if (!declaresImplies) edits.push(...implicationEdits(text, base));
+  return edits.toSorted((a, b) => a.start - b.start);
 }

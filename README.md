@@ -127,6 +127,23 @@ export function discount(price, coupon) {
 }
 ```
 
+### State a conditional guarantee
+
+Use `implies(condition, consequence)` in a native contract clause or JSDoc contract, including isolated method specifications. Both arguments must be Boolean. For a function that returns the first number or zero on an empty array, write
+
+```js
+/**
+ * @param {readonly number[]} xs
+ * @ensures implies(xs.length > 0, result === xs[0])
+ * @ensures implies(xs.length === 0, result === 0)
+ */
+export function head(xs) {
+  return xs.length > 0 ? xs[0] : 0;
+}
+```
+
+The checker treats this proof syntax as `!condition || consequence`. It checks the array access only when the guard holds. No runtime helper is imported. In executable TypeScript and JavaScript expressions, use the short-circuit form directly.
+
 ### Prove an array access is in bounds
 
 In [lookup.js](examples/lookup.js), the caller must supply a valid index. Try removing the upper bound in a copy. ProofScript will find a length and index for which the access would fail.

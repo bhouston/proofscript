@@ -9,6 +9,26 @@ const path = 'submodules/three.js/src/math/interpolants/LinearInterpolant.js';
 const source = readFileSync(path, 'utf8');
 const dir = mkdtempSync(join(tmpdir(), 'proofscript-three-'));
 try {
+  // Exercise the fork's actual implementation with conditional guarantees.
+  const math = readFileSync('submodules/three.js/src/math/MathUtils.js', 'utf8');
+  const clamp = math.indexOf('function clamp(');
+  const fragment = math.slice(math.lastIndexOf('/**', clamp), math.indexOf('\n}', clamp) + 2);
+  const named = fragment.replace('value >= min || result === min', 'lower: implies(value < min, result === min)');
+  if (named === fragment) throw new Error('Missing MathUtils.clamp endpoint contract');
+  const clampFile = join(dir, 'clamp.js');
+  for (const broken of [false, true]) {
+    const code = broken ? named.replace('result === min', 'result === max') : named;
+    writeFileSync(clampFile, code);
+    const check = await verify([clampFile], { isolated: true, numericMode: 'float64' });
+    if (
+      broken
+        ? check.diagnostics[0]?.clause !== 'lower' || !check.diagnostics[0].counterexample
+        : check.diagnostics.length || !check.verified.includes('clamp')
+    )
+      throw new Error(`Conditional clamp check failed: ${JSON.stringify(check)}`);
+  }
+  console.log('✓ MathUtils.clamp verifies and identifies a deliberately wrong endpoint by name');
+
   for (const [time, expected] of [
     [-5e307, 0.25],
     [0, 0.5],
