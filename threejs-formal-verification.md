@@ -1,10 +1,23 @@
 # Three.js verification with RattleScript
 
-We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
+We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/2ee7771df08c842e66348ed889138ad0f882f606). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
 
 ## Declaration coverage and blocker tracking
 
-Run `pnpm check:three` with the pinned submodule. CI publishes `coverage/three/results.json` (per-file and per-directory counts, declaration IDs, primary status and secondary diagnostics) and `changes.md` (gains and regressions). At a0914b2 the direct run verified 424 functions and methods and six accessors. Of 4,720 inventory entries, 3,479 lacked a substantive postcondition and 811 were excluded. This inventory includes top-level function declarations and top-level class members in src JavaScript files. Constructors, static and computed members are explicit exclusions. Nested functions, expressions and object literals are outside the inventory.
+Run `pnpm check:three` with the pinned submodule. Open `coverage/three/index.html` to search for a declaration, filter by status or kind, expand directories and files, and follow links to exact source lines. CI publishes it in the `three-coverage` artifact alongside `results.json` (IDs, diagnostics and counts) and `changes.md` (gains and regressions).
+
+[Box contracts](https://github.com/bhouston/three.js/pull/382) and [the expanded annotation set](https://github.com/bhouston/three.js/pull/383) added **46 direct proofs across 28 files** with no lost proofs and no changes to executable Three.js code. At 2ee7771, 476 of 3,909 eligible declarations verify (12.2%). Of 4,720 inventory entries, 3,433 lack a substantive contract and 811 are excluded.
+
+| Scope                       | a0914b2 | 2ee7771 |   Gain |
+| --------------------------- | ------: | ------: | -----: |
+| Math functions and methods  |     347 |     360 |     13 |
+| Other functions and methods |      77 |     107 |     30 |
+| Accessors                   |       6 |       9 |      3 |
+| **Total**                   | **430** | **476** | **46** |
+
+The four Box2 and Box3 center and size contracts check target identity and coordinate results against the original bounds, including shared destinations and empty boxes. They require non-NaN bounds and still admit the documented overflow. Reversing the size subtraction or changing the center multiplier to 1 failed each affected proof. The remaining math additions cover clones, reflection, ray queries and sphere bounds. The other files cover buffer and batch state, animation and audio updates, paths, light and scene metadata, nodes and renderer state. These checks do not establish rendering correctness. A proposed `PerspectiveCamera.getEffectiveFOV` contract remained inconclusive at the arctangent call and was left out.
+
+This inventory includes top-level function declarations and top-level class members in src JavaScript files. Constructors, static and computed members are explicit exclusions. Nested functions, expressions and object literals are outside the inventory.
 
 Only a successful isolated check with a nontrivial postcondition counts. Missing contracts do not imply frontend support. No speculative syntax classification is made for untested bodies. The first local diagnostic determines the primary blocker for a contracted declaration. Solver inconclusiveness is grouped with timeouts. Unmatched failures remain unclassified or unchecked. Counterexamples require replay before being called bugs.
 
@@ -31,6 +44,8 @@ The tracked baseline stores the fork revision, SHA-256 of sorted source paths an
 | [462459e](https://github.com/bhouston/three.js/tree/462459ed1bf0cd9628c34c784a8015884c1d2c8e) |             340 / 556 | Branches, snapshots, matrix inversion and coefficient loops                                      |
 | [8628270](https://github.com/bhouston/three.js/tree/86282700e817c85b8dc3ce380afdac269ef331e5) |             344 / 556 | Order-sensitive Euler methods                                                                    |
 | [9141713](https://github.com/bhouston/three.js/tree/9141713b4f1d67a6c04bb2b29eca90ca7bb83d1b) |             347 / 556 | Fixed-size interpolation buffers and finite time spans                                           |
+
+At 2ee7771, the math count reached **360 of 556** with 1,860 postconditions.
 
 At 9141713, RattleScript verified **347 of 556 declarations (62.4%)** with zero diagnostics. These declarations carry 1,795 postconditions. The other 209 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
 
@@ -401,6 +416,12 @@ To reproduce the centroid failure at 0152311, copy the math source directory to 
 ```
 
 For the smootherstep witness at 0152311, add `@requires x === 0.999999 && min === 0 && max === 1` and `@ensures result <= 1` to that function in a temporary copy of MathUtils.js. Both experiments deliberately ask for a property that fails on the indicated revision.
+
+## Ray.intersectsPlane misses a forward hit
+
+The [pinned method](https://github.com/bhouston/three.js/blob/2ee7771df08c842e66348ed889138ad0f882f606/src/math/Ray.js) compares the product of the slope and the distance to zero. A ray from `(1e-300, 0, 0)` with direction `(-1e-300, 1, 0)` meets the plane x = 0 at parameter 1. The direction has binary64 length 1. The product rounds to negative zero, so `intersectsPlane` says false. On the same inputs `distanceToPlane` returns 1 and `intersectPlane` returns `(0, 1, 0)`.
+
+The arithmetic contract passes. A fixed-input guarantee requiring a hit fails on the original method body. [The regression check](scripts/check-three-regressions.ts) runs both the independent solver query and the three Node calls. Comparing the two signs directly would avoid this underflow. The fork still contains the bug.
 
 ## Open midpoint failures in MathUtils
 
