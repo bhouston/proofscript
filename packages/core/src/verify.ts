@@ -21,6 +21,7 @@ import { solve, type GoalEvidence } from './engine.js';
 import type { ReviewCase } from './review.js';
 import type { Diagnostic, Fn, Location, Report } from './ir.js';
 export type { GoalEvidence } from './engine.js';
+export { verifyAsync, type AsyncOutcome, type AsyncReport, type AsyncOptions } from './async.js';
 /** Proof inputs and successful solver queries for one verified function. */
 export type Evidence = Assumptions & {
   /** Queries in verification order. Several paths can lead to the same source position. */

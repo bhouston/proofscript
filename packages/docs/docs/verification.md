@@ -19,6 +19,39 @@ For example, when multiplying two intervals, the analyzer computes four endpoint
 
 The check also covers safe integer limits, the lower bound used for signed remainders and the accepted ranges for encoded byte reads. It assumes callers meet each helper’s preconditions. The parser, solver integration, certificate checker and compiler remain outside these proofs.
 
+## Check an async task
+
+`verifyAsync` enumerates interleavings for one plain async JavaScript function. This separate API checks a restricted protocol without executing source. The regular file checker still requires synchronous functions.
+
+```js
+import { verifyAsync } from '@rattlescript/core';
+
+const report = verifyAsync(`async function publish(signal, state, buffer) {
+  if (signal.aborted) return;
+  const ready = state.ready;
+  if (!ready) return;
+  acquire();
+  try {
+    await pause();
+    if (signal.aborted) return;
+    assert(ready);
+    if (!state.ready) return;
+    if (buffer.detached) return;
+    read(buffer);
+    write();
+  } finally {
+    release();
+  }
+}`);
+```
+
+The required `signal` and optional `state` and `buffer` parameters have stable identities. The model assumes a single event loop, ordinary boolean fields, a standard abort signal, no reentrant calls and nonthrowing synchronous primitives. Entry covers both signal values and both readiness values. Each `await pause()` independently either fulfills or rejects. During every suspension the signal may become aborted, readiness may change arbitrarily and a transferable buffer may detach. An aborted signal or detached buffer stays that way. Top-level boolean `const` snapshots keep their values. A snapshot of a live signal does not establish permission to publish after resumption.
+
+- `write()` models an externally visible publication. Remove the second abort check and the report includes a trace reaching a write after cancellation. `assert(test)` checks a boolean field or snapshot, optionally negated. Use `if`, `else` and bare `return` for control flow.
+- `acquire()` and `release()` manage one initially unheld resource. Every exit must release it exactly once per acquisition. A normal return or fallthrough with an aborted signal counts as cancelled. A rejected suspension propagates as rejected, even if the signal is aborted. A `finally` block runs on every exit and can override it with its own return or rejection.
+- `read(buffer)` and `buffer.slice(0)` require attached storage. `transfer(buffer)`, `detach(buffer)` and `buffer.transfer()` consume it. The default buffer starts attached. Pass `{ buffer: 'exclusive' }` only with independent evidence of exclusive ownership, or `{ buffer: 'detached' }` for an already detached input.
+- The report lists possible outcomes and a witness for each failing check. Shared memory, Atomics, unrecognized calls, loops, catches and explorations over 4,096 statement transitions return `unsupported`. The model makes no scheduling, fairness or progress guarantee.
+
 ## How it compares with Rattle
 
 RattleScript takes inspiration from [Anthropic’s Rattle](https://github.com/anthropics/rattle). Both let you specify what a function must do and check that its implementation meets those requirements. RattleScript uses Z3 to check source code and trusts the JavaScript emitter and runtime.
