@@ -164,9 +164,13 @@ class Point {
 }
 ```
 
-This contract includes `point.swapFrom(point)`. Try reading `p.x` again after the first write. The verifier can then find a failure with `alias.this.p` set to true. It models identity between object arguments and the receiver, including transitive aliases. Use `@requires p !== this` only for APIs that disallow in-place use. Fields must be ordinary numeric data properties with writable receiver fields. Getters, proxies, direct nested assignments, and direct assignments through parameters are outside this model.
+This contract includes `point.swapFrom(point)`. Try reading `p.x` again after the first write. The verifier can then find a failure with `alias.this.p` set to true. It models identity between object arguments and the receiver, including transitive aliases. Use `@requires p !== this` only for APIs that disallow in-place use. Fields must be ordinary data properties with numeric or explicitly declared string values and writable receiver fields. Getters, proxies, direct nested assignments, and direct assignments through parameters are outside this model.
 
 A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. ProofScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. In isolated mode the solver has a ten-second budget per query. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
+
+### Copy and compare string fields
+
+An isolated method can copy and compare opaque strings. Declare a parameter with `@param {string} order` or a field with `/** @type {string} */ this.order = order` in the constructor. For example, `@ensures this.order === old(other.order)` checks a copy even when the two receivers alias. A default such as `order = this.order` refers to a declared string field. Contracts see parameter values after defaults are applied. Only strict equality and inequality between strings are supported. String literals, indexing, concatenation and ordering remain unsupported.
 
 ### Name an entry value
 

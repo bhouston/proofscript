@@ -1,3 +1,4 @@
+import { StringToken, stringDefault } from './string-tokens.js';
 import { notification, notificationTag, isNotification } from './notifications.js';
 import { componentSwitch } from './component-switch.js';
 import ts from 'typescript';
@@ -9,9 +10,15 @@ import { Aliases } from './alias.js';
 import { hasMethodCall, Methods, namedType, type ClassRef } from './methods.js';
 import type { Diagnostic } from './ir.js';
 
-export type Piece = { origin: number; text: string; postcondition?: boolean; precondition?: string };
+export type Piece = {
+  origin: number;
+  text: string;
+  postcondition?: boolean;
+  precondition?: string;
+  stringInputs?: Set<string>;
+};
 type Reference = { root: string; type?: ClassRef; width?: number };
-type Value = string | Reference;
+type Value = string | Reference | StringToken;
 type Scope = Map<string, Value>;
 
 function scalar(value: Value) {
@@ -54,6 +61,8 @@ export function mutationSource(
   const arrays = new ObjectArrays();
   const scanBounds = new Map<string, number>();
   const fields = new Set<string>();
+  const tokens = new Set<string>();
+  const stringInputs = new Set<string>();
   let writes = 0;
   let comparesIdentity = false;
   let guard = '';
@@ -76,7 +85,10 @@ export function mutationSource(
   for (const p of method.parameters) {
     const id = p.name.getText();
     if (id === 'result') return error(start, 'Reserved result parameter');
-    scope.set(id, objects.has(id) ? { root: id, type: namedType(ts.getJSDocType(p)) } : id);
+    if (ts.getJSDocType(p)?.kind === ts.SyntaxKind.StringKeyword) {
+      stringInputs.add(id);
+      scope.set(id, new StringToken(id));
+    } else scope.set(id, objects.has(id) ? { root: id, type: namedType(ts.getJSDocType(p)) } : id);
   }
 
   function capture(value: Value): Value {
@@ -88,7 +100,7 @@ export function mutationSource(
 
   function reference(n: ts.Expression, env: Scope): Reference {
     const value = expression(n, env, 'body');
-    if (typeof value === 'string') throw new Error('Expected a named object receiver');
+    if (typeof value === 'string' || value instanceof StringToken) throw new Error('Expected a named object receiver');
     return value;
   }
 
@@ -111,9 +123,13 @@ export function mutationSource(
         return { root, type };
       }
     }
+    const token = !!(ref.type && methods.stringFields(ref.type)?.has(key));
+    if (fields.has(key) && token !== tokens.has(key)) throw new Error('Conflicting field types for ' + key);
+    if (token) tokens.add(key);
     fields.add(key);
     roots.add(ref.root);
-    return before ? ref.root + '$' + key : aliases.read(ref.root, key);
+    const value = before ? ref.root + '$' + key : aliases.read(ref.root, key);
+    return token ? new StringToken(value) : value;
   }
 
   function expression(n: ts.Expression, env: Scope, phase: 'body' | 'requires' | 'ensures' | 'callee'): Value {
@@ -121,7 +137,7 @@ export function mutationSource(
     const num = (x: ts.Expression) => scalar(expr(x));
     if (ts.isElementAccessExpression(n)) {
       const ref = expr(n.expression);
-      if (typeof ref === 'string') throw new Error('Expected matrix storage');
+      if (typeof ref === 'string' || ref instanceof StringToken) throw new Error('Expected matrix storage');
       if (ref.type?.element) {
         const arg = n.argumentExpression;
         const index = ts.isIdentifier(arg) ? env.get(arg.text) : ts.isNumericLiteral(arg) ? arg.text : undefined;
@@ -149,7 +165,7 @@ export function mutationSource(
     if (ts.isPropertyAccessExpression(n) && !n.questionDotToken && ts.isIdentifier(n.name)) {
       if (n.expression.getText() === 'Math' && n.name.text === 'PI') return String(Math.PI);
       const base = expr(n.expression);
-      if (typeof base === 'string') throw new Error('Expected an object field');
+      if (typeof base === 'string' || base instanceof StringToken) throw new Error('Expected an object field');
       return readField(base, n.name.text, phase === 'requires');
     }
     if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.PlusToken && n.operand.getText() === 'Infinity')
@@ -188,6 +204,11 @@ export function mutationSource(
       const b = expr(n.right);
       guard = previous;
       if (conditional && count !== writes) throw new Error('Conditional method writes are unsupported');
+      if (a instanceof StringToken || b instanceof StringToken) {
+        if (!(a instanceof StringToken && b instanceof StringToken && (op === '===' || op === '!==')))
+          throw new Error('Strings support only strict equality with another string');
+        return '(' + a.id + ' ' + op + ' ' + b.id + ')';
+      }
       if (typeof a !== 'string' && typeof b !== 'string' && (op === '===' || op === '!==')) {
         if (a.root === b.root) return op === '===' ? 'true' : 'false';
         if (scratch.owns(a.root) || scratch.owns(b.root)) return op === '===' ? 'false' : 'true';
@@ -227,8 +248,10 @@ export function mutationSource(
         phase === 'ensures' &&
         n.arguments.length === 1 &&
         (ts.isPropertyAccessExpression(n.arguments[0]!) || ts.isElementAccessExpression(n.arguments[0]!))
-      )
-        return scalar(expression(n.arguments[0]!, env, 'requires'));
+      ) {
+        const entry = expression(n.arguments[0]!, env, 'requires');
+        return entry instanceof StringToken ? entry : scalar(entry);
+      }
       if (ts.isPropertyAccessExpression(fn) && !fn.questionDotToken && ts.isIdentifier(fn.name)) {
         if (['Math', 'Number', 'Object'].includes(fn.expression.getText())) {
           if (n.arguments.length > 1 && n.arguments.some(hasMethodCall))
@@ -254,14 +277,22 @@ export function mutationSource(
         for (const [i, p] of target.parameters.entries()) {
           const id = p.name.getText();
           const type = ts.getJSDocType(p);
-          if (!ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || !type || frame.has(id))
+          if (
+            !ts.isIdentifier(p.name) ||
+            (p.initializer && !stringDefault(p, methods.stringFields(receiver.type) ?? new Set())) ||
+            p.dotDotDotToken ||
+            !type ||
+            frame.has(id)
+          )
             throw new Error('Expected simple typed method parameters');
           const arg = capture(expr(n.arguments[i]!));
           const types = ts.isUnionTypeNode(type) ? type.types : [type];
           if (
-            typeof arg === 'string'
-              ? !['number', 'boolean', 'bigint'].includes(type.getText())
-              : !types.every(namedType)
+            arg instanceof StringToken
+              ? type.kind !== ts.SyntaxKind.StringKeyword
+              : typeof arg === 'string'
+                ? !['number', 'boolean', 'bigint'].includes(type.getText())
+                : !types.every(namedType)
           )
             throw new Error('Incorrect method argument kind');
           frame.set(id, arg);
@@ -471,6 +502,7 @@ export function mutationSource(
         );
         if (returns) {
           if (typeof a === 'string' && typeof b === 'string') return select(a, b);
+          if (a instanceof StringToken || b instanceof StringToken) throw new Error('String returns are unsupported');
           if (typeof a !== 'string' && typeof b !== 'string' && a.root === b.root) return a;
           throw new Error('Expected the same object identity on every return');
         }
@@ -542,8 +574,16 @@ export function mutationSource(
       // Compound assignments read their left operand before evaluating
       // the right operand. Reads already refer to immutable snapshots.
       const temporary = scratch.owns(self.root);
-      const previous = temporary && op === '=' ? '' : scalar(readField(self, key, false));
-      const value = scalar(expression(right, env, 'body'));
+      const field = temporary && op === '=' ? '' : readField(self, key, false);
+      const nextValue = expression(right, env, 'body');
+      if (field instanceof StringToken) {
+        if (op !== '=' || !(nextValue instanceof StringToken)) throw new Error('Expected a string assignment');
+        aliases.write(self.root, key, scalar(capture(nextValue.id)));
+        writes++;
+        continue;
+      }
+      const previous = scalar(field);
+      const value = scalar(nextValue);
       const rhs = op === '=' ? value : previous + ' ' + op[0] + ' (' + value + ')';
       if (temporary) {
         scratch.write(self.root, key, scalar(capture(rhs)), guard);
@@ -609,9 +649,11 @@ export function mutationSource(
         /^(result|old|Math|Object|Number|NaN|Infinity|undefined)$/.test(def.left.text)
       )
         throw new Error('Expected a fresh snapshot name and scalar expression');
-      postScope.set(def.left.text, capture(scalar(expression(def.right, postScope, 'requires'))));
+      const entry = expression(def.right, postScope, 'requires');
+      postScope.set(def.left.text, entry instanceof StringToken ? entry : capture(scalar(entry)));
     }
     const result = capture(run(method, scope));
+    if (result instanceof StringToken) throw new Error('String returns are unsupported');
     if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
     if (writes > 0 === (typeof result === 'string'))
       throw new Error('Mutating methods must return an object and read-only methods must return a scalar');
@@ -633,13 +675,19 @@ export function mutationSource(
     return error(origin, (e as Error).message);
   }
   if (!statements.some((p) => p.postcondition)) return error(start, 'Expected a method postcondition');
-  for (const obj of roots) for (const field of fields) params.set(obj + '$' + field, 'number');
+  for (const obj of roots)
+    for (const field of fields) {
+      const id = obj + '$' + field;
+      if (tokens.has(field)) stringInputs.add(id);
+      params.set(id, tokens.has(field) ? 'bigint' : 'number');
+    }
+  if (stringInputs.size) for (const piece of statements) piece.stringInputs = stringInputs;
   // A read-only scan without identity comparisons admits every input as
   // distinct. Avoid cubic alias constraints for long arrays of objects.
   const assumptions: string[] = [];
   if (writes || comparesIdentity) {
     for (const id of aliases.params()) params.set(id, 'boolean');
-    assumptions.push(...aliases.constraints([...fields]), ...matrix.constraints(roots, aliases));
+    assumptions.push(...aliases.constraints([...fields], tokens), ...matrix.constraints(roots, aliases));
   }
   const header = [
     '/**',

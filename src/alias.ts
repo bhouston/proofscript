@@ -87,7 +87,7 @@ export class Aliases {
     return this.roots.flatMap((a, i) => this.roots.slice(i + 1).map((b) => this.identity(a, b)));
   }
 
-  constraints(fields: string[]): string[] {
+  constraints(fields: string[], tokens = new Set<string>()): string[] {
     const result: string[] = [];
     for (const [i, a] of this.roots.entries()) {
       for (let j = i + 1; j < this.roots.length; j++) {
@@ -95,7 +95,12 @@ export class Aliases {
         const ab = this.identity(a, b);
         // Aliased fields must agree at entry, even for NaN and signed zero.
         // Equal fields alone never imply that two objects are aliases.
-        for (const field of fields) result.push(`!${ab} || Object.is(${a}$${field}, ${b}$${field})`);
+        for (const field of fields)
+          result.push(
+            tokens.has(field)
+              ? `!${ab} || ${a}$${field} === ${b}$${field}`
+              : `!${ab} || Object.is(${a}$${field}, ${b}$${field})`,
+          );
         // Identity is transitive: no triangle may have exactly two equal pairs.
         for (const c of this.roots.slice(j + 1)) {
           const ac = this.identity(a, c);
