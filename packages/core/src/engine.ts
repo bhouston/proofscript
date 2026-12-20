@@ -1,3 +1,4 @@
+import { sampleClock, queryDuration } from './verified-clock.js';
 import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import { support, type Assumption, type Support } from './premises.js';
@@ -1047,7 +1048,7 @@ class Execution {
           run: () => Promise<T>,
         ) => {
           if (!this.options.onQuery) return run();
-          const start = performance.now();
+          const start = sampleClock(performance);
           const outcome = await run();
           this.options.onQuery({
             ...q.loc,
@@ -1057,7 +1058,7 @@ class Execution {
             message: q.message,
             strategy,
             timeoutMs,
-            elapsedMs: performance.now() - start,
+            elapsedMs: queryDuration(performance, start),
             outcome,
           });
           return outcome;

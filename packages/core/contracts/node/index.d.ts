@@ -249,3 +249,9 @@ interface SocketAddress {
   /** @range 0 Uint16.MAX_VALUE */
   readonly port: uint32;
 }
+
+// Milliseconds since process start. Each call supplies a fresh sample.
+interface NodePerformance {
+  /** @ensures result >= 0 */
+  now(): FiniteNumber;
+}
