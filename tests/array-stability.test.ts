@@ -97,3 +97,30 @@ test('actual BufferAttribute.clearUpdateRanges invalidates a captured list guard
   attribute.clearUpdateRanges();
   expect(alias[0]).toBeUndefined();
 });
+
+test.each([
+  ['scan()', 'scan(arg)', 'no-argument guarded scan'],
+  ['validArrayReads()', 'result === 9007199254740992', 'safe integer result'],
+  ['validArrayReads()', 'result > 0', 'Unsupported guarded scan clause'],
+  ['@ensures validArrayReads()', '', 'guarded scan postcondition'],
+  ['@ensures', '@requires disjointStorage(this.a,this.a)\n * @ensures', 'disjoint storage clause'],
+  ['this.a[0]', 'this.a[4294967295]', 'array index literal'],
+  ['this.a[0]', 'this.a?.[0]', 'Optional array access'],
+  ['this.a[0]', '0', 'at least one indexed read'],
+  ['this.a.length>0', 'this.a.length', 'Expected an array guard'],
+  ['this.a.length>0', 'this.a.length!==0', 'Unsupported array guard'],
+  ['alias=this.a', 'alias=this.b', 'known array reference'],
+  ['alias=this.a', 'alias=this.a.subarray()', 'Unsupported array view operation'],
+  ['alias=this.a', 'alias=this.a, alias=this.a', 'fresh array alias'],
+  ['denseArray', 'typedView', 'Cannot assign typed view length'],
+  ['this.wrapper(alias)', 'this.a()', 'Cannot call array storage'],
+  ['this.wrapper(alias)', 'this.wrapper()', 'unconditional array helper'],
+  ['wrapper(arg)', 'wrapper(arg=this.a)', 'array helper parameters'],
+  ['this.effect(arg)', 'this.wrapper(arg)', 'excessive array helper expansion'],
+  ['x.length=0', 'x.length=1', 'Unsupported array effect'],
+  ['x.length=0', 'while(true){}', 'Unsupported guarded scan statement'],
+  ['return 0;', '', 'Each scan path must return'],
+])('rejects unsupported scan change %s → %s', async (before, after, message) => {
+  const issues = await check(scan.replace(before, after));
+  expect(issues[0]?.message).toContain(message);
+});

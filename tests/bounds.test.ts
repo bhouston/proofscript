@@ -123,3 +123,8 @@ test('rounded extrema enclose interior samples across exceptional classes', () =
     }
   }
 });
+
+test('negation reverses interval endpoints and swaps the zero sign', () => {
+  expect(evaluate('-x', [-1, 3]).range).toEqual({ min: -3, max: 1, mayNaN: false });
+  expect(evaluate('-x', 0).range.min).toBe(-0);
+});

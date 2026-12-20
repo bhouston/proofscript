@@ -277,3 +277,16 @@ test('mixed functions retain integer method bounds and floating-point static res
     diagnostics: [],
   });
 });
+
+test.each([
+  ['read<T>(): number;', 'simple method signature'],
+  ['read(value?: number): number;', 'simple required scalar parameter'],
+  ['read(result: number): number;', 'Reserved or duplicate parameter'],
+  ['read(): string;', 'scalar or void return type'],
+  ['/** @float64 @requires true */\nread(): number;', 'single @float64 marker'],
+  ['/** @ensures true */\nread(): void;', 'Void methods only support'],
+])('rejects invalid contract pack signature %s', async (signature, message) => {
+  const method = signature.startsWith('/**') ? signature : '/** @requires true */\n' + signature;
+  const path = fixture('signature.d.ts', 'interface Meter {\n' + method + '\n}');
+  await expect(verify(['examples/native/clamp.rts'], { contracts: [path] })).rejects.toThrow(message);
+});
