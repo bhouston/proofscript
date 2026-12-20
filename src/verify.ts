@@ -21,6 +21,7 @@ import { solve, type GoalEvidence } from './engine.js';
 import type { ReviewCase } from './review.js';
 import type { Diagnostic, Fn, Report } from './ir.js';
 export type { GoalEvidence } from './engine.js';
+export { verifyAsync, type AsyncOutcome, type AsyncReport, type AsyncOptions } from './async.js';
 export type Evidence = Assumptions & { goals: GoalEvidence[] };
 export type { Assumptions } from './assumptions.js';
 export type { ReviewCase } from './review.js';

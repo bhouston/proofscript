@@ -271,6 +271,12 @@ At [8a84c36](https://github.com/bhouston/three.js/tree/8a84c36a6b02), the first 
 
 Stronger trial contracts asked whether `set` always stores the signed shift and whether `enable` always stores an unsigned word. RattleScript rejected both with initial mask zero and layer 31. The first method stores 2147483648 and the second stores −2147483648. Both represent the same bit. The membership contracts passed, so the fork keeps the behavior. Compare masks after `>>> 0` when unsigned equality is intended. We corrected the `disable` parameter description, which said “enable”.
 
+### Cancellation during image decoding (#118)
+
+At [a0914b2](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/loaders/ImageBitmapLoader.js#L175-L224), `ImageBitmapLoader.abort()` aborts the fetch signal. Once decoding has begun, resolving the decoder still puts the bitmap in the enabled cache and fulfills `loadAsync`. This is a limit of fetch cancellation. The documented guarantee covers ongoing fetches, so this observation does not establish a violation of the loader contract.
+
+Run `pnpm exec vitest run tests/async.test.ts`. The runtime test calls the actual loader with controlled fetch and decoder promises. It aborts after decoder entry and before resolving the decoder, without timers or rendering. A separate adapted task checks the stronger rule that publication must stop after abort. Rechecking the captured signal after suspension verifies, while a pre-suspension check alone fails. A deterministic cancellation test confirms that cleanup runs and no publication occurs. The model assumes one event loop with interference only at suspension, monotone cancellation and no shared memory. No loader method gains direct proof coverage.
+
 ### Limits of camera and animation proofs
 
 RattleScript reads the imported angle conversion constant and treats tangent as a deterministic abstract function. The focal-length proof checks the expression and the call to `getFilmHeight`. It gives no accuracy bound for tangent. Proving the arctangent precondition for effective field of view exceeded the solver budget.
