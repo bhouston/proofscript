@@ -3,6 +3,8 @@
     "key": "core/src/verified-arithmetic.js",
     "name": "safeInterval",
     "clauses": ["complete", "safe"],
+    "requires": ["min <= max"],
+    "mode": "safe-integer",
     "trusted": [],
     "certified": true
   },
@@ -10,6 +12,8 @@
     "key": "core/src/verified-arithmetic.js",
     "name": "minimumProduct",
     "clauses": ["attained", "lower"],
+    "requires": [],
+    "mode": "safe-integer",
     "trusted": [],
     "certified": true
   },
@@ -17,6 +21,8 @@
     "key": "core/src/verified-arithmetic.js",
     "name": "maximumProduct",
     "clauses": ["attained", "upper"],
+    "requires": [],
+    "mode": "safe-integer",
     "trusted": [],
     "certified": true
   },
@@ -24,6 +30,8 @@
     "key": "core/src/verified-arithmetic.js",
     "name": "remainderLower",
     "clauses": ["negative", "nonnegative", "range"],
+    "requires": ["divisor > 0n"],
+    "mode": "safe-integer",
     "trusted": [],
     "certified": true
   },
@@ -31,6 +39,53 @@
     "key": "core/src/verified-arithmetic.js",
     "name": "matchesEncodingRange",
     "clauses": ["origin", "signed", "unsigned", "width"],
+    "requires": ["half === 128 || half === 32768 || half === 2147483648"],
+    "mode": "safe-integer",
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-certificates.js",
+    "name": "validWitnessTerm",
+    "clauses": ["cancellation", "complete", "contradiction"],
+    "requires": [],
+    "mode": "safe-integer",
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-certificates.js",
+    "name": "fitsCoefficient",
+    "clauses": ["complete", "magnitude"],
+    "requires": ["limit > 0n"],
+    "mode": "safe-integer",
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-certificates.js",
+    "name": "strictOffset",
+    "clauses": ["boundary", "excluded"],
+    "requires": [],
+    "mode": "safe-integer",
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-certificates.js",
+    "name": "fitsConjunction",
+    "clauses": ["capacity", "overflow"],
+    "requires": ["left >= 0 && left <= 4294967295 && right >= 0 && right <= 4294967295"],
+    "mode": "safe-integer",
+    "trusted": [],
+    "certified": true
+  },
+  {
+    "key": "core/src/verified-certificates.js",
+    "name": "pivotMagnitude",
+    "clauses": ["lower", "positive", "upper"],
+    "requires": ["pivot !== 0n"],
+    "mode": "safe-integer",
     "trusted": [],
     "certified": true
   },
@@ -38,6 +93,8 @@
     "key": "core/src/verified-ranges.js",
     "name": "fitsWindow",
     "clauses": ["bounds", "complete", "fits"],
+    "requires": ["limit >= 0"],
+    "mode": "safe-integer",
     "trusted": [],
     "certified": true
   },
@@ -45,6 +102,8 @@
     "key": "core/src/verified-ranges.js",
     "name": "withinDomain",
     "clauses": ["complete", "endpoints"],
+    "requires": ["min <= max"],
+    "mode": "safe-integer",
     "trusted": [],
     "certified": true
   },
@@ -52,6 +111,8 @@
     "key": "core/src/verified-ranges.js",
     "name": "validReadWidth",
     "clauses": ["complete", "sizes"],
+    "requires": [],
+    "mode": "safe-integer",
     "trusted": [],
     "certified": true
   },
@@ -59,6 +120,8 @@
     "key": "core/src/verified-ranges.js",
     "name": "validEncodingWidth",
     "clauses": ["complete", "sizes"],
+    "requires": ["width >= 1 && width <= 4"],
+    "mode": "safe-integer",
     "trusted": [],
     "certified": true
   }
