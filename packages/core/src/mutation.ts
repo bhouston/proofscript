@@ -498,7 +498,13 @@ export function mutationSource(
 
   function run(m: ts.MethodDeclaration, args: Scope): Value {
     const notify = notification(m, active, (args.get('this') as Reference).root);
-    if (notify) accesses?.unsupported();
+    if (usage) {
+      const deps = (usage.dependencies ??= new Map());
+      const effects = deps.get(name) ?? [];
+      for (const tag of ts.getJSDocTags(m))
+        if (['reads', 'writes'].includes(tag.tagName.text) || notificationTag(tag)) effects.push(tag.getText());
+      if (effects.length) deps.set(name, effects);
+    }
     active.add(m);
     const env = new Map(args);
     const body = m.body!.statements;
@@ -716,7 +722,19 @@ export function mutationSource(
       }
       if (!ts.isExpressionStatement(stmt)) throw new Error('Expected a straight-line method body');
       if (ts.isCallExpression(stmt.expression)) {
-        if (notify && ts.isMethodDeclaration(m) && isNotification(m, stmt, notify)) continue;
+        if (notify && ts.isMethodDeclaration(m) && isNotification(m, stmt, notify.name)) {
+          if (notify.field) {
+            // An installed replacement can produce any numeric value. Write
+            // through the alias store so snapshots and all paths see it.
+            scalar(readField(input, notify.field, false));
+            const callbackValue = 'callback$$' + next++;
+            params.set(callbackValue, 'number');
+            accesses?.add('this', notify.field, 'write');
+            aliases.write('this', notify.field, callbackValue);
+            writes++;
+          }
+          continue;
+        }
         expression(stmt.expression, env, 'body');
         continue;
       }
@@ -776,6 +794,7 @@ export function mutationSource(
       // Compound assignments read their left operand before evaluating
       // the right operand. Reads already refer to immutable snapshots.
       if (self.root === 'this' && absent.has(key) && op === '=' && right.kind === ts.SyntaxKind.NullKeyword) {
+        accesses?.add(self.root, key, 'write');
         writes++;
         continue;
       }
@@ -915,7 +934,7 @@ export function mutationSource(
     }
     for (const tag of tags) {
       const key = notificationTag(tag);
-      if (key && fields.has(key)) throw new Error('Notification cannot also be a numeric field');
+      if (key && fields.has(key.name)) throw new Error('Notification cannot also be a numeric field');
     }
   } catch (e) {
     return error(origin, (e as Error).message);

@@ -1,4 +1,4 @@
-import type { FieldAccess, MethodFields } from './field-access.js';
+import type { Permissions, FieldAccess, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { dependencies } from './engine.js';
 import type { Signature } from './frontend.js';
@@ -36,6 +36,8 @@ export interface Assumptions extends Location {
   }[];
   /** Receiver and argument accesses when isolated analysis can track them. */
   fields?: FieldAccess[];
+  /** Declared field access and callback permissions. */
+  permissions?: Permissions;
   /** Reachable function names, including indirect dependencies. */
   callees: string[];
   /** External declarations used by this function or its callees. */
@@ -120,9 +122,11 @@ export function collectAssumptions(
     }
     reachable.delete(name);
     const fields = usage?.get(fn.loc.file)?.get(name);
+    const permissions = usage?.get(fn.loc.file)?.permissions?.get(name);
     return {
       ...fn.loc,
       ...(fields && { fields }),
+      ...(permissions && { permissions }),
       name,
       scope: isolated ? 'isolated' : 'module',
       numericMode: policy.mixed ? 'mixed' : policy.floating ? 'float64' : 'safe-integer',
