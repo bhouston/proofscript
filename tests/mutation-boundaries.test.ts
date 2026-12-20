@@ -108,3 +108,81 @@ test('reserves result for the postcondition', () => {
     ),
   ).toMatchObject({ message: 'Reserved result parameter' });
 });
+
+test.each([
+  ['this.x=this.points.size;', 'Expected an object array length or index'],
+  ['this.x=this.points[n+1].x;', 'Expected a known object array index'],
+  ['this.x=this.elements.size;', 'Unsupported matrix storage property'],
+  ['this.min.x=this.x=n;', 'Expected nested receiver fields'],
+])('validates storage references and chained assignments: %s', (body, message) => {
+  const declarations = `
+ constructor(){
+ /** @type {Array<Point>} */
+ this.points=[];
+ /** @type {Point} */
+ this.min=null;
+ }`;
+  const contract =
+    '@requires this.points.length === 2\n * @requires this.elements.length === 2\n * @ensures result === this';
+  expect(project(body, contract, declarations)).toMatchObject({ message });
+});
+
+test('rejects a short-circuited method with observable writes', () => {
+  expect(project('const changed=n>0 || this.bump();', undefined, 'bump(){this.x=1; return true;}')).toMatchObject({
+    message: 'Conditional method writes are unsupported',
+  });
+});
+
+test.each(['return name;', 'if(this.x>0){return name;}return name;'])('declines opaque string returns: %s', (body) => {
+  const result = annotate(
+    'Point.js',
+    `class Point{
+ /** @param {string} name
+  * @ensures result === name */
+ getName(name){${body}}
+ }`,
+    true,
+    true,
+  );
+  expect(result).toMatchObject({ message: 'String returns are unsupported' });
+});
+
+test('does not claim a complete effect summary after assuming an absent field', () => {
+  const contract = '@preserves none\n * @requires this.listener === null\n * @ensures result === this';
+  expect(project('this.x=n;', contract)).toMatchObject({
+    message: 'Field permissions require a complete effect summary',
+  });
+});
+
+test('rejects writes to prototype properties of an output parameter', () => {
+  const result = annotate(
+    'Point.js',
+    `class Point{
+ /** @param {Point} out
+  * @writes out.constructor
+  * @ensures result === this */
+ copy(out){out.constructor=0;return this;}
+ }`,
+    true,
+    true,
+  );
+  expect(result).toMatchObject({ message: 'Expected a typed numeric output field' });
+});
+
+test('rejects component switch dispatch on scratch objects', () => {
+  const result = annotate(
+    'Point.js',
+    `
+ /** @scratch */
+ const tmp=new Point();
+ class Point {
+ /** @param {number} i */
+ read(i){switch(i){case 0:return this.x;case 1:return this.y;default: throw Error();}}
+ /** @ensures result === 2 */
+ run(){return tmp.read(0);}
+ }`,
+    true,
+    true,
+  );
+  expect(result).toMatchObject({ message: 'Scratch switches are unsupported' });
+});

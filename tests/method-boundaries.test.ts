@@ -87,8 +87,8 @@ test.each([
 });
 
 function replay(condition: string, model: Record<string, string>, body = 'this.x += n;', type = 'number') {
-  const text = `export class Point {
- /** @param {${type}} n
+  const text = `export class Point { reset(){}
+ /** ${type ? '@param {' + type + '} n' : ''}
   * @ensures ${condition} */
  add(n){${body}}
  }`;
@@ -121,4 +121,26 @@ test.each([
 test('declines replay with unknown aliasing or unmodeled method effects', () => {
   expect(replay('this.x === n.x', { 'this.x': '0', 'n.x': '1' }, 'this.x=n.x;', 'Point')).toBeUndefined();
   expect(replay('this.x === 0', { 'this.x': '0', n: '1' }, 'this.reset();')).toBeUndefined();
+});
+
+test('resolves only matching instance data descriptors', () => {
+  const file = source(`class Point {
+  static x=1;
+  constructor(descriptors){
+   Object.defineProperties(this,descriptors);
+   Object.defineProperties(this,{y:{value:0}});
+   Object.defineProperties(this,{
+     /** @type {float64} */
+     x:{value:1}
+   });
+  }
+ }`);
+  expect(new Methods().field({ file, name: 'Point' }, 'x')).toBe('float64');
+});
+
+test('rejects replay when a parameter has no type or a nested expression has no translation', () => {
+  const model = { 'this.x': '0', n: '1' };
+  expect(replay('result === true', model, 'this.x=n;', '')).toBeUndefined();
+  expect(replay('result === unknown(this.x)', model)).toBeUndefined();
+  expect(replay('arbitrary(this.x,1)', model)).toBeUndefined();
 });
