@@ -1,3 +1,6 @@
+import { guardExports } from '../packages/core/src/guards.js';
+import type { Expr, Fn } from '../packages/core/src/ir.js';
+import { parse } from '../packages/core/src/syntax.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -126,4 +129,63 @@ test('emits negative infinity correctly and rejects shadowed guard globals', asy
   expect(() => neg(Infinity)).toThrow('precondition failed');
   const shadow = fixture('export function id(globalThis: number): number {return globalThis;}');
   expect((await compile([shadow], checked)).diagnostics[0]?.message).toMatch(/shadow globalThis/);
+});
+
+test('emits executable Math guards alongside positive infinity and parameterless exports', async () => {
+  const file = fixture(`
+    export function accept(x:float64):float64
+      requires x === Number.POSITIVE_INFINITY || Math.abs(x) <= 1;
+    {return x;}
+    export function constant():number {return 1;}
+  `);
+  const { outputs, diagnostics } = await compile([file], checked);
+  expect(diagnostics).toEqual([]);
+  const { accept, constant } = await load(outputs[0].javascript);
+  expect(accept(Infinity)).toBe(Infinity);
+  expect(accept(-1)).toBe(-1);
+  expect(() => accept(-Infinity)).toThrow('precondition failed');
+  expect(() => accept(NaN)).toThrow('precondition failed');
+  expect(constant()).toBe(1);
+});
+
+test.each(['x > 0 && finite(x)', 'Number.isFinite(absolute(x))'])(
+  'rejects proof-only operations anywhere in an export precondition: %s',
+  async (condition) => {
+    const file = fixture(`
+    spec function finite(x:number):boolean {return Number.isFinite(x);}
+    spec function absolute(x:number):number {return Math.abs(x);}
+    export function accept(x:number):number requires ${condition}; {return x;}
+  `);
+    const report = await compile([file], { ...checked, numericMode: 'float64' });
+    expect(report.outputs).toEqual([]);
+    expect(report.diagnostics).toMatchObject([{ message: 'Unsupported precondition in checked export accept' }]);
+  },
+);
+
+test('guard emission preserves a folded negative zero and rejects proof-only tolerances', async () => {
+  const javascript = 'export function accept(x) {return x;}';
+  const parsed = parse('accept.rts', javascript);
+  if ('message' in parsed) throw new Error(parsed.message);
+  const loc = { file: 'accept.rts', line: 1, column: 1 };
+  const input: Expr = { kind: 'var', name: 'x', loc };
+  const negativeZero: Expr = { kind: 'literal', value: -0, floating: true, loc };
+  const fn: Fn = {
+    loc,
+    name: 'accept',
+    params: [{ name: 'x', sort: 'float64' }],
+    sort: 'float64',
+    requires: [{ kind: 'binary', op: 'is', left: input, right: negativeZero, loc }],
+    ensures: [],
+    body: [{ kind: 'return', expr: input, loc }],
+  };
+  const output = guardExports(javascript, [fn], parsed);
+  expect(output.diagnostics).toEqual([]);
+  const { accept } = await load(output.javascript);
+  expect(accept(-0)).toBe(-0);
+  expect(() => accept(0)).toThrow('precondition failed');
+
+  const tolerance: Expr = { kind: 'math', method: 'withinAbsolute', args: [input, negativeZero, negativeZero], loc };
+  expect(guardExports(javascript, [{ ...fn, requires: [tolerance] }], parsed).diagnostics).toMatchObject([
+    { message: 'Unsupported precondition in checked export accept' },
+  ]);
 });

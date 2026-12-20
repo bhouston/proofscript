@@ -60,3 +60,28 @@ test('preserves a narrower explicit element range on a numeric index signature',
   );
   expect(bytes.get('Bytes')?.elements).toEqual({ min: 1, max: 128 });
 });
+
+test.each([
+  ['x ? true : false', 'Expected boolean, got number'],
+  ['x ** 2 > 0', 'Unsupported binary operator'],
+  ['true + false', 'Invalid operands for +'],
+  ['x && x', 'Invalid operands for &&'],
+  ['x % x === 0', 'Unsupported division or remainder on numbers. Use bigint'],
+  ['x / 2 === 0', 'Unsupported division or remainder on numbers. Use bigint'],
+])('rejects invalid scalar expressions in pack contracts: %s', (predicate, reason) => {
+  expect(() =>
+    load(`interface Sensor {
+    /** @requires ${predicate} */
+    sample(x:number):number
+  }`),
+  ).toThrow(reason);
+});
+
+test('rejects floating remainder even with a positive integer divisor', () => {
+  expect(() =>
+    load(`interface Sensor {
+    /** @requires x % 2 === 0 */
+    sample(x:float64):float64
+  }`),
+  ).toThrow('Unsupported float64 remainder');
+});
