@@ -8,17 +8,17 @@ A search that always reports “no match” can pass a weak contract. Try `pnpm 
 
 | Study                       | Done | Partial | Open |
 | --------------------------- | ---: | ------: | ---: |
-| [Rattle](rattle.md)         |    2 |       3 |    5 |
+| [Rattle](rattle.md)         |    3 |       3 |    4 |
 | [TheoremTS](theoremts.md)   |    3 |       0 |    0 |
 | [formver-ts](formver-ts.md) |    3 |       0 |    0 |
 | [RefScript](refscript.md)   |    1 |       1 |    1 |
-| [esverify](esverify.md)     |    1 |       0 |    2 |
-| [JaVerT](javert.md)         |    2 |       0 |    1 |
+| [esverify](esverify.md)     |    3 |       0 |    0 |
+| [JaVerT](javert.md)         |    3 |       0 |    0 |
 | [Dafny](dafny.md)           |    3 |       0 |    0 |
 | [Verus](verus.md)           |    3 |       0 |    0 |
-| **Total**                   |   18 |       4 |    9 |
+| **Total**                   |   22 |       4 |    5 |
 
-The next shared priorities are callback contracts that account for captured state, reusable specifications across modules, and explicit write requirements for isolated methods.
+The next shared priorities are callback contracts that account for captured state, reusable specifications across modules, and immutable compound results.
 
 ## Which tool offers the most useful idea?
 
@@ -83,11 +83,13 @@ To reproduce, use Node 26.3.0 on arm64, ProofScript at `ed6c78f` with `z3-solver
 
 This measures the feedback delay for these examples. It cannot isolate solver speed or establish an overall winner among eight tools. The small increase from one to twenty functions makes it worth measuring repeated edits in a single process. [Verification sessions](../../src/incremental.ts) now reuse successful proofs in memory. In a separate local experiment on the fork’s `MathUtils.js` in isolated float64 mode, the initial check took 1,947 ms and an unchanged check took 47 ms. Changing the lower endpoint guarantee rechecked one function, reused seven and reported the deliberate error in 703 ms. These are individual API observations from the first implementation wave, separate from the CLI medians above.
 
+On the pinned Three.js fork (`ff0605d`), four new sessions in one Node 26.3.0 process checked `src/math/Vector2.js` with `{ isolated: true, numericMode: 'float64' }` at ProofScript `32c5108`. The initial calls took 1,484, 896, 811 and 753 ms for 46 functions each. Immediate repeats took 149, 92, 111 and 89 ms respectively and reused all 46 proofs. These local timings include frontend work. Only the first session paid process-wide initialization costs.
+
 ## Action items for ProofScript
 
 1. **Done** · **Expose gaps in guarantees.** Add an opt-in review that tries constant or sentinel returns. Report the surviving array-length replacement for `findNonzero` and reject it for `firstNonzero`. List trusted declarations and input assumptions separately. See the [review](../../tests/review.test.ts) and [assumption](../../tests/assumptions.test.ts) tests.
 2. **Done** · **Make conditional guarantees easier to read.** Prototype proof-only `implies` in JSDoc. Test a guarded array read on empty input and a floating-point comparison with `NaN`. The [implication tests](../../tests/implies.test.ts) exercise both edge cases.
 3. **Partial** · **Automate routine annotations.** Suggest both a counter bound and a decreasing measure for a unit-step scan. Verify each suggestion independently. With a step of two, suppress the inclusive upper bound if the counter can overshoot. [Inference](../../tests/inferred-loops.test.ts) proves both clauses for simple scans. An invalid inferred bound produces a diagnostic instead of disappearing.
 4. **Done** · **Make failures reproducible.** Generate tests that preserve object identity. Reproduce the in-place swap failure from TheoremTS’s comparison and explain skipped cases. The [replay tests](../../tests/regression.test.ts) run the in-place swap before and after its repair.
-5. **Partial** · **Expand proof reuse.** Begin with erased lemmas, then introduce contracts for pure callbacks. Reject an identity callback where strict growth is required and verify that lemma calls leave emitted JavaScript unchanged. [Private recursive lemmas](../../tests/lemmas.test.ts) are available. Pure callback parameters remain open.
+5. **Done** · **Expand proof reuse.** Begin with erased lemmas, then introduce contracts for pure callbacks. Reject an identity callback where strict growth is required and verify that lemma calls leave emitted JavaScript unchanged. [Private recursive lemmas](../../tests/lemmas.test.ts) are available. [IncreasingBigInt](../../examples/native/callbacks.pts) supports the strict-growth case for named arithmetic callbacks.
 6. **Done** · **Reduce edit latency.** Measure unchanged checks and one-function edits in a persistent process. Compare diagnostics with clean runs after changing a callee contract, a library declaration or numeric mode. Require matching results before enabling reuse. The [session tests](../../tests/incremental.test.ts) compare reuse with clean verification. The measurements above cover one actual edit.
