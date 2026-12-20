@@ -1,0 +1,16 @@
+// Twice the triangular number at i is bounded by the same expression at j.
+lemma function monotone(i: bigint, j: bigint): void
+  requires 0n <= i && i <= j;
+  ensures i * (i + 1n) <= j * (j + 1n);
+  decreases j;
+{
+  if (i < j) monotone(i, j - 1n);
+}
+
+export function prefixProduct(i: bigint, limit: bigint): bigint
+  requires 0n <= i && i <= limit;
+  ensures result <= limit * (limit + 1n);
+{
+  monotone(i, limit);
+  return i * (i + 1n);
+}

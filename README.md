@@ -519,7 +519,21 @@ lemma function fits(stride: bigint, offset: bigint, width: bigint): void
 
 Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. ProofScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
 
-Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Recursion, library effects, calls to executable functions and using a lemma as a value are unsupported.
+Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Mutual recursion, library effects, calls to executable functions and using a lemma as a value are unsupported.
+
+A lemma can call itself with an explicit integer measure. In [monotone.pts](examples/native/monotone.pts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
+
+```text
+lemma function monotone(i: bigint, j: bigint): void
+  requires 0n <= i && i <= j;
+  ensures i * (i + 1n) <= j * (j + 1n);
+  decreases j;
+{
+  if (i < j) monotone(i, j - 1n);
+}
+```
+
+When `i === j`, the two products are equal. On the other path the verifier checks the recursive precondition and proves that the new measure is nonnegative and strictly smaller. Only then can it use the guarantee for `j - 1n`. The induction adds no recursive calls to the emitted JavaScript.
 
 ### Infer bounds and progress for an integer scan
 

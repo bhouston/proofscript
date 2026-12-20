@@ -734,8 +734,8 @@ function lowerBody(
     inContract = false;
     fn.body.push(...statement(node, locals));
   }
-  if (fn.lemma && (!fn.ensures.length || fn.decreases))
-    fail(declaration, 'Lemmas require a guarantee and cannot declare decreases');
+  // The engine checks direct induction for lemmas and executable functions alike.
+  if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
   if (returnsVoid) fn.body.push(complete(fn.loc));
 }
 
