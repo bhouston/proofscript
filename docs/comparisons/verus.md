@@ -10,7 +10,7 @@ Both projects teach induction by adding the integers from one to _n_. The most i
 ensures 2n * result === n * (n + 1n);
 ```
 
-For an input of `10n`, the [compiler test](../../tests/compiler.test.ts) checks that the emitted JavaScript returns `55n`. For the general case, the verifier can use the postcondition of the smaller call as its induction hypothesis. Exact integer arithmetic keeps the contract short. As the [verification limits](../../README.md#what-is-checked) explain, proving that the argument decreases leaves open whether a large input will exhaust the JavaScript stack.
+For an input of `10n`, the [compiler test](../../tests/compiler.test.ts) checks that the emitted JavaScript returns `55n`. For the general case, the verifier can use the postcondition of the smaller call as its induction hypothesis. Exact integer arithmetic keeps the contract short. As the [verification limits](../../website/docs/verification.md#what-is-checked) explain, proving that the argument decreases leaves open whether a large input will exhaust the JavaScript stack.
 
 The [Verus tutorial](https://verus-lang.github.io/verus/guide/induction.html) uses a 32-bit unsigned result and a mathematical specification called `triangle`. Callers must establish that the final sum fits. In the simple recursive version, expanding the definition once tells the verifier that the sum for the preceding input also fits.
 

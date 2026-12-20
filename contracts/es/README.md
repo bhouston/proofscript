@@ -10,7 +10,7 @@ The [audio example](../../examples/platform/es.pts) reads the last two bytes of 
 
 ## Numbers and Math
 
-This table describes the default safe-integer mode. For floating-point values, see [binary64 mode](../../README.md#check-floating-point-code).
+This table describes the default safe-integer mode. For floating-point values, see [binary64 mode](../../website/docs/numbers.md#check-floating-point-code).
 
 By default, ProofScript assumes every `number` input is a safe integer. Validate this assumption at the JavaScript boundary. A proof of `Number.isSafeInteger(x)` inside a verified function relies on this assumption. The verifier checks intermediate arithmetic even inside predicates, so testing `Number.isSafeInteger(x + 1)` still requires proof that the addition stays in range.
 

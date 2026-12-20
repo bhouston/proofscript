@@ -1,0 +1,53 @@
+# CLI and API
+
+`check` accepts mixed sources and optional `--json`. `build` accepts native files and writes to `build/` by default. Any failed verification blocks all emission for that invocation. Old files from earlier builds remain on disk. The CLI exits with 0 for success, 1 for diagnostics, and 2 for usage or configuration errors.
+
+```ts
+import { compile, verify } from 'proofscript/verify';
+
+const report = await verify(['examples/transfer.ts', 'examples/refund.js']);
+const { outputs, diagnostics } = await compile(['examples/platform/pixel.pts'], { contracts: ['es'] });
+```
+
+The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm pack` to try the package locally in another project.
+
+## Reuse proofs between edits
+
+For editors and watch processes, keep one session per project. Pass the full set of root files on every edit.
+
+```ts
+import { createVerificationSession } from 'proofscript/verify';
+
+const session = createVerificationSession();
+const files = ['examples/native/scan.pts'];
+await session.verify(files);
+const report = await session.verify(files);
+console.log(report.checked, report.reused); // 0 1 for an unchanged scan
+```
+
+Each call rereads the sources and contract packs, checks types and rebuilds the verification input. A successful proof from the previous completed call is reusable when the settings, lowered function (including locations and library assumptions) and all its dependencies match. Even an implementation edit that preserves a callee’s public contract can trigger a fresh proof of its callers. Moving code to a new line can also invalidate a proof. The session keeps this data in memory and discards failed results.
+
+The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count.
+
+## Inspect proof evidence and restrict trusted packs
+
+```sh
+pnpm check --evidence --require-certificates examples/native/clamp.pts
+pnpm proofscript build --contracts node --approved-contracts node examples/platform/buffer.pts
+```
+
+Use `verifyWithEvidence(paths, options)` from `proofscript/verify` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
+
+The enclosing function's `trusted` declarations and `callees` apply conservatively to every goal, including transitive dependencies. A method's preconditions generate caller obligations. Its declared guarantees remain trusted even when the caller's goals have certificates.
+
+By default all requested packs are allowed. Set `approvedContracts` to a list of allowed names or paths, or use `--approved-contracts es,node`. To reject all packs use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. The policy checks every requested pack, even unused ones, and the implicit `es` pack in float64 mode. An unapproved pack prevents verification and emission. Approval compares resolved paths only. Review pack contents and any changes separately.
+
+## Require checked linear certificates
+
+```ts
+const report = await verify(['examples/native/clamp.pts'], { requireCertificates: true });
+```
+
+Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), ProofScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of linear integer comparisons into cases and uses bounded Fourier–Motzkin elimination to find Farkas certificates. A separate checker uses exact `bigint` arithmetic to confirm that a nonnegative weighted sum of the inequalities in each case produces a contradiction. Certificates stay in memory.
+
+If any proof lacks a certificate, verification fails and compilation emits nothing. Even valid properties can fail this check. Nonlinear products, quantifiers, proofs requiring divisibility and large case splits can exceed the supported fragment or search budget. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.

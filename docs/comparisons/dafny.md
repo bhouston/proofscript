@@ -16,7 +16,7 @@ Dafny’s [termination tutorial](https://dafny.org/dafny/OnlineTutorial/Terminat
 
 Both ProofScript searches explicitly declare `decreases items.length - index;`. At `4abf229`, the frontend rejected a missing measure. The [frontend](../../src/frontend.ts) now infers a measure for either guard and the [engine](../../src/engine.ts) checks progress. The explicit clause makes the proof easy to audit and keeps diagnostics anchored to a source expression. Repetition becomes costly when many loops follow the same pattern.
 
-There is a wrinkle in borrowing Dafny’s heuristic. Both ProofScript guards combine a bounds check with a test of the current element. The first comparison alone provides a candidate because it must hold whenever the body runs. Replacing `&&` with `||` would invalidate that reasoning. ProofScript also has to check the subtraction under its [numeric rules](../../README.md#what-is-checked).
+There is a wrinkle in borrowing Dafny’s heuristic. Both ProofScript guards combine a bounds check with a test of the current element. The first comparison alone provides a candidate because it must hold whenever the body runs. Replacing `&&` with `||` would invalidate that reasoning. ProofScript also has to check the subtraction under its [numeric rules](../../website/docs/verification.md#what-is-checked).
 
 ## Action items for ProofScript
 

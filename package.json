@@ -1,7 +1,7 @@
 {
   "name": "proofscript",
   "version": "0.1.0",
-  "description": "Experimental static contract verification for TypeScript and JavaScript with Z3",
+  "description": "Experimental static contract verification for JSDoc, PTS and TypeScript with Z3",
   "license": "MIT",
   "repository": "github:bhouston/proofscript",
   "bin": {
@@ -10,7 +10,8 @@
   "files": [
     "dist/*.js",
     "dist/*.d.ts",
-    "contracts/*/index.d.ts"
+    "contracts/*/index.d.ts",
+    "dist/commands/*.js"
   ],
   "type": "module",
   "exports": {
@@ -33,14 +34,22 @@
     "format": "oxfmt .",
     "lint": "oxlint .",
     "lint:fix": "oxlint --fix .",
-    "tsc": "tsc --noEmit -p tsconfig.check.json"
+    "tsc": "tsc --noEmit -p tsconfig.check.json",
+    "docs:generate": "pnpm build && node dist/cli.js __opencli --out website/proofscript.json",
+    "docs:build": "pnpm docs:generate && pnpm --dir website build",
+    "docs:dev": "pnpm docs:generate && pnpm --dir website dev"
   },
   "dependencies": {
+    "@clidoc/core": "^1.1.3",
+    "@clidoc/yargs": "^1.1.3",
     "typescript": "~5.9.3",
+    "yargs": "^18.0.0",
+    "yargs-file-commands": "^2.1.1",
     "z3-solver": "^5.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "@types/yargs": "^17.0.33",
     "@vitest/coverage-v8": "^5.1.2",
     "oxfmt": "^0.75.0",
     "oxlint": "^1.90.0",

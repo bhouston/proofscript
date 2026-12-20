@@ -1,0 +1,33 @@
+# How verification works
+
+## What is checked
+
+The [parser](https://github.com/bhouston/proofscript/blob/main/src/syntax.ts) lowers native clauses to typed annotations. The [frontend](https://github.com/bhouston/proofscript/blob/main/src/frontend.ts) uses the TypeScript compiler API in strict mode and lowers supported code to a small [intermediate representation](https://github.com/bhouston/proofscript/blob/main/src/ir.ts). The [engine](https://github.com/bhouston/proofscript/blob/main/src/engine.ts) follows branches symbolically and asks Z3, running in WebAssembly, whether any permitted input violates a proof obligation.
+
+- Use named synchronous functions, explicit scalar return types, `const`, `let`, assignments, branches, ternaries, short-circuit logic and direct calls. Contracts go before executable statements. Native files are standalone. TS and JS can use unaliased named relative imports with unique function names per connected group.
+- For a `while` loop, provide one or more `invariant` clauses and a `decreases` measure or use [integer scan inference](pts.md#infer-bounds-and-progress-for-an-integer-scan). ProofScript checks the initial state, an arbitrary iteration, and progress. Direct recursion uses the function's postconditions as the induction hypothesis for smaller arguments. Mutual recursion is unsupported.
+- In functions without numeric annotations or flags, `number` inputs are assumed to be safe integers. Select [float mode](numbers.md#check-floating-point-code) to include fractions, infinities, NaN and signed zeros.
+- Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.
+- A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.
+- Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The engine limits each query to three seconds and each function analysis to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
+
+## How it compares with Rattle
+
+Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), its [backend theorem](https://github.com/anthropics/rattle/blob/main/rattle/compiler/backend/refinement/README.md) and [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md).
+
+| Feature                                     | Rattle                                               | ProofScript today                                                                                                                                   |
+| ------------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Language and output                         | Rust-like source to x86-64 Linux                     | Native `.pts` to ES modules and `.d.ts`, plus checking existing TS and JS                                                                           |
+| Preconditions and postconditions            | AnTT propositions                                    | **Supported** for a restricted expression language                                                                                                  |
+| Compile-time contract erasure               | Yes                                                  | **Supported** for native modules                                                                                                                    |
+| Proof automation                            | Compiler, tactics and AnTT                           | **Partial**. Symbolic execution and Z3                                                                                                              |
+| Bounds and arithmetic obligations           | Index, overflow, division and other checks           | **Partial**. Dense arrays, integer ranges and bigint division by zero                                                                               |
+| Loop invariants and termination             | Invariants and decreasing measures                   | **Supported** for [annotated while loops](https://github.com/bhouston/proofscript/blob/main/examples/native/scan.pts)                               |
+| Recursive proofs                            | Recursive functions with measures                    | **Partial**. [Direct induction](https://github.com/bhouston/proofscript/blob/main/examples/native/triangular.pts) with a decreasing integer measure |
+| Calls across modules                        | Crates and contracts                                 | **Partial**. Named TS and JS imports with modular reasoning from proven contracts                                                                   |
+| Mutation and ownership                      | Borrow checking, linear types, verified unsafe code  | **Partial**. Scalar locals, read-only views and isolated receiver writes. No ownership proofs                                                       |
+| Quantified specifications                   | AnTT propositions                                    | **Partial**. Bounded integer `forall` and `exists`                                                                                                  |
+| Type invariants and ghost models            | AnTT models and proof-only fields                    | **Partial**. Scalar refinements, proof-only snapshots and pure specification functions                                                              |
+| Floating point                              | Proof obligations for some floating-point operations | **Partial**. [Mixed integers, binary64 and explicit binary32 rounding](numbers.md#mix-integers-and-floats)                                          |
+| Handwritten proofs and independent checking | AnTT proofs and kernel checking                      | **Partial**. Optional checked linear certificates for unsatisfiable queries                                                                         |
+| Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler       | **No**. The emitter, TypeScript, Z3 and runtime are trusted                                                                                         |

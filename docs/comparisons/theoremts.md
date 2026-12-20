@@ -14,7 +14,7 @@ ProofScript’s [CLI](../../src/cli.ts) focuses on checking and building. A main
 
 In [brokenClamp](../../examples/failing/clamp.ts), the upper branch returns its input. With arguments `(9n, 0n, 5n)`, the result exceeds five. ProofScript can generate a Node test that checks the range against the real export. The [regression suite](../../tests/regression.test.ts) demonstrates how the same test catches an error and passes after a repair. Both tools can assert a contract instead of recording the buggy result as the expected value.
 
-Now consider a faulty version of [ProofScript’s swapFrom example](../../README.md#check-class-methods-in-isolation).
+Now consider a faulty version of [ProofScript’s swapFrom example](../../website/docs/classes.md#check-class-methods-in-isolation).
 
 ```js
 this.x = p.y;

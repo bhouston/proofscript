@@ -23,7 +23,7 @@ copy.call(inherited, { x: 5 }); // TypeError
 
 Both receivers initially read as `x === 1`. Neither allows new properties. The first already owns a writable property. The second reads through its prototype, and assignment would have to create a property on the receiver. Even making the prototype’s property writable cannot fix this example. It already is writable.
 
-[ProofScript’s isolated mode](../../README.md#check-class-methods-in-isolation) assumes ordinary data properties and writable receiver fields. The second call violates those assumptions. A successful proof about the copied value therefore gives callers no assurance that this particular receiver is safe. Checking whether the two arguments refer to the same object would leave that question open, too. ProofScript already [tracks aliases across writes](../../tests/alias.test.ts), including cases where several arguments refer to the receiver.
+[ProofScript’s isolated mode](../../website/docs/classes.md#check-class-methods-in-isolation) assumes ordinary data properties and writable receiver fields. The second call violates those assumptions. A successful proof about the copied value therefore gives callers no assurance that this particular receiver is safe. Checking whether the two arguments refer to the same object would leave that question open, too. ProofScript already [tracks aliases across writes](../../tests/alias.test.ts), including cases where several arguments refer to the receiver.
 
 ## What a richer object model costs
 
