@@ -28,8 +28,8 @@ export function annotate(file: string, input: string, isolated = false): Parsed 
   // cannot put a standalone scanner out of sync with later comments.
   function comment(start: number, end: number, kind: ts.CommentKind) {
     if (kind !== ts.SyntaxKind.MultiLineCommentTrivia || !input.startsWith('/**', start)) return;
-    for (const match of input.slice(start, end).matchAll(/@(?:requires|ensures|decreases)\b/g))
-      unbound.add(start + match.index);
+    const pattern = isolated ? /@(?:requires|ensures|decreases|snapshot)\b/g : /@(?:requires|ensures|decreases)\b/g;
+    for (const match of input.slice(start, end).matchAll(pattern)) unbound.add(start + match.index);
   }
   function inspect(node: ts.Node): Diagnostic | undefined {
     if (ts.isJSDoc(node)) return;

@@ -166,7 +166,25 @@ class Point {
 
 This contract includes `point.swapFrom(point)`. Try reading `p.x` again after the first write. The verifier can then find a failure with `alias.this.p` set to true. It models identity between object arguments and the receiver, including transitive aliases. Use `@requires p !== this` only for APIs that disallow in-place use. Fields must be ordinary numeric data properties with writable receiver fields. Getters, proxies, direct nested assignments, and direct assignments through parameters are outside this model.
 
-A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. An `if`/`else` with matching direct field assignments in both blocks merges the writes in order. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
+A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. ProofScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. In isolated mode the solver has a ten-second budget per query. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
+
+### Name an entry value
+
+An isolated instance method can use `@snapshot name = expression` to name a scalar value before the first write. Later snapshots and postconditions may refer to it. The name must be fresh and cannot be used in executable code or preconditions.
+
+```js
+class Pair {
+  /**
+   * @snapshot sum = this.x + this.y
+   * @ensures Object.is(this.x, sum)
+   * @ensures result === this
+   */
+  accumulate() {
+    this.x += this.y;
+    return this;
+  }
+}
+```
 
 ### Follow calls between methods
 

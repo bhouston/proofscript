@@ -13,8 +13,9 @@ We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a
 | [8c66767](https://github.com/bhouston/three.js/tree/8c667672d9df22571ce2b1945170a9d9ea3203ed) |             313 / 556 | Bounded active-view searches                                                                     |
 | [cd8a0dc](https://github.com/bhouston/three.js/tree/cd8a0dc9ee8f08a2a1f39c8d7e68accfd2f05ff8) |             323 / 556 | Quaternion updates with explicit callback effects                                                |
 | [6a5ea2d](https://github.com/bhouston/three.js/tree/6a5ea2d54d6ff6201823f63aa0a8ec23a4e5a7f5) |             331 / 556 | Private temporary vectors and Bézier endpoints                                                   |
+| [462459e](https://github.com/bhouston/three.js/tree/462459ed1bf0cd9628c34c784a8015884c1d2c8e) |             340 / 556 | Branches, snapshots, matrix inversion and coefficient loops                                      |
 
-At 6a5ea2d, ProofScript verified **331 of 556 declarations (59.5%)** with zero diagnostics. The other 225 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
+At 462459e, ProofScript verified **340 of 556 declarations (61.2%)** with zero diagnostics. These declarations carry 1,767 postconditions. The other 216 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
 
 A passing declaration satisfies its written postconditions for inputs meeting its preconditions under the model below. Some contracts verify a formula component by component. Stronger checks ask independent questions, such as whether interpolation returns its endpoint, whether a result lies in range or whether a method still works when an input doubles as the output. Proving the formula alone can miss all three.
 
@@ -100,6 +101,15 @@ The proofs assume that a declared temporary object stays private and that no cal
 
 ProofScript also refuted the endpoint slope guarantee for the internal helper `cubicBezierSlope(0, 0, 0, 1e308, -1e308)`. Subtracting the two distant controls overflows. Multiplication by the zero weight then gives NaN instead of the expected slope of zero. The fork evaluates the endpoint derivative directly at 0 and 1, and preserves the original formula elsewhere. Both endpoint derivatives and the cubic value helper's finite-input endpoints were checked. This does not establish that ordinary public interpolation calls can reach this extreme input.
 
+## Branches, early returns and fixed loops
+
+ProofScript now follows each branch with its own record of writes and merges values through object aliases. An early return bypasses subsequent writes. The `@snapshot` tag names an expression evaluated at method entry. Snapshots can refer to earlier snapshots, so matrix contracts can name minors and cofactors without repeating them or assuming their values.
+
+- **Box intersection.** In `Box2.intersect` and `Box3.intersect`, let `this.min` and `box.max` be the same vector with x = −0. Give `box.min` x = +0 and `this.max` x = 1. The first update computes max(−0, +0), changing the second input to +0. The upper bound then becomes +0 instead of −0. The geometric extent is unchanged, but `Object.is` detects the lost sign. The fork reads the incoming maximum before either update. ProofScript checked both the component equations and the empty-box fallback for non-NaN bounds and distinct destination vectors.
+- **Matrix inversion.** The contracts for `Matrix3.invert`, `Matrix4.invert` and `Matrix3.getNormalMatrix` check each output cell against the rounded cofactor calculation. When the computed determinant is zero, the result must be the zero matrix. These checks do not establish that a floating-point product with the original matrix is exactly the identity or bound error for ill-conditioned inputs.
+- **Projection and normalization.** The proofs for `Vector3.projectOnVector` and `Quaternion.normalize` distinguish the zero denominator or norm from the regular calculation. Quaternion normalization still requires a state-preserving notification.
+- **Harmonic coefficients.** `SphericalHarmonics3.zero` permits repeated coefficient references. The `scale` contract requires nine distinct vectors. If a caller replaces the second coefficient with the first and scales by 2, an initial coordinate of 1 becomes 4 instead of 2. ProofScript confirmed the double update. The constructor creates distinct vectors. The contract records that requirement for externally modified arrays.
+
 ## Related fixes on separate Three.js branches
 
 The following changes were located in parallel Three.js work. They have earlier runtime evidence or code-review evidence. They are excluded from the count of defects discovered by ProofScript unless a formal counterexample is described above.
@@ -127,41 +137,41 @@ The following changes were located in parallel Three.js work. They have earlier 
 
 Array transfers cover supplied dense numeric arrays at the declared width and zero offset. Default array allocation and arbitrary offsets remain outside these proofs. Frustum contracts assume six stable plane references. The checker expands fixed-size scans, checks valid numeric component selectors and tracks guarded writes. A formula involving abstract trigonometric results should be read under the library assumptions.
 
-## Coverage by file at 654a2c3
+## Coverage by file at 462459e
 
 | Source under `src/math`                       | Verified / total | Postconditions |
 | --------------------------------------------- | ---------------: | -------------: |
-| `Box2.js`                                     |          15 / 22 |             49 |
-| `Box3.js`                                     |          15 / 34 |             65 |
+| `Box2.js`                                     |          18 / 22 |             61 |
+| `Box3.js`                                     |          18 / 34 |             81 |
 | `Color.js`                                    |          15 / 37 |             57 |
 | `ColorManagement.js`                          |            0 / 3 |              0 |
 | `Cylindrical.js`                              |            4 / 5 |             18 |
 | `Euler.js`                                    |           0 / 13 |              0 |
 | `Frustum.js`                                  |            2 / 9 |              2 |
-| `FrustumArray.js`                             |            0 / 9 |              0 |
+| `FrustumArray.js`                             |            2 / 9 |              2 |
 | `Interpolant.js`                              |            0 / 5 |              0 |
 | `Line3.js`                                    |           9 / 13 |             38 |
 | `MathUtils.js`                                |           8 / 23 |             27 |
 | `Matrix2.js`                                  |            3 / 3 |             19 |
-| `Matrix3.js`                                  |          17 / 25 |            181 |
-| `Matrix4.js`                                  |          25 / 37 |            400 |
+| `Matrix3.js`                                  |          19 / 25 |            201 |
+| `Matrix4.js`                                  |          26 / 37 |            417 |
 | `Plane.js`                                    |          14 / 21 |             48 |
-| `Quaternion.js`                               |           6 / 32 |             12 |
-| `Ray.js`                                      |           6 / 20 |             33 |
+| `Quaternion.js`                               |          17 / 32 |             67 |
+| `Ray.js`                                      |           7 / 20 |             37 |
 | `Sphere.js`                                   |          12 / 20 |             33 |
 | `Spherical.js`                                |            5 / 6 |             20 |
-| `SphericalHarmonics3.js`                      |           3 / 14 |              9 |
-| `Triangle.js`                                 |           4 / 22 |             25 |
+| `SphericalHarmonics3.js`                      |           5 / 14 |             65 |
+| `Triangle.js`                                 |           5 / 22 |             26 |
 | `Vector2.js`                                  |          46 / 51 |            123 |
-| `Vector3.js`                                  |          58 / 74 |            213 |
+| `Vector3.js`                                  |          59 / 74 |            217 |
 | `Vector4.js`                                  |          44 / 49 |            202 |
-| `interpolants/BezierInterpolant.js`           |            0 / 4 |              0 |
+| `interpolants/BezierInterpolant.js`           |            2 / 4 |              6 |
 | `interpolants/CubicInterpolant.js`            |            0 / 2 |              0 |
 | `interpolants/DiscreteInterpolant.js`         |            0 / 1 |              0 |
 | `interpolants/LinearInterpolant.js`           |            0 / 1 |              0 |
 | `interpolants/QuaternionLinearInterpolant.js` |            0 / 1 |              0 |
 
-The largest gaps involve callback effects in quaternions and Euler angles, string-valued orders, overloaded arguments, module-level scratch objects, early returns in mutating methods, typed buffers and variable-index loops. None of the interpolant implementations has a verified contract at this revision.
+The remaining gaps include callbacks with unknown effects, string-valued Euler orders, overloaded arguments, escaping or reentrant temporary objects, branches returning different objects, typed buffers and loops without a proven bound. The two verified declarations in BezierInterpolant.js are internal helpers. No public interpolant implementation has a verified contract at this revision.
 
 ## Reproduce the checks
 

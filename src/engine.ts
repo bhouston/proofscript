@@ -863,7 +863,9 @@ class Execution {
     let retry: typeof solver | undefined;
     let witness: Model | undefined;
     try {
-      solver.set('timeout', 3000);
+      // Alias-sensitive binary64 checks can exceed three seconds on CI.
+      // Give isolated proofs more time without relaxing any obligation.
+      solver.set('timeout', this.options.isolated ? 10000 : 3000);
       for (const q of this.queries) {
         if ('assume' in q) {
           solver.add(q.assume);
