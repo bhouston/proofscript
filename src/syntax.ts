@@ -135,8 +135,10 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       if (depth || j === i + 1 || !tokens[j])
         return error(keyword.start, 'Expected a complete contract ending in a semicolon');
       const expressionStart = tokens[i + 1].start;
-      if (!declaresImplies)
-        edits.push(...implicationEdits(input.slice(expressionStart, tokens[j].start), expressionStart));
+      if (!declaresImplies) {
+        for (const edit of implicationEdits(input.slice(expressionStart, tokens[j].start), expressionStart))
+          edits.push({ ...edit, clause });
+      }
       edits.push({ start: tokens[j]!.start, end: tokens[j]!.start, text: ')' });
       i = j + 1;
       if (assertion) break;

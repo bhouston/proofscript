@@ -88,3 +88,21 @@ test('preserves an existing user-defined specification named implies', async () 
     function f(): boolean ensures implies(false,false); {return true;}`);
   expect((await verify([file])).diagnostics[0]).toMatchObject({ message: 'Postcondition failed' });
 });
+
+test('preserves the clause name through implication rewrites', async () => {
+  const native = fixture('function f(x: number): number ensures positive: implies(x > 0, result > 0); { return 0; }');
+  const js = fixture(
+    `/** @param {number} x
+   * @ensures positive: implies(x > 0, result > 0)
+   */
+  function f(x) { return 0; }`,
+    '.js',
+  );
+  for (const file of [native, js]) {
+    expect((await verify([file])).diagnostics[0]).toMatchObject({
+      message: 'Postcondition failed',
+      clause: 'positive',
+      file,
+    });
+  }
+});
