@@ -114,7 +114,13 @@ RattleScript now follows each branch with its own record of writes and merges va
 
 ## Inference on a strided box scan
 
-At a0914b2, `Box3.setFromArray` advances three positions per iteration. An adapted integer index loop can finish at 3 for length 1. The inferred inclusive length bound therefore fails preservation. The checker requests an explicit invariant and rejects that same bound when supplied explicitly. The unit-step control verifies. This check covers only the traversal, adds zero direct proofs and establishes no new runtime bug.
+At a0914b2, `Box3.setFromArray` advances three positions per iteration. In the [integer traversal model](tests/strides.test.ts), the original guard allows an out-of-bounds read on incomplete vertices. A final index of 3 for length 1 invalidates the old inclusive bound. The checker proves alignment and an overshoot of at most two positions instead. Requiring a multiple of three or guarding the third coordinate proves all three reads safe. The emitted guarded scan consumes zero elements for lengths 0–2 and three for lengths 3–4. The model omits box mutation and adds no direct proof of the fork method.
+
+## Interval search and prefix checks (#112)
+
+A linear reference search proves termination, a prefix of positions at most `t`, and a first greater position or end sentinel. For eleven integer queries on eight sorted keys, the emitted reference agrees with the pinned `DiscreteInterpolant.evaluate` on the clamped sample index. This comparison exercises the inherited search at runtime. The original labeled forward and reverse scans, cache updates, binary partition invariant, unsigned midpoint arithmetic and termination across those paths remain unverified.
+
+Run `pnpm exec vitest run tests/strides.test.ts tests/inferred-loops.test.ts`. Separate synthetic cases cover nested scans, early returns, a maximum reduction and a quantified transformation check on two read-only arrays. Skipping the first output comparison loses the prefix invariant. This abstract counterexample does not establish a new Three.js bug.
 
 ## Euler angle and order preservation
 

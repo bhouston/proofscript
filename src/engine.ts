@@ -393,6 +393,17 @@ class Execution {
             );
           case '/':
           case '%': {
+            if (
+              a.sort === 'number' &&
+              e.op === '%' &&
+              e.right.kind === 'literal' &&
+              typeof e.right.value === 'number' &&
+              e.right.value > 0
+            ) {
+              const divisor = e.right.value;
+              const z = this.ctx.If(a.z.lt(0), a.z.neg().mod(divisor).neg(), a.z.mod(divisor));
+              return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
+            }
             if (a.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint division');
             this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
             // SMT integer division rounds differently from JS for negatives.
@@ -586,7 +597,7 @@ class Execution {
     }
   }
 
-  private loop(stmt: Extract<Stmt, { kind: 'while' }>, env: Env, path: Bool): Bool {
+  private loop(stmt: Extract<Stmt, { kind: 'while' }>, env: Env, path: Bool, exits: Exit[]): Bool {
     const { test, body, decreases, invariants, inferred } = stmt;
     // Only publish inferred expressions in evidence for a completely verified function.
     // Failure, unknown and certificate paths all use the annotation request.
@@ -653,9 +664,9 @@ class Execution {
       formula: running.and(before.z.lt(0)),
     });
     const next = new Map(env);
-    const exits: Exit[] = [];
+    // Only the back edge owes preservation and progress. Returns carry
+    // their own guard to the function postconditions, even in nested loops.
     const end = this.block(body, next, running, exits);
-    if (exits.length) throw new Unsupported(stmt.loc, 'Returns inside loops are unsupported');
     establish(next, end, 'Loop invariant not preserved');
     const after = this.expr(decreases, next, end);
     if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
@@ -687,7 +698,7 @@ class Execution {
         continue;
       }
       if (stmt.kind === 'while') {
-        path = this.loop(stmt, env, path);
+        path = this.loop(stmt, env, path, exits);
         continue;
       }
       if (stmt.kind === 'external') {
