@@ -102,6 +102,8 @@ right GPU state, pipelines, vertex data, alignment and live resources.
 
 ## Node buffers
 
+See the [Node guide](node/README.md) for more examples and supported interfaces.
+
 The [node pack](node/index.d.ts) uses the largest
 [documented Buffer length](https://nodejs.org/api/buffer.html#bufferconstantsmax_length)
 across supported architectures as its upper bound. The supported reads
