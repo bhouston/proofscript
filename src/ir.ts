@@ -15,6 +15,8 @@ export interface Location {
 }
 export interface Diagnostic extends Location {
   message: string;
+  /** Optional source label of the postcondition at this location. */
+  clause?: string;
   abstract?: boolean;
   counterexample?: Record<string, string>;
 }

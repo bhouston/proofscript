@@ -14,10 +14,44 @@ export function annotate(
   float64 = false,
 ): Parsed | Diagnostic | undefined {
   if (!isolated && !/@(?:requires|ensures|decreases)\b/.test(input)) return;
-  const source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+  let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
     return { file, line: pos.line + 1, column: pos.character + 1, message };
+  }
+
+  // Blank only the label in a parsed tag. Keeping offsets intact lets all
+  // isolated projections (including mutation assertions) share one mapping.
+  const labels: { start: number; end: number; clause: string }[] = [];
+  if (/@ensures[ \t]+[A-Za-z_]\w*[ \t]*:/.test(input)) {
+    const chars = input.split('');
+    for (const statement of source.statements) {
+      for (const node of ts.isClassDeclaration(statement) ? statement.members : [statement]) {
+        const names = new Set<string>();
+        for (const tag of ts.getJSDocTags(node)) {
+          if (tag.tagName.text !== 'ensures') continue;
+          const match = /^[ \t]+([A-Za-z_]\w*)[ \t]*:/.exec(input.slice(tag.tagName.end, tag.end));
+          if (!match) continue;
+          // Isolated projections run the JSDoc pass again. Never let a
+          // second label on the same tag become a new clause in that pass.
+          if (/^[ \t]*[A-Za-z_]\w*[ \t]*:/.test(input.slice(tag.tagName.end + match[0].length, tag.end)))
+            return diagnostic(tag.getStart(), 'Expected one postcondition name');
+          const clause = match[1]!;
+          if (names.has(clause)) return diagnostic(tag.getStart(), 'Duplicate postcondition name: ' + clause);
+          names.add(clause);
+          labels.push({ start: tag.getStart(), end: tag.end, clause });
+          chars.fill(' ', tag.tagName.end, tag.tagName.end + match[0].length);
+        }
+      }
+    }
+    input = chars.join('');
+    source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+  }
+  function labeled(d: Diagnostic) {
+    if (!labels.length) return d;
+    const offset = source.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
+    const label = labels.find(({ start, end }) => start <= offset && offset < end);
+    return label ? { ...d, clause: label.clause } : d;
   }
 
   if (isolated) {
@@ -52,7 +86,11 @@ export function annotate(
   }
   const issue = inspect(source);
   if (issue) return issue;
-  if (isolated) return isolate(source, unbound, diagnostic, (text) => annotate(file, text), float64);
+  if (isolated) {
+    const parsed = isolate(source, unbound, diagnostic, (text) => annotate(file, text), float64);
+    if ('message' in parsed) return labeled(parsed);
+    return { ...parsed, original: (d) => labeled(parsed.original(d)) };
+  }
   if (!unbound.size) return;
   const spans: {
     start: number;
@@ -140,7 +178,7 @@ export function annotate(
         }
         origin -= span.end - span.start;
       }
-      return { ...d, ...diagnostic(origin, d.message) };
+      return labeled({ ...d, ...diagnostic(origin, d.message) });
     },
   };
 }

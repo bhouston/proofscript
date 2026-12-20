@@ -307,6 +307,8 @@ export function isolate(
     for (const piece of pieces) {
       if (offset < piece.text.length) {
         const mapped = { ...d, ...error(Math.min(source.end, piece.origin + offset), d.message) };
+        if (piece.generatedPostOrigin !== undefined && d.message.endsWith('Postcondition failed'))
+          Object.assign(mapped, error(piece.generatedPostOrigin, d.message));
         if (piece.precondition)
           Object.assign(
             mapped,

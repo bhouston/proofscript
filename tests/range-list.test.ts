@@ -37,6 +37,8 @@ test('appends one range without changing the existing prefix', async () => {
 });
 test('clears an existing list in place', async () => {
   expect(await check(clear)).toEqual({ verified: ['Queue.clear'], diagnostics: [] });
+  const labeled = await check(clear.replace('@ensures ', '@ensures empty: ').replace('length=0', 'length=1'));
+  expect(labeled.diagnostics[0]).toMatchObject({ clause: 'empty', line: 3 });
   for (const replacement of ['length=1', 'length=4294967296', 'length+=0', 'other=0', 'length=start'])
     expect((await check(clear.replace('length=0', replacement))).verified).toEqual([]);
   expect((await check(clear.replace('this.list.length=0', 'this.list=[]'))).verified).toEqual([]);

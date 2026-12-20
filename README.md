@@ -64,6 +64,19 @@ examples/failing/broken.pts:3:11  Postcondition failed
 
 Only `-1n` exposes this mistake. Change the condition to `x < 0n` in a copy and rerun the check.
 
+### Name individual guarantees
+
+A function with several guarantees can give each one a name. For example, the first two postconditions of `clamp` can read
+
+```text
+ensures inRange: low <= result && result <= high;
+ensures unchanged: x < low || x > high || result === x;
+```
+
+Use the same syntax in JSDoc, including isolated methods, as in `@ensures inRange: low <= result && result <= high`. Names start with an ASCII letter or underscore and may also contain digits. They are case-sensitive and must be unique within the function. Named and unnamed clauses can coexist.
+
+On failure the CLI prints `Postcondition failed [inRange]`. JSON and API diagnostics carry `clause: "inRange"` alongside the usual message and source location. Labels have no effect on proof obligations or emitted code.
+
 ### Turn counterexamples into regression tests
 
 Inspired by [TheoremTS](https://github.com/theoremts/theorem), `check --gen-tests` writes a Node test that calls the original export with the solver’s inputs and checks the failed postcondition. Generation never executes your module. Running the test does.

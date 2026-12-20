@@ -65,7 +65,9 @@ if (command === '--help' || command === '-h') {
     } else {
       for (const name of report.verified) console.log('✓ ' + name);
       for (const d of report.diagnostics) {
-        console.error(`${relative(process.cwd(), d.file)}:${d.line}:${d.column}  ${d.message}`);
+        console.error(
+          `${relative(process.cwd(), d.file)}:${d.line}:${d.column}  ${d.message}${d.clause ? ' [' + d.clause + ']' : ''}`,
+        );
         if (d.counterexample) {
           console.error(
             (d.abstract ? '  Solver model (may be abstract)  ' : '  Counterexample  ') +

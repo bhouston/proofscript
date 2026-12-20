@@ -8,6 +8,7 @@ interface Token {
   text: string;
 }
 interface Edit {
+  clause?: string;
   start: number;
   end: number;
   text: string;
@@ -93,13 +94,28 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       return error(first.start, 'Expected a function contract after an explicit return type');
     }
     if (loop && tokens[i - 1]?.text !== ')') return error(first.start, 'Expected a loop invariant after while (...)');
+    const labels = new Set<string>();
     let opening = assertion ? '' : '{ ';
     do {
       const keyword = tokens[i]!;
       const allowed = assertion ? ['assert'] : loop ? ['invariant', 'decreases'] : ['requires', 'ensures', 'decreases'];
       if (!allowed.includes(keyword.text)) return error(keyword.start, 'Misplaced contract clause');
       const arrow = keyword.text === 'ensures' ? '(result: ' + resultType + ') => ' : '';
-      edits.push({ start: keyword.start, end: keyword.end, text: opening + prefix + keyword.text + '(' + arrow });
+      let clause: string | undefined;
+      if (keyword.text === 'ensures' && tokens[i + 2]?.text === ':') {
+        const label = tokens[i + 1]!;
+        clause = label.text;
+        if (!/^[A-Za-z_]\w*$/.test(clause)) return error(label.start, 'Expected a postcondition name');
+        if (labels.has(clause)) return error(label.start, 'Duplicate postcondition name: ' + clause);
+        labels.add(clause);
+        i += 2;
+      }
+      edits.push({
+        start: keyword.start,
+        end: tokens[i]!.end,
+        clause,
+        text: opening + prefix + keyword.text + '(' + arrow,
+      });
       opening = '';
       let depth = 0;
       let j = i + 1;
@@ -172,7 +188,11 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
         const delta = offset - offsets[i]!;
         if (delta < 0) continue;
         const start = delta < edit.text.length ? edit.start : edit.end + delta - edit.text.length;
-        return { ...d, ...error(Math.min(input.length, start), d.message) };
+        return {
+          ...d,
+          ...error(Math.min(input.length, start), d.message),
+          ...(edit.clause && { clause: edit.clause }),
+        };
       }
       return { ...d, file };
     },
