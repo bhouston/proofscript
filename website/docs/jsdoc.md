@@ -4,7 +4,7 @@ Use ordinary JSDoc types and add one contract expression per line. The verifier 
 
 ## Check a discount
 
-In [discount.js](https://github.com/bhouston/proofscript/blob/main/examples/discount.js), the price and coupon must be nonnegative. The result must stay between zero and the original price. The last clause also rules out a function that always returns zero for small coupons.
+In [discount.js](https://github.com/bhouston/rattlescript/blob/main/examples/discount.js), the price and coupon must be nonnegative. The result must stay between zero and the original price. The last clause also rules out a function that always returns zero for small coupons.
 
 ```js
 /**
@@ -44,7 +44,7 @@ The checker treats this proof syntax as `!condition || consequence`. It checks t
 
 ## Prove an array access is in bounds
 
-In [lookup.js](https://github.com/bhouston/proofscript/blob/main/examples/lookup.js), the caller must supply a valid index. Try removing the upper bound in a copy. ProofScript will find a length and index for which the access would fail.
+In [lookup.js](https://github.com/bhouston/rattlescript/blob/main/examples/lookup.js), the caller must supply a valid index. Try removing the upper bound in a copy. RattleScript will find a length and index for which the access would fail.
 
 ```js
 /**
@@ -73,7 +73,7 @@ For methods that read or write fields, see [Class methods](classes.md).
 Use imported contract helpers in a supported function and keep your current build pipeline. Both forms use the same proof engine.
 
 ```ts
-import { ensures, requires } from 'proofscript';
+import { ensures, requires } from 'rattlescript';
 
 export function increment(x: number): number {
   requires(x < 9007199254740991);
@@ -87,10 +87,10 @@ pnpm check examples/clamp.ts examples/refund.js
 pnpm check --json examples/failing/overflow.ts
 ```
 
-The second command intentionally fails. See the [example guide](https://github.com/bhouston/proofscript/blob/main/examples/README.md) and [plain JavaScript with JSDoc](https://github.com/bhouston/proofscript/blob/main/examples/refund.js).
+The second command intentionally fails. See the [example guide](https://github.com/bhouston/rattlescript/blob/main/examples/README.md) and [plain JavaScript with JSDoc](https://github.com/bhouston/rattlescript/blob/main/examples/refund.js).
 
 | Source       | How contracts are written                      | Runtime behavior                                                                                                                  |
 | ------------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `.pts`       | Native clauses before function and loop bodies | ProofScript erases every proof clause, including proof-only `assert`                                                              |
+| `.rts`       | Native clauses before function and loop bodies | RattleScript erases every proof clause, including proof-only `assert`                                                             |
 | `.js`        | JSDoc contract tags                            | Comments only. No runtime checks or imports                                                                                       |
 | `.ts`, `.js` | Imported helpers, with JSDoc types for JS      | Your build retains calls. `requires`, `assert` and `invariant` throw on failure. `ensures` and `decreases` do no runtime checking |

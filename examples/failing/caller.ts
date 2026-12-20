@@ -1,4 +1,4 @@
-import { requires } from 'proofscript';
+import { requires } from 'rattlescript';
 
 function withdraw(balance: bigint, amount: bigint): bigint {
   requires(amount >= 0n && amount <= balance);

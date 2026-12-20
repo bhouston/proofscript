@@ -115,7 +115,7 @@ function projection(
         '/**\n * @numeric int\n' +
         inputs
           .map(
-            (id) => ' * @param {' + (payload.has(id) ? "import('proofscript').float64" : 'number') + '} ' + id + '\n',
+            (id) => ' * @param {' + (payload.has(id) ? "import('rattlescript').float64" : 'number') + '} ' + id + '\n',
           )
           .join('') +
         ' * @requires ' +

@@ -32,7 +32,7 @@ export function emit(source: ts.SourceFile, checker: ts.TypeChecker): { javascri
       const binding = checker.getSymbolAtLocation(spec.name);
       if (
         !binding ||
-        (node.moduleSpecifier.text === 'proofscript'
+        (node.moduleSpecifier.text === 'rattlescript'
           ? !markers.has((spec.propertyName ?? spec.name).text)
           : !checker.getAliasedSymbol(binding).declarations?.some(proofOnly))
       )

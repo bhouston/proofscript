@@ -23,7 +23,7 @@ try {
       .version(version)
       .exitProcess(false)
       .fail((message, error) => {
-        throw error ?? new Error('Usage: proofscript <command> --help\n' + message);
+        throw error ?? new Error('Usage: rattlescript <command> --help\n' + message);
       })
       .parseAsync();
   }

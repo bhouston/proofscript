@@ -1,6 +1,6 @@
-# The PTS language
+# RattleScript modules (.rts)
 
-A `.pts` module uses TypeScript-style types and puts proof clauses directly before the body. In [clamp.pts](https://github.com/bhouston/proofscript/blob/main/examples/native/clamp.pts), callers must prove that the interval is valid. The implementation must establish all four guarantees and the assertion inside the function.
+A `.rts` module uses TypeScript-style types and puts proof clauses directly before the body. In [clamp.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/clamp.rts), callers must prove that the interval is valid. The implementation must establish all four guarantees and the assertion inside the function.
 
 ```text
 export function clamp(x: bigint, low: bigint, high: bigint): bigint
@@ -18,8 +18,8 @@ export function clamp(x: bigint, low: bigint, high: bigint): bigint
 ```
 
 ```sh
-pnpm check examples/native/clamp.pts
-pnpm proofscript build examples/native/clamp.pts
+pnpm check examples/native/clamp.rts
+pnpm rattlescript build examples/native/clamp.rts
 node --input-type=module -e "import { clamp } from './build/clamp.js'; console.log(clamp(12n, 0n, 10n))"
 ```
 
@@ -35,7 +35,7 @@ export function clamp(x, low, high) {
 
 ## Verify a record result
 
-In [halves.pts](https://github.com/bhouston/proofscript/blob/main/examples/native/halves.pts), the caller can use both named guarantees from one call. Reversing the two fields violates only `ordered` on odd inputs. Removing either guarantee leaves the caller unable to prove its bound from the contract.
+In [halves.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/halves.rts), the caller can use both named guarantees from one call. Reversing the two fields violates only `ordered` on odd inputs. Removing either guarantee leaves the caller unable to prove its bound from the contract.
 
 ```ts
 export function halves(n: bigint): { readonly low: bigint; readonly high: bigint }
@@ -62,7 +62,7 @@ Bind a call directly to an inferred `const` and read fields by name. The verifie
 
 ## Specify an algorithm
 
-A search can return a matching index and still skip the first match. The [first-match example](https://github.com/bhouston/proofscript/blob/main/examples/native/first.pts) proves a stronger guarantee by describing the entire prefix before the result.
+A search can return a matching index and still skip the first match. The [first-match example](https://github.com/bhouston/rattlescript/blob/main/examples/native/first.rts) proves a stronger guarantee by describing the entire prefix before the result.
 
 ```text
 // The prefix before the result contains no matches.
@@ -97,7 +97,7 @@ export function firstNonzero(items: readonly bigint[]): number
 
 ### Reuse a proof in a native module
 
-A private `lemma function` proves a property of its inputs. For example, [stride.pts](https://github.com/bhouston/proofscript/blob/main/examples/native/stride.pts) checks that the last component of an interleaved attribute lies within a vertex stride.
+A private `lemma function` proves a property of its inputs. For example, [stride.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/stride.rts) checks that the last component of an interleaved attribute lies within a vertex stride.
 
 ```text
 lemma function fits(stride: bigint, offset: bigint, width: bigint): void
@@ -108,13 +108,13 @@ lemma function fits(stride: bigint, offset: bigint, width: bigint): void
 }
 ```
 
-Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. ProofScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
+Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. RattleScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
 
 Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Mutual recursion, library effects, calls to executable functions and using a lemma as a value are unsupported.
 
 ### Share proofs between native modules
 
-Mark a proof with `export spec function` or `export lemma function`. For example, save these declarations in `prefix.pts`.
+Mark a proof with `export spec function` or `export lemma function`. For example, save these declarations in `prefix.rts`.
 
 ```ts
 export spec function zeroPrefix(a: readonly bigint[], end: number): boolean {
@@ -131,7 +131,7 @@ export lemma function extend(a: readonly bigint[], i: number): void
 A neighboring module can import both names.
 
 ```ts
-import { extend, zeroPrefix } from './prefix.pts';
+import { extend, zeroPrefix } from './prefix.rts';
 
 export function advance(a: readonly bigint[], i: number): number
   requires 0 <= i && i < a.length;
@@ -143,13 +143,13 @@ export function advance(a: readonly bigint[], i: number): number
 }
 ```
 
-Pass the caller to `check` or `build`. ProofScript follows relative `.pts` imports, checks each dependency once and emits only the requested modules. The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
+Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules. The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
 
 Use unique function names throughout a connected group. Cycles, aliases, default imports and importing executable functions are unsupported.
 
 ### Prove a lemma by induction
 
-A lemma can call itself with an explicit integer measure. In [monotone.pts](https://github.com/bhouston/proofscript/blob/main/examples/native/monotone.pts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
+A lemma can call itself with an explicit integer measure. In [monotone.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/monotone.rts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
 
 ```text
 lemma function monotone(i: bigint, j: bigint): void
@@ -174,13 +174,13 @@ while (i < items.length && items[i] === 0n) {
 }
 ```
 
-For an integer guard starting with `i < limit`, ProofScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
+For an integer guard starting with `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
 
 The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Diagnostics point to the guard and show the inferred clause. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. Keep the prefix invariant and bounds in the first-match example to prove the stronger result. Inferred clauses add no runtime checks.
 
 ### Give a scalar type an invariant
 
-[byte.pts](https://github.com/bhouston/proofscript/blob/main/examples/native/byte.pts) defines a byte as a number that satisfies a named predicate.
+[byte.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/byte.rts) defines a byte as a number that satisfies a named predicate.
 
 ```text
 spec function isByte(value: number): boolean {
@@ -190,11 +190,11 @@ spec function isByte(value: number): boolean {
 export type Byte = number where isByte;
 ```
 
-ProofScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct scalar annotations. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
+RattleScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct scalar annotations. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
 
 ### Verify a callback once for all valid implementations
 
-In [callbacks.pts](https://github.com/bhouston/proofscript/blob/main/examples/native/callbacks.pts), each call to `step` returns a `bigint` strictly greater than its argument. Two calls guarantee growth by at least two. Even with `--inline-calls`, the proof of `twice` cannot assume a fixed step size.
+In [callbacks.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/callbacks.rts), each call to `step` returns a `bigint` strictly greater than its argument. Two calls guarantee growth by at least two. Even with `--inline-calls`, the proof of `twice` cannot assume a fixed step size.
 
 ```text
 function twice(step: IncreasingBigInt, n: bigint): bigint
@@ -204,13 +204,13 @@ function twice(step: IncreasingBigInt, n: bigint): bigint
 }
 ```
 
-Pass a named function such as `increment` or `addTen` as the first argument. ProofScript checks growth on every bigint input and points to the argument if that proof fails. An identity function fails with a counterexample. The callback body must be one return expression using the bigint parameter, bigint literals, parentheses, and `+`, `-` or `*`. Optional `ensures` clauses are allowed. Preconditions, captures, writes, calls, recursion and throws are unsupported.
+Pass a named function such as `increment` or `addTen` as the first argument. RattleScript checks growth on every bigint input and points to the argument if that proof fails. An identity function fails with a counterexample. The callback body must be one return expression using the bigint parameter, bigint literals, parentheses, and `+`, `-` or `*`. Optional `ensures` clauses are allowed. Preconditions, captures, writes, calls, recursion and throws are unsupported.
 
-The receiving function must be private, with one callback as its first parameter. Invoke it directly in executable code. The concrete callback must be declared in the same module. This keeps every argument site visible to the verifier. In TypeScript, use `import type { IncreasingBigInt } from 'proofscript'`. The type alone checks only the function signature. Run ProofScript to check the contract.
+The receiving function must be private, with one callback as its first parameter. Invoke it directly in executable code. The concrete callback must be declared in the same module. This keeps every argument site visible to the verifier. In TypeScript, use `import type { IncreasingBigInt } from 'rattlescript'`. The type alone checks only the function signature. Run RattleScript to check the contract.
 
 ### Pass a read-only context to a generic callback
 
-[GrowingStep<T>](https://github.com/bhouston/proofscript/blob/main/examples/native/growing-step.pts) adds a second argument to the callback. The same helper works with a bigint context and a fresh record containing one readonly bigint property.
+[GrowingStep<T>](https://github.com/bhouston/rattlescript/blob/main/examples/native/growing-step.rts) adds a second argument to the callback. The same helper works with a bigint context and a fresh record containing one readonly bigint property.
 
 ```text
 function twiceWith<T>(step: GrowingStep<T>, n: bigint, context: T): bigint
@@ -224,7 +224,7 @@ function advance(n: bigint, options: { readonly delta: bigint }): bigint {
 }
 ```
 
-Call `twiceWith(advance, n, { delta: d })` with a bigint literal or binding for `d`. The verifier checks growth for **every** context. Removing `+ 1n` fails for zero even if all current calls supply positive values. The context is opaque to the generic helper, which can only forward it unchanged. A callback can read the context and has an empty write set. Captures, mutation, arbitrary objects, preconditions and effectful context expressions are rejected. In TypeScript, import `GrowingStep` as a type from `proofscript`.
+Call `twiceWith(advance, n, { delta: d })` with a bigint literal or binding for `d`. The verifier checks growth for **every** context. Removing `+ 1n` fails for zero even if all current calls supply positive values. The context is opaque to the generic helper, which can only forward it unchanged. A callback can read the context and has an empty write set. Captures, mutation, arbitrary objects, preconditions and effectful context expressions are rejected. In TypeScript, import `GrowingStep` as a type from `rattlescript`.
 
 ### Use a helper's implementation in a proof
 
@@ -234,7 +234,7 @@ Inspired by [esverify](https://github.com/levjj/esverify#supported-features), th
 
 ### Validate callers of a native module
 
-Use `pnpm proofscript build --checked-exports examples/native/clamp.pts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds still erase all contracts. Checked builds keep the same declaration files and need no runtime package.
+Use `pnpm rattlescript build --checked-exports examples/native/clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds still erase all contracts. Checked builds keep the same declaration files and need no runtime package.
 
 Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. Readonly array guards inspect every index for an own data property of the expected type. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
 

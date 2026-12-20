@@ -5,9 +5,9 @@ import { verify, verifyWithAssumptions, verifyWithEvidence, reviewContracts, ver
 
 export const command = defineCommand({
   command: 'check <files..>',
-  describe: 'Verify JavaScript, TypeScript and PTS contracts',
+  describe: 'Verify JavaScript, TypeScript and RattleScript contracts',
   builder: (parser) =>
-    sourceOptions(parser, 'One or more .js, .ts or .pts files').options({
+    sourceOptions(parser, 'One or more .js, .ts or .rts files').options({
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
       json: { type: 'boolean', describe: 'Print the report as JSON' },
       evidence: {

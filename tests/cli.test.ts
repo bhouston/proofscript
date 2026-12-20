@@ -6,7 +6,7 @@ const cli = ['--import', 'tsx', 'src/cli.ts'];
 const run = (...args: string[]) => execFileSync(process.execPath, [...cli, ...args], { encoding: 'utf8' });
 
 test('CLI reports every input file in structured output', () => {
-  const output = run('check', '--json', 'examples/refund.js', 'examples/native/discount.pts');
+  const output = run('check', '--json', 'examples/refund.js', 'examples/native/discount.rts');
   expect(JSON.parse(output)).toEqual({ verified: ['refund', 'discount'], diagnostics: [] });
 }, 15000);
 
@@ -24,9 +24,9 @@ test('CLI separates verification failures from usage errors', () => {
 
 test('OpenCLI describes the same file commands and flags as help', () => {
   const { commands } = JSON.parse(run('__opencli'));
-  expect(Object.keys(commands).toSorted()).toEqual(['proofscript build', 'proofscript check']);
+  expect(Object.keys(commands).toSorted()).toEqual(['rattlescript build', 'rattlescript check']);
   for (const name of ['check', 'build']) {
-    const command = commands['proofscript ' + name];
+    const command = commands['rattlescript ' + name];
     expect(command.args).toMatchObject([{ name: 'files', required: true, variadic: true }]);
     const help = run(name, '--help');
     for (const flag of command.flags) expect(help).toContain('--' + flag.name);

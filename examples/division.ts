@@ -1,4 +1,4 @@
-import { assert, ensures } from 'proofscript';
+import { assert, ensures } from 'rattlescript';
 
 // Split a signed duration into whole seconds and leftover milliseconds.
 // JavaScript bigint division truncates toward zero, so -1500n gives -1n.

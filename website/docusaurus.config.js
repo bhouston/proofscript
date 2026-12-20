@@ -1,10 +1,10 @@
 const clidoc = require('@clidoc/docusaurus');
 
 module.exports = {
-  title: 'ProofScript',
-  tagline: 'Static contract verification with JSDoc and PTS',
+  title: 'RattleScript',
+  tagline: 'Static contract verification with JSDoc and RattleScript',
   url: 'https://bhouston.github.io',
-  baseUrl: '/proofscript/',
+  baseUrl: '/rattlescript/',
   onBrokenLinks: 'throw',
   onBrokenAnchors: 'throw',
   markdown: { format: 'md' },
@@ -18,18 +18,18 @@ module.exports = {
       },
     ],
   ],
-  plugins: [[clidoc, { input: 'proofscript.json', outputDir: 'docs/cli', basePath: '/cli' }]],
+  plugins: [[clidoc, { input: 'rattlescript.json', outputDir: 'docs/cli', basePath: '/cli' }]],
   themeConfig: {
     navbar: {
-      title: 'ProofScript',
+      title: 'RattleScript',
       items: [
         { to: '/docs', label: 'Get started' },
         { to: '/docs/jsdoc', label: 'JSDoc' },
-        { to: '/docs/pts', label: 'PTS' },
+        { to: '/docs/rts', label: '.rts' },
         { to: '/docs/cli', label: 'CLI' },
-        { href: 'https://github.com/bhouston/proofscript', label: 'GitHub', position: 'right' },
+        { href: 'https://github.com/bhouston/rattlescript', label: 'GitHub', position: 'right' },
       ],
     },
-    footer: { style: 'dark', copyright: 'ProofScript · MIT · Ben Houston' },
+    footer: { style: 'dark', copyright: 'RattleScript · MIT · Ben Houston' },
   },
 };

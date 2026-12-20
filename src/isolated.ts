@@ -332,7 +332,7 @@ export function isolate(
   }
   for (const offset of unbound) return error(offset, 'Expected a contract on a function or instance method');
   if (pieces.some((piece) => piece.postcondition || piece.precondition))
-    pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from 'proofscript';\n" });
+    pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from 'rattlescript';\n" });
   const input = pieces.map((p) => p.text).join('');
   const parsed = annotate(input);
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');

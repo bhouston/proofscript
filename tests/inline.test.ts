@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-inline-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-inline-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const file = join(dir, 'inline.pts');
+const file = join(dir, 'inline.rts');
 const options = { inlineCalls: true };
 const helper = `
   function next(n: bigint): bigint

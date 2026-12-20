@@ -36,7 +36,7 @@ jobs:
       - run: pnpm test --coverage
       - run: pnpm check:three
       - run: node dist/cli.js check examples/*.ts examples/*.js
-      - run: node dist/cli.js build --contracts es,dom,node examples/native/*.pts examples/platform/*.pts
-      - run: node dist/cli.js build --float64 examples/float64/*.pts
+      - run: node dist/cli.js build --contracts es,dom,node examples/native/*.rts examples/platform/*.rts
+      - run: node dist/cli.js build --float64 examples/float64/*.rts
       - run: pnpm pack --dry-run
       - run: pnpm docs:build

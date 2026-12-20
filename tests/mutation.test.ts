@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'proofscript-mutation-'));
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-mutation-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let index = 0;
 function check(contract: string, body: string) {

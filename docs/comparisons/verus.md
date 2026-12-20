@@ -1,10 +1,10 @@
-# ProofScript and Verus
+# RattleScript and Verus
 
-Both projects teach induction by adding the integers from one to _n_. The most interesting difference appears when the programmer moves the addition from after the recursive call to before it. In [Verus for Rust](https://verus-lang.github.io/verus/guide/induction.html), a recursive argument about the sum can survive that rewrite as a separate proof. ProofScript now supports private recursive lemmas for implementations that share a mathematical property in one native module.
+Both projects teach induction by adding the integers from one to _n_. The most interesting difference appears when the programmer moves the addition from after the recursive call to before it. In [Verus for Rust](https://verus-lang.github.io/verus/guide/induction.html), a recursive argument about the sum can survive that rewrite as a separate proof. RattleScript now supports private recursive lemmas for implementations that share a mathematical property in one native module.
 
 ## Why the position of the recursive call matters
 
-[ProofScript’s triangular function](../../examples/native/triangular.pts) takes a nonnegative `bigint`. It calls itself on a smaller argument and adds the current term on the way back. Its postcondition states the familiar formula without division.
+[RattleScript’s triangular function](../../examples/native/triangular.rts) takes a nonnegative `bigint`. It calls itself on a smaller argument and adds the current term on the way back. Its postcondition states the familiar formula without division.
 
 ```text
 ensures 2n * result === n * (n + 1n);
@@ -20,12 +20,12 @@ Now pass a running total into each recursive call, starting at zero. At step fou
 
 Verus distinguishes [specifications, proofs and executable code](https://verus-lang.github.io/verus/guide/modes.html). Authors have to learn which calls each context permits and sometimes supply an explicit induction argument. In return, a [proof function](https://verus-lang.github.io/verus/guide/proof_functions.html) gives callers a checked fact without adding work to the binary.
 
-ProofScript at `4abf229` already [erases specifications and snapshots](../../tests/proof-only.test.ts). A `spec function` can name a predicate, and an assertion can ask the verifier to establish it locally. Neither packages a multi-step proof for reuse. For the original `bigint` example, the direct contract is simpler. A reusable bound becomes valuable when several callers have to show that intermediate values fit a storage format.
+RattleScript at `4abf229` already [erases specifications and snapshots](../../tests/proof-only.test.ts). A `spec function` can name a predicate, and an assertion can ask the verifier to establish it locally. Neither packages a multi-step proof for reuse. For the original `bigint` example, the direct contract is simpler. A reusable bound becomes valuable when several callers have to show that intermediate values fit a storage format.
 
-ProofScript now supports [proof imports](../../tests/proof-imports.test.ts). A native library can export a lemma or pure specification for use by multiple callers. ProofScript checks the shared declaration once per verification run and erases the import from each emitted module. The [Three.js clamp test](../../tests/three-proof-imports.test.ts) also shows that a false imported bound prevents emission.
+RattleScript now supports [proof imports](../../tests/proof-imports.test.ts). A native library can export a lemma or pure specification for use by multiple callers. RattleScript checks the shared declaration once per verification run and erases the import from each emitted module. The [Three.js clamp test](../../tests/three-proof-imports.test.ts) also shows that a false imported bound prevents emission.
 
-## Action items for ProofScript
+## Action items for RattleScript
 
 1. **Done** · **Start with private, nonrecursive lemmas in native modules.** Check each body against its postcondition and require callers to establish its preconditions. Prove that adding a nonnegative term cannot decrease a sum. Reject a call with a negative term. The [lemma tests](../../tests/lemmas.test.ts) verify growth and reject a call with a negative argument.
 2. **Done** · **Enforce erasure and isolation.** Reject calls that change executable state or determine a return value. Compile a function with and without a redundant lemma call and compare both JavaScript and declaration output. The [stride test](../../tests/lemmas.test.ts) compares both outputs and runs the emitted module.
-3. **Done** · **Extend the [recursion checks](../../tests/recursion.test.ts) to lemmas.** Prove that `i * (i + 1)` is monotone for nonnegative integers by induction on the upper index. Reject a proof that calls itself with unchanged arguments, even when the claimed conclusion is true. The [monotonicity example](../../examples/native/monotone.pts) decreases the upper index. [Regression tests](../../tests/lemmas.test.ts) reject unchanged and increasing arguments.
+3. **Done** · **Extend the [recursion checks](../../tests/recursion.test.ts) to lemmas.** Prove that `i * (i + 1)` is monotone for nonnegative integers by induction on the upper index. Reject a proof that calls itself with unchanged arguments, even when the claimed conclusion is true. The [monotonicity example](../../examples/native/monotone.rts) decreases the upper index. [Regression tests](../../tests/lemmas.test.ts) reject unchanged and increasing arguments.

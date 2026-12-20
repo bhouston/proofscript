@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-reductions-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-reductions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function check(text: string, numericMode: 'float64' | 'safe-integer' = 'float64') {

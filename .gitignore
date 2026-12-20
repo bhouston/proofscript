@@ -6,4 +6,4 @@ coverage/
 build/
 website/.docusaurus/
 website/docs/cli/
-website/proofscript.json
+website/rattlescript.json

@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'proofscript-arrays-'));
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-arrays-'));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 async function check(name: string, code: string) {
   const path = join(directory, name + '.ts');
-  writeFileSync(path, "import { ensures, requires } from 'proofscript';\n" + code);
+  writeFileSync(path, "import { ensures, requires } from 'rattlescript';\n" + code);
   return verify([path]);
 }
 

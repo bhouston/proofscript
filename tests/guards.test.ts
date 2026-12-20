@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-guards-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-guards-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const clamp = 'examples/native/clamp.pts';
-const samples = 'examples/native/samples.pts';
+const clamp = 'examples/native/clamp.rts';
+const samples = 'examples/native/samples.rts';
 const checked = { checkedExports: true };
 function fixture(code: string) {
-  const file = join(dir, 'guards.pts');
+  const file = join(dir, 'guards.rts');
   writeFileSync(file, code);
   return file;
 }
@@ -27,7 +27,7 @@ test('checks exported arguments and original clause locations, preserving defaul
   const original = await load(normal.outputs[0].javascript);
   const guarded = await load(outputs[0].javascript);
   for (const x of [-4n, 1n, 7n]) expect(guarded.clamp(x, 0n, 3n)).toBe(original.clamp(x, 0n, 3n));
-  expect(() => guarded.clamp(1n, 3n, 0n)).toThrow('clamp.pts:3:12 clamp precondition failed');
+  expect(() => guarded.clamp(1n, 3n, 0n)).toThrow('clamp.rts:3:12 clamp precondition failed');
   expect(() => guarded.clamp(1, 0n, 2n)).toThrow('invalid argument x');
 });
 
@@ -99,10 +99,10 @@ test('preserves conditional and guarded checks, including array reads and signed
 });
 
 test('unsupported proofs and external object parameters block all emission', async () => {
-  const report = await compile([clamp, 'examples/native/byte.pts'], checked);
+  const report = await compile([clamp, 'examples/native/byte.rts'], checked);
   expect(report.outputs).toEqual([]);
   expect(report.diagnostics[0].message).toMatch(/Unsupported precondition/);
-  const packed = await compile(['examples/platform/buffer.pts'], { ...checked, contracts: ['node'] });
+  const packed = await compile(['examples/platform/buffer.rts'], { ...checked, contracts: ['node'] });
   expect(packed.outputs).toEqual([]);
   expect(packed.diagnostics[0].message).toMatch(/Checked exports require/);
 });

@@ -18,7 +18,7 @@ class Box {
 }
 ```
 
-ProofScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. ProofScript assumes these conditions without checking constructors, getters, object types or aliases. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
+RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript assumes these conditions without checking constructors, getters, object types or aliases. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
 
 A mutating method can use local constants, write direct numeric fields of `this` with `=`, `+=`, `-=`, `*=` or `/=`, and return an object such as `this` or an output parameter. In a postcondition, `old(p.x)` means the value on entry. Use `Object.is` to check signed zero and NaN exactly.
 
@@ -42,14 +42,14 @@ class Point {
 
 This contract includes `point.swapFrom(point)`. Try reading `p.x` again after the first write. The verifier can then find a failure with `alias.this.p` set to true. It models identity between object arguments and the receiver, including transitive aliases. Use `@requires p !== this` only for APIs that disallow in-place use. Fields must be ordinary data properties with numeric or explicitly declared string values and writable receiver fields. Getters, proxies, direct nested assignments, and direct assignments through parameters are outside this model.
 
-A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. ProofScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. In isolated mode the solver has a ten-second budget per query. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
+A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. RattleScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. In isolated mode the solver has a ten-second budget per query. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
 
 ## Check field assumptions in library tests
 
 An ordinary object with its own writable data property `x` can accept `this.x = other.x` even when the receiver is nonextensible. If `x` comes from a prototype, the same assignment may need to create a new property and can throw in strict mode. Use `assertDataFields` in a test to check the actual instances before calling a verified method.
 
 ```js
-import { assertDataFields } from 'proofscript';
+import { assertDataFields } from 'rattlescript';
 
 const point = Object.preventExtensions({ x: 2, y: 7 });
 const source = point;
@@ -63,7 +63,7 @@ Both lists require own data properties. Reads allow read-only fields, while writ
 Use `--isolated` with `--assumptions` or `--evidence` to get these lists from a verified method. Both `verifyWithAssumptions` and `verifyWithEvidence` expose the same field requirements. For the `Point.swapFrom` example, bind both names even when they refer to the same object.
 
 ```js
-import { verifyWithAssumptions } from 'proofscript/verify';
+import { verifyWithAssumptions } from 'rattlescript/verify';
 
 const report = await verifyWithAssumptions(['point.js'], { isolated: true, numericMode: 'float64' });
 const fields = report.assumptions.find((item) => item.name === 'Point.swapFrom')?.fields;
@@ -98,7 +98,7 @@ class Pair {
 
 ## Follow calls between methods
 
-An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, ProofScript resolves the receiver from its JSDoc type, including local classes and named imports from relative `.js` files. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
+An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, RattleScript resolves the receiver from its JSDoc type, including local classes and named imports from relative `.js` files. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
 
 ```js
 class Span {
@@ -131,7 +131,7 @@ class Point {
 }
 ```
 
-ProofScript expands the actual body of `subtract`, even though it has no contract. It checks callee preconditions against the state at each call, captures scalar arguments before writes, and follows object identities through chained returns. A callee's postconditions are checked separately when its file is an input. The caller does not assume them.
+RattleScript expands the actual body of `subtract`, even though it has no contract. It checks callee preconditions against the state at each call, captures scalar arguments before writes, and follows object identities through chained returns. A callee's postconditions are checked separately when its file is an input. The caller does not assume them.
 
 This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. To replay a concrete failure like the in-place swap, run `pnpm check --isolated --float64 --gen-tests swap.test.mjs Point.js` on a named exported class. The test calls its prototype method on plain objects with numeric fields, reuses one object per alias group and saves `old(field)` values before the call. It bypasses constructors. Method calls inside the body, nested fields, missing identity information and unsupported predicates are skipped. Running the test imports the original module.
 
@@ -141,7 +141,7 @@ Isolated functions with a single return can reference module constants initializ
 
 Use `@requires preservesState( this.notify )` on an isolated method that calls `this.notify()` immediately before `return this`. The class must declare an empty synchronous zero-argument placeholder. Every checked wrapper must repeat the same requirement on the same receiver.
 
-This is a caller obligation. If the application replaces the placeholder, its callback must return normally, preserve the modeled state of all objects including aliases and captured inputs, and leave the relevant method bindings unchanged. ProofScript does not analyze the replacement. A callback that mutates a modeled field or throws invalidates this assumption. The checker rejects a missing declaration, calls with arguments, and notifications earlier in the method.
+This is a caller obligation. If the application replaces the placeholder, its callback must return normally, preserve the modeled state of all objects including aliases and captured inputs, and leave the relevant method bindings unchanged. RattleScript does not analyze the replacement. A callback that mutates a modeled field or throws invalidates this assumption. The checker rejects a missing declaration, calls with arguments, and notifications earlier in the method.
 
 ## Verify private temporary objects
 
@@ -161,17 +161,17 @@ Use `@requires float64View(this.array)` for one writable receiver view. Supply a
 
 ## Check numeric getters and setters
 
-Annotate the accessor itself. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field directly, for example `@ensures Object.is(this.intensity, power / Math.PI)`. Setters expose no `result`. ProofScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`. The supported bodies use numeric constants and a final return or field assignment. Other fields must be ordinary data properties. This does not model arbitrary property dispatch, proxies or chained accessors.
+Annotate the accessor itself. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field directly, for example `@ensures Object.is(this.intensity, power / Math.PI)`. Setters expose no `result`. RattleScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`. The supported bodies use numeric constants and a final return or field assignment. Other fields must be ordinary data properties. This does not model arbitrary property dispatch, proxies or chained accessors.
 
 ## Verify layer masks and camera constants
 
-An isolated method with one bitwise assignment or return can use `&`, `|`, `^`, `~`, `1 << layer` and `mask >>> 0`. ProofScript checks all 32-bit input patterns and uses the low five bits of a shift count. Raw input numbers must first undergo bitwise conversion. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.
+An isolated method with one bitwise assignment or return can use `&`, `|`, `^`, `~`, `1 << layer` and `mask >>> 0`. RattleScript checks all 32-bit input patterns and uses the low five bits of a shift count. Raw input numbers must first undergo bitwise conversion. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.
 
-Isolated methods can reference named constants from relative JavaScript imports when the exported constant is a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic. ProofScript reads the declaration without executing the module.
+Isolated methods can reference named constants from relative JavaScript imports when the exported constant is a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic. RattleScript reads the declaration without executing the module.
 
 ## Name numeric limits in contracts
 
-Use `@requires uintRange(n, Uint32.MAX_VALUE)` for an unsigned 32-bit input or `@ensures Int16.MIN_VALUE <= result && result <= Int16.MAX_VALUE` for signed 16-bit bounds. ProofScript reserves these names in native `.pts` contract clauses, JavaScript contract comments and contract packs. They need no imports and create no runtime globals. Literal bounds still work.
+Use `@requires uintRange(n, Uint32.MAX_VALUE)` for an unsigned 32-bit input or `@ensures Int16.MIN_VALUE <= result && result <= Int16.MAX_VALUE` for signed 16-bit bounds. RattleScript reserves these names in native `.rts` contract clauses, JavaScript contract comments and contract packs. They need no imports and create no runtime globals. Literal bounds still work.
 
 | Names                                                 | Meaning of `MIN_VALUE` and `MAX_VALUE`                              |
 | ----------------------------------------------------- | ------------------------------------------------------------------- |
@@ -195,7 +195,7 @@ In isolated float64 mode, a top-level function taking one `Array<number>` can sp
 
 For isolated float64 functions, `@requires uintRange(n, Uint32.MAX_VALUE)` means that `n` is an integer in the inclusive range from zero to 4,294,967,295. Provide a bound for every numeric parameter. A contract such as `@ensures result % 16 === 0`, together with `@ensures result >= n` and `@ensures result < n + 16`, proves minimal alignment.
 
-ProofScript checks bounds on every intermediate operation in the body and specification before reasoning with exact integers. The subset includes addition, subtraction, multiplication, remainder by a positive constant, and comparisons that cannot distinguish signed zeros. Calls expand simple local functions, checking argument bounds. Numeric imports and helper bindings must remain stable.
+RattleScript checks bounds on every intermediate operation in the body and specification before reasoning with exact integers. The subset includes addition, subtraction, multiplication, remainder by a positive constant, and comparisons that cannot distinguish signed zeros. Calls expand simple local functions, checking argument bounds. Numeric imports and helper bindings must remain stable.
 
 ## Check interleaved views and update ranges
 
@@ -205,15 +205,15 @@ For range lists, `@requires writableRanges(this.updateRanges)` assumes a stable 
 
 For several pushes, specify the entire suffix with `@ensures appended(this.updateRanges, {start, count}, {start: next, count: size})` and require `this.updateRanges.length + 2 <= Uint32.MAX_VALUE`. The checker accepts only direct pushes of fresh flat records made from numeric parameters. It checks each field with `Object.is`, in sequence order. Field enumeration order is outside the contract. No statement can modify the original prefix, including through a local alias.
 
-The [bounded queue](https://github.com/bhouston/proofscript/blob/main/examples/isolated/queue.js) uses `@invariant boundedSequence(this.items, this.capacity)`. Run `pnpm check --isolated examples/isolated/queue.js`. The constructor takes a `validCapacity` integer from zero through 4,294,967,295 and creates a fresh empty array. Each method assumes the invariant at entry and must preserve it on exit. An append needs room for the entire suffix. A shift needs a nonempty queue. A clear resets the same array in place. The checker rejects unmodeled members, including unannotated mutators. Check the whole class for diagnostics before relying on its invariant.
+The [bounded queue](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/queue.js) uses `@invariant boundedSequence(this.items, this.capacity)`. Run `pnpm check --isolated examples/isolated/queue.js`. The constructor takes a `validCapacity` integer from zero through 4,294,967,295 and creates a fresh empty array. Each method assumes the invariant at entry and must preserve it on exit. An append needs room for the entire suffix. A shift needs a nonempty queue. A clear resets the same array in place. The checker rejects unmodeled members, including unannotated mutators. Check the whole class for diagnostics before relying on its invariant.
 
 This model assumes ordinary writable receiver fields and exclusive control of an extensible dense array with writable length, writable and configurable indexed data properties, and standard `push` and `shift`. Exclude proxies, inherited setters, subclass overrides and outside mutation. The verifier models lengths and capacity as exact integers and payloads as binary64 values. It does not enforce ownership at runtime.
 
 ## Check Three.js contracts
 
-The [verification report](https://github.com/bhouston/proofscript/blob/main/threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
+The [verification report](https://github.com/bhouston/rattlescript/blob/main/threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
 
-The submodule pins the [annotated Three.js fork](https://github.com/bhouston/three.js/tree/proofscript-math). From a checkout with dependencies installed, run
+The submodule pins the [annotated Three.js fork](https://github.com/bhouston/three.js/tree/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7). From a checkout with dependencies installed, run
 
 ```sh
 git-dedup submodule update --init --depth 1 submodules/three.js

@@ -5,11 +5,11 @@ import { join, resolve } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, createVerificationSession, verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-records-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-records-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const halves = readFileSync('examples/native/halves.pts', 'utf8');
+const halves = readFileSync('examples/native/halves.rts', 'utf8');
 function save(source: string) {
-  const path = join(dir, 'case.pts');
+  const path = join(dir, 'case.rts');
   writeFileSync(path, source);
   return path;
 }
@@ -78,7 +78,7 @@ test('a separately typed TS predicate cannot bypass the payload guard', async ()
   const path = join(dir, 'unchecked.ts');
   writeFileSync(
     path,
-    `import { ensures } from 'proofscript';
+    `import { ensures } from 'rattlescript';
   export function fail(): {readonly ok:true; readonly value:bigint} | {readonly ok:false} {
     ensures((r:{readonly value:bigint})=>r.value===0n);
     return {ok:false};
@@ -132,13 +132,13 @@ test('binary64 record projections agree with Three.js Box2.getSize', async () =>
 
 test('a generic callback helper can summarize its record with an imported predicate', async () => {
   writeFileSync(
-    join(dir, 'growth.pts'),
+    join(dir, 'growth.rts'),
     `export spec function grew(before:bigint,after:bigint):boolean {
     return after > before;
   }`,
   );
   const file = save(`
-    import { grew } from './growth.pts';
+    import { grew } from './growth.rts';
     function apply<T>(step:GrowingStep<T>, n:bigint, ctx:T):{readonly next:bigint}
       ensures grew(n,result.next);
     { return {next: step(n,ctx)}; }

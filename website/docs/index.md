@@ -4,9 +4,9 @@ slug: /
 
 # Get started
 
-ProofScript checks contracts before you run your code. A precondition describes what the caller must provide. A postcondition describes what the implementation must guarantee for every permitted input.
+RattleScript checks contracts before you run your code. A precondition describes what the caller must provide. A postcondition describes what the implementation must guarantee for every permitted input.
 
-Use Node.js 26 and pnpm 12.16.1 from a [ProofScript checkout](https://github.com/bhouston/proofscript).
+Use Node.js 26 and pnpm 12.16.1 from a [RattleScript checkout](https://github.com/bhouston/rattlescript).
 
 ```sh
 pnpm install --frozen-lockfile
@@ -20,17 +20,17 @@ pnpm check examples/discount.js
 
 [The JSDoc guide](jsdoc.md) shows how to add `@requires` and `@ensures` to ordinary JavaScript. The function runs exactly as written.
 
-## Check and build PTS
+## Check and build RattleScript
 
 ```sh
-pnpm check examples/native/discount.pts
-pnpm proofscript build examples/native/discount.pts
+pnpm check examples/native/discount.rts
+pnpm rattlescript build examples/native/discount.rts
 ```
 
-[The PTS guide](pts.md) shows how to write the same contracts as language clauses and add assertions and loop invariants. Open `build/discount.js` and `build/discount.d.ts` to see what ships.
+[The RattleScript guide](rts.md) shows how to write the same contracts as language clauses and add assertions and loop invariants. Open `build/discount.js` and `build/discount.d.ts` to see what ships.
 
 ## Read the result
 
-Both checks should print `✓ discount` and report zero diagnostics. For a failing case, try `pnpm check examples/failing/broken.pts` and [inspect the counterexample](diagnostics.md).
+Both checks should print `✓ discount` and report zero diagnostics. For a failing case, try `pnpm check examples/failing/broken.rts` and [inspect the counterexample](diagnostics.md).
 
-ProofScript is experimental. Read [what is checked](verification.md) before relying on a result, especially for external callers, arrays and floating-point arithmetic.
+RattleScript is experimental. Read [what is checked](verification.md) before relying on a result, especially for external callers, arrays and floating-point arithmetic.

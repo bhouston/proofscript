@@ -68,10 +68,10 @@ function evaluate(fn: Fn, ...args: (number | number[])[]) {
 }
 
 async function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), 'proofscript-differential-'));
+  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-differential-'));
   const lower = vi.spyOn(frontend, 'lower');
   try {
-    const file = join(dir, 'numeric.pts');
+    const file = join(dir, 'numeric.rts');
     writeFileSync(
       file,
       `

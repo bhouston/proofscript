@@ -3,10 +3,10 @@
 `check` accepts mixed sources and optional `--json`. `build` accepts native files and writes to `build/` by default. Any failed verification blocks all emission for that invocation. Old files from earlier builds remain on disk. The CLI exits with 0 for success, 1 for diagnostics, and 2 for usage or configuration errors.
 
 ```ts
-import { compile, verify } from 'proofscript/verify';
+import { compile, verify } from 'rattlescript/verify';
 
 const report = await verify(['examples/transfer.ts', 'examples/refund.js']);
-const { outputs, diagnostics } = await compile(['examples/platform/pixel.pts'], { contracts: ['es'] });
+const { outputs, diagnostics } = await compile(['examples/platform/pixel.rts'], { contracts: ['es'] });
 ```
 
 The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm pack` to try the package locally in another project.
@@ -16,10 +16,10 @@ The programmatic compiler returns JavaScript and declarations in memory. Use `pn
 For editors and watch processes, keep one session per project. Pass the full set of root files on every edit.
 
 ```ts
-import { createVerificationSession } from 'proofscript/verify';
+import { createVerificationSession } from 'rattlescript/verify';
 
 const session = createVerificationSession();
-const files = ['examples/native/scan.pts'];
+const files = ['examples/native/scan.rts'];
 await session.verify(files);
 const report = await session.verify(files);
 console.log(report.checked, report.reused); // 0 1 for an unchanged scan
@@ -32,11 +32,11 @@ The report includes the usual `verified` names and `diagnostics`. The `checked` 
 ## Inspect proof evidence and restrict trusted packs
 
 ```sh
-pnpm check --evidence --require-certificates examples/native/clamp.pts
-pnpm proofscript build --contracts node --approved-contracts node examples/platform/buffer.pts
+pnpm check --evidence --require-certificates examples/native/clamp.rts
+pnpm rattlescript build --contracts node --approved-contracts node examples/platform/buffer.rts
 ```
 
-Use `verifyWithEvidence(paths, options)` from `proofscript/verify` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
+Use `verifyWithEvidence(paths, options)` from `rattlescript/verify` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
 
 For an `unsat` goal, inspect `support.used` to see which groups of assumptions suffice to prove it. These groups cover external return contracts, receiver field bounds, abstract reads, the growth contract and callee summaries. For example, a goal can depend on `Meter.sample` while another in the same function needs only the lower bound on `m.capacity`. The audit removes one group at a time and asks a separate solver whether the violation remains impossible. If `support.minimal` is true, removing any remaining group admits a violation. Other sufficient sets may exist. If a query is inconclusive or the audit reaches its time budget, the remaining set is conservative. Witnesses have no support report.
 
@@ -47,9 +47,9 @@ By default all requested packs are allowed. Set `approvedContracts` to a list of
 ## Require checked linear certificates
 
 ```ts
-const report = await verify(['examples/native/clamp.pts'], { requireCertificates: true });
+const report = await verify(['examples/native/clamp.rts'], { requireCertificates: true });
 ```
 
-Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), ProofScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of linear integer comparisons into cases and uses bounded Fourier–Motzkin elimination to find Farkas certificates. A separate checker uses exact `bigint` arithmetic to confirm that a nonnegative weighted sum of the inequalities in each case produces a contradiction. Certificates stay in memory.
+Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), RattleScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of linear integer comparisons into cases and uses bounded Fourier–Motzkin elimination to find Farkas certificates. A separate checker uses exact `bigint` arithmetic to confirm that a nonnegative weighted sum of the inequalities in each case produces a contradiction. Certificates stay in memory.
 
 If any proof lacks a certificate, verification fails and compilation emits nothing. Even valid properties can fail this check. Nonlinear products, quantifiers, proofs requiring divisibility and large case splits can exceed the supported fragment or search budget. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.

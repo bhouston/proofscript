@@ -1,4 +1,4 @@
-import { ensures, requires } from 'proofscript';
+import { ensures, requires } from 'rattlescript';
 
 export function increment(count: number): number {
   requires(count >= 0);

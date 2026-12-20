@@ -4,20 +4,20 @@ import { join } from 'node:path';
 import { afterAll, test, expect } from 'vitest';
 import { compile } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-refined-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-refined-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const types = `
  spec function valid(n: bigint): boolean { return n>=0n && n<=7n; }
  type Small = bigint where valid;
 `;
 function check(source: string) {
-  const file = join(dir, 'input.pts');
+  const file = join(dir, 'input.rts');
   writeFileSync(file, types + source);
   return compile([file]);
 }
 
 test('refinements are proved at boundaries and erased in the emitted program', async () => {
-  const report = await compile(['examples/native/byte.pts']);
+  const report = await compile(['examples/native/byte.rts']);
   expect(report.diagnostics).toEqual([]);
   const { javascript, declarations } = report.outputs[0];
   expect(declarations).toContain('export type Byte = number');

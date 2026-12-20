@@ -1,4 +1,4 @@
-import { assert, ensures, requires } from 'proofscript';
+import { assert, ensures, requires } from 'rattlescript';
 
 export function clamp(x: bigint, low: bigint, high: bigint): bigint {
   requires(low <= high);

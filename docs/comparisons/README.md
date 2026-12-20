@@ -1,6 +1,6 @@
-# Where ProofScript can improve
+# Where RattleScript can improve
 
-A search that always reports “no match” can pass a weak contract. Try `pnpm check --review examples/native/scan.pts examples/native/first.pts` to see which guarantees rule out that implementation. Run `pnpm check --assumptions examples/lookup.js` to see what callers must supply.
+A search that always reports “no match” can pass a weak contract. Try `pnpm check --review examples/native/scan.rts examples/native/first.rts` to see which guarantees rule out that implementation. Run `pnpm check --assumptions examples/lookup.js` to see what callers must supply.
 
 ## Implementation progress
 
@@ -34,28 +34,28 @@ Each study links to primary sources, works through an example and ends with test
 | [formver-ts](formver-ts.md) · TypeScript | Keeps runtime checks at public entry points and can remove redundant internal checks.                          | Validating every element of an exported numeric array can turn a constant-time lookup into a linear scan.                         |
 | [RefScript](refscript.md) · TypeScript   | Infers local index bounds from control flow and refinements.                                                   | Facts about length need a reason to survive writes through aliases.                                                               |
 | [esverify](esverify.md) · JavaScript     | Specifies what a callback accepts and returns, allowing a proof for multiple implementations.                  | Captured state, exceptions and numeric rounding complicate that promise.                                                          |
-| [JaVerT](javert.md) · JavaScript         | Describes property descriptors and prototype lookup, including why a write can fail.                           | Authors must describe more of the heap than ProofScript requires for ordinary fields.                                             |
+| [JaVerT](javert.md) · JavaScript         | Describes property descriptors and prototype lookup, including why a write can fail.                           | Authors must describe more of the heap than RattleScript requires for ordinary fields.                                            |
 | [Dafny](dafny.md)                        | Guesses termination measures and checks them.                                                                  | A failed guess needs a useful explanation and a way to override it.                                                               |
 | [Verus](verus.md) · Rust                 | Packages inductive arguments as reusable proof functions.                                                      | The checker must prevent erased proof code from changing executable behavior.                                                     |
 | [Rattle](rattle.md) · Rust-like          | Reports foreign assumptions and proves backend properties from an intermediate representation to machine code. | Auditing trusted declarations is feasible here. Extending a proof through a JavaScript engine would be a much larger undertaking. |
 
 ## How could `ensures` read more naturally?
 
-Consider the lower endpoint of [clamp](../../examples/native/clamp.pts). When the input falls below the lower bound, the result must equal that bound. Here are three ways to state the same rule for integers, assuming a named result in Dafny.
+Consider the lower endpoint of [clamp](../../examples/native/clamp.rts). When the input falls below the lower bound, the result must equal that bound. Here are three ways to state the same rule for integers, assuming a named result in Dafny.
 
 ```text
-ProofScript OR       ensures x >= low || result === low;
+RattleScript OR       ensures x >= low || result === low;
 Dafny                ensures x < low ==> result == low
-ProofScript JSDoc    @ensures lower: implies(x < low, result === low)
+RattleScript JSDoc    @ensures lower: implies(x < low, result === low)
 ```
 
-[Dafny’s implication operator](https://dafny.org/dafny/DafnyRef/DafnyRef) lets the author write the triggering case directly. ProofScript now accepts the same condition in `implies`. A failed JSDoc guarantee can identify the clause as `lower`.
+[Dafny’s implication operator](https://dafny.org/dafny/DafnyRef/DafnyRef) lets the author write the triggering case directly. RattleScript now accepts the same condition in `implies`. A failed JSDoc guarantee can identify the clause as `lower`.
 
 The translation needs care. Lower `implies(a, b)` to `!a || b` so the verifier checks an indexed read in `b` only when `a` holds. A normal JavaScript function evaluates both arguments first. Also, rewriting `!(x < low)` as `x >= low` changes the answer for `NaN`. Keep the logical negation in [floating-point mode](../../website/docs/numbers.md#check-floating-point-code).
 
 ## What would a deeper check catch?
 
-In [findNonzero](../../examples/native/scan.pts), returning the array length always satisfies the range and conditional element checks. For `[0n, 3n, 5n]`, results 1, 2 and 3 all pass. [firstNonzero](../../examples/native/first.pts) additionally promises that every earlier element is zero. Only 1 passes. The contract review checks this replacement. The author decides whether the weaker promise was deliberate.
+In [findNonzero](../../examples/native/scan.rts), returning the array length always satisfies the range and conditional element checks. For `[0n, 3n, 5n]`, results 1, 2 and 3 all pass. [firstNonzero](../../examples/native/first.rts) additionally promises that every earlier element is zero. Only 1 passes. The contract review checks this replacement. The author decides whether the weaker promise was deliberate.
 
 A separate risk arises when the caller violates the model. A sparse array can pass a bounds check and still return `undefined`. The [lookup example](../../examples/lookup.js) needs a dense array. The assumption report shows this requirement. Native builds can opt into validation with `--checked-exports`.
 
@@ -63,16 +63,16 @@ A separate risk arises when the caller violates the model. A sparse array can pa
 
 TheoremTS finished sooner on three small TypeScript checks on one Apple M3. These are **fresh CLI process times** in milliseconds, including startup, parsing, verification and reporting. Each cell gives the median and observed range. A long-running editor session, a large project or a different specification could reverse the order.
 
-| Workload                          |     ProofScript |       TheoremTS |
+| Workload                          |    RattleScript |       TheoremTS |
 | --------------------------------- | --------------: | --------------: |
 | One correct function              |   418 (366–706) | 273.5 (243–468) |
 | Twenty correct copies in one file | 603.5 (491–758) |   381 (350–447) |
 | One broken function               | 380.5 (363–437) | 261.5 (244–305) |
 
-Here is the complete ProofScript input.
+Here is the complete RattleScript input.
 
 ```ts
-import { ensures } from 'proofscript';
+import { ensures } from 'rattlescript';
 export function clip(x: number): number {
   ensures((result: number) => 0 <= result && result <= 10);
   if (x < 0) return 0;
@@ -81,19 +81,19 @@ export function clip(x: number): number {
 }
 ```
 
-For [TheoremTS](https://github.com/theoremts/theorem#writing-contracts), import `ensures` and `output` from `theoremts` and use `ensures(0 <= output() && output() <= 10)`. For the batch, keep one import and name the functions `clip0` through `clip19`. For the failure, replace `return 10` with `return x`. Both tools proved every correct copy and reported `x = 11` on the broken branch. TheoremTS also printed the branch decisions and fractional witnesses including `10.5`. ProofScript assumes safe integers by default. The same range check therefore covers different inputs. Neither contract requires the function to preserve in-range inputs.
+For [TheoremTS](https://github.com/theoremts/theorem#writing-contracts), import `ensures` and `output` from `theoremts` and use `ensures(0 <= output() && output() <= 10)`. For the batch, keep one import and name the functions `clip0` through `clip19`. For the failure, replace `return 10` with `return x`. Both tools proved every correct copy and reported `x = 11` on the broken branch. TheoremTS also printed the branch decisions and fractional witnesses including `10.5`. RattleScript assumes safe integers by default. The same range check therefore covers different inputs. Neither contract requires the function to preserve in-range inputs.
 
-To reproduce, use Node 26.3.0 on arm64, ProofScript at `ed6c78f` with `z3-solver` 5.5.0 and `theoremts-cli` 0.11.0 with `z3-solver` 4.16.0. Run the built files directly with `node dist/cli.js check file.ts` and `node node_modules/theoremts-cli/dist/index.js verify --strict file.ts` in the corresponding projects. For each workload, alternate which tool goes first, run sequentially, discard two warm-ups per tool and time ten runs each with a monotonic clock through process exit, capturing output. Round each sample to milliseconds before computing the median.
+To reproduce, use Node 26.3.0 on arm64, RattleScript at `ed6c78f` with `z3-solver` 5.5.0 and `theoremts-cli` 0.11.0 with `z3-solver` 4.16.0. Run the built files directly with `node dist/cli.js check file.ts` and `node node_modules/theoremts-cli/dist/index.js verify --strict file.ts` in the corresponding projects. For each workload, alternate which tool goes first, run sequentially, discard two warm-ups per tool and time ten runs each with a monotonic clock through process exit, capturing output. Round each sample to milliseconds before computing the median.
 
 This measures the feedback delay for these examples. It cannot isolate solver speed or establish an overall winner among eight tools. The small increase from one to twenty functions makes it worth measuring repeated edits in a single process. [Verification sessions](../../src/incremental.ts) now reuse successful proofs in memory. In a separate local experiment on the fork’s `MathUtils.js` in isolated float64 mode, the initial check took 1,947 ms and an unchanged check took 47 ms. Changing the lower endpoint guarantee rechecked one function, reused seven and reported the deliberate error in 703 ms. These are individual API observations from the first implementation wave, separate from the CLI medians above.
 
-On the pinned Three.js fork (`ff0605d`), four new sessions in one Node 26.3.0 process checked `src/math/Vector2.js` with `{ isolated: true, numericMode: 'float64' }` at ProofScript `32c5108`. The initial calls took 1,484, 896, 811 and 753 ms for 46 functions each. Immediate repeats took 149, 92, 111 and 89 ms respectively and reused all 46 proofs. These local timings include frontend work. Only the first session paid process-wide initialization costs.
+On the pinned Three.js fork (`ff0605d`), four new sessions in one Node 26.3.0 process checked `src/math/Vector2.js` with `{ isolated: true, numericMode: 'float64' }` at RattleScript `32c5108`. The initial calls took 1,484, 896, 811 and 753 ms for 46 functions each. Immediate repeats took 149, 92, 111 and 89 ms respectively and reused all 46 proofs. These local timings include frontend work. Only the first session paid process-wide initialization costs.
 
-## Action items for ProofScript
+## Action items for RattleScript
 
 1. **Done** · **Expose gaps in guarantees.** Add an opt-in review that tries constant or sentinel returns. Report the surviving array-length replacement for `findNonzero` and reject it for `firstNonzero`. List trusted declarations and input assumptions separately. See the [review](../../tests/review.test.ts) and [assumption](../../tests/assumptions.test.ts) tests.
 2. **Done** · **Make conditional guarantees easier to read.** Prototype proof-only `implies` in JSDoc. Test a guarded array read on empty input and a floating-point comparison with `NaN`. The [implication tests](../../tests/implies.test.ts) exercise both edge cases.
 3. **Partial** · **Automate routine annotations.** Suggest both a counter bound and a decreasing measure for a unit-step scan. Verify each suggestion independently. With a step of two, suppress the inclusive upper bound if the counter can overshoot. [Inference](../../tests/inferred-loops.test.ts) proves both clauses for simple scans. An invalid inferred bound produces a diagnostic instead of disappearing.
 4. **Done** · **Make failures reproducible.** Generate tests that preserve object identity. Reproduce the in-place swap failure from TheoremTS’s comparison and explain skipped cases. The [replay tests](../../tests/regression.test.ts) run the in-place swap before and after its repair.
-5. **Done** · **Expand proof reuse.** Begin with erased lemmas, then introduce contracts for pure callbacks. Reject an identity callback where strict growth is required and verify that lemma calls leave emitted JavaScript unchanged. [Imported lemmas](../../tests/proof-imports.test.ts) let multiple modules share a proof. [IncreasingBigInt](../../examples/native/callbacks.pts) supports the strict-growth case for named arithmetic callbacks.
+5. **Done** · **Expand proof reuse.** Begin with erased lemmas, then introduce contracts for pure callbacks. Reject an identity callback where strict growth is required and verify that lemma calls leave emitted JavaScript unchanged. [Imported lemmas](../../tests/proof-imports.test.ts) let multiple modules share a proof. [IncreasingBigInt](../../examples/native/callbacks.rts) supports the strict-growth case for named arithmetic callbacks.
 6. **Done** · **Reduce edit latency.** Measure unchanged checks and one-function edits in a persistent process. Compare diagnostics with clean runs after changing a callee contract, a library declaration or numeric mode. Require matching results before enabling reuse. The [session tests](../../tests/incremental.test.ts) compare reuse with clean verification. The measurements above cover one actual edit.

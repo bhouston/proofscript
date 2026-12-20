@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-recursion-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-recursion-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string) {
   const file = join(dir, 'recursion.ts');
-  writeFileSync(file, "import { requires, ensures, decreases, assert } from 'proofscript';\n" + source);
+  writeFileSync(file, "import { requires, ensures, decreases, assert } from 'rattlescript';\n" + source);
   return verify([file]);
 }
 

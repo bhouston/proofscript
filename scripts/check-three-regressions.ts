@@ -10,7 +10,7 @@ import { verify, verifyWithAssumptions } from '../src/verify.js';
 // queries let the solver propagate the exact inputs before bit-blasting.
 const path = 'submodules/three.js/src/math/interpolants/LinearInterpolant.js';
 const source = readFileSync(path, 'utf8');
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-three-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-three-'));
 try {
   // Exercise the fork's actual implementation with conditional guarantees.
   const math = readFileSync('submodules/three.js/src/math/MathUtils.js', 'utf8');

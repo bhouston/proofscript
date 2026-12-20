@@ -38,7 +38,7 @@ an explicit offset. For a read of `width` bytes, prove
 | `readBigInt64LE`, `readBigInt64BE`, `readBigUInt64LE`, `readBigUInt64BE` | 8                                          | Signed or unsigned 64-bit `bigint` range                 |
 
 All unsigned reads also accept the `Uint` spelling in place of `UInt`.
-The [fixed-width example](../../examples/platform/buffer.pts) uses exact byte
+The [fixed-width example](../../examples/platform/buffer.rts) uses exact byte
 semantics. Variable-width and 64-bit reads provide bounds only. Save the
 result in a local to refer to it more than once.
 

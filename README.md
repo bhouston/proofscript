@@ -1,11 +1,11 @@
-# ProofScript
+# RattleScript
 
-[![Tests](https://github.com/bhouston/proofscript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/proofscript/actions/workflows/ci.yml)
+[![Tests](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-ProofScript checks what a function promises to do. Write contracts in **JSDoc** on existing JavaScript or use the **PTS language** to build verified modules. Both use Z3 locally to look for inputs that break a guarantee.
+RattleScript checks what a function promises to do. Write contracts in **JSDoc** on existing JavaScript or write **RattleScript modules** (`.rts`) to build verified JavaScript. Both use Z3 locally to look for inputs that break a guarantee.
 
-[Documentation](https://bhouston.github.io/proofscript/) · [JSDoc guide](website/docs/jsdoc.md) · [PTS guide](website/docs/pts.md) · [CLI reference](https://bhouston.github.io/proofscript/docs/cli)
+[Documentation](https://bhouston.github.io/rattlescript/) · [JSDoc guide](website/docs/jsdoc.md) · [RattleScript guide](website/docs/rts.md) · [CLI reference](https://bhouston.github.io/rattlescript/docs/cli)
 
 ## Try it
 
@@ -36,9 +36,9 @@ export function discount(price, coupon) {
 pnpm check examples/discount.js
 ```
 
-## PTS language
+## RattleScript modules (`.rts`)
 
-Write clauses directly before the function body in [discount.pts](examples/native/discount.pts). A successful build emits JavaScript and TypeScript declarations with proof clauses erased.
+Write clauses directly before the function body in [discount.rts](examples/native/discount.rts). A successful build emits JavaScript and TypeScript declarations with proof clauses erased.
 
 ```ts
 export function discount(price: bigint, coupon: bigint): bigint
@@ -51,14 +51,14 @@ export function discount(price: bigint, coupon: bigint): bigint
 ```
 
 ```sh
-pnpm check examples/native/discount.pts
-pnpm proofscript build examples/native/discount.pts
+pnpm check examples/native/discount.rts
+pnpm rattlescript build examples/native/discount.rts
 ```
 
 ## See a failure
 
-Run `pnpm check examples/failing/broken.pts`. The absolute-value function returns `-1n` for `-1n`. Changing its condition from `x < -1n` to `x < 0n` fixes the counterexample.
+Run `pnpm check examples/failing/broken.rts`. The absolute-value function returns `-1n` for `-1n`. Changing its condition from `x < -1n` to `x < 0n` fixes the counterexample.
 
-ProofScript is experimental. A passing check covers the stated contracts and built-in checks under [the verifier’s assumptions](website/docs/verification.md). For example, `number` defaults to safe integers and external callers must honor preconditions.
+RattleScript is experimental. A passing check covers the stated contracts and built-in checks under [the verifier’s assumptions](website/docs/verification.md). For example, `number` defaults to safe integers and external callers must honor preconditions.
 
 Explore the [examples](examples/README.md), [TypeScript API](website/docs/api.md) or [contributing guide](CONTRIBUTING.md). Inspired by [Rattle](https://github.com/anthropics/rattle). [MIT license](LICENSE).

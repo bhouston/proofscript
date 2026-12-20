@@ -13,9 +13,9 @@ export function sample(values: readonly float64[], index: int, gain: float32): f
 }
 ```
 
-Run `pnpm proofscript build examples/native/samples.pts`. The [same module](https://github.com/bhouston/proofscript/blob/main/examples/native/samples.pts) sums binary64 values using an integer loop counter and termination measure.
+Run `pnpm rattlescript build examples/native/samples.rts`. The [same module](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
 
-| Declaration | What ProofScript checks                                                                                                             |
+| Declaration | What RattleScript checks                                                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `int`       | A JavaScript safe integer, including either sign of zero. Integer addition, subtraction and multiplication must each stay in range. |
 | `float64`   | A JavaScript number with IEEE 754 binary64 rounding and special values.                                                             |
@@ -36,7 +36,7 @@ The first three types emit as `number` in declarations. They introduce no runtim
 
 Using a numeric annotation activates mixed checking in that function. Plain `number` then means `float64`. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. Unannotated locals follow their initializer, so write `let total: float64 = 0` for a floating-point accumulator.
 
-Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from 'proofscript'`. In JavaScript, use a JSDoc type such as `@param {import('proofscript').int} index`. To opt all functions into mixed checking, use `--mixed` or `{ numericMode: 'mixed' }`.
+Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from 'rattlescript'`. In JavaScript, use a JSDoc type such as `@param {import('rattlescript').int} index`. To opt all functions into mixed checking, use `--mixed` or `{ numericMode: 'mixed' }`.
 
 ## Check floating-point code
 
@@ -51,14 +51,14 @@ JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-type
 The selected default applies to imported functions too. All modes emit ordinary JavaScript. Use `bigint` for arbitrary-precision integer arithmetic.
 
 ```sh
-pnpm check --float64 examples/float64/clamp.pts examples/float64/reciprocal.js
-pnpm proofscript build --float64 examples/float64/clamp.pts
-pnpm check --float64 examples/failing/rounding.pts
+pnpm check --float64 examples/float64/clamp.rts examples/float64/reciprocal.js
+pnpm rattlescript build --float64 examples/float64/clamp.rts
+pnpm check --float64 examples/failing/rounding.rts
 ```
 
 The last command intentionally fails. Adding `0.1` and `0.2` produces `0.30000000000000004`, so the postcondition `result === 0.3` is false.
 
-The [clamp example](https://github.com/bhouston/proofscript/blob/main/examples/float64/clamp.pts) permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
+The [clamp example](https://github.com/bhouston/rattlescript/blob/main/examples/float64/clamp.rts) permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
 
 ```text
 // Accept infinities, exclude NaN, and guarantee a finite normalized result.
@@ -72,10 +72,10 @@ export function clampUnit(x: number): number
 }
 ```
 
-In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](https://github.com/bhouston/proofscript/blob/main/examples/float64/reciprocal.js) for JSDoc examples.
+In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](https://github.com/bhouston/rattlescript/blob/main/examples/float64/reciprocal.js) for JSDoc examples.
 
 - Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. Float mode loads the ES pack automatically. The model assumes correctly rounded IEEE 754 square root. Executable `Math.sqrt(x)` requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
-- Numeric `x || y` with floating-point operands evaluates the fallback for either signed zero or NaN. ProofScript models `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round` in binary64. In particular, `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
+- Numeric `x || y` with floating-point operands evaluates the fallback for either signed zero or NaN. RattleScript models `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round` in binary64. In particular, `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
 - `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2` are deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack for domain checks and range guarantees. The model supplies no trigonometric identities or accuracy bounds, and counterexamples involving these functions can be abstract.
 - For unannotated functions, `--float64` currently rejects remainder, unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. After a timeout on a possible violation, the checker can retry with floating-point arguments fixed to one or to values satisfying the preconditions. Only a counterexample can be established this way. Otherwise the diagnostic remains inconclusive.
 - With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.

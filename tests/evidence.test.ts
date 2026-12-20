@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, createVerificationSession, verifyWithEvidence } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-evidence-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-evidence-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const cli = ['--import', 'tsx', 'src/cli.ts'];
-const clamp = 'examples/native/clamp.pts';
+const clamp = 'examples/native/clamp.rts';
 
 test('distinguishes precondition witnesses from certified goals at original source positions', () => {
   const json = execFileSync(process.execPath, [...cli, 'check', '--evidence', '--require-certificates', clamp], {
@@ -27,7 +27,7 @@ test('distinguishes precondition witnesses from certified goals at original sour
 
 test('records external caller obligations alongside trusted declarations and drops failed proofs', async () => {
   const pack = join(dir, 'sensor.d.ts');
-  const file = join(dir, 'read.pts');
+  const file = join(dir, 'read.rts');
   writeFileSync(
     pack,
     `interface Sensor {
@@ -82,7 +82,7 @@ test('checks implicit packs even when reusing a session and blocks CLI emission'
 
 test('audits the premises of each goal separately and never uses a later assumption', async () => {
   const pack = join(dir, 'meter.d.ts');
-  const file = join(dir, 'meter.pts');
+  const file = join(dir, 'meter.rts');
   writeFileSync(
     pack,
     `interface Meter {
@@ -122,7 +122,7 @@ test('audits the premises of each goal separately and never uses a later assumpt
 });
 
 test('proof support names only necessary callee summaries, including in certificate mode', async () => {
-  const file = join(dir, 'calls.pts');
+  const file = join(dir, 'calls.rts');
   writeFileSync(
     file,
     `

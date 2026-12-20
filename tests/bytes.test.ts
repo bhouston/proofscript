@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-bytes-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-bytes-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(code: string, pack: string) {
-  const path = join(dir, 'read.pts');
+  const path = join(dir, 'read.rts');
   writeFileSync(path, code);
   return verify([path], { contracts: [pack] });
 }

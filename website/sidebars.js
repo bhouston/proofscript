@@ -2,7 +2,7 @@ module.exports = {
   docs: [
     'index',
     'jsdoc',
-    'pts',
+    'rts',
     'diagnostics',
     'verification',
     'numbers',

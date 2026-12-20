@@ -6,9 +6,9 @@ import { compile } from '../verify.js';
 
 export const command = defineCommand({
   command: 'build <files..>',
-  describe: 'Verify PTS modules and emit JavaScript and TypeScript declarations',
+  describe: 'Verify RattleScript modules and emit JavaScript and TypeScript declarations',
   builder: (parser) =>
-    sourceOptions(parser, 'One or more .pts files').options({
+    sourceOptions(parser, 'One or more .rts files').options({
       'checked-exports': { type: 'boolean', describe: 'Generate runtime checks for exported functions' },
       outDir: { type: 'string', requiresArg: true, default: 'build', describe: 'Write .js and .d.ts files here' },
     } as const),

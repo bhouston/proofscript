@@ -4,17 +4,17 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-inferred-loops-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-inferred-loops-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function fixture(source: string, name = 'scan.pts') {
+function fixture(source: string, name = 'scan.rts') {
   const file = join(dir, name);
   writeFileSync(file, source);
   return file;
 }
 
 test('inferred bounds and progress leave the emitted search unchanged', async () => {
-  const path = 'examples/native/scan.pts';
+  const path = 'examples/native/scan.rts';
   const source = readFileSync(path, 'utf8');
   const explicit = await compile([path]);
   expect(explicit.diagnostics).toEqual([]);
@@ -34,7 +34,7 @@ test('checks the arrayMin traversal from Three.js utils with integer elements an
   const report = await verify([
     fixture(
       `
-    import { requires } from 'proofscript';
+    import { requires } from 'rattlescript';
     export function arrayMin(array: readonly number[]): number {
       requires(array.length > 0);
       let min = array[0];

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { createVerificationSession, verify, type Options } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-edits-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-edits-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function write(name: string, source: string) {
   const path = join(dir, name);
@@ -26,7 +26,7 @@ test('a body edit invalidates transitive callers but leaves unrelated functions 
     'app.ts',
     `
     import { leaf } from './leaf.js';
-    import { ensures } from 'proofscript';
+    import { ensures } from 'rattlescript';
     function middle(): bigint { return leaf(); }
     function top(): bigint { ensures((r: bigint) => r === 1n); return middle(); }
     function unrelated(): bigint { return 10n; }`,
@@ -47,7 +47,7 @@ test('a body edit invalidates transitive callers but leaves unrelated functions 
 
 const writeContract = (op: string) =>
   write(
-    'weak.pts',
+    'weak.rts',
     `
     function next(): bigint ensures result ${op} 1n; { return 1n; }
     function caller(): bigint ensures result === 1n; { return next(); }`,
@@ -77,7 +77,7 @@ test('a changed pack at the same path invalidates its clients', async () => {
     );
   const check = edits(
     write(
-      'read.pts',
+      'read.rts',
       `
     function read(d: Device): number ensures result === 1; { return d.read(); }`,
     ),
@@ -90,7 +90,7 @@ test('a changed pack at the same path invalidates its clients', async () => {
 });
 
 test('numeric mode switches force new obligations and sessions are independent', async () => {
-  const file = write('round.pts', 'function self(x: number): number ensures result === x; { return x; }');
+  const file = write('round.rts', 'function self(x: number): number ensures result === x; { return x; }');
   const check = edits(file);
   await check(1, 0);
   await check(0, 1);

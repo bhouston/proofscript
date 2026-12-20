@@ -1,11 +1,11 @@
 {
-  "name": "proofscript",
+  "name": "rattlescript",
   "version": "0.1.0",
-  "description": "Experimental static contract verification for JSDoc, PTS and TypeScript with Z3",
+  "description": "Experimental static contract verification for JSDoc, RattleScript and TypeScript with Z3",
   "license": "MIT",
-  "repository": "github:bhouston/proofscript",
+  "repository": "github:bhouston/rattlescript",
   "bin": {
-    "proofscript": "./dist/cli.js"
+    "rattlescript": "./dist/cli.js"
   },
   "files": [
     "dist/*.js",
@@ -28,14 +28,14 @@
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "check": "tsx src/cli.ts check",
-    "proofscript": "tsx src/cli.ts",
+    "rattlescript": "tsx src/cli.ts",
     "check:three": "tsx scripts/check-three.ts && tsx scripts/check-three-regressions.ts",
     "prepack": "pnpm build",
     "format": "oxfmt .",
     "lint": "oxlint .",
     "lint:fix": "oxlint --fix .",
     "tsc": "tsc --noEmit -p tsconfig.check.json",
-    "docs:generate": "pnpm build && node dist/cli.js __opencli --out website/proofscript.json",
+    "docs:generate": "pnpm build && node dist/cli.js __opencli --out website/rattlescript.json",
     "docs:build": "pnpm docs:generate && pnpm --dir website build",
     "docs:dev": "pnpm docs:generate && pnpm --dir website dev"
   },

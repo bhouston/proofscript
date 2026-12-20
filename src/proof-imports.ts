@@ -28,7 +28,7 @@ export function nativeSources(roots: string[], diagnostics: Diagnostic[]) {
     visiting.delete(path);
   }
   for (const path of roots) {
-    if (!path.endsWith('.pts')) files.push(path);
+    if (!path.endsWith('.rts')) files.push(path);
     else {
       load(path);
       if (native.has(path + '.ts')) files.push(path + '.ts');

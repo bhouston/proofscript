@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(os.tmpdir(), 'proofscript-node-'));
+const dir = mkdtempSync(join(os.tmpdir(), 'rattlescript-node-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function fixture(code: string) {
-  const path = join(dir, 'node.pts');
+  const path = join(dir, 'node.rts');
   writeFileSync(path, code);
   return path;
 }

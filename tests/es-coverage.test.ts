@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-es-coverage-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-es-coverage-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function fixture(source: string) {
-  const file = join(dir, 'array.pts');
+  const file = join(dir, 'array.rts');
   writeFileSync(file, source);
   return file;
 }

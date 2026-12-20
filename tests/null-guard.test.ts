@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../src/verify.js';
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-null-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-null-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let number = 0;
 async function check(s: string) {

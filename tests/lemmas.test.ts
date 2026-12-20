@@ -4,16 +4,16 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, reviewContracts } from '../src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'proofscript-lemma-'));
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-lemma-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function build(text: string) {
-  const file = join(dir, 'test.pts');
+  const file = join(dir, 'test.rts');
   writeFileSync(file, text);
   return compile([file]);
 }
 
 test('erases a stride lemma and runs the emitted JavaScript', async () => {
-  const source = readFileSync('examples/native/stride.pts', 'utf8');
+  const source = readFileSync('examples/native/stride.rts', 'utf8');
   const withProof = await build(source);
   const without = await build(
     source.slice(source.indexOf('export function')).replace('fits(stride, offset, width);', ''),
@@ -89,12 +89,12 @@ test.each([
 });
 
 test('reviews only executable return values when a module contains lemmas', async () => {
-  const report = await reviewContracts(['examples/native/stride.pts']);
+  const report = await reviewContracts(['examples/native/stride.rts']);
   expect(report.diagnostics).toEqual([]);
   expect([...new Set(report.review.map((item) => item.name))]).toEqual(['lastComponent']);
 });
 
-const induction = readFileSync('examples/native/monotone.pts', 'utf8');
+const induction = readFileSync('examples/native/monotone.rts', 'utf8');
 
 test('proves monotonicity by direct induction and erases the recursive proof', async () => {
   const { diagnostics, verified, outputs } = await build(induction);
