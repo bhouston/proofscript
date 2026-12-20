@@ -370,3 +370,18 @@ The method writes the center into the target before measuring the diagonal. When
 Set both x coordinates to `1e308` with all other coordinates zero. Both [Box2.getCenter](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box2.js#L189) and [Box3.getCenter](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Box3.js#L258) return positive infinity on x. Repeating with `-1e308` gives negative infinity. Each box is nonempty and its center should equal its sole point.
 
 The vector sum overflows before multiplication by one half. A repair could halve the operands first when the sum of finite components overflows. Retain the original order for tiny components, since halving a subnormal first can lose it.
+
+## Declaration coverage and blocker tracking
+
+Run `pnpm check:three` with the pinned submodule. CI publishes `coverage/three/results.json` (per-file and per-directory counts, declaration IDs, primary status and secondary diagnostics) and `changes.md` (gains and regressions). At a0914b2 the direct run verified 424 functions and methods and six accessors. Of 4,720 inventory entries, 3,479 lacked a substantive postcondition and 811 were excluded. This inventory includes top-level function declarations and top-level class members in src JavaScript files. Constructors, static and computed members are explicit exclusions. Nested functions, expressions and object literals are outside the inventory.
+
+Only a successful isolated check with a nontrivial postcondition counts. Missing contracts do not imply frontend support. No speculative syntax classification is made for untested bodies. The first local diagnostic determines the primary blocker for a contracted declaration. Solver inconclusiveness is grouped with timeouts. Unmatched failures remain unclassified or unchecked. Counterexamples require replay before being called bugs.
+
+The tracked baseline stores the fork revision, SHA-256 of sorted source paths and contents, and verified IDs. CI fails on source drift or a lost proof. For an intentional update, compare the old IDs with `coverage/three/baseline.txt`, review every loss, set the first line to the new submodule commit and replace `scripts/three-baseline.txt`. Rerun the check and include the delta in the PR.
+
+### Feature checklist
+
+- [ ] Show a positive proof and a failing mutation with the same assumptions.
+- [ ] Run on the pinned fork where feasible. Label adapted fixtures and runtime-only tests separately.
+- [ ] Report newly verified and regressed declarations and remaining blockers.
+- [ ] Record confirmed bugs here with revision, reproducer, expected and actual behavior, and fix status.
