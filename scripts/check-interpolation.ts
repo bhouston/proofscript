@@ -1,0 +1,43 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { verify } from '../src/verify.js';
+
+// Replace the formula contract with independent expected values. Separate
+// queries let the solver propagate the exact inputs before bit-blasting.
+const path = 'submodules/three.js/src/math/interpolants/LinearInterpolant.js';
+const source = readFileSync(path, 'utf8');
+const dir = mkdtempSync(join(tmpdir(), 'proofscript-interval-'));
+try {
+  for (const [time, expected] of [
+    [-5e307, 0.25],
+    [0, 0.5],
+    [5e307, 0.75],
+  ] as const) {
+    const file = join(dir, 'LinearInterpolant.js');
+    const contract = `* @requires disjointFloat64( this.sampleValues, this.resultBuffer )
+     * @requires this.sampleValues.length === 6
+     * @requires this.resultBuffer.length === 3
+     * @requires this.valueSize === 3
+     * @requires i1 === 1
+     * @requires Object.is( t0, -1e308 )
+     * @requires Object.is( t1, 1e308 )
+     * @requires Object.is( t, ${time} )
+     * @requires Object.is( this.sampleValues[ 0 ], 0 )
+     * @requires Object.is( this.sampleValues[ 3 ], 1 )
+     * @ensures result[ 0 ] === ${expected}
+     `;
+    const annotated = source.replace(
+      /\* @requires disjointFloat64(?:(?!\*\/)[^])*(?=\*\/\s*interpolate_\s*\()/,
+      contract,
+    );
+    if (annotated === source) throw new Error('Missing LinearInterpolant contract');
+    writeFileSync(file, annotated);
+    const report = await verify([file], { isolated: true, numericMode: 'float64' });
+    if (report.diagnostics.length || !report.verified.includes('LinearInterpolant.interpolate_'))
+      throw new Error(`Interpolation at ${time} failed: ${JSON.stringify(report)}`);
+    console.log(`✓ LinearInterpolant.interpolate_ at ${time} yields ${expected} in component zero`);
+  }
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}

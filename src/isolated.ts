@@ -1,5 +1,6 @@
 import { stringDefault } from './string-tokens.js';
 import ts from 'typescript';
+import { bufferSource } from './buffers.js';
 import { Methods, hasMethodCall, checkBindings, namedType } from './methods.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
@@ -20,6 +21,7 @@ function methodSource(
   tags: readonly ts.JSDocTag[],
   error: ErrorAt,
   methods: Methods,
+  float64: boolean,
 ) {
   const source = method.getSourceFile();
   const body = method.body!;
@@ -67,6 +69,15 @@ function methodSource(
       params.set(id, 'bigint');
     } else if (['number', 'boolean', 'bigint'].includes(type.getText())) params.set(id, type.getText());
     else return error(param.getStart(), 'Unsupported isolated method parameter type');
+  }
+  if (
+    !useTokens &&
+    tags.some(
+      (t) => t.tagName.text === 'requires' && typeof t.comment === 'string' && t.comment.startsWith('disjointFloat64('),
+    )
+  ) {
+    if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
+    return bufferSource(method, name, tags, params, error, methods);
   }
   const last = body.statements.at(-1);
   if (
@@ -174,6 +185,7 @@ export function isolate(
   unbound: Set<number>,
   error: ErrorAt,
   annotate: (input: string) => Parsed | Diagnostic | undefined,
+  float64 = false,
 ): Parsed | Diagnostic {
   const methods = new Methods();
   try {
@@ -212,7 +224,7 @@ export function isolate(
       if (statement.members.some((other) => other !== method && other.name?.getText() === method.name.getText()))
         return error(method.getStart(), 'Duplicate method in isolated class');
       try {
-        const parts = methodSource(method, statement.name.text, tags, error, methods);
+        const parts = methodSource(method, statement.name.text, tags, error, methods, float64);
         if (!Array.isArray(parts)) return parts;
         pieces.push(...parts);
       } catch (err) {

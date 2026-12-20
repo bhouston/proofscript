@@ -15,8 +15,9 @@ We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a
 | [6a5ea2d](https://github.com/bhouston/three.js/tree/6a5ea2d54d6ff6201823f63aa0a8ec23a4e5a7f5) |             331 / 556 | Private temporary vectors and Bézier endpoints                                                   |
 | [462459e](https://github.com/bhouston/three.js/tree/462459ed1bf0cd9628c34c784a8015884c1d2c8e) |             340 / 556 | Branches, snapshots, matrix inversion and coefficient loops                                      |
 | [8628270](https://github.com/bhouston/three.js/tree/86282700e817c85b8dc3ce380afdac269ef331e5) |             344 / 556 | Order-sensitive Euler methods                                                                    |
+| [9141713](https://github.com/bhouston/three.js/tree/9141713b4f1d67a6c04bb2b29eca90ca7bb83d1b) |             347 / 556 | Fixed-size interpolation buffers and finite time spans                                           |
 
-At 8628270, ProofScript verified **344 of 556 declarations (61.9%)** with zero diagnostics. These declarations carry 1,783 postconditions. The other 212 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
+At 9141713, ProofScript verified **347 of 556 declarations (62.4%)** with zero diagnostics. These declarations carry 1,795 postconditions. The other 209 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
 
 A passing declaration satisfies its written postconditions for inputs meeting its preconditions under the model below. Some contracts verify a formula component by component. Stronger checks ask independent questions, such as whether interpolation returns its endpoint, whether a result lies in range or whether a method still works when an input doubles as the output. Proving the formula alone can miss all three.
 
@@ -117,6 +118,22 @@ ProofScript now treats explicitly declared string fields and parameters as opaqu
 
 A deliberately incomplete equality check in a checker fixture admits a counterexample with matching angles and unequal orders. The annotated Three.js implementation passed. These proofs do not establish that an order is valid or that rotation conversions are correct.
 
+## Overflow in linear interpolation at extreme finite times
+
+The original `LinearInterpolant.interpolate_` used `(t - t0) / (t1 - t0)`. A contract that restates this formula passes even when the formula is wrong. We instead asked ProofScript to prove an independent midpoint value for the first component. With `t0 = -1e308`, `t1 = 1e308`, `t = 0` and samples `[0, 0, 0]` and `[1, 0, 0]`, the solver rejected the expected value 0.5. A second check proved the original result was 0. The denominator overflows to positive infinity while the numerator remains finite.
+
+The [fork fix](https://github.com/bhouston/three.js/commit/9141713b4f1d) keeps the original operation order for finite spans. When the span is nonfinite, it halves each time coordinate before subtraction. ProofScript verified the corrected first component at three positions.
+
+| Time   | Expected and verified |
+| ------ | --------------------- |
+| -5e307 | 0.25                  |
+| 0      | 0.5                   |
+| 5e307  | 0.75                  |
+
+`pnpm check:three` runs these independent obligations on temporary copies of the pinned method with specialized JSDoc. The other components are unconstrained. Separate queries let the solver simplify exact inputs. A combined conditional formulation exceeded the solver budget. These checks add no declarations to the coverage count.
+
+The general contracts cover one interval between two three-component samples in stable, disjoint Float64Array views. They verify the returned buffer, exact component expressions and static index bounds. The checker expands the inherited call from `DiscreteInterpolant.interpolate_` to `Interpolant.copySampleValue_` and verifies its preconditions. Both passed. The linear formula proof gives no general error bound. Public `evaluate`, overlapping views, Float32Array rounding, other strides and arbitrary sample counts remain outside these proofs.
+
 ## Related fixes on separate Three.js branches
 
 The following changes were located in parallel Three.js work. They have earlier runtime evidence or code-review evidence. They are excluded from the count of defects discovered by ProofScript unless a formal counterexample is described above.
@@ -144,7 +161,7 @@ The following changes were located in parallel Three.js work. They have earlier 
 
 Array transfers cover supplied dense numeric arrays at the declared width and zero offset. Default array allocation and arbitrary offsets remain outside these proofs. Frustum contracts assume six stable plane references. The checker expands fixed-size scans, checks valid numeric component selectors and tracks guarded writes. A formula involving abstract trigonometric results should be read under the library assumptions.
 
-## Coverage by file at 8628270
+## Coverage by file at 9141713
 
 | Source under `src/math`                       | Verified / total | Postconditions |
 | --------------------------------------------- | ---------------: | -------------: |
@@ -156,7 +173,7 @@ Array transfers cover supplied dense numeric arrays at the declared width and ze
 | `Euler.js`                                    |           4 / 13 |             16 |
 | `Frustum.js`                                  |            2 / 9 |              2 |
 | `FrustumArray.js`                             |            2 / 9 |              2 |
-| `Interpolant.js`                              |            0 / 5 |              0 |
+| `Interpolant.js`                              |            1 / 5 |              4 |
 | `Line3.js`                                    |           9 / 13 |             38 |
 | `MathUtils.js`                                |           8 / 23 |             27 |
 | `Matrix2.js`                                  |            3 / 3 |             19 |
@@ -174,11 +191,11 @@ Array transfers cover supplied dense numeric arrays at the declared width and ze
 | `Vector4.js`                                  |          44 / 49 |            202 |
 | `interpolants/BezierInterpolant.js`           |            2 / 4 |              6 |
 | `interpolants/CubicInterpolant.js`            |            0 / 2 |              0 |
-| `interpolants/DiscreteInterpolant.js`         |            0 / 1 |              0 |
-| `interpolants/LinearInterpolant.js`           |            0 / 1 |              0 |
+| `interpolants/DiscreteInterpolant.js`         |            1 / 1 |              4 |
+| `interpolants/LinearInterpolant.js`           |            1 / 1 |              4 |
 | `interpolants/QuaternionLinearInterpolant.js` |            0 / 1 |              0 |
 
-The remaining gaps include callbacks with unknown effects, Euler rotation conversions, overloaded arguments, escaping or reentrant temporary objects, branches returning different objects, typed buffers and loops without a proven bound. The two verified declarations in BezierInterpolant.js are internal helpers. No public interpolant implementation has a verified contract at this revision.
+The remaining gaps include callbacks with unknown effects, Euler rotation conversions, overloaded arguments, escaping or reentrant temporary objects, branches returning different objects, general typed buffer access and loops without a proven bound. The two verified declarations in BezierInterpolant.js are internal helpers. The three new interpolation proofs cover internal methods. Public interval selection in `evaluate` remains unverified.
 
 ## Reproduce the checks
 

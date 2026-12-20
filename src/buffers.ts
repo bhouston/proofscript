@@ -1,0 +1,340 @@
+import ts from 'typescript';
+import { singleExpression } from './contract-expression.js';
+import type { Methods } from './methods.js';
+import type { Piece } from './mutation.js';
+import type { Diagnostic } from './ir.js';
+
+type Value = { code: string; fixed?: number; cells?: string[] };
+type Frame = Map<string, Value>;
+
+function parse(tag: ts.JSDocTag) {
+  const text = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
+  const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
+  if (!singleExpression(text) || text.includes('$') || !/^\s+/.test(raw) || !raw.trimStart().startsWith(text))
+    throw new Error('Expected a buffer contract expression');
+  const file = ts.createSourceFile('buffer.js', '(' + text + ')', ts.ScriptTarget.ES2022, true);
+  const line = file.statements[0];
+  if (
+    (file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length ||
+    !line ||
+    !ts.isExpressionStatement(line) ||
+    !ts.isParenthesizedExpression(line.expression)
+  )
+    throw new Error('Invalid buffer contract');
+  return line.expression.expression;
+}
+
+const fail = (why: string): never => {
+  throw new Error(why);
+};
+function numeric(v: Value) {
+  if (v.cells) fail('Expected a numeric operand');
+  return v.code;
+}
+
+function shape(n: ts.Expression) {
+  if (
+    !ts.isCallExpression(n) ||
+    n.expression.getText() !== 'disjointFloat64' ||
+    n.arguments.length !== 2 ||
+    n.questionDotToken
+  )
+    return;
+  return n.arguments.map((arg) => {
+    if (
+      !ts.isPropertyAccessExpression(arg) ||
+      arg.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+      arg.questionDotToken ||
+      !ts.isIdentifier(arg.name)
+    )
+      return fail('Expected two Float64Array fields');
+    return arg.name.text;
+  });
+}
+
+// A shape contract describes stable, non-overlapping Float64Array views.
+// Keep actual arithmetic symbolic. Only fold the separate integer metadata
+// used for checking each unrolled access, never the numeric result itself.
+export function bufferSource(
+  method: ts.MethodDeclaration,
+  name: string,
+  tags: readonly ts.JSDocTag[],
+  params: Map<string, string>,
+  error: (offset: number, message: string) => Diagnostic,
+  methods: Methods,
+): Piece[] | Diagnostic {
+  const start = method.getStart();
+  let origin = start;
+  const scope: Frame = new Map();
+  const fields: Frame = new Map();
+  const statements: Piece[] = [];
+  const requires: Piece[] = [];
+  let next = 0;
+  let sourceCells: string[] | undefined;
+  function capture(v: Value): Value {
+    if (v.cells) return v;
+    const code = 'tmp$$' + next++;
+    statements.push({ origin, text: 'const ' + code + ' = ' + v.code + ';\n' });
+    return { ...v, code };
+  }
+  function cell(n: ts.ElementAccessExpression, env: Frame) {
+    const a = expr(n.expression, env);
+    const i = expr(n.argumentExpression, env).fixed;
+    if (!a.cells || n.questionDotToken || i === undefined || !Number.isSafeInteger(i) || i < 0 || i >= a.cells.length)
+      return fail('Expected a fixed in-bounds Float64Array index');
+    return { cells: a.cells, i };
+  }
+  function expr(n: ts.Expression, env: Frame): Value {
+    const read = (node: ts.Expression) => expr(node, env);
+    const num = (node: ts.Expression) => numeric(read(node));
+    if (ts.isIdentifier(n)) return env.get(n.text) ?? fail('Unknown buffer binding ' + n.text);
+    if (ts.isNumericLiteral(n)) return { code: n.getText(), fixed: Number(n.text) };
+    if (ts.isParenthesizedExpression(n)) return read(n.expression);
+    if (ts.isPropertyAccessExpression(n) && !n.questionDotToken) {
+      if (n.expression.kind === ts.SyntaxKind.ThisKeyword)
+        return fields.get(n.name.text) ?? fail('Missing receiver field contract');
+      if (n.name.text === 'length') {
+        const width = read(n.expression).cells?.length;
+        if (width !== undefined) return { code: String(width), fixed: width };
+      }
+    }
+    if (ts.isElementAccessExpression(n)) {
+      const { cells, i } = cell(n, env);
+      return { code: cells[i]! };
+    }
+    if (ts.isBinaryExpression(n)) {
+      const a = read(n.left),
+        b = read(n.right),
+        op = n.operatorToken.getText();
+      if (a.cells && b.cells && (op === '===' || op === '!=='))
+        return { code: String((a.cells === b.cells) === (op === '===')) };
+      if (!['+', '-', '*', '/', '===', '!==', '<', '>', '<=', '>=', '&&', '||'].includes(op))
+        return fail('Unsupported buffer operator');
+      let fixed: number | undefined;
+      if (a.fixed !== undefined && b.fixed !== undefined) {
+        if (op === '+') fixed = a.fixed + b.fixed;
+        if (op === '-') fixed = a.fixed - b.fixed;
+        if (op === '*') fixed = a.fixed * b.fixed;
+      }
+      return { code: '(' + numeric(a) + ' ' + op + ' ' + numeric(b) + ')', fixed };
+    }
+    if (ts.isConditionalExpression(n))
+      return { code: '(' + num(n.condition) + ' ? ' + num(n.whenTrue) + ' : ' + num(n.whenFalse) + ')' };
+    if (
+      ts.isPrefixUnaryExpression(n) &&
+      [ts.SyntaxKind.MinusToken, ts.SyntaxKind.ExclamationToken].includes(n.operator)
+    )
+      return { code: '(' + ts.tokenToString(n.operator) + ' ' + num(n.operand) + ')' };
+    if (
+      ts.isCallExpression(n) &&
+      !n.questionDotToken &&
+      ['Object.is', 'Number.isFinite', 'Number.isNaN', 'Math.abs'].includes(n.expression.getText())
+    )
+      return { code: n.expression.getText() + '(' + n.arguments.map(num).join(',') + ')' };
+    return fail('Unsupported buffer expression ' + n.getText());
+  }
+  function run(m: ts.MethodDeclaration, env: Frame): Value {
+    const body = m.body!.statements;
+    const last = body.at(-1);
+    if (!last || !ts.isReturnStatement(last) || !last.expression) return fail('Expected a buffer return');
+    for (const line of body.slice(0, -1)) {
+      if (m === method) origin = line.getStart();
+      if (ts.isVariableStatement(line) && line.declarationList.flags & ts.NodeFlags.Const) {
+        for (const d of line.declarationList.declarations) {
+          if (!ts.isIdentifier(d.name) || !d.initializer || env.has(d.name.text)) return fail('Expected a fresh const');
+          env.set(d.name.text, capture(expr(d.initializer, env)));
+        }
+        continue;
+      }
+      if (
+        !ts.isForStatement(line) ||
+        !line.initializer ||
+        !ts.isVariableDeclarationList(line.initializer) ||
+        !(line.initializer.flags & ts.NodeFlags.Let) ||
+        line.initializer.declarations.length !== 1 ||
+        !line.condition ||
+        !ts.isBinaryExpression(line.condition) ||
+        line.condition.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+        !line.incrementor ||
+        !ts.isPrefixUnaryExpression(line.incrementor) ||
+        line.incrementor.operator !== ts.SyntaxKind.PlusPlusToken ||
+        !ts.isBlock(line.statement) ||
+        line.statement.statements.length !== 1
+      )
+        return fail('Expected a fixed stride loop');
+      const d = line.initializer.declarations[0]!;
+      const index = d.name.getText();
+      if (
+        !ts.isIdentifier(d.name) ||
+        env.has(index) ||
+        d.initializer?.getText() !== '0' ||
+        line.condition.left.getText() !== index ||
+        line.incrementor.operand.getText() !== index ||
+        !ts.isIdentifier(line.condition.right)
+      )
+        return fail('Expected a fresh unit-stride counter');
+      const count = expr(line.condition.right, env).fixed;
+      if (count === undefined || !Number.isSafeInteger(count) || count < 1 || count > 64)
+        return fail('Expected a stride from 1 through 64');
+      const assign = line.statement.statements[0]!;
+      if (
+        !ts.isExpressionStatement(assign) ||
+        !ts.isBinaryExpression(assign.expression) ||
+        assign.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !ts.isElementAccessExpression(assign.expression.left)
+      )
+        return fail('Expected one indexed assignment');
+      for (let i = 0; i < count; i++) {
+        const iteration = new Map(env).set(index, { code: String(i), fixed: i });
+        const { cells, i: key } = cell(assign.expression.left, iteration);
+        if (cells === sourceCells) fail('Cannot write the input Float64Array');
+        const rhs = expr(assign.expression.right, iteration);
+        cells[key] = numeric(capture(rhs));
+      }
+    }
+    const out = last.expression;
+    if (
+      m === method &&
+      ts.isCallExpression(out) &&
+      !out.questionDotToken &&
+      ts.isPropertyAccessExpression(out.expression) &&
+      !out.expression.questionDotToken &&
+      out.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+    ) {
+      const owner = m.parent,
+        key = out.expression.name.text;
+      if (!ts.isClassDeclaration(owner) || owner.members.some((x) => x.name?.getText() === key))
+        return fail('Expected an inherited method');
+      const base = owner.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      if (!base || !ts.isIdentifier(base)) return fail('Expected a named base class');
+      const target = methods.method({ file: m.getSourceFile(), name: base.text }, key);
+      if (target.parameters.length !== out.arguments.length) return fail('Wrong buffer helper arity');
+      const frame: Frame = new Map();
+      target.parameters.forEach((p, i) => {
+        if (!ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || ts.getJSDocType(p)?.getText() !== 'number')
+          return fail('Expected numeric buffer parameters');
+        const v = expr(out.arguments[i]!, env);
+        numeric(v);
+        frame.set(p.name.text, v);
+      });
+      for (const tag of ts.getJSDocTags(target))
+        if (tag.tagName.text === 'requires') {
+          const n = parse(tag),
+            keys = shape(n);
+          if (keys) {
+            if (
+              !keys.every((k) => fields.get(k)?.cells) ||
+              keys[0] === keys[1] ||
+              fields.get(keys[0]!)!.cells !== sourceCells
+            )
+              fail('Missing inherited buffer shape');
+          } else
+            statements.push({ origin, precondition: key, text: 'post$$assert(' + numeric(expr(n, frame)) + ');\n' });
+        }
+      return run(target, frame);
+    }
+    return expr(out, env);
+  }
+  try {
+    if (
+      params.size !== method.parameters.length ||
+      [...params.values()].some((t) => t !== 'number') ||
+      params.has('result')
+    )
+      return fail('Expected numeric buffer parameters');
+    for (const id of params.keys()) scope.set(id, { code: id });
+    const pre: ts.Expression[] = [],
+      post: [ts.JSDocTag, ts.Expression][] = [];
+    const widths = new Map<string, number>();
+    let keys: string[] | undefined;
+    for (const tag of tags) {
+      origin = tag.getStart();
+      const n = parse(tag);
+      if (tag.tagName.text === 'ensures') {
+        post.push([tag, n]);
+        continue;
+      }
+      if (tag.tagName.text === 'snapshot') continue;
+      if (tag.tagName.text !== 'requires') return fail('Unsupported buffer tag');
+      const buffers = shape(n);
+      if (buffers) {
+        if (keys || buffers[0] === buffers[1]) fail('Expected two disjoint buffers');
+        keys = buffers;
+        continue;
+      }
+      pre.push(n);
+      if (
+        !ts.isBinaryExpression(n) ||
+        n.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        !ts.isNumericLiteral(n.right)
+      )
+        continue;
+      const left = n.left,
+        fixed = Number(n.right.text);
+      if (ts.isIdentifier(left) && scope.has(left.text)) scope.set(left.text, { code: left.text, fixed });
+      if (ts.isPropertyAccessExpression(left) && !left.questionDotToken) {
+        if (left.expression.kind === ts.SyntaxKind.ThisKeyword) {
+          const code = 'this$' + left.name.text;
+          params.set(code, 'number');
+          fields.set(left.name.text, { code, fixed });
+        } else if (
+          left.name.text === 'length' &&
+          ts.isPropertyAccessExpression(left.expression) &&
+          left.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+        ) {
+          const key = left.expression.name.text;
+          if (widths.has(key) && widths.get(key) !== fixed) fail('Conflicting buffer lengths');
+          widths.set(key, fixed);
+        }
+      }
+    }
+    if (!keys || !post.length) return fail('Missing disjointFloat64 precondition or buffer postcondition');
+    for (const key of keys) {
+      const width = widths.get(key);
+      if (!width || !Number.isInteger(width) || width > 64 || fields.has(key))
+        return fail('Expected an explicit buffer width from 1 through 64');
+      const code = 'this$' + key;
+      const cells = Array.from({ length: width }, (_, i) => code + '$' + i);
+      for (const id of cells) params.set(id, 'number');
+      fields.set(key, { code, cells });
+    }
+    sourceCells = fields.get(keys[0]!)!.cells;
+    for (const n of pre) requires.push({ origin: start, text: ' * @requires ' + numeric(expr(n, scope)) + '\n' });
+    const postScope = new Map(scope);
+    for (const tag of tags) {
+      if (tag.tagName.text !== 'snapshot') continue;
+      origin = tag.getStart();
+      const def = parse(tag);
+      if (
+        !ts.isBinaryExpression(def) ||
+        def.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !ts.isIdentifier(def.left) ||
+        postScope.has(def.left.text) ||
+        /^(result|old|Math|Object|Number|NaN|Infinity|undefined)$/.test(def.left.text)
+      )
+        return fail('Expected a fresh numeric snapshot');
+      const value = expr(def.right, postScope);
+      numeric(value);
+      postScope.set(def.left.text, capture(value));
+    }
+    origin = start;
+    const output = run(method, new Map(scope));
+    if (!output.cells || output.cells === sourceCells) return fail('Expected the output Float64Array');
+    postScope.set('result', output);
+    for (const [tag, n] of post)
+      statements.push({
+        origin: tag.getStart(),
+        postcondition: true,
+        text: 'post$$assert(' + numeric(expr(n, postScope)) + ');\n',
+      });
+  } catch (e) {
+    return error(origin, (e as Error).message);
+  }
+  return [
+    { origin: start, text: '/**\n' + [...params.keys()].map((k) => ' * @param {number} ' + k + '\n').join('') },
+    ...requires,
+    { origin: start, text: ' */\nfunction ' + name + '(' + [...params.keys()].join(',') + ') {\n' },
+    ...statements,
+    { origin: start, text: '}\n' },
+  ];
+}

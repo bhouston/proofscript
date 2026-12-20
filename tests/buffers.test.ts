@@ -1,0 +1,91 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'proofscript-buffers-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+function check(text: string) {
+  const path = join(dir, 'buffer' + id++ + '.js');
+  writeFileSync(path, text);
+  return verify([path], { isolated: true, numericMode: 'float64' });
+}
+const shape = `@requires disjointFloat64( this.input, this.output )
+    * @requires this.input.length === 4
+    * @requires this.output.length === 2
+    * @requires this.stride === 2`;
+const fixture = `
+class Samples {
+  /** @param {number} index
+    * ${shape}
+    * @requires index === 1
+    * @ensures result === this.output
+    * @ensures Object.is(result[0],this.input[2])
+    * @ensures Object.is(result[1],this.input[3])
+    */
+  copy(index){
+    const input=this.input, output=this.output, stride=this.stride, offset=index*stride;
+    for(let i=0;i!==stride;++i){
+      output[i]=input[offset+i];
+    }
+    return output;
+  }
+}`;
+test('unrolls a bounded copy and detects reversed source order', async () => {
+  expect(await check(fixture)).toEqual({ verified: ['Samples.copy'], diagnostics: [] });
+  expect((await check(fixture.replace('offset+i', '3-i'))).diagnostics[0]?.message).toBe('Postcondition failed');
+});
+test.each([
+  ['index === 1', 'index === 2', 'in-bounds'],
+  ['index === 1', 'index > 0', 'in-bounds'],
+  ['this.output.length === 2', 'this.output.length === 1', 'in-bounds'],
+  ['this.stride === 2', 'this.stride === 0', 'stride'],
+  ['++i', '--i', 'stride'],
+  ['output[i]=', 'input[i]=', 'Cannot write'],
+  ['return output', 'return input', 'output Float64Array'],
+  ['this.output.length === 2', 'this.output.length > 0', 'explicit buffer width'],
+  ['this.input, this.output', 'this.input, this.input', 'disjoint'],
+])('rejects invalid shape or loop %s -> %s', async (from, to, message) => {
+  const report = await check(fixture.replace(from, to));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain(message);
+});
+test('checks inherited parameter obligations before expanding the copy', async () => {
+  const source =
+    fixture +
+    `
+ class Reader extends Samples {
+   /** ${shape}
+    * @ensures Object.is(result[0],this.input[2])
+    */
+   read() {return this.copy(1);}
+ }`;
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('this.copy(1)', 'this.copy(1 - 1)'))).diagnostics[0]?.message).toContain(
+    'Precondition failed calling copy',
+  );
+});
+
+test('buffer snapshots capture entry expressions and remain unavailable in executable code', async () => {
+  const named = fixture.replace(
+    '* @ensures result ===',
+    '* @snapshot x = this.input[2]\n    * @snapshot y = x + 1\n    * @ensures Object.is(result[0]+1,y)\n    * @ensures result ===',
+  );
+  expect((await check(named)).diagnostics).toEqual([]);
+  expect((await check(named.replace('input[offset+i]', 'x'))).diagnostics[0]?.message).toContain(
+    'Unknown buffer binding',
+  );
+  expect((await check(named.replace('snapshot x', 'snapshot index'))).verified).toEqual([]);
+});
+test('requires binary64 mode and rejects shadowed intrinsics and generated field names', async () => {
+  const path = join(dir, 'unsafe.js');
+  writeFileSync(path, fixture);
+  for (const numericMode of ['safe-integer', 'mixed'] as const)
+    expect((await verify([path], { isolated: true, numericMode })).diagnostics[0]?.message).toContain(
+      'require float64 mode',
+    );
+  expect((await check('const Object = {};\n' + fixture)).diagnostics[0]?.message).toContain('Shadowed intrinsics');
+  expect((await check(fixture.replaceAll('this.input', 'this.in$put'))).verified).toEqual([]);
+});
