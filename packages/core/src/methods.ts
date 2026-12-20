@@ -310,8 +310,9 @@ export function scalarDefault(p: ts.ParameterDeclaration) {
         (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword);
 }
 
-// Recognize the two-argument overload of e.g. Vector3.set. Only fold
-// the guard for missing arguments when the fallback is a stable field.
+// Recognize a setter whose trailing argument falls back to a field when
+// omitted: `if (z === undefined) z = this.z;`. Only fold the guard for
+// missing arguments when the fallback is a stable field.
 export function overloadDefault(target: ts.MethodDeclaration, id: string) {
   const first = target.body?.statements[0];
   if (!first || !ts.isIfStatement(first) || first.elseStatement) return;

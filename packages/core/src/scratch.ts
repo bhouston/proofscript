@@ -32,8 +32,16 @@ export class Scratch {
     if (cached) return cached;
     for (const stmt of file.statements) {
       if (!ts.isVariableStatement(stmt)) continue;
-      const tags = ts.getJSDocTags(stmt).map((t) => t.tagName.text);
-      const fixed = tags.includes('fixedXYZ');
+      const jsdoc = ts.getJSDocTags(stmt);
+      const tags = jsdoc.map((t) => t.tagName.text);
+      // `@fixed a b c` names the fields that keep the constructor arguments.
+      // `@fixedXYZ` is the legacy spelling of `@fixed x y z`.
+      const fixedTag = jsdoc.find((t) => t.tagName.text === 'fixed' || t.tagName.text === 'fixedXYZ');
+      const fixed =
+        fixedTag &&
+        (fixedTag.tagName.text === 'fixedXYZ'
+          ? ['x', 'y', 'z']
+          : (ts.getTextOfJSDocComment(fixedTag.comment) ?? '').split(/[\s,]+/).filter(Boolean));
       if (!fixed && !tags.includes('scratch')) continue;
       const declarations = stmt.declarationList.declarations;
       const decl = declarations[0];
@@ -46,11 +54,18 @@ export class Scratch {
         !value ||
         !ts.isNewExpression(value) ||
         !ts.isIdentifier(value.expression) ||
-        (fixed ? value.arguments?.length !== 3 || tags.includes('scratch') : value.arguments?.length)
+        (fixed
+          ? !fixed.length ||
+            new Set(fixed).size !== fixed.length ||
+            fixed.some((f) => !/^[A-Za-z_]\w*$/.test(f)) ||
+            value.arguments?.length !== fixed.length ||
+            tags.filter((t) => t === 'fixed' || t === 'fixedXYZ').length !== 1 ||
+            tags.includes('scratch')
+          : value.arguments?.length)
       )
         throw new Error(
           fixed
-            ? 'Expected a private @fixedXYZ const initialized with new Class(x, y, z)'
+            ? 'Expected a private @fixed const initialized with one literal argument per named field'
             : 'Expected a private @scratch const initialized with new Class()',
         );
       for (const s of file.statements) {
@@ -77,11 +92,11 @@ export class Scratch {
       const ref = { root, type };
       this.objects.set(id, ref);
       const cells = new Map<string, string>();
-      // @fixedXYZ asserts that these private components retain the constructor arguments.
+      // @fixed asserts that these private fields retain the constructor arguments.
       if (fixed) {
         value.arguments!.forEach((n, i) => {
-          if (!ts.isNumericLiteral(n)) throw new Error('Expected literal @fixedXYZ coordinates');
-          cells.set('xyz'[i]!, n.getText());
+          if (!ts.isNumericLiteral(n)) throw new Error('Expected literal @fixed arguments');
+          cells.set(fixed[i]!, n.getText());
         });
         this.fixed.add(root);
       }
@@ -99,7 +114,7 @@ export class Scratch {
   }
 
   write(root: string, key: string, value: string, guard: string) {
-    if (this.fixed.has(root)) throw new Error('Cannot mutate a @fixedXYZ object');
+    if (this.fixed.has(root)) throw new Error('Cannot mutate a @fixed object');
     if (guard) throw new Error('Conditional scratch writes are unsupported');
     this.values.get(root)!.set(key, value);
   }
