@@ -196,3 +196,38 @@ test('projects a store without a field-usage collector and rejects empty guards'
   );
   expect(() => project(source.replace('completeRow(this.array)', ''))).toThrow(/single range contract/);
 });
+
+test('a guard field comes from its false precondition rather than a fixed name', async () => {
+  const renamed = vertex().replaceAll('normalized', 'scaled');
+  expect((await check(renamed)).verified).toEqual(['Vertex.setXYZ']);
+  // Without the precondition the guarded branch is an unsupported effect.
+  expect((await check(renamed.replace('@requires this.scaled === false', ''))).verified).toEqual([]);
+  // Another field's precondition does not skip this guard.
+  expect((await check(renamed.replace('this.scaled === false', 'this.other === false'))).verified).toEqual([]);
+  expect(
+    (await check(renamed.replace('this.scaled === false', 'this.itemSize === false'))).diagnostics[0]?.message,
+  ).toContain('independent view');
+});
+
+test('an offset can add an integer column parameter', async () => {
+  const store = (address: string, offset = 'this.offset + column') => `class Cell {
+ /** @param {NonNegativeInteger} index
+  * @param {NonNegativeInteger} column
+  * @param {number} value
+  * @requires stridedFloat64(this.array, this.stride, ${offset}, 1, index)
+  * @requires completeRow(this.array)
+  * @writes this.array
+  * @ensures result === this
+  * @ensures writesRow(this.array, value)
+  */
+ set(index, column, value) { this.array[${address}] = value; return this; }
+}`;
+  expect((await check(store('index * this.stride + this.offset + column'))).verified).toEqual(['Cell.set']);
+  expect((await check(store('index * this.stride + column'))).diagnostics[0]?.message).toBe('Postcondition failed');
+  expect((await check(store('index * this.stride + column', 'column + 1'))).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+  expect(
+    (await check(store('index * this.stride + this.offset + column', 'this.offset + row'))).diagnostics[0]?.message,
+  ).toContain('integer layout field');
+});
