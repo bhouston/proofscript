@@ -1,3 +1,4 @@
+import { methodReplay } from '../src/method-replay.js';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -62,12 +63,19 @@ export function bad(x: number): number {
   return x;
 }`,
   );
-  const { tests, diagnostics } = await verifyWithTests(
+  const { tests, diagnostics, generation } = await verifyWithTests(
     [files.source, other, 'examples/failing/broken.pts'],
     files.output,
   );
   expect(diagnostics.map((d) => d.message)).toEqual(Array(4).fill('Postcondition failed'));
   expect(tests).toBeUndefined();
+  expect(generation.skipped).toBe(4);
+  expect(generation.reasons.map((x) => x.reason)).toEqual([
+    'not-named-export',
+    'abstract-model',
+    'abstract-model',
+    'native-module',
+  ]);
 });
 
 test('CLI emits a TypeScript replay, keeps the JSON report and refuses to overwrite', () => {
@@ -80,9 +88,107 @@ test('CLI emits a TypeScript replay, keeps the JSON report and refuses to overwr
     );
   const before = run();
   expect(before.status).toBe(1);
-  expect(Object.keys(JSON.parse(before.stdout))).toEqual(['verified', 'diagnostics']);
+  expect(JSON.parse(before.stdout).generation).toEqual({ generated: 1, skipped: 0, reasons: [] });
   expect(readFileSync(files.output, 'utf8')).toContain('brokenClamp');
   writeFileSync(files.output, 'existing');
   expect(run().status).toBe(2);
   expect(readFileSync(files.output, 'utf8')).toBe('existing');
+});
+
+test('counts generated and skipped cases for a mixed input', async () => {
+  using files = fixture();
+  writeFileSync(files.source, broken + broken.replace('export function price', 'function privatePrice'));
+  const result = await verifyWithTests([files.source], files.output);
+  expect(result.generation).toEqual({
+    generated: 1,
+    skipped: 1,
+    reasons: [{ diagnostic: 1, reason: 'not-named-export' }],
+  });
+});
+
+const swap = `export class Point {
+  constructor() { throw new Error('should not construct'); }
+  /** @param {Point} p
+   * @ensures xSet: Object.is(this.x, old(p.y))
+   * @ensures ySet: Object.is(this.y, old(p.x))
+   */
+  swapFrom(p) { this.x = p.y; this.y = p.x; return this; }
+}`;
+const options = { isolated: true, numericMode: 'float64' } as const;
+
+test('replays an in-place swap against the original export and a repaired method', async () => {
+  using files = fixture();
+  writeFileSync(files.source, 'throw new Error("module loaded");\n' + swap);
+  const report = await verifyWithTests([files.source], files.output, options);
+  expect(report.generation.generated).toBe(1);
+  expect(report.tests).toContain('.call(object0, object0)');
+  writeFileSync(files.output, report.tests!);
+  writeFileSync(files.source, swap);
+  const run = () => spawnSync(process.execPath, ['--test', files.output], { encoding: 'utf8' });
+  const before = run();
+  expect(before.status).toBe(1);
+  expect(before.stdout).toContain('AssertionError');
+  writeFileSync(files.source, swap.replace('this.x = p.y; this.y = p.x;', 'const x = p.x; this.x = p.y; this.y = x;'));
+  expect(run().status).toBe(0);
+});
+
+test.each([
+  ['this === a && a === b', 'object0, object0, object0'],
+  ['this !== a && a === b', 'object0, object1, object1'],
+  ['this !== a && this !== b && a !== b', 'object0, object1, object2'],
+])('respects identity constraints even for equal fields: %s', async (requires, args) => {
+  using files = fixture();
+  writeFileSync(
+    files.source,
+    `export class Point {
+    /** @param {Point} a
+     * @param {Point} b
+     * @requires ${requires}
+     * @requires this.x === 1 && a.x === 1 && b.x === 1
+     * @ensures this.x === old(a.x)
+     */
+    bad(a,b) { this.x = 2; return this; }
+  }`,
+  );
+  const report = await verifyWithTests([files.source], files.output, options);
+  expect(report.tests).toContain('.call(' + args + ')');
+});
+
+test('skips non-exported isolated classes', async () => {
+  using files = fixture();
+  writeFileSync(files.source, swap.replace('export ', ''));
+  const result = await verifyWithTests([files.source], files.output, options);
+  expect(result.tests).toBeUndefined();
+  expect(result.generation.reasons[0].reason).toBe('unsupported-isolated-method');
+});
+
+test('accepts a standalone named export with scalar method arguments', async () => {
+  using files = fixture();
+  writeFileSync(
+    files.source,
+    `class Vector2 {
+    /** @param {number} x
+     * @param {number} y
+     * @ensures Object.is(this.y,y)
+     */
+    set(x,y){this.x = x; this.y = x; return this;}
+  }
+  export {Vector2};`,
+  );
+  const report = await verifyWithTests([files.source], files.output, options);
+  expect(report.tests).toContain('prototype["set"].call(');
+});
+
+test('skips incomplete field sets on shared objects', () => {
+  const d = {
+    file: 'point.js',
+    line: 5,
+    column: 6,
+    message: 'Postcondition failed',
+    counterexample: { 'this.x': '1', 'p.x': '1', 'p.y': '2', 'alias.this.p': 'true' },
+  };
+  expect(methodReplay(swap, d, './point.js', 0)).toBeUndefined();
+  expect(
+    methodReplay(swap, { ...d, counterexample: { ...d.counterexample, 'this.y': '2' } }, './point.js', 0),
+  ).toContain('.call(object0, object0)');
 });

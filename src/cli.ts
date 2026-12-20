@@ -69,9 +69,12 @@ if (command === '--help' || command === '-h') {
       if (typeof tests === 'string') writeFileSync(testFile, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + testFile : 'No replayable postcondition failures');
     }
+    const generation = 'generation' in report ? report.generation : undefined;
     const review = 'review' in report && Array.isArray(report.review) ? report.review : undefined;
     if (json) {
-      console.log(JSON.stringify({ verified: report.verified, diagnostics: report.diagnostics, review }, null, 2));
+      console.log(
+        JSON.stringify({ verified: report.verified, diagnostics: report.diagnostics, review, generation }, null, 2),
+      );
     } else {
       for (const name of report.verified) console.log('✓ ' + name);
       if (review) {
