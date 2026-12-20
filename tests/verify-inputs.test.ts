@@ -2,7 +2,16 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, suggestProperties, verify } from '../packages/core/src/verify.js';
+import {
+  compile,
+  suggestProperties,
+  verify,
+  verifyWithEvidence,
+  verifyWithTests,
+  reviewContracts,
+  generateLinearProof,
+  replayLinearProof,
+} from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-inputs-'));
 afterAll(() => rmSync(dir, { force: true, recursive: true }));
@@ -47,4 +56,55 @@ test('deduplicates input paths and reports errors against each root', async () =
       expect.objectContaining({ file: suppressed, message: 'TypeScript diagnostic suppressions are unsupported' }),
     ]),
   );
+});
+
+test('keeps TypeScript evidence at the original contract location', async () => {
+  const path = join(dir, 'identity.ts');
+  writeFileSync(
+    path,
+    `import {ensures} from '@rattlescript/core';
+  export function identity(x:number):number {
+    ensures((result:number)=>result===x);
+    return x;
+  }`,
+  );
+  const report = await verifyWithEvidence([path]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.evidence[0].goals).toContainEqual(
+    expect.objectContaining({ file: path, line: 3, violation: 'Postcondition failed' }),
+  );
+});
+
+test('records why frontend diagnostics cannot generate regression tests', async () => {
+  const path = join(dir, 'bad.ts');
+  writeFileSync(path, 'const x:number = true;');
+  const report = await verifyWithTests([path], join(dir, 'test.js'));
+  expect(report.generation).toEqual({
+    generated: 0,
+    skipped: 1,
+    reasons: [{ diagnostic: 0, reason: 'not-postcondition' }],
+  });
+  expect(report.tests).toBeUndefined();
+});
+
+test('skips contract review on synthetic isolated method results', async () => {
+  const path = join(dir, 'method.js');
+  writeFileSync(path, 'class A {\n/** @ensures result === this.x */ get(){return this.x} }');
+  expect(await reviewContracts([path], { isolated: true })).toEqual({
+    verified: ['A.get'],
+    diagnostics: [],
+    review: [],
+  });
+});
+
+test('replays a modular certificate that depends on a callee guarantee', async () => {
+  const path = join(dir, 'modular.rts');
+  writeFileSync(
+    path,
+    `function identity(x:number):number ensures result === x; { return x; }
+    function caller(x:number):number ensures result === x; { return identity(x); }`,
+  );
+  const result = await generateLinearProof([path]);
+  expect(result.diagnostics).toEqual([]);
+  expect(await replayLinearProof([path], result.proof)).toEqual({ verified: ['identity', 'caller'], diagnostics: [] });
 });

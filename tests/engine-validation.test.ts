@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest';
-import { solve } from '../packages/core/src/engine.js';
+import { expect, test, vi } from 'vitest';
+import { getContext, solve } from '../packages/core/src/engine.js';
 import type { Expr, Fn } from '../packages/core/src/ir.js';
 
 const loc = { file: 'input.ts', line: 2, column: 3 };
@@ -168,4 +168,208 @@ test('only single-expression specifications may be expanded inside a quantifier'
     verified: ['predicate'],
     diagnostics: [{ ...loc, message: 'Expected a single specification expression' }],
   });
+});
+
+// Simulate only the timeout. Every restricted retry still uses the real solver.
+test.each([false, true])('checks whether a retry found a genuine violation (with witness: %s)', async (witness) => {
+  const ctx = await getContext();
+  const check = vi.spyOn(ctx.Solver.prototype, 'check');
+  const retries: string[] = [];
+  try {
+    const candidate = fn(variable, {
+      params: [{ name: 'x', sort: 'float64' }],
+      sort: 'float64',
+      requires: witness ? [{ kind: 'binary', op: '===', left: variable, right: { ...float, value: 2 }, loc }] : [],
+      ensures: [{ result: 'r', expr: { kind: 'binary', op: '===', left: variable, right: float, loc } }],
+    });
+    const report = await solve([candidate], {
+      onQuery(query) {
+        if (query.message === 'Missing return') check.mockResolvedValueOnce('unknown');
+        if (query.strategy === 'retry') retries.push(query.outcome);
+      },
+    });
+    expect(report.verified).toEqual([]);
+    if (witness) {
+      expect(retries).toEqual(['unsat', 'sat']);
+      expect(report.diagnostics).toMatchObject([
+        { message: 'Postcondition failed', counterexample: { x: '2', $result: '2' } },
+      ]);
+    } else {
+      expect(retries).toEqual(['unsat']);
+      expect(report.diagnostics).toEqual([{ ...loc, message: 'Inconclusive solver result for Postcondition failed' }]);
+    }
+  } finally {
+    check.mockRestore();
+  }
+});
+
+test('propagates unexpected telemetry errors instead of returning a proof', async () => {
+  await expect(
+    solve([fn(zero)], {
+      onQuery() {
+        throw new Error('telemetry failed');
+      },
+    }),
+  ).rejects.toThrow('telemetry failed');
+});
+
+test('reports parameter and result values even when the names collide', async () => {
+  const candidate = fn(zero, {
+    params: [{ name: '$result', sort: 'number' }],
+    ensures: [{ result: 'r', expr: { kind: 'literal', value: false, loc } }],
+  });
+  const report = await solve([candidate]);
+  expect(report.diagnostics[0]?.counterexample).toEqual({ $result: expect.any(String), $$result: '0' });
+});
+
+test('does not report an absent payload as a concrete result', async () => {
+  const failure: Expr = { kind: 'literal', value: false, loc };
+  const candidate = fn(bool, {
+    sort: 'boolean',
+    fields: [
+      { name: 'ok', sort: 'boolean' },
+      { name: 'value', sort: 'number', payload: true },
+    ],
+    body: [{ kind: 'return', expr: bool, fields: [failure, zero], loc }],
+    ensures: [{ result: 'r', expr: failure }],
+  });
+  const report = await solve([candidate]);
+  expect(report.diagnostics[0]?.counterexample).toEqual({ '$result.ok': 'false' });
+});
+
+test('rejects recursive groups with specification functions or circular measures', async () => {
+  const a = fn({ kind: 'call', name: 'b', args: [], loc }, { name: 'a', decreases: zero });
+  const b = fn({ kind: 'call', name: 'a', args: [], loc }, { name: 'b', decreases: zero });
+  expect(await solve([{ ...a, spec: true }, b])).toEqual({
+    verified: [],
+    diagnostics: [{ ...loc, message: 'Mutual recursion requires first-order functions or lemmas' }],
+  });
+  expect(await solve([{ ...a, decreases: { kind: 'call', name: 'b', args: [], loc } }, b])).toEqual({
+    verified: [],
+    diagnostics: [{ ...loc, message: 'Circular induction contract or measure' }],
+  });
+});
+
+test('rejects loop bodies that change the sort of the decreasing measure', async () => {
+  const candidate = fn(zero, {
+    params: [{ name: 'x', sort: 'number' }],
+    body: [
+      {
+        kind: 'while',
+        test: bool,
+        decreases: variable,
+        invariants: [],
+        inferred: {},
+        body: [{ kind: 'assign', name: 'x', expr: bool, loc }],
+        loc,
+      },
+    ],
+  });
+  expect(await solve([candidate])).toEqual({
+    verified: [],
+    diagnostics: [{ ...loc, message: 'Inconsistent loop measure' }],
+  });
+});
+
+test('a read without a specified encoding supplies only its declared range', async () => {
+  const read: Expr = {
+    kind: 'read',
+    name: 'data',
+    method: 'sample',
+    offset: zero,
+    spec: { width: 1, min: 0, max: 10 },
+    loc,
+  };
+  const candidate = fn(read, {
+    params: [{ name: 'data.length', sort: 'number', range: { min: 1, max: 10 } }],
+    ensures: [
+      {
+        result: 'r',
+        expr: {
+          kind: 'binary',
+          op: '<=',
+          left: { kind: 'var', name: 'r', loc },
+          right: { kind: 'literal', value: 10, loc },
+          loc,
+        },
+      },
+    ],
+  });
+  expect(await solve([candidate])).toEqual({ verified: ['example'], diagnostics: [] });
+  const quantifier: Expr = {
+    kind: 'quantifier',
+    op: 'exists',
+    name: 'i',
+    lower: zero,
+    upper: zero,
+    body: { kind: 'binary', op: '===', left: read, right: zero, loc },
+    loc,
+  };
+  expect(await solve([fn(quantifier, { sort: 'boolean', params: candidate.params })])).toEqual({
+    verified: [],
+    diagnostics: [{ ...loc, message: 'Impure quantified expression' }],
+  });
+});
+
+test('a call returning a record requires a projection binding', async () => {
+  const callee = fn(bool, {
+    name: 'record',
+    sort: 'boolean',
+    fields: [{ name: 'value', sort: 'number' }],
+    body: [{ kind: 'return', expr: bool, fields: [zero], loc }],
+    ensures: [{ result: 'r', expr: bool }],
+  });
+  const caller = fn({ kind: 'call', name: 'record', args: [], loc }, { sort: 'boolean' });
+  expect(await solve([callee, caller])).toEqual({
+    verified: ['record'],
+    diagnostics: [{ ...loc, message: 'Expected record binding' }],
+  });
+});
+
+test('bounds expansion of a deeply shared expression', async () => {
+  let expr: Expr = zero;
+  for (let depth = 0; depth < 14; depth++) expr = { kind: 'conditional', test: bool, yes: expr, else: expr, loc };
+  expect(await solve([fn(expr)])).toEqual({
+    verified: [],
+    diagnostics: [{ ...loc, message: 'Inlining budget exceeded' }],
+  });
+});
+
+test('records evidence even for obligations discharged by propositional relaxation', async () => {
+  const root: Expr = {
+    kind: 'external',
+    args: [float],
+    loc,
+    receiver: 'Math',
+    spec: {
+      name: 'Math.sqrt',
+      params: [{ name: 'x', sort: 'float64' }],
+      fields: new Set(),
+      sort: 'float64',
+      requires: [],
+      ensures: [],
+      float64: true,
+    },
+  };
+  const evidence = new Map();
+  const candidate = fn(root, { sort: 'float64', ensures: [{ result: 'r', expr: bool }] });
+  expect(await solve([candidate], {}, { evidence })).toEqual({ verified: ['example'], diagnostics: [] });
+  expect(evidence.get('example')).toContainEqual(
+    expect.objectContaining({ violation: 'Postcondition failed', result: 'unsat' }),
+  );
+});
+
+test('widened integer comparisons agree in both directions under a safe-integer guard', async () => {
+  const widened: Expr = { kind: 'convert', target: 'float64', operand: zero, loc };
+  const equal: Expr = { kind: 'binary', op: '===', left: variable, right: widened, loc };
+  const unequal: Expr = { kind: 'binary', op: '!==', left: widened, right: variable, loc };
+  const candidate = fn(equal, {
+    params: [{ name: 'x', sort: 'float64' }],
+    sort: 'boolean',
+    requires: [{ kind: 'math', method: 'isSafeInteger', args: [variable], loc }],
+    ensures: [
+      { result: 'r', expr: { kind: 'binary', op: '!==', left: { kind: 'var', name: 'r', loc }, right: unequal, loc } },
+    ],
+  });
+  expect(await solve([candidate])).toEqual({ verified: ['example'], diagnostics: [] });
 });

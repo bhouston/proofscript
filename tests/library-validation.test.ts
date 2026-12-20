@@ -43,3 +43,20 @@ test('accepts a binary Math intrinsic with two required numeric arguments', () =
   const math = load('interface Math {\n/** @intrinsic */ max(x:number,y:number):number }').get('Math');
   expect(math?.intrinsics).toEqual(new Set(['max']));
 });
+
+test('rejects numeric aliases used as interface names', () => {
+  expect(() => load('interface uint8 { readonly x: int }')).toThrow('Reserved numeric type uint8');
+});
+
+test.each(['-1 255', '0 256'])('rejects a declared element range wider than uint8: %s', (range) => {
+  expect(() => load(`/** @elements ${range} */ interface Bytes { readonly [i:number]:uint8 }`)).toThrow(
+    'Element range exceeds declared type',
+  );
+});
+
+test('preserves a narrower explicit element range on a numeric index signature', () => {
+  const bytes = load(
+    '/** @elements 1 128 */ interface Bytes { readonly length:NonNegativeInteger; readonly [i:number]:uint8 }',
+  );
+  expect(bytes.get('Bytes')?.elements).toEqual({ min: 1, max: 128 });
+});

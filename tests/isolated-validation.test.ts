@@ -47,3 +47,50 @@ test.each([
 ])('fails closed when isolation cannot safely project %s', (source, message) => {
   expect(annotate('example.js', source, true)).toMatchObject({ file: 'example.js', message });
 });
+
+test.each([
+  ['@param {uint8|Other} x', 'x', 'Unsupported numeric union'],
+  ['@requires stridedFloat64(this.data) @returns {float64}', 'x', 'Expected the receiver as the strided store result'],
+  ['@returns {float64}', 'this.x | 0', 'Unsupported numeric result in specialized projection'],
+  ['@requires writableRanges(other.list) @ensures appended(this.list)', '0', 'Expected a writable sequence'],
+])('prevents specialized projections from dropping constraints: %s', (tag, expr, message) => {
+  const source = `class A {
+    /** ${tag}
+     * @ensures true
+     */
+    get(${tag.includes('@param') ? 'x' : ''}){return ${expr}}
+  }`;
+  expect(annotate('example.js', source, true, true)).toMatchObject({ message });
+});
+
+test.each([
+  ['/** @invariant this.x >= 0 */ class B {}', 'Ambiguous type invariant on union parameter'],
+  ['class B {\n/** @type {string} */ label; }', 'Ambiguous string fields on a union parameter'],
+])('rejects a union with incompatible receiver assumptions: %s', (declaration, message) => {
+  const source = `${declaration}
+  class A {
+    /** @param {B|C} arg
+     * @ensures true
+     */
+    get(arg){return arg.x}
+  }`;
+  expect(annotate('example.js', source, true, true)).toMatchObject({ message });
+});
+
+test('rejects field paths continuing through a numeric scalar', () => {
+  const source = `class A {
+    /** @type {int} */ x;
+    /** @ensures true */
+    get(){return this.x.y}
+  }`;
+  expect(annotate('example.js', source, true, true)).toMatchObject({ message: 'Cannot read a field on a scalar' });
+});
+
+test('projects only referenced closed numeric expressions', () => {
+  const source = `const factor=(1+2)*3, unused=4, unsafe=compute();
+  /** @ensures result === 9 */
+  function get(){return factor}`;
+  const parsed = annotate('example.js', source, true);
+  expect(parsed).toMatchObject({ text: expect.stringContaining('const factor=(1+2)*3;') });
+  expect(parsed).toMatchObject({ text: expect.not.stringMatching(/unused|compute/) });
+});
