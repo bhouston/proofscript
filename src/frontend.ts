@@ -49,6 +49,20 @@ function primitive(type: ts.Type, node: ts.Node): Sort {
   return fail(node, 'Expected bigint, number or boolean');
 }
 
+function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeChecker) {
+  if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return false;
+  const binding = checker.getSymbolAtLocation(type.typeName)?.declarations?.[0];
+  if (!binding || !ts.isImportSpecifier(binding)) return false;
+  const clause = binding.parent.parent;
+  const source = clause.parent.moduleSpecifier;
+  return (
+    (clause.isTypeOnly || binding.isTypeOnly) &&
+    ts.isStringLiteral(source) &&
+    source.text === 'proofscript' &&
+    (binding.propertyName ?? binding.name).text === 'IncreasingBigInt'
+  );
+}
+
 function parameterName(param: ts.ParameterDeclaration) {
   if (
     !ts.isIdentifier(param.name) ||
@@ -194,6 +208,56 @@ function complete(loc: Location): Stmt {
 
 function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
   return convertScalar(value, sort, node, fail);
+}
+
+// Admit a small syntactic subset whose runtime behaviour cannot depend on
+// captures, exceptions, calls or writes. The solver still has to prove growth.
+function checkCallback(arg: ts.Expression, signatures: Map<string, Signature>, checker: ts.TypeChecker) {
+  const candidate = ts.isIdentifier(arg) && signatures.get(arg.text);
+  if (
+    !candidate ||
+    candidate.declaration.getSourceFile() !== arg.getSourceFile() ||
+    checker.getSymbolAtLocation(arg)?.valueDeclaration !== candidate.declaration
+  )
+    fail(arg, 'Expected a named callback declared in this module');
+  const { declaration, fn } = candidate;
+  const [input] = declaration.parameters;
+  if (
+    fn.spec ||
+    fn.lemma ||
+    declaration.parameters.length !== 1 ||
+    input.type?.kind !== ts.SyntaxKind.BigIntKeyword ||
+    fn.sort !== 'bigint' ||
+    candidate.objects.size
+  )
+    fail(arg, 'Expected a unary bigint callback');
+  const statements = declaration.body!.statements;
+  for (const stmt of statements.slice(0, -1)) {
+    if (ts.isExpressionStatement(stmt) && ts.isCallExpression(stmt.expression)) {
+      const kind = marker(checker, stmt.expression);
+      if (kind === 'requires') fail(arg, 'Callback obligation failed: preconditions are unsupported');
+      if (kind === 'ensures') continue;
+    }
+    fail(arg, 'Unsupported callback body: expected a single pure arithmetic return');
+  }
+  function arithmetic(node: ts.Expression): boolean {
+    if (ts.isParenthesizedExpression(node)) return arithmetic(node.expression);
+    if (ts.isIdentifier(node)) return checker.getSymbolAtLocation(node)?.valueDeclaration === input;
+    if (ts.isBigIntLiteral(node)) return true;
+    if (ts.isPrefixUnaryExpression(node)) return node.operator === ts.SyntaxKind.MinusToken && arithmetic(node.operand);
+    return (
+      ts.isBinaryExpression(node) &&
+      ['+', '-', '*'].includes(node.operatorToken.getText()) &&
+      arithmetic(node.left) &&
+      arithmetic(node.right)
+    );
+  }
+  const last = statements.at(-1);
+  if (!last || !ts.isReturnStatement(last) || !last.expression || !arithmetic(last.expression))
+    fail(arg, 'Unsupported callback body: expected a single pure arithmetic return');
+  const loc = location(arg);
+  fn.growthObligation ??= loc;
+  return { name: fn.name, loc };
 }
 
 function lowerBody(
@@ -478,6 +542,17 @@ function lowerBody(
         return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: param.text, lower: start, upper, body } };
       }
       const name = node.expression.text;
+      if (
+        fn.callback === name &&
+        checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0]
+      ) {
+        if (proofContext() || loopTest || node.arguments.length !== 1)
+          fail(node, 'Expected one bigint callback argument in executable code');
+        return {
+          sort: 'bigint',
+          expr: { kind: 'increase', loc, operand: expected(node.arguments[0], scope, 'bigint') },
+        };
+      }
       const target = signatures.get(name);
       if (!target || !resolveSymbol(node.expression, checker)?.declarations?.includes(target.declaration))
         return fail(node, 'Only direct calls to verified functions are supported');
@@ -490,8 +565,10 @@ function lowerBody(
           fail(node, 'Specifications can only reference earlier specifications');
       } else if (inContract || quantified || fn.spec || fn.lemma) fail(node, 'Calls inside contracts are unsupported');
       if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
-      if (node.arguments.length !== target.fn.params.length) fail(node, 'Wrong argument count');
-      const args = node.arguments.map((arg, i): Expr => {
+      const offset = target.fn.callback ? 1 : 0;
+      if (node.arguments.length !== target.fn.params.length + offset) fail(node, 'Wrong argument count');
+      const callback = target.fn.callback && checkCallback(node.arguments[0], signatures, checker);
+      const args = node.arguments.slice(offset).map((arg, i): Expr => {
         const sort = target.fn.params[i]!.sort;
         if (isArray(sort)) {
           if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort)
@@ -500,7 +577,7 @@ function lowerBody(
         }
         return expected(arg, scope, sort);
       });
-      return { sort: target.fn.sort, expr: { loc, kind: 'call', name, args } };
+      return { sort: target.fn.sort, expr: { loc, kind: 'call', name, args, ...(callback && { callback }) } };
     }
     return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
   }
@@ -782,7 +859,10 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
   }
   for (const specifier of clause.namedBindings.elements) {
     if (clause.isTypeOnly || specifier.isTypeOnly) {
-      if (contracts && ['int', 'float64', 'float32'].includes((specifier.propertyName ?? specifier.name).text))
+      if (
+        contracts &&
+        ['int', 'float64', 'float32', 'IncreasingBigInt'].includes((specifier.propertyName ?? specifier.name).text)
+      )
         continue;
       fail(specifier, 'Type imports are unsupported');
     }
@@ -837,6 +917,7 @@ export function lower(
         if (signatures.has(name)) fail(node, 'Duplicate function');
         const objects: Libraries = new Map();
         const params: Param[] = [];
+        let callback: string | undefined;
         const numericPolicy = numericDefaults(node, checker, float64, forceMixed);
         const names = new Set<string>();
         for (const param of node.parameters) {
@@ -844,6 +925,12 @@ export function lower(
           if (names.has(id)) fail(param, 'Duplicate parameter');
           names.add(id);
           const type = param.type ?? ts.getJSDocType(param);
+          if (increasingCallback(param.type, checker)) {
+            if (node.modifiers?.length || proofOnly(node) || param !== node.parameters[0])
+              fail(param, 'IncreasingBigInt must be the first parameter of a private executable function');
+            callback = id;
+            continue;
+          }
           const library =
             type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments
               ? libs.get(type.typeName.text)
@@ -878,6 +965,7 @@ export function lower(
           returnsVoid,
           objects,
           fn: {
+            ...(callback && { callback }),
             lemma,
             spec: proofOnly(node) && !lemma,
             loc: location(node),

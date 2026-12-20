@@ -1,4 +1,6 @@
 // Type-only proof annotations. These have no runtime representation.
+/** Pure callback with no precondition and a result strictly greater than its argument. */
+export type IncreasingBigInt = (value: bigint) => bigint;
 export type int = number;
 export type float64 = number;
 export type float32 = number;

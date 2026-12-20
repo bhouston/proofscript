@@ -582,6 +582,22 @@ export type Byte = number where isByte;
 
 ProofScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct scalar annotations. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
 
+### Verify a callback once for all valid implementations
+
+In [callbacks.pts](examples/native/callbacks.pts), each call to `step` returns a `bigint` strictly greater than its argument. Two calls guarantee growth by at least two. Even with `--inline-calls`, the proof of `twice` cannot assume a fixed step size.
+
+```text
+function twice(step: IncreasingBigInt, n: bigint): bigint
+  ensures result > n + 1n;
+{
+  return step(step(n));
+}
+```
+
+Pass a named function such as `increment` or `addTen` as the first argument. ProofScript checks growth on every bigint input and points to the argument if that proof fails. An identity function fails with a counterexample. The callback body must be one return expression using the bigint parameter, bigint literals, parentheses, and `+`, `-` or `*`. Optional `ensures` clauses are allowed. Preconditions, captures, writes, calls, recursion and throws are unsupported.
+
+The receiving function must be private, with one callback as its first parameter. Invoke it directly in executable code. The concrete callback must be declared in the same module. This keeps every argument site visible to the verifier. In TypeScript, use `import type { IncreasingBigInt } from 'proofscript'`. The type alone checks only the function signature. Run ProofScript to check the contract.
+
 ### Use a helper's implementation in a proof
 
 Suppose `next(n)` returns `n + 1n` but promises only `result > n`. By default, a caller can prove that the result increases, but cannot prove the exact increment. For a proof that depends on the implementation, pass `--inline-calls` to `check` or `build`, or set `{ inlineCalls: true }` in `verify` or `compile`. Emitted JavaScript is unchanged.

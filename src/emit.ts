@@ -2,6 +2,7 @@ import { isLemma, proofOnly } from './syntax.js';
 import ts from 'typescript';
 
 const markers = new Set([
+  'IncreasingBigInt',
   'int',
   'float64',
   'float32',

@@ -101,11 +101,14 @@ export function collectAssumptions(
       scope: isolated ? 'isolated' : 'module',
       numericMode: policy.mixed ? 'mixed' : policy.floating ? 'float64' : 'safe-integer',
       defaultNumber: policy.defaultSort === 'number' ? 'safe-integer' : 'float64',
-      parameters: fn.params.map(({ name: parameter, sort }) => ({
-        name: parameter,
-        sort,
-        ...(isArray(sort) && { dense: true as const, stable: true as const }),
-      })),
+      parameters: [
+        ...(fn.callback ? [{ name: fn.callback, sort: 'IncreasingBigInt' }] : []),
+        ...fn.params.map(({ name: parameter, sort }) => ({
+          name: parameter,
+          sort,
+          ...(isArray(sort) && { dense: true as const, stable: true as const }),
+        })),
+      ],
       callees: [...reachable].toSorted(),
       trusted: [...trusted].toSorted().map((key) => {
         const entry = index.get(key);
