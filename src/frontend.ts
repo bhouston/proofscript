@@ -146,6 +146,36 @@ function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, 
 }
 
 type Scope = Map<string, Param['sort']>;
+
+// Only propose facts about simple integer guards. The engine checks them
+// exactly like user clauses, even if the body changes the bound or counter.
+function inferLoop(test: Expr, scope: Scope) {
+  let guard = test;
+  while (guard.kind === 'binary' && guard.op === '&&') guard = guard.left;
+  if (guard.kind !== 'binary' || guard.op !== '<') return;
+  const { left, right, loc } = guard;
+  if (left.kind !== 'var') return;
+  const sort = scope.get(left.name);
+  if (sort !== 'number' && sort !== 'bigint') return;
+  if (right.kind !== 'length' && right.kind !== 'var' && right.kind !== 'literal') return;
+  const bound =
+    right.kind === 'literal'
+      ? String(right.value) + (sort === 'bigint' ? 'n' : '')
+      : right.kind === 'length'
+        ? right.name + '.length'
+        : right.name;
+  const zero: Expr = { kind: 'literal', value: sort === 'bigint' ? 0n : 0, loc };
+  function binary(op: string, a: Expr, b: Expr): Expr {
+    return { kind: 'binary', op, left: a, right: b, loc };
+  }
+  return {
+    invariant: binary('&&', binary('<=', zero, left), binary('<=', left, right)),
+    decreases: binary('-', right, left),
+    bounds: (sort === 'bigint' ? '0n' : '0') + ' <= ' + left.name + ' && ' + left.name + ' <= ' + bound,
+    distance: bound + ' - ' + left.name,
+  };
+}
+
 interface Signature {
   policy: Policy;
   returnsVoid: boolean;
@@ -504,14 +534,26 @@ function lowerBody(
       }
       invariants.push(expected(arg, scope, 'boolean'));
     }
-    if (!invariants.length || !decreases)
-      fail(node, 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)');
+    const annotations = invariants.length + (decreases ? 1 : 0);
+    const inferred: { invariant?: string; decreases?: string } = {};
+    if (!invariants.length || !decreases) {
+      const candidate = inferLoop(test, scope);
+      if (!candidate) fail(node, 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)');
+      if (!invariants.length) {
+        invariants.push(candidate.invariant);
+        inferred.invariant = candidate.bounds;
+      }
+      if (!decreases) {
+        decreases = candidate.decreases;
+        inferred.decreases = candidate.distance;
+      }
+    }
     inContract = false;
     const inner = new Map(scope);
     loopDepth++;
-    const body = statements.slice(invariants.length + 1).flatMap((s) => statement(s, inner));
+    const body = statements.slice(annotations).flatMap((s) => statement(s, inner));
     loopDepth--;
-    return { kind: 'while', loc: location(node), test, invariants, decreases, body };
+    return { kind: 'while', loc: location(node), test, invariants, decreases, inferred, body };
   }
 
   function statement(node: ts.Statement, scope: Scope): Stmt[] {

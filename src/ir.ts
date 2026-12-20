@@ -50,7 +50,14 @@ export type Stmt = { loc: Location } & (
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'lemma'; expr: Expr }
   | { kind: 'return' | 'assert'; expr: Expr; refinement?: string }
-  | { kind: 'while'; test: Expr; invariants: Expr[]; decreases: Expr; body: Stmt[] }
+  | {
+      kind: 'while';
+      test: Expr;
+      invariants: Expr[];
+      decreases: Expr;
+      inferred: { invariant?: string; decreases?: string };
+      body: Stmt[];
+    }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
 );
 export interface Fn {

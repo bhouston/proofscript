@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile } from '../src/verify.js';
+import { compile, reviewContracts } from '../src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'proofscript-lemma-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -86,4 +86,10 @@ test.each([
   const r = await build(body);
   expect(r.diagnostics.length).toBeGreaterThan(0);
   expect(r.outputs).toEqual([]);
+});
+
+test('reviews only executable return values when a module contains lemmas', async () => {
+  const report = await reviewContracts(['examples/native/stride.pts']);
+  expect(report.diagnostics).toEqual([]);
+  expect([...new Set(report.review.map((item) => item.name))]).toEqual(['lastComponent']);
 });

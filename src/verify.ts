@@ -8,7 +8,9 @@ import { annotate } from './jsdoc.js';
 import { emit } from './emit.js';
 import { regressionCase } from './regression.js';
 import { solve } from './engine.js';
+import type { ReviewCase } from './review.js';
 import type { Diagnostic, Report } from './ir.js';
+export type { ReviewCase } from './review.js';
 export type { Diagnostic, Report } from './ir.js';
 
 function diagnostic(error: ts.Diagnostic): Diagnostic {
@@ -71,6 +73,13 @@ export async function verify(paths: string[], config: Options = {}): Promise<Rep
   return { verified, diagnostics };
 }
 
+/** Review successful contracts without changing normal verification results. */
+export async function reviewContracts(paths: string[], config: Options = {}) {
+  const review: ReviewCase[] = [];
+  const { verified, diagnostics } = await analyze(paths, false, config, undefined, review);
+  return { verified, diagnostics, review };
+}
+
 /** Return a node:test module relative to testFile, without writing or running it. */
 export async function verifyWithTests(paths: string[], testFile: string, config: Options = {}) {
   const cases: string[] = [];
@@ -96,6 +105,7 @@ async function analyze(
   build: boolean,
   config: Options,
   tests?: { file: string; cases: string[] },
+  review?: ReviewCase[],
 ): Promise<Report & { outputs: Output[] }> {
   const mode = config.numericMode ?? 'safe-integer';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
@@ -214,7 +224,7 @@ async function analyze(
       report.diagnostics.push(...diagnostics);
       continue;
     }
-    const checked = await solve(functions, config);
+    const checked = await solve(functions, config, review);
     report.verified.push(
       ...checked.verified.map((name) =>
         config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name,
@@ -233,6 +243,11 @@ async function analyze(
     }
   }
   report.diagnostics = report.diagnostics.map((d) => (native.get(d.file) ?? js.get(d.file))?.original(d) ?? d);
+  if (review) {
+    for (const item of review) {
+      if (native.has(item.file)) item.file = item.file.slice(0, -3);
+    }
+  }
   const outputs: Output[] = [];
   if (build && !report.diagnostics.length) {
     for (const path of native.keys()) {

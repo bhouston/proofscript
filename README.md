@@ -64,6 +64,20 @@ examples/failing/broken.pts:3:11  Postcondition failed
 
 Only `-1n` exposes this mistake. Change the condition to `x < 0n` in a copy and rerun the check.
 
+### Check whether a contract permits a simpler implementation
+
+```sh
+pnpm check --review examples/native/scan.pts examples/native/first.pts
+```
+
+Both searches verify. The review finds that [findNonzero](examples/native/scan.pts) could always return `items.length`, even when a match exists. [firstNonzero](examples/native/first.pts) rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
+
+After a group verifies, the checker independently tries replacing each eligible function body with a constant (zero or one, false or true), a parameter of the result type or an array length for an integer result. It checks every original guarantee, then checks whether the original result always equals a surviving replacement. Floating-point comparisons use `Object.is` and other results use `===`. The review checks return values only. It never executes application code.
+
+Use `--json` or `reviewContracts(paths, options)` from `proofscript/verify` to see every case in `review`. An `allowed` case includes a model where results differ, which may be abstract. An `equivalent` case proved equality. A `rejected` candidate failed verification. An `inconclusive` case could not be decided. The CLI highlights allowed and inconclusive cases without changing the normal verification exit code.
+
+Review skips specifications, lemmas, functions without guarantees, functions with a recursion measure and isolated methods or specialized projections with synthetic names. Passing this finite set of checks cannot establish that a specification is complete. Use `--review` separately from `build` and `--gen-tests`.
+
 ### Turn counterexamples into regression tests
 
 Inspired by [TheoremTS](https://github.com/theoremts/theorem), `check --gen-tests` writes a Node test that calls the original export with the solver’s inputs and checks the failed postcondition. Generation never executes your module. Running the test does.
@@ -263,9 +277,21 @@ An isolated method with one bitwise assignment or return can use `&`, `|`, `^`, 
 
 Isolated methods can reference named constants from relative JavaScript imports when the exported constant is a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic. ProofScript reads the declaration without executing the module.
 
+### Name numeric limits in contracts
+
+Use `@requires uintRange(n, Uint32.MAX_VALUE)` for an unsigned 32-bit input or `@ensures Int16.MIN_VALUE <= result && result <= Int16.MAX_VALUE` for signed 16-bit bounds. ProofScript reserves these names in native `.pts` contract clauses, JavaScript contract comments and contract packs. They need no imports and create no runtime globals. Literal bounds still work.
+
+| Names                                                 | Meaning of `MIN_VALUE` and `MAX_VALUE`                              |
+| ----------------------------------------------------- | ------------------------------------------------------------------- |
+| `Int8`, `Int16`, `Int32`, `Uint8`, `Uint16`, `Uint32` | Inclusive integer endpoints as numbers                              |
+| `Int64`, `Uint64`                                     | Exact endpoints as bigint literals, for bigint expressions only     |
+| `Float16`, `Float32`, `Float64`                       | Smallest positive subnormal and largest finite number, respectively |
+
+Use `-Float64.MAX_VALUE` for the most negative finite double. A limit expands to a literal and does not change the arithmetic mode or round a value to that format. The usual restrictions on literals still apply. For example, `@range` and `@elements` accept safe integer bounds, including `Number.MAX_SAFE_INTEGER`.
+
 ### Prove dense array reductions
 
-In isolated float64 mode, a top-level function taking one `Array<number>` can specify `@ensures result === someAtLeast(array, 65535)`. The checker recognizes a reverse unit-step scan from the last element through zero with an immediate true return on a match. For a forward scan initialized from the first element, use `@requires noNaN(array)` and `@ensures Object.is(result, firstMinimum(array))` or `firstMaximum(array)`. The empty minimum is positive infinity and the empty maximum is negative infinity. Elements must be stable ordinary numeric data properties, with no holes. The checker matches the whole loop and proves the induction step. Counterexamples name the current element `x` and, for extrema, the preceding accumulator `best`.
+In isolated float64 mode, a top-level function taking one `Array<number>` can specify `@ensures result === someAtLeast(array, Uint16.MAX_VALUE)`. The checker recognizes a reverse unit-step scan from the last element through zero with an immediate true return on a match. For a forward scan initialized from the first element, use `@requires noNaN(array)` and `@ensures Object.is(result, firstMinimum(array))` or `firstMaximum(array)`. The empty minimum is positive infinity and the empty maximum is negative infinity. Elements must be stable ordinary numeric data properties, with no holes. The checker matches the whole loop and proves the induction step. Counterexamples name the current element `x` and, for extrema, the preceding accumulator `best`.
 
 ### Model receiver state
 
@@ -275,7 +301,7 @@ In isolated float64 mode, a top-level function taking one `Array<number>` can sp
 
 ### Check bounded integer layout calculations
 
-For isolated float64 functions, `@requires uintRange(n, 4294967295)` means that `n` is an integer in the inclusive range from zero to 4,294,967,295. Provide a bound for every numeric parameter. A contract such as `@ensures result % 16 === 0`, together with `@ensures result >= n` and `@ensures result < n + 16`, proves minimal alignment.
+For isolated float64 functions, `@requires uintRange(n, Uint32.MAX_VALUE)` means that `n` is an integer in the inclusive range from zero to 4,294,967,295. Provide a bound for every numeric parameter. A contract such as `@ensures result % 16 === 0`, together with `@ensures result >= n` and `@ensures result < n + 16`, proves minimal alignment.
 
 ProofScript checks bounds on every intermediate operation in the body and specification before reasoning with exact integers. The subset includes addition, subtraction, multiplication, remainder by a positive constant, and comparisons that cannot distinguish signed zeros. Calls expand simple local functions, checking argument bounds. Numeric imports and helper bindings must remain stable.
 
@@ -283,7 +309,7 @@ ProofScript checks bounds on every intermediate operation in the body and specif
 
 A single view can use `@requires float64View(this.data.array)` with fixed stride, offset, index and length. The checker recognizes a getter that directly returns this view. Verify the selected cells and unchanged neighbors with `old(this.data.array[0])` and other fixed indices.
 
-For range lists, `@requires writableRanges(this.updateRanges)` assumes a stable ordinary extensible array with writable length, configurable entries and standard push semantics. Exclude holes, proxies and indexed setters. Appending also requires `this.updateRanges.length < 4294967295`. The contract `@ensures appendedRange(this.updateRanges, start, count)` checks an in-place append of one record with exact numeric fields and an unchanged prefix. The checker matches the single operation structurally and checks field values symbolically. A clear operation can specify `@ensures this.updateRanges.length === 0`.
+For range lists, `@requires writableRanges(this.updateRanges)` assumes a stable ordinary extensible array with writable length, configurable entries and standard push semantics. Exclude holes, proxies and indexed setters. Appending also requires `this.updateRanges.length < Uint32.MAX_VALUE`. The contract `@ensures appendedRange(this.updateRanges, start, count)` checks an in-place append of one record with exact numeric fields and an unchanged prefix. The checker matches the single operation structurally and checks field values symbolically. A clear operation can specify `@ensures this.updateRanges.length === 0`.
 
 ### Check Three.js contracts
 
@@ -465,6 +491,21 @@ Write `fits(stride, offset, width);` as a standalone statement. The verifier che
 
 Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Recursion, library effects, calls to executable functions and using a lemma as a value are unsupported.
 
+### Infer bounds and progress for an integer scan
+
+In a native module, TypeScript or JavaScript, a simple scan can omit both loop annotations.
+
+```ts
+let i = 0;
+while (i < items.length && items[i] === 0n) {
+  i = i + 1;
+}
+```
+
+For an integer guard starting with `i < limit`, ProofScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
+
+The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Diagnostics point to the guard and show the inferred clause. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. Keep the prefix invariant and bounds in the first-match example to prove the stronger result. Inferred clauses add no runtime checks.
+
 ### Give a scalar type an invariant
 
 [byte.pts](examples/native/byte.pts) defines a byte as a number that satisfies a named predicate.
@@ -530,7 +571,7 @@ Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattl
 The [parser](src/syntax.ts) lowers native clauses to typed annotations. The [frontend](src/frontend.ts) uses the TypeScript compiler API in strict mode and lowers supported code to a small [intermediate representation](src/ir.ts). The [engine](src/engine.ts) follows branches symbolically and asks Z3, running in WebAssembly, whether any permitted input violates a proof obligation.
 
 - Use named synchronous functions, explicit scalar return types, `const`, `let`, assignments, branches, ternaries, short-circuit logic and direct calls. Contracts go before executable statements. Native files are standalone. TS and JS can use unaliased named relative imports with unique function names per connected group.
-- For a `while` loop, provide one or more `invariant` clauses and a `decreases` measure. ProofScript checks the initial state, an arbitrary iteration, and progress. Direct recursion uses the function's postconditions as the induction hypothesis for smaller arguments. Mutual recursion is unsupported.
+- For a `while` loop, provide one or more `invariant` clauses and a `decreases` measure or use [integer scan inference](#infer-bounds-and-progress-for-an-integer-scan). ProofScript checks the initial state, an arbitrary iteration, and progress. Direct recursion uses the function's postconditions as the induction hypothesis for smaller arguments. Mutual recursion is unsupported.
 - In functions without numeric annotations or flags, `number` inputs are assumed to be safe integers. Select [float mode](#check-floating-point-code) to include fractions, infinities, NaN and signed zeros.
 - Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.
 - A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.

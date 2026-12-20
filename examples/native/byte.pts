@@ -5,7 +5,7 @@ spec function isByte(value: number): boolean {
 export type Byte = number where isByte;
 
 export function saturatingAdd(a: Byte, b: Byte): Byte
-  ensures result === (a + b > 255 ? 255 : a + b);
+  ensures result === (a + b > Uint8.MAX_VALUE ? Uint8.MAX_VALUE : a + b);
 {
   const sum = a + b;
   const channel: Byte = sum > 255 ? 255 : sum;
