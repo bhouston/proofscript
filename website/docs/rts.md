@@ -110,7 +110,7 @@ lemma function fits(stride: bigint, offset: bigint, width: bigint): void
 
 Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. RattleScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
 
-Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Mutual recursion, library effects, calls to executable functions and using a lemma as a value are unsupported.
+Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Library effects, calls to executable functions and using a lemma as a value are unsupported.
 
 ### Share proofs between native modules
 
@@ -146,6 +146,10 @@ export function advance(a: readonly bigint[], i: number): number
 Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules. The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
 
 Use unique function names throughout a connected group. Cycles, aliases, default imports and importing executable functions are unsupported.
+
+### Prove mutually recursive calls
+
+A group of mutually recursive functions or lemmas uses simultaneous induction. Give every member a nonnegative integer `decreases` expression. Each call within the group must establish the target preconditions and a strictly smaller measure than the caller had at entry. For example, `even(n)` and `odd(n)` on nonnegative bigints can both decrease `n` and call each other on `n - 1n` when `n > 0n`. Each member may use the smaller call's declared postconditions. The verifier publishes the group only after every proof succeeds. Editing one body invalidates the group and its transitive callers. This proof does not bound JavaScript stack use.
 
 ### Prove a lemma by induction
 

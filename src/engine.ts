@@ -1,3 +1,4 @@
+import { callGroups } from './call-groups.js';
 import { support, type Assumption, type Support } from './premises.js';
 import type { ProofPass, Proof } from './incremental.js';
 import { reviewFunction, type ReviewCase } from './review.js';
@@ -131,7 +132,7 @@ class Execution {
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
   private fresh = 0;
-  private measures = new Map<Fn, Arith>();
+  private measures = new Map<Fn[], Arith>();
   private remaining = 10_000;
   private callDepth = 0;
   private quantifierDepth = 0;
@@ -141,6 +142,7 @@ class Execution {
     private ctx: Context,
     private functions: Fn[],
     private options: Options,
+    private groups: Map<string, Fn[]>,
   ) {}
 
   private termSort(sort: Sort) {
@@ -795,7 +797,10 @@ class Execution {
       fn.fields?.forEach((field, i) => scope.set(name + '.' + field.name, output[i]));
       return scope;
     };
-    const previous = this.measures.get(fn);
+    // Even when a summary is available, each internal edge must descend
+    // from the caller's entry rank before using the induction hypothesis.
+    const group = this.groups.get(fn.name)!;
+    const previous = this.measures.get(group);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
     fn.params.forEach(({ name, sort }, i) => {
@@ -831,7 +836,7 @@ class Execution {
           message: 'Recursive call did not strictly decrease',
           formula: path.and(rank.z.ge(previous)),
         });
-      } else this.measures.set(fn, rank.z);
+      } else this.measures.set(group, rank.z);
     }
     // A proven callee, or a smaller legal recursive call by induction,
     // supplies exactly its declared guarantees. Assumptions enter the solver
@@ -913,7 +918,7 @@ class Execution {
     // At call sites the symbolic values at loop exits are fresh symbols.
     // Restrict their use to actual return paths, only if this call ran.
     if (call) this.queries.push({ assume: entry.implies(path) });
-    this.measures.delete(fn);
+    this.measures.delete(group);
     return { result, output };
   }
 
@@ -1198,56 +1203,69 @@ export async function solve(
 ): Promise<Report> {
   const ctx = await getContext();
   const report: Report = { verified: [], diagnostics: [] };
-  const byName = new Map(functions.map((fn) => [fn.name, fn]));
-  const proofs = new Map<Fn, Proof>();
-  const pending = new Set<Fn>();
-  const checked = new Map<Fn, boolean>();
-  async function visit(fn: Fn): Promise<boolean> {
-    if (checked.has(fn)) return checked.get(fn)!;
-    pending.add(fn);
+  const calls = new Map(functions.map((fn) => [fn, dependencies(fn)]));
+  const ordered = callGroups(functions, calls);
+  const groups = new Map<string, Fn[]>();
+  for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
+  const proofs = new Map<Fn[], Proof>();
+  const verified = new Set<Fn[]>();
+  for (const members of ordered) {
     const inputs: Proof[] = [];
     try {
-      for (const [name, loc] of dependencies(fn)) {
-        const callee = byName.get(name);
-        if (!callee) throw new Unsupported(loc, 'Unknown function ' + name);
-        if (callee === fn) {
-          if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + name + ' requires decreases');
-          continue;
+      for (const fn of members) {
+        if (members.length > 1) {
+          if (fn.spec || fn.callback)
+            throw new Unsupported(fn.loc, 'Mutual recursion requires first-order functions or lemmas');
+          // Contracts and ranks must have a meaning independent of the
+          // hypothesis currently being established.
+          for (const [name, loc] of dependencies({ ...fn, body: [] })) {
+            if (groups.get(name) === members) throw new Unsupported(loc, 'Circular induction contract or measure');
+          }
         }
-        if (pending.has(callee)) throw new Unsupported(loc, 'Mutual recursion is unsupported');
-        if (!(await visit(callee))) throw new Unsupported(loc, 'Unverified callee ' + name);
-        if (pass) inputs.push(proofs.get(callee)!);
+        for (const [name, loc] of calls.get(fn)!) {
+          const target = groups.get(name);
+          if (!target) throw new Unsupported(loc, 'Unknown function ' + name);
+          if (target === members) {
+            if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + fn.name + ' requires decreases');
+            continue;
+          }
+          if (!verified.has(target)) throw new Unsupported(loc, 'Unverified callee ' + name);
+          if (pass) inputs.push(proofs.get(target)!);
+        }
       }
-      const goals: GoalEvidence[] | undefined = evidence && [];
-      const check = () => new Execution(ctx, functions, options).check(fn, goals);
+      const goals = new Map<string, GoalEvidence[]>();
+      const check = async () => {
+        for (const fn of members) {
+          const items: GoalEvidence[] | undefined = evidence && [];
+          const diagnostic = await new Execution(ctx, functions, options, groups).check(fn, items);
+          if (diagnostic) return diagnostic;
+          if (items) goals.set(fn.name, items);
+        }
+      };
       const { diagnostic, proof } = pass
-        ? await pass.prove(fn, inputs, check)
+        ? await pass.prove(members, inputs, check)
         : { diagnostic: await check(), proof: undefined };
-      if (proof) proofs.set(fn, proof);
-      if (diagnostic) report.diagnostics.push(diagnostic);
-      else {
-        if (goals) evidence!.set(fn.name, goals);
-        report.verified.push(fn.name);
-        checked.set(fn, true);
-        return true;
+      if (diagnostic) {
+        report.diagnostics.push(diagnostic);
+        continue;
       }
+      // Publish nothing from a failed group, even if earlier members passed.
+      if (proof) proofs.set(members, proof);
+      verified.add(members);
+      for (const [name, items] of goals) evidence!.set(name, items);
+      report.verified.push(...members.map((fn) => fn.name));
     } catch (error) {
       if (!(error instanceof Unsupported)) throw error;
       report.diagnostics.push({ ...error.loc, message: error.message });
-    } finally {
-      pending.delete(fn);
     }
-    checked.set(fn, false);
-    return false;
   }
-  for (const fn of functions) await visit(fn);
   if (review && !report.diagnostics.length) {
     for (const fn of functions) {
       // Isolated methods can encode writes as synthetic return values.
       if (options.isolated && fn.name.includes('$')) continue;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
-          return await new Execution(ctx, functions, options).check(variant);
+          return await new Execution(ctx, functions, options, groups).check(variant);
         } catch (error) {
           if (!(error instanceof Unsupported)) throw error;
           return { ...error.loc, message: error.message };
