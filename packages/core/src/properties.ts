@@ -20,10 +20,59 @@ export interface PropertySuggestion {
   counterexample?: Record<string, string>;
 }
 
-type Proposal = { property: string; domain: string; relational?: boolean; probe?: string };
+/** A candidate contract returned by a {@link PropertySuggester}. */
+export interface PropertyProposal {
+  /** JSDoc `@ensures` expression, or a prose description when `relational` is set. */
+  property: string;
+  /** Input conditions under which the property is claimed. */
+  domain: string;
+  /** Needs a separate harness. The proposal is reported as unsupported without a solver check. */
+  relational?: boolean;
+  /** Optional `@requires` expression for a bounded probe. A probe can only refute the property. */
+  probe?: string;
+}
+
+/** Syntax facts about one function or method, passed to each {@link PropertySuggester}. */
+export interface PropertySuggesterInput {
+  /** The declaration under review. It always has a body and only plain identifier parameters. */
+  node: ts.MethodDeclaration | ts.FunctionDeclaration;
+  /** Enclosing class name, or an empty string for a top-level function. */
+  owner: string;
+  /** Declared function or method name. */
+  name: string;
+  /** Parameter names in declaration order. */
+  params: readonly string[];
+  /** Whether every parameter has a JSDoc `number` or RattleScript numeric type. */
+  numeric: boolean;
+  /** Every identifier that appears in the body. */
+  identifiers: ReadonlySet<string>;
+  /** Expressions assigned through an element access, such as `array` in `array[i] = x`. */
+  writes: ReadonlySet<string>;
+}
+
+/**
+ * Proposes candidate contracts for one declaration. RattleScript checks each
+ * proposal independently and never edits the source file.
+ */
+export type PropertySuggester = (input: PropertySuggesterInput) => PropertyProposal[];
+
+/**
+ * Default suggester. For each parameter written by index, proposes that every
+ * cell outside the intended write span keeps its old value. This is relational
+ * and reported as unsupported until a harness specifies the span.
+ */
+export const writeSpanSuggester: PropertySuggester = ({ params, writes }) =>
+  params
+    .filter((p) => writes.has(p))
+    .map((p) => ({
+      property: `Every cell of ${p} outside the intended write span retains its old value`,
+      domain: 'Specify the intended span and a bounded buffer, SameValue',
+      relational: true,
+    }));
+
 type Declaration = ts.MethodDeclaration | ts.FunctionDeclaration;
 
-function proposals(node: Declaration, owner: string): Proposal[] {
+function proposals(node: Declaration, owner: string, suggesters: readonly PropertySuggester[]): PropertyProposal[] {
   if (
     !node.body ||
     !node.name ||
@@ -31,13 +80,10 @@ function proposals(node: Declaration, owner: string): Proposal[] {
     node.parameters.some((p) => !ts.isIdentifier(p.name) || p.dotDotDotToken)
   )
     return [];
-  const name = node.name.text;
-  const params = node.parameters.map((p) => p.name.getText());
-  const [a, b, c] = params;
-  const ids = new Set<string>();
+  const identifiers = new Set<string>();
   const writes = new Set<string>();
   function visit(n: ts.Node) {
-    if (ts.isIdentifier(n)) ids.add(n.text);
+    if (ts.isIdentifier(n)) identifiers.add(n.text);
     if (
       ts.isBinaryExpression(n) &&
       ts.isElementAccessExpression(n.left) &&
@@ -47,122 +93,18 @@ function proposals(node: Declaration, owner: string): Proposal[] {
     ts.forEachChild(n, visit);
   }
   visit(node.body);
-  const out: Proposal[] = [];
-  function add(property: string, domain: string, relational = false) {
-    out.push({ property, domain, relational });
-  }
-  const numeric = node.parameters.every(
-    (p) => ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(p)),
-  );
-  if (params.length === 3 && numeric && params.some((p) => ids.has(p))) {
-    if (name === 'clamp')
-      add(
-        `!(${b} <= ${c}) || Number.isNaN(${a}) || (${b} <= result && result <= ${c})`,
-        'Ordered bounds and non-NaN input, exact',
-      );
-    if (name === 'lerp')
-      for (const [i, end] of [a, b].entries())
-        add(
-          `!Number.isFinite(${a}) || !Number.isFinite(${b}) || ${c} !== ${i} || result === ${end}`,
-          'Finite endpoints, exact numeric equality',
-        );
-    if (name === 'inverseLerp')
-      out.push({
-        property: `!Number.isFinite(${a}) || ${a} === 0 || ${a} !== -${b} || ${c} !== 0 || result === 0.5`,
-        domain: 'Distinct finite symmetric endpoints at zero, exact',
-        probe: `Object.is(${a}, -1e308) && Object.is(${b}, 1e308) && Object.is(${c}, 0)`,
-      });
-  }
-
-  if (
-    name === 'getCenter' &&
-    a &&
-    params.length === 1 &&
-    ids.has(a) &&
-    ids.has('min') &&
-    ids.has('max') &&
-    /^Box[23]$/.test(owner)
-  ) {
-    const axes = owner === 'Box2' ? ['x', 'y'] : ['x', 'y', 'z'];
-    const ordered = axes.map((k) => `old(this.min.${k}) <= old(this.max.${k})`).join(' && ');
-    for (const k of axes)
-      add(
-        `!(${ordered}) || (old(this.min.${k}) <= ${a}.${k} && ${a}.${k} <= old(this.max.${k}))`,
-        'Nonempty box, inclusive bounds on each axis',
-      );
-  }
-  if (name === 'containsPoint' && owner === 'Sphere' && a && params.length === 1 && ids.has(a) && ids.has('radius'))
-    out.push({
-      property:
-        '!result || this.radius < 0 || ' +
-        ['x', 'y', 'z']
-          .map((k) => `(${a}.${k} - this.center.${k} <= this.radius && this.center.${k} - ${a}.${k} <= this.radius)`)
-          .join(' && '),
-      domain: 'Accepted point within each axis bound for nonnegative radius, binary64 subtraction',
-      probe: [
-        'Object.is(this.radius, 1e200)',
-        ...['x', 'y', 'z'].flatMap((axis) => [`Object.is(this.center.${axis}, 0)`, `Object.is(${a}.${axis}, 2e200)`]),
-      ].join(' && '),
-    });
-  for (const p of params)
-    if (writes.has(p)) {
-      const requires = ts
-        .getJSDocTags(node)
-        .filter((t) => t.tagName.text === 'requires')
-        .map((t) => t.comment);
-      const length = requires
-        .map((s) => typeof s === 'string' && /^(\w+)\.length\s*===\s*(\d+)$/.exec(s.trim()))
-        .find((m) => m && m[1] === p);
-      const width = Number(/^Vector([234])$/.exec(owner)?.[1]);
-      const start = requires
-        .map((s) => typeof s === 'string' && /^(\w+)\s*===\s*(\d+)$/.exec(s.trim()))
-        .find((m) => m && m[1] === b);
-      if (name === 'toArray' && b && p === a && width && length && start && +length[2]! <= 32) {
-        for (let i = 0; i < +length[2]!; i++)
-          if (i < +start[2]! || i >= +start[2]! + width)
-            add(
-              `Object.is(${p}[${i}], old(${p}[${i}]))`,
-              'Integer offset and fixed buffer length, SameValue outside the vector span',
-            );
-      } else
-        add(
-          `Every cell of ${p} outside the intended write span retains its old value`,
-          'Specify the intended span and a bounded buffer, SameValue',
-          true,
-        );
-    }
-  if (/^Vector[234]$/.test(owner)) {
-    const axes = [...'xyzw'].slice(0, Number(owner.at(-1)));
-    if (name === 'copy' && a && params.length === 1 && ids.has(a))
-      for (const k of axes)
-        add(`Object.is(this.${k}, old(${a}.${k}))`, 'All components including NaN and signed zero, SameValue');
-    if (name === 'normalize' && !params.length)
-      add('The result has unit length', 'Finite nonzero vector, absolute error <= 1e-12', true);
-    if (name === 'clone' && !params.length)
-      add('The result is distinct and preserves every component', 'SameValue on each component', true);
-    if (name === 'toArray' && a && writes.has(a))
-      add(
-        'fromArray(toArray(v)) preserves every component',
-        'Fresh ordinary array, same valid offset, SameValue',
-        true,
-      );
-    if (name === 'add' && a && params.length === 1 && ids.has(a))
-      add(
-        `add(${a}).sub(${a}) restores the input`,
-        'Distinct finite operands with components in [-1,1], absolute error <= 1e-15 per component',
-        true,
-      );
-  }
-  if (/^Matrix[234]$/.test(owner) && !params.length) {
-    if (name === 'transpose') add('Two transposes restore every entry', 'SameValue on each entry', true);
-    if (name === 'invert')
-      add(
-        'The input times its inverse equals identity',
-        'Finite nonsingular matrix with condition number <= 10, absolute error <= 1e-12 per entry',
-        true,
-      );
-  }
-  return out;
+  const input: PropertySuggesterInput = {
+    node,
+    owner,
+    name: node.name.text,
+    params: node.parameters.map((p) => p.name.getText()),
+    numeric: node.parameters.every(
+      (p) => ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(p)),
+    ),
+    identifiers,
+    writes,
+  };
+  return suggesters.flatMap((suggest) => suggest(input));
 }
 
 function refutation(report: Report, label: string) {
@@ -171,7 +113,12 @@ function refutation(report: Report, label: string) {
     return error.counterexample;
 }
 
-export async function inspectProperties(file: string, input: string, check: (source: string) => Promise<Report>) {
+export async function inspectProperties(
+  file: string,
+  input: string,
+  check: (source: string) => Promise<Report>,
+  suggesters: readonly PropertySuggester[] = [writeSpanSuggester],
+) {
   const source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
   const results: PropertySuggestion[] = [];
   for (const stmt of source.statements) {
@@ -180,7 +127,7 @@ export async function inspectProperties(file: string, input: string, check: (sou
       if (owner === undefined || (!ts.isMethodDeclaration(node) && !ts.isFunctionDeclaration(node))) continue;
       const name = (owner ? owner + '.' : '') + node.name?.getText();
       const tag = ts.getJSDocTags(node).at(-1);
-      for (const { property, domain, relational, probe } of proposals(node, owner)) {
+      for (const { property, domain, relational, probe } of proposals(node, owner, suggesters)) {
         const base = { file, name, property, domain };
         if (relational || !tag) {
           results.push({

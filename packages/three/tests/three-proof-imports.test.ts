@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { expect, test } from 'vitest';
-import { compile } from '../packages/core/src/verify.js';
+import { compile } from '../../core/src/verify.js';
 
 test('Three.js clamp consumes a shared bounds proof and rejects a broken lemma', async ({ onTestFinished }) => {
   const path = resolve('submodules/three.js/src/math/MathUtils.js');

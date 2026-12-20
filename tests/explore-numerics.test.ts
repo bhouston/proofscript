@@ -25,7 +25,7 @@ function f(x){return x;}`,
   expect(numericTests(r, './test.mjs')).toContain('const x=-0');
 });
 test('exercises the pinned fork and distinct extreme families reproducibly', async () => {
-  const { properties } = await import(pathToFileURL(resolve('scripts/three-numerics.mjs')).href);
+  const { properties } = await import(pathToFileURL(resolve('packages/three/scripts/three-numerics.mjs')).href);
   const runtime = properties.map((p: object) => ({ ...p, symbolic: undefined }));
   const run = () => exploreNumerics(runtime, 114, 64);
   const r = await run();

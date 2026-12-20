@@ -280,6 +280,15 @@ importers:
         specifier: ~5.9.3
         version: 5.9.3
 
+  packages/three:
+    dependencies:
+      '@rattlescript/core':
+        specifier: workspace:*
+        version: link:../core
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+
 packages:
 
   '@11ty/gray-matter@1.0.0':
