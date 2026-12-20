@@ -6,6 +6,7 @@ import { lower } from './frontend.js';
 import { parse, type Parsed } from './syntax.js';
 import { annotate } from './jsdoc.js';
 import { emit } from './emit.js';
+import { regressionCase } from './regression.js';
 import { solve } from './engine.js';
 import type { Diagnostic, Report } from './ir.js';
 export type { Diagnostic, Report } from './ir.js';
@@ -66,6 +67,16 @@ export async function verify(paths: string[], config: Options = {}): Promise<Rep
   return { verified, diagnostics };
 }
 
+/** Return a node:test module relative to testFile, without writing or running it. */
+export async function verifyWithTests(paths: string[], testFile: string, config: Options = {}) {
+  const cases: string[] = [];
+  const { verified, diagnostics } = await analyze(paths, false, config, { file: testFile, cases });
+  const tests = cases.length
+    ? "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" + cases.join('\n')
+    : undefined;
+  return { verified, diagnostics, tests };
+}
+
 export type Output = ReturnType<typeof emit> & { name: string };
 
 /** Build standalone native modules in memory. Emit nothing if any input fails. */
@@ -76,7 +87,12 @@ export async function compile(paths: string[], config: Options = {}) {
   return analyze(paths, true, config);
 }
 
-async function analyze(paths: string[], build: boolean, config: Options): Promise<Report & { outputs: Output[] }> {
+async function analyze(
+  paths: string[],
+  build: boolean,
+  config: Options,
+  tests?: { file: string; cases: string[] },
+): Promise<Report & { outputs: Output[] }> {
   const report: Report = { verified: [], diagnostics: [] };
   const roots = [...new Set(paths.map((path) => resolve(path)))];
   if (!roots.length) throw new Error('Provide at least one source file');
@@ -190,6 +206,16 @@ async function analyze(paths: string[], build: boolean, config: Options): Promis
     const checked = await solve(functions, config);
     report.verified.push(...checked.verified);
     report.diagnostics.push(...checked.diagnostics);
+    // Match postconditions before remapping generated JSDoc locations.
+    if (tests) {
+      for (const d of checked.diagnostics) {
+        if (native.has(d.file)) continue;
+        const source = program.getSourceFile(d.file);
+        if (!source) continue;
+        const code = regressionCase(tests.file, source, functions, d, tests.cases.length);
+        if (code) tests.cases.push(code);
+      }
+    }
   }
   report.diagnostics = report.diagnostics.map((d) => (native.get(d.file) ?? js.get(d.file))?.original(d) ?? d);
   const outputs: Output[] = [];
