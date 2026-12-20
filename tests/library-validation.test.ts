@@ -1,0 +1,45 @@
+import ts from 'typescript';
+import { expect, test } from 'vitest';
+import { contractPath, loadLibraries } from '../packages/core/src/library.js';
+
+function load(text: string) {
+  return loadLibraries([ts.createSourceFile('custom.d.ts', text, ts.ScriptTarget.ES2022, true)]);
+}
+
+test('custom packs must use a declaration file', () => {
+  expect(() => contractPath('custom.ts')).toThrow('Expected es, dom, node or a .d.ts path');
+});
+
+test.each([
+  ['', 'Empty contract pack'],
+  ['interface Empty {}', 'Expected an ambient interface with members'],
+  ['interface A { readonly x: int }\ninterface A { readonly y: int }', 'Duplicate interface A'],
+  ['interface A { readonly x?: int }', 'Expected a required field or method'],
+  ['interface A { readonly x: int; readonly x: int }', 'Duplicate member x'],
+  ['interface A { readonly x: string }', 'Expected a numeric field or read method'],
+  ['interface A { readonly x: number }', 'Expected @range min max'],
+  ['/** @elements 3 */ interface A { readonly length: int }', 'Expected @elements min max'],
+  ['/** @elements 3 2 */ interface A { readonly length: int }', 'Invalid element range'],
+  [
+    '/** @elements 0 1 */ interface A { readonly [i:number]:number }',
+    'Indexed reads require a nonnegative length field',
+  ],
+  [
+    '/** @elements -128 127 */ interface A {\n/** @reads 1 @range 0 255 @encoding le */ read(i:number):number }',
+    'Encoded reads require unsigned byte elements',
+  ],
+])('rejects invalid contract declarations: %s', (source, reason) => {
+  expect(() => load(source)).toThrow(reason);
+});
+
+test.each(['max<T>(x:number,y:number):number', 'min(x:number,y:number):boolean', 'max(x:number,y?:number):number'])(
+  'rejects incompatible Math intrinsic %s',
+  (signature) => {
+    expect(() => load('interface Math {\n/** @intrinsic */ ' + signature + ' }')).toThrow('Invalid Math intrinsic');
+  },
+);
+
+test('accepts a binary Math intrinsic with two required numeric arguments', () => {
+  const math = load('interface Math {\n/** @intrinsic */ max(x:number,y:number):number }').get('Math');
+  expect(math?.intrinsics).toEqual(new Set(['max']));
+});
