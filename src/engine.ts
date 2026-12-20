@@ -545,11 +545,16 @@ class Execution {
   }
 
   private loop(stmt: Extract<Stmt, { kind: 'while' }>, env: Env, path: Bool): Bool {
-    const { test, body, decreases, invariants } = stmt;
+    const { test, body, decreases, invariants, inferred } = stmt;
+    const note = (key: keyof typeof inferred) => (inferred[key] ? ' (inferred ' + inferred[key] + ')' : '');
     const establish = (scope: Env, guard: Bool, message: string) => {
       for (const inv of invariants) {
         const check = predicate(this.expr(inv, scope, guard), inv.loc);
-        this.queries.push({ loc: inv.loc, message, formula: guard.and(check.not()) });
+        this.queries.push({
+          loc: inv.loc,
+          message: message + note('invariant'),
+          formula: guard.and(check.not()),
+        });
         guard = guard.and(check);
       }
     };
@@ -589,7 +594,7 @@ class Execution {
       throw new Unsupported(decreases.loc, 'Expected integer loop measure');
     this.queries.push({
       loc: decreases.loc,
-      message: 'Loop measure may be negative',
+      message: 'Loop measure may be negative' + note('decreases'),
       formula: running.and(before.z.lt(0)),
     });
     const next = new Map(env);
@@ -601,7 +606,7 @@ class Execution {
     if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
     this.queries.push({
       loc: decreases.loc,
-      message: 'Loop measure did not strictly decrease',
+      message: 'Loop measure did not strictly decrease' + note('decreases'),
       formula: end.and(after.z.ge(before.z)),
     });
     return path.and(condition.not());
