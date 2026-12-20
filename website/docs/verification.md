@@ -71,18 +71,9 @@ This comparison draws on the [Rattle guide](https://github.com/anthropics/rattle
 
 Two dedicated APIs check control flow beyond ordinary synchronous contracts. [`verifyCleanup`](https://github.com/bhouston/rattlescript/blob/main/tests/cleanup.test.ts) checks a single resource across normal exits, throws and finalizers. [`verifyAsync`](#check-an-async-task) considers interference at explicit suspension points. Neither establishes an ownership guarantee for arbitrary callbacks.
 
-### Which gaps matter for Three.js?
+### An example from Three.js
 
 A passing formula contract can miss a geometric error. In the [Three.js audit](https://github.com/bhouston/rattlescript/blob/main/threejs-formal-verification.md), `Sphere.containsPoint` accepts a distant point when both squared quantities overflow. An independent coordinate bound exposes the error. The solver checks the contract, while Node replay confirms the behavior of the actual method.
-
-The most useful next steps would make the following checks available to ordinary callers. Each proposal includes a failure that should block verification.
-
-| Priority | Extend                                                                      | Acceptance test                                                                                                                                                           |
-| -------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1        | Compose mutation permissions and type invariants across helpers and modules | Check a box method that assigns through a nested target. Reject a write that reaches a live input through an alias or violates a class invariant.                         |
-| 2        | Use numerical error bounds in method postconditions                         | Prove a finite center within an explicit tolerance on a justified domain. Reject overflowing point boxes and tiny spans lost to rounding.                                 |
-| 3        | Combine layout arithmetic, quantified ranges and effects                    | Prove a strided write preserves every untouched element. Reject an incomplete final vertex, a neighboring write and an overlapping view that invalidates an earlier fact. |
-| 4        | Check more automated proofs independently                                   | Recheck a generated proof after changing one premise. Reject stale evidence and report unsupported proof steps explicitly.                                                |
 
 For the detailed comparison and executable examples, see the [Rattle capability audit](https://github.com/bhouston/rattlescript/blob/main/docs/comparisons/rattle.md). To measure adoption, use the [Three.js coverage report](classes.md#check-threejs-contracts).
 
