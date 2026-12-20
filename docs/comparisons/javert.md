@@ -1,6 +1,6 @@
 # ProofScript and JaVerT
 
-When a method copies a coordinate, checking the value it assigns answers only half the question. Will JavaScript allow the assignment? [JaVerT’s 2018 verification toolchain](https://gillianplatform.github.io/publications/javert.html) gives developers a way to express why a property write succeeds. ProofScript could make the same question easier to review while keeping its existing JSDoc contracts.
+When a method copies a coordinate, checking the value it assigns answers only half the question. Will JavaScript allow the assignment? [JaVerT’s 2018 verification toolchain](https://gillianplatform.github.io/publications/javert.html) gives developers a way to express why a property write succeeds. ProofScript now provides [assertDataFields](../../src/index.ts) to check a sufficient condition for ordinary objects in library tests.
 
 ## Two identical reads, two different writes
 
@@ -33,6 +33,6 @@ That precision takes work. Developers must supply predicates describing the rele
 
 ## Action items for ProofScript
 
-1. **Clarify the receiver contract.** Document an own writable data property as a sufficient condition for this write on ordinary objects. Add a Node regression test covering both receivers above and an own read-only property.
-2. **Report which fields need write access.** Add opt-in metadata to isolated verification. Test that a wrapper calling `this.copy(other)` reports a write to `this.x` and a read of `other.x`, even when the arguments may alias.
-3. **Check those requirements in library tests.** Offer an optional helper for ordinary objects using `Object.getOwnPropertyDescriptor`. Accept the first receiver, flag the second as outside the supported shape, and reject accessors without invoking them. Keep proxies outside its guarantees.
+1. **Done** · **Clarify the receiver contract.** Document an own writable data property as a sufficient condition for this write on ordinary objects. Add a Node regression test covering both receivers above and an own read-only property. The [receiver tests](../../tests/data-fields.test.ts) exercise assignment on all three shapes.
+2. **Open** · **Report which fields need write access.** Add opt-in metadata to isolated verification. Test that a wrapper calling `this.copy(other)` reports a write to `this.x` and a read of `other.x`, even when the arguments may alias. Callers still supply field lists manually. The verifier needs to collect and propagate read and write requirements across calls.
+3. **Done** · **Check those requirements in library tests.** Offer an optional helper for ordinary objects using `Object.getOwnPropertyDescriptor`. Accept the first receiver, flag the second as outside the supported shape, and reject accessors without invoking them. Keep proxies outside its guarantees. [assertDataFields](../../src/index.ts) checks descriptors, and the [tests](../../tests/data-fields.test.ts) confirm that neither getter nor setter runs.
