@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, reviewContracts } from '../src/verify.js';
+import { compile, reviewContracts } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-lemma-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

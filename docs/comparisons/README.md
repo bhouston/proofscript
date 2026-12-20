@@ -51,7 +51,7 @@ RattleScript JSDoc    @ensures lower: implies(x < low, result === low)
 
 [Dafny’s implication operator](https://dafny.org/dafny/DafnyRef/DafnyRef) lets the author write the triggering case directly. RattleScript now accepts the same condition in `implies`. A failed JSDoc guarantee can identify the clause as `lower`.
 
-The translation needs care. Lower `implies(a, b)` to `!a || b` so the verifier checks an indexed read in `b` only when `a` holds. A normal JavaScript function evaluates both arguments first. Also, rewriting `!(x < low)` as `x >= low` changes the answer for `NaN`. Keep the logical negation in [floating-point mode](../../website/docs/numbers.md#check-floating-point-code).
+The translation needs care. Lower `implies(a, b)` to `!a || b` so the verifier checks an indexed read in `b` only when `a` holds. A normal JavaScript function evaluates both arguments first. Also, rewriting `!(x < low)` as `x >= low` changes the answer for `NaN`. Keep the logical negation in [floating-point mode](../../packages/docs/docs/numbers.md#check-floating-point-code).
 
 ## What would a deeper check catch?
 
@@ -72,7 +72,7 @@ TheoremTS finished sooner on three small TypeScript checks on one Apple M3. Thes
 Here is the complete RattleScript input.
 
 ```ts
-import { ensures } from 'rattlescript';
+import { ensures } from '@rattlescript/core';
 export function clip(x: number): number {
   ensures((result: number) => 0 <= result && result <= 10);
   if (x < 0) return 0;
@@ -85,7 +85,7 @@ For [TheoremTS](https://github.com/theoremts/theorem#writing-contracts), import 
 
 To reproduce, use Node 26.3.0 on arm64, RattleScript at `ed6c78f` with `z3-solver` 5.5.0 and `theoremts-cli` 0.11.0 with `z3-solver` 4.16.0. Run the built files directly with `node dist/cli.js check file.ts` and `node node_modules/theoremts-cli/dist/index.js verify --strict file.ts` in the corresponding projects. For each workload, alternate which tool goes first, run sequentially, discard two warm-ups per tool and time ten runs each with a monotonic clock through process exit, capturing output. Round each sample to milliseconds before computing the median.
 
-This measures the feedback delay for these examples. It cannot isolate solver speed or establish an overall winner among eight tools. The small increase from one to twenty functions makes it worth measuring repeated edits in a single process. [Verification sessions](../../src/incremental.ts) now reuse successful proofs in memory. In a separate local experiment on the fork’s `MathUtils.js` in isolated float64 mode, the initial check took 1,947 ms and an unchanged check took 47 ms. Changing the lower endpoint guarantee rechecked one function, reused seven and reported the deliberate error in 703 ms. These are individual API observations from the first implementation wave, separate from the CLI medians above.
+This measures the feedback delay for these examples. It cannot isolate solver speed or establish an overall winner among eight tools. The small increase from one to twenty functions makes it worth measuring repeated edits in a single process. [Verification sessions](../../packages/core/src/incremental.ts) now reuse successful proofs in memory. In a separate local experiment on the fork’s `MathUtils.js` in isolated float64 mode, the initial check took 1,947 ms and an unchanged check took 47 ms. Changing the lower endpoint guarantee rechecked one function, reused seven and reported the deliberate error in 703 ms. These are individual API observations from the first implementation wave, separate from the CLI medians above.
 
 On the pinned Three.js fork (`ff0605d`), four new sessions in one Node 26.3.0 process checked `src/math/Vector2.js` with `{ isolated: true, numericMode: 'float64' }` at RattleScript `32c5108`. The initial calls took 1,484, 896, 811 and 753 ms for 46 functions each. Immediate repeats took 149, 92, 111 and 89 ms respectively and reused all 46 proofs. These local timings include frontend work. Only the first session paid process-wide initialization costs.
 

@@ -1,4 +1,4 @@
-import { ensures, requires } from 'rattlescript';
+import { ensures, requires } from '@rattlescript/core';
 
 // Multiply two 8-bit channel values before normalization. The verifier
 // assumes safe integer inputs and checks that each intermediate stays safe.

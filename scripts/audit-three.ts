@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { compile, verifyWithEvidence } from '../src/verify.js';
+import { compile, verifyWithEvidence } from '@rattlescript/core';
 
 const math = resolve('submodules/three.js/src/math');
 const load = (name: string) => import(pathToFileURL(join(math, name + '.js')).href);

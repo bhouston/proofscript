@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { expect, test } from 'vitest';
 
-const cli = ['--import', 'tsx', 'src/cli.ts'];
+const cli = ['--import', 'tsx', 'packages/cli/src/cli.ts'];
 
 const run = (...args: string[]) => execFileSync(process.execPath, [...cli, ...args], { encoding: 'utf8' });
 

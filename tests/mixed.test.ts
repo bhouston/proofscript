@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify, verifyWithTests } from '../src/verify.js';
+import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 const literal = (x: number) => (Object.is(x, -0) ? '-0' : String(x));
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-mixed-'));
@@ -131,7 +131,7 @@ test('combines integer bounds, quantified float data and checked indexing', asyn
 test('checks TypeScript type imports and JSDoc annotations without global flags', async () => {
   const ts = fixture(
     `
-    import type { int as Index, float64, float32 } from 'rattlescript';
+    import type { int as Index, float64, float32 } from '@rattlescript/core';
     export function adjust(index:Index,gain:float64):float32{return Math.fround(index*gain);}
     export function bad(x:float64):Index{return x;}
   `,
@@ -139,14 +139,14 @@ test('checks TypeScript type imports and JSDoc annotations without global flags'
   );
   const js = fixture(
     `/**
-   * @param {import('rattlescript').int} i
+   * @param {import('@rattlescript/core').int} i
    * @param {number} gain
-   * @returns {import('rattlescript').float32}
+   * @returns {import('@rattlescript/core').float32}
    */
   export function adjust(i,gain){return Math.fround(i*gain);}
   /**
    * @param {number} x
-   * @returns {import('rattlescript').int}
+   * @returns {import('@rattlescript/core').int}
    */
   export function bad(x){return x;}
   `,
@@ -172,7 +172,9 @@ test('numeric defaults are local and overridden by explicit types', async () => 
   expect(report.diagnostics[0].counterexample?.x).toBe('NaN');
   expect((await verify([file], { numericMode: 'mixed' })).verified).toEqual(['bounded']);
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'check', ...args, file], { encoding: 'utf8' });
+    spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', ...args, file], {
+      encoding: 'utf8',
+    });
   expect(run('--mixed', '--float64').status).toBe(2);
   expect(JSON.parse(run('--mixed', '--json').stdout).verified).toEqual(['bounded']);
 });
@@ -221,7 +223,7 @@ test('checks binary32 boundary values against JavaScript and preserves signed di
 test('generated tests retain Object.is and signed integer zeros across promotions', async () => {
   const file = fixture(
     `
-  import {ensures,type int,type float64} from 'rattlescript';
+  import {ensures,type int,type float64} from '@rattlescript/core';
   export function zero(x:int):float64{
     ensures((result:number)=>!Object.is(result,-0));
     return x;

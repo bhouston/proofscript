@@ -303,6 +303,7 @@ From the RattleScript repository root, use the pinned submodule and run the sour
 ```sh
 git-dedup submodule update --init --depth 1 submodules/three.js
 pnpm install --frozen-lockfile
+pnpm build
 pnpm check:three
 pnpm check --isolated --float64 submodules/three.js/src/math/Triangle.js
 ```

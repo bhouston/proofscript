@@ -3,8 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deepStrictEqual } from 'node:assert';
 import { pathToFileURL } from 'node:url';
-import { assertDataFields } from '../src/index.js';
-import { verify, verifyWithAssumptions } from '../src/verify.js';
+import { assertDataFields, verify, verifyWithAssumptions } from '@rattlescript/core';
 
 // Replace the formula contract with independent expected values. Separate
 // queries let the solver propagate the exact inputs before bit-blasting.

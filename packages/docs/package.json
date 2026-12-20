@@ -1,0 +1,16 @@
+{
+  "name": "@rattlescript/docs",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "docusaurus build",
+    "dev": "docusaurus start --port 4000"
+  },
+  "dependencies": {
+    "@clidoc/docusaurus": "^1.1.3",
+    "@docusaurus/core": "^3.10.2",
+    "@docusaurus/preset-classic": "^3.10.2",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  }
+}

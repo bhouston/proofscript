@@ -4,6 +4,6 @@ coverage/
 .DS_Store
 *.tgz
 build/
-website/.docusaurus/
-website/docs/cli/
-website/rattlescript.json
+packages/docs/.docusaurus/
+packages/docs/docs/cli/
+packages/docs/rattlescript.json

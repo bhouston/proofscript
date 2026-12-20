@@ -3,7 +3,7 @@ import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { verify, type Report } from '../src/verify.js';
+import { verify, type Report } from '@rattlescript/core';
 
 const math = (path: string) => path.startsWith('math' + sep);
 

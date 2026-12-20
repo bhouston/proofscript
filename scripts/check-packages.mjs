@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const cwd = mkdtempSync(join(tmpdir(), 'rattlescript-pack-'));
+const run = (command, args) => execFileSync(command, args, { cwd, encoding: 'utf8' });
+const manifest = (name) => JSON.parse(readFileSync(join(cwd, 'node_modules/@rattlescript', name, 'package.json')));
+try {
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
+  const tarballs = ['core', 'cli'].map((name) => {
+    const folder = resolve('packages', name);
+    execFileSync('pnpm', ['--dir', folder, 'pack', '--pack-destination', cwd]);
+    const { version } = JSON.parse(readFileSync(join(folder, 'package.json')));
+    return join(cwd, 'rattlescript-' + name + '-' + version + '.tgz');
+  });
+  // Install outside the workspace so missing files and undeclared dependencies surface.
+  const install = (tarball) => run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball]);
+  install(tarballs[0]);
+  const core = manifest('core');
+  copyFileSync('examples/discount.js', join(cwd, 'discount.js'));
+  copyFileSync('examples/platform/buffer.rts', join(cwd, 'buffer.rts'));
+  run(process.execPath, [
+    '--input-type=module',
+    '-e',
+    `
+    import assert from 'node:assert/strict';
+    import { verify, compile } from '@rattlescript/core';
+    const report = await verify(['discount.js']);
+    assert.deepEqual(report.verified, ['discount']);
+    const result = await compile(['buffer.rts'], { contracts: ['node'] });
+    assert.deepEqual(result.diagnostics, []);
+    assert.equal(result.outputs.length, 1);
+  `,
+  ]);
+  install(tarballs[1]);
+  const cli = manifest('cli');
+  assert.equal(cli.version, core.version);
+  assert.equal(cli.dependencies['@rattlescript/core'], core.version);
+  const bin = join(cwd, 'node_modules/.bin/rattlescript');
+  assert.equal(run(bin, ['--version']).trim(), core.version);
+  assert.deepEqual(JSON.parse(run(bin, ['check', '--json', 'discount.js'])).verified, ['discount']);
+  assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['rattlescript build']);
+  console.log('Verified both packed packages at version ' + core.version);
+} finally {
+  rmSync(cwd, { recursive: true, force: true });
+}

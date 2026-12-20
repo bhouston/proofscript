@@ -35,8 +35,9 @@ jobs:
         run: pnpm exec oxfmt --check .
       - run: pnpm test --coverage
       - run: pnpm check:three
-      - run: node dist/cli.js check examples/*.ts examples/*.js
-      - run: node dist/cli.js build --contracts es,dom,node examples/native/*.rts examples/platform/*.rts
-      - run: node dist/cli.js build --float64 examples/float64/*.rts
-      - run: pnpm pack --dry-run
+      - run: node packages/cli/dist/cli.js check examples/*.ts examples/*.js
+      - run: node packages/cli/dist/cli.js build --contracts es,dom,node examples/native/*.rts examples/platform/*.rts
+      - run: node packages/cli/dist/cli.js build --float64 examples/float64/*.rts
+      - run: pnpm test:release
+      - run: pnpm package:check
       - run: pnpm docs:build
