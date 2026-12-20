@@ -1,10 +1,17 @@
 #!/usr/bin/env node
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { relative, join } from 'node:path';
-import { compile, reviewContracts, verify as verifySources, verifyWithTests, type Options } from './verify.js';
+import {
+  compile,
+  verifyWithAssumptions,
+  reviewContracts,
+  verify as verifySources,
+  verifyWithTests,
+  type Options,
+} from './verify.js';
 
 const usage =
-  'Usage: proofscript check [--review] [--isolated] [--json] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--checked-exports] [--outDir dir] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts> ...';
+  'Usage: proofscript check [--assumptions|--review] [--isolated] [--json] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--checked-exports] [--outDir dir] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts> ...';
 const [command, ...args] = process.argv.slice(2);
 const build = command === 'build';
 const checkedExports = build && args.includes('--checked-exports');
@@ -24,13 +31,16 @@ const contractIndex = args.indexOf('--contracts');
 const packs = contractIndex < 0 ? [] : args.splice(contractIndex, 2)[1]?.split(',');
 const inlineIndex = args.indexOf('--inline-calls');
 if (inlineIndex >= 0) args.splice(inlineIndex, 1);
-const json = args.includes('--json');
+const audit = args.includes('--assumptions');
+const json = audit || args.includes('--json');
 const numericMode = args.includes('--mixed') ? 'mixed' : args.includes('--float64') ? 'float64' : 'safe-integer';
 const paths = args.filter(
-  (arg) => arg !== '--isolated' && arg !== '--json' && arg !== '--float64' && arg !== '--mixed',
+  (arg) =>
+    arg !== '--assumptions' && arg !== '--isolated' && arg !== '--json' && arg !== '--float64' && arg !== '--mixed',
 );
 if (command === '--help' || command === '-h') {
   console.log(usage);
+  console.log('  check --assumptions  Include proof inputs and trusted declarations in JSON');
   console.log('  check --review  Check alternative return values against verified contracts');
   console.log('  check --gen-tests file.test.mjs  Save concrete postcondition failures as Node tests');
 } else if (
@@ -41,6 +51,7 @@ if (command === '--help' || command === '-h') {
   !dir ||
   !packs ||
   packs.includes('') ||
+  (audit && (testIndex >= 0 || reviewIndex >= 0)) ||
   (build && json) ||
   !paths.length ||
   paths.some((path) => path.startsWith('-'))
@@ -55,7 +66,11 @@ if (command === '--help' || command === '-h') {
       contracts: packs,
       inlineCalls: inlineIndex >= 0,
     };
-    const report = build ? await compile(paths, { ...options, checkedExports }) : await verify(paths, options);
+    const report = build
+      ? await compile(paths, { ...options, checkedExports })
+      : audit
+        ? await verifyWithAssumptions(paths, options)
+        : await verify(paths, options);
     if ('outputs' in report && Array.isArray(report.outputs) && report.outputs.length) {
       mkdirSync(dir, { recursive: true });
       for (const output of report.outputs) {
@@ -73,7 +88,17 @@ if (command === '--help' || command === '-h') {
     const review = 'review' in report && Array.isArray(report.review) ? report.review : undefined;
     if (json) {
       console.log(
-        JSON.stringify({ verified: report.verified, diagnostics: report.diagnostics, review, generation }, null, 2),
+        JSON.stringify(
+          {
+            verified: report.verified,
+            diagnostics: report.diagnostics,
+            review,
+            generation,
+            assumptions: 'assumptions' in report ? report.assumptions : undefined,
+          },
+          null,
+          2,
+        ),
       );
     } else {
       for (const name of report.verified) console.log('✓ ' + name);

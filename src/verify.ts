@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { declarationIndex, collectAssumptions, type Assumptions } from './assumptions.js';
 import { ProofPass } from './incremental.js';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,7 @@ import { regressionCase, replayPath } from './regression.js';
 import { solve } from './engine.js';
 import type { ReviewCase } from './review.js';
 import type { Diagnostic, Fn, Report } from './ir.js';
+export type { Assumptions } from './assumptions.js';
 export type { ReviewCase } from './review.js';
 export type { Diagnostic, Report } from './ir.js';
 
@@ -77,6 +79,13 @@ export async function verify(paths: string[], config: Options = {}): Promise<Rep
   return { verified, diagnostics };
 }
 
+/** List proof inputs for each verified function, including its dependencies. */
+export async function verifyWithAssumptions(paths: string[], config: Options = {}) {
+  const assumptions: Assumptions[] = [];
+  const { verified, diagnostics } = await analyze(paths, false, config, { assumptions });
+  return { verified, diagnostics, assumptions };
+}
+
 /** Reuse successful proofs from the previous completed edit in this session. */
 export function createVerificationSession() {
   let previous: { options: Options; proofs: ProofPass['next'] } | undefined;
@@ -136,7 +145,9 @@ async function analyze(
     tests,
     pass,
     review,
+    assumptions,
   }: {
+    assumptions?: Assumptions[];
     tests?: { file: string; cases: string[]; reasons: { diagnostic: number; reason: string }[] };
     pass?: ProofPass;
     review?: ReviewCase[];
@@ -218,15 +229,15 @@ async function analyze(
   const program = ts.createProgram([...files, ...definitions], options, host);
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
-  const libs = loadLibraries(
-    definitions.map((path) => {
-      const source = program.getSourceFile(path);
-      if (!source) throw new Error('Cannot read contract pack ' + path);
-      const problem = program.getSyntacticDiagnostics(source)[0];
-      if (problem) throw new Error(path + ' ' + diagnostic(problem).message);
-      return source;
-    }),
-  );
+  const declarations = definitions.map((path) => {
+    const source = program.getSourceFile(path);
+    if (!source) throw new Error('Cannot read contract pack ' + path);
+    const problem = program.getSyntacticDiagnostics(source)[0];
+    if (problem) throw new Error(path + ' ' + diagnostic(problem).message);
+    return source;
+  });
+  const libs = loadLibraries(declarations);
+  const trustedIndex = assumptions && declarationIndex(declarations);
   const guarded = new Map<string, Fn[]>();
   for (const group of groups(program, files)) {
     const sources: ts.SourceFile[] = [];
@@ -258,18 +269,23 @@ async function analyze(
       sources.push(source);
     }
     if (sources.length !== group.length) continue;
-    const { functions, diagnostics } = lower(sources, checker, libs, float64, mode === 'mixed');
+    const { functions, diagnostics, signatures } = lower(sources, checker, libs, float64, mode === 'mixed');
     if (diagnostics.length) {
       report.diagnostics.push(...diagnostics);
       continue;
     }
     const checked = await solve(functions, config, { pass, review });
     if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);
-    report.verified.push(
-      ...checked.verified.map((name) =>
-        config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name,
-      ),
-    );
+    const display = (name: string) =>
+      config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
+    report.verified.push(...checked.verified.map(display));
+    if (assumptions && trustedIndex) {
+      for (const item of collectAssumptions(checked.verified, signatures, libs, trustedIndex, !!config.isolated)) {
+        const parsed = native.get(item.file) ?? js.get(item.file);
+        const { file, line, column } = parsed?.original({ ...item, message: '' }) ?? item;
+        assumptions.push({ ...item, file, line, column, name: display(item.name), callees: item.callees.map(display) });
+      }
+    }
     report.diagnostics.push(...checked.diagnostics);
     if (tests) for (const d of checked.diagnostics) targets.set(d, functions);
   }

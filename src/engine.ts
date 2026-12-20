@@ -967,9 +967,10 @@ class Execution {
 }
 
 // Specification functions can be referenced from any contract.
-function dependencies(fn: Fn) {
+export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
   const calls = new Map<string, Location>();
   function expr(e: Expr) {
+    visit?.(e);
     switch (e.kind) {
       case 'external':
       case 'math':
@@ -1016,7 +1017,7 @@ function dependencies(fn: Fn) {
       expr(s.test);
       s.yes.forEach(stmt);
       s.else.forEach(stmt);
-    } else if (s.kind === 'external') s.args.forEach(expr);
+    } else if (s.kind === 'external') expr(s);
     else expr(s.expr);
   }
   fn.requires.forEach(expr);

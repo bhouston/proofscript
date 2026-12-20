@@ -34,7 +34,7 @@ export interface ExternalCall {
 }
 export type Expr = { loc: Location } & (
   | ExternalCall
-  | { kind: 'literal'; value: bigint | boolean | number; floating?: boolean }
+  | { kind: 'literal'; value: bigint | boolean | number; floating?: boolean; intrinsic?: string }
   | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr }
   | { kind: 'var'; name: string }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
