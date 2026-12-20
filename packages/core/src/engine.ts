@@ -8,7 +8,7 @@ import * as fp from './float64.js';
 import type { Options, QueryTiming } from './verify.js';
 import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
-import { isArray } from './ir.js';
+import { isArray, type ArraySort } from './ir.js';
 import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import { init, type Context, type Bool, type Arith, type Model, type FP } from 'z3-solver';
 
@@ -47,7 +47,9 @@ function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
 }
 type Env = Map<string, Term>;
-type Exit = { path: Bool; result: Term; fields?: Term[] };
+// A dense array value: its length and a pure read for any in-bounds index.
+type ArrayValue = { length: Arith; sort: 'number' | 'bigint' | 'float64' | 'float32'; read: (index: Arith) => Term };
+type Exit = { path: Bool; result: Term; fields?: Term[]; array?: ArrayValue };
 /** One successful query recorded by {@link verifyWithEvidence}. */
 export interface GoalEvidence extends Location {
   /** Assumption groups sufficient to rule out a violation. Absent on satisfiability checks. */
@@ -125,10 +127,7 @@ function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term
 // subexpression is evaluated, including short-circuiting in contracts.
 class Execution {
   private queries: (Query | Assumption)[] = [];
-  private arrays = new Map<
-    string,
-    { length: Arith; sort: 'number' | 'bigint' | 'float64' | 'float32'; read: (index: Arith) => Term }
-  >();
+  private arrays = new Map<string, ArrayValue>();
   // One immutable sequence per receiver. Range projection stays inside
   // quantifiers and keeps two reads at equal offsets consistent.
   private cells = new Map<string, (index: Arith) => Arith>();
@@ -192,6 +191,155 @@ class Execution {
       });
     }
     return { sort, z, negativeZero };
+  }
+
+  // An unconstrained dense array of the given sort. Number cells are
+  // projected to safe integers pointwise, including under quantifiers.
+  private freshArray(sort: ArraySort, name: string, length: Arith): ArrayValue {
+    // Z3's sort() constructs a logical sort, unrelated to Array.prototype.sort.
+    // oxlint-disable-next-line unicorn/no-array-sort
+    const intSort = this.ctx.Int.sort();
+    if (sort === 'float64[]' || sort === 'float32[]') {
+      const values = this.ctx.Array.const('cells' + name, intSort, this.ctx.Float.sort64());
+      return {
+        length,
+        sort: sort === 'float32[]' ? 'float32' : 'float64',
+        read: (index) => fp.floating(sort === 'float32[]' ? fp.fround(values.select(index)) : values.select(index)),
+      };
+    }
+    const values = this.ctx.Array.const('cells' + name, intSort, intSort);
+    // oxlint-disable-next-line unicorn/no-array-sort
+    const signs = this.ctx.Array.const('signs' + name, intSort, this.ctx.Bool.sort());
+    return {
+      length,
+      sort: sort === 'bigint[]' ? 'bigint' : 'number',
+      read: (index) => {
+        const raw = values.select(index);
+        if (sort === 'bigint[]') return { sort: 'bigint', z: raw };
+        const value = this.ctx.If(safe(raw), raw, this.ctx.Int.val(0));
+        return { sort: 'number', z: value, negativeZero: value.eq(0).and(signs.select(index)) };
+      },
+    };
+  }
+
+  // Evaluate an inline callback once at a fresh index. Its obligations are
+  // checked for every in-bounds index. The body must be a pure function of
+  // that index, so no assumptions may be introduced while evaluating it.
+  private callback(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool) {
+    const array = this.arrays.get(e.name);
+    if (!array) throw new Unsupported(e.loc, 'Expected an array binding');
+    if (this.quantifierDepth >= 8 || ++this.quantifiers > 64)
+      throw new Unsupported(e.loc, 'Quantifier budget exceeded');
+    this.quantifierDepth++;
+    const first = this.queries.length;
+    const index = this.ctx.Int.const('bound' + this.fresh++);
+    const range = index.ge(0).and(index.lt(array.length));
+    const scope = new Map(env).set(e.element, array.read(index));
+    if (e.position) scope.set(e.position, { sort: 'number', z: index });
+    const body = this.expr(e.body, scope, path.and(range));
+    this.quantifierDepth--;
+    for (let i = first; i < this.queries.length; i++) {
+      if ('assume' in this.queries[i]!) throw new Unsupported(e.loc, 'Impure array callback');
+    }
+    return { array, index, range, body };
+  }
+
+  private isArrayExpr(e: Expr) {
+    return (
+      e.kind === 'array' ||
+      e.kind === 'elements' ||
+      (e.kind === 'iterate' && e.method === 'map') ||
+      (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
+    );
+  }
+
+  private arrayValue(e: Expr, env: Env, path: Bool): ArrayValue {
+    switch (e.kind) {
+      case 'array': {
+        const value = this.arrays.get(e.name);
+        if (!value) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
+        return value;
+      }
+      case 'elements': {
+        const sort = e.sort.slice(0, -2) as ArrayValue['sort'];
+        const values = e.values.map((x) => this.expr(x, env, path));
+        const fallback = this.symbol(this.termSort(sort), 'element' + this.fresh++);
+        return {
+          length: this.ctx.Int.val(values.length),
+          sort,
+          read: (index) =>
+            values.reduceRight((rest, value, i) => select(this.ctx, index.eq(i), value, rest, e.loc), fallback),
+        };
+      }
+      case 'iterate': {
+        if (e.method !== 'map' || !e.sort) break;
+        const { array, index, body } = this.callback(e, env, path);
+        const sort = e.sort.slice(0, -2) as ArrayValue['sort'];
+        if (body.sort !== this.termSort(sort)) throw new Unsupported(e.loc, 'Incorrect map element type');
+        // Each element is the callback body at that index. Substitution keeps
+        // reads quantifier-free and exact for every in-bounds index.
+        return {
+          length: array.length,
+          sort,
+          read: (at) => {
+            const replace = <T extends Bool | Arith | FP>(t: T) => this.ctx.substitute(t, [index, at]) as T;
+            if (body.sort === 'float64') return fp.floating(replace(body.z));
+            if (body.sort === 'boolean') return bool(replace(body.z));
+            return {
+              sort: body.sort,
+              z: replace(body.z),
+              negativeZero: body.negativeZero && replace(body.negativeZero),
+            };
+          },
+        };
+      }
+      case 'call': {
+        const { array } = this.call(e, env, path);
+        if (array) return array;
+      }
+    }
+    throw new Unsupported(e.loc, 'Expected an array value');
+  }
+
+  private call(e: Extract<Expr, { kind: 'call' }>, env: Env, path: Bool): { result: Term; array?: ArrayValue } {
+    const { loc } = e;
+    const evaluate = (x: Expr) => this.expr(x, env, path);
+    const fn = this.functions.find((f) => f.name === e.name);
+    if (!fn) throw new Unsupported(loc, 'Unknown function ' + e.name);
+    // Evaluate all arguments in caller scope before rebinding array names.
+    const caller = this.arrays;
+    const arrays: typeof caller = new Map();
+    const args = e.args.map((x, i): Term => {
+      const param = fn.params[i];
+      if (!param || !isArray(param.sort)) return evaluate(x);
+      const value = x.kind === 'var' ? caller.get(x.name) : undefined;
+      if (!value || value.sort + '[]' !== param.sort) throw new Unsupported(x.loc, 'Incorrect array argument');
+      arrays.set(param.name, value);
+      return { sort: 'number', z: value.length };
+    });
+    // Arguments belong to the caller. Only calls in the callee consume
+    // another level, even when the callee itself has no postconditions.
+    this.callDepth++;
+    this.arrays = arrays;
+    try {
+      if (fn.spec) {
+        const statement = fn.body[0];
+        if (fn.body.length !== 1 || statement?.kind !== 'return')
+          throw new Unsupported(loc, 'Expected a single specification expression');
+        const scope: Env = new Map(fn.params.map((p, i) => [p.name, args[i]!]));
+        return { result: this.expr(statement.expr, scope, path) };
+      }
+      if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
+      const { result, output, array } = this.invoke(fn, args, path, loc);
+      if (fn.fields) {
+        if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
+        fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
+      }
+      return { result, array };
+    } finally {
+      this.callDepth--;
+      this.arrays = caller;
+    }
   }
 
   private expr(e: Expr, env: Env, path: Bool): Term {
@@ -585,43 +733,38 @@ class Execution {
         return { sort: 'bigint', z };
       }
       case 'call': {
-        const fn = this.functions.find((f) => f.name === e.name);
-        if (!fn) throw new Unsupported(loc, 'Unknown function ' + e.name);
-        // Evaluate all arguments in caller scope before rebinding array names.
-        const caller = this.arrays;
-        const arrays: typeof caller = new Map();
-        const args = e.args.map((x, i): Term => {
-          const param = fn.params[i];
-          if (!param || !isArray(param.sort)) return evaluate(x);
-          const value = x.kind === 'var' ? caller.get(x.name) : undefined;
-          if (!value || value.sort + '[]' !== param.sort) throw new Unsupported(x.loc, 'Incorrect array argument');
-          arrays.set(param.name, value);
-          return { sort: 'number', z: value.length };
-        });
-        // Arguments belong to the caller. Only calls in the callee consume
-        // another level, even when the callee itself has no postconditions.
-        this.callDepth++;
-        this.arrays = arrays;
-        try {
-          if (fn.spec) {
-            const statement = fn.body[0];
-            if (fn.body.length !== 1 || statement?.kind !== 'return')
-              throw new Unsupported(loc, 'Expected a single specification expression');
-            const scope: Env = new Map(fn.params.map((p, i) => [p.name, args[i]!]));
-            return this.expr(statement.expr, scope, path);
-          }
-          if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
-          const { result, output } = this.invoke(fn, args, path, loc);
-          if (fn.fields) {
-            if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
-            fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
-          }
-          return result;
-        } finally {
-          this.callDepth--;
-          this.arrays = caller;
-        }
+        const { result, array } = this.call(e, env, path);
+        if (array) throw new Unsupported(loc, 'Bind an array result directly to a const or return it');
+        return result;
       }
+      case 'iterate': {
+        if (e.method === 'map') throw new Unsupported(loc, 'Bind a map result directly to a const or return it');
+        const { array, index, range, body } = this.callback(e, env, path);
+        const test = predicate(body, e.body.loc);
+        if (e.method === 'every') return bool(this.ctx.ForAll([index], range.implies(test)));
+        if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
+        // findIndex: the least matching index, or -1. This definition has
+        // exactly one solution for every array, so it can be assumed outright.
+        const found = this.ctx.Int.const('found' + this.fresh++);
+        const missing = found.eq(-1).and(this.ctx.ForAll([index], range.implies(test.not())));
+        const first = found
+          .ge(0)
+          .and(found.lt(array.length))
+          .and(
+            this.ctx.ForAll(
+              [index],
+              index
+                .ge(0)
+                .and(index.le(found))
+                .implies(test.eq(index.eq(found))),
+            ),
+          );
+        this.queries.push({ assume: missing.or(first) });
+        return { sort: 'number', z: found };
+      }
+      case 'array':
+      case 'elements':
+        throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
     }
   }
 
@@ -733,6 +876,15 @@ class Execution {
         this.external(stmt, env, path);
         continue;
       }
+      if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
+        const array = this.arrayValue(stmt.expr, env, path);
+        if (stmt.kind === 'const') {
+          this.arrays.set(stmt.name, array);
+          continue;
+        }
+        exits.push({ path, result: { sort: 'number', z: array.length }, array });
+        return this.ctx.Bool.val(false);
+      }
       const value = this.expr(stmt.expr, env, path);
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
@@ -819,12 +971,19 @@ class Execution {
     return result;
   }
 
-  private invoke(fn: Fn, args: Term[], path: Bool, call?: Location): { result: Term; output: Term[] } {
+  private invoke(
+    fn: Fn,
+    args: Term[],
+    path: Bool,
+    call?: Location,
+  ): { result: Term; output: Term[]; array?: ArrayValue } {
     const output: Term[] = [];
+    let array: ArrayValue | undefined;
     const loc = call ?? fn.loc;
     const entry = path;
     const postScope = (name: string, value: Term) => {
       const scope = new Map(env).set(name, value);
+      if (array) this.arrays.set(name, array);
       fn.fields?.forEach((field, i) => scope.set(name + '.' + field.name, output[i]));
       return scope;
     };
@@ -880,6 +1039,10 @@ class Execution {
       }
       const symbol = 'result' + this.fresh++;
       const result = this.symbol(this.termSort(fn.sort), symbol);
+      if (fn.arrayResult && result.sort === 'number') {
+        array = this.freshArray(fn.arrayResult, symbol, result.z);
+        this.queries.push({ assume: result.z.ge(0).and(result.z.le(0xffffffff)) });
+      }
       if (fn.sort === 'float32' && result.sort === 'float64')
         this.queries.push({
           source: { kind: 'callee', name: fn.name },
@@ -892,7 +1055,7 @@ class Execution {
         const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(test) });
       }
-      return { result, output };
+      return { result, output, array };
     }
     const exits: Exit[] = [];
     const fallthrough = this.block(fn.body, new Map(env), path, exits);
@@ -905,9 +1068,21 @@ class Execution {
       for (const exit of exits.slice(1)) term = select(this.ctx, exit.path, exit.fields![i], term, loc);
       output.push(term);
     });
+    array = exits[0].array;
     for (const exit of exits) {
       if (exit.result.sort !== this.termSort(fn.sort)) throw new Unsupported(loc, 'Incorrect return type');
-      if (exit !== exits[0]) result = select(this.ctx, exit.path, exit.result, result, loc);
+      if (!!exit.array !== !!fn.arrayResult) throw new Unsupported(loc, 'Incorrect return type');
+      if (exit === exits[0]) continue;
+      result = select(this.ctx, exit.path, exit.result, result, loc);
+      const [yes, no] = [exit.array, array];
+      if (yes && no) {
+        if (yes.sort !== no.sort) throw new Unsupported(loc, 'Incorrect return type');
+        array = {
+          length: result.z as Arith,
+          sort: yes.sort,
+          read: (index) => select(this.ctx, exit.path, yes.read(index), no.read(index), loc),
+        };
+      }
     }
     path = this.ctx.Or(...exits.map((exit) => exit.path));
     for (const post of fn.ensures) {
@@ -950,7 +1125,7 @@ class Execution {
     // Restrict their use to actual return paths, only if this call ran.
     if (call) this.queries.push({ assume: entry.implies(path) });
     this.measures.delete(group);
-    return { result, output };
+    return { result, output, array };
   }
 
   async check(fn: Fn, goals?: GoalEvidence[], tape?: ProofTape): Promise<Diagnostic | undefined> {
@@ -971,32 +1146,7 @@ class Execution {
         else path = path.and(bounds);
       }
       if (isArray(sort)) {
-        // Z3's sort() constructs a logical sort, unrelated to Array.prototype.sort.
-        // oxlint-disable-next-line unicorn/no-array-sort
-        const intSort = this.ctx.Int.sort();
-        if (sort === 'float64[]' || sort === 'float32[]') {
-          const values = this.ctx.Array.const('cells' + i, intSort, this.ctx.Float.sort64());
-          this.arrays.set(name, {
-            length: z,
-            sort: sort === 'float32[]' ? 'float32' : 'float64',
-            read: (index) => fp.floating(sort === 'float32[]' ? fp.fround(values.select(index)) : values.select(index)),
-          });
-        } else {
-          const values = this.ctx.Array.const('cells' + i, intSort, intSort);
-          // oxlint-disable-next-line unicorn/no-array-sort
-          const signs = this.ctx.Array.const('signs' + i, intSort, this.ctx.Bool.sort());
-          this.arrays.set(name, {
-            length: z,
-            sort: sort === 'bigint[]' ? 'bigint' : 'number',
-            read: (index) => {
-              const raw = values.select(index);
-              if (sort === 'bigint[]') return { sort: 'bigint', z: raw };
-              // Project pointwise, including under bounded quantifiers.
-              const value = this.ctx.If(safe(raw), raw, this.ctx.Int.val(0));
-              return { sort: 'number', z: value, negativeZero: value.eq(0).and(signs.select(index)) };
-            },
-          });
-        }
+        this.arrays.set(name, this.freshArray(sort, String(i), z));
         path = path.and(z.ge(0)).and(z.le(0xffffffff));
         return { sort: 'number', z };
       }
@@ -1206,6 +1356,12 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
         expr(e.lower);
         expr(e.upper);
         expr(e.body);
+        break;
+      case 'iterate':
+        expr(e.body);
+        break;
+      case 'elements':
+        e.values.forEach(expr);
         break;
       case 'call':
         calls.set(e.name, e.loc);

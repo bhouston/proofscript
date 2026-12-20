@@ -113,6 +113,19 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
         record = true;
       }
     }
+    // A readonly array result such as `: readonly bigint[]`.
+    if (
+      !assertion &&
+      !loop &&
+      !record &&
+      resultType === ']' &&
+      tokens[i - 2]?.text === '[' &&
+      tokens[i - 4]?.text === 'readonly' &&
+      tokens[i - 5]?.text === ':'
+    ) {
+      resultType = input.slice(tokens[i - 4].start, tokens[i - 1].end);
+      record = true;
+    }
     if (
       !assertion &&
       !loop &&

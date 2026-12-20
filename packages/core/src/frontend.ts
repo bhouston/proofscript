@@ -15,7 +15,7 @@ import {
 import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
 import { isArray } from './ir.js';
-import type { Diagnostic, Expr, ExternalCall, Fn, Location, Param, Sort, Stmt } from './ir.js';
+import type { ArrayMethod, ArraySort, Diagnostic, Expr, ExternalCall, Fn, Location, Param, Sort, Stmt } from './ir.js';
 import { contractPack, type Libraries } from './library.js';
 import ts from 'typescript';
 
@@ -64,7 +64,7 @@ function primitive(type: ts.Type, node: ts.Node): Sort {
     found = ', found string. Strings are supported only as opaque values under --isolated';
   else if (name === 'Array' || name === 'ReadonlyArray')
     found = ts.isFunctionDeclaration(node)
-      ? ', found an array. Array results are unsupported'
+      ? ', found an array. Declare array results as readonly number[]'
       : ts.isParameter(node)
         ? name === 'Array'
           ? ', found a mutable array. Use readonly number[] or readonly bigint[]'
@@ -165,8 +165,11 @@ function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.TypeChe
   return policy.defaultSort;
 }
 
-function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, policy: Policy): Param['sort'] {
-  const annotation = param.type ?? ts.getJSDocType(param);
+function arraySort(
+  annotation: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): ArraySort | undefined {
   if (
     annotation &&
     ts.isTypeOperatorNode(annotation) &&
@@ -181,7 +184,18 @@ function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, 
       return sort === 'number' ? 'number[]' : 'float64[]';
     }
   }
-  return declared(primitive(checker.getTypeAtLocation(param), param), annotation, checker, policy);
+}
+
+function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, policy: Policy): Param['sort'] {
+  const annotation = param.type ?? ts.getJSDocType(param);
+  return (
+    arraySort(annotation, checker, policy) ??
+    declared(primitive(checker.getTypeAtLocation(param), param), annotation, checker, policy)
+  );
+}
+
+function elementSort(sort: ArraySort): Sort {
+  return sort.slice(0, -2) as Sort;
 }
 
 type Scope = Map<string, Param['sort']>;
@@ -354,6 +368,10 @@ function lowerBody(
   let inAssertion = false;
   let loopTest = false;
   let quantified = false;
+  // Inside an inline array callback. Only pure expressions are admitted.
+  let inCallback = false;
+  // Set by arrayValue for the one call that may produce an array result.
+  let arrayCall = false;
   const ghosts = new Set<ts.Symbol>();
   // Record values cannot escape. Only a direct field read on a known binding
   // can use one, including in the result parameter of a postcondition.
@@ -429,8 +447,132 @@ function lowerBody(
     return { kind: 'external', loc: location(call), receiver, spec, args };
   }
 
+  function arrayOf(sort: Sort, node: ts.Node): ArraySort {
+    if (sort === 'boolean') return fail(node, 'Array elements must be bigint or numeric');
+    return (sort + '[]') as ArraySort;
+  }
+
+  // Lower an inline pure arrow over a readonly dense array. The body is a
+  // single expression evaluated for every index, so its obligations are
+  // checked for all elements, including ones after a short-circuit.
+  function iterate(
+    node: ts.CallExpression,
+    scope: Scope,
+    name: string,
+    sort: ArraySort,
+    method: string,
+    target?: Sort,
+  ) {
+    const loc = location(node);
+    if (method === 'find')
+      fail(node, 'Array find is unsupported because its result can be undefined. Use findIndex and an indexed read');
+    if (!['every', 'some', 'findIndex', 'map'].includes(method))
+      fail(node, 'Unsupported array method ' + method + '. Expected every, some, findIndex or map');
+    const arrow = node.arguments[0];
+    if (
+      node.typeArguments ||
+      node.arguments.length !== 1 ||
+      !arrow ||
+      !ts.isArrowFunction(arrow) ||
+      arrow.modifiers?.length ||
+      arrow.typeParameters ||
+      arrow.parameters.length < 1 ||
+      arrow.parameters.length > 2
+    )
+      return fail(
+        node,
+        'Expected ' + method + '((x) => e) or ' + method + '((x, i) => e) with one inline arrow and no thisArg',
+      );
+    let body = arrow.body;
+    if (ts.isBlock(body)) {
+      const [only] = body.statements;
+      if (body.statements.length !== 1 || !only || !ts.isReturnStatement(only) || !only.expression)
+        return fail(body, 'Expected an arrow callback with an expression body or { return e; }');
+      body = only.expression;
+    }
+    const [element, position] = arrow.parameters.map((p) => {
+      const id = parameterName(p).text;
+      if (scope.has(id) || objects.has(id)) fail(p, 'Callback parameters cannot shadow a binding');
+      return id;
+    });
+    const inner = new Map(scope).set(element!, elementSort(sort));
+    if (position) inner.set(position, 'number');
+    const saved = [quantified, inCallback];
+    quantified = inCallback = true;
+    let value: Typed;
+    try {
+      const wanted = method === 'map' ? target : 'boolean';
+      value = expression(body, inner);
+      if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
+    } finally {
+      [quantified, inCallback] = saved;
+    }
+    const result = method === 'map' ? arrayOf(value.sort, body) : undefined;
+    const expr: Expr = {
+      kind: 'iterate',
+      loc,
+      method: method as ArrayMethod,
+      name,
+      element: element!,
+      ...(position && { position }),
+      body: value.expr,
+      ...(result && { sort: result }),
+    };
+    return { sort: result, expr };
+  }
+
+  // Array-valued expressions: a binding, a dense literal, map, or a call to a
+  // function with an array result. Returns undefined for anything else.
+  function arrayValue(
+    original: ts.Expression,
+    scope: Scope,
+    target?: ArraySort,
+  ): { sort: ArraySort; expr: Expr } | undefined {
+    let node = original;
+    while (ts.isParenthesizedExpression(node)) node = node.expression;
+    const loc = location(node);
+    let result: { sort: ArraySort; expr: Expr } | undefined;
+    if (ts.isIdentifier(node)) {
+      const sort = scope.get(node.text);
+      if (!isArray(sort)) return;
+      result = { sort, expr: { kind: 'array', loc, name: node.text } };
+    } else if (ts.isArrayLiteralExpression(node)) {
+      const values = node.elements.map((e) => {
+        if (ts.isSpreadElement(e) || ts.isOmittedExpression(e))
+          fail(e, 'Expected a dense array literal without spreads');
+        return expression(e, scope);
+      });
+      const sort = target ?? (values[0] ? arrayOf(values[0].sort, node) : undefined);
+      if (!sort) return fail(node, 'Annotate the element type of an empty array literal');
+      const converted = values.map((v, i) => convert(v, elementSort(sort), node.elements[i]!));
+      result = { sort, expr: { kind: 'elements', loc, sort, values: converted } };
+    } else if (
+      ts.isCallExpression(node) &&
+      !node.questionDotToken &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      !node.expression.questionDotToken &&
+      ts.isIdentifier(node.expression.expression) &&
+      node.expression.name.text === 'map'
+    ) {
+      const name = node.expression.expression.text;
+      const sort = scope.get(name);
+      if (!isArray(sort) || objects.has(name)) return;
+      const mapped = iterate(node, scope, name, sort, 'map', target && elementSort(target));
+      result = { sort: mapped.sort!, expr: mapped.expr };
+    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const sort = signatures.get(node.expression.text)?.fn.arrayResult;
+      if (!sort) return;
+      arrayCall = true;
+      result = { sort, expr: expression(node, scope).expr };
+    } else return;
+    if (target && result.sort !== target) fail(original, 'Expected readonly ' + target);
+    return result;
+  }
+
   function expression(node: ts.Expression, scope: Scope, lemmaStatement = false, bind?: string): Typed {
     const loc = location(node);
+    const wantArray = arrayCall;
+    arrayCall = false;
     const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope), fail);
     if (simple) return simple;
     if (
@@ -566,6 +708,12 @@ function lowerBody(
       const receiver = node.expression.expression;
       const name = receiver.text;
       const method = node.expression.name.text;
+      const receiverSort = scope.get(name);
+      if (isArray(receiverSort) && !objects.has(name)) {
+        if (method === 'map') fail(node, 'Bind a map result directly to a const or return it');
+        const { expr } = iterate(node, scope, name, receiverSort, method);
+        return { sort: (expr as { method: string }).method === 'findIndex' ? 'number' : 'boolean', expr };
+      }
       // Specifications can refer to deterministic results. Executable calls still
       // go through the ES pack's domain obligation.
       if (float64 && proofContext() && name === 'Math' && (method === 'sqrt' || trigArity(method))) {
@@ -712,7 +860,9 @@ function lowerBody(
           target.declaration.getStart() >= declaration.getStart()
         )
           fail(node, 'Specifications can only reference earlier specifications');
-      } else if (inContract || quantified || fn.spec || fn.lemma) fail(node, 'Calls inside contracts are unsupported');
+      } else if (inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
+      else if (inContract || quantified || fn.spec || fn.lemma) fail(node, 'Calls inside contracts are unsupported');
+      if (target.fn.arrayResult && !wantArray) fail(node, 'Bind an array result directly to a const or return it');
       if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
       if (contextField(target.declaration.parameters[1]?.type)) fail(node, 'Record contexts require a generic step');
       const generic = !!target.fn.callbackContext;
@@ -818,6 +968,11 @@ function lowerBody(
     if (ts.isReturnStatement(node)) {
       if (returnsVoid && !node.expression) return [complete(loc)];
       if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
+      if (fn.arrayResult) {
+        const value = arrayValue(node.expression, scope, fn.arrayResult);
+        if (!value) fail(node.expression, 'Expected an array binding, a dense literal, map or an array-returning call');
+        return [{ loc, kind: 'return', expr: value.expr }];
+      }
       if (fn.fields) {
         const fields = recordValues(node.expression, fn.fields, (e, sort) => expected(e, scope, sort), fail);
         return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
@@ -846,6 +1001,13 @@ function lowerBody(
         if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
         const name = d.name.text;
         if (scope.has(name) || scope.has('#record:' + name) || objects.has(name)) fail(d, 'Shadowing is unsupported');
+        const array =
+          !ghost && arrayValue(d.initializer, scope, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
+        if (array) {
+          if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
+          scope.set(name, array.sort);
+          return [{ loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
+        }
         if (ghost) inContract = true;
         const initial = expression(
           d.initializer,
@@ -1040,13 +1202,18 @@ function lowerBody(
           if (
             !fn.lemma &&
             !fn.fields &&
+            !fn.arrayResult &&
             !(resultType.flags & ts.TypeFlags.Unknown) &&
             primitive(resultType, param) !== (numeric(fn.sort) ? 'number' : fn.sort)
           )
             fail(param, 'Result type does not match function return type');
           fn.ensures.push({
             result,
-            expr: expected(arg.body, fn.lemma || fn.fields ? params : new Map(params).set(result, fn.sort), 'boolean'),
+            expr: expected(
+              arg.body,
+              fn.lemma || fn.fields ? params : new Map(params).set(result, fn.arrayResult ?? fn.sort),
+              'boolean',
+            ),
           });
         }
         continue;
@@ -1233,8 +1400,13 @@ export function lower(
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
         const fields = recordFields(node.type, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
-        const sort =
-          returnsVoid || fields
+        const arrayResult = arraySort(node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
+        if (arrayResult && (proofOnly(node) || callback))
+          fail(node, 'Array results require an executable first-order function');
+        if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
+        const sort = arrayResult
+          ? 'number'
+          : returnsVoid || fields
             ? 'boolean'
             : declared(primitive(result, node), node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
         signatures.set(name, {
@@ -1244,6 +1416,7 @@ export function lower(
           objects,
           fn: {
             ...(fields && { fields }),
+            ...(arrayResult && { arrayResult }),
             ...(callback && { callback }),
             ...(callbackContext && { callbackContext }),
             lemma,

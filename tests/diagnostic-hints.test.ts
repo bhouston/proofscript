@@ -30,7 +30,7 @@ test.each([
   ],
   [
     fn('number', 'number[]', 'result.length === 1', 'return [x];'),
-    'Expected bigint, number or boolean, found an array. Array results are unsupported',
+    'Expected bigint, number or boolean, found an array. Declare array results as readonly number[]',
   ],
   [fn('Map<string, number>', 'number', 'result >= 0', 'return 0;'), 'Expected bigint, number or boolean, found Map'],
   [
