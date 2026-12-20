@@ -288,3 +288,102 @@ test('checks fixed integer domains at inherited buffer calls', async () => {
     'fixed NonNegativeInteger',
   );
 });
+
+test('tracks view identity and conditional numeric expressions across disabled blocks', async () => {
+  const source = vertex
+    .replace('x=this.normalize(x);', '{ x=this.normalize(x); }')
+    .replace('this.data[i]=x;', 'this.data[(i)] = !Number.isFinite(x) ? -x : x;')
+    .replace(
+      'Object.is(this.data[2],x)',
+      'result !== this.data && Object.is(this.data[2],Number.isFinite(x) ? x : -x)',
+    );
+  expect(await check(source)).toEqual({ verified: ['Vertex.set'], diagnostics: [] });
+});
+
+test.each([
+  ['result === this', 'result ===', 'Invalid buffer contract'],
+  ['result === this', 'result === this; this.data', 'buffer contract expression'],
+  ['result === this', 'result + this', 'numeric operand'],
+  ['result === this', 'this.data[1] % 2 === 0', 'Unsupported buffer operator'],
+  ['result === this', 'this.data.size === 4', 'Unsupported buffer expression'],
+  ['this.data[i]=x;', 'this.data[i]+=x;', 'cell assignment or fixed offset'],
+  ['this.data[i]=x;', 'const i=x;', 'fresh const'],
+  ['return this;', 'return;', 'buffer return'],
+  [
+    'this.data.length === 4',
+    'this.data.length === 4\n * @requires this.data.length === 3',
+    'Conflicting buffer lengths',
+  ],
+  ['float64View(this.data)', 'float64View(x)', 'Float64Array fields'],
+  ['float64View(this.data)', 'float64View(this.data)\n * @requires x.prop === 1', 'Unsupported buffer expression'],
+])('rejects invalid single-view contracts or operations %s -> %s', async (before, after, reason) => {
+  const report = await check(vertex.replace(before, after));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain(reason);
+});
+
+test.each([
+  ['data.length === 4', 'data.length === 4\n * @requires data.length === 2', 'Conflicting buffer lengths'],
+  ['let i=0', 'let i=1', 'fresh unit-stride counter'],
+  ['data[j] = data[i]', 'data[j] += data[i]', 'one indexed assignment'],
+])('rejects inconsistent loop or parameter definitions %s -> %s', async (before, after, reason) => {
+  const report = await check(inPlace.replace(before, after));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain(reason);
+});
+
+const inherited =
+  fixture +
+  `
+class Reader extends Samples {
+ /** ${shape}
+ * @ensures Object.is(result[0],this.input[2])
+ */
+ read(){return this.copy(1);}
+}`;
+test.each([
+  ['extends Samples', '', 'named base class'],
+  ['this.copy(1)', 'this.read()', 'inherited method'],
+  ['this.copy(1)', 'this.copy(1,2)', 'helper arity'],
+  ['copy(index)', 'copy(index=1)', 'numeric buffer parameters'],
+  [
+    '/** ' + shape,
+    '/** ' + shape.replace('this.input, this.output', 'this.output, this.input'),
+    'Missing inherited buffer shape',
+  ],
+])('rejects an incompatible inherited buffer helper %s -> %s', async (before, after, reason) => {
+  const report = await check(inherited.replace(before, after));
+  expect(report.verified).not.toContain('Reader.read');
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(reason);
+});
+
+test('rejects a call to a scalar helper instead of a view copy', async () => {
+  const source = inherited.replace(
+    fixture,
+    `class Samples {
+ /** @param {number} index
+  * @returns {float64}
+  */
+ copy(index){return index;}
+ }`,
+  );
+  expect((await check(source)).diagnostics[0]?.message).toContain('buffer helper returning a view');
+});
+
+test.each([
+  ['{number} x', '{Vertex} x', 'numeric buffer parameters'],
+  ['@ensures result === this', '@ensures', 'buffer contract expression'],
+])('rejects unsupported parameter and postcondition forms %s -> %s', async (before, after, reason) => {
+  const report = await check(vertex.replace(before, after));
+  expect(report.diagnostics[0]?.message).toContain(reason);
+});
+
+test('a shape precondition alone cannot certify a buffer update', async () => {
+  const source = vertex.replace(/\s*\* @ensures [^\n]+/g, '');
+  expect((await check(source)).diagnostics[0]?.message).toContain('buffer postcondition');
+});
+
+test('a getter with side effects cannot forward a nested view', async () => {
+  const source = interleaved.replace('return this.data.array;', 'this.touch();');
+  expect((await check(source)).diagnostics[0]?.message).toContain('Missing receiver field contract');
+});
