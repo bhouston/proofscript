@@ -1,5 +1,7 @@
 import * as fp from './float64.js';
+import type { Options } from './verify.js';
 import { decode } from './bytes.js';
+import { certifyUnsat } from './certificates.js';
 import type { Expr, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import { init, type Context, type Bool, type Arith, type Model, type FP } from 'z3-solver';
 
@@ -81,14 +83,19 @@ class Execution {
   private fresh = 0;
   private measures = new Map<Fn, Arith>();
   private remaining = 10_000;
+  private callDepth = 0;
   private quantifierDepth = 0;
   private quantifiers = 0;
 
   constructor(
     private ctx: Context,
     private functions: Fn[],
-    private float64: boolean,
+    private options: Options,
   ) {}
+
+  private get float64() {
+    return this.options.numericMode === 'float64';
+  }
 
   private termSort(sort: Sort) {
     return this.float64 && sort === 'number' ? 'float64' : sort;
@@ -329,6 +336,9 @@ class Execution {
           arrays.set(param.name, value);
           return { sort: 'number', z: value.length };
         });
+        // Arguments belong to the caller. Only calls in the callee consume
+        // another level, even when the callee itself has no postconditions.
+        this.callDepth++;
         this.arrays = arrays;
         try {
           if (fn.spec) {
@@ -341,6 +351,7 @@ class Execution {
           if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
           return this.invoke(fn, args, path, loc);
         } finally {
+          this.callDepth--;
           this.arrays = caller;
         }
       }
@@ -485,7 +496,9 @@ class Execution {
         expectSat: true,
       });
     }
-    const summary = call && !fn.spec && fn.ensures.length > 0;
+    // Measured functions keep their induction boundary.
+    const inline = this.options.inlineCalls && this.callDepth === 1 && !fn.decreases;
+    const summary = call && !fn.spec && fn.ensures.length > 0 && !inline;
     if (fn.decreases && (previous || !summary)) {
       const rank = this.expr(fn.decreases, env, path);
       if (rank.sort === 'boolean' || rank.sort === 'float64')
@@ -529,6 +542,13 @@ class Execution {
     path = this.ctx.Or(...exits.map((exit) => exit.path));
     for (const post of fn.ensures) {
       const scope = new Map(env).set(post.result, result);
+      // Dependencies were proved separately, with their own inlining depth.
+      // Keep those guarantees when nested calls revert to weaker summaries.
+      if (inline) {
+        const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
+        this.queries.push({ assume: path.implies(test) });
+        continue;
+      }
       const test = predicate(this.expr(post.expr, scope, path), post.expr.loc);
       this.queries.push({
         loc: post.expr.loc,
@@ -570,12 +590,15 @@ class Execution {
     });
     this.invoke(fn, args, path);
 
+    const { requireCertificates } = this.options;
+    const assumptions: Bool[] = [];
     const solver = new this.ctx.Solver();
     try {
       solver.set('timeout', 3000);
       for (const q of this.queries) {
         if ('assume' in q) {
           solver.add(q.assume);
+          if (requireCertificates) assumptions.push(q.assume);
           continue;
         }
         solver.push();
@@ -603,6 +626,8 @@ class Execution {
           }
         }
         if (status === 'unsat' && q.expectSat) return { ...q.loc, message: q.message };
+        if (requireCertificates && status === 'unsat' && !certifyUnsat([...assumptions, q.formula]))
+          return { ...q.loc, message: 'No checked linear certificate for ' + q.message };
         solver.pop();
       }
     } finally {
@@ -668,7 +693,7 @@ function dependencies(fn: Fn) {
   return calls;
 }
 
-export async function solve(functions: Fn[], float64 = false): Promise<Report> {
+export async function solve(functions: Fn[], options: Options = {}): Promise<Report> {
   const ctx = await getContext();
   const report: Report = { verified: [], diagnostics: [] };
   const byName = new Map(functions.map((fn) => [fn.name, fn]));
@@ -688,7 +713,7 @@ export async function solve(functions: Fn[], float64 = false): Promise<Report> {
         if (pending.has(callee)) throw new Unsupported(loc, 'Mutual recursion is unsupported');
         if (!(await visit(callee))) throw new Unsupported(loc, 'Unverified callee ' + name);
       }
-      const diagnostic = await new Execution(ctx, functions, float64).check(fn);
+      const diagnostic = await new Execution(ctx, functions, options).check(fn);
       if (diagnostic) report.diagnostics.push(diagnostic);
       else {
         report.verified.push(fn.name);

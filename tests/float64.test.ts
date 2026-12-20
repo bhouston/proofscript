@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify, compile } from '../src/verify.js';
+import { verify, compile, verifyWithTests } from '../src/verify.js';
 
 const literal = (n: number) => (Object.is(n, -0) ? '-0' : String(n));
 const options = { numericMode: 'float64' } as const;
@@ -199,4 +199,34 @@ test('matches JavaScript division classification for all exceptional operand pai
   );
   const report = await check('function divisions(): boolean {' + cases.join('\n') + ' return true; }');
   expect(report.diagnostics).toEqual([]);
+});
+
+test('inlines float calls and rejects unsupported linear certificates', async () => {
+  const file = fixture(`
+    function half(): number
+      ensures result > 0;
+    { return 0.5; }
+    export function useHalf(): number
+      ensures result === 0.5;
+    { return half(); }
+  `);
+  const config = { ...options, inlineCalls: true };
+  expect((await compile([file], config)).diagnostics).toEqual([]);
+  const checked = await compile([file], { ...config, requireCertificates: true });
+  expect(checked.outputs).toEqual([]);
+  expect(checked.diagnostics[0].message).toContain('No checked linear certificate');
+});
+
+test('preserves fractional counterexamples in generated tests', async () => {
+  const file = fixture(
+    `/**
+   * @param {number} x
+   * @requires x === 0.5
+   * @ensures result === 0
+   */
+  export function broken(x) { return x; }`,
+    'js',
+  );
+  const report = await verifyWithTests([file], join(directory, 'broken.test.mjs'), options);
+  expect(report.tests).toContain('subject0(0.5)');
 });

@@ -64,6 +64,19 @@ examples/failing/broken.pts:3:11  Postcondition failed
 
 Only `-1n` exposes this mistake. Change the condition to `x < 0n` in a copy and rerun the check.
 
+### Turn counterexamples into regression tests
+
+Inspired by [TheoremTS](https://github.com/theoremts/theorem), `check --gen-tests` writes a Node test that calls the original export with the solver’s inputs and checks the failed postcondition. Generation never executes your module. Running the test does.
+
+```sh
+pnpm check --gen-tests clamp.test.mjs examples/failing/clamp.ts
+node --test clamp.test.mjs
+```
+
+The first command exits with 1 because verification failed. The generated test fails too. Change the high branch to `return high;` and rerun the same test to confirm the fix. Use the project's TypeScript loader (for example, `node --import tsx --test clamp.test.mjs`) if Node cannot import the source directly.
+
+Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
+
 ## Verify plain JavaScript with JSDoc
 
 Use ordinary JSDoc types and add one contract expression per line. The verifier checks these comments without changing your JavaScript. No import or build step is needed to run the function.
@@ -226,6 +239,12 @@ export type Byte = number where isByte;
 
 ProofScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct scalar annotations. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
 
+### Use a helper's implementation in a proof
+
+Suppose `next(n)` returns `n + 1n` but promises only `result > n`. By default, a caller can prove that the result increases, but cannot prove the exact increment. For a proof that depends on the implementation, pass `--inline-calls` to `check` or `build`, or set `{ inlineCalls: true }` in `verify` or `compile`. Emitted JavaScript is unchanged.
+
+Inspired by [esverify](https://github.com/levjj/esverify#supported-features), this option expands one level of direct calls to verified functions with postconditions. Calls inside the expanded body use the usual rules. Functions with a `decreases` clause keep their summaries, and functions without postconditions are expanded as usual. Preconditions still apply. Expansion shares the caller's expression budget and can make verification more expensive.
+
 ## Library contracts
 
 Like type declarations in DefinitelyTyped, [contract packs](contracts/README.md) describe libraries separately from their implementation. They give the verifier trusted facts about library behavior. Opt in explicitly.
@@ -261,7 +280,7 @@ Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattl
 | Quantified specifications                   | AnTT propositions                                    | **Partial**. Bounded integer `forall` and `exists`                                                |
 | Type invariants and ghost models            | AnTT models and proof-only fields                    | **Partial**. Scalar refinements, proof-only snapshots and pure specification functions            |
 | Floating point                              | Proof obligations for some floating-point operations | **Partial**. Opt-in [scalar IEEE 754 binary64](#check-floating-point-code)                        |
-| Handwritten proofs and independent checking | AnTT proofs and kernel checking                      | **No** independent proof certificates                                                             |
+| Handwritten proofs and independent checking | AnTT proofs and kernel checking                      | **Partial**. Optional checked linear certificates for unsatisfiable queries                       |
 | Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler       | **No**. The emitter, TypeScript, Z3 and runtime are trusted                                       |
 
 ## What is checked
@@ -287,6 +306,16 @@ const { outputs, diagnostics } = await compile(['examples/platform/pixel.pts'], 
 ```
 
 The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm pack` to try the package locally in another project.
+
+### Require checked linear certificates
+
+```ts
+const report = await verify(['examples/native/clamp.pts'], { requireCertificates: true });
+```
+
+Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), ProofScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of linear integer comparisons into cases and uses bounded Fourier–Motzkin elimination to find Farkas certificates. A separate checker uses exact `bigint` arithmetic to confirm that a nonnegative weighted sum of the inequalities in each case produces a contradiction. Certificates stay in memory.
+
+If any proof lacks a certificate, verification fails and compilation emits nothing. Even valid properties can fail this check. Nonlinear products, quantifiers, proofs requiring divisibility and large case splits can exceed the supported fragment or search budget. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.
 
 ## Development
 

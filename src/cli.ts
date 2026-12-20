@@ -1,23 +1,32 @@
 #!/usr/bin/env node
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { relative, join } from 'node:path';
-import { compile, verify } from './verify.js';
+import { compile, verify as verifySources, verifyWithTests, type Options } from './verify.js';
 
 const usage =
-  'Usage: proofscript check [--json] [--float64] [--contracts names] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--float64] [--contracts names] <file.pts> ...';
+  'Usage: proofscript check [--json] [--float64] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--float64] [--contracts names] [--inline-calls] <file.pts> ...';
 const [command, ...args] = process.argv.slice(2);
 const build = command === 'build';
+const testIndex = args.indexOf('--gen-tests');
+const testFile = testIndex < 0 ? undefined : args.splice(testIndex, 2)[1];
+const verify = testFile
+  ? (paths: string[], options: Options) => verifyWithTests(paths, testFile, options)
+  : verifySources;
 const option = build ? args.indexOf('--outDir') : -1;
 const dir = option < 0 ? 'build' : args.splice(option, 2)[1];
 const contractIndex = args.indexOf('--contracts');
 const packs = contractIndex < 0 ? [] : args.splice(contractIndex, 2)[1]?.split(',');
+const inlineIndex = args.indexOf('--inline-calls');
+if (inlineIndex >= 0) args.splice(inlineIndex, 1);
 const json = args.includes('--json');
 const numericMode = args.includes('--float64') ? 'float64' : 'safe-integer';
 const paths = args.filter((arg) => arg !== '--json' && arg !== '--float64');
 if (command === '--help' || command === '-h') {
   console.log(usage);
+  console.log('  check --gen-tests file.test.mjs  Save concrete postcondition failures as Node tests');
 } else if (
   (!build && command !== 'check') ||
+  (testIndex >= 0 && (build || !testFile?.endsWith('.mjs') || testFile.startsWith('-'))) ||
   !dir ||
   !packs ||
   packs.includes('') ||
@@ -29,9 +38,8 @@ if (command === '--help' || command === '-h') {
   process.exitCode = 2;
 } else {
   try {
-    const report = build
-      ? await compile(paths, { contracts: packs, numericMode })
-      : await verify(paths, { contracts: packs, numericMode });
+    const options: Options = { numericMode, contracts: packs, inlineCalls: inlineIndex >= 0 };
+    const report = build ? await compile(paths, options) : await verify(paths, options);
     if ('outputs' in report && Array.isArray(report.outputs) && report.outputs.length) {
       mkdirSync(dir, { recursive: true });
       for (const output of report.outputs) {
@@ -39,8 +47,13 @@ if (command === '--help' || command === '-h') {
         writeFileSync(join(dir, output.name + '.d.ts'), output.declarations);
       }
     }
+    if (testFile && 'tests' in report) {
+      const { tests } = report;
+      if (typeof tests === 'string') writeFileSync(testFile, tests, { flag: 'wx' });
+      if (!json) console.error(tests ? 'Wrote ' + testFile : 'No replayable postcondition failures');
+    }
     if (json) {
-      console.log(JSON.stringify(report, null, 2));
+      console.log(JSON.stringify({ verified: report.verified, diagnostics: report.diagnostics }, null, 2));
     } else {
       for (const name of report.verified) console.log('✓ ' + name);
       for (const d of report.diagnostics) {
