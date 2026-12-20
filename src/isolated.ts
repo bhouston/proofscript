@@ -1,3 +1,4 @@
+import { stridedStore } from './strided-store.js';
 import { sequenceClass, sequenceMethod } from './sequence.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
@@ -23,6 +24,12 @@ function readsCell(node: ts.Node): boolean {
   return ts.isElementAccessExpression(node) || !!ts.forEachChild(node, readsCell);
 }
 
+function isStridedLayout(tag: ts.JSDocTag) {
+  return (
+    tag.tagName.text === 'requires' && typeof tag.comment === 'string' && tag.comment.startsWith('stridedFloat64(')
+  );
+}
+
 function methodSource(
   method: ts.MethodDeclaration,
   owner: string,
@@ -41,6 +48,10 @@ function methodSource(
   const name = owner + '$' + method.name.text;
   if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
+  if (tags.some(isStridedLayout)) {
+    if (!float64) return error(method.getStart(), 'Strided stores require float64 mode');
+    return stridedStore(method, name, tags, usage);
+  }
   if (
     tags.some(
       (t) =>
@@ -351,6 +362,8 @@ export function isolate(
           return false;
         });
         if (!clauses.length) throw new Error('Field permissions require a method contract');
+        if (clauses.some(isStridedLayout))
+          permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
         const summary = usage ?? new Map();
         const parts = methodSource(method, statement.name.text, clauses, error, methods, float64, summary);
         if (Array.isArray(parts) && Object.keys(permissions).length)

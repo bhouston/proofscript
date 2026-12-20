@@ -8,6 +8,7 @@ export interface Permissions {
   reads?: string[];
   writes?: string[];
   notification?: string;
+  ranges?: string[];
 }
 export type MethodFields = Map<string, FieldAccess[]> & {
   permissions?: Map<string, Permissions>;
