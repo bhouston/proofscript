@@ -73,3 +73,33 @@ test('generated Node regressions fail on the pinned Box3 and pass after reading 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('skips ancestors, readonly targets and objects of different prototypes', () => {
+  const fixture = {
+    create: () => Object.freeze({ a: { child: {} }, b: {}, values: [1] }),
+    snapshot: () => null,
+    invoke: () => null,
+    check: () => false,
+  };
+  const report = exploreAliases(fixture);
+  expect(report.skipped.map((s) => s.reason)).toEqual(['ancestor', 'readonly', 'readonly']);
+  expect(report.cases).toEqual([{ alias: null, passed: false, edits: [{ path: ['values', '0'], value: 0 }] }]);
+  expect(aliasTests(report, './fixture.mjs')).toContain('test("fresh"');
+
+  expect(() => exploreAliases({ ...fixture, requires: () => undefined as unknown as boolean })).toThrow(
+    /boolean precondition/,
+  );
+  expect(() => exploreAliases({ ...fixture, check: () => undefined as unknown as boolean })).toThrow(/boolean check/);
+});
+
+test('keeps a unit value when zero would violate the precondition', () => {
+  const report = exploreAliases({
+    create: () => ({ x: 1 }),
+    requires: ({ x }) => x !== 0,
+    snapshot: () => null,
+    invoke: () => null,
+    check: () => false,
+  });
+  expect(report.shrinkAttempts).toBe(1);
+  expect(report.cases[0].edits).toEqual([]);
+});

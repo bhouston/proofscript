@@ -1,0 +1,174 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { format } from 'node:util';
+import { expect, test, vi } from 'vitest';
+import { commandLine, extendMatchers, scratchDirectory } from 'vitest-command-line';
+import { runCli, type Commands } from '../packages/cli/src/run.js';
+import { printReport } from '../packages/cli/src/cli-shared.js';
+import { command as check } from '../packages/cli/src/commands/check.js';
+import { command as build } from '../packages/cli/src/commands/build.js';
+import { command as aliases } from '../packages/cli/src/commands/explore-aliases.js';
+import { command as numerics } from '../packages/cli/src/commands/explore-numerics.js';
+
+extendMatchers();
+
+// Exercise the same parser and handlers without starting a solver process per invocation.
+const cli = commandLine({
+  command: ['rattlescript'],
+  async run({ command, io }) {
+    const exitCode = process.exitCode;
+    const log = vi.spyOn(console, 'log').mockImplementation((...args) => io.stdout.write(format(...args) + '\n'));
+    const error = vi.spyOn(console, 'error').mockImplementation((...args) => io.stderr.write(format(...args) + '\n'));
+    try {
+      process.exitCode = 0;
+      await runCli(command.slice(1), async () => [check, build, aliases, numerics] as Commands);
+      return Number(process.exitCode);
+    } finally {
+      log.mockRestore();
+      error.mockRestore();
+      process.exitCode = exitCode;
+    }
+  },
+});
+
+const refund = 'examples/refund.js';
+
+test('reports proof inputs, goals and alternative returns', async () => {
+  const assumptions = await cli.run(['check', refund, '--assumptions', '--approved-contracts', 'none']);
+  expect(assumptions.json()).toMatchObject({ assumptions: [{ name: 'refund' }] });
+  const evidence = await cli.run([
+    'check',
+    refund,
+    '--evidence',
+    '--trace-solver',
+    '--contracts',
+    'es',
+    '--approved-contracts',
+    'es',
+  ]);
+  expect(evidence.json()).toMatchObject({ evidence: [{ name: 'refund', goals: expect.any(Array) }] });
+  expect(JSON.parse(evidence.stderr.split('\n')[0])).toHaveProperty('argv');
+  const review = await cli.run(['check', refund, '--review']);
+  expect(review).toHaveStdout(/alternative returns checked/);
+});
+
+test('usage and command errors return status 2', async () => {
+  for (const [args, pattern] of [
+    [['check'], /Usage/],
+    [['check', refund, '--contracts', 'es,,dom'], /comma-separated/],
+    [['check', refund, '--gen-tests', 'bad.js'], /\.mjs/],
+    [['build', refund, '--outDir='], /output directory/],
+  ] as const) {
+    const result = await cli.run([...args]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toMatch(pattern);
+  }
+});
+
+test('writes guarded modules and declarations only after verification', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const out = join(dir.path, 'out');
+  const run = (...args: string[]) => cli.run(['build', '--outDir', out, ...args]);
+  expect((await run('examples/failing/broken.rts')).exitCode).toBe(1);
+  expect(existsSync(out)).toBe(false);
+  const result = await run('examples/native/samples.rts', '--checked-exports');
+  expect(result).toSucceed();
+  expect(result).toHaveStdout(/Checked export scans sample.values/);
+  expect(readFileSync(join(out, 'samples.js'), 'utf8')).toContain('TypeError');
+  expect(readFileSync(join(out, 'samples.d.ts'), 'utf8')).toContain('sample');
+  expect(await run('examples/native/clamp.rts')).toSucceed();
+});
+
+test('writes replayable failures once, without overwriting a test', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'broken.js');
+  const path = join(dir.path, 'regression.mjs');
+  writeFileSync(
+    file,
+    '/**\n * @param {number} x\n * @requires x === 1\n * @ensures result === 2\n */\nexport function broken(x){return x;}',
+  );
+  const run = (source: string, ...args: string[]) => cli.run(['check', source, '--gen-tests', path, ...args]);
+  expect((await run(refund, '--json')).stderr).toBe('');
+  expect(await run(refund)).toHaveStderr(/No replayable/);
+  expect(await run(file)).toHaveStderr(/Wrote/);
+  expect(readFileSync(path, 'utf8')).toContain('broken(1)');
+  expect(await run(file, '--json')).toHaveStderr(/EEXIST/);
+});
+
+test('reports concrete and abstract models and review detail', () => {
+  const exitCode = process.exitCode;
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const item = { file: refund, name: 'refund', replacement: '0', status: 'allowed' } as const;
+  const d = { file: refund, line: 2, column: 3, message: 'failed', counterexample: { x: '0' } };
+  try {
+    printReport({
+      verified: [],
+      review: [item, { ...item, abstract: true }, { ...item, status: 'inconclusive', reason: 'timeout' }],
+      diagnostics: [
+        { file: refund, line: 1, column: 1, message: 'unsupported' },
+        d,
+        { ...d, abstract: true, clause: 'positive' },
+      ],
+    });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('differs from implementation'));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('difference may be abstract'));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('inconclusive (timeout)'));
+    expect(error).toHaveBeenCalledWith('  Counterexample  x = 0');
+    expect(error).toHaveBeenCalledWith('  Solver model (may be abstract)  x = 0');
+    expect(error).toHaveBeenCalledWith(refund + ':2:3  failed [positive]');
+  } finally {
+    process.exitCode = exitCode;
+  }
+});
+
+test('writes an OpenCLI document for the registered commands', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'spec.json');
+  expect(await cli.run(['__opencli', '--out', file])).toSucceed();
+  expect(JSON.parse(readFileSync(file, 'utf8')).commands).toHaveProperty('rattlescript check');
+});
+
+test.each(['explore-aliases', 'explore-numerics'])('%s writes portable tests only on failure', async (name) => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'fixture.mjs');
+  const path = join(dir.path, 'regression.mjs');
+  writeFileSync(
+    file,
+    `
+ export const create=()=>({a:{x:5},b:{x:4}});
+ export const snapshot=()=>null;
+ export const invoke=()=>null;
+ export const check=(_,roots)=>roots.a!==roots.b;
+ export const properties=[{name:"nonzero",accepts:()=>true,holds:x=>x!==0}];
+ `,
+  );
+  const run = (...args: string[]) => cli.run([name, file, ...args]);
+  expect(await run('--gen-tests', 'bad.js')).toHaveStderr(/\.mjs/);
+  const failure = await run('--gen-tests', path);
+  expect(failure.exitCode, failure.stderr).toBe(1);
+  expect(readFileSync(path, 'utf8')).toContain('./fixture.mjs');
+  expect(await run('--gen-tests', path)).toHaveStderr(/EEXIST/);
+  const pass = join(dir.path, 'passing.mjs');
+  writeFileSync(
+    pass,
+    'export const create=()=>({}), snapshot=()=>null, invoke=()=>null, check=()=>true, properties=[];',
+  );
+  const empty = join(dir.path, 'empty.mjs');
+  expect(await cli.run([name, pass, '--gen-tests', empty])).toSucceed();
+  expect(existsSync(empty)).toBe(false);
+  expect((await run()).exitCode).toBe(1);
+});
+
+test('forwards mixed and floating point arithmetic options', async () => {
+  for (const mode of ['--mixed', '--float64']) {
+    const result = await cli.run(['check', 'examples/failing/rounding.rts', mode, '--json']);
+    expect(result.json()).toMatchObject({
+      diagnostics: [{ message: 'Postcondition failed', counterexample: { $result: '0.30000000000000004' } }],
+    });
+  }
+});

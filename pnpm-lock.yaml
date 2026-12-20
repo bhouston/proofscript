@@ -211,6 +211,9 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@22.20.8)(@vitest/coverage-v8@5.1.2)(vite@8.4.4(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))
+      vitest-command-line:
+        specifier: ^0.9.1
+        version: 0.9.1(vitest@5.1.2)
       z3-solver:
         specifier: ^5.5.0
         version: 5.5.0
@@ -6954,6 +6957,12 @@ packages:
         optional: true
       yaml:
         optional: true
+
+  vitest-command-line@0.9.1:
+    resolution: {integrity: sha512-tZxqm3sOME4DTP46lGSG2SvLX9Brl/6waQi15R2LRaux9w88OZD31q+Oti862JremNcZkuRQyB2mb1+3ZhlvZg==}
+    engines: {node: '>=20.0.0'}
+    peerDependencies:
+      vitest: '>=1 <5'
 
   vitest@5.1.2:
     resolution: {integrity: sha512-VIa2wXV208WraXUbzH+dQUrGcFpPuaiRA8HlhXS8R6/sy9cynw6OMqGj8fmAlH1hot7huTCtWUE14+FdXU3eLw==}
@@ -15320,6 +15329,10 @@ snapshots:
       terser: 5.51.4
       tsx: 4.23.16
       yaml: 2.9.1
+
+  vitest-command-line@0.9.1(vitest@5.1.2):
+    dependencies:
+      vitest: 5.1.2(@types/node@22.20.8)(@vitest/coverage-v8@5.1.2)(vite@8.4.4(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))
 
   vitest@5.1.2(@types/node@22.20.8)(@vitest/coverage-v8@5.1.2)(vite@8.4.4(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)):
     dependencies:
