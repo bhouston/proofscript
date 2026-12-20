@@ -7,7 +7,12 @@ import type { Parsed } from './syntax.js';
 const markers = new Set(['requires', 'ensures', 'decreases']);
 const prefix = '__proofscript_js_';
 
-export function annotate(file: string, input: string, isolated = false): Parsed | Diagnostic | undefined {
+export function annotate(
+  file: string,
+  input: string,
+  isolated = false,
+  float64 = false,
+): Parsed | Diagnostic | undefined {
   if (!isolated && !/@(?:requires|ensures|decreases)\b/.test(input)) return;
   const source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   function diagnostic(offset: number, message: string): Diagnostic {
@@ -47,7 +52,7 @@ export function annotate(file: string, input: string, isolated = false): Parsed 
   }
   const issue = inspect(source);
   if (issue) return issue;
-  if (isolated) return isolate(source, unbound, diagnostic, (text) => annotate(file, text));
+  if (isolated) return isolate(source, unbound, diagnostic, (text) => annotate(file, text), float64);
   if (!unbound.size) return;
   const spans: { start: number; end: number; tag: number; expression: number; origin: number; length: number }[] = [];
   let cursor = 0;

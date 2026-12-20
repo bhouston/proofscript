@@ -243,6 +243,12 @@ Some geometry methods reuse a vector across calls. Mark a private module declara
 
 The checker rejects uninitialized reads, conditional scratch writes, direct exports and returning a scratch object to the caller. The annotation asserts that no caller input aliases the object, no unchecked code leaks it, and execution cannot reenter while the temporary is live. Isolated verification cannot establish these guarantees for the entire module. Audit helpers and callbacks before applying the annotation.
 
+### Verify fixed-size Float64Array operations
+
+In isolated float64 mode, use `@requires disjointFloat64(this.input, this.output)` to assume two stable, non-overlapping standard Float64Array views. The first is read-only and the method returns the second. Exclude concurrent writes, resizing, detachment and custom accessors. Specify both lengths with literal equalities such as `@requires this.input.length === 6` and `@requires this.output.length === 3`.
+
+The checker tracks each cell symbolically. It accepts widths from 1 to 64, a single indexed write per loop iteration, and a counter of the form `for (let i = 0; i !== stride; ++i)`. Specify fixed stride and index values with literal equalities. Every access must resolve to an in-bounds cell. Numeric snapshots can describe intermediate expressions. A direct return of a call to an inherited helper can expand the immediate base method and check its preconditions. See [LinearInterpolant](submodules/three.js/src/math/interpolants/LinearInterpolant.js) for a complete contract.
+
 ### Check Three.js math contracts
 
 The [verification report](threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.

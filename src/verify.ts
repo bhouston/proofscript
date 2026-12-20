@@ -151,7 +151,7 @@ async function analyze(
     if (!parsed) {
       const original = read(path, ...args);
       if (!original || !path.endsWith('.js')) return original;
-      const annotated = annotate(path, original.text, config.isolated);
+      const annotated = annotate(path, original.text, config.isolated, float64);
       if (!annotated) return original;
       if ('message' in annotated) {
         jsErrors.set(path, annotated);
