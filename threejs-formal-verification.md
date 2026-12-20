@@ -4,13 +4,14 @@ We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a
 
 ## What the checker established
 
-| Three.js revision                                                                             | Verified declarations | Scope added                                                                                  |
-| --------------------------------------------------------------------------------------------- | --------------------: | -------------------------------------------------------------------------------------------- |
-| [8e56c33](https://github.com/bhouston/three.js/tree/8e56c33e070547a70dd3a4feb590bca418d6c580) |             134 / 556 | Scalar functions, class methods, mutation, aliasing and calls                                |
-| [0152311](https://github.com/bhouston/three.js/tree/0152311c8cbd063ed33b6bbdc0b3e3df6d5bbbfc) |             252 / 556 | Matrix storage, geometry, vector transformations, rounding, scalar helpers and interpolation |
-| [5533c77](https://github.com/bhouston/three.js/tree/5533c7782393d1eb88f0c6d4f1e2ce5dbe19459c) |             301 / 556 | Array transfers, component switches, bounded loops, guarded writes and alias repairs         |
+| Three.js revision                                                                             | Verified declarations | Scope added                                                                                      |
+| --------------------------------------------------------------------------------------------- | --------------------: | ------------------------------------------------------------------------------------------------ |
+| [8e56c33](https://github.com/bhouston/three.js/tree/8e56c33e070547a70dd3a4feb590bca418d6c580) |             134 / 556 | Scalar functions, class methods, mutation, aliasing and calls                                    |
+| [0152311](https://github.com/bhouston/three.js/tree/0152311c8cbd063ed33b6bbdc0b3e3df6d5bbbfc) |             252 / 556 | Matrix storage, geometry, vector transformations, rounding, scalar helpers and interpolation     |
+| [5533c77](https://github.com/bhouston/three.js/tree/5533c7782393d1eb88f0c6d4f1e2ce5dbe19459c) |             301 / 556 | Array transfers, component switches, bounded loops, guarded writes and alias repairs             |
+| [654a2c3](https://github.com/bhouston/three.js/tree/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) |             311 / 556 | Harmonic sampling, angle conversions, normal and direction transforms, ray and sphere transforms |
 
-At 5533c77 the checker discharged all tagged declarations with zero diagnostics. Coverage reached 54.1%. The other 255 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
+At 654a2c3, ProofScript verified **311 of 556 declarations (55.9%)** with zero diagnostics. Those declarations carry 1,574 postconditions. The other 245 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
 
 A passing declaration satisfies its written postconditions for inputs meeting its preconditions under the model below. Some contracts verify a formula component by component. Stronger checks ask independent questions, such as whether interpolation returns its endpoint, whether a result lies in range or whether a method still works when an input doubles as the output. Proving the formula alone can miss all three.
 
@@ -72,6 +73,12 @@ We checked temporary copies of the sources with the relevant alias restriction r
 | `Matrix3.transposeIntoArray`                                        | When the array is the matrix storage and cells 1 and 3 hold 1 and 2, the first write destroyed the 1 needed later. ProofScript found that cell 3 became 2. Saving the three coordinates that would be overwritten proves every transposed cell for shared and separate storage. Separate storage also leaves the source unchanged. |
 | `MathUtils.smootherstep`                                            | Clamp the rounded polynomial to [0, 1]. ProofScript checked the exact clamped formula and the independent range guarantee for every non-NaN result. An infinite difference can still make normalization produce NaN.                                                                                                               |
 
+## Harmonic sampling and angle conversions at 654a2c3
+
+The [harmonic sampling change](https://github.com/bhouston/three.js/commit/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) addresses the output overlap previously found on the separate math branch. Both `SphericalHarmonics3.getAt` and `getIrradianceAt` wrote to the target while still reading coefficients. Reusing any of coefficients 1 through 8 could corrupt the sum. The fork computes the weights and evaluates all three weighted sums before the single write. ProofScript checked the rounded expressions against the original coefficients with no target exclusions. This establishes the evaluation order and preservation of inputs until their last read. It does not establish the physical accuracy of the coefficients.
+
+This pass also added 77 postconditions across 11 matrix methods, including element equations and guarantees that input arrays remain unchanged where required. The degree and radian conversions check signed zero, the half-turn conversion and the rounded scaling expression. `Quaternion.angleTo`, `Vector3.applyNormalMatrix`, `Vector3.transformDirection`, `Ray.applyMatrix4` and `Sphere.applyMatrix4` now have checked contracts. For expensive preconditions the checker first tries a concrete satisfying input. That input is used only to establish that the preconditions admit a solution. All postconditions are checked with symbolic inputs.
+
 ## Related fixes on separate Three.js branches
 
 The following changes were located in parallel Three.js work. They have earlier runtime evidence or code-review evidence. They are excluded from the count of defects discovered by ProofScript unless a formal counterexample is described above.
@@ -99,6 +106,42 @@ The following changes were located in parallel Three.js work. They have earlier 
 
 Array transfers cover supplied dense numeric arrays at the declared width and zero offset. Default array allocation and arbitrary offsets remain outside these proofs. Frustum contracts assume six stable plane references. The checker expands fixed-size scans, checks valid numeric component selectors and tracks guarded writes. A formula involving abstract trigonometric results should be read under the library assumptions.
 
+## Coverage by file at 654a2c3
+
+| Source under `src/math`                       | Verified / total | Postconditions |
+| --------------------------------------------- | ---------------: | -------------: |
+| `Box2.js`                                     |          15 / 22 |             49 |
+| `Box3.js`                                     |          15 / 34 |             65 |
+| `Color.js`                                    |          15 / 37 |             57 |
+| `ColorManagement.js`                          |            0 / 3 |              0 |
+| `Cylindrical.js`                              |            4 / 5 |             18 |
+| `Euler.js`                                    |           0 / 13 |              0 |
+| `Frustum.js`                                  |            2 / 9 |              2 |
+| `FrustumArray.js`                             |            0 / 9 |              0 |
+| `Interpolant.js`                              |            0 / 5 |              0 |
+| `Line3.js`                                    |           9 / 13 |             38 |
+| `MathUtils.js`                                |           8 / 23 |             27 |
+| `Matrix2.js`                                  |            3 / 3 |             19 |
+| `Matrix3.js`                                  |          17 / 25 |            181 |
+| `Matrix4.js`                                  |          25 / 37 |            400 |
+| `Plane.js`                                    |          14 / 21 |             48 |
+| `Quaternion.js`                               |           6 / 32 |             12 |
+| `Ray.js`                                      |           6 / 20 |             33 |
+| `Sphere.js`                                   |          12 / 20 |             33 |
+| `Spherical.js`                                |            5 / 6 |             20 |
+| `SphericalHarmonics3.js`                      |           3 / 14 |              9 |
+| `Triangle.js`                                 |           4 / 22 |             25 |
+| `Vector2.js`                                  |          46 / 51 |            123 |
+| `Vector3.js`                                  |          58 / 74 |            213 |
+| `Vector4.js`                                  |          44 / 49 |            202 |
+| `interpolants/BezierInterpolant.js`           |            0 / 4 |              0 |
+| `interpolants/CubicInterpolant.js`            |            0 / 2 |              0 |
+| `interpolants/DiscreteInterpolant.js`         |            0 / 1 |              0 |
+| `interpolants/LinearInterpolant.js`           |            0 / 1 |              0 |
+| `interpolants/QuaternionLinearInterpolant.js` |            0 / 1 |              0 |
+
+The largest gaps involve callback effects in quaternions and Euler angles, string-valued orders, overloaded arguments, module-level scratch objects, early returns in mutating methods, typed buffers and variable-index loops. None of the interpolant implementations has a verified contract at this revision.
+
 ## Reproduce the checks
 
 From the ProofScript repository root, use the pinned submodule and run the source checker.
@@ -116,4 +159,4 @@ To reproduce the centroid failure at 0152311, copy the math source directory to 
  * @requires target === this.c && this.a.x === 1 && this.b.x === 2 && this.c.x === 0
 ```
 
-For the smootherstep witness, add `@requires x === 0.999999 && min === 0 && max === 1` and `@ensures result <= 1` to that function in a temporary copy of MathUtils.js. Both experiments deliberately ask for a property that fails on the indicated revision.
+For the smootherstep witness at 0152311, add `@requires x === 0.999999 && min === 0 && max === 1` and `@ensures result <= 1` to that function in a temporary copy of MathUtils.js. Both experiments deliberately ask for a property that fails on the indicated revision.
