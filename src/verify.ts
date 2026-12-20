@@ -215,7 +215,11 @@ async function analyze(
       continue;
     }
     const checked = await solve(functions, config);
-    report.verified.push(...checked.verified.map((name) => (config.isolated ? name.replaceAll('$', '.') : name)));
+    report.verified.push(
+      ...checked.verified.map((name) =>
+        config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name,
+      ),
+    );
     report.diagnostics.push(...checked.diagnostics);
     // Match postconditions before remapping generated JSDoc locations.
     if (tests) {

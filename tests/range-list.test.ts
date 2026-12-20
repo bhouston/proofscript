@@ -1,0 +1,64 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'proofscript-range-list-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+function check(text: string) {
+  const path = join(dir, 'buffer' + id++ + '.js');
+  writeFileSync(path, text);
+  return verify([path], { isolated: true, numericMode: 'float64' });
+}
+const append = `class Queue {
+  /** @param {number} start
+   * @param {number} count
+   * @requires writableRanges(this.list)
+   * @requires this.list.length < 4294967295
+   * @ensures appendedRange(this.list, start, count)
+   */
+  add(start,count){this.list.push({start,count});}
+}`;
+const clear = `class Queue {
+  /** @requires writableRanges(this.list)
+   * @ensures this.list.length === 0
+   */
+  clear(){this.list.length=0;}
+}`;
+
+test('appends one range without changing the existing prefix', async () => {
+  for (const text of [append, append.replace('{start,count}', '{count: count, start: start}')])
+    expect(await check(text)).toEqual({ verified: ['Queue.add'], diagnostics: [] });
+  const bad = await check(append.replace('{start,count}', '{start:count,count:start}'));
+  expect(bad.diagnostics[0]?.message).toBe('Postcondition failed');
+  expect(bad.diagnostics[0]?.counterexample).toBeDefined();
+});
+test('clears an existing list in place', async () => {
+  expect(await check(clear)).toEqual({ verified: ['Queue.clear'], diagnostics: [] });
+  for (const replacement of ['length=1', 'length=4294967296', 'length+=0', 'other=0', 'length=start'])
+    expect((await check(clear.replace('length=0', replacement))).verified).toEqual([]);
+  expect((await check(clear.replace('this.list.length=0', 'this.list=[]'))).verified).toEqual([]);
+});
+test.each([
+  ['this.list.length < 4294967295', 'this.list.length <= 4294967295'],
+  ['4294967295', '4294 967295'],
+  ['this.list.length', 'this.other.length'],
+  ['@requires this.list.length < 4294967295', ''],
+  ['this.list.push', 'this.other.push'],
+  ['this.list.push', 'this.list.unshift'],
+  ['this.list.push', 'this.list.length=0; this.list.push'],
+  ['{start,count}', '{start,count},{}'],
+  ['{start,count}', '{start, ...count}'],
+  ['{start,count}', '{start, count: count++}'],
+  ['{start,count}', '{start, start}'],
+  ['{start,count}', '{start, [count]:count}'],
+  ['appendedRange(this.list', 'appendedRange(this.other'],
+  ['appendedRange(this.list', 'appendedRange(this.list, count'],
+  ['{number}', '{string}'],
+])('rejects unsafe range operation %s -> %s', async (from, to) => {
+  const result = await check(append.replace(from, to));
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics.length).toBeGreaterThan(0);
+});

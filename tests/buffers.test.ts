@@ -200,3 +200,48 @@ test('old indices use the input parameter before offset multiplication', async (
   );
   expect((await check(vertex.replace('result === this', 'result[0] === 0'))).verified).toEqual([]);
 });
+
+const interleaved = `class Attribute {
+  get array(){return this.data.array;}
+  /** @param {number} index
+   * @param {number} x
+   * @requires float64View(this.data.array)
+   * @requires this.data.array.length === 6
+   * @requires this.data.stride === 3
+   * @requires this.offset === 1
+   * @requires index === 1
+   * @ensures Object.is(result,old(this.data.array[4]))
+   * @ensures Object.is(this.data.array[3],old(this.data.array[3]))
+   * @ensures Object.is(this.data.array[4],x)
+   * @ensures Object.is(this.data.array[5],old(this.data.array[5]))
+   */
+  replace(index,x){
+    index = index * this.data.stride + this.offset;
+    const previous=this.array[index];
+    this.data.array[index]=x;
+    return previous;
+  }
+}`;
+test('tracks one nested view through a forwarding getter and fixed index reassignment', async () => {
+  expect(await check(interleaved)).toEqual({ verified: ['Attribute.replace'], diagnostics: [] });
+  for (const wrong of ['index * this.data.stride', 'index * this.data.stride + 2']) {
+    const result = await check(interleaved.replace('index * this.data.stride + this.offset', wrong));
+    expect(result.diagnostics[0]?.message).toBe('Postcondition failed');
+  }
+});
+test.each([
+  ['return this.data.array;', 'return this.other.array;'],
+  ['return this.data.array;', 'this.x=1;return this.data.array;'],
+  ['return this.data.array;', 'return this.data.array.slice();'],
+  ['get array()', 'static get array()'],
+  ['get array()', 'get ["other"]()'],
+  ['get array()', 'get ["array"](){return this.other;} get array()'],
+  ['@requires this.offset === 1', '@requires this.data === 1'],
+  ['@requires this.offset === 1', '@requires this.data === false'],
+  ['this.data.stride === 3', 'this.other.stride === 3'],
+  [' + this.offset;', ' + x;'],
+  ['this.data.array[index]=x', 'this.data.array[index+2]=x'],
+  ['this.data.array.length === 6', 'this.array.length === 6'],
+])('rejects invalid interleaved storage %s -> %s', async (from, to) => {
+  expect((await check(interleaved.replace(from, to))).verified).toEqual([]);
+});

@@ -1,3 +1,4 @@
+import { nullField, absentGuard } from './null-guard.js';
 import type { Accessor } from './accessors.js';
 import { StringToken, stringDefault } from './string-tokens.js';
 import { notification, notificationTag, isNotification } from './notifications.js';
@@ -63,6 +64,8 @@ export function mutationSource(
   const scanBounds = new Map<string, number>();
   const fields = new Set<string>();
   const tokens = new Set<string>();
+  const absent = new Set<string>();
+  const absentLocal: Reference = { root: '$$absent' };
   const stringInputs = new Set<string>();
   let writes = 0;
   let comparesIdentity = false;
@@ -117,6 +120,7 @@ export function mutationSource(
       )
     )
       throw new Error('Nested accessor reads and writes are unsupported');
+    if (absent.has(key)) throw new Error('Cannot read an absent field as data');
     if (scratch.owns(ref.root)) return scratch.read(ref.root, key);
     if (ref.type?.element) {
       if (key !== 'length') throw new Error('Expected an object array length or index');
@@ -124,6 +128,7 @@ export function mutationSource(
     }
     if (ref.width && key === 'length') return String(ref.width);
     if (ref.width && !/^\d+$/.test(key)) throw new Error('Unsupported matrix storage property');
+    if (ref.type?.record && !ref.type.record.has(key)) throw new Error('Undeclared numeric record field ' + key);
     if (key === 'elements') return matrix.storage(ref.root);
     // Resolve declared object members of the enclosing class lazily. This
     // keeps nested vectors distinct from their numeric coordinates.
@@ -166,6 +171,7 @@ export function mutationSource(
       return n.getText();
     if (ts.isIdentifier(n) || n.kind === ts.SyntaxKind.ThisKeyword) {
       const value = env.get(n.getText());
+      if (value === absentLocal) throw new Error('A null local is only supported in a guard');
       if (value !== undefined) return value;
       if (['Infinity', 'NaN'].includes(n.getText())) return n.getText();
       if (phase === 'body' && ts.isIdentifier(n)) {
@@ -233,6 +239,23 @@ export function mutationSource(
       }
       return '(' + scalar(a) + ' ' + op + ' ' + scalar(b) + ')';
     }
+    if (
+      phase === 'body' &&
+      ts.isConditionalExpression(n) &&
+      ts.findAncestor(n, ts.isMethodDeclaration) === method &&
+      ts.isBinaryExpression(n.condition) &&
+      n.condition.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken &&
+      n.condition.right.getText() === 'undefined' &&
+      ts.isIdentifier(n.condition.left) &&
+      method.parameters.some(
+        (p) =>
+          p.name.getText() === n.condition.getChildAt(0).getText() &&
+          ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword,
+      ) &&
+      n.whenTrue.getText() === n.condition.left.text &&
+      env.get(n.condition.left.text) === n.condition.left.text
+    )
+      return expr(n.whenTrue);
     if (ts.isConditionalExpression(n) && !hasMethodCall(n.whenTrue) && !hasMethodCall(n.whenFalse))
       return '(' + num(n.condition) + ' ? ' + num(n.whenTrue) + ' : ' + num(n.whenFalse) + ')';
     if (ts.isCallExpression(n) && !n.questionDotToken) {
@@ -314,7 +337,14 @@ export function mutationSource(
         if (++calls > 128 || active.has(target)) throw new Error('Recursive or excessive method expansion');
         for (const tag of ts.getJSDocTags(target)) {
           if (tag.tagName.text !== 'requires' || notificationTag(tag)) continue;
-          const check = scalar(expression(contract(tag), frame, 'callee'));
+          const predicate = contract(tag);
+          const field = ts.isParenthesizedExpression(predicate) && nullField(predicate.expression);
+          if (field) {
+            if (receiver.root !== 'this' || !absent.has(field))
+              throw new Error('Missing null precondition on receiver');
+            continue;
+          }
+          const check = scalar(expression(predicate, frame, 'callee'));
           obligation(receiver.type.name + '.' + fn.name.text, check);
         }
         return run(target, frame);
@@ -374,6 +404,8 @@ export function mutationSource(
     const exit = last && ts.isReturnStatement(last) ? last.expression : undefined;
     if (!fragment && !exit) throw new Error('Expected a final method return');
     const callerGuard = guard;
+    const absentLocals = new Set<string>();
+    const entryReceiver = (env.get('this') as Reference).root === 'this';
     const initialWrites = writes;
     let rejected: string | undefined;
     for (const stmt of fragment ? body : body.slice(0, -1)) {
@@ -469,6 +501,19 @@ export function mutationSource(
         for (const d of stmt.declarationList.declarations) {
           if (!ts.isIdentifier(d.name) || !d.initializer || env.has(d.name.text) || temporaries.has(d.name.text))
             throw new Error('Expected a fresh initialized const');
+          const init = d.initializer;
+          if (
+            entryReceiver &&
+            ts.isPropertyAccessExpression(init) &&
+            !init.questionDotToken &&
+            init.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            ts.isIdentifier(init.name) &&
+            absent.has(init.name.text)
+          ) {
+            absentLocals.add(d.name.text);
+            env.set(d.name.text, absentLocal);
+            continue;
+          }
           env.set(d.name.text, capture(expression(d.initializer, env, 'body')));
         }
         continue;
@@ -490,6 +535,12 @@ export function mutationSource(
       )
         continue;
       if (ts.isIfStatement(stmt)) {
+        if (entryReceiver && absentGuard(stmt, absent, absentLocals)) {
+          if (stmt.elseStatement && temporaries.size)
+            throw new Error('Cannot merge mutable locals across a null guard');
+          if (stmt.elseStatement) sequence(m, new Map(env), branchStatements(stmt.elseStatement), notify, true);
+          continue;
+        }
         if (rejected || [...temporaries].some((id) => !env.has(id)))
           throw new Error('Unsupported control flow across an uninitialized temporary or rejection gate');
         const yes = branchStatements(stmt.thenStatement);
@@ -587,6 +638,10 @@ export function mutationSource(
       else throw new Error('Expected a direct numeric assignment to this.field');
       // Compound assignments read their left operand before evaluating
       // the right operand. Reads already refer to immutable snapshots.
+      if (self.root === 'this' && absent.has(key) && op === '=' && right.kind === ts.SyntaxKind.NullKeyword) {
+        writes++;
+        continue;
+      }
       const temporary = scratch.owns(self.root);
       const field = temporary && op === '=' ? '' : readField(self, key, false);
       const nextValue = expression(right, env, 'body');
@@ -625,6 +680,21 @@ export function mutationSource(
       if (tag.tagName.text === 'requires') {
         if (notificationTag(tag)) continue;
         const predicate = contract(tag);
+        const field = ts.isParenthesizedExpression(predicate) && nullField(predicate.expression);
+        if (field) {
+          if (
+            !ts.isMethodDeclaration(method) ||
+            !ts.isClassDeclaration(method.parent) ||
+            methods.stringFields(input.type)?.has(field) ||
+            methods.field(input.type, field) ||
+            method.parent.members.some(
+              (m) => (ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) && m.name.getText() === field,
+            )
+          )
+            throw new Error('Expected an ordinary untyped null field');
+          absent.add(field);
+          continue;
+        }
         matrix.declare(predicate, objects);
         arrays.declare(predicate, objects);
         predicates.set(tag, predicate);
@@ -666,16 +736,34 @@ export function mutationSource(
       const entry = expression(def.right, postScope, 'requires');
       postScope.set(def.left.text, entry instanceof StringToken ? entry : capture(scalar(entry)));
     }
+    const voidEntry =
+      ts.isMethodDeclaration(method) && ts.getJSDocReturnType(method)?.kind === ts.SyntaxKind.VoidKeyword;
+    if (
+      voidEntry &&
+      !method.body!.statements.every(
+        (s) =>
+          ts.isExpressionStatement(s) &&
+          ts.isBinaryExpression(s.expression) &&
+          s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken,
+      )
+    )
+      throw new Error('Void entry points require straight-line assignments');
     const result = capture(
-      ts.isMethodDeclaration(method)
+      ts.isMethodDeclaration(method) && !voidEntry
         ? run(method, scope)
-        : sequence(method, new Map(scope), method.body!.statements, undefined, ts.isSetAccessorDeclaration(method)),
+        : sequence(
+            method,
+            new Map(scope),
+            method.body!.statements,
+            undefined,
+            voidEntry || ts.isSetAccessorDeclaration(method),
+          ),
     );
     if (result instanceof StringToken) throw new Error('String returns are unsupported');
     if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
     if (writes > 0 === (typeof result === 'string'))
       throw new Error('Mutating methods must return an object and read-only methods must return a scalar');
-    if (!ts.isSetAccessorDeclaration(method)) postScope.set('result', result);
+    if (!voidEntry && !ts.isSetAccessorDeclaration(method)) postScope.set('result', result);
     for (const tag of tags) {
       if (tag.tagName.text !== 'ensures') continue;
       origin = tag.getStart();

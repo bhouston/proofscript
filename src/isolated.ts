@@ -1,3 +1,6 @@
+import { arrayReduction } from './array-reductions.js';
+import { boundedIntegers } from './bounded-integers.js';
+import { rangeListSource } from './range-list.js';
 import { accessorParameters } from './accessors.js';
 import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
 import { stringDefault } from './string-tokens.js';
@@ -84,10 +87,19 @@ function methodSource(
     if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
     return bufferSource(method, name, tags, params, error, methods, tokens);
   }
+  if (
+    tags.some(
+      (t) => t.tagName.text === 'requires' && typeof t.comment === 'string' && t.comment.startsWith('writableRanges('),
+    )
+  ) {
+    if (!float64) return error(method.getStart(), 'Range lists require float64 mode');
+    return rangeListSource(method, name, tags, params, tokens);
+  }
   if (!useTokens && maskMethod(body, tags)) return bitwiseSource(method, name, tags, objects, params);
   const last = body.statements.at(-1);
   if (
     useTokens ||
+    ts.getJSDocReturnType(method)?.kind === ts.SyntaxKind.VoidKeyword ||
     tags.some((t) => t.tagName.text === 'snapshot') ||
     body.statements.some(ts.isSwitchStatement) ||
     readsCell(body) ||
@@ -206,11 +218,32 @@ export function isolate(
     return tags;
   }
   for (const statement of source.statements) {
-    if (ts.isFunctionDeclaration(statement) && contracts(statement).length) {
+    if (ts.isFunctionDeclaration(statement)) {
+      const tags = contracts(statement);
+      if (!tags.length) continue;
+      if (
+        tags.some(
+          (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),
+        )
+      ) {
+        const parts = arrayReduction(statement, tags, float64, error);
+        if (!Array.isArray(parts)) return parts;
+        pieces.push(...parts);
+        continue;
+      }
       if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
         return error(statement.getStart(), 'Snapshots require an instance method');
       if (statement.getText().includes('$') || statement.getText().includes('\\'))
         return error(statement.getStart(), 'Reserved $ or escape in isolated function');
+      if (tags.some((t) => typeof t.comment === 'string' && t.comment.startsWith('uintRange('))) {
+        if (!float64) return error(statement.getStart(), 'uintRange requires float64 mode');
+        try {
+          pieces.push(...boundedIntegers(statement, tags, methods));
+        } catch (e) {
+          return error(statement.getStart(), (e as Error).message);
+        }
+        continue;
+      }
       const origin = statement.getFullStart();
       const bindings = constants(statement);
       if (!bindings.length) pieces.push({ origin, text: statement.getFullText() + '\n' });

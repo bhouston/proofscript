@@ -5,6 +5,7 @@ import type { ClassRef, Methods } from './methods.js';
 // unreachable by callers, and calls may not reenter the module. Unchecked
 // code is outside isolated verification, so these are integration obligations.
 export class Scratch {
+  private fixed = new Set<string>();
   private objects = new Map<string, { root: string; type: ClassRef }>();
   private values = new Map<string, Map<string, string>>();
 
@@ -30,8 +31,10 @@ export class Scratch {
     const cached = this.objects.get(id);
     if (cached) return cached;
     for (const stmt of file.statements) {
-      if (!ts.isVariableStatement(stmt) || !ts.getJSDocTags(stmt).some((tag) => tag.tagName.text === 'scratch'))
-        continue;
+      if (!ts.isVariableStatement(stmt)) continue;
+      const tags = ts.getJSDocTags(stmt).map((t) => t.tagName.text);
+      const fixed = tags.includes('fixedXYZ');
+      if (!fixed && !tags.includes('scratch')) continue;
       const declarations = stmt.declarationList.declarations;
       const decl = declarations[0];
       if (!decl || decl.name.getText() !== name) continue;
@@ -43,9 +46,13 @@ export class Scratch {
         !value ||
         !ts.isNewExpression(value) ||
         !ts.isIdentifier(value.expression) ||
-        value.arguments?.length
+        (fixed ? value.arguments?.length !== 3 || tags.includes('scratch') : value.arguments?.length)
       )
-        throw new Error('Expected a private @scratch const initialized with new Class()');
+        throw new Error(
+          fixed
+            ? 'Expected a private @fixedXYZ const initialized with new Class(x, y, z)'
+            : 'Expected a private @scratch const initialized with new Class()',
+        );
       for (const s of file.statements) {
         if (
           (ts.isExportAssignment(s) && s.expression.getText() === name) ||
@@ -69,7 +76,16 @@ export class Scratch {
       const root = 'scratch$$' + this.objects.size;
       const ref = { root, type };
       this.objects.set(id, ref);
-      this.values.set(root, new Map());
+      const cells = new Map<string, string>();
+      // @fixedXYZ asserts that these private components retain the constructor arguments.
+      if (fixed) {
+        value.arguments!.forEach((n, i) => {
+          if (!ts.isNumericLiteral(n)) throw new Error('Expected literal @fixedXYZ coordinates');
+          cells.set('xyz'[i]!, n.getText());
+        });
+        this.fixed.add(root);
+      }
+      this.values.set(root, cells);
       return ref;
     }
   }
@@ -83,6 +99,7 @@ export class Scratch {
   }
 
   write(root: string, key: string, value: string, guard: string) {
+    if (this.fixed.has(root)) throw new Error('Cannot mutate a @fixedXYZ object');
     if (guard) throw new Error('Conditional scratch writes are unsupported');
     this.values.get(root)!.set(key, value);
   }
