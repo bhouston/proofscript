@@ -24,6 +24,10 @@ export function sourceOptions(parser: Argv, describe: string) {
       type: 'boolean',
       describe: 'Expand direct calls to verified functions without a decreases clause',
     },
+    'fail-fast': {
+      type: 'boolean',
+      describe: 'Stop checking a module at its first unsupported function instead of checking the rest',
+    },
   } as const);
 }
 
@@ -45,6 +49,7 @@ export function verificationOptions(args: Awaited<ReturnType<typeof sourceOption
           : packs(args.approvedContracts),
     requireCertificates: args.requireCertificates,
     inlineCalls: args.inlineCalls,
+    failFast: args.failFast,
   };
 }
 
