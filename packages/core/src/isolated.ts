@@ -8,6 +8,7 @@ import { accessorParameters } from './accessors.js';
 import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
 import { stringDefault } from './string-tokens.js';
 import ts from 'typescript';
+import { stridedStore } from './strided-store.js';
 import { bufferSource } from './buffers.js';
 import { Methods, scalarDefault, hasMethodCall, checkBindings, namedType } from './methods.js';
 import { mutationSource, type Piece } from './mutation.js';
@@ -22,6 +23,12 @@ type ErrorAt = (offset: number, message: string) => Diagnostic;
 // exact source width. Only simple paths are accepted.
 function readsCell(node: ts.Node): boolean {
   return ts.isElementAccessExpression(node) || !!ts.forEachChild(node, readsCell);
+}
+
+function isStridedLayout(tag: ts.JSDocTag) {
+  return (
+    tag.tagName.text === 'requires' && typeof tag.comment === 'string' && tag.comment.startsWith('stridedFloat64(')
+  );
 }
 
 function methodSource(
@@ -42,6 +49,10 @@ function methodSource(
   const name = owner + '$' + method.name.text;
   if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
+  if (tags.some(isStridedLayout)) {
+    if (!float64) return error(method.getStart(), 'Strided stores require float64 mode');
+    return stridedStore(method, name, tags, usage);
+  }
   if (
     tags.some(
       (t) =>
@@ -371,6 +382,8 @@ export function isolate(
           return false;
         });
         if (!clauses.length) throw new Error('Field permissions require a method contract');
+        if (clauses.some(isStridedLayout))
+          permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
         const summary = usage ?? new Map();
         const parts = methodSource(method, statement.name.text, clauses, error, methods, float64, summary);
         if (Array.isArray(parts) && Object.keys(permissions).length)

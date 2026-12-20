@@ -18,6 +18,8 @@ export interface Permissions {
   writes?: string[];
   /** Authorized notification callback. */
   notification?: string;
+  /** Original layout requirements and range guarantees for a strided store. */
+  ranges?: string[];
 }
 export type MethodFields = Map<string, FieldAccess[]> & {
   permissions?: Map<string, Permissions>;

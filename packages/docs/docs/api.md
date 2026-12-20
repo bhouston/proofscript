@@ -74,6 +74,17 @@ Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-
 
 If any proof lacks a certificate, verification fails and compilation emits nothing. Even valid properties can fail this check. Nonlinear products, quantifiers, proofs requiring divisibility and large case splits can exceed the supported fragment or search budget. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.
 
+## Strided writes in isolated JavaScript
+
+Run `pnpm check --isolated --float64 examples/isolated/strided-write.js` or use `verify` with `{ isolated: true, numericMode: 'float64' }`. The [example](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/rattlescript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
+
+- `@requires stridedFloat64(this.array, this.stride, this.offset, 3, index)` describes a fixed, attached Float64Array with ordinary stable fields. The index, stride and offset are nonnegative safe integers in elements. The positive literal width must fit in the stride after the offset.
+- `@requires completeRow(this.array)` requires the indexed row through its last stride element to fit the view. Without this clause the actual writes still have to prove their bounds. An impossible layout or a complete-row claim on an empty view fails the precondition consistency check.
+- `@ensures writesRow(this.array, x, y, z)` requires the values in order starting at `index * this.stride + this.offset`. Every write must stay within this interval. A universally quantified backing-cell address checks the final value at each position, including preservation of every other cell, with `Object.is` semantics. Each address calculation is checked for safe integer arithmetic. Field permissions still apply. The evidence report includes the original range clauses under `permissions.ranges`.
+- `@ensures unchangedRange(this.saved, 0, this.saved.length)` additionally protects a half-open interval of another fixed Float64Array. By default the views may overlap in either direction. `@requires sharedFloat64(this.saved, this.array, 4)` places the start of the saved view four elements after the array origin. `@requires disjointStorage(this.array, this.saved)` rules out overlapping cells.
+
+The supported body adjusts the row index at most once, stores numeric parameters directly and returns the receiver. A normalization branch requires `@requires this.normalized === false`. This model excludes resizable or detached buffers, concurrent modification and user-defined property access.
+
 ## Component writes and typed views
 
 `verifyComponentStore(file, className, layout?)` from `@rattlescript/core` returns a promise of a verification report for the Three.js-style `setComponent(index, component, value)` store. Omit the layout for symbolic lengths, strides, offsets and widths. Pass `{ length: 12, stride: 6, offset: 1, width: 3 }` to constrain metadata in elements while leaving index and component symbolic.
