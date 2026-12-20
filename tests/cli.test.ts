@@ -28,6 +28,7 @@ test('OpenCLI describes the same file commands and flags as help', () => {
     'rattlescript build',
     'rattlescript check',
     'rattlescript explore-aliases',
+    'rattlescript explore-numerics',
   ]);
   for (const name of ['check', 'build']) {
     const command = commands['rattlescript ' + name];
