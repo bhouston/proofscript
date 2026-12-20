@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
@@ -107,4 +107,12 @@ test('replays a modular certificate that depends on a callee guarantee', async (
   const result = await generateLinearProof([path]);
   expect(result.diagnostics).toEqual([]);
   expect(await replayLinearProof([path], result.proof)).toEqual({ verified: ['identity', 'caller'], diagnostics: [] });
+});
+
+test('native compilation leaves a colliding virtual source untouched', async () => {
+  const path = join(dir, 'identity.rts');
+  writeFileSync(path, 'export function identity(x: bigint): bigint ensures result === x; {return x;}');
+  writeFileSync(path + '.ts', 'export const existing = 1;');
+  await expect(compile([path])).rejects.toThrow('Reserved compiler path already exists: ' + path + '.ts');
+  expect(readFileSync(path + '.ts', 'utf8')).toBe('export const existing = 1;');
 });
