@@ -68,3 +68,20 @@ test.each([
   expect(result.verified).toEqual([]);
   expect(result.diagnostics.length).toBeGreaterThan(0);
 });
+
+test('both append contracts preserve binary64 payloads and reject unmodeled domains', async () => {
+  for (const source of [
+    append,
+    append
+      .replace('4294967295', 'Uint32.MAX_VALUE')
+      .replace('appendedRange(this.list, start, count)', 'appended(this.list, {start, count})'),
+  ]) {
+    const typed = source.replaceAll('{number}', '{float64}');
+    expect(await check(typed)).toEqual({ verified: ['Queue.add'], diagnostics: [] });
+    expect((await check(typed.replace('{float64}', '{uint8}'))).verified).toEqual([]);
+    expect((await check(typed.replace('@requires', '@return {float64}\n * @requires'))).verified).toEqual([]);
+    expect(
+      (await check(typed.replace('push({start,count})', 'push({start:count,count:start})'))).diagnostics[0]?.message,
+    ).toBe('Postcondition failed');
+  }
+});

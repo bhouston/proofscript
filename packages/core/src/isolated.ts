@@ -52,7 +52,9 @@ function methodSource(
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
   if (tags.some(isStridedLayout)) {
     if (!float64) return error(method.getStart(), 'Strided stores require float64 mode');
-    rejectNumericProjection(method, true);
+    rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
+    if (jsdocNumericName(ts.getJSDocReturnType(method)))
+      return error(method.getStart(), 'Expected the receiver as the strided store result');
     return stridedStore(method, name, tags, usage);
   }
   if (
@@ -131,7 +133,7 @@ function methodSource(
     )
   ) {
     if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
-    rejectNumericProjection(method);
+    rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
     return bufferSource(method, name, tags, params, error, methods, tokens);
   }
   if (
@@ -139,7 +141,9 @@ function methodSource(
       (t) => t.tagName.text === 'requires' && typeof t.comment === 'string' && t.comment.startsWith('writableRanges('),
     )
   ) {
-    rejectNumericProjection(method);
+    rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
+    if (jsdocNumericName(ts.getJSDocReturnType(method)))
+      return error(method.getStart(), 'Range lists require void results');
     if (!float64) return error(method.getStart(), 'Range lists require float64 mode');
     if (
       tags.some(
@@ -155,7 +159,9 @@ function methodSource(
     return rangeListSource(method, name, tags, params, tokens);
   }
   if (!useTokens && maskMethod(body, tags)) {
-    rejectNumericProjection(method);
+    rejectNumericProjection(method, { allowParams: true, allowFloat64: float64 });
+    if (jsdocNumericName(ts.getJSDocReturnType(method)))
+      return error(method.getStart(), 'Unsupported numeric result in specialized projection');
     return bitwiseSource(method, name, tags, objects, params);
   }
   const last = body.statements.at(-1);
@@ -321,7 +327,7 @@ export function isolate(
         )
       ) {
         try {
-          rejectNumericProjection(statement);
+          rejectNumericProjection(statement, { allowParams: true, allowFloat64: float64 });
         } catch (e) {
           return error(statement.getStart(), (e as Error).message);
         }

@@ -1,5 +1,6 @@
 import { maximumProduct, minimumProduct, remainderLower, safeInterval } from './verified-arithmetic.js';
 import { expandLimits } from './numeric-limits.js';
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 import { rejectNumericProjection, type Methods } from './methods.js';
 import { singleExpression } from './contract-expression.js';
@@ -28,6 +29,33 @@ function combine(a: Value, op: string, b: Value) {
   }
   if (op === '%' && b.min > 0n && b.min === b.max) return bounded(text, remainderLower(a.min, b.max), b.max - 1n);
   throw new Error('Expected integer arithmetic with positive constant modulus');
+}
+
+// The projection computes over safe integers. Accept a numeric annotation
+// only when it contains the entire interval, including at inlined calls.
+function checkDomain(annotation: ts.TypeNode | undefined, value: Value) {
+  if (annotation?.kind === ts.SyntaxKind.NumberKeyword) return;
+  const type = jsdocNumericName(annotation);
+  switch (type) {
+    case 'int':
+    case 'float64':
+    case 'FiniteNumber':
+      return;
+    case 'NonNegativeInteger':
+      if (value.min >= 0n) return;
+      break;
+    case 'uint8':
+    case 'uint32':
+    case 'NormalizedFloat':
+      if (value.min >= 0n && value.max <= (type === 'uint8' ? 255n : type === 'uint32' ? 4294967295n : 1n)) return;
+      break;
+    case 'float32':
+      if (value.min >= -16777216n && value.max <= 16777216n) return;
+      break;
+    default:
+      throw new Error('Expected numeric parameters and result');
+  }
+  throw new Error('Integer interval exceeds ' + type + ' domain');
 }
 
 export function boundedIntegers(fn: ts.FunctionDeclaration, tags: readonly ts.JSDocTag[], methods: Methods): Piece[] {
@@ -93,7 +121,6 @@ export function boundedIntegers(fn: ts.FunctionDeclaration, tags: readonly ts.JS
     throw new Error('Unsupported bounded integer expression');
   }
   function run(target: ts.FunctionDeclaration, values: Value[]): Value {
-    rejectNumericProjection(target);
     if (
       ++calls > 32 ||
       !target.body ||
@@ -103,6 +130,7 @@ export function boundedIntegers(fn: ts.FunctionDeclaration, tags: readonly ts.JS
       /[$\\]/.test(target.getText())
     )
       throw new Error('Expected a bounded synchronous numeric function');
+    rejectNumericProjection(target.body);
     const frame: Frame = new Map();
     const bind = (id: ts.BindingName, v: Value) => {
       if (!ts.isIdentifier(id) || id.text === 'result' || frame.has(id.text))
@@ -110,12 +138,9 @@ export function boundedIntegers(fn: ts.FunctionDeclaration, tags: readonly ts.JS
       frame.set(id.text, v);
     };
     target.parameters.forEach((p, i) => {
-      if (
-        p.dotDotDotToken ||
-        ts.getJSDocType(p)?.kind !== ts.SyntaxKind.NumberKeyword ||
-        (p.initializer && !ts.isNumericLiteral(p.initializer))
-      )
+      if (p.dotDotDotToken || (p.initializer && !ts.isNumericLiteral(p.initializer)))
         throw new Error('Expected numeric parameters');
+      checkDomain(ts.getJSDocType(p), values[i]!);
       bind(p.name, values[i]!);
     });
     if (target !== fn) {
@@ -140,7 +165,10 @@ export function boundedIntegers(fn: ts.FunctionDeclaration, tags: readonly ts.JS
     }
     const last = target.body.statements.at(-1);
     if (!last || !ts.isReturnStatement(last) || !last.expression) throw new Error('Expected final integer return');
-    return expression(last.expression, frame);
+    const result = expression(last.expression, frame);
+    const annotation = ts.getJSDocReturnType(target);
+    if (annotation) checkDomain(annotation, result);
+    return result;
   }
   const params = fn.parameters.map((p) => p.name.getText());
   const out = run(

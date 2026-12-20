@@ -91,7 +91,9 @@ export function bitwiseSource(
   params: Map<string, string>,
 ): Piece[] {
   if (
-    [...params.values()].some((t) => t !== 'number') ||
+    // Each of these domains realizes every 32-bit pattern. A byte or
+    // binary32 parameter would require additional constraints on the bits.
+    [...params.values()].some((t) => !['number', 'float64', 'int', 'uint32', 'NonNegativeInteger'].includes(t)) ||
     method.parameters.some((p) => p.initializer || p.name.getText() === 'result')
   )
     throw new Error('Expected numeric mask parameters or object fields');

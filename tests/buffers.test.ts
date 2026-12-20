@@ -245,3 +245,46 @@ test.each([
 ])('rejects invalid interleaved storage %s -> %s', async (from, to) => {
   expect((await check(interleaved.replace(from, to))).verified).toEqual([]);
 });
+
+test('checks fixed integer offsets without changing Float64Array value arithmetic', async () => {
+  const source = vertex
+    .replace('{number} i', '{NonNegativeInteger} i')
+    .replace('{number} x', '{float64} x')
+    .replace('label;', 'label;\n  /** @type {float64} */\n  stride;');
+  expect((await check(source)).diagnostics).toEqual([]);
+  for (const mutation of [
+    source.replace('i === 1', 'i === 0.5'),
+    source.replace('i *= this.stride;', 'i = 0 - 1; i = 2;'),
+    source.replace('{float64} x', '{uint8} x'),
+    source.replace('stride;', 'normalized;'),
+    source.replace('stride;', 'data;'),
+    source.replace('{float64} */', '{float32} */'),
+  ])
+    expect((await check(mutation)).verified).toEqual([]);
+});
+
+test('checks explicit numeric return values and rejects returning the view or a boolean', async () => {
+  const source = vertex
+    .replace('{number} i', '{int} i')
+    .replace('@ensures result === this', '@returns {float64}')
+    .replace('return this;', 'return this.data[i];');
+  expect((await check(source)).diagnostics).toEqual([]);
+  for (const bad of ['this', 'this.data', 'i === 2']) {
+    expect((await check(source.replace('return this.data[i];', 'return ' + bad + ';'))).verified).toEqual([]);
+  }
+});
+
+test('checks fixed integer domains at inherited buffer calls', async () => {
+  const source =
+    fixture.replace('{number} index', '{NonNegativeInteger} index') +
+    `class Reader extends Samples {
+      /** ${shape}
+       * @ensures Object.is(result[0],this.input[2])
+       */
+      read() {return this.copy(1);}
+    }`;
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('copy(1)', 'copy(0.5)'))).diagnostics[0].message).toContain(
+    'fixed NonNegativeInteger',
+  );
+});

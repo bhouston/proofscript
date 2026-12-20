@@ -144,15 +144,14 @@ Save an ambient interface in `./sensor.d.ts` and pass its path in
 ```ts
 interface Sensor {
   /** @range 0 100 */
-  readonly humidity: number;
+  readonly humidity: uint8;
 }
 ```
 
-- Give each required, readonly numeric field an inclusive `@range min max`
-  using safe integer bounds.
+- Use `int`, `NonNegativeInteger`, `uint8` or `uint32` for safe integer fields, indexed element results and integer reads. A narrower inclusive `@range min max` must fit the declared type. A plain `number` field or read still needs an explicit range. Use `readonly [index: number]: uint8` for byte elements with a nonnegative `length`, or specify `@elements min max` on the interface.
+- In mixed mode, floating fields can use `float64`, `float32`, `FiniteNumber` or `NormalizedFloat`. The verifier assumes these domains on entry. Annotations never round, wrap or clamp values.
 - A reader also needs a nonnegative `length` field and a method with one
-  required numeric offset and a numeric result. Put `@range` and
-  `@reads width` on separate JSDoc lines as in [the Node pack](node/index.d.ts).
+  required numeric offset and a numeric result. Put `@reads width` and any additional range on separate JSDoc lines as in [the Node pack](node/index.d.ts).
 - Use the interface directly as a parameter type. Read fields in contracts
   or executable code. Reads with only a range and width are allowed in executable code.
   For exact integer reads, add `@encoding le` or `@encoding be` with a width of 1, 2 or 4
@@ -169,14 +168,14 @@ use each `@ensures` as a trusted fact about the return value.
 ```ts
 interface WindowReader {
   /** @range 0 Uint16.MAX_VALUE */
-  readonly length: number;
+  readonly length: NonNegativeInteger;
 
   /**
-   * @requires 0 <= start && start <= end
+   * @requires start <= end
    * @requires end <= this.length
    * @ensures result === end - start
    */
-  span(start: number, end: number): number;
+  span(start: NonNegativeInteger, end: NonNegativeInteger): NonNegativeInteger;
 }
 ```
 
@@ -194,9 +193,7 @@ export function remaining(reader: WindowReader, start: number): number
 Removing the caller's `requires` makes the check fail at `reader.span`.
 The verifier reports a counterexample when it finds one.
 
-- Put at least one clause on the method, one expression per JSDoc line.
-  Use named, required `number`, `boolean` or `bigint` parameters. Return a scalar
-  or use `void` for commands with only preconditions. Overloads are unsupported.
+- Use named, required numeric, `boolean` or `bigint` parameters. A numeric parameter type is a caller obligation. A result type is a trusted guarantee. Instance methods with explicit numeric types such as `setStencilReference(reference: uint32): void` can omit additional clauses. Otherwise put at least one clause on the method, one expression per JSDoc line. Overloads are unsupported.
 - Refer to parameters by name, fields as `this.field`, and the return value as
   `result` in postconditions. Scalar literals, arithmetic, comparisons, boolean
   operators and conditional expressions follow RattleScript's usual rules.
@@ -204,9 +201,7 @@ The verifier reports a counterexample when it finds one.
 - Call methods directly in executable code. Each call gets a fresh result.
   Store it in a local to reuse it or check an assertion about it. A `void`
   entry point can have preconditions and early returns.
-- Instance methods use safe-integer mode. Static methods on `Math` and
-  `NumberConstructor` can instead opt into floating-point mode with a
-  separate `@float64` tag, as in the [ES pack](es/index.d.ts).
+- Use mixed mode for calls with both integer and floating types. In pack declarations plain `number` retains safe integer semantics unless a static method uses the legacy `@float64` tag. Mode-dependent `@intrinsic` declarations keep `number`. See the [ES pack](es/index.d.ts) for examples.
 - Calls must preserve every modeled field and byte, including through aliases.
   Effects outside this model, such as recording GPU commands, are allowed.
   A method's declared return type and postconditions must hold for every

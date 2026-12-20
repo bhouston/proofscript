@@ -1,4 +1,5 @@
 import { expandLimits } from './numeric-limits.js';
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 import type { Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
@@ -82,10 +83,10 @@ export function arrayReduction(
     !ts.isIdentifier(p.name) ||
     p.name.text === 'result' ||
     !fn.body ||
-    ts.getJSDocType(p)?.getText() !== 'Array<number>' ||
+    !['Array<number>', 'Array<float64>'].includes(ts.getJSDocType(p)?.getText() ?? '') ||
     /[$\\]/.test(fn.getText())
   )
-    return error(origin, 'Expected a float64 function with one Array<number> parameter');
+    return error(origin, 'Expected a float64 function with one Array<number> or Array<float64> parameter');
   const array = p.name.text;
   const contracts = tags.map((t) => {
     const text = typeof t.comment === 'string' ? t.comment.trim() : '';
@@ -95,6 +96,8 @@ export function arrayReduction(
   });
   const post = contracts.at(-1);
   const exists = post?.match(/^ensures result\s*===\s*someAtLeast\(\s*(\w+)\s*,\s*(0|[1-9]\d*)\s*\)$/);
+  if (exists && jsdocNumericName(ts.getJSDocReturnType(fn)))
+    return error(origin, 'Expected a boolean threshold result');
   const extreme = post?.match(/^ensures Object\.is\(\s*result\s*,\s*first(Minimum|Maximum)\(\s*(\w+)\s*\)\s*\)$/);
   let params = 'x',
     decl = ' * @param {number} x\n',

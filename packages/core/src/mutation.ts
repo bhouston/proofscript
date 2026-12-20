@@ -112,7 +112,9 @@ export function mutationSource(
     if (typeof value !== 'string') return value;
     const id = 'local$$' + next++;
     const annotation = numeric ? '/** @type {' + numeric + '} */\n' : '';
-    const expr = numeric && guard ? '(' + guard + ') ? (' + value + ') : 0' : value;
+    // A binary64 destination accepts every JavaScript number. Introducing an
+    // extra conditional here obscures equalities on aliased vector updates.
+    const expr = numeric && numeric !== 'float64' && guard ? '(' + guard + ') ? (' + value + ') : 0' : value;
     statements.push({ origin, text: annotation + 'const ' + id + ' = ' + expr + ';\n' });
     return id;
   }
@@ -150,7 +152,7 @@ export function mutationSource(
       if (arg === undefined) {
         const init =
           p.initializer ??
-          (ts.isMethodDeclaration(target) && type.kind === ts.SyntaxKind.NumberKeyword
+          (ts.isMethodDeclaration(target) && (type.kind === ts.SyntaxKind.NumberKeyword || jsdocNumericName(type))
             ? overloadDefault(target, id)
             : undefined);
         if (!init) throw new Error('Missing required method argument ' + id);
@@ -795,7 +797,8 @@ export function mutationSource(
         stmt.expression.right.getText() === 'undefined' &&
         m.parameters.some(
           (p) =>
-            p.name.getText() === stmt.expression.getChildAt(0).getText() && ts.getJSDocType(p)?.getText() === 'number',
+            p.name.getText() === stmt.expression.getChildAt(0).getText() &&
+            (ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(p))),
         )
       )
         continue;

@@ -84,3 +84,10 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics).toHaveLength(1);
 });
+
+test('array reductions accept explicit binary64 values and preserve result kinds', async () => {
+  const typed = min.replace('Array<number>', 'Array<float64>').replace('@requires', '@return {float64}\n * @requires');
+  expect(await check(typed)).toEqual({ verified: ['least'], diagnostics: [] });
+  expect((await check(typed.replace('{float64}', '{FiniteNumber}'))).verified).toEqual([]);
+  expect((await check(scan.replace('@ensures', '@return {float64}\n * @ensures'))).verified).toEqual([]);
+});

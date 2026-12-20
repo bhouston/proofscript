@@ -32,7 +32,7 @@ test('lists only used decoding methods and their source declarations', () => {
       line: 2,
       numericMode: 'safe-integer',
       trusted: [
-        { name: 'Buffer.[index]', declaration: expect.stringContaining('@elements') },
+        { name: 'Buffer.[index]', declaration: expect.stringContaining('readonly [index: number]: uint8') },
         { name: 'Buffer.length' },
         {
           name: 'Buffer.readUInt16LE',

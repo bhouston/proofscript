@@ -31,7 +31,7 @@ try {
   deepStrictEqual(midpoint?.status, 'refuted');
   deepStrictEqual(midpoint?.counterexample?.$result, '0');
 
-  const { inverseLerp } = await mathModule('MathUtils');
+  const { inverseLerp, ceilPowerOfTwo, floorPowerOfTwo } = await mathModule('MathUtils');
   deepStrictEqual(inverseLerp(-1e308, 1e308, 0), 0);
   const { Vector3 } = await mathModule('Vector3');
   const [containment] = await suggestProperties('submodules/three.js/src/math/Sphere.js');
@@ -197,6 +197,26 @@ try {
     target.copy(v);
   }
   console.log('✓ Vector2.copy field requirements accept a frozen source and an in-place copy');
+
+  // Runtime counterexamples on the pinned fork. A nonzero vector has angle
+  // zero to itself. Both lengths are exact here, but the product of their
+  // squares underflows or overflows before the square root.
+  for (const Vector of [Vector2, Vector3]) {
+    for (const x of [2 ** -300, 2 ** 300]) {
+      const v = new Vector(x);
+      deepStrictEqual(v.length(), x);
+      deepStrictEqual(v.lengthSq() * v.lengthSq(), x < 1 ? 0 : Infinity);
+      deepStrictEqual(v.angleTo(v), Math.PI / 2);
+    }
+  }
+  console.log('✓ Vector2 and Vector3 return a right angle for identical nonzero vectors at extreme scales');
+
+  // Both neighbours are exact safe integers. Rounding log2 to 49 leaves
+  // the floor above its input and the ceiling below its input.
+  const power = 2 ** 49;
+  deepStrictEqual(floorPowerOfTwo(power - 1), power);
+  deepStrictEqual(ceilPowerOfTwo(power + 1), power);
+  console.log('✓ Reproduced incorrect power-of-two bounds immediately below and above 2 ** 49');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

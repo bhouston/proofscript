@@ -19,7 +19,20 @@ export function accessorParameters(member: Accessor) {
     throw new Error('Expected a simple numeric instance accessor');
   for (const other of member.parent.members) {
     if (!other.name || other === member) continue;
-    if (ts.isComputedPropertyName(other.name)) throw new Error('Computed class members may shadow an accessor');
+    if (ts.isComputedPropertyName(other.name)) {
+      // checkBindings rejects local Symbol bindings. The well-known iterator
+      // symbol cannot equal the string name of a numeric accessor.
+      const key = other.name.expression;
+      if (
+        ts.isPropertyAccessExpression(key) &&
+        !key.questionDotToken &&
+        ts.isIdentifier(key.expression) &&
+        key.expression.text === 'Symbol' &&
+        key.name.text === 'iterator'
+      )
+        continue;
+      throw new Error('Computed class members may shadow an accessor');
+    }
     if (
       (ts.isIdentifier(other.name) || ts.isStringLiteral(other.name)) &&
       other.name.text === member.name.text &&

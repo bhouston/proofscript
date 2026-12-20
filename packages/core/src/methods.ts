@@ -269,7 +269,7 @@ export function checkBindings(node: ts.Node): void {
   if (ts.isSourceFile(node)) checkNumericBindings(node);
   if (
     ts.isIdentifier(node) &&
-    /^(Math|Number|Object|NaN|Infinity|undefined)$/.test(node.text) &&
+    /^(Math|Number|Object|Symbol|NaN|Infinity|undefined)$/.test(node.text) &&
     'name' in node.parent &&
     node.parent.name === node &&
     !ts.isPropertyAccessExpression(node.parent)
@@ -342,12 +342,48 @@ function hasNumericType(child: ts.Node): boolean {
   return (ts.isTypeNode(child) && !!jsdocNumericName(child)) || !!ts.forEachChild(child, hasNumericType);
 }
 
+function isFieldDeclaration(owner: ts.Node) {
+  if (ts.isPropertyDeclaration(owner)) return true;
+  const expr = ts.isExpressionStatement(owner) ? owner.expression : owner;
+  if (
+    !ts.isExpressionStatement(expr.parent) ||
+    !ts.isBlock(expr.parent.parent) ||
+    !ts.isConstructorDeclaration(expr.parent.parent.parent)
+  )
+    return false;
+  if (ts.isCallExpression(expr))
+    return (
+      expr.expression.getText() === 'Object.defineProperty' &&
+      expr.arguments[0]?.kind === ts.SyntaxKind.ThisKeyword &&
+      expr.arguments.length === 3 &&
+      ts.isStringLiteral(expr.arguments[1])
+    );
+  return (
+    ts.isBinaryExpression(expr) &&
+    expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isPropertyAccessExpression(expr.left) &&
+    expr.left.expression.kind === ts.SyntaxKind.ThisKeyword
+  );
+}
+
 // Specialized projections replace ordinary JavaScript numeric values with
 // other representations. Reject annotations they cannot carry through.
-export function rejectNumericProjection(node: ts.Node, allowParams = false) {
+export function rejectNumericProjection(
+  node: ts.Node,
+  { allowParams, allowFloat64 }: { allowParams?: boolean; allowFloat64?: boolean } = {},
+) {
   function visit(child: ts.Node): void {
     for (const tag of ts.getJSDocTags(child)) {
       if (allowParams && ts.isJSDocParameterTag(tag)) continue;
+      // In a binary64 projection, spelling the default explicitly is exact.
+      // Do not exempt nested annotations or other refinements.
+      if (
+        allowFloat64 &&
+        ((ts.isJSDocTypeTag(tag) && isFieldDeclaration(tag.parent.parent)) ||
+          (ts.isJSDocReturnTag(tag) && tag.parent.parent === node)) &&
+        jsdocNumericName(tag.typeExpression?.type) === 'float64'
+      )
+        continue;
       if (hasNumericType(tag)) throw new Error('Numeric annotations are unsupported in this specialized projection');
     }
     ts.forEachChild(child, visit);

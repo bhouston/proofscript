@@ -1,3 +1,4 @@
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 
 type Arm = { label: string; field: string; value?: string };
@@ -29,7 +30,11 @@ export function componentSwitch(method: ts.MethodDeclaration) {
   function parameter(expr: ts.Expression) {
     if (
       !ts.isIdentifier(expr) ||
-      !method.parameters.some((p) => p.name.getText() === expr.text && ts.getJSDocType(p)?.getText() === 'number')
+      !method.parameters.some(
+        (p) =>
+          p.name.getText() === expr.text &&
+          (ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(p))),
+      )
     )
       throw new Error('Expected a numeric parameter');
     return expr.text;

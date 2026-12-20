@@ -1,3 +1,4 @@
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 import type { Report } from './ir.js';
 
@@ -50,7 +51,9 @@ function proposals(node: Declaration, owner: string): Proposal[] {
   function add(property: string, domain: string, relational = false) {
     out.push({ property, domain, relational });
   }
-  const numeric = node.parameters.every((p) => ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword);
+  const numeric = node.parameters.every(
+    (p) => ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(p)),
+  );
   if (params.length === 3 && numeric && params.some((p) => ids.has(p))) {
     if (name === 'clamp')
       add(

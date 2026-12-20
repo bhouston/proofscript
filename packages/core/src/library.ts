@@ -1,3 +1,5 @@
+import { knownNumericType, packType } from './jsdoc-numeric.js';
+import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
 import { externalMethod, type ExternalMethod } from './external.js';
@@ -18,7 +20,7 @@ export interface ReadMethod extends Range {
 export interface Library {
   elements?: Range;
   intrinsics?: Set<string>;
-  fields: Map<string, Range>;
+  fields: Map<string, { sort: 'number' | 'float64' | 'float32'; range?: Range; refinement?: string }>;
   methods: Map<string, ReadMethod>;
   external: Map<string, ExternalMethod>;
 }
@@ -31,11 +33,29 @@ export function contractPath(name: string) {
   return resolve(name);
 }
 
-function numericParameter(p: ts.ParameterDeclaration) {
+// Supply plain numbers to TypeScript without introducing global type aliases.
+// Keep the original tree for contract validation and evidence.
+export function packForChecker(source: ts.SourceFile) {
+  let text = '',
+    start = 0;
+  function visit(node: ts.Node) {
+    if (ts.isTypeReferenceNode(node) && packType(node)) {
+      text += source.text.slice(start, node.getStart(source)) + 'number';
+      start = node.end;
+    } else ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return start
+    ? ts.createSourceFile(source.fileName, text + source.text.slice(start), ts.ScriptTarget.ES2022, true)
+    : source;
+}
+
+function numericParameter(p: ts.ParameterDeclaration, offset = false) {
   return (
     ts.isIdentifier(p.name) &&
     p.name.text !== 'this' &&
-    p.type?.kind === ts.SyntaxKind.NumberKeyword &&
+    (p.type?.kind === ts.SyntaxKind.NumberKeyword ||
+      (offset && ['int', 'NonNegativeInteger'].includes(packType(p.type) ?? ''))) &&
     !p.questionToken &&
     !p.dotDotDotToken &&
     !p.initializer
@@ -68,13 +88,13 @@ function validIntrinsic(receiver: string, key: string, member: ts.MethodSignatur
         rest.type &&
         ts.isArrayTypeNode(rest.type) &&
         rest.type.elementType.kind === ts.SyntaxKind.NumberKeyword) ||
-      (args.length === 2 && args.every(numericParameter))
+      (args.length === 2 && args.every((arg) => numericParameter(arg)))
     );
   }
   return (
     ['abs', 'floor', 'ceil', 'round', 'sign', 'trunc', 'imul', 'clz32'].includes(key) &&
     args.length === (key === 'imul' ? 2 : 1) &&
-    args.every(numericParameter)
+    args.every((arg) => numericParameter(arg))
   );
 }
 
@@ -93,7 +113,9 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
     const scanner = ts.createScanner(ts.ScriptTarget.ES2022, false, ts.LanguageVariant.Standard, source.text);
     for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
       if (token !== ts.SyntaxKind.MultiLineCommentTrivia || !scanner.getTokenText().startsWith('/**')) continue;
-      for (const match of scanner.getTokenText().matchAll(/@(?:requires|ensures|float64)\b/g))
+      for (const match of scanner
+        .getTokenText()
+        .matchAll(/@(?:requires|ensures|float64|elements|range|reads|encoding|intrinsic)\b/g))
         unbound.add(scanner.getTokenPos() + match.index);
     }
     for (const node of source.statements) {
@@ -106,6 +128,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       )
         reject(node, 'Expected an ambient interface with members');
       const name = node.name.text;
+      if (knownNumericType(name)) reject(node, 'Reserved numeric type ' + name);
       if (libs.has(name)) reject(node, 'Duplicate interface ' + name);
       const lib: Library = { fields: new Map(), methods: new Map(), external: new Map() };
       if (name === 'Math' || name === 'NumberConstructor') lib.intrinsics = new Set();
@@ -114,6 +137,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       const tagsOnType = ts.getJSDocTags(node);
       if (tagsOnType.length) {
         const tag = tagsOnType[0];
+        unbound.delete(tag.getStart(source));
         const bounds = typeof tag.comment === 'string' && rangePair(tag.comment);
         if (tagsOnType.length !== 1 || tag.tagName.text !== 'elements' || !bounds)
           reject(node, 'Expected @elements min max');
@@ -125,14 +149,21 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       let hasIndex = false;
       for (const member of node.members) {
         const tags = ts.getJSDocTags(member);
+        for (const tag of tags) unbound.delete(tag.getStart(source));
         if (ts.isIndexSignatureDeclaration(member)) {
+          const domain = integerDomain(packType(member.type));
+          if (domain) {
+            if (lib.elements && (lib.elements.min < domain.min || lib.elements.max > domain.max))
+              reject(member, 'Element range exceeds declared type');
+            lib.elements ??= domain;
+          }
           if (
             !lib.elements ||
             hasIndex ||
             tags.length ||
             member.parameters.length !== 1 ||
             !numericParameter(member.parameters[0]) ||
-            member.type.kind !== ts.SyntaxKind.NumberKeyword ||
+            (!domain && member.type.kind !== ts.SyntaxKind.NumberKeyword) ||
             !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
           )
             reject(member, 'Expected one readonly numeric index signature with @elements');
@@ -150,9 +181,11 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
           reject(member, 'Duplicate member ' + key);
         if (
           ts.isMethodSignature(member) &&
-          tags.some((t) => t.tagName.text === 'requires' || t.tagName.text === 'ensures')
+          (tags.some((t) => t.tagName.text === 'requires' || t.tagName.text === 'ensures') ||
+            (!tags.length &&
+              !lib.intrinsics &&
+              (packType(member.type) || member.parameters.some((p) => packType(p.type)))))
         ) {
-          for (const tag of tags) unbound.delete(tag.getStart(source));
           pending.set(key, member);
           continue;
         }
@@ -167,25 +200,41 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
           lib.intrinsics.add(key);
           continue;
         }
-        if (member.type?.kind !== ts.SyntaxKind.NumberKeyword)
+        const alias = packType(member.type);
+        const sort = numericSort(alias);
+        if (sort === 'float32' || sort === 'float64') {
+          if (
+            !ts.isPropertySignature(member) ||
+            tags.length ||
+            !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
+          )
+            reject(member, 'Expected readonly floating field without range tags');
+          lib.fields.set(key, { sort, refinement: alias });
+          continue;
+        }
+        if (!alias && member.type?.kind !== ts.SyntaxKind.NumberKeyword)
           reject(member, 'Expected a numeric field or read method');
-        const range = tags.find((tag) => tag.tagName.text === 'range')?.comment;
-        const pair = typeof range === 'string' && rangePair(range);
+        const domain = integerDomain(alias);
+        const rangeTag = tags.find((tag) => tag.tagName.text === 'range');
+        const range = rangeTag?.comment;
+        const pair = rangeTag ? typeof range === 'string' && rangePair(range) : domain;
         if (!pair) reject(member, 'Expected @range min max');
         const { min, max } = pair;
         if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max)
           reject(member, 'Invalid safe integer range');
+        if (domain && (min < domain.min || max > domain.max)) reject(member, 'Range exceeds declared type');
+        const rangeCount = rangeTag ? 1 : 0;
         if (ts.isPropertySignature(member)) {
-          if (tags.length !== 1 || !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword))
+          if (tags.length !== rangeCount || !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword))
             reject(member, 'Expected readonly property with only @range');
-          lib.fields.set(key, { min, max });
+          lib.fields.set(key, { sort: 'number', range: { min, max }, ...(alias && { refinement: alias }) });
         } else {
           const reads = tags.find((tag) => tag.tagName.text === 'reads')?.comment;
           const width = Number(reads);
           const encodingTag = tags.find((tag) => tag.tagName.text === 'encoding');
           const [offset, endian] = member.parameters;
           if (
-            tags.length !== (encodingTag ? 3 : 2) ||
+            tags.length !== rangeCount + (encodingTag ? 2 : 1) ||
             typeof reads !== 'string' ||
             !/^\d+$/.test(reads.trim()) ||
             !Number.isSafeInteger(width) ||
@@ -193,7 +242,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
             width > 4 ||
             member.typeParameters ||
             !offset ||
-            !numericParameter(offset) ||
+            !numericParameter(offset, true) ||
             member.parameters.length > 2 ||
             (endian &&
               (name !== 'DataView' ||
@@ -229,17 +278,17 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       }
       // Resolve this.field after all fields have been declared.
       for (const [key, member] of pending) lib.external.set(key, externalMethod(name + '.' + key, member, lib, reject));
-      if (lib.elements && (lib.fields.get('length')?.min ?? -1) < 0)
+      if (lib.elements && (lib.fields.get('length')?.range?.min ?? -1) < 0)
         reject(node, 'Indexed reads require a nonnegative length field');
       if (lib.methods.size) {
         const field = name === 'DataView' ? 'byteLength' : 'length';
-        const range = lib.fields.get(field);
+        const range = lib.fields.get(field)?.range;
         if (!range || range.min < 0) reject(node, 'Read methods require a nonnegative ' + field + ' field');
       }
     }
     for (const offset of unbound) {
       const line = source.getLineAndCharacterOfPosition(offset).line + 1;
-      throw new Error(source.fileName + ':' + line + ' Expected a contract tag on a method');
+      throw new Error(source.fileName + ':' + line + ' Expected a contract tag on its declaration');
     }
     if (!source.statements.length) reject(source, 'Empty contract pack');
   }

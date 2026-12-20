@@ -61,3 +61,15 @@ test.each([
 ])('rejects invalid accessor replacement %s with %s', async (from, to) => {
   expect((await check(source.replace(from, to))).diagnostics.length).toBeGreaterThan(0);
 });
+
+test('a well-known iterator symbol cannot replace a string accessor', async () => {
+  const iterable = source.replace('class Light {', 'class Light { *[Symbol.iterator](){ yield this.intensity; }');
+  expect((await check(iterable)).verified).toEqual(['Light.get.power', 'Light.set.power']);
+  for (const replacement of ['Symbol[key]', 'key', '"power"'])
+    expect((await check(iterable.replace('Symbol.iterator', replacement))).diagnostics[0]?.message).toMatch(
+      /shadow an accessor/,
+    );
+  expect((await check('const Symbol = { iterator: "power" };\n' + iterable)).diagnostics[0]?.message).toMatch(
+    /Shadowed intrinsics/,
+  );
+});

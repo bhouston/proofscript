@@ -16,6 +16,15 @@ export function getContext() {
   return (context ??= init().then(({ Context }) => new Context('main')));
 }
 
+// Mixed mode parses plain integer tokens as safe integers. Preserve literal
+// identity when widening, so unit bounds and endpoint guards can see them.
+function floatingLiteral(expr: Expr) {
+  if (expr.kind === 'literal' && expr.floating && typeof expr.value === 'number') return expr.value;
+  if (expr.kind !== 'convert' || expr.target !== 'float64') return;
+  const arg = expr.operand;
+  if (arg.kind === 'literal' && typeof arg.value === 'number') return arg.value;
+}
+
 function safe(x: Arith): Bool {
   return x.ge(Number.MIN_SAFE_INTEGER).and(x.le(Number.MAX_SAFE_INTEGER));
 }
@@ -199,6 +208,17 @@ class Execution {
         const source = evaluate(e.operand);
         if (source.sort !== 'number' && source.sort !== 'float64')
           throw new Unsupported(loc, 'Expected a numeric conversion');
+        // Keep the integer term for safe-integer guards, division and round
+        // trips. Apply unary minus in binary64 to preserve the sign of zero.
+        if (source.sort === 'number' && e.target === 'float64') {
+          const { operand } = e;
+          const minus = operand.kind === 'unary' && operand.op === '-';
+          const arg = minus ? operand.operand : operand;
+          if (arg.kind === 'literal' && typeof arg.value === 'number') {
+            const z = this.ctx.Float.val(arg.value, this.ctx.Float.sort64());
+            return { ...fp.floating(minus ? z.neg() : z), integer: source };
+          }
+        }
         const value =
           source.sort === 'float64' ? source.z : (source.original ?? fp.promote(source.z, source.negativeZero));
         if (e.target === 'number') {
@@ -303,16 +323,10 @@ class Execution {
           // In a guarded property (t !== 0 || ...), the second operand can
           // use the known value of t. Keep the original guard on all paths.
           const guard = e.left;
-          if (
-            guard.kind === 'binary' &&
-            guard.op === (e.op === '||' ? '!==' : '===') &&
-            guard.left.kind === 'var' &&
-            guard.right.kind === 'literal' &&
-            guard.right.floating &&
-            (guard.right.value === 0 || guard.right.value === 1)
-          ) {
+          if (guard.kind === 'binary' && guard.op === (e.op === '||' ? '!==' : '===') && guard.left.kind === 'var') {
             const term = env.get(guard.left.name);
-            if (term?.sort === 'float64') right = fp.specialize(right, term.z, guard.right.value);
+            const value = floatingLiteral(guard.right);
+            if (term?.sort === 'float64' && (value === 0 || value === 1)) right = fp.specialize(right, term.z, value);
           }
           return bool(e.op === '&&' ? left.and(right) : left.or(right));
         }
@@ -446,10 +460,9 @@ class Execution {
             return term.z;
           });
           if (errorChecks.includes(e.method)) {
-            const budget = e.args.at(-1)!;
-            if (budget.kind !== 'literal' || typeof budget.value !== 'number')
-              throw new Unsupported(loc, 'Expected literal error budget');
-            return bool(fp.withinError(e.method, args, budget.value));
+            const budget = floatingLiteral(e.args.at(-1)!);
+            if (budget === undefined) throw new Unsupported(loc, 'Expected literal error budget');
+            return bool(fp.withinError(e.method, args, budget));
           }
           if (e.method === 'sqrt') return fp.sqrt(terms[0]);
           if (fp.trigArity(e.method)) {
@@ -792,6 +805,11 @@ class Execution {
     this.fresh++;
     if (result.sort === 'number')
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
+    if (spec.sort === 'float32' && result.sort === 'float64')
+      this.queries.push({
+        source: { kind: 'external', name: spec.name },
+        assume: path.implies(result.z.eq(fp.fround(result.z))),
+      });
     env.set('result', result);
     for (const post of spec.ensures) {
       const test = predicate(this.expr(post, env, path), post.loc);
