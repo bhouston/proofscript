@@ -424,6 +424,14 @@ Run `pnpm check --isolated --float64 --json` with the file path. The failed clau
 
 A possible repair is to normalize before multiplying and rescale the inputs when the span overflows. Check subnormal spans, signed zeros and endpoint behavior separately before changing the implementation.
 
+### Adversarial replay at a0914b2
+
+Run `pnpm rattlescript explore-numerics scripts/three-numerics.mjs --seed 114 --budget 128 --gen-tests repro.mjs`, then `node --test repro.mjs`. Both commands intentionally fail on the pinned revision. The four MathUtils probes reuse the source bodies with fixed-input midpoint contracts. Bounded Node comparisons exercise those four methods, degenerate Box2 and Box3 centers, and a Vector3 interpolation endpoint. These probes add zero direct proofs.
+
+Shrinking exposed underflow in addition to the known overflow. With `u = Number.MIN_VALUE`, `mapLinear(u, 0, 2*u, 0, 2*u)` returns zero on the fork. The identity map should return `u`. Its intermediate product rounds to zero. This is a runtime finding.
+
+The command executes trusted fixture code. Export a `properties` array with unique names and synchronous `accepts(x)` and `holds(x)` predicates. Each scalar can generate correlated inputs. Only properties setting `nonfinite: true` receive NaN and infinities. Optional `symbolic: { source, parameter }` supplies one isolated JavaScript contract and its scalar witness parameter. Only concrete runtime failures produce tests. The budget counts proposed inputs per property, including skips. Shrinking tries smaller boundary values then up to 64 halvings and reports its separate cost. Each test preserves one failing value per property, which may expose a different cause than the original witness.
+
 ## Sequence contracts and stronger checks on the fork
 
 The [sequence patch](https://github.com/bhouston/three.js/pull/381) changes annotations only. `BufferAttribute`, `InterleavedBuffer` and `Texture` now specify the entire appended record with `appended(this.updateRanges, {start, count})`. A valid push preserves the identity and order of the previous entries. The checker rejects an unmodeled write through an alias. [Sequence tests](tests/sequence.test.ts) also exercise a two-push variant derived from the fork. The [bounded queue](examples/isolated/queue.js) is a separate model. Three.js exposes its arrays publicly, so the queue's exclusive ownership assumption would need additional justification there.
