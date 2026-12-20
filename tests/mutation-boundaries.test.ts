@@ -186,3 +186,20 @@ test('rejects component switch dispatch on scratch objects', () => {
   );
   expect(result).toMatchObject({ message: 'Scratch switches are unsupported' });
 });
+
+test('stops expansion of a recursive class invariant', () => {
+  const result = annotate(
+    'Node.js',
+    `
+ /** @invariant this.child.x >= 0 */
+ class Node {
+ /** @type {Node} */
+ child;
+ /** @ensures result === this */
+ update(){this.x=1;return this;}
+ }`,
+    true,
+    true,
+  );
+  expect(result).toMatchObject({ message: 'Recursive or excessive type invariant expansion' });
+});

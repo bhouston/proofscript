@@ -285,3 +285,28 @@ test.each([
   const prelude = "import {type GrowingStep,withinUlps} from '@rattlescript/core';";
   expect(lower(...checked(prelude + text)).diagnostics).toEqual([expect.objectContaining({ message })]);
 });
+
+test('reports both declaration and use of an unresolved refinement', () => {
+  const parsed = parse('input.rts', 'type Age = number where unknown; function f(x:Age):number{return x;}');
+  if ('message' in parsed) throw new Error(parsed.message);
+  const [source, checker] = checked(parsed.text);
+  parsed.bind(source);
+  expect(lower(source, checker).diagnostics.map((d) => d.message)).toEqual([
+    'Expected a unary boolean specification on number',
+    'Invalid refinement parameter',
+  ]);
+});
+
+test('declines automatic integer loop inference for floating point counters', () => {
+  const result = lower(...checked('function scan(x:number):void{while(x<5){x=x+1;}}'), undefined, true);
+  expect(result.diagnostics).toEqual([
+    expect.objectContaining({ message: expect.stringContaining('Unsupported loop') }),
+  ]);
+});
+
+test('does not trust functions omitted from the set being verified', () => {
+  const [source, checker] = checked("import { requires } from './packages/core/src/annotations.js';", true);
+  expect(lower(source, checker).diagnostics).toEqual([
+    expect.objectContaining({ message: 'Import must resolve to a supplied function declaration' }),
+  ]);
+});
