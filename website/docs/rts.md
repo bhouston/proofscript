@@ -176,7 +176,7 @@ while (i < items.length && items[i] === 0n) {
 
 For an integer guard starting with `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
 
-The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Diagnostics point to the guard and show the inferred clause. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. Keep the prefix invariant and bounds in the first-match example to prove the stronger result. Inferred clauses add no runtime checks.
+The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. Keep the prefix invariant and bounds in the first-match example to prove the stronger result. Inferred clauses add no runtime checks.
 
 ### Give a scalar type an invariant
 
