@@ -15,7 +15,7 @@ export function annotate(
   float64 = false,
   usage?: MethodFields,
 ): Parsed | Diagnostic | undefined {
-  if (!isolated && !/@(?:requires|ensures|decreases)\b/.test(input)) return;
+  if (!isolated && !/@(?:requires|ensures|decreases|invariant)\b/.test(input)) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
@@ -69,7 +69,9 @@ export function annotate(
   // cannot put a standalone scanner out of sync with later comments.
   function comment(start: number, end: number, kind: ts.CommentKind) {
     if (kind !== ts.SyntaxKind.MultiLineCommentTrivia || !input.startsWith('/**', start)) return;
-    const pattern = isolated ? /@(?:requires|ensures|decreases|snapshot)\b/g : /@(?:requires|ensures|decreases)\b/g;
+    const pattern = isolated
+      ? /@(?:requires|ensures|decreases|invariant|snapshot)\b/g
+      : /@(?:requires|ensures|decreases|invariant)\b/g;
     for (const match of input.slice(start, end).matchAll(pattern)) unbound.add(start + match.index);
   }
   function inspect(node: ts.Node): Diagnostic | undefined {

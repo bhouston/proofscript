@@ -1,3 +1,4 @@
+import { sequenceClass, sequenceMethod } from './sequence.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
 import { boundedIntegers } from './bounded-integers.js';
@@ -95,6 +96,17 @@ function methodSource(
     )
   ) {
     if (!float64) return error(method.getStart(), 'Range lists require float64 mode');
+    if (
+      tags.some(
+        (t) => t.tagName.text === 'ensures' && typeof t.comment === 'string' && /^appended\s*\(/.test(t.comment),
+      )
+    ) {
+      const field =
+        typeof tags[0]?.comment === 'string' &&
+        /^writableRanges\(\s*this\.([A-Za-z_]\w*)\s*\)$/.exec(tags[0].comment.trim())?.[1];
+      if (!field || tokens.has(field)) return error(method.getStart(), 'Expected a writable sequence');
+      return sequenceMethod(method, name, tags.slice(1), 'this.' + field);
+    }
     return rangeListSource(method, name, tags, params, tokens);
   }
   if (!useTokens && maskMethod(body, tags)) return bitwiseSource(method, name, tags, objects, params);
@@ -269,6 +281,15 @@ export function isolate(
       }
     }
     if (!ts.isClassDeclaration(statement) || !statement.name) continue;
+    const classTags = contracts(statement);
+    if (classTags.length) {
+      try {
+        pieces.push(...sequenceClass(statement, classTags, contracts));
+      } catch (e) {
+        return error(statement.getStart(), (e as Error).message);
+      }
+      continue;
+    }
     for (const method of statement.members) {
       if (ts.isGetAccessorDeclaration(method) || ts.isSetAccessorDeclaration(method)) {
         const tags = contracts(method);

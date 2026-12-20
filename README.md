@@ -373,6 +373,12 @@ A single view can use `@requires float64View(this.data.array)` with fixed stride
 
 For range lists, `@requires writableRanges(this.updateRanges)` assumes a stable ordinary extensible array with writable length, configurable entries and standard push semantics. Exclude holes, proxies and indexed setters. Appending also requires `this.updateRanges.length < Uint32.MAX_VALUE`. The contract `@ensures appendedRange(this.updateRanges, start, count)` checks an in-place append of one record with exact numeric fields and an unchanged prefix. The checker matches the single operation structurally and checks field values symbolically. A clear operation can specify `@ensures this.updateRanges.length === 0`.
 
+For several pushes, specify the entire suffix with `@ensures appended(this.updateRanges, {start, count}, {start: next, count: size})` and require `this.updateRanges.length + 2 <= Uint32.MAX_VALUE`. The checker accepts only direct pushes of fresh flat records made from numeric parameters. It checks each field with `Object.is`, in sequence order. Field enumeration order is outside the contract. No statement can modify the original prefix, including through a local alias.
+
+The [bounded queue](examples/isolated/queue.js) uses `@invariant boundedSequence(this.items, this.capacity)`. Run `pnpm check --isolated examples/isolated/queue.js`. The constructor takes a `validCapacity` integer from zero through 4,294,967,295 and creates a fresh empty array. Each method assumes the invariant at entry and must preserve it on exit. An append needs room for the entire suffix. A shift needs a nonempty queue. A clear resets the same array in place. The checker rejects unmodeled members, including unannotated mutators. Check the whole class for diagnostics before relying on its invariant.
+
+This model assumes ordinary writable receiver fields and exclusive control of an extensible dense array with writable length, writable and configurable indexed data properties, and standard `push` and `shift`. Exclude proxies, inherited setters, subclass overrides and outside mutation. The verifier models lengths and capacity as exact integers and payloads as binary64 values. It does not enforce ownership at runtime.
+
 ### Check Three.js contracts
 
 The [verification report](threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
