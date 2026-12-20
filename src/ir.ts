@@ -66,6 +66,7 @@ export type Stmt = { loc: Location } & (
 export interface Fn {
   // A private function may take one abstract callback before its scalar parameters.
   callback?: string;
+  callbackContext?: string;
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;

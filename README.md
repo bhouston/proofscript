@@ -649,6 +649,24 @@ Pass a named function such as `increment` or `addTen` as the first argument. Pro
 
 The receiving function must be private, with one callback as its first parameter. Invoke it directly in executable code. The concrete callback must be declared in the same module. This keeps every argument site visible to the verifier. In TypeScript, use `import type { IncreasingBigInt } from 'proofscript'`. The type alone checks only the function signature. Run ProofScript to check the contract.
 
+### Pass a read-only context to a generic callback
+
+[GrowingStep<T>](examples/native/growing-step.pts) adds a second argument to the callback. The same helper works with a bigint context and a fresh record containing one readonly bigint property.
+
+```text
+function twiceWith<T>(step: GrowingStep<T>, n: bigint, context: T): bigint
+  ensures result > n + 1n;
+{
+  return step(step(n, context), context);
+}
+
+function advance(n: bigint, options: { readonly delta: bigint }): bigint {
+  return n + options.delta * options.delta + 1n;
+}
+```
+
+Call `twiceWith(advance, n, { delta: d })` with a bigint literal or binding for `d`. The verifier checks growth for **every** context. Removing `+ 1n` fails for zero even if all current calls supply positive values. The context is opaque to the generic helper, which can only forward it unchanged. A callback can read the context and has an empty write set. Captures, mutation, arbitrary objects, preconditions and effectful context expressions are rejected. In TypeScript, import `GrowingStep` as a type from `proofscript`.
+
 ### Use a helper's implementation in a proof
 
 Suppose `next(n)` returns `n + 1n` but promises only `result > n`. By default, a caller can prove that the result increases, but cannot prove the exact increment. For a proof that depends on the implementation, pass `--inline-calls` to `check` or `build`, or set `{ inlineCalls: true }` in `verify` or `compile`. Emitted JavaScript is unchanged.

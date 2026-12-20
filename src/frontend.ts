@@ -1,3 +1,4 @@
+import { contextField, contextValue, genericStep } from './callback-context.js';
 import { trigArity } from './float64.js';
 import { scalar, numeric, convert as convertScalar, type Typed } from './scalar.js';
 import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
@@ -49,7 +50,7 @@ function primitive(type: ts.Type, node: ts.Node): Sort {
   return fail(node, 'Expected bigint, number or boolean');
 }
 
-function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeChecker) {
+function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeChecker, generic: boolean) {
   if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return false;
   const binding = checker.getSymbolAtLocation(type.typeName)?.declarations?.[0];
   if (!binding || !ts.isImportSpecifier(binding)) return false;
@@ -59,7 +60,7 @@ function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeCheck
     (clause.isTypeOnly || binding.isTypeOnly) &&
     ts.isStringLiteral(source) &&
     source.text === 'proofscript' &&
-    (binding.propertyName ?? binding.name).text === 'IncreasingBigInt'
+    (binding.propertyName ?? binding.name).text === (generic ? 'GrowingStep' : 'IncreasingBigInt')
   );
 }
 
@@ -212,7 +213,12 @@ function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
 
 // Admit a small syntactic subset whose runtime behaviour cannot depend on
 // captures, exceptions, calls or writes. The solver still has to prove growth.
-function checkCallback(arg: ts.Expression, signatures: Map<string, Signature>, checker: ts.TypeChecker) {
+function checkCallback(
+  arg: ts.Expression,
+  signatures: Map<string, Signature>,
+  checker: ts.TypeChecker,
+  generic: boolean,
+) {
   const candidate = ts.isIdentifier(arg) && signatures.get(arg.text);
   if (
     !candidate ||
@@ -221,16 +227,21 @@ function checkCallback(arg: ts.Expression, signatures: Map<string, Signature>, c
   )
     fail(arg, 'Expected a named callback declared in this module');
   const { declaration, fn } = candidate;
-  const [input] = declaration.parameters;
+  const [input, context] = declaration.parameters;
+  const field = contextField(context?.type);
   if (
     fn.spec ||
     fn.lemma ||
-    declaration.parameters.length !== 1 ||
+    declaration.parameters.length !== (generic ? 2 : 1) ||
+    (generic && context?.type?.kind !== ts.SyntaxKind.BigIntKeyword && !field) ||
     input.type?.kind !== ts.SyntaxKind.BigIntKeyword ||
     fn.sort !== 'bigint' ||
     candidate.objects.size
   )
-    fail(arg, 'Expected a unary bigint callback');
+    fail(
+      arg,
+      generic ? 'Expected a bigint step with a bigint or readonly record context' : 'Expected a unary bigint callback',
+    );
   const statements = declaration.body!.statements;
   for (const stmt of statements.slice(0, -1)) {
     if (ts.isExpressionStatement(stmt) && ts.isCallExpression(stmt.expression)) {
@@ -242,7 +253,18 @@ function checkCallback(arg: ts.Expression, signatures: Map<string, Signature>, c
   }
   function arithmetic(node: ts.Expression): boolean {
     if (ts.isParenthesizedExpression(node)) return arithmetic(node.expression);
-    if (ts.isIdentifier(node)) return checker.getSymbolAtLocation(node)?.valueDeclaration === input;
+    if (ts.isIdentifier(node)) {
+      const binding = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      return binding === input || (!!context && !field && binding === context);
+    }
+    if (
+      field &&
+      ts.isPropertyAccessExpression(node) &&
+      !node.questionDotToken &&
+      ts.isIdentifier(node.expression) &&
+      checker.getSymbolAtLocation(node.expression)?.valueDeclaration === context
+    )
+      return node.name.text === field;
     if (ts.isBigIntLiteral(node)) return true;
     if (ts.isPrefixUnaryExpression(node)) return node.operator === ts.SyntaxKind.MinusToken && arithmetic(node.operand);
     return (
@@ -257,7 +279,7 @@ function checkCallback(arg: ts.Expression, signatures: Map<string, Signature>, c
     fail(arg, 'Unsupported callback body: expected a single pure arithmetic return');
   const loc = location(arg);
   fn.growthObligation ??= loc;
-  return { name: fn.name, loc };
+  return { name: fn.name, loc, field };
 }
 
 function lowerBody(
@@ -368,6 +390,13 @@ function lowerBody(
       ts.isIdentifier(node.expression)
     ) {
       const name = node.expression.text;
+      if (
+        ts.isPropertyAccessExpression(node) &&
+        contextField(declaration.parameters[1]?.type) === node.name.text &&
+        checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[1] &&
+        scope.has(name + '.' + node.name.text)
+      )
+        return { sort: 'bigint', expr: { kind: 'var', loc, name: name + '.' + node.name.text } };
       if (name === 'Number' && ts.isPropertyAccessExpression(node)) {
         const key = node.name.text;
         if (
@@ -546,7 +575,16 @@ function lowerBody(
         fn.callback === name &&
         checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0]
       ) {
-        if (proofContext() || loopTest || node.arguments.length !== 1)
+        if (fn.callbackContext) {
+          const context = node.arguments[1];
+          if (
+            !context ||
+            !ts.isIdentifier(context) ||
+            checker.getSymbolAtLocation(context)?.valueDeclaration !== declaration.parameters[2]
+          )
+            fail(node, 'Forward the unchanged callback context');
+        }
+        if (proofContext() || loopTest || node.arguments.length !== (fn.callbackContext ? 2 : 1))
           fail(node, 'Expected one bigint callback argument in executable code');
         return {
           sort: 'bigint',
@@ -569,10 +607,23 @@ function lowerBody(
           fail(node, 'Specifications can only reference earlier specifications');
       } else if (inContract || quantified || fn.spec || fn.lemma) fail(node, 'Calls inside contracts are unsupported');
       if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
+      if (contextField(target.declaration.parameters[1]?.type)) fail(node, 'Record contexts require a generic step');
+      const generic = !!target.fn.callbackContext;
       const offset = target.fn.callback ? 1 : 0;
-      if (node.arguments.length !== target.fn.params.length + offset) fail(node, 'Wrong argument count');
-      const callback = target.fn.callback && checkCallback(node.arguments[0], signatures, checker);
-      const args = node.arguments.slice(offset).map((arg, i): Expr => {
+      if (node.arguments.length !== target.fn.params.length + offset + Number(generic))
+        fail(node, 'Wrong argument count');
+      const callback = target.fn.callback ? checkCallback(node.arguments[0], signatures, checker, generic) : undefined;
+      if (generic) {
+        const context = node.arguments[2];
+        const value = callback?.field ? contextValue(context, callback.field) : context;
+        if (!value) fail(context, 'Expected a fresh record literal for the callback context');
+        // The step was proved for every context. Erasure is safe only for
+        // arguments with no calls, checks, side effects or partial arithmetic.
+        if (!ts.isBigIntLiteral(value) && !(ts.isIdentifier(value) && scope.get(value.text) === 'bigint'))
+          fail(value, 'Expected a bigint literal or binding for the callback context');
+        expected(value, scope, 'bigint');
+      }
+      const args = node.arguments.slice(offset, offset + target.fn.params.length).map((arg, i): Expr => {
         const sort = target.fn.params[i]!.sort;
         if (isArray(sort)) {
           if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort)
@@ -865,7 +916,9 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
     if (clause.isTypeOnly || specifier.isTypeOnly) {
       if (
         contracts &&
-        ['int', 'float64', 'float32', 'IncreasingBigInt'].includes((specifier.propertyName ?? specifier.name).text)
+        ['int', 'float64', 'float32', 'IncreasingBigInt', 'GrowingStep'].includes(
+          (specifier.propertyName ?? specifier.name).text,
+        )
       )
         continue;
       fail(specifier, 'Type imports are unsupported');
@@ -913,7 +966,6 @@ export function lower(
           !ts.isFunctionDeclaration(node) ||
           !node.name ||
           !node.body ||
-          node.typeParameters ||
           node.asteriskToken ||
           node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword)
         ) {
@@ -924,6 +976,8 @@ export function lower(
         const objects: Libraries = new Map();
         const params: Param[] = [];
         let callback: string | undefined;
+        const callbackContext = genericStep(node, checker);
+        if (node.typeParameters && !callbackContext) fail(node, 'Expected a generic step with one opaque context');
         const numericPolicy = numericDefaults(node, checker, float64, forceMixed);
         const names = new Set<string>();
         for (const param of node.parameters) {
@@ -931,9 +985,27 @@ export function lower(
           if (names.has(id)) fail(param, 'Duplicate parameter');
           names.add(id);
           const type = param.type ?? ts.getJSDocType(param);
-          if (increasingCallback(param.type, checker)) {
+          if (callbackContext && param === node.parameters[2]) continue;
+          const contextKey = contextField(type);
+          if (
+            contextKey &&
+            node.parameters.length === 2 &&
+            param === node.parameters[1] &&
+            !node.modifiers?.length &&
+            !proofOnly(node)
+          ) {
+            params.push({ name: id + '.' + contextKey, sort: 'bigint' });
+            continue;
+          }
+          if (type && ts.isTypeLiteralNode(type) && node.parameters.length === 2 && param === node.parameters[1])
+            fail(type, 'Expected one readonly bigint property for a record context');
+          if (increasingCallback(param.type, checker, !!callbackContext)) {
             if (node.modifiers?.length || proofOnly(node) || param !== node.parameters[0])
-              fail(param, 'IncreasingBigInt must be the first parameter of a private executable function');
+              fail(
+                param,
+                (callbackContext ? 'GrowingStep' : 'IncreasingBigInt') +
+                  ' must be the first parameter of a private executable function',
+              );
             callback = id;
             continue;
           }
@@ -954,6 +1026,7 @@ export function lower(
             params.push({ name: id, sort });
           }
         }
+        if (callbackContext && !callback) fail(node, 'Expected a GrowingStep callback');
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
         const result = checker.getReturnTypeOfSignature(signature);
@@ -977,6 +1050,7 @@ export function lower(
           objects,
           fn: {
             ...(callback && { callback }),
+            ...(callbackContext && { callbackContext }),
             lemma,
             spec: proofOnly(node) && !lemma,
             loc: location(node),

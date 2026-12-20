@@ -1,6 +1,8 @@
 // Type-only proof annotations. These have no runtime representation.
 /** Pure callback with no precondition and a result strictly greater than its argument. */
 export type IncreasingBigInt = (value: bigint) => bigint;
+/** Pure step increasing its first argument for every read-only context. */
+export type GrowingStep<T> = (value: bigint, context: T) => bigint;
 export type int = number;
 export type float64 = number;
 export type float32 = number;
