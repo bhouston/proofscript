@@ -1,3 +1,232 @@
+// DOM tree positions and collection sizes. Live values must stay stable during the call.
+interface Document {
+  /** @range 0 4294967295 */
+  readonly childElementCount: number;
+}
+
+interface DocumentFragment {
+  /** @range 0 4294967295 */
+  readonly childElementCount: number;
+}
+
+interface Element {
+  /** @range 0 4294967295 */
+  readonly childElementCount: number;
+
+  /** @range -2147483648 2147483647 */
+  readonly clientWidth: number;
+  /** @range -2147483648 2147483647 */
+  readonly clientHeight: number;
+  /** @range -2147483648 2147483647 */
+  readonly clientLeft: number;
+  /** @range -2147483648 2147483647 */
+  readonly clientTop: number;
+  /** @range -2147483648 2147483647 */
+  readonly scrollWidth: number;
+  /** @range -2147483648 2147483647 */
+  readonly scrollHeight: number;
+}
+
+interface HTMLElement {
+  /** @range 0 4294967295 */
+  readonly childElementCount: number;
+
+  /** @range -2147483648 2147483647 */
+  readonly clientWidth: number;
+  /** @range -2147483648 2147483647 */
+  readonly clientHeight: number;
+  /** @range -2147483648 2147483647 */
+  readonly clientLeft: number;
+  /** @range -2147483648 2147483647 */
+  readonly clientTop: number;
+  /** @range -2147483648 2147483647 */
+  readonly scrollWidth: number;
+  /** @range -2147483648 2147483647 */
+  readonly scrollHeight: number;
+
+  /** @range -2147483648 2147483647 */
+  readonly offsetWidth: number;
+  /** @range -2147483648 2147483647 */
+  readonly offsetHeight: number;
+  /** @range -2147483648 2147483647 */
+  readonly offsetLeft: number;
+  /** @range -2147483648 2147483647 */
+  readonly offsetTop: number;
+}
+
+interface CharacterData {
+  /** @range 0 4294967295 */
+  readonly length: number;
+}
+
+interface Text {
+  /** @range 0 4294967295 */
+  readonly length: number;
+}
+
+interface DOMTokenList {
+  /** @range 0 4294967295 */
+  readonly length: number;
+}
+
+interface NamedNodeMap {
+  /** @range 0 4294967295 */
+  readonly length: number;
+}
+
+interface Storage {
+  /** @range 0 4294967295 */
+  readonly length: number;
+}
+
+interface History {
+  /** @range 0 4294967295 */
+  readonly length: number;
+}
+
+interface FileList {
+  /** @range 0 4294967295 */
+  readonly length: number;
+}
+
+interface Range {
+  /** @range 0 4294967295 */
+  readonly startOffset: number;
+  /** @range 0 4294967295 */
+  readonly endOffset: number;
+}
+
+interface StaticRange {
+  /** @range 0 4294967295 */
+  readonly startOffset: number;
+  /** @range 0 4294967295 */
+  readonly endOffset: number;
+}
+
+interface URLSearchParams {
+  /** @range 0 4294967295 */
+  readonly size: number;
+}
+
+interface Window {
+  /** @range -2147483648 2147483647 */
+  readonly innerWidth: number;
+  /** @range -2147483648 2147483647 */
+  readonly innerHeight: number;
+  /** @range -2147483648 2147483647 */
+  readonly outerWidth: number;
+  /** @range -2147483648 2147483647 */
+  readonly outerHeight: number;
+  /** @range -2147483648 2147483647 */
+  readonly screenX: number;
+  /** @range -2147483648 2147483647 */
+  readonly screenY: number;
+  /** @range 0 4294967295 */
+  readonly length: number;
+}
+
+interface Screen {
+  /** @range -2147483648 2147483647 */
+  readonly width: number;
+  /** @range -2147483648 2147483647 */
+  readonly height: number;
+  /** @range -2147483648 2147483647 */
+  readonly availWidth: number;
+  /** @range -2147483648 2147483647 */
+  readonly availHeight: number;
+  /** @range 0 4294967295 */
+  readonly colorDepth: number;
+  /** @range 0 4294967295 */
+  readonly pixelDepth: number;
+}
+
+// 64-bit fields are restricted to JavaScript safe integers.
+interface Blob {
+  /** @range 0 9007199254740991 */
+  readonly size: number;
+}
+
+interface File {
+  /** @range 0 9007199254740991 */
+  readonly size: number;
+  /** @range -9007199254740991 9007199254740991 */
+  readonly lastModified: number;
+}
+
+interface WebSocket {
+  /** @range 0 3 */
+  readonly readyState: number;
+  /** @range 0 9007199254740991 */
+  readonly bufferedAmount: number;
+}
+
+interface OffscreenCanvas {
+  /** @range 0 9007199254740991 */
+  readonly width: number;
+  /** @range 0 9007199254740991 */
+  readonly height: number;
+}
+
+interface CanvasRenderingContext2D {
+  /** @requires radius >= 0 */
+  arc(x: number, y: number, radius: number, startAngle: number, endAngle: number, counterclockwise: boolean): void;
+
+  /** @requires radius >= 0 */
+  arcTo(x1: number, y1: number, x2: number, y2: number, radius: number): void;
+
+  /** @requires radiusX >= 0 && radiusY >= 0 */
+  ellipse(
+    x: number,
+    y: number,
+    radiusX: number,
+    radiusY: number,
+    rotation: number,
+    startAngle: number,
+    endAngle: number,
+    counterclockwise: boolean,
+  ): void;
+}
+
+interface OffscreenCanvasRenderingContext2D {
+  /** @requires radius >= 0 */
+  arc(x: number, y: number, radius: number, startAngle: number, endAngle: number, counterclockwise: boolean): void;
+
+  /** @requires radius >= 0 */
+  arcTo(x1: number, y1: number, x2: number, y2: number, radius: number): void;
+
+  /** @requires radiusX >= 0 && radiusY >= 0 */
+  ellipse(
+    x: number,
+    y: number,
+    radiusX: number,
+    radiusY: number,
+    rotation: number,
+    startAngle: number,
+    endAngle: number,
+    counterclockwise: boolean,
+  ): void;
+}
+
+interface Path2D {
+  /** @requires radius >= 0 */
+  arc(x: number, y: number, radius: number, startAngle: number, endAngle: number, counterclockwise: boolean): void;
+
+  /** @requires radius >= 0 */
+  arcTo(x1: number, y1: number, x2: number, y2: number, radius: number): void;
+
+  /** @requires radiusX >= 0 && radiusY >= 0 */
+  ellipse(
+    x: number,
+    y: number,
+    radiusX: number,
+    radiusY: number,
+    rotation: number,
+    startAngle: number,
+    endAngle: number,
+    counterclockwise: boolean,
+  ): void;
+}
+
 interface HTMLCanvasElement {
   /** @range 0 4294967295 */
   readonly width: number;
@@ -90,6 +319,46 @@ interface WebGLRenderingContext {
   readonly STENCIL_BUFFER_BIT: number;
   /** @range 0 0 */
   readonly NO_ERROR: number;
+  /** @range 512 512 */
+  readonly NEVER: number;
+  /** @range 513 513 */
+  readonly LESS: number;
+  /** @range 514 514 */
+  readonly EQUAL: number;
+  /** @range 515 515 */
+  readonly LEQUAL: number;
+  /** @range 516 516 */
+  readonly GREATER: number;
+  /** @range 517 517 */
+  readonly NOTEQUAL: number;
+  /** @range 518 518 */
+  readonly GEQUAL: number;
+  /** @range 519 519 */
+  readonly ALWAYS: number;
+  /** @range 1028 1028 */
+  readonly FRONT: number;
+  /** @range 1029 1029 */
+  readonly BACK: number;
+  /** @range 1032 1032 */
+  readonly FRONT_AND_BACK: number;
+  /** @range 2304 2304 */
+  readonly CW: number;
+  /** @range 2305 2305 */
+  readonly CCW: number;
+
+  /** @requires this.NEVER <= func && func <= this.ALWAYS */
+  depthFunc(func: number): void;
+
+  /** @requires mode === this.FRONT || mode === this.BACK || mode === this.FRONT_AND_BACK */
+  cullFace(mode: number): void;
+
+  /** @requires mode === this.CW || mode === this.CCW */
+  frontFace(mode: number): void;
+
+  /**
+   * @requires mask === 0 || mask === this.COLOR_BUFFER_BIT || mask === this.DEPTH_BUFFER_BIT || mask === this.STENCIL_BUFFER_BIT || mask === this.COLOR_BUFFER_BIT + this.DEPTH_BUFFER_BIT || mask === this.COLOR_BUFFER_BIT + this.STENCIL_BUFFER_BIT || mask === this.DEPTH_BUFFER_BIT + this.STENCIL_BUFFER_BIT || mask === this.COLOR_BUFFER_BIT + this.DEPTH_BUFFER_BIT + this.STENCIL_BUFFER_BIT
+   */
+  clear(mask: number): void;
 
   /**
    * @requires -2147483648 <= x && x <= 2147483647
@@ -164,6 +433,46 @@ interface WebGL2RenderingContext {
   readonly STENCIL_BUFFER_BIT: number;
   /** @range 0 0 */
   readonly NO_ERROR: number;
+  /** @range 512 512 */
+  readonly NEVER: number;
+  /** @range 513 513 */
+  readonly LESS: number;
+  /** @range 514 514 */
+  readonly EQUAL: number;
+  /** @range 515 515 */
+  readonly LEQUAL: number;
+  /** @range 516 516 */
+  readonly GREATER: number;
+  /** @range 517 517 */
+  readonly NOTEQUAL: number;
+  /** @range 518 518 */
+  readonly GEQUAL: number;
+  /** @range 519 519 */
+  readonly ALWAYS: number;
+  /** @range 1028 1028 */
+  readonly FRONT: number;
+  /** @range 1029 1029 */
+  readonly BACK: number;
+  /** @range 1032 1032 */
+  readonly FRONT_AND_BACK: number;
+  /** @range 2304 2304 */
+  readonly CW: number;
+  /** @range 2305 2305 */
+  readonly CCW: number;
+
+  /** @requires this.NEVER <= func && func <= this.ALWAYS */
+  depthFunc(func: number): void;
+
+  /** @requires mode === this.FRONT || mode === this.BACK || mode === this.FRONT_AND_BACK */
+  cullFace(mode: number): void;
+
+  /** @requires mode === this.CW || mode === this.CCW */
+  frontFace(mode: number): void;
+
+  /**
+   * @requires mask === 0 || mask === this.COLOR_BUFFER_BIT || mask === this.DEPTH_BUFFER_BIT || mask === this.STENCIL_BUFFER_BIT || mask === this.COLOR_BUFFER_BIT + this.DEPTH_BUFFER_BIT || mask === this.COLOR_BUFFER_BIT + this.STENCIL_BUFFER_BIT || mask === this.DEPTH_BUFFER_BIT + this.STENCIL_BUFFER_BIT || mask === this.COLOR_BUFFER_BIT + this.DEPTH_BUFFER_BIT + this.STENCIL_BUFFER_BIT
+   */
+  clear(mask: number): void;
   /** @range 5131 5131 */
   readonly HALF_FLOAT: number;
   /** @range 6403 6403 */
@@ -197,6 +506,14 @@ interface WebGL2RenderingContext {
    * @requires 0 <= count && count <= 2147483647
    */
   drawArrays(mode: number, first: number, count: number): void;
+
+  /**
+   * @requires mode === this.POINTS || mode === this.LINES || mode === this.LINE_LOOP || mode === this.LINE_STRIP || mode === this.TRIANGLES || mode === this.TRIANGLE_STRIP || mode === this.TRIANGLE_FAN
+   * @requires 0 <= first && first <= 2147483647
+   * @requires 0 <= count && count <= 2147483647
+   * @requires 0 <= instanceCount && instanceCount <= 2147483647
+   */
+  drawArraysInstanced(mode: number, first: number, count: number, instanceCount: number): void;
 }
 
 interface WebGLActiveInfo {
@@ -366,4 +683,66 @@ interface GPUComputePassEncoder {
    * @requires 0 <= z && z <= 65535
    */
   dispatchWorkgroups(x: number, y: number, z: number): void;
+}
+
+// Only argument representability is checked. Attachment and buffer bounds depend on encoder state.
+interface GPURenderPassEncoder {
+  /**
+   * @requires 0 <= x && x <= 4294967295
+   * @requires 0 <= y && y <= 4294967295
+   * @requires 0 <= width && width <= 4294967295
+   * @requires 0 <= height && height <= 4294967295
+   */
+  setScissorRect(x: number, y: number, width: number, height: number): void;
+
+  /** @requires 0 <= reference && reference <= 4294967295 */
+  setStencilReference(reference: number): void;
+
+  /**
+   * @requires 0 <= vertexCount && vertexCount <= 4294967295
+   * @requires 0 <= instanceCount && instanceCount <= 4294967295
+   * @requires 0 <= firstVertex && firstVertex <= 4294967295
+   * @requires 0 <= firstInstance && firstInstance <= 4294967295
+   */
+  draw(vertexCount: number, instanceCount: number, firstVertex: number, firstInstance: number): void;
+
+  /**
+   * @requires 0 <= indexCount && indexCount <= 4294967295
+   * @requires 0 <= instanceCount && instanceCount <= 4294967295
+   * @requires 0 <= firstIndex && firstIndex <= 4294967295
+   * @requires -2147483648 <= baseVertex && baseVertex <= 2147483647
+   * @requires 0 <= firstInstance && firstInstance <= 4294967295
+   */
+  drawIndexed(
+    indexCount: number,
+    instanceCount: number,
+    firstIndex: number,
+    baseVertex: number,
+    firstInstance: number,
+  ): void;
+}
+
+interface GPURenderBundleEncoder {
+  /**
+   * @requires 0 <= vertexCount && vertexCount <= 4294967295
+   * @requires 0 <= instanceCount && instanceCount <= 4294967295
+   * @requires 0 <= firstVertex && firstVertex <= 4294967295
+   * @requires 0 <= firstInstance && firstInstance <= 4294967295
+   */
+  draw(vertexCount: number, instanceCount: number, firstVertex: number, firstInstance: number): void;
+
+  /**
+   * @requires 0 <= indexCount && indexCount <= 4294967295
+   * @requires 0 <= instanceCount && instanceCount <= 4294967295
+   * @requires 0 <= firstIndex && firstIndex <= 4294967295
+   * @requires -2147483648 <= baseVertex && baseVertex <= 2147483647
+   * @requires 0 <= firstInstance && firstInstance <= 4294967295
+   */
+  drawIndexed(
+    indexCount: number,
+    instanceCount: number,
+    firstIndex: number,
+    baseVertex: number,
+    firstInstance: number,
+  ): void;
 }
