@@ -159,3 +159,12 @@ test('the pinned ImageBitmapLoader publishes an in-flight decode after fetch abo
     Cache.enabled = previous;
   }
 });
+
+test.each([
+  'if (signal?.aborted) return;',
+  'const {aborted}=signal;',
+  'const ready:boolean=state.ready;',
+  '(write)();',
+])('declines unsupported async syntax %s before exploring outcomes', (body) => {
+  expect(check(body)).toMatchObject({ status: 'unsupported', outcomes: [] });
+});

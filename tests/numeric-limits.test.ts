@@ -1,3 +1,4 @@
+import { contractEdits } from '../packages/core/src/contract-expression.js';
 import { expect, test } from 'vitest';
 import { expandLimits, limitEdits, rangePair } from '../packages/core/src/numeric-limits.js';
 
@@ -22,4 +23,8 @@ test('range pairs only accept two integer bounds', () => {
   });
   for (const text of ['1', '1 2 3', '0 Float32.MIN_VALUE', '0 Uint64.MAX_VALUE'])
     expect(rangePair(text)).toBeUndefined();
+});
+
+test('malformed implications are left for parser diagnostics', () => {
+  expect(contractEdits('implies(x, ) +')).toEqual([]);
 });

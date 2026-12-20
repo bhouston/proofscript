@@ -1,3 +1,4 @@
+import { Aliases } from '../packages/core/src/alias.js';
 import ts from 'typescript';
 import { expect, test } from 'vitest';
 import { checkPermissions, FieldUsage, type MethodFields } from '../packages/core/src/field-access.js';
@@ -45,4 +46,23 @@ test('only complete summaries can authorize field permissions, even empty allowl
   expect(methods.permissions).toBeUndefined();
   checkPermissions(methods, 'move', { notification: 'changed' });
   expect(methods.permissions?.get('move')).toEqual({ notification: 'changed' });
+});
+
+test('object array reads require canonical indices and a declared width', () => {
+  const arrays = new ObjectArrays();
+  const type = { file: ts.createSourceFile('view.ts', 'class View {}', ts.ScriptTarget.Latest), name: 'View' };
+  expect(() => arrays.read('this$views', type, '0', false)).toThrow('Expected @requires');
+  declare(arrays, 'this.views.length === 1');
+  expect(arrays.read('this$views', type, '0', false)).toEqual({ root: 'this$views$0', type });
+  expect(() => arrays.read('this$views', type, '0', true)).toThrow('constant object array index');
+  for (const index of ['00', '-1', 'i'])
+    expect(() => arrays.read('this$views', type, index, false)).toThrow('constant object array index');
+  expect(() => arrays.read('this$views', type, '1', false)).toThrow('out of bounds');
+});
+
+test('alias identity is symmetric and rejects roots outside the declared scope', () => {
+  const aliases = new Aliases(new Set(['this', 'arg']));
+  expect(aliases.identity('arg', 'this')).toBe(aliases.identity('this', 'arg'));
+  expect(() => aliases.identity('missing', 'this')).toThrow('Unknown object');
+  expect(() => aliases.identity('this', 'missing')).toThrow('Unknown object');
 });

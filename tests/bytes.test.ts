@@ -1,3 +1,5 @@
+import { getContext } from '../packages/core/src/engine.js';
+import { decode } from '../packages/core/src/bytes.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -105,4 +107,13 @@ test.each([
   }`,
   );
   await expect(check('export function f(x: number): number { return x; }', pack)).rejects.toThrow(/@encoding|@reads/);
+});
+
+test('byte reads need an explicit encoding before accessing any cells', async () => {
+  const ctx = await getContext();
+  expect(() =>
+    decode(ctx, { width: 2, min: 0, max: 65535 }, ctx.Int.val(0), undefined, () => {
+      throw new Error('unexpected byte read');
+    }),
+  ).toThrow('Byte decoding requires @encoding');
 });

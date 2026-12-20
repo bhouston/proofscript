@@ -114,3 +114,32 @@ test('compare rounded values and all neighboring elements with actual fork sette
     }
   }
 });
+
+test('layout validation distinguishes equivalent indexing from unsupported storage effects', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'layout-'));
+  try {
+    const path = join(dir, 'layout.js');
+    const declaration = `class BufferAttribute {
+      setComponent(index,component,value) {
+        if(this.normalized) value = this._normalize(value);
+        this.array[(index * this.itemSize) + component - 0] = value;
+        return this;
+      }
+    }`;
+    const check = async (text: string) => {
+      writeFileSync(path, text);
+      return verifyComponentStore(path, 'BufferAttribute');
+    };
+    expect(await check(declaration)).toEqual({ verified: ['BufferAttribute.setComponent'], diagnostics: [] });
+    for (const text of [
+      'class BufferAttribute {}',
+      declaration.replace('return this', 'return value'),
+      declaration.replace('this.array', 'this.other'),
+      declaration.replace('component - 0', 'component % 2'),
+      declaration.replace('this.itemSize', 'this.unknown'),
+    ])
+      expect((await check(text)).diagnostics[0].message).toContain('Unsupported setComponent');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
