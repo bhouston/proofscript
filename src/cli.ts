@@ -1,17 +1,21 @@
 #!/usr/bin/env node
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { relative, join } from 'node:path';
-import { compile, verify as verifySources, verifyWithTests, type Options } from './verify.js';
+import { compile, reviewContracts, verify as verifySources, verifyWithTests, type Options } from './verify.js';
 
 const usage =
-  'Usage: proofscript check [--isolated] [--json] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts> ...';
+  'Usage: proofscript check [--review] [--isolated] [--json] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts|file.ts|file.js> ...\n       proofscript build [--outDir dir] [--float64|--mixed] [--contracts names] [--inline-calls] <file.pts> ...';
 const [command, ...args] = process.argv.slice(2);
 const build = command === 'build';
 const testIndex = args.indexOf('--gen-tests');
 const testFile = testIndex < 0 ? undefined : args.splice(testIndex, 2)[1];
+const reviewIndex = args.indexOf('--review');
+if (reviewIndex >= 0) args.splice(reviewIndex, 1);
 const verify = testFile
   ? (paths: string[], options: Options) => verifyWithTests(paths, testFile, options)
-  : verifySources;
+  : reviewIndex >= 0
+    ? reviewContracts
+    : verifySources;
 const option = build ? args.indexOf('--outDir') : -1;
 const dir = option < 0 ? 'build' : args.splice(option, 2)[1];
 const contractIndex = args.indexOf('--contracts');
@@ -25,10 +29,12 @@ const paths = args.filter(
 );
 if (command === '--help' || command === '-h') {
   console.log(usage);
+  console.log('  check --review  Check alternative return values against verified contracts');
   console.log('  check --gen-tests file.test.mjs  Save concrete postcondition failures as Node tests');
 } else if (
   (args.includes('--float64') && args.includes('--mixed')) ||
   (!build && command !== 'check') ||
+  (reviewIndex >= 0 && (build || testIndex >= 0)) ||
   (testIndex >= 0 && (build || !testFile?.endsWith('.mjs') || testFile.startsWith('-'))) ||
   !dir ||
   !packs ||
@@ -60,10 +66,21 @@ if (command === '--help' || command === '-h') {
       if (typeof tests === 'string') writeFileSync(testFile, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + testFile : 'No replayable postcondition failures');
     }
+    const review = 'review' in report && Array.isArray(report.review) ? report.review : undefined;
     if (json) {
-      console.log(JSON.stringify({ verified: report.verified, diagnostics: report.diagnostics }, null, 2));
+      console.log(JSON.stringify({ verified: report.verified, diagnostics: report.diagnostics, review }, null, 2));
     } else {
       for (const name of report.verified) console.log('✓ ' + name);
+      if (review) {
+        for (const item of review) {
+          if (item.status === 'allowed' || item.status === 'inconclusive') {
+            const detail =
+              item.reason ?? (item.abstract ? 'difference may be abstract' : 'differs from implementation');
+            console.log(`  ${item.name}: return ${item.replacement} — ${item.status} (${detail})`);
+          }
+        }
+        console.log(`${review.length} alternative returns checked`);
+      }
       for (const d of report.diagnostics) {
         console.error(`${relative(process.cwd(), d.file)}:${d.line}:${d.column}  ${d.message}`);
         if (d.counterexample) {
