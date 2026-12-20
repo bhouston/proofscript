@@ -321,6 +321,10 @@ At [f69644d](https://github.com/bhouston/three.js/tree/f69644dc618a70d2472602839
 
 **Timing.** The proof of `Timer.update` assumes a numeric timestamp and a null page-visibility handler. It checks the previous and current timestamps, scaled delta, accumulated elapsed time, and preservation of start time and scale. The browser clock and hidden-page path remain unchecked. The two new action proofs require null time-scale interpolation and restoration fields. They cover `syncWith` and `stopWarping` without an active warp. They make no monotonicity claim for arbitrary time inputs.
 
+### Update-range stability across calls (#120)
+
+`tests/array-stability.test.ts` extracts the fork's `BufferAttribute.clearUpdateRanges` body into a guarded scan with a wrapper. The checker rejects the stale read after the wrapper truncates the list. A fresh guard passes on the equivalent array fixture. Direct execution on the fork confirms a captured one-element list yields `undefined` at index zero after clearing. This is expected behavior. The unsafe scan is an adapted negative test, with no new fork bug or direct declaration coverage.
+
 ### Symbolic component writes (#111)
 
 Run `pnpm exec vitest run tests/component-store.test.ts` against the pinned fork. The dedicated `verifyComponentStore` API checks the actual `BufferAttribute.setComponent` and `InterleavedBufferAttribute.setComponent` bodies for every complete row and legal component in the unnormalized case. It proves safe integer arithmetic, the destination address and preservation at arbitrary other backing-store positions. Both methods already had fixed-layout contracts, so this strengthens two proofs without adding declarations. An off-by-one address and a transient overflowing addition fail. A second write is rejected as unsupported.
