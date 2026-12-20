@@ -9,6 +9,10 @@ type ErrorAt = (offset: number, message: string) => Diagnostic;
 // In isolated mode a method is checked as a pure function of the numeric
 // fields it reads. Encode paths with $ so even nested reads retain their
 // exact source width. Only simple paths are accepted.
+function readsCell(node: ts.Node): boolean {
+  return ts.isElementAccessExpression(node) || !!ts.forEachChild(node, readsCell);
+}
+
 function methodSource(
   method: ts.MethodDeclaration,
   owner: string,
@@ -40,6 +44,7 @@ function methodSource(
   }
   const last = body.statements.at(-1);
   if (
+    readsCell(body) ||
     hasMethodCall(body) ||
     (last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword)
   )

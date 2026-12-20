@@ -205,7 +205,11 @@ ProofScript expands the actual body of `subtract`, even though it has no contrac
 
 This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, branching inside expanded methods and calls in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. Isolated mode does not support test generation.
 
+Isolated methods can call single-return numeric helpers in the same module or through named relative imports. Read-only calls on the right of short-circuit operators use the branch condition when checking preconditions. A JSDoc field type can also refer to a class in a same-named sibling module. Fixed matrix cells require an explicit length such as `@requires this.elements.length === 16` and ordinary dense writable numeric storage. Aliases can share the same array.
+
 ### Check Three.js math contracts
+
+The [verification report](threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
 
 The submodule pins the [annotated Three.js fork](https://github.com/bhouston/three.js/tree/proofscript-math). From a checkout with dependencies installed, run
 
@@ -326,7 +330,9 @@ export function clampUnit(x: number): number
 In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](examples/float64/reciprocal.js) for JSDoc examples.
 
 - Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. Float mode loads the ES pack automatically. The model assumes correctly rounded IEEE 754 square root. Executable `Math.sqrt(x)` requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
-- For unannotated functions, `--float64` currently rejects remainder, other Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. After a timeout on a possible violation, the checker can retry with floating-point arguments fixed to one or to values satisfying the preconditions. Only a counterexample can be established this way. Otherwise the diagnostic remains inconclusive.
+- Numeric `x || y` with floating-point operands evaluates the fallback for either signed zero or NaN. ProofScript models `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round` in binary64. In particular, `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
+- `Math.sin`, `Math.cos`, and `Math.atan2` are deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack for domain checks and range guarantees. The model supplies no trigonometric identities or accuracy bounds, and counterexamples involving these functions can be abstract.
+- For unannotated functions, `--float64` currently rejects remainder, unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. After a timeout on a possible violation, the checker can retry with floating-point arguments fixed to one or to values satisfying the preconditions. Only a counterexample can be established this way. Otherwise the diagnostic remains inconclusive.
 - With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.
 
 ## Specify an algorithm

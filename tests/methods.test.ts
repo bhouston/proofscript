@@ -167,3 +167,47 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
+
+test('checks imported scalar helpers under short-circuit guards without executing modules', async () => {
+  fixture(
+    'bounds',
+    `
+    throw new Error('never execute');
+    /** @param {number} x
+     * @requires x >= 0
+     */
+    function positive(x) { return x > 0; }
+    export {positive};
+  `,
+  );
+  const run = (condition: string) =>
+    verify(
+      [
+        fixture(
+          'guarded',
+          `
+    import {positive as pos} from './bounds.js';
+    class Value {
+      /** @ensures result === (this.x > 0) */
+      check(){return ${condition} && pos(this.x);}
+    }`,
+        ),
+      ],
+      options,
+    );
+  expect((await run('this.x>=0')).verified).toEqual(['Value.check']);
+  expect((await run('true')).diagnostics[0]?.message).toBe('Precondition failed calling pos');
+});
+
+test('parameter assignment preserves the input used in float64 postconditions', async () => {
+  const path = fixture(
+    'assign',
+    `
+    /** @param {number} x
+     * @ensures Object.is(result, x + 1)
+     */
+    function step(x){x=x+1;return x;}
+  `,
+  );
+  expect((await verify([path], options)).verified).toEqual(['step']);
+});

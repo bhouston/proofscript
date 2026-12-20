@@ -90,6 +90,11 @@ export function scalar(
     const a = expression(node.left),
       b = expression(node.right);
     let sort = common(a.sort, b.sort);
+    if (op === '||' && (sort === 'float64' || sort === 'float32')) {
+      const left = convert(a, 'float64', node.left, fail);
+      const right = convert(b, 'float64', node.right, fail);
+      return { sort: 'float64', expr: { loc, kind: 'binary', op, left, right } };
+    }
     if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
       fail(node, `Invalid operands for ${op}`);
     }

@@ -18,6 +18,13 @@ export class Aliases {
 
   // Each scalar snapshot represents one write. Later reads see the most
   // recent write to an identical object, even through a different name.
+  // An unconditional entry disequality eliminates a conditional read
+  // before the solver expands its floating-point arithmetic.
+  private distinct = new Set<string>();
+  exclude(identity: string) {
+    this.distinct.add(identity);
+  }
+
   private writes = new Map<string, Map<string, string>>();
 
   write(root: string, field: string, value: string) {
@@ -29,8 +36,13 @@ export class Aliases {
 
   read(root: string, field: string): string {
     let value = root + '$' + field;
-    for (const [writer, snapshot] of this.writes.get(field) ?? [])
-      value = root === writer ? snapshot : '(' + this.identity(writer, root) + ' ? ' + snapshot + ' : ' + value + ')';
+    for (const [writer, snapshot] of this.writes.get(field) ?? []) {
+      if (root === writer) value = snapshot;
+      else {
+        const id = this.identity(writer, root);
+        if (!this.distinct.has(id)) value = '(' + id + ' ? ' + snapshot + ' : ' + value + ')';
+      }
+    }
     return value;
   }
 
