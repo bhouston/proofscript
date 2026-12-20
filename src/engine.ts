@@ -35,7 +35,7 @@ function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
 }
 type Env = Map<string, Term>;
-type Exit = { path: Bool; result: Term };
+type Exit = { path: Bool; result: Term; fields?: Term[] };
 export interface GoalEvidence extends Location {
   /** The violation ruled out, or the consistency check for a precondition. */
   support?: Support;
@@ -51,6 +51,7 @@ interface Query {
   formula: Bool;
   expectSat?: boolean;
   result?: Term;
+  fields?: Term[];
 }
 
 class Unsupported extends Error {
@@ -217,6 +218,14 @@ class Execution {
         return source.sort === 'float64' ? source : { ...fp.floating(value), integer: source };
       }
       case 'var': {
+        if (e.guard) {
+          const ok = predicate(env.get(e.guard)!, loc);
+          this.queries.push({
+            loc,
+            message: 'Record payload requires a successful result',
+            formula: path.and(ok.not()),
+          });
+        }
         const value = env.get(e.name);
         if (!value) throw new Unsupported(loc, 'Unknown variable ' + e.name);
         return value;
@@ -562,7 +571,12 @@ class Execution {
             return this.expr(statement.expr, scope, path);
           }
           if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
-          return this.invoke(fn, args, path, loc);
+          const { result, output } = this.invoke(fn, args, path, loc);
+          if (fn.fields) {
+            if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
+            fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
+          }
+          return result;
         } finally {
           this.callDepth--;
           this.arrays = caller;
@@ -669,7 +683,7 @@ class Execution {
       const value = this.expr(stmt.expr, env, path);
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
-        exits.push({ path, result: value });
+        exits.push({ path, result: value, fields: stmt.fields?.map((x) => this.expr(x, env, path)) });
         return this.ctx.Bool.val(false);
       }
       if ('name' in stmt) {
@@ -746,9 +760,15 @@ class Execution {
     return result;
   }
 
-  private invoke(fn: Fn, args: Term[], path: Bool, call?: Location): Term {
+  private invoke(fn: Fn, args: Term[], path: Bool, call?: Location): { result: Term; output: Term[] } {
+    const output: Term[] = [];
     const loc = call ?? fn.loc;
     const entry = path;
+    const postScope = (name: string, value: Term) => {
+      const scope = new Map(env).set(name, value);
+      fn.fields?.forEach((field, i) => scope.set(name + '.' + field.name, output[i]));
+      return scope;
+    };
     const previous = this.measures.get(fn);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
@@ -791,6 +811,11 @@ class Execution {
     // supplies exactly its declared guarantees. Assumptions enter the solver
     // only after the precondition and termination obligations above.
     if (previous || summary) {
+      for (const field of fn.fields ?? []) {
+        const term = this.symbol(this.termSort(field.sort), 'field' + this.fresh++);
+        if (term.sort === 'number') this.queries.push({ assume: path.implies(safe(term.z)) });
+        output.push(term);
+      }
       const symbol = 'result' + this.fresh++;
       const result = this.symbol(this.termSort(fn.sort), symbol);
       if (fn.sort === 'float32' && result.sort === 'float64')
@@ -801,24 +826,30 @@ class Execution {
       if (result.sort === 'number')
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(safe(result.z)) });
       for (const post of fn.ensures) {
-        const scope = new Map(env).set(post.result, result);
+        const scope = postScope(post.result, result);
         const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(test) });
       }
-      return result;
+      return { result, output };
     }
     const exits: Exit[] = [];
     const fallthrough = this.block(fn.body, new Map(env), path, exits);
     if (!exits.length) throw new Unsupported(loc, 'Missing return');
     this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
     let result = exits[0]!.result;
+    // Carry each projection through the same branch and call boundary.
+    fn.fields?.forEach((_, i) => {
+      let term = exits[0].fields![i];
+      for (const exit of exits.slice(1)) term = select(this.ctx, exit.path, exit.fields![i], term, loc);
+      output.push(term);
+    });
     for (const exit of exits) {
       if (exit.result.sort !== this.termSort(fn.sort)) throw new Unsupported(loc, 'Incorrect return type');
       if (exit !== exits[0]) result = select(this.ctx, exit.path, exit.result, result, loc);
     }
     path = this.ctx.Or(...exits.map((exit) => exit.path));
     for (const post of fn.ensures) {
-      const scope = new Map(env).set(post.result, result);
+      const scope = postScope(post.result, result);
       // Dependencies were proved separately, with their own inlining depth.
       // Keep those guarantees when nested calls revert to weaker summaries.
       if (inline) {
@@ -837,7 +868,8 @@ class Execution {
           loc: post.expr.loc,
           message: post.refinement ? 'Return type invariant failed: ' + post.refinement : 'Postcondition failed',
           formula: exit.path.and(test.not()),
-          result: exit.result,
+          result: fn.fields ? undefined : exit.result,
+          fields: fn.fields && output,
         });
       }
     }
@@ -856,7 +888,7 @@ class Execution {
     // Restrict their use to actual return paths, only if this call ran.
     if (call) this.queries.push({ assume: entry.implies(path) });
     this.measures.delete(fn);
-    return result;
+    return { result, output };
   }
 
   async check(fn: Fn, goals?: GoalEvidence[]): Promise<Diagnostic | undefined> {
@@ -998,6 +1030,11 @@ class Execution {
                 display(this.ctx, model, args[i]!),
               ]),
             );
+            q.fields?.forEach((value, i) => {
+              const field = fn.fields![i];
+              if (field.payload && counterexample['$result.ok'] === 'false') return;
+              counterexample['$result.' + field.name] = display(this.ctx, model, value);
+            });
             if (q.result) {
               let key = '$result';
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
@@ -1081,7 +1118,10 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
       s.yes.forEach(stmt);
       s.else.forEach(stmt);
     } else if (s.kind === 'external') expr(s);
-    else expr(s.expr);
+    else {
+      expr(s.expr);
+      if (s.kind === 'return') s.fields?.forEach(expr);
+    }
   }
   fn.requires.forEach(expr);
   fn.ensures.forEach((post) => expr(post.expr));

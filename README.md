@@ -501,6 +501,33 @@ In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFin
 - For unannotated functions, `--float64` currently rejects remainder, unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. After a timeout on a possible violation, the checker can retry with floating-point arguments fixed to one or to values satisfying the preconditions. Only a counterexample can be established this way. Otherwise the diagnostic remains inconclusive.
 - With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.
 
+## Verify a record result
+
+In [halves.pts](examples/native/halves.pts), the caller can use both named guarantees from one call. Reversing the two fields violates only `ordered` on odd inputs. Removing either guarantee leaves the caller unable to prove its bound from the contract.
+
+```ts
+export function halves(n: bigint): { readonly low: bigint; readonly high: bigint }
+  requires n >= 0n;
+  ensures sum: result.low + result.high === n;
+  ensures ordered: result.low <= result.high;
+{
+  const low = n / 2n;
+  return { low, high: n - low };
+}
+
+export function largerHalf(n: bigint): bigint
+  requires n >= 0n;
+  ensures 2n * result >= n;
+{
+  const pair = halves(n);
+  return pair.high;
+}
+```
+
+Use a fresh object literal with inline `readonly` fields of type `bigint`, `number` or `boolean`. A tagged result can have the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, for example with `!result.ok || result.value >= 0n`.
+
+Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
+
 ## Specify an algorithm
 
 A search can return a matching index and still skip the first match. The [first-match example](examples/native/first.pts) proves a stronger guarantee by describing the entire prefix before the result.
@@ -729,7 +756,7 @@ Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattl
 
 The [parser](src/syntax.ts) lowers native clauses to typed annotations. The [frontend](src/frontend.ts) uses the TypeScript compiler API in strict mode and lowers supported code to a small [intermediate representation](src/ir.ts). The [engine](src/engine.ts) follows branches symbolically and asks Z3, running in WebAssembly, whether any permitted input violates a proof obligation.
 
-- Use named synchronous functions, explicit scalar return types, `const`, `let`, assignments, branches, ternaries, short-circuit logic and direct calls. Contracts go before executable statements. Native files may import named proofs from relative .pts paths. TS and JS can use unaliased named relative imports with unique function names per connected group.
+- Use named synchronous functions, explicit scalar or [readonly record](#verify-a-record-result) return types, `const`, `let`, assignments, branches, ternaries, short-circuit logic and direct calls. Contracts go before executable statements. Native files may import named proofs from relative .pts paths. TS and JS can use unaliased named relative imports with unique function names per connected group.
 - For a `while` loop, provide one or more `invariant` clauses and a `decreases` measure or use [integer scan inference](#infer-bounds-and-progress-for-an-integer-scan). ProofScript checks the initial state, an arbitrary iteration, and progress. Direct recursion uses the function's postconditions as the induction hypothesis for smaller arguments. Mutual recursion is unsupported.
 - In functions without numeric annotations or flags, `number` inputs are assumed to be safe integers. Select [float mode](#check-floating-point-code) to include fractions, infinities, NaN and signed zeros.
 - Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.

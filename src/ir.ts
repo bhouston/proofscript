@@ -36,7 +36,7 @@ export type Expr = { loc: Location } & (
   | ExternalCall
   | { kind: 'literal'; value: bigint | boolean | number; floating?: boolean; intrinsic?: string }
   | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr }
-  | { kind: 'var'; name: string }
+  | { kind: 'var'; name: string; guard?: string }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'unary'; op: string; operand: Expr }
   | { kind: 'conditional'; test: Expr; yes: Expr; else: Expr }
@@ -46,13 +46,13 @@ export type Expr = { loc: Location } & (
   | { kind: 'math'; method: string; args: Expr[] }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
-  | { kind: 'call'; name: string; args: Expr[]; callback?: { name: string; loc: Location } }
+  | { kind: 'call'; name: string; bind?: string; args: Expr[]; callback?: { name: string; loc: Location } }
 );
 export type Stmt = { loc: Location } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'lemma'; expr: Expr }
-  | { kind: 'return' | 'assert'; expr: Expr; refinement?: string }
+  | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
       kind: 'while';
       test: Expr;
@@ -63,7 +63,15 @@ export type Stmt = { loc: Location } & (
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
 );
+export interface Field {
+  name: string;
+  sort: Sort;
+  payload?: boolean;
+}
 export interface Fn {
+  // Record returns carry ordered projections alongside a boolean completion
+  // value. The completion value is never accessible as a source expression.
+  fields?: Field[];
   // A private function may take one abstract callback before its scalar parameters.
   callback?: string;
   callbackContext?: string;

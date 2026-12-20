@@ -1,0 +1,158 @@
+import { pathToFileURL } from 'node:url';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { compile, createVerificationSession, verify } from '../src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'proofscript-records-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const halves = readFileSync('examples/native/halves.pts', 'utf8');
+function save(source: string) {
+  const path = join(dir, 'case.pts');
+  writeFileSync(path, source);
+  return path;
+}
+const load = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
+
+test('one record call supplies both guarantees including in checked builds', async () => {
+  const result = await compile([save(halves)], { checkedExports: true });
+  expect(result.diagnostics).toEqual([]);
+  const { javascript, declarations } = result.outputs[0];
+  expect(declarations).toContain('readonly high: bigint');
+  const lib = await load(javascript);
+  expect(lib.halves(5n)).toEqual({ low: 2n, high: 3n });
+  expect(lib.largerHalf(5n)).toBe(3n);
+  expect(() => lib.halves(-1n)).toThrow();
+});
+
+test('swapping fields breaks only the ordered guarantee', async () => {
+  const source = halves.split('export function larger')[0].replace('low, high: n - low', 'low: n - low, high: low');
+  const report = await compile([save(source)]);
+  expect(report.diagnostics).toMatchObject([{ clause: 'ordered', message: 'Postcondition failed' }]);
+  const model = report.diagnostics[0].counterexample!;
+  expect(BigInt(model['$result.low']) + BigInt(model['$result.high'])).toBe(BigInt(model.n));
+  expect(BigInt(model['$result.low'])).toBeGreaterThan(BigInt(model['$result.high']));
+  expect(report.outputs).toEqual([]);
+});
+
+test('weakening the contract invalidates the modular caller proof', async () => {
+  const session = createVerificationSession();
+  const file = save(halves);
+  expect((await session.verify([file])).diagnostics).toEqual([]);
+  save(halves.replace(/ensures ordered:.*;/, ''));
+  expect((await session.verify([file])).diagnostics).toMatchObject([
+    { message: 'Postcondition failed', abstract: true },
+  ]);
+  expect((await compile([file], { inlineCalls: true })).diagnostics).toEqual([]);
+});
+
+const tagged = `
+export function positive(n: bigint): {readonly ok: true; readonly value: bigint} | {readonly ok: false}
+  ensures result.ok === (n > 0n);
+  ensures !result.ok || result.value === n;
+{
+  if (n > 0n) return {ok:true,value:n};
+  return {ok:false};
+}
+export function clamp(n: bigint): bigint
+  ensures result >= 0n;
+{
+  const p=positive(n);
+  return p.ok ? p.value : 0n;
+}`;
+
+test('success payload access depends on the tag', async () => {
+  const report = await compile([save(tagged)]);
+  expect(report.diagnostics).toEqual([]);
+  const lib = await load(report.outputs[0].javascript);
+  expect(lib.positive(-1n)).toEqual({ ok: false });
+  expect(lib.clamp(-1n)).toBe(0n);
+  expect(lib.clamp(7n)).toBe(7n);
+  const bad = await compile([save(tagged.replace('p.ok ?', '!p.ok ?'))]);
+  expect(bad.diagnostics[0].message).toContain('value');
+  expect(bad.outputs).toEqual([]);
+});
+
+test('a separately typed TS predicate cannot bypass the payload guard', async () => {
+  const path = join(dir, 'unchecked.ts');
+  writeFileSync(
+    path,
+    `import { ensures } from 'proofscript';
+  export function fail(): {readonly ok:true; readonly value:bigint} | {readonly ok:false} {
+    ensures((r:{readonly value:bigint})=>r.value===0n);
+    return {ok:false};
+  }`,
+  );
+  const result = await verify([path]);
+  expect(result.diagnostics[0].message).toContain('Record payload');
+});
+
+test.each([
+  halves.replace('const low', 'ghost const low'),
+  halves.replace('readonly low', 'low'),
+  halves.replace('return pair.high;', 'pair.high=0n; return pair.high;'),
+  halves.replace('return pair.high;', 'const alias=pair; return alias.high;'),
+  halves.replace('const pair', 'let pair'),
+  halves.replace('low, high: n - low', 'get low(){return low}, high: n - low'),
+  halves.replace('low, high: n - low', 'low, high: n - low, extra: n'),
+])('rejects unsupported result shapes or use %#', async (source) => {
+  const report = await compile([save(source)]);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+  expect(report.outputs).toEqual([]);
+});
+
+const fork = (name: string) =>
+  import(/* @vite-ignore */ pathToFileURL(resolve('submodules/three.js/src/math/' + name + '.js')).href);
+
+test('binary64 record projections agree with Three.js Box2.getSize', async () => {
+  const source = `export function size(x:number,y:number,w:number,h:number):{readonly x:number;readonly y:number}
+  ensures width: Object.is(result.x, w<x || h<y ? 0 : w-x);
+  ensures height: Object.is(result.y, w<x || h<y ? 0 : h-y);
+  {
+    if(w<x || h<y) return {x:0,y:0};
+    return {x:w-x,y:h-y};
+  }`;
+  const report = await compile([save(source)], { numericMode: 'float64' });
+  expect(report.diagnostics).toEqual([]);
+  const { size } = await load(report.outputs[0].javascript);
+  const { Box2 } = await fork('Box2');
+  const { Vector2 } = await fork('Vector2');
+  const values = [-Infinity, -1, -0, 0, 2, Infinity, NaN];
+  for (const x of values)
+    for (const y of values)
+      for (const w of values)
+        for (const h of values) {
+          const v = new Box2(new Vector2(x, y), new Vector2(w, h)).getSize(new Vector2());
+          expect(size(x, y, w, h)).toEqual({ x: v.x, y: v.y });
+        }
+  const broken = await compile([save(source.replace('y:h-y', 'y:w-x'))], { numericMode: 'float64' });
+  expect(broken.diagnostics[0].clause).toBe('height');
+});
+
+test('a generic callback helper can summarize its record with an imported predicate', async () => {
+  writeFileSync(
+    join(dir, 'growth.pts'),
+    `export spec function grew(before:bigint,after:bigint):boolean {
+    return after > before;
+  }`,
+  );
+  const file = save(`
+    import { grew } from './growth.pts';
+    function apply<T>(step:GrowingStep<T>, n:bigint, ctx:T):{readonly next:bigint}
+      ensures grew(n,result.next);
+    { return {next: step(n,ctx)}; }
+    function add(n:bigint, ctx:{readonly d:bigint}):bigint {
+      return n + ctx.d * ctx.d + 1n;
+    }
+    export function run(n:bigint):bigint ensures result > n; {
+      const pair=apply(add,n,{d:2n});
+      return pair.next;
+    }
+  `);
+  const report = await compile([file]);
+  expect(report.diagnostics).toEqual([]);
+  const output = report.outputs.find((o) => o.javascript.includes('function run'))!;
+  expect(output.javascript).not.toContain('grew');
+  expect((await load(output.javascript)).run(7n)).toBe(12n);
+});
