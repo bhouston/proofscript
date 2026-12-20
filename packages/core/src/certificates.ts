@@ -179,16 +179,37 @@ export function certifyUnsat(formulas: Bool[]): boolean {
   return generate(formulas) !== undefined;
 }
 
-interface Goal {
+/** Identity and original symbolic inputs of one proof obligation. */
+export interface LinearProofGoal {
+  /** Resolved path of the lowered function. */
   file: string;
+  /** Lowered function identifier. */
   name: string;
+  /** One-based goal index within the function. */
   goal: number;
+  /** Unsimplified assumptions followed by the query, as SMT expressions. */
   formulas: string[];
 }
-type Step = Goal & ({ rule: 'feasibility' } | { rule: 'linear-combination'; weights: string[][] });
+/** Feasibility is checked by Z3. Each linear branch supplies exact decimal weights. */
+export type LinearProofStep = LinearProofGoal &
+  (
+    | {
+        /** Require a satisfiable entry domain. */
+        rule: 'feasibility';
+      }
+    | {
+        /** Derive a contradiction by adding weighted inequalities. */
+        rule: 'linear-combination';
+        /** One vector of nonnegative integers per reconstructed branch. */
+        weights: string[][];
+      }
+  );
+/** A JSON-serializable recording for replay against current sources. */
 export interface LinearProof {
+  /** Identifies the recording format and proof calculus. */
   format: 'rattlescript-linear-v1';
-  steps: Step[];
+  /** Every obligation in verification order. */
+  steps: LinearProofStep[];
 }
 
 // The recording never supplies a row, a branch count or a premise to the
@@ -202,7 +223,7 @@ export class ProofTape {
   }
 
   step(file: string, name: string, goal: number, formulas: Bool[], feasible: boolean): string | undefined {
-    const expected: Goal = { file, name, goal, formulas: formulas.map((f) => f.sexpr()) };
+    const expected: LinearProofGoal = { file, name, goal, formulas: formulas.map((f) => f.sexpr()) };
     if (!this.replay) {
       if (feasible) this.recording.steps.push({ ...expected, rule: 'feasibility' });
       else {

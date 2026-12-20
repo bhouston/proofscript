@@ -4,8 +4,8 @@ export type { PropertySuggestion } from './properties.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { MethodFields } from './field-access.js';
 import { declarationIndex, collectAssumptions, type Assumptions } from './assumptions.js';
-import { ProofTape } from './certificates.js';
-export type { LinearProof } from './certificates.js';
+import { ProofTape, type LinearProof } from './certificates.js';
+export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
 import { ProofPass } from './incremental.js';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -185,8 +185,14 @@ export async function verifyWithEvidence(paths: string[], config: Options = {}):
   return { verified, diagnostics, evidence };
 }
 
+/** Verification results with optional replay evidence. */
+export interface LinearProofReport extends Report {
+  /** Complete recording, absent when verification fails. */
+  proof?: LinearProof;
+}
+
 /** Record exact integer weights for each branch. Publish only complete proofs. */
-export async function generateLinearProof(paths: string[], config: Options = {}) {
+export async function generateLinearProof(paths: string[], config: Options = {}): Promise<LinearProofReport> {
   const tape = new ProofTape();
   const { verified, diagnostics } = await analyze(paths, false, { ...config, requireCertificates: true }, { tape });
   return { verified, diagnostics, proof: diagnostics.length ? undefined : tape.recording };
