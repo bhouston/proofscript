@@ -1,7 +1,8 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
+    exclude: [...configDefaults.exclude, 'submodules/**'],
     testTimeout: 30000,
     // Concurrent Z3 instances compete for CPU against a wall-clock query timeout.
     maxWorkers: 2,

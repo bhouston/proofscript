@@ -335,6 +335,15 @@ function lowerBody(
       const receiver = node.expression.expression;
       const name = receiver.text;
       const method = node.expression.name.text;
+      // Specifications use the total IEEE operation. Executable calls still
+      // go through the ES pack's domain obligation.
+      if (float64 && proofContext() && name === 'Math' && method === 'sqrt') {
+        if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+          fail(node, 'Expected the global Math object');
+        if (node.arguments.length !== 1) fail(node, 'Expected one argument to Math.sqrt');
+        const args = [expected(node.arguments[0]!, scope, 'float64')];
+        return { sort: 'float64', expr: { kind: 'math', loc, method, args } };
+      }
       if (float64 && name === 'Object' && method === 'is') {
         if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
           fail(node, 'Expected the global Object object');

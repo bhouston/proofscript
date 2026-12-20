@@ -230,3 +230,106 @@ test('preserves fractional counterexamples in generated tests', async () => {
   const report = await verifyWithTests([file], join(directory, 'broken.test.mjs'), options);
   expect(report.tests).toContain('subject0(0.5)');
 });
+
+test('proves signs of sums of squares and absolute differences without assuming finite results', async () => {
+  const report = await check(`
+    function distance(x: number, y: number): number
+      requires Number.isFinite(x) && Number.isFinite(y);
+      ensures result >= 0;
+    {
+      const d = x - y;
+      return d * d + Math.abs(y) + x * x;
+    }
+    function dot(x: number, y: number, z: number, w: number): number
+      ensures Object.is(result, y*x + w*z);
+    { return x*y + z*w; }
+  `);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toHaveLength(2);
+});
+
+test('preserves NaN from equal infinities and rejects negative products', async () => {
+  const report = await check(`
+    function distance(x: number): number
+      requires !Number.isNaN(x) && !Number.isFinite(x);
+      ensures result >= 0;
+    {
+      const d = x - x;
+      return d * d + Math.abs(x);
+    }
+    function product(x: number, y: number): number
+      requires x === -1 && y === 1;
+      ensures result >= 0;
+    { return x * y; }
+  `);
+  expect(report.diagnostics.map((d) => d.counterexample?.$result)).toEqual(['NaN', '-1']);
+});
+
+test('models binary64 square root exactly and retains the executable domain check', async () => {
+  const report = await check(`
+    function root(x: number): number
+      requires x >= 0;
+      ensures Object.is(result, Math.sqrt(x));
+      ensures Number.isFinite(result) === Number.isFinite(x);
+    { return Math.sqrt(x); }
+    function constants(): number
+      ensures Object.is(Math.sqrt(-0), -0);
+      ensures Number.isNaN(Math.sqrt(-1));
+      ensures Math.sqrt(Infinity) === Infinity;
+      ensures result === 1.4142135623730951;
+    { return Math.sqrt(2); }
+    function wrong(): number ensures result === 3; { return Math.sqrt(4); }
+    function negative(): number { return Math.sqrt(-1); }
+  `);
+  expect(report.verified).toEqual(['root', 'constants']);
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { $result: '2' } },
+    { message: 'Precondition failed calling Math.sqrt' },
+  ]);
+});
+
+test('checks endpoint weights for arbitrary finite data, including both signs of zero', async () => {
+  const report = await check(`
+    function lerp(x: number, y: number, t: number): number
+      requires Number.isFinite(x) && Number.isFinite(y);
+      ensures t !== 0 || result === x;
+      ensures t !== 1 || result === y;
+    { return (1 - t) * x + t * y; }
+    function sign(t: number): number
+      ensures t !== 0 || Object.is(result, -t);
+    { return t * -2; }
+    function invalid(t: number): number
+      ensures t !== 0 || Number.isNaN(result);
+    { return Infinity * t; }
+    function wrong(t: number): number
+      ensures t !== 0 || Object.is(result, 0);
+    { return t * 2; }
+    function noGuard(t: number): number
+      requires t === 2;
+      ensures t === 0 || result === 0;
+    { return t * 3; }
+  `);
+  expect(report.verified).toEqual(['lerp', 'sign', 'invalid']);
+  expect(report.diagnostics.map((d) => d.counterexample?.$result)).toEqual(['-0', '6']);
+});
+
+test('checks endpoint branches separately and finds cancellation in an unguarded interpolation', async () => {
+  const report = await check(`
+    function inverse(x: number, y: number, v: number): number
+      ensures x === y || v !== y || result === 1;
+      ensures x !== y || result === 0;
+    {
+      if (x === y || v === x) return 0;
+      if (v === y) return 1;
+      return (v - x) / (y - x);
+    }
+    function interpolate(x: number, y: number, t: number): number
+      requires x === 1e16 && y === 1 && t === 1;
+      ensures result === y;
+    { return x + (y - x) * t; }
+  `);
+  expect(report.verified).toEqual(['inverse']);
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { x: '10000000000000000', y: '1', t: '1', $result: '0' } },
+  ]);
+});

@@ -124,6 +124,106 @@ pnpm check examples/discount.js examples/lookup.js
 
 Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately.
 
+### Check class methods in isolation
+
+Use `pnpm check --isolated --float64 Box.js` or `verify(['Box.js'], { isolated: true, numericMode: 'float64' })` to check JSDoc contracts in a larger JavaScript file.
+
+```js
+class Box {
+  /**
+   * @param {Point} point
+   * @return {boolean}
+   * @ensures !result || this.min.x <= point.x
+   * @ensures !result || point.x <= this.max.x
+   */
+  containsX(point) {
+    return point.x >= this.min.x && point.x <= this.max.x;
+  }
+}
+```
+
+ProofScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. ProofScript assumes these conditions without checking constructors, getters, object types or aliases. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
+
+A mutating method can use local constants, write direct numeric fields of `this` with `=`, `+=`, `-=`, `*=` or `/=`, and return an object such as `this` or an output parameter. In a postcondition, `old(p.x)` means the value on entry. Use `Object.is` to check signed zero and NaN exactly.
+
+```js
+class Point {
+  /**
+   * @param {Point} p
+   * @return {Point}
+   * @ensures result === this
+   * @ensures Object.is(this.x, old(p.y))
+   * @ensures Object.is(this.y, old(p.x))
+   */
+  swapFrom(p) {
+    const x = p.x;
+    this.x = p.y;
+    this.y = x;
+    return this;
+  }
+}
+```
+
+This contract includes `point.swapFrom(point)`. Try reading `p.x` again after the first write. The verifier can then find a failure with `alias.this.p` set to true. It models identity between object arguments and the receiver, including transitive aliases. Use `@requires p !== this` only for APIs that disallow in-place use. Fields must be ordinary numeric data properties with writable receiver fields. Getters, proxies, direct nested assignments, and direct assignments through parameters are outside this model.
+
+### Follow calls between methods
+
+An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, ProofScript resolves the receiver from its JSDoc type, including local classes and named imports from relative `.js` files. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
+
+```js
+class Span {
+  constructor(start, end) {
+    /** @type {Point} */
+    this.start = start;
+    /** @type {Point} */
+    this.end = end;
+  }
+
+  /**
+   * @param {Point} target
+   * @ensures result === target
+   * @ensures Object.is(target.x, old(this.end.x) - old(this.start.x))
+   */
+  delta(target) {
+    return target.subtract(this.end, this.start);
+  }
+}
+
+class Point {
+  /**
+   * @param {Point} a
+   * @param {Point} b
+   */
+  subtract(a, b) {
+    this.x = a.x - b.x;
+    return this;
+  }
+}
+```
+
+ProofScript expands the actual body of `subtract`, even though it has no contract. It checks callee preconditions against the state at each call, captures scalar arguments before writes, and follows object identities through chained returns. A callee's postconditions are checked separately when its file is an input. The caller does not assume them.
+
+This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, branching inside expanded methods and calls in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. Isolated mode does not support test generation.
+
+### Check Three.js math contracts
+
+The submodule pins the [annotated Three.js fork](https://github.com/bhouston/three.js/tree/proofscript-math). From a checkout with dependencies installed, run
+
+```sh
+git-dedup submodule update --init --depth 1 submodules/three.js
+pnpm check:three
+```
+
+To check a single file and follow its method calls, run
+
+```sh
+pnpm check --isolated --float64 submodules/three.js/src/math/Vector3.js
+```
+
+The command discovers tagged files under `src/math` and compares verified names with the declarations carrying postconditions. The denominator counts top-level function declarations and methods of top-level classes, including static methods. It excludes constructors, accessors and nested functions. A passing declaration establishes only its stated contracts under the documented assumptions.
+
+For example, `Vector3.lengthSq` excludes NaN coordinates, checks the binary64 sum of squares and guarantees a nonnegative result. Overflow to infinity is allowed. `Vector3.crossVectors` specifies each component using the original inputs, even when an input is the destination. The interpolation checks distinguish endpoint behavior from the rounded calculation between endpoints. None of these guarantees a general error bound against real arithmetic.
+
 ### Use helpers in TypeScript or JavaScript
 
 Use imported contract helpers in a supported function and keep your current build pipeline. Both forms use the same proof engine.
@@ -225,8 +325,8 @@ export function clampUnit(x: number): number
 
 In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](examples/float64/reciprocal.js) for JSDoc examples.
 
-- Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. Float mode loads the ES pack automatically. In executable code, `Math.sqrt(x)` requires `x >= 0` and guarantees a nonnegative result.
-- For unannotated functions, `--float64` currently rejects remainder, other Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. A solver timeout produces a diagnostic.
+- Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. Float mode loads the ES pack automatically. The model assumes correctly rounded IEEE 754 square root. Executable `Math.sqrt(x)` requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
+- For unannotated functions, `--float64` currently rejects remainder, other Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. After a timeout on a possible violation, the checker can retry with floating-point arguments fixed to one or to values satisfying the preconditions. Only a counterexample can be established this way. Otherwise the diagnostic remains inconclusive.
 - With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.
 
 ## Specify an algorithm
@@ -317,7 +417,7 @@ Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattl
 | Loop invariants and termination             | Invariants and decreasing measures                   | **Supported** for [annotated while loops](examples/native/scan.pts)                               |
 | Recursive proofs                            | Recursive functions with measures                    | **Partial**. [Direct induction](examples/native/triangular.pts) with a decreasing integer measure |
 | Calls across modules                        | Crates and contracts                                 | **Partial**. Named TS and JS imports with modular reasoning from proven contracts                 |
-| Mutation and ownership                      | Borrow checking, linear types, verified unsafe code  | **Partial**. Mutable scalar locals and read-only views. No ownership proofs                       |
+| Mutation and ownership                      | Borrow checking, linear types, verified unsafe code  | **Partial**. Scalar locals, read-only views and isolated receiver writes. No ownership proofs     |
 | Quantified specifications                   | AnTT propositions                                    | **Partial**. Bounded integer `forall` and `exists`                                                |
 | Type invariants and ghost models            | AnTT models and proof-only fields                    | **Partial**. Scalar refinements, proof-only snapshots and pure specification functions            |
 | Floating point                              | Proof obligations for some floating-point operations | **Partial**. [Mixed integers, binary64 and explicit binary32 rounding](#mix-integers-and-floats)  |

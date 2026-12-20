@@ -61,6 +61,8 @@ export interface Options {
   numericMode?: 'safe-integer' | 'float64' | 'mixed';
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
+  /** Verify only JSDoc annotated JavaScript functions and instance methods. */
+  isolated?: boolean;
 }
 
 /** Check source without executing it or loading the project's build configuration. */
@@ -100,6 +102,8 @@ async function analyze(
   const float64 = mode === 'float64';
   const report: Report = { verified: [], diagnostics: [] };
   const roots = [...new Set(paths.map((path) => resolve(path)))];
+  if (config.isolated && (build || tests || roots.some((file) => !file.endsWith('.js'))))
+    throw new Error('Isolated verification requires JavaScript inputs and does not support test generation');
   if (!roots.length) throw new Error('Provide at least one source file');
   const files: string[] = [];
   const native = new Map<string, Parsed>();
@@ -147,10 +151,11 @@ async function analyze(
     if (!parsed) {
       const original = read(path, ...args);
       if (!original || !path.endsWith('.js')) return original;
-      const annotated = annotate(path, original.text);
+      const annotated = annotate(path, original.text, config.isolated);
       if (!annotated) return original;
       if ('message' in annotated) {
         jsErrors.set(path, annotated);
+        if (config.isolated) return ts.createSourceFile(path, '', ts.ScriptTarget.ES2022, true);
         return original;
       }
       js.set(path, annotated);
@@ -210,7 +215,7 @@ async function analyze(
       continue;
     }
     const checked = await solve(functions, config);
-    report.verified.push(...checked.verified);
+    report.verified.push(...checked.verified.map((name) => (config.isolated ? name.replace('$', '.') : name)));
     report.diagnostics.push(...checked.diagnostics);
     // Match postconditions before remapping generated JSDoc locations.
     if (tests) {

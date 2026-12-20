@@ -1,43 +1,53 @@
+import { singleExpression } from './contract-expression.js';
 import ts from 'typescript';
+import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import type { Parsed } from './syntax.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
 const prefix = '__proofscript_js_';
 
-// The generated statement must have exactly one expression. Reject text that
-// could terminate the wrapper, introduce comments or inject another statement.
-// The ordinary frontend subsequently checks operators, calls and types.
-function singleExpression(text: string): boolean {
-  if (!text || /[;{}"'\x60\\@\r\n\u2028\u2029]|\/[/*]|\*\//u.test(text)) return false;
-  const stack: string[] = [];
-  for (const character of text) {
-    if (character === '(') stack.push(')');
-    if (character === '[') stack.push(']');
-    if ((character === ')' || character === ']') && character !== stack.pop()) return false;
-  }
-  return !stack.length;
-}
-
-export function annotate(file: string, input: string): Parsed | Diagnostic | undefined {
-  if (!/@(?:requires|ensures|decreases)\b/.test(input)) return;
+export function annotate(file: string, input: string, isolated = false): Parsed | Diagnostic | undefined {
+  if (!isolated && !/@(?:requires|ensures|decreases)\b/.test(input)) return;
   const source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
     return { file, line: pos.line + 1, column: pos.character + 1, message };
   }
 
+  if (isolated) {
+    // Reject malformed input before the projection can drop parser recovery nodes.
+    const { parseDiagnostics } = source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
+    const issue = parseDiagnostics[0];
+    if (issue) return diagnostic(issue.start ?? 0, ts.flattenDiagnosticMessageText(issue.messageText, '\n'));
+  }
   // Account for every marker, including detached JSDoc or tags on unsupported
   // declarations. TypeScript may otherwise leave such comments unattached.
   const unbound = new Set<number>();
-  const scanner = ts.createScanner(ts.ScriptTarget.ES2022, false, ts.LanguageVariant.Standard, input);
-  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
-    if (token === ts.SyntaxKind.Identifier && scanner.getTokenValue().startsWith(prefix))
-      return diagnostic(scanner.getTokenPos(), 'Reserved JSDoc helper identifier');
-    if (token !== ts.SyntaxKind.MultiLineCommentTrivia || !scanner.getTokenText().startsWith('/**')) continue;
-    for (const match of scanner.getTokenText().matchAll(/@(?:requires|ensures|decreases)\b/g))
-      unbound.add(scanner.getTokenPos() + match.index);
+  // Walk parsed tokens so that regex literals and template substitutions
+  // cannot put a standalone scanner out of sync with later comments.
+  function comment(start: number, end: number, kind: ts.CommentKind) {
+    if (kind !== ts.SyntaxKind.MultiLineCommentTrivia || !input.startsWith('/**', start)) return;
+    for (const match of input.slice(start, end).matchAll(/@(?:requires|ensures|decreases)\b/g))
+      unbound.add(start + match.index);
   }
+  function inspect(node: ts.Node): Diagnostic | undefined {
+    if (ts.isJSDoc(node)) return;
+    if (ts.isIdentifier(node) && node.text.startsWith(prefix))
+      return diagnostic(node.getFullStart(), 'Reserved JSDoc helper identifier');
+    if (ts.isToken(node)) {
+      ts.forEachLeadingCommentRange(input, node.getFullStart(), comment);
+      ts.forEachTrailingCommentRange(input, node.end, comment);
+      return;
+    }
+    for (const child of node.getChildren(source)) {
+      const problem = inspect(child);
+      if (problem) return problem;
+    }
+  }
+  const issue = inspect(source);
+  if (issue) return issue;
+  if (isolated) return isolate(source, unbound, diagnostic, (text) => annotate(file, text));
   if (!unbound.size) return;
   const spans: { start: number; end: number; tag: number; expression: number; origin: number; length: number }[] = [];
   let cursor = 0;

@@ -96,3 +96,89 @@ test('does not silently drop a detached contract', async () => {
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]).toMatchObject({ file: path, line: 2 });
 });
+
+const isolated = { isolated: true, numericMode: 'float64' } as const;
+
+test('isolated mode checks only annotated declarations and models stable numeric paths', async () => {
+  const path = fixture(`import { ignored } from './missing.js';
+class Box {
+  constructor() { this.min = ignored(); }
+  /** @param {Vector} p
+   * @return {boolean}
+   * @ensures !result || p.x >= this.min.x
+   * @ensures !result || this.max.x >= p.x
+   */
+  contains(p) { return p.x >= this.min.x && p.x <= this.max.x; }
+  /** @param {number} x
+   * @requires !Number.isNaN(x)
+   * @ensures result >= x
+   */
+  bound(x) { return Math.abs(x); }
+}
+/** @ensures result === 0 */
+function zero() { return 0; }
+export { Box, zero };`);
+  expect(await verify([path], isolated)).toEqual({ verified: ['Box.contains', 'Box.bound', 'zero'], diagnostics: [] });
+  expect((await verify([path])).diagnostics.length).toBeGreaterThan(0);
+});
+
+test('isolated failures identify the original method contract and field values', async () => {
+  const path = fixture(`class Point {
+  /** @requires this.x === -1
+   * @ensures result >= 0
+   */
+  bad() { return this.x; }
+}`);
+  const report = await verify([path], isolated);
+  expect(report.diagnostics[0]).toMatchObject({
+    file: path,
+    line: 3,
+    column: 15,
+    message: 'Postcondition failed',
+    counterexample: { 'this.x': expect.any(String) },
+  });
+});
+
+test.each([
+  'class Point { /** @ensures true */ move() { this.x = 1; return this.x; } }',
+  'class C { /** @ensures true */ f() { return this; } }',
+  'class C { /** @ensures true */ f() { return this?.x; } }',
+  'class C { /** @ensures true */ static f() { return 1; } }',
+  'class C { /** @ensures true */ f() { return 1; } f() { return 2; } }',
+  'class C { /** @ensures true */ f() { return this.x + this$x; } }',
+  'class C { /** @ensures true */ f() { return this.x + missing; } }',
+  'class C { /** @ensures true */ f() { return this.x; } } /** @requires false */',
+  'const Math = {}; /** @ensures true */ function f(){ return Math.abs(1); }',
+  'class C {}',
+])('isolated checks fail closed for %s', async (code) => {
+  const report = await verify([fixture(code.replaceAll('/**', '\n/**'))], isolated);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+test('finds method tags after template expressions and regular expressions', async () => {
+  const path = fixture(
+    [
+      'function format(x) { return `value=${x}`; }',
+      'const pattern = /[/*]/;',
+      'class Point {',
+      '  /** @ensures result === (this.x === 0) */',
+      '  atOrigin() { return this.x === 0; }',
+      '}',
+    ].join('\n'),
+  );
+  expect(await verify([path], isolated)).toEqual({ verified: ['Point.atOrigin'], diagnostics: [] });
+});
+
+test.each(['@ensures', '@requires true; return 1', '@ensures (this.x', '@ensures result ===\n * this.x'])(
+  'rejects malformed method contracts %s',
+  async (tag) => {
+    const path = fixture(`class C {
+      /** ${tag} */
+      f(){ return this.x; }
+    }`);
+    const report = await verify([path], isolated);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]).toMatchObject({ file: path, line: 2 });
+  },
+);

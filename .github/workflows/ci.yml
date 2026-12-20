@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          submodules: true
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
@@ -33,6 +34,7 @@ jobs:
       - name: Check formatting
         run: pnpm exec oxfmt --check .
       - run: pnpm test --coverage
+      - run: pnpm check:three
       - run: node dist/cli.js check examples/*.ts examples/*.js
       - run: node dist/cli.js build --contracts es,dom,node examples/native/*.pts examples/platform/*.pts
       - run: node dist/cli.js build --float64 examples/float64/*.pts
