@@ -60,6 +60,13 @@ function predicate(e: Expr): string | undefined {
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
       return `${receiver}.${e.method}(${args.join(', ')})`;
     }
+    case 'iterate': {
+      // Call the intrinsic, never a method an argument could override.
+      const body = predicate(e.body);
+      if (!body || e.method === 'map') return;
+      const params = e.position ? `${e.element}, ${e.position}` : e.element;
+      return `globalThis.Array.prototype.${e.method}.call(${e.name}, (${params}) => ${body})`;
+    }
     case 'math': {
       if (errorChecks.includes(e.method)) return;
       const args = e.args.map(predicate);

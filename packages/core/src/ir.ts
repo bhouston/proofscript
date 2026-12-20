@@ -70,7 +70,22 @@ export type Expr = { loc: Location } & (
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
   | { kind: 'string'; method: StringMethod; args: Expr[] }
   | { kind: 'call'; name: string; bind?: string; args: Expr[]; callback?: { name: string; loc: Location } }
+  // An inline pure arrow over a readonly dense array. `map` is array-valued and
+  // appears only as a const initializer, a return value or inside another array value.
+  | {
+      kind: 'iterate';
+      method: ArrayMethod;
+      name: string;
+      element: string;
+      position?: string;
+      body: Expr;
+      sort?: ArraySort;
+    }
+  // Array-valued forms: an existing binding or a literal.
+  | { kind: 'array'; name: string }
+  | { kind: 'elements'; values: Expr[]; sort: ArraySort }
 );
+export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map';
 export type Stmt = { loc: Location } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
@@ -99,6 +114,8 @@ export interface Fn {
   // A private function may take one abstract callback before its scalar parameters.
   callback?: string;
   callbackContext?: string;
+  // The result is a fresh readonly array. `sort` is then 'number' and stands for its length.
+  arrayResult?: ArraySort;
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;
