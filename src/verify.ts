@@ -10,7 +10,9 @@ import { annotate } from './jsdoc.js';
 import { emit } from './emit.js';
 import { regressionCase } from './regression.js';
 import { solve } from './engine.js';
+import type { ReviewCase } from './review.js';
 import type { Diagnostic, Report } from './ir.js';
+export type { ReviewCase } from './review.js';
 export type { Diagnostic, Report } from './ir.js';
 
 function diagnostic(error: ts.Diagnostic): Diagnostic {
@@ -89,17 +91,24 @@ export function createVerificationSession() {
       const pass = new ProofPass(
         previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
       );
-      const { verified, diagnostics } = await analyze(paths, false, options, undefined, pass);
+      const { verified, diagnostics } = await analyze(paths, false, options, { pass });
       previous = { options, proofs: pass.next };
       return { verified, diagnostics, reused: pass.reused, checked: pass.checked };
     },
   };
 }
 
+/** Review successful contracts without changing normal verification results. */
+export async function reviewContracts(paths: string[], config: Options = {}) {
+  const review: ReviewCase[] = [];
+  const { verified, diagnostics } = await analyze(paths, false, config, { review });
+  return { verified, diagnostics, review };
+}
+
 /** Return a node:test module relative to testFile, without writing or running it. */
 export async function verifyWithTests(paths: string[], testFile: string, config: Options = {}) {
   const cases: string[] = [];
-  const { verified, diagnostics } = await analyze(paths, false, config, { file: testFile, cases });
+  const { verified, diagnostics } = await analyze(paths, false, config, { tests: { file: testFile, cases } });
   const tests = cases.length
     ? "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" + cases.join('\n')
     : undefined;
@@ -120,8 +129,7 @@ async function analyze(
   paths: string[],
   build: boolean,
   config: Options,
-  tests?: { file: string; cases: string[] },
-  pass?: ProofPass,
+  { tests, pass, review }: { tests?: { file: string; cases: string[] }; pass?: ProofPass; review?: ReviewCase[] } = {},
 ): Promise<Report & { outputs: Output[] }> {
   const mode = config.numericMode ?? 'safe-integer';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
@@ -240,7 +248,7 @@ async function analyze(
       report.diagnostics.push(...diagnostics);
       continue;
     }
-    const checked = await solve(functions, config, pass);
+    const checked = await solve(functions, config, { pass, review });
     report.verified.push(
       ...checked.verified.map((name) =>
         config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name,
@@ -259,6 +267,11 @@ async function analyze(
     }
   }
   report.diagnostics = report.diagnostics.map((d) => (native.get(d.file) ?? js.get(d.file))?.original(d) ?? d);
+  if (review) {
+    for (const item of review) {
+      if (native.has(item.file)) item.file = item.file.slice(0, -3);
+    }
+  }
   const outputs: Output[] = [];
   if (build && !report.diagnostics.length) {
     for (const path of native.keys()) {

@@ -64,6 +64,20 @@ examples/failing/broken.pts:3:11  Postcondition failed
 
 Only `-1n` exposes this mistake. Change the condition to `x < 0n` in a copy and rerun the check.
 
+### Check whether a contract permits a simpler implementation
+
+```sh
+pnpm check --review examples/native/scan.pts examples/native/first.pts
+```
+
+Both searches verify. The review finds that [findNonzero](examples/native/scan.pts) could always return `items.length`, even when a match exists. [firstNonzero](examples/native/first.pts) rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
+
+After a group verifies, the checker independently tries replacing each eligible function body with a constant (zero or one, false or true), a parameter of the result type or an array length for an integer result. It checks every original guarantee, then checks whether the original result always equals a surviving replacement. Floating-point comparisons use `Object.is` and other results use `===`. The review checks return values only. It never executes application code.
+
+Use `--json` or `reviewContracts(paths, options)` from `proofscript/verify` to see every case in `review`. An `allowed` case includes a model where results differ, which may be abstract. An `equivalent` case proved equality. A `rejected` candidate failed verification. An `inconclusive` case could not be decided. The CLI highlights allowed and inconclusive cases without changing the normal verification exit code.
+
+Review skips specifications, functions without guarantees, functions with a recursion measure and isolated methods or specialized projections with synthetic names. Passing this finite set of checks cannot establish that a specification is complete. Use `--review` separately from `build` and `--gen-tests`.
+
 ### Turn counterexamples into regression tests
 
 Inspired by [TheoremTS](https://github.com/theoremts/theorem), `check --gen-tests` writes a Node test that calls the original export with the solver’s inputs and checks the failed postcondition. Generation never executes your module. Running the test does.
