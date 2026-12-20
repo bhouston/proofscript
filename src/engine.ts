@@ -1,3 +1,4 @@
+import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
 import type { Options } from './verify.js';
 import { decode } from './bytes.js';
@@ -545,11 +546,16 @@ class Execution {
   }
 
   private loop(stmt: Extract<Stmt, { kind: 'while' }>, env: Env, path: Bool): Bool {
-    const { test, body, decreases, invariants } = stmt;
+    const { test, body, decreases, invariants, inferred } = stmt;
+    const note = (key: keyof typeof inferred) => (inferred[key] ? ' (inferred ' + inferred[key] + ')' : '');
     const establish = (scope: Env, guard: Bool, message: string) => {
       for (const inv of invariants) {
         const check = predicate(this.expr(inv, scope, guard), inv.loc);
-        this.queries.push({ loc: inv.loc, message, formula: guard.and(check.not()) });
+        this.queries.push({
+          loc: inv.loc,
+          message: message + note('invariant'),
+          formula: guard.and(check.not()),
+        });
         guard = guard.and(check);
       }
     };
@@ -589,7 +595,7 @@ class Execution {
       throw new Unsupported(decreases.loc, 'Expected integer loop measure');
     this.queries.push({
       loc: decreases.loc,
-      message: 'Loop measure may be negative',
+      message: 'Loop measure may be negative' + note('decreases'),
       formula: running.and(before.z.lt(0)),
     });
     const next = new Map(env);
@@ -601,7 +607,7 @@ class Execution {
     if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
     this.queries.push({
       loc: decreases.loc,
-      message: 'Loop measure did not strictly decrease',
+      message: 'Loop measure did not strictly decrease' + note('decreases'),
       formula: end.and(after.z.ge(before.z)),
     });
     return path.and(condition.not());
@@ -1018,7 +1024,7 @@ function dependencies(fn: Fn) {
   return calls;
 }
 
-export async function solve(functions: Fn[], options: Options = {}): Promise<Report> {
+export async function solve(functions: Fn[], options: Options = {}, review?: ReviewCase[]): Promise<Report> {
   const ctx = await getContext();
   const report: Report = { verified: [], diagnostics: [] };
   const byName = new Map(functions.map((fn) => [fn.name, fn]));
@@ -1055,5 +1061,20 @@ export async function solve(functions: Fn[], options: Options = {}): Promise<Rep
     return false;
   }
   for (const fn of functions) await visit(fn);
+  if (review && !report.diagnostics.length) {
+    for (const fn of functions) {
+      // Isolated methods can encode writes as synthetic return values.
+      if (options.isolated && fn.name.includes('$')) continue;
+      const cases = await reviewFunction(fn, async (variant) => {
+        try {
+          return await new Execution(ctx, functions, options).check(variant);
+        } catch (error) {
+          if (!(error instanceof Unsupported)) throw error;
+          return { ...error.loc, message: error.message };
+        }
+      });
+      review.push(...cases);
+    }
+  }
   return report;
 }

@@ -128,12 +128,12 @@ test('forgets entry values of variables modified only inside a branch', async ()
 });
 
 test.each(['invariant(i >= 0n);', 'decreases(n - i);', 'decreases(n - i); invariant(i >= 0n);'])(
-  'requires both loop annotations in order, rejects %s',
+  'requires both loop annotations for noncanonical guards in order, rejects %s',
   async (annotation) => {
     const report = await check(`
       function count(n: bigint): bigint {
         let i = 0n;
-        while (i < n) {
+        while (i <= n) {
           ${annotation}
           i = i + 1n;
         }
