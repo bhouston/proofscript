@@ -6,6 +6,7 @@ module.exports = {
   url: 'https://bhouston.github.io',
   baseUrl: '/proofscript/',
   onBrokenLinks: 'throw',
+  onBrokenAnchors: 'throw',
   markdown: { format: 'md' },
   presets: [
     [
