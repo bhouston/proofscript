@@ -460,6 +460,21 @@ export function firstNonzero(items: readonly bigint[]): number
 - A `ghost const` records a proof-only value. The compiler rejects references to it in executable conditions or results. Neither the snapshot nor the specification function appears in emitted code.
 - Once a callee is proven, callers can rely on its declared postconditions. If those guarantees are too weak, strengthen the contract. The verifier still expands functions without postconditions.
 
+### Infer bounds and progress for an integer scan
+
+In a native module, TypeScript or JavaScript, a simple scan can omit both loop annotations.
+
+```ts
+let i = 0;
+while (i < items.length && items[i] === 0n) {
+  i = i + 1;
+}
+```
+
+For an integer guard starting with `i < limit`, ProofScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
+
+The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Diagnostics point to the guard and show the inferred clause. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. Keep the prefix invariant and bounds in the first-match example to prove the stronger result. Inferred clauses add no runtime checks.
+
 ### Give a scalar type an invariant
 
 [byte.pts](examples/native/byte.pts) defines a byte as a number that satisfies a named predicate.
@@ -525,7 +540,7 @@ Based on the [Rattle guide](https://github.com/anthropics/rattle/blob/main/rattl
 The [parser](src/syntax.ts) lowers native clauses to typed annotations. The [frontend](src/frontend.ts) uses the TypeScript compiler API in strict mode and lowers supported code to a small [intermediate representation](src/ir.ts). The [engine](src/engine.ts) follows branches symbolically and asks Z3, running in WebAssembly, whether any permitted input violates a proof obligation.
 
 - Use named synchronous functions, explicit scalar return types, `const`, `let`, assignments, branches, ternaries, short-circuit logic and direct calls. Contracts go before executable statements. Native files are standalone. TS and JS can use unaliased named relative imports with unique function names per connected group.
-- For a `while` loop, provide one or more `invariant` clauses and a `decreases` measure. ProofScript checks the initial state, an arbitrary iteration, and progress. Direct recursion uses the function's postconditions as the induction hypothesis for smaller arguments. Mutual recursion is unsupported.
+- For a `while` loop, provide one or more `invariant` clauses and a `decreases` measure or use [integer scan inference](#infer-bounds-and-progress-for-an-integer-scan). ProofScript checks the initial state, an arbitrary iteration, and progress. Direct recursion uses the function's postconditions as the induction hypothesis for smaller arguments. Mutual recursion is unsupported.
 - In functions without numeric annotations or flags, `number` inputs are assumed to be safe integers. Select [float mode](#check-floating-point-code) to include fractions, infinities, NaN and signed zeros.
 - Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.
 - A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.
