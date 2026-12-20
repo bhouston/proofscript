@@ -105,6 +105,10 @@ interface Math {
 
 interface NumberConstructor {
   /** @intrinsic */
+  readonly MAX_VALUE: number;
+  /** @intrinsic */
+  readonly MIN_VALUE: number;
+  /** @intrinsic */
   readonly MAX_SAFE_INTEGER: number;
   /** @intrinsic */
   readonly MIN_SAFE_INTEGER: number;
