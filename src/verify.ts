@@ -66,7 +66,22 @@ function groups(program: ts.Program, files: string[]): string[][] {
   return components;
 }
 
+export interface QueryTiming {
+  file: string;
+  line: number;
+  column: number;
+  functionName: string;
+  goal: number;
+  category: 'feasibility' | 'obligation';
+  message: string;
+  strategy: 'boolean' | 'sample' | 'solver' | 'retry';
+  timeoutMs: number;
+  elapsedMs: number;
+  outcome: string;
+}
 export interface Options {
+  /** Optional solver attempt telemetry, including unsuccessful probes. */
+  onQuery?: (timing: QueryTiming) => void;
   /** Require checked linear certificates for all unsatisfiability proofs. */
   requireCertificates?: boolean;
   contracts?: string[];
@@ -117,7 +132,7 @@ export function createVerificationSession() {
       const pass = new ProofPass(
         previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
       );
-      const { verified, diagnostics } = await analyze(paths, false, options, { pass });
+      const { verified, diagnostics } = await analyze(paths, false, { ...options, onQuery: config.onQuery }, { pass });
       previous = { options, proofs: pass.next };
       return { verified, diagnostics, reused: pass.reused, checked: pass.checked };
     },
@@ -367,3 +382,6 @@ async function analyze(
   }
   return { ...report, outputs: report.diagnostics.length ? [] : outputs };
 }
+
+export { verifyComponentStore, type ComponentLayout } from './component-store.js';
+export { TypedStore, TypedView, type ViewFormat } from './typed-view.js';
