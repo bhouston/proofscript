@@ -1,8 +1,6 @@
 import { test, expect, vi } from 'vitest';
-import { verify } from '@rattlescript/core';
+import * as core from '@rattlescript/core';
 import { exploreNumerics } from '../packages/cli/src/explore-numerics.js';
-
-vi.mock('@rattlescript/core', () => ({ verify: vi.fn() }));
 
 test('only concrete numeric models can seed a replay, including nonfinite witnesses when enabled', async () => {
   const issue = { file: 'probe.js', line: 1, column: 1, message: 'Postcondition failed' };
@@ -10,7 +8,8 @@ test('only concrete numeric models can seed a replay, including nonfinite witnes
     verified: [],
     diagnostics: [{ ...issue, abstract, counterexample: { x } }],
   });
-  vi.mocked(verify)
+  using verify = vi.spyOn(core, 'verify');
+  verify
     .mockResolvedValueOnce({ verified: [], diagnostics: [] })
     .mockResolvedValueOnce(model('7', true))
     .mockResolvedValueOnce(model('not a number'))
