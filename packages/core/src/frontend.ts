@@ -16,7 +16,7 @@ import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
 import { isArray } from './ir.js';
 import type { ArrayMethod, ArraySort, Diagnostic, Expr, ExternalCall, Fn, Location, Param, Sort, Stmt } from './ir.js';
-import type { Libraries } from './library.js';
+import { contractPack, type Libraries } from './library.js';
 import ts from 'typescript';
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -58,7 +58,19 @@ function primitive(type: ts.Type, node: ts.Node): Sort {
   if (type.flags & ts.TypeFlags.BigIntLike) return 'bigint';
   if (type.flags & ts.TypeFlags.NumberLike) return 'number';
   if (type.flags & ts.TypeFlags.BooleanLike) return 'boolean';
-  return fail(node, 'Expected bigint, number or boolean');
+  const name = type.aliasSymbol?.name ?? type.getSymbol()?.name;
+  let found = name && !name.startsWith('__') ? ', found ' + name : '';
+  if (type.flags & ts.TypeFlags.StringLike)
+    found = ', found string. Strings are supported only as opaque values under --isolated';
+  else if (name === 'Array' || name === 'ReadonlyArray')
+    found = ts.isFunctionDeclaration(node)
+      ? ', found an array. Declare array results as readonly number[]'
+      : ts.isParameter(node)
+        ? name === 'Array'
+          ? ', found a mutable array. Use readonly number[] or readonly bigint[]'
+          : ', found an array. Array parameters need bigint or number elements'
+        : ', found an array';
+  return fail(node, 'Expected bigint, number or boolean' + found);
 }
 
 function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeChecker, generic: boolean) {
@@ -742,6 +754,12 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         };
       }
       const sort = scope.get(name);
+      if (name === 'Number' && !sort && ts.isPropertyAccessExpression(node))
+        fail(
+          node,
+          `Number.${node.name.text} is unsupported in this mode. Try ` +
+            (/^M(?:AX|IN)_SAFE_INTEGER$/.test(node.name.text) ? '--contracts es' : '--float64'),
+        );
       if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
       if (ts.isPropertyAccessExpression(node)) {
         if (node.name.text !== 'length') fail(node, 'Unsupported array property');
@@ -873,7 +891,11 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         return { sort: call.spec.sort, expr: call };
       }
       const spec = objects.get(name)?.methods.get(method);
-      if (!spec) fail(node, 'Unsupported library method');
+      if (!spec) {
+        const type = checker.getTypeAtLocation(receiver).getSymbol()?.name ?? name;
+        const pack = libs.has(type) ? undefined : contractPack(type, method);
+        fail(node, `Unsupported library method ${type}.${method}` + (pack ? `. Try --contracts ${pack}` : ''));
+      }
       if (!spec.encoding && (inContract || inAssertion || fn.spec))
         fail(node, 'Unmodeled library reads inside contracts are unsupported');
       if (node.arguments.length !== 1 && !(spec.littleEndian && node.arguments.length === 2))
@@ -1543,7 +1565,12 @@ export function lower(
           node.asteriskToken ||
           node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword)
         ) {
-          return fail(node, 'Unsupported top-level statement. Expected a named synchronous function or named import');
+          return fail(
+            node,
+            ts.isClassDeclaration(node)
+              ? 'Unsupported top-level class. Use --isolated on a .js file'
+              : 'Unsupported top-level statement. Expected a named synchronous function or named import',
+          );
         }
         const name = node.name.text;
         if (signatures.has(name)) fail(node, 'Duplicate function');

@@ -90,7 +90,14 @@ export function scalar(
   }
   if (ts.isBinaryExpression(node)) {
     const op = binaryOperators[node.operatorToken.kind as keyof typeof binaryOperators];
-    if (!op) fail(node.operatorToken, 'Unsupported binary operator');
+    if (!op) {
+      const token = node.operatorToken.getText();
+      fail(
+        node.operatorToken,
+        `Unsupported binary operator ${token}` +
+          (['&', '|', '^', '<<', '>>>'].includes(token) ? '. Bitwise operators require --isolated' : ''),
+      );
+    }
     return binary(
       node,
       loc,

@@ -42,7 +42,10 @@ function diagnostic(error: ts.Diagnostic): Diagnostic {
     file: error.file?.fileName ?? '<program>',
     line: (position?.line ?? 0) + 1,
     column: (position?.character ?? 0) + 1,
-    message: 'TS' + error.code + ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'),
+    message:
+      error.code === 2304 && error.file?.text.startsWith('old', error.start)
+        ? 'old() is available only in @ensures of --isolated class methods'
+        : 'TS' + error.code + ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'),
   };
 }
 
