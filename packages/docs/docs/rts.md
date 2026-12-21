@@ -33,6 +33,8 @@ export function clamp(x, low, high) {
 }
 ```
 
+`ensures` reads parameters at entry, even when the body reassigns them. Top-level `const` values and parameter defaults must be closed constant expressions, and `build` needs explicit types on exported ones. See [what is checked](verification.md#what-is-checked) for the full subset.
+
 ## Verify a record result
 
 In [halves.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/halves.rts), the caller can use both named guarantees from one call. Reversing the two fields violates only `ordered` on odd inputs. Removing either guarantee leaves the caller unable to prove its bound from the contract.

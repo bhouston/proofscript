@@ -139,7 +139,6 @@ test.each([
   ['export function f(a: number): boolean { return a == null; }', 'Unsupported expression'],
   ['export function f(a: number): number { let x = a; let y = 0; y = x++; return y; }', 'Unsupported expression'],
   ['export function f(a: number): number { let x = a; x /= 2; return x; }', 'Unsupported division'],
-  ['export function f(a: number): number { a -= 1; return a; }', 'Assignment only supported for let locals'],
 ])('still rejects %s', async (body, message) => {
   const { verified, messages } = await check(body);
   expect(verified).toEqual([]);

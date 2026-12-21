@@ -54,7 +54,7 @@ test.each([
   ['function f():void{return 0;}', 'Return value does not match'],
   ['function f():void{let x:number;}', 'Expected local with initializer'],
   ['function f():void{var x=1;}', 'Only let and const'],
-  ['function f(a:number):void{a=0;}', 'Assignment only supported'],
+  ['function f():void{const a=0;a=1;}', 'Assignment only supported'],
   ['function f(a:readonly number[]):void{a[0]=0;}', 'Assignment only supported'],
   ['function f(a:readonly number[]):void{a=a;}', 'Assignment only supported'],
   ['function f(a:readonly number[]):number{return a.size;}', 'Unsupported array property'],
@@ -291,7 +291,7 @@ test.each([
   ],
   ['function f():boolean{return withinUlps(1,1,1);}', 'Expected a binary64 proof context'],
   ['function f():number{return [1,2];}', 'Unsupported expression: ArrayLiteralExpression'],
-  ['function f(x:number):number{if(x>0){const x=0;return x;}return x;}', 'Shadowing is unsupported'],
+  ['function f(xs:readonly number[]):number{const x=0;for(const x of xs){return x;}return x;}', 'Shadowing is unsupported'],
 ])('checks restricted expressions and generic context forwarding: %s', (text, message) => {
   const prelude = "import {type GrowingStep,withinUlps} from '@rattlescript/core';";
   expect(lower(...checked(prelude + text)).diagnostics).toEqual([expect.objectContaining({ message })]);
