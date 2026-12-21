@@ -100,21 +100,21 @@ export function recordValues(
 // readonly data property. Callers supply only own data properties, as checked
 // exports enforce, so each read is a stable value.
 function members(type: ts.TypeNode, checker: ts.TypeChecker, fail: Fail): ts.NodeArray<ts.TypeElement> | undefined {
-  if (ts.isParenthesizedTypeNode(type)) return members(type.type, checker, fail);
   if (ts.isTypeLiteralNode(type)) return type.members;
   if (!ts.isTypeReferenceNode(type) || type.typeArguments) return;
   let symbol = checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-  const declarations = symbol?.declarations ?? [];
-  const declaration = declarations[0];
-  if (!declaration) return;
+  // TypeScript has already reported an unresolved name.
+  const declarations = symbol!.declarations!;
+  const declaration = declarations[0]!;
   if (ts.isInterfaceDeclaration(declaration)) {
-    if (declarations.length !== 1 || declaration.heritageClauses || declaration.typeParameters)
-      fail(type, 'Expected a record interface without extends, type parameters or merged declarations');
+    // A generic interface needs type arguments, which were rejected above.
+    if (declarations.length !== 1 || declaration.heritageClauses)
+      fail(type, 'Expected a record interface without extends or merged declarations');
     return declaration.members;
   }
-  if (ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters)
-    return members(declaration.type, checker, fail);
+  // A generic alias needs type arguments, which were rejected above.
+  if (ts.isTypeAliasDeclaration(declaration)) return members(declaration.type, checker, fail);
   if (
     ts.isJSDocTypedefTag(declaration) &&
     declaration.typeExpression &&
@@ -136,18 +136,17 @@ export function recordShape(
 
 // A top-level interface or type alias that declares a valid record type runs
 // no code and is accepted silently. Other type declarations are reported.
-export function recordDeclaration(node: ts.Statement, checker: ts.TypeChecker): boolean {
+const reject = (): never => {
+  throw new Error('Not a record');
+};
+
+export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (!ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node)) return false;
-  const reject = (): never => {
-    throw reject;
-  };
   try {
-    if (node.typeParameters || checker.getSymbolAtLocation(node.name)?.declarations?.length !== 1) return false;
     if (ts.isTypeAliasDeclaration(node)) return !!recordShape(node.type, checker, 'number', reject);
     return !node.heritageClauses && !!fieldsOf(node.members, node, checker, 'number', reject, []);
-  } catch (e) {
-    if (e === reject) return false;
-    throw e;
+  } catch {
+    return false;
   }
 }
 
@@ -172,7 +171,6 @@ function fieldsOf(
     if (!prop.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) || !prop.type)
       fail(prop, 'Expected a required readonly data field');
     const name = prop.name.text;
-    if (shape.some((f) => f.name === name)) fail(prop, 'Duplicate record field');
     const kind = prop.type.kind;
     const sort =
       kind === ts.SyntaxKind.BigIntKeyword

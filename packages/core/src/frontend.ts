@@ -421,12 +421,10 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
   // Record parameters are never values. A field path names one scalar input.
   const recordParams = new Map<ts.Symbol, Shape[number]>();
   for (const entry of fn.records ?? []) {
-    const param = declaration.parameters.find((p) => ts.isIdentifier(p.name) && p.name.text === entry.name);
-    const binding = param && checker.getSymbolAtLocation(param.name);
-    if (binding) recordParams.set(binding, entry);
+    const param = declaration.parameters.find((p) => p.name.getText() === entry.name)!;
+    recordParams.set(checker.getSymbolAtLocation(param.name)!, entry);
   }
   function recordPath(node: ts.Expression): Shape[number] | undefined {
-    if (ts.isParenthesizedExpression(node)) return recordPath(node.expression);
     if (ts.isIdentifier(node)) {
       const binding = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
@@ -436,10 +434,10 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
     const parent = recordPath(node.expression);
     if (!parent) return;
-    if (typeof parent.sort === 'string' || node.questionDotToken || !ts.isPropertyAccessExpression(node))
-      return typeof parent.sort === 'string' ? undefined : fail(node, 'Read record fields by name, as in p.x');
-    const field = parent.sort.find((f) => f.name === node.name.text);
-    if (!field) return fail(node, 'Unknown record field');
+    // TypeScript has already checked the field names. A string leaf is read by text().
+    if (node.questionDotToken || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
+      return fail(node, 'Read record fields by name, as in p.x');
+    const field = parent.sort.find((f) => f.name === node.name.text)!;
     return { name: parent.name + '.' + field.name, sort: field.sort };
   }
   function proofContext() {
@@ -1169,30 +1167,24 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
   // values are lowered in source order, then arranged in parameter order.
   function recordArgument(arg: ts.Expression, shape: Shape, scope: Scope): Expr[] {
     const loc = location(arg);
+    // TypeScript has checked the shape, but int, float64 and float32 are all number there.
     const project = (source: Shape[number], want: Shape): Expr[] =>
       want.flatMap(({ name, sort }) => {
-        const field = typeof source.sort !== 'string' && source.sort.find((f) => f.name === name);
-        if (
-          !field ||
-          (typeof sort === 'string') !== (typeof field.sort === 'string') ||
-          (typeof sort === 'string' && field.sort !== sort)
-        )
-          return fail(arg, 'Record argument needs field ' + name + ' of the declared type');
+        const field = (source.sort as Shape).find((f) => f.name === name)!;
         const path = { name: source.name + '.' + name, sort: field.sort };
-        return typeof sort === 'string' ? [{ loc, kind: 'var', name: path.name } as Expr] : project(path, sort);
+        if (typeof sort !== 'string') return project(path, sort);
+        if (field.sort !== sort) fail(arg, 'Record argument needs field ' + name + ' of type ' + sort);
+        return [{ loc, kind: 'var', name: path.name } as Expr];
       });
     const source = recordPath(arg);
     if (source) return project(source, shape);
-    let node = arg;
-    while (ts.isParenthesizedExpression(node)) node = node.expression;
-    if (!ts.isObjectLiteralExpression(node)) return fail(arg, 'Expected a record parameter or a fresh record literal');
+    if (!ts.isObjectLiteralExpression(arg)) return fail(arg, 'Expected a record parameter or a fresh record literal');
     const values = new Map<string, Expr[]>();
-    for (const p of node.properties) {
+    for (const p of arg.properties) {
       if ((!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name))
         fail(p, 'Expected a named data field');
       const name = p.name.text;
-      const field = shape.find((f) => f.name === name);
-      if (!field || values.has(name)) fail(p, 'Expected each declared record field once');
+      const field = shape.find((f) => f.name === name)!;
       const value = ts.isPropertyAssignment(p) ? p.initializer : p.name;
       values.set(
         name,
@@ -1201,7 +1193,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
           : recordArgument(value, field.sort, scope),
       );
     }
-    return shape.flatMap(({ name }) => values.get(name) ?? fail(node, 'Missing field ' + name));
+    return shape.flatMap(({ name }) => values.get(name)!);
   }
 
   function branch(node: ts.Statement, scope: Scope): Stmt[] {
@@ -1685,7 +1677,6 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
     !ts.isStringLiteral(node.moduleSpecifier) ||
     !clause ||
     clause.name ||
-    (clause.isTypeOnly && node.moduleSpecifier.text !== '@rattlescript/core') ||
     !clause.namedBindings ||
     !ts.isNamedImports(clause.namedBindings)
   )
@@ -1717,7 +1708,16 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
       const imported = (specifier.propertyName ?? specifier.name).text;
       if (contracts && (knownNumericType(imported) || imported === 'IncreasingBigInt' || imported === 'GrowingStep'))
         continue;
-      fail(specifier, 'Type imports are unsupported');
+      // A record type declared in a supplied module carries no runtime code.
+      const declaration = resolveSymbol(specifier.name, checker)?.declarations?.[0];
+      if (
+        !contracts &&
+        declaration &&
+        sources.includes(declaration.getSourceFile()) &&
+        recordDeclaration(declaration, checker)
+      )
+        continue;
+      fail(specifier, 'Type imports are unsupported, except readonly record types from a supplied module');
     }
     if (contracts) continue;
     if (specifier.propertyName) fail(specifier, 'Relative imports cannot use aliases');

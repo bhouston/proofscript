@@ -44,6 +44,51 @@ export function shift(p: Point, d: { readonly by: bigint; readonly on: boolean }
   return d.on ? p.x + 1 : p.x;
 }`;
 
+test('shorthand fields and shorthand record arguments are lowered by name', async () => {
+  const source = `
+interface Point { readonly x: int; readonly y: int }
+function g(a: Point, b: { readonly p: Point; readonly n: int }): int
+  requires -9 < a.x && a.x < 9 && -9 < b.p.y && b.p.y < 9 && -9 < b.n && b.n < 9;
+  ensures result === a.x + b.p.y + b.n;
+{
+  return a.x + b.p.y + b.n;
+}
+export function f(p: Point, x: int): int
+  requires -9 < p.x && p.x < 9 && -9 < p.y && p.y < 9 && 0 <= x && x < 9;
+  ensures result === p.x + p.y + x;
+{
+  const y = x;
+  return g({ x, y: 0 }, { p, n: y });
+}`;
+  const report = await verify([save(source)]);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+  const fixed = await verify([save(source.replace('g({ x, y: 0 }, { p, n: y })', 'g({ x: p.x, y: 0 }, { p, n: y })'))]);
+  expect(fixed).toEqual({ verified: ['g', 'f'], diagnostics: [] });
+});
+
+test('nested records pass through and imported interfaces resolve', async () => {
+  save(
+    "import type { int } from '@rattlescript/core';\nexport interface Point { readonly x: int; readonly y: int }",
+    'ts',
+  );
+  const point = join(dir, `case${count - 1}.ts`);
+  const source = `import type { int } from '@rattlescript/core';
+import type { Point } from './${point.split('/').at(-1)!.replace('.ts', '.js')}';
+type Box = { readonly min: Point; readonly max: Point };
+function width(b: Box): int {
+  requires(0 <= b.min.x && b.min.x <= b.max.x && b.max.x <= 100);
+  ensures((result: int) => result >= 0 && result <= 100);
+  return b.max.x - b.min.x;
+}
+export function wider(b: Box): int {
+  requires(0 <= b.min.x && b.min.x <= b.max.x && b.max.x <= 100);
+  ensures((result: int) => result >= 1);
+  return width(b) + 1;
+}`;
+  const file = save("import { ensures, requires } from '@rattlescript/core';\n" + source, 'ts');
+  expect(await verify([file])).toEqual({ verified: ['width', 'wider'], diagnostics: [] });
+});
+
 test('checked exports accept only own data properties of the declared type', async () => {
   const result = await compile([save(scalar)], { checkedExports: true });
   expect(result.diagnostics).toEqual([]);
@@ -169,6 +214,7 @@ test('rejects a range-refined record field', async () => {
 test.each([
   ['interface Base { readonly x: number }\ninterface P extends Base { readonly y: number }', 'without extends'],
   ['interface P { readonly x: number; readonly next: P }', 'Recursive record types'],
+  ['interface P { readonly x: number }\ninterface P { readonly y: number }', 'merged declarations'],
 ])('rejects record interface %#', async (declarations, message) => {
   const report = await verify([save(`${declarations}\nexport function f(p: P): number { return 1; }`)]);
   expect(report.verified).toEqual([]);
@@ -182,10 +228,15 @@ test.each([
   ['extra literal field', 'return g({ x: 1, y: 2, z: 3 });', 'TS2353'],
   ['spread argument', 'return g({ ...p });', 'Expected a named data field'],
   ['record of another shape', 'return g(r);', 'TS2345'],
+  ['optional chaining', 'return p?.x;', 'Read record fields by name'],
+  ['computed literal key', "return g({ ['x']: 1, y: 2 });", 'Expected a named data field'],
+  ['binary64 field for an int field', 'return g(w);', 'Record argument needs field x of type number'],
+  ['record call result', 'return g(h());', 'Expected a record parameter or a fresh record literal'],
 ])('rejects %s', async (_, body, message) => {
-  const source = `type P = { readonly x: number; readonly y: number };
+  const source = `type P = { readonly x: int; readonly y: int };
 function g(p: P): number requires -9 < p.x && p.x < 9; { return p.x; }
-export function f(p: P, r: { readonly x: number }): number requires -9 < p.x && p.x < 9 && -9 < r.x && r.x < 9; { ${body} }`;
+function h(): P { return { x: 1, y: 2 }; }
+export function f(p: P, r: { readonly x: number }, w: { readonly x: float64; readonly y: float64 }): number requires -9 < p.x && p.x < 9 && -9 < r.x && r.x < 9; { ${body} }`;
   const report = await verify([save(source)]);
   expect(report.verified).not.toContain('f');
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
