@@ -4,6 +4,7 @@ import { errorChecks } from './error-budget.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
 import { trigArity } from './float64.js';
+import { contractClass, inert } from './methods.js';
 import {
   scalar,
   numeric,
@@ -2247,6 +2248,7 @@ export function lower(
   }
 
   const aliases: ts.TypeAliasDeclaration[] = [];
+  let classes = false;
   const sources = Array.isArray(source) ? source : [source];
   // Constants first, so a default can name one declared later in the file.
   // An invalid constant could throw when the module loads, so it is fatal.
@@ -2263,6 +2265,11 @@ export function lower(
           return;
         }
         if (ts.isImportDeclaration(node)) return checkImport(node, sources, checker);
+        // The isolated method checker verifies these classes in a separate pass.
+        if (contractClass(node) && /(?<!\.rts)\.[jt]s$/.test(file.fileName)) {
+          classes = true;
+          return;
+        }
         if (recordDeclaration(node, checker)) return;
         if (inert(node)) owner = '';
         if (
@@ -2275,7 +2282,9 @@ export function lower(
           return fail(
             node,
             ts.isClassDeclaration(node)
-              ? 'Unsupported top-level class. Use --isolated on a .js file'
+              ? file.fileName.endsWith('.rts.ts')
+                ? 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file'
+                : 'Unsupported top-level class. Add JSDoc contracts to its methods to check them'
               : 'Unsupported top-level statement. Expected a named synchronous function, named import or const',
           );
         }
@@ -2426,7 +2435,7 @@ export function lower(
       owner = entry.fn.name;
       lowerBody(entry, signatures, checker, libs, constants);
     });
-  if (sources[0] && !signatures.size && !diagnostics.length)
+  if (sources[0] && !signatures.size && !diagnostics.length && !classes)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
   return {
     signatures,
@@ -2435,26 +2444,4 @@ export function lower(
     unsupported,
     fatal,
   };
-}
-
-// Declarations that run no code when the module loads, so no proof can
-// depend on them. They are reported but do not stop other functions.
-function inert(node: ts.Statement) {
-  if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return true;
-  return (
-    ts.isClassDeclaration(node) &&
-    !node.heritageClauses &&
-    !ts.getDecorators(node) &&
-    node.members.every(
-      (m) =>
-        (ts.isMethodDeclaration(m) ||
-          ts.isConstructorDeclaration(m) ||
-          ts.isGetAccessorDeclaration(m) ||
-          ts.isSetAccessorDeclaration(m) ||
-          (ts.isPropertyDeclaration(m) &&
-            !(m.initializer && ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static))) &&
-        !(m.name && ts.isComputedPropertyName(m.name)) &&
-        !(ts.canHaveDecorators(m) && ts.getDecorators(m)),
-    )
-  );
 }

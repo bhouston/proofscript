@@ -34,6 +34,19 @@ function readsCell(node: ts.Node): boolean {
   return ts.isElementAccessExpression(node) || !!ts.forEachChild(node, readsCell);
 }
 
+// An assignment to a property, such as `this.count += step`, needs the mutation
+// model. The pure projection only reads fields.
+function writesField(node: ts.Node): boolean {
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+    ts.isPropertyAccessExpression(node.left)
+  )
+    return true;
+  return !!ts.forEachChild(node, writesField);
+}
+
 function isStridedLayout(tag: ts.JSDocTag) {
   return (
     tag.tagName.text === 'requires' && typeof tag.comment === 'string' && tag.comment.startsWith('stridedFloat64(')
@@ -186,6 +199,8 @@ function methodSource(
     body.statements.some(ts.isSwitchStatement) ||
     (!readonlyArray && readsCell(body)) ||
     hasMethodCall(body) ||
+    writesField(body) ||
+    tags.some((t) => typeof t.comment === 'string' && /\bold\s*\(/.test(t.comment)) ||
     (last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword)
   )
     return mutationSource(method, name, tags, objects, params, error, methods, usage);
@@ -258,12 +273,73 @@ function methodSource(
 function closedNumericExpression(node: ts.Expression): boolean {
   if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
   if (ts.isParenthesizedExpression(node)) return closedNumericExpression(node.expression);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken)
+    return closedNumericExpression(node.operand);
   return (
     ts.isBinaryExpression(node) &&
     ['+', '-', '*', '/'].includes(node.operatorToken.getText()) &&
     closedNumericExpression(node.left) &&
     closedNumericExpression(node.right)
   );
+}
+
+// A class without a constructor or base class creates its fields from their
+// initializers alone. Check that these values establish each invariant.
+function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
+  const name = cls.name!.text + '$constructor';
+  const fields = new Map<string, ts.PropertyDeclaration>();
+  for (const member of cls.members)
+    if (
+      ts.isPropertyDeclaration(member) &&
+      ts.isIdentifier(member.name) &&
+      !(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static)
+    )
+      fields.set(member.name.text, member);
+  const used = new Set<string>();
+  const parts: Piece[] = [];
+  for (const tag of tags) {
+    const text = String(tag.comment);
+    const expr = ts.createSourceFile('invariant.js', text, ts.ScriptTarget.ES2022, true);
+    const chars = text.split('');
+    let problem: string | undefined;
+    function visit(node: ts.Node) {
+      if (node.kind === ts.SyntaxKind.ThisKeyword) {
+        const access = node.parent;
+        const field = ts.isPropertyAccessExpression(access) && fields.get(access.name.text);
+        if (!field || !field.initializer || !closedNumericExpression(field.initializer)) {
+          problem = 'Expected numeric field initializers that establish the class invariant';
+          return;
+        }
+        used.add(access.name.text);
+        chars.splice(access.getStart(), 5, ...'this$');
+        return;
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(expr);
+    if (problem || /[$\\]/.test(text)) throw new Error(problem ?? 'Reserved $ or escape in class invariant');
+    parts.push({ origin: tag.getStart(), construction: true, text: 'post$$assert(' + chars.join('') + ');\n' });
+  }
+  const locals = [...used].map((field) => {
+    const declaration = fields.get(field)!;
+    const type = jsdocNumericName(ts.getJSDocType(declaration));
+    return {
+      origin: declaration.getStart(),
+      text:
+        (type ? '/** @type {' + type + '} */ ' : '') +
+        'const this$' +
+        field +
+        ' = ' +
+        declaration.initializer!.getText() +
+        ';\n',
+    };
+  });
+  return [
+    { origin: tags[0]!.getStart(), text: '/**\n * @requires true\n */\nfunction ' + name + '() {\n' },
+    ...locals,
+    ...parts,
+    { origin: tags[0]!.getStart(), text: 'return true;\n}\n' },
+  ];
 }
 
 // Copy only closed numeric initializers. A single return has no local
@@ -309,6 +385,7 @@ export function isolate(
   annotate: (input: string) => Parsed | Diagnostic | undefined,
   float64 = false,
   usage?: MethodFields,
+  classesOnly = false,
 ): Parsed | Diagnostic {
   const methods = new Methods();
   try {
@@ -336,7 +413,8 @@ export function isolate(
   for (const statement of source.statements) {
     if (ts.isFunctionDeclaration(statement)) {
       const tags = contracts(statement);
-      if (!tags.length) continue;
+      // The ordinary checker owns top-level functions in a class-only pass.
+      if (!tags.length || classesOnly) continue;
       if (
         tags.some(
           (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),
@@ -392,6 +470,16 @@ export function isolate(
         return error(statement.getStart(), (e as Error).message);
       }
       continue;
+    }
+    // With --isolated, existing instances are assumed to satisfy invariants.
+    const invariants = classesOnly ? methods.invariants({ file: source, name: statement.name.text }) : [];
+    if (invariants.length && !statement.heritageClauses && !statement.members.some(ts.isConstructorDeclaration)) {
+      try {
+        pieces.push(...construction(statement, invariants));
+      } catch (e) {
+        return error(invariants[0]!.getStart(), (e as Error).message);
+      }
+      isolatedTags.set(statement.name.text + '$constructor', invariants);
     }
     for (const method of statement.members) {
       if (ts.isGetAccessorDeclaration(method) || ts.isSetAccessorDeclaration(method)) {
@@ -455,8 +543,10 @@ export function isolate(
       }
     }
   }
-  for (const offset of unbound) return error(offset, 'Expected a contract on a function or instance method');
-  if (pieces.some((piece) => piece.postcondition || piece.precondition))
+  for (const offset of unbound)
+    if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
+      return error(offset, 'Expected a contract on a function or instance method');
+  if (pieces.some((piece) => piece.postcondition || piece.precondition || piece.construction))
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@rattlescript/core';\n" });
   const imports = errorChecks.filter((check) =>
     pieces.some((piece) => piece.postcondition && piece.text.includes('post$$' + check)),
@@ -491,6 +581,8 @@ export function isolate(
           );
         if (piece.postcondition)
           Object.assign(mapped, error(piece.origin, d.message.replace('Assertion failed', 'Postcondition failed')));
+        if (piece.construction && d.message.endsWith('Assertion failed'))
+          Object.assign(mapped, error(piece.origin, 'Field initializers do not establish the class invariant'));
         if (d.counterexample)
           mapped.counterexample = Object.fromEntries(
             Object.entries(maskInputs(d.counterexample)).map(([k, v]) => [

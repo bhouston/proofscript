@@ -45,26 +45,19 @@ test.each([
     fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'),
     'Number.EPSILON is unsupported in this mode. Try --float64',
   ],
-  [
-    fn('number', 'number', 'result === old(x)', 'return x;'),
-    'old() is available only in @ensures of --isolated class methods',
-  ],
-  [
-    'export class Box {\n  /**\n   * @param {number} x\n   * @returns {number}\n   * @ensures result === x\n   */\n  id(x) { return x; }\n}\n',
-    'Class contracts require --isolated',
-  ],
+  [fn('number', 'number', 'result === old(x)', 'return x;'), 'old() is available only in @ensures of class methods'],
 ])('explains unsupported input %#', async (code, message) => {
   const report = await verify([fixture(code)], { numericMode: 'safe-integer' });
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
 });
 
-test('suggests --isolated for a class in a .rts file', async () => {
+test('suggests a .ts or .js file for a class in a .rts file', async () => {
   const path = fixture(
     'class Box { id(x: number) { return x; } }\nfunction f(x: bigint): bigint\n  ensures result === x;\n{ return x; }\n',
     '.rts',
   );
   expect((await verify([path], { numericMode: 'safe-integer' })).diagnostics.map((d) => d.message)).toEqual([
-    'Unsupported top-level class. Use --isolated on a .js file',
+    'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file',
   ]);
 });
 

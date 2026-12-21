@@ -28,6 +28,8 @@ import { emit } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import { solve, type GoalEvidence } from './engine.js';
+import { contractClass } from './methods.js';
+import { classesAsJavaScript } from './ts-classes.js';
 import type { ReviewCase } from './review.js';
 import type { Diagnostic, Fn, Location, Report } from './ir.js';
 export type { GoalEvidence } from './engine.js';
@@ -50,7 +52,7 @@ function diagnostic(error: ts.Diagnostic): Diagnostic {
     column: (position?.character ?? 0) + 1,
     message:
       error.code === 2304 && error.file?.text.startsWith('old', error.start)
-        ? 'old() is available only in @ensures of --isolated class methods'
+        ? 'old() is available only in @ensures of class methods'
         : 'TS' + error.code + ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'),
   };
 }
@@ -130,7 +132,8 @@ function contractSummary(signature: Signature, parsed: Parsed | undefined, name:
   const loc = parsed?.original({ ...fn.loc, message: '' }) ?? fn.loc;
   const explicit = fn.ensures.filter((post) => !post.refinement);
   const tags = parsed?.isolatedTags?.get(fn.name.replace(/\$\$(?:uint|scan)$/, ''));
-  const guarantees = tags?.filter((t) => t.tagName.text === 'ensures');
+  // A construction check guarantees the class invariants.
+  const guarantees = tags?.filter((t) => t.tagName.text === 'ensures' || t.tagName.text === 'invariant');
   return {
     file: loc.file,
     line: loc.line,
@@ -513,6 +516,9 @@ async function analyze(
     pass?: ProofPass;
     review?: ReviewCase[];
   } = {},
+  // Set for the pass that checks the classes of an ordinary run with the
+  // isolated method checker. It maps generated .js paths to rewritten TypeScript classes.
+  classes?: Map<string, { text: string }>,
 ): Promise<CompileReport> {
   const timeout = config.queryTimeoutMs;
   if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647))
@@ -544,29 +550,36 @@ async function analyze(
   const packs = config.contracts ?? [];
   const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
   const host = ts.createCompilerHost(options, true);
-  host.fileExists = (path) => native.has(path) || ts.sys.fileExists(path);
+  host.fileExists = (path) => native.has(path) || !!classes?.has(path) || ts.sys.fileExists(path);
   const read = host.getSourceFile.bind(host);
   const originals = new Map<string, string>();
   const targets = new Map<Diagnostic, Fn[]>();
   const usage = (assumptions || evidence || pass) && config.isolated ? new Map<string, MethodFields>() : undefined;
   const packSources = new Map<string, ts.SourceFile>();
+  const classFiles = new Set<string>();
   const js = new Map<string, Parsed>();
   const jsErrors = new Map<string, Diagnostic>();
   host.getSourceFile = (path, ...args) => {
     let parsed = native.get(path);
     if (!parsed) {
-      const original = read(path, ...args);
+      const generated = classes?.get(path)?.text;
+      const original =
+        generated === undefined
+          ? read(path, ...args)
+          : ts.createSourceFile(path, generated, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
       if (original && definitions.includes(path)) {
         packSources.set(path, original);
         return packForChecker(original);
       }
+      if (!config.isolated && original && /(?<!\.d)\.[jt]s$/.test(path) && original.statements.some(contractClass))
+        classFiles.add(path);
       if (!original || !path.endsWith('.js')) return original;
       if (tests && config.isolated) originals.set(path, original.text);
       const fields: MethodFields | undefined = usage && new Map();
       const annotated = annotate(
         path,
         proposal !== undefined && path === roots[0] ? proposal : original.text,
-        config.isolated,
+        classes ? 'classes' : config.isolated,
         float64,
         fields,
       );
@@ -611,7 +624,7 @@ async function analyze(
     for (const file of group) {
       const source = program.getSourceFile(file);
       const reject = (message: string) => report.diagnostics.push({ file, line: 1, column: 1, message });
-      if (!source || (!native.has(file) && !ts.sys.fileExists(file))) {
+      if (!source || (!native.has(file) && !classes?.has(file) && !ts.sys.fileExists(file))) {
         reject('Cannot read input file');
         continue;
       }
@@ -629,7 +642,11 @@ async function analyze(
       const text = rts ? (ts.sys.readFile(rts) ?? '') : file.endsWith('.ts') ? source.text : '';
       // ponytail: plain comment scan, so a "/**" inside a string can cause a false rejection.
       const tag = /@(?:requires|ensures|decreases|invariant)\b/;
-      const ignored = [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].find((m) => tag.test(m[0]));
+      // The isolated method checker reads the contracts of TypeScript classes.
+      const checked = rts ? [] : source.statements.filter(contractClass);
+      const ignored = [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].find(
+        (m) => tag.test(m[0]) && !checked.some((c) => c.getFullStart() <= m.index && m.index < c.end),
+      );
       if (ignored) {
         const offset = ignored.index + ignored[0].search(tag);
         const before = text.slice(0, offset);
@@ -757,6 +774,61 @@ async function analyze(
     for (const item of review) {
       if (native.has(item.file)) item.file = item.file.slice(0, -3);
     }
+  }
+  // Classes with contracts run through the isolated method checker. The
+  // ordinary pass skips them, so their methods are reported only here.
+  const generated = new Map<string, { text: string; origin: (offset: number) => number; file: string }>();
+  const classRoots: string[] = [];
+  for (const file of classFiles) {
+    if (!file.endsWith('.ts')) {
+      classRoots.push(file);
+      continue;
+    }
+    const source = program.getSourceFile(file)!;
+    const rewritten = classesAsJavaScript(source);
+    if ('unsupported' in rewritten) {
+      const { line, character } = source.getLineAndCharacterOfPosition(rewritten.unsupported.getStart());
+      const message = 'Optional members and parameter properties are unsupported in checked classes';
+      report.diagnostics.push({ file, line: line + 1, column: character + 1, message });
+      continue;
+    }
+    generated.set(file + '.js', { ...rewritten, file });
+    classRoots.push(file + '.js');
+  }
+  if (classRoots.length) {
+    const replay = tests && { ...tests, reasons: [] as typeof tests.reasons };
+    const before = { assumptions: assumptions?.length ?? 0, evidence: evidence?.length ?? 0 };
+    const methods = await analyze(
+      classRoots,
+      false,
+      { ...config, isolated: true, numericMode: config.numericMode === 'safe-integer' ? 'safe-integer' : 'float64' },
+      { tape, tests: replay, pass, review, assumptions, evidence },
+      generated,
+    );
+    // Report positions in the TypeScript source, not the generated JavaScript.
+    const lines = new Map<string, ts.SourceFile>();
+    const locate = <T extends Location>(loc: T): T => {
+      const entry = generated.get(loc.file);
+      if (!entry) return loc;
+      let text = lines.get(loc.file);
+      if (!text) lines.set(loc.file, (text = ts.createSourceFile(loc.file, entry.text, ts.ScriptTarget.ES2022)));
+      const offset = text.getPositionOfLineAndCharacter(loc.line - 1, loc.column - 1);
+      const position = program.getSourceFile(entry.file)!.getLineAndCharacterOfPosition(entry.origin(offset));
+      return { ...loc, file: entry.file, line: position.line + 1, column: position.character + 1 };
+    };
+    methods.diagnostics = methods.diagnostics.map(locate);
+    if (assumptions)
+      assumptions.splice(before.assumptions, Infinity, ...assumptions.slice(before.assumptions).map(locate));
+    if (evidence)
+      evidence.splice(
+        before.evidence,
+        Infinity,
+        ...evidence.slice(before.evidence).map((item) => ({ ...locate(item), goals: item.goals.map(locate) })),
+      );
+    for (const { diagnostic: index, reason } of replay?.reasons ?? [])
+      tests!.reasons.push({ diagnostic: index + report.diagnostics.length, reason });
+    report.verified.push(...methods.verified);
+    report.diagnostics.push(...methods.diagnostics);
   }
   const outputs: Output[] = [];
   if (build && !report.diagnostics.length) {

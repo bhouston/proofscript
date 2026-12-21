@@ -31,6 +31,8 @@ export type Piece = {
   abstract?: boolean;
   generatedPostOrigin?: number;
   precondition?: string;
+  // An invariant checked against the field initializers of a new instance.
+  construction?: boolean;
   stringInputs?: Set<string>;
 };
 type Reference = { root: string; type?: ClassRef; width?: number };
@@ -1085,8 +1087,7 @@ export function mutationSource(
     );
     if (result instanceof StringToken) throw new Error('String returns are unsupported');
     if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
-    if (writes > 0 === (typeof result === 'string'))
-      throw new Error('Mutating methods must return an object and read-only methods must return a scalar');
+    if (!writes && typeof result !== 'string') throw new Error('Read-only methods must return a scalar');
     if (!voidEntry && !ts.isSetAccessorDeclaration(method)) postScope.set('result', result);
     for (const tag of tags) {
       if (tag.tagName.text !== 'ensures') continue;
