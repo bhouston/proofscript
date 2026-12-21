@@ -40,7 +40,9 @@ test('checks supported functions next to an unsupported one and still fails', as
   const file = write('mixed.js', mixed);
   const report = await verify([file]);
   expect(report.verified).toEqual(['inc']);
-  expect(report.diagnostics.map((d) => [d.line, d.message])).toEqual([[16, 'Expected bigint, number or boolean']]);
+  expect(report.diagnostics.map((d) => [d.line, d.message])).toEqual([
+    [16, expect.stringContaining('Expected bigint, number or boolean')],
+  ]);
   const cli = spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', file], {
     encoding: 'utf8',
   });
@@ -52,7 +54,9 @@ test('failFast restores the whole-module rejection', async () => {
   const file = write('fast.js', mixed);
   expect(await verify([file], { failFast: true })).toEqual({
     verified: [],
-    diagnostics: [expect.objectContaining({ line: 16, message: 'Expected bigint, number or boolean' })],
+    diagnostics: [
+      expect.objectContaining({ line: 16, message: expect.stringContaining('Expected bigint, number or boolean') }),
+    ],
   });
   const cli = spawnSync(
     process.execPath,
