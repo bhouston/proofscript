@@ -16,6 +16,16 @@ pnpm rts check examples/clamp.ts examples/refund.js examples/blend.ts
   assumes each `int` parameter is a safe integer. A JavaScript caller
   must enforce this assumption before calling the function.
 
+## Check string code
+
+```sh
+pnpm check examples/truncate.js
+```
+
+- [truncate.js](truncate.js) shortens a label with an ellipsis. Lengths and
+  indices count UTF-16 code units, as in JavaScript, so an emoji counts as
+  two. Try `label.slice(0, width)`: the result is then one unit too long.
+
 ## Explore loops, arrays and division
 
 ```sh

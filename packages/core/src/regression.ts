@@ -7,6 +7,7 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
   const print = (e: Expr) => render(e, bindings);
   switch (expr.kind) {
     case 'literal':
+      if (typeof expr.value === 'string') return JSON.stringify(expr.value);
       return String(expr.value) + (typeof expr.value === 'bigint' ? 'n' : '');
     case 'convert':
       return print(expr.operand);
@@ -22,6 +23,13 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       if (expr.op === 'is') return left && right && `Object.is(${left}, ${right})`;
       return left && right && `(${left} ${expr.op} ${right})`;
     }
+    case 'string': {
+      const [receiver, ...args] = expr.args.map(print);
+      if (!receiver || args.includes(undefined)) return;
+      if (expr.method === 'length') return `${receiver}.length`;
+      if (expr.method === 'index') return `${receiver}[${args[0]}]`;
+      return `${receiver}.${expr.method}(${args.join(', ')})`;
+    }
     case 'conditional': {
       const test = print(expr.test);
       const yes = print(expr.yes);
@@ -34,6 +42,14 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
 export function literal(sort: string, value: string) {
   if (typeof value !== 'string') return;
   if (sort === 'boolean') return /^(true|false)$/.test(value) ? value : undefined;
+  if (sort === 'string') {
+    try {
+      // Counterexamples print strings as JSON-compatible JS literals.
+      return typeof JSON.parse(value) === 'string' ? value : undefined;
+    } catch {
+      return;
+    }
+  }
   // Only emit canonical Number strings from the model, including NaN and infinities.
   if (['number', 'float64', 'float32'].includes(sort) && (value === '-0' || String(Number(value)) === value))
     return value;

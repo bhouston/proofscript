@@ -18,21 +18,21 @@ const fn = (param: string, ret: string, ensures: string, body: string) =>
 test.each([
   [
     fn('number[]', 'number', 'result >= 0', 'return 0;'),
-    'Expected bigint, number or boolean, found a mutable array. Use readonly number[] or readonly bigint[]',
+    'Expected bigint, number, boolean or string, found a mutable array. Use readonly number[] or readonly bigint[]',
   ],
   [
     fn('readonly string[]', 'number', 'result >= 0', 'return 0;'),
-    'Expected bigint, number or boolean, found an array. Array parameters need bigint or number elements',
+    'Expected bigint, number, boolean or string, found an array. Array parameters need bigint or number elements',
   ],
-  [
-    fn('string', 'number', 'result >= 0', 'return 0;'),
-    'Expected bigint, number or boolean, found string. Strings are supported only as opaque values under --isolated',
-  ],
+  [fn('string', 'string', 'result.length >= 0', 'return x.toUpperCase();'), 'String method toUpperCase is unsupported'],
   [
     fn('number', 'number[]', 'result.length === 1', 'return [x];'),
-    'Expected bigint, number or boolean, found an array. Declare array results as readonly number[]',
+    'Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]',
   ],
-  [fn('Map<string, number>', 'number', 'result >= 0', 'return 0;'), 'Expected bigint, number or boolean, found Map'],
+  [
+    fn('Map<string, number>', 'number', 'result >= 0', 'return 0;'),
+    'Expected bigint, number, boolean or string, found Map',
+  ],
   [
     fn('number', 'number', 'result >= 0', 'return Math.max(x, 0);'),
     'Unsupported library method Math.max. Try --contracts es',

@@ -141,7 +141,12 @@ export function annotate(
       const value = typeof tag.comment === 'string' ? tag.comment.trim() : '';
       const expr = value.replace(/;$/, '').trimEnd();
       const leading = /^[ \t]+/.exec(raw)?.[0];
-      if (!leading || !raw.startsWith(value, leading.length) || !singleExpression(expr))
+      // A complete one-line string literal is inert text, unless it could end
+      // the comment or start another tag.
+      const literals = expr.replaceAll(/"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'/g, (m) =>
+        /[@\r\n\u2028\u2029]|\*\//u.test(m) ? m : '0',
+      );
+      if (!leading || !raw.startsWith(value, leading.length) || !singleExpression(literals))
         return diagnostic(tag.getStart(), 'Expected a single-line expression after @' + kind);
 
       const brace = fn.body.getStart() + 1;
