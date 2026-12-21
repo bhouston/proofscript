@@ -9,7 +9,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(body: string) {
   const file = join(dir, 'case' + ++id + '.ts');
-  writeFileSync(file, "import { requires, ensures, forall, exists } from '@rattlescript/core';\n" + body);
+  writeFileSync(file, "import { requires, ensures, forall, exists, type int } from '@rattlescript/core';\n" + body);
   return file;
 }
 
@@ -97,6 +97,25 @@ test.each([
   const report = await verify([fixture(body)], { numericMode: 'safe-integer' });
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual([name]);
+});
+
+test('infers a prefix bound when every compares elements to the scan result', async () => {
+  const source = `export function maxOf(xs: readonly int[]): int {
+    requires(xs.length > 0);
+    ensures((result: int) => xs.every((x) => x <= result));
+    let m = xs[0];
+    for (const x of xs) {
+      if (x > m) { m = x; }
+    }
+    return m;
+  }`;
+  const report = await verify([fixture(source)]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['maxOf']);
+
+  const broken = await verify([fixture(source.replace('x > m', 'x < m'))]);
+  expect(broken.verified).toEqual([]);
+  expect(broken.diagnostics[0]?.message).toMatch(/Postcondition failed/);
 });
 
 // Each loop offers a tempting candidate that holds on entry but is not
