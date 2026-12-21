@@ -177,6 +177,8 @@ test('numeric defaults are local and overridden by explicit types', async () => 
     });
   expect(run('--mixed', '--float64').status).toBe(2);
   expect(JSON.parse(run('--mixed', '--json').stdout).verified).toEqual(['bounded']);
+  expect(JSON.parse(run('--json').stdout).verified).toEqual(['bounded']);
+  expect(JSON.parse(run('--safe-integer', '--json').stdout).verified).toEqual(['bounded', 'legacy']);
 });
 
 test.each([
