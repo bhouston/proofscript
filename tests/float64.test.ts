@@ -417,7 +417,7 @@ test('propagates bounds through clamping and alternative returns without droppin
 });
 
 test('square root guards can discharge repeated predicates but still expose real counterexamples', async () => {
-  const report = await check(`
+  const file = fixture(`
     function guarded(x: number, y: number): number
       requires Number.isFinite(x) && Number.isFinite(y);
       ensures result >= 0;
@@ -431,6 +431,7 @@ test('square root guards can discharge repeated predicates but still expose real
       ensures result > 0;
     { return Math.sqrt(x); }
   `);
+  const report = await verify([file], { ...options, queryTimeoutMs: 10000 });
   expect(report.verified).toEqual(['guarded']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });
