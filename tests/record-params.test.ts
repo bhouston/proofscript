@@ -125,11 +125,11 @@ export function twice(n) {
     'js',
   );
   const ts = save(
-    `import { ensures, requires } from '@rattlescript/core';
-export interface Point { readonly x: number; readonly y: number }
-export function sum(p: Point): number {
+    `import { ensures, requires, type int } from '@rattlescript/core';
+export interface Point { readonly x: int; readonly y: int }
+export function sum(p: Point): int {
   requires(0 <= p.x && p.x <= 10 && 0 <= p.y && p.y <= 10);
-  ensures((result: number) => result <= 19);
+  ensures((result: int) => result <= 19);
   return p.x + p.y;
 }`,
     'ts',
