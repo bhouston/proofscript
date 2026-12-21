@@ -34,16 +34,16 @@ test.each([
     'Expected bigint, number, boolean or string, found Map',
   ],
   [
-    fn('number', 'number', 'result >= 0', 'return Math.max(x, 0);'),
-    'Unsupported library method Math.max. Try --contracts es',
+    fn('number', 'number', 'result === x', 'return Math.trunc(x);'),
+    'Unsupported library method Math.trunc. Try --contracts es',
   ],
   [
     fn('number', 'number', 'result >= 0', 'return x << 1;'),
     'Unsupported binary operator <<. Bitwise operators require --isolated',
   ],
   [
-    fn('number', 'boolean', 'result === (x < Number.MAX_SAFE_INTEGER)', 'return x < Number.MAX_SAFE_INTEGER;'),
-    'Number.MAX_SAFE_INTEGER is unsupported in this mode. Try --contracts es',
+    fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'),
+    'Number.EPSILON is unsupported in this mode. Try --float64',
   ],
   [fn('number', 'number', 'result === old(x)', 'return x;'), 'old() is available only in @ensures of class methods'],
 ])('explains unsupported input %#', async (code, message) => {
@@ -62,9 +62,8 @@ test('suggests a .ts or .js file for a class in a .rts file', async () => {
 });
 
 test('the suggested flags accept the same input', async () => {
-  const math = fixture(fn('number', 'number', 'result >= 0', 'return Math.max(x, 0);'));
-  const safe = fixture(
-    fn('number', 'boolean', 'result === (x < Number.MAX_SAFE_INTEGER)', 'return x < Number.MAX_SAFE_INTEGER;'),
-  );
-  expect((await verify([math, safe], { numericMode: 'safe-integer', contracts: ['es'] })).diagnostics).toEqual([]);
+  const math = fixture(fn('number', 'number', 'result === x', 'return Math.trunc(x);'));
+  const epsilon = fixture(fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'));
+  expect((await verify([math], { numericMode: 'safe-integer', contracts: ['es'] })).diagnostics).toEqual([]);
+  expect((await verify([epsilon], { numericMode: 'float64' })).diagnostics).toEqual([]);
 });
