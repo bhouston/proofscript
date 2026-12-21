@@ -38,8 +38,8 @@ test.each([
     'Unsupported library method Math.max. Try --contracts es',
   ],
   [
-    fn('number', 'number', 'result >= 0', 'return x >>> 0;'),
-    'Unsupported binary operator >>>. Bitwise operators require --isolated',
+    fn('number', 'number', 'result >= 0', 'return x << 1;'),
+    'Unsupported binary operator <<. Bitwise operators require --isolated',
   ],
   [
     fn('number', 'boolean', 'result === (x < Number.MAX_SAFE_INTEGER)', 'return x < Number.MAX_SAFE_INTEGER;'),
