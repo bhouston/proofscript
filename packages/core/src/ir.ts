@@ -189,4 +189,6 @@ export interface Report {
   verified: string[];
   /** Source errors, unsupported constructs and unsuccessful proof obligations. */
   diagnostics: Diagnostic[];
+  /** Top-level functions skipped because their module group could not be checked. */
+  unchecked?: number;
 }
