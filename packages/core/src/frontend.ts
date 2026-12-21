@@ -222,6 +222,16 @@ function* declarations(file: ts.SourceFile) {
 }
 
 function constant(node: ts.VariableStatement, checker: ts.TypeChecker, constants: Constants) {
+  // Mutable bindings are not modeled, but their initializers still run at
+  // module load. Admit only inert initializers; reads and writes in functions
+  // remain unsupported and the bindings must not enter the constants set.
+  if ((node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Let) {
+    for (const d of node.declarationList.declarations) {
+      if (!ts.isIdentifier(d.name) || (d.initializer && !closed(d.initializer, checker, constants)))
+        fail(d, 'Top-level let bindings need an initializer without effects or exceptions');
+    }
+    return;
+  }
   if (
     (node.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
     node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword)
@@ -526,9 +536,18 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
   const ref = (name: string): Expr => ({ kind: 'var', name, loc });
   const i = ref(index);
   const modified = new Set<string>();
+  const unsigned = new Set<string>();
   const visit = (items: Stmt[]) => {
     for (const item of items) {
       if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
+      if (
+        item.kind === 'assign' &&
+        item.expr.kind === 'binary' &&
+        item.expr.op === '>>>' &&
+        item.expr.right.kind === 'literal' &&
+        item.expr.right.value === 0
+      )
+        unsigned.add(item.name);
       if (item.kind === 'while') visit(item.body);
       if (item.kind === 'if') {
         visit(item.yes);
@@ -613,6 +632,9 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
   fn.ensures.forEach((post) => collect(post.expr));
   // One template at a time across all locals, so a cap still covers each local.
   const integers = [...modified].filter((v) => scope.get(v) === 'number' || scope.get(v) === 'bigint');
+  // A zero-fill shift by zero yields a uint32. These are only candidates:
+  // Houdini must prove them at entry and after every possible write.
+  for (const v of integers) if (unsigned.has(v)) add(bin('<=', ref(v), num(2 ** 32 - 1, 'number')));
   const booleans = [...modified].filter((v) => scope.get(v) === 'boolean');
   const templates: ((v: string, s: Sort) => Expr | undefined)[] = [
     (v, s) => bin('<=', num(0, s), ref(v)),
@@ -2245,6 +2267,23 @@ function lowerBody(
         fail,
       );
       expr = convert(value, sort, update);
+    }
+    if (
+      expr.kind === 'convert' &&
+      expr.target === 'number' &&
+      ts.isVariableDeclaration(binding) &&
+      !binding.type &&
+      !ts.getJSDocType(binding) &&
+      binding.initializer &&
+      ts.isNumericLiteral(binding.initializer)
+    ) {
+      const suggestion = /\.[cm]?jsx?$/.test(binding.getSourceFile().fileName)
+        ? `annotate ${left.text} as float64`
+        : `use let ${left.text}: float64 = ${binding.initializer.getText()}`;
+      expr = {
+        ...expr,
+        message: `Conversion to int requires a safe integer. ${left.text} was inferred as int from its initializer; ${suggestion} if it should hold floating-point values`,
+      };
     }
     return write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
   }

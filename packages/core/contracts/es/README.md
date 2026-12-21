@@ -36,7 +36,7 @@ In float64 mode, RattleScript checks these additional calls in executable code. 
 | `sqrt(x)`                       | `x >= 0`            | Nonnegative                                                               |
 | `cbrt(x)`                       | Any non-NaN value   | Nonnegative for nonnegative inputs and nonpositive for nonpositive inputs |
 | `hypot(x, y)`                   | Two non-NaN values  | Nonnegative                                                               |
-| `exp(x)`                        | Any non-NaN value   | Nonnegative, including zero on underflow                                  |
+| `exp(x)`                        | Any non-NaN value   | Nonnegative, including zero on underflow. At most 1 for `x <= 0`          |
 | `log(x)`, `log2(x)`, `log10(x)` | `x >= 0`            | Nonpositive for `x <= 1` and nonnegative for `x >= 1`                     |
 | `sin(x)`, `cos(x)`              | Finite              | Between −1 and 1 inclusive                                                |
 | `tan(x)`                        | Any binary64 value  | Zero at either signed zero. No other accuracy or range guarantee.         |
@@ -45,7 +45,7 @@ In float64 mode, RattleScript checks these additional calls in executable code. 
 | `atan(x)`                       | Any non-NaN value   | Strictly between −2 and 2 radians                                         |
 | `atan2(y, x)`                   | Two non-NaN values  | Strictly between −4 and 4 radians                                         |
 
-[ECMAScript Math functions](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-function-properties-of-the-math-object) can use implementation-dependent approximations. These contracts trust the host to preserve the listed ranges. They leave rounding unspecified. A sign guarantee alone permits infinity, for example when `Math.exp` overflows or `Math.log` receives zero.
+[ECMAScript Math functions](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-function-properties-of-the-math-object) can use implementation-dependent approximations. These contracts trust the host to preserve the listed ranges. They leave rounding unspecified. A sign guarantee alone permits infinity, for example when `Math.exp` overflows or `Math.log` receives zero. [Math.exp](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.exp) returns exactly 1 at either zero and +0 at negative infinity. Between them the contract trusts the host's approximation not to exceed 1. It claims no strict bound or monotonicity, and no upper bound for positive inputs.
 
 ## Buffers and views
 
