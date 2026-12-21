@@ -123,6 +123,9 @@ test.each([
   ['an optional field', 'count: int = 0;', 'count?: int = 0;'],
   ['an optional parameter', 'increment(step: int)', 'increment(step?: int)'],
   ['a parameter property', 'count: int = 0;', 'count: int = 0;\n  constructor(private seed: int) {}'],
+  ['a static block', 'count: int = 0;', 'count: int = 0;\n  static {}'],
+  ['an untyped parameter', 'increment(step: int)', 'increment(step)'],
+  ['a contract on a field', 'count: int = 0;', '/** @requires true */\n  count: int = 0;'],
 ])(
   'TypeScript classes with %s are rejected',
   async (_, before, after) => {
@@ -139,6 +142,7 @@ export class Bag {
   /** Number of items. */
   public n: int = 0;
   label!: string;
+  spare = 0;
   /** @ensures result === this.n */
   size(): int {
     return this.n;
@@ -182,6 +186,34 @@ test('TypeScript rewriting keeps JSDoc, drops TypeScript-only syntax and reports
   expect(evidence.every((e) => e.file === file && e.goals.every((g) => g.file === file))).toBe(true);
   const broken = save(bag.replace('k <= 10 - this.v', 'k <= 10'), 'ts');
   const generated = await verifyWithTests([broken], join(dir, 'bag.test.js'));
-  expect(generated.diagnostics).toMatchObject([{ file: broken, line: 25 }]);
+  expect(generated.diagnostics).toMatchObject([{ file: broken, line: 26 }]);
   expect(generated.generation.reasons.map((r) => r.diagnostic)).toEqual(generated.generation.reasons.length ? [0] : []);
 }, 120_000);
+
+test.each([
+  ['an untyped field', 'n = 0;', []],
+  ['a reserved $ in the invariant', 'n = 0;', ['Reserved $ or escape in class invariant']],
+])(
+  'JavaScript class with %s',
+  async (name, field, messages) => {
+    const invariant = name.includes('$') ? "0 <= this.n && '$' === '$'" : '0 <= this.n';
+    const report = await verify([
+      save(`/** @invariant ${invariant} */
+export class Tally {
+  ${field}
+  /**
+   * @requires 0 <= this.n && this.n < 100
+   * @ensures this.n === old(this.n) + 1
+   * @returns {number}
+   */
+  add() {
+    this.n += 1;
+    return this.n;
+  }
+}
+`),
+    ]);
+    expect(report.diagnostics.map((d) => d.message)).toEqual(messages);
+  },
+  60_000,
+);

@@ -42,12 +42,35 @@ function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined
   return { file: type.getSourceFile(), name: '<record>', record };
 }
 
-// A top-level class whose JSDoc carries contract tags. Ordinary checks hand
-// such a JavaScript class to the isolated method checker.
+// A top-level inert class whose JSDoc carries contract tags. Ordinary checks
+// hand such a class to the isolated method checker.
 export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
   return (
     ts.isClassDeclaration(node) &&
+    inert(node) &&
     /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText())
+  );
+}
+
+// Declarations that run no code when the module loads, so no proof can
+// depend on them. They are reported but do not stop other functions.
+export function inert(node: ts.Node) {
+  if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return true;
+  return (
+    ts.isClassDeclaration(node) &&
+    !node.heritageClauses &&
+    !ts.getDecorators(node) &&
+    node.members.every(
+      (m) =>
+        (ts.isMethodDeclaration(m) ||
+          ts.isConstructorDeclaration(m) ||
+          ts.isGetAccessorDeclaration(m) ||
+          ts.isSetAccessorDeclaration(m) ||
+          (ts.isPropertyDeclaration(m) &&
+            !(m.initializer && ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static))) &&
+        !(m.name && ts.isComputedPropertyName(m.name)) &&
+        !(ts.canHaveDecorators(m) && ts.getDecorators(m)),
+    )
   );
 }
 

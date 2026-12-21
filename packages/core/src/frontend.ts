@@ -4,7 +4,7 @@ import { errorChecks } from './error-budget.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
 import { trigArity } from './float64.js';
-import { contractClass } from './methods.js';
+import { contractClass, inert } from './methods.js';
 import {
   scalar,
   numeric,
@@ -1902,7 +1902,7 @@ export function lower(
         }
         if (ts.isImportDeclaration(node)) return checkImport(node, sources, checker);
         // The isolated method checker verifies these classes in a separate pass.
-        if (inert(node) && contractClass(node) && /(?<!\.rts)\.[jt]s$/.test(file.fileName)) {
+        if (contractClass(node) && /(?<!\.rts)\.[jt]s$/.test(file.fileName)) {
           classes = true;
           return;
         }
@@ -2067,26 +2067,4 @@ export function lower(
     unsupported,
     fatal,
   };
-}
-
-// Declarations that run no code when the module loads, so no proof can
-// depend on them. They are reported but do not stop other functions.
-function inert(node: ts.Statement) {
-  if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return true;
-  return (
-    ts.isClassDeclaration(node) &&
-    !node.heritageClauses &&
-    !ts.getDecorators(node) &&
-    node.members.every(
-      (m) =>
-        (ts.isMethodDeclaration(m) ||
-          ts.isConstructorDeclaration(m) ||
-          ts.isGetAccessorDeclaration(m) ||
-          ts.isSetAccessorDeclaration(m) ||
-          (ts.isPropertyDeclaration(m) &&
-            !(m.initializer && ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static))) &&
-        !(m.name && ts.isComputedPropertyName(m.name)) &&
-        !(ts.canHaveDecorators(m) && ts.getDecorators(m)),
-    )
-  );
 }

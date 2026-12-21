@@ -34,17 +34,14 @@ function readsCell(node: ts.Node): boolean {
   return ts.isElementAccessExpression(node) || !!ts.forEachChild(node, readsCell);
 }
 
-// A store to a property, such as `this.count += step`, needs the mutation
+// An assignment to a property, such as `this.count += step`, needs the mutation
 // model. The pure projection only reads fields.
 function writesField(node: ts.Node): boolean {
   if (
-    (ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      ts.isPropertyAccessExpression(node.left)) ||
-    ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-      ts.isPropertyAccessExpression(node.operand))
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+    ts.isPropertyAccessExpression(node.left)
   )
     return true;
   return !!ts.forEachChild(node, writesField);

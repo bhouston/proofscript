@@ -46,13 +46,10 @@ export function classesAsJavaScript(
       if (typeOnly.has(m.kind)) edits.push({ start: m.getStart(), end: m.end, text: '' });
   }
   for (const cls of classes) {
-    for (const clause of cls.heritageClauses ?? [])
-      if (clause.token === ts.SyntaxKind.ImplementsKeyword) remove(clause);
     modifiers(cls);
     for (const member of cls.members) {
       modifiers(member);
       if (ts.isPropertyDeclaration(member)) {
-        // An optional field may be undefined. Keep `?` so the projection fails to parse.
         if (member.exclamationToken) remove(member.exclamationToken);
         if (member.type) {
           document(member, ['@type {' + type(member.type) + '}']);
@@ -60,18 +57,19 @@ export function classesAsJavaScript(
         }
         continue;
       }
-      if (!ts.isMethodDeclaration(member) && !ts.isConstructorDeclaration(member) && !ts.isAccessor(member)) continue;
+      // An inert class has only fields, methods, constructors and accessors.
+      const method = member as ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
       const tags: string[] = [];
-      for (const param of member.parameters) {
+      for (const param of method.parameters) {
         if (!param.type) continue;
         tags.push('@param {' + type(param.type) + '} ' + param.name.getText());
         remove(param.type, param.type.getFullStart() - 1);
       }
-      if (member.type) {
-        tags.push('@returns {' + type(member.type) + '}');
-        remove(member.type, member.type.getFullStart() - 1);
+      if (method.type) {
+        tags.push('@returns {' + type(method.type) + '}');
+        remove(method.type, method.type.getFullStart() - 1);
       }
-      document(member, tags);
+      document(method, tags);
     }
   }
   edits.sort((a, b) => a.start - b.start || a.end - b.end);
