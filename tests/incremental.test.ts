@@ -92,10 +92,11 @@ test('a changed pack at the same path invalidates its clients', async () => {
 test('numeric mode switches force new obligations and sessions are independent', async () => {
   const file = write('round.rts', 'function self(x: number): number ensures result === x; { return x; }');
   const check = edits(file);
-  await check(1, 0);
-  await check(0, 1);
-  await edits(file)(1, 0);
-  expect((await check(1, 0, { numericMode: 'float64' })).diagnostics[0]?.message).toBe('Postcondition failed');
+  const integers = { numericMode: 'safe-integer' } as const;
+  await check(1, 0, integers);
+  await check(0, 1, integers);
+  await edits(file)(1, 0, integers);
+  expect((await check(1, 0)).diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test('invalidates an induction group and transitive callers as a unit', async () => {

@@ -1,8 +1,8 @@
-import { ensures, requires } from '@rattlescript/core';
+import { type int, ensures, requires } from '@rattlescript/core';
 
-export function increment(count: number): number {
+export function increment(count: int): int {
   requires(count >= 0);
-  ensures((result: number) => result > count);
+  ensures((result: int) => result > count);
 
   // At Number.MAX_SAFE_INTEGER this leaves the safe integer domain.
   return count + 1;

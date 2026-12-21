@@ -166,7 +166,7 @@ export interface Options {
   contracts?: string[];
   /** Allow only these packs, including the implicit `es` pack in float64 mode. An empty list rejects all packs. */
   approvedContracts?: string[];
-  /** How to interpret numbers without an explicit numeric type. Defaults to `safe-integer`. */
+  /** Plain `number` defaults to binary64. Ordinary modules use `mixed` and isolated checks use `float64` by default. */
   numericMode?: 'safe-integer' | 'float64' | 'mixed';
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
@@ -521,7 +521,7 @@ async function analyze(
   if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647))
     throw new Error('Expected queryTimeoutMs or RATTLESCRIPT_QUERY_TIMEOUT_MS in the range 1 to 2147483647');
   config = { ...config, queryTimeoutMs: timeout };
-  const mode = config.numericMode ?? 'safe-integer';
+  const mode = config.numericMode ?? (config.isolated ? 'float64' : 'mixed');
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
   const float64 = mode === 'float64';
   const report: Report = { verified: [], diagnostics: [] };

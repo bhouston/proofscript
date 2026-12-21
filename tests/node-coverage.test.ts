@@ -30,7 +30,7 @@ test('signed reads preserve both endpoints for each width and byte order', async
         .map((width) => {
           const bound = 2 ** (width * 8 - 1);
           return `
-        export function last${width}(b: Buffer): number
+        export function last${width}(b: Buffer): int
           requires b.length >= ${width};
           ensures -${bound} <= result && result <= ${bound - 1};
         { return b.readInt${order}(b.length - ${width}, ${width}); }
@@ -59,7 +59,7 @@ test('64-bit reads return bigint and fixed-width Uint aliases share byte semanti
       requires b.length >= 8;
       ensures 0n <= result && result <= 18446744073709551615n;
     { return b.readBigUint64BE(0); }
-    export function aliases(b: Buffer): number
+    export function aliases(b: Buffer): int
       requires b.length >= 4;
       ensures result === b.readUInt32BE(0);
     { return b.readUint32BE(0); }
@@ -74,7 +74,7 @@ test('64-bit reads return bigint and fixed-width Uint aliases share byte semanti
 
 test('a byte search result can guard an access, including a negative relative index', async () => {
   const { match, empty } = await load(`
-    export function match(b: Buffer): number
+    export function match(b: Buffer): int
       ensures -1 <= result && result <= 255;
     {
       const i = b.lastIndexOf(255);
@@ -93,14 +93,14 @@ test('a byte search result can guard an access, including a negative relative in
 
 test('Node module objects and socket addresses supply bounds to callers', async () => {
   const { pick, workers, port } = await load(`
-    export function pick(c: NodeCrypto, b: Buffer): number
+    export function pick(c: NodeCrypto, b: Buffer): int
       requires 1 <= b.length && b.length < 281474976710656;
       ensures 0 <= result && result <= 255;
     { return b[c.randomInt(0, b.length)]; }
-    export function workers(os: NodeOS): number
+    export function workers(os: NodeOS): int
       ensures result >= 1;
     { return os.availableParallelism(); }
-    export function port(address: SocketAddress): number
+    export function port(address: SocketAddress): int
       ensures 0 <= result && result <= 65535;
     { return address.port; }
   `);
@@ -114,15 +114,15 @@ test('rejects invalid widths, offsets, relative indices, byte values and random 
     function short(b: Buffer): bigint
       requires b.length === 7;
     { return b.readBigUInt64LE(0); }
-    function zero(b: Buffer): number { return b.readIntLE(0, 0); }
-    function long(b: Buffer): number { return b.readIntBE(0, 7); }
-    function negative(b: Buffer): number { return b.readUintLE(-1, 2); }
-    function empty(b: Buffer): number
+    function zero(b: Buffer): int { return b.readIntLE(0, 0); }
+    function long(b: Buffer): int { return b.readIntBE(0, 7); }
+    function negative(b: Buffer): int { return b.readUintLE(-1, 2); }
+    function empty(b: Buffer): int
       requires b.length === 0;
     { return b.at(-1); }
     function byte(b: Buffer): boolean { return b.includes(256); }
-    function reversed(c: NodeCrypto): number { return c.randomInt(3, 3); }
-    function wide(c: NodeCrypto): number { return c.randomInt(0, 281474976710656); }
+    function reversed(c: NodeCrypto): int { return c.randomInt(3, 3); }
+    function wide(c: NodeCrypto): int { return c.randomInt(0, 281474976710656); }
   `);
   const report = await verify([file], { contracts: ['node'] });
   expect(report.verified).toEqual([]);

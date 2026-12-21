@@ -1,5 +1,5 @@
 // Decode a 24-bit little-endian field from a binary header.
-export function readUInt24LE(bytes: Buffer, offset: number): number
+export function readUInt24LE(bytes: Buffer, offset: int): int
   requires 0 <= offset && offset <= bytes.length - 3;
   ensures 0 <= result && result <= 16777215;
   ensures result === bytes[offset] + 256 * bytes[offset + 1] + 65536 * bytes[offset + 2];

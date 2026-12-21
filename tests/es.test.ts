@@ -10,7 +10,7 @@ let id = 0;
 function check(code: string) {
   const path = join(dir, 'sample' + ++id + '.rts');
   writeFileSync(path, code);
-  return verify([path], { contracts: ['es'] });
+  return verify([path], { numericMode: 'safe-integer', contracts: ['es'] });
 }
 
 test('emits a working PCM sample reader with both byte orders', async () => {

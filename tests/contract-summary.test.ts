@@ -39,7 +39,7 @@ test('isolated writes count original method tags, including literal true', async
     `class Vector {
     /** @param {number} s
      * @ensures result === this
-     * @ensures this.x === s
+     * @ensures Object.is(this.x, s)
      * @ensures placeholder: (true)
      */
     set(s) { this.x = s; return this; }

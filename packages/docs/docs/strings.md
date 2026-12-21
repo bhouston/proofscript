@@ -9,7 +9,7 @@ In [truncate.js](https://github.com/bhouston/rattlescript/blob/main/examples/tru
 ```js
 /**
  * @param {string} label
- * @param {number} width
+ * @param {int} width
  * @returns {string}
  * @requires width >= 1
  * @ensures result.length <= width
