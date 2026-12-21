@@ -33,6 +33,15 @@ test('rejects malformed reducer invariants even without TypeScript diagnostics',
   ]);
 });
 
+test('callback shadowing does not read the outer value in its own initializer', () => {
+  const text = `function f(xs: readonly bigint[], n: bigint): boolean {
+    return xs.every(x => { const n = n; return n === x; });
+  }`;
+  expect(lower(...checked(text, true)).diagnostics).toEqual([
+    expect.objectContaining({ message: 'Callback local used before its declaration' }),
+  ]);
+});
+
 test.each([
   ["import main from './m';", 'Only named contract imports can be erased'],
   ["import { run } from './m';", 'Unrecognized contract import'],

@@ -449,7 +449,7 @@ test('callback blocks reject unsupported control flow and bindings', async () =>
       'const n: "x" = "x"; return true;',
       'Array callback locals support only primitive or built-in numeric annotations',
     ],
-    ['const xs = 1n; return true;', 'Array callback locals cannot shadow an outer binding'],
+    ['const xs = 1n; return true;', 'Array callback locals cannot shadow an outer array, collection or record'],
     ['let y = x; return true;', 'Array callbacks support only const declarations, if statements and returns'],
     ['while (x > 0n) {} return true;', 'Array callbacks support only const declarations, if statements and returns'],
     ['if (x > 0n) return true; else return 1n;', 'Expected boolean, got bigint'],
@@ -496,6 +496,59 @@ test('callback locals preserve typed boolean conditions and branch scope', async
   const report = await verify([file], { numericMode: 'safe-integer' });
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['f']);
+});
+
+test('callback locals can shadow scalar parameters only in their lexical block', async () => {
+  const source = `
+    import { ensures, requires } from '@rattlescript/core';
+    export function outer(xs: readonly bigint[], n: bigint): boolean {
+      requires(n === 7n);
+      ensures((r: boolean) => r);
+      return xs.every(x => { if (x > 0n) { const n = 0n; return n === 0n; } return n === 7n; });
+    }
+    export function parameter(xs: readonly bigint[]): boolean {
+      ensures((r: boolean) => r === xs.every(x => x >= 0n));
+      return xs.every(x => { if (x > 0n) { const x = 5n; if (x !== 5n) return false; } return x >= 0n; });
+    }
+    export function wrong(xs: readonly bigint[]): boolean {
+      ensures((r: boolean) => r);
+      return xs.every(x => { if (x > 0n) { const x = 5n; if (x !== 5n) return false; } return x > 0n; });
+    }`;
+  const report = await check(source, 'ts');
+  expect(report.verified).toEqual(['outer', 'parameter']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+}, 30_000);
+
+test('string callback locals shadow scalars without hiding captures after a block', async () => {
+  const source = `
+    import { ensures, requires } from '@rattlescript/core';
+    export function capture(xs: readonly string[], text: string): boolean {
+      requires(text === 'outer');
+      ensures((r: boolean) => r);
+      return xs.every(x => { if (x.length > 0) { const text: string = 'inner'; return text.length === 5; } return text === 'outer'; });
+    }
+    export function parameter(xs: readonly string[]): boolean {
+      ensures((r: boolean) => r === xs.every(x => x.length > 0));
+      return xs.every(x => { if (x.length > 0) { const x: string = ''; if (x.length !== 0) return false; } return x.length > 0; });
+    }
+    export function wrong(xs: readonly string[]): boolean {
+      ensures((r: boolean) => r);
+      return xs.every(x => { if (x.length > 0) { const x: string = ''; if (x.length !== 0) return false; } return x.length > 0; });
+    }`;
+  const report = await check(source, 'ts');
+  expect(report.verified).toEqual(['capture', 'parameter']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+}, 30_000);
+
+test.each([
+  ['m: ReadonlyMap<bigint, bigint>', 'm'],
+  ['p: { readonly value: bigint }', 'p'],
+])('callback locals still reject shadowing complex binding %s', async (parameter, name) => {
+  expect(
+    await messagesTs(`export function f(xs: readonly bigint[], ${parameter}): boolean {
+      return xs.every(x => { const ${name} = x; return ${name} === x; });
+    }`),
+  ).toEqual(['Array callback locals cannot shadow an outer array, collection or record']);
 });
 
 test('rejects callbacks outside the pure inline subset', async () => {
