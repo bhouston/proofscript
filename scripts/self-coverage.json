@@ -6,7 +6,12 @@
     "requires": ["min <= max"],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 3,
+      "replayedSat": 1,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-arithmetic.js",
@@ -15,7 +20,12 @@
     "requires": [],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 3,
+      "replayedSat": 0,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-arithmetic.js",
@@ -24,7 +34,12 @@
     "requires": [],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 3,
+      "replayedSat": 0,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-arithmetic.js",
@@ -33,7 +48,12 @@
     "requires": ["divisor > 0n"],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 4,
+      "replayedSat": 1,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-arithmetic.js",
@@ -42,7 +62,12 @@
     "requires": ["half === 128 || half === 32768 || half === 2147483648"],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 14,
+      "replayedSat": 1,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-certificates.js",
@@ -51,7 +76,12 @@
     "requires": [],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 4,
+      "replayedSat": 0,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-certificates.js",
@@ -60,7 +90,12 @@
     "requires": ["limit > 0n"],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 3,
+      "replayedSat": 1,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-certificates.js",
@@ -69,7 +104,12 @@
     "requires": [],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 3,
+      "replayedSat": 0,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-certificates.js",
@@ -78,7 +118,12 @@
     "requires": ["left >= 0 && left <= 4294967295 && right >= 0 && right <= 4294967295"],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 6,
+      "replayedSat": 1,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-certificates.js",
@@ -87,7 +132,12 @@
     "requires": ["pivot !== 0n"],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 4,
+      "replayedSat": 1,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-clock.js",
@@ -96,7 +146,12 @@
     "requires": [],
     "mode": "mixed",
     "trusted": ["NodePerformance.now", "NumberConstructor.isFinite"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 3
+    }
   },
   {
     "key": "core/src/verified-clock.js",
@@ -105,7 +160,12 @@
     "requires": [],
     "mode": "mixed",
     "trusted": ["NodePerformance.now", "NumberConstructor.isFinite"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 3
+    }
   },
   {
     "key": "core/src/verified-clock.js",
@@ -114,7 +174,12 @@
     "requires": ["Number.isFinite(start) && start >= 0"],
     "mode": "mixed",
     "trusted": ["NodePerformance.now", "NumberConstructor.isFinite"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
   },
   {
     "key": "core/src/verified-es.js",
@@ -123,7 +188,12 @@
     "requires": [],
     "mode": "float64",
     "trusted": ["NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
   },
   {
     "key": "core/src/verified-es.js",
@@ -132,7 +202,12 @@
     "requires": ["Number.isFinite(min) && Number.isFinite(max) && min <= max"],
     "mode": "float64",
     "trusted": ["NumberConstructor.isFinite", "NumberConstructor.isNaN"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 6
+    }
   },
   {
     "key": "core/src/verified-es.js",
@@ -141,7 +216,12 @@
     "requires": [],
     "mode": "float64",
     "trusted": ["Math.abs", "NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
   },
   {
     "key": "core/src/verified-es.js",
@@ -150,7 +230,12 @@
     "requires": ["Number.isFinite(x) && Number.isFinite(y)"],
     "mode": "float64",
     "trusted": ["Math.abs", "NumberConstructor.MIN_VALUE", "NumberConstructor.isFinite"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 6
+    }
   },
   {
     "key": "core/src/verified-es.js",
@@ -159,7 +244,12 @@
     "requires": [],
     "mode": "float64",
     "trusted": ["Math.sign"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
   },
   {
     "key": "core/src/verified-es.js",
@@ -168,7 +258,12 @@
     "requires": [],
     "mode": "float64",
     "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
   },
   {
     "key": "core/src/verified-es.js",
@@ -177,7 +272,12 @@
     "requires": ["Number.isInteger(width) && width >= 1 && width <= 0xffffffff"],
     "mode": "float64",
     "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 5
+    }
   },
   {
     "key": "core/src/verified-es.js",
@@ -186,7 +286,12 @@
     "requires": [],
     "mode": "float64",
     "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 3
+    }
   },
   {
     "key": "core/src/verified-ranges.js",
@@ -195,7 +300,12 @@
     "requires": ["limit >= 0"],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 7,
+      "replayedSat": 1,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-ranges.js",
@@ -204,7 +314,12 @@
     "requires": ["min <= max"],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 3,
+      "replayedSat": 1,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-ranges.js",
@@ -213,7 +328,12 @@
     "requires": [],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 3,
+      "replayedSat": 0,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-ranges.js",
@@ -222,7 +342,12 @@
     "requires": ["width >= 1 && width <= 4"],
     "mode": "safe-integer",
     "trusted": [],
-    "certified": true
+    "certified": true,
+    "checks": {
+      "linear": 3,
+      "replayedSat": 1,
+      "solverOnly": 0
+    }
   },
   {
     "key": "core/src/verified-rounding.js",
@@ -231,7 +356,12 @@
     "requires": [],
     "mode": "mixed",
     "trusted": ["Math.fround", "NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 6
+    }
   },
   {
     "key": "cli/src/verified-exploration.js",
@@ -240,7 +370,12 @@
     "requires": [],
     "mode": "mixed",
     "trusted": ["NumberConstructor.MAX_SAFE_INTEGER", "NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
   },
   {
     "key": "cli/src/verified-exploration.js",
@@ -249,7 +384,12 @@
     "requires": [],
     "mode": "mixed",
     "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 3
+    }
   },
   {
     "key": "cli/src/verified-exploration.js",
@@ -258,7 +398,12 @@
     "requires": [],
     "mode": "mixed",
     "trusted": ["Math.imul"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 11
+    }
   },
   {
     "key": "cli/src/verified-exploration.js",
@@ -267,7 +412,12 @@
     "requires": [],
     "mode": "mixed",
     "trusted": ["Math.abs", "NumberConstructor.isFinite"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
   },
   {
     "key": "cli/src/verified-exploration.js",
@@ -276,6 +426,11 @@
     "requires": [],
     "mode": "mixed",
     "trusted": ["Math.abs"],
-    "certified": false
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
   }
 ]
