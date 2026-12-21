@@ -90,7 +90,9 @@ ${marker}`,
       expect(report.diagnostics[0]?.counterexample).toBeDefined();
     }
   }
-}, 60000);
+  // Five isolated verifications of all of Box2.js; the cost grows with every
+  // newly supported Three.js method and exceeded 60 s on CI (#214).
+}, 180_000);
 
 test('runtime budgets reject nonfinite inputs and invalid tolerances', () => {
   for (const invalid of [NaN, Infinity, -Infinity]) {

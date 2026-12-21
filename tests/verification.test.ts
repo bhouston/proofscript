@@ -51,7 +51,7 @@ test.each([
   ['contradiction', 'requires(x > 0n && x < 0n); return x;', /Unsatisfiable/],
   ['broken assertion', 'assert(x >= 0n); return x;', /Assertion failed/],
   ['recursion', 'return f(x);', /Recursive/],
-  ['mutation', 'x++; return x;', /Assignment only supported/],
+  ['mutation', 'const y = x; y++; return y;', /TS2588/],
   ['loop', 'while (false) {} return x;', /Unsupported/],
   ['division by zero', 'return x / 0n;', /Division by zero/],
   ['late contract', 'const y = x; requires(y > 0n); return y;', /Unsupported/],
