@@ -18,10 +18,9 @@ The spike asks whether a TypeScript-like language can check contracts at build t
 
 ## Next experiments
 
-1. **Make diagnostics easier to reproduce.** Include referenced array cells and loop state. Distinguish concrete replay, abstract models and solver timeouts.
-2. **Improve editor feedback.** Map syntax and solver diagnostics into a language server. Test source ranges on multiline expressions and reuse unchanged verification results.
-3. **Extend specifications.** Explore immutable record invariants and proof lemmas with explicit dependencies.
-4. **Scale verification across modules.** Cache checked dependencies and reject stale summaries when code or trusted declarations change.
-5. **Reduce the trusted base.** Differentially test emitted code against the intermediate representation, investigate independently checkable proofs, and document which lowering steps still need a correctness argument.
+1. **Improve editor feedback.** Map syntax and solver diagnostics into a language server. Test source ranges on multiline expressions and reuse unchanged verification results.
+2. **Extend specifications.** Explore immutable record invariants and proof lemmas with explicit dependencies.
+3. **Scale verification across modules.** Cache checked dependencies and reject stale summaries when code or trusted declarations change.
+4. **Reduce the trusted base.** Differentially test emitted code against the intermediate representation, investigate independently checkable proofs, and document which lowering steps still need a correctness argument.
 
 A verified backend, full JavaScript semantics and verification of external runtime implementations remain open research problems for this project.

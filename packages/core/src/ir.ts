@@ -131,8 +131,13 @@ export interface Field {
   sort: Sort;
   payload?: boolean;
 }
+// A readonly record parameter. Each leaf field is a separate scalar parameter
+// named by its path, such as `p.x` or `p.min.y`.
+export type Shape = { name: string; sort: Sort | Shape }[];
 export interface Fn {
   effectKey?: string;
+  // Record parameters by source name, in declaration order.
+  records?: Shape;
   // Record returns carry ordered projections alongside a boolean completion
   // value. The completion value is never accessible as a source expression.
   fields?: Field[];
