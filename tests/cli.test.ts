@@ -19,7 +19,7 @@ test('CLI separates verification failures from usage errors', () => {
   expect(error.stderr).toContain('balance = 0');
   const empty = spawnSync(process.execPath, [...cli, 'check'], { encoding: 'utf8' });
   expect(empty.status).toBe(2);
-  expect(empty.stderr).toContain('Usage: rts ');
+  expect(empty.stderr).toContain('Usage: rts <command> --help');
 }, 15000);
 
 test('OpenCLI describes the same file commands and flags as help', () => {
