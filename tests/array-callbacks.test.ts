@@ -394,7 +394,7 @@ test('callback blocks reject unsupported control flow and bindings', async () =>
     ['const { length } = xs; return true;', 'Array callback locals need a simple const initializer'],
     [
       'const n: string = "x"; return true;',
-      'Array callback locals support only primitive number, bigint or boolean annotations',
+      'Array callback locals support only primitive or built-in numeric annotations',
     ],
     ['const n = "x"; return true;', 'Array callback locals must be numeric or boolean'],
     ['const xs = 1n; return true;', 'Array callback locals cannot shadow an outer binding'],
