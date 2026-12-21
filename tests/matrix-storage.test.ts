@@ -15,13 +15,23 @@ function expression(source: string) {
 test('unequal widths imply disequality only for roots present in the model', () => {
   const storage = new MatrixStorage(ts.factory.createNodeArray([]));
   const owners = new Set(['a', 'b']);
-  storage.declare(expression('a.elements.length === 1'), owners);
-  storage.declare(expression('b.elements.length === 2'), owners);
-  storage.declare(expression('c.elements.length === 2'), owners);
-  expect(() => storage.storage('c')).toThrow(/requires c.elements/);
-  const arrays = new Set(['a$elements', 'b$elements']);
+  storage.declare(expression('a.cells.length === 1'), owners, () => true);
+  storage.declare(expression('b.cells.length === 2'), owners, () => true);
+  storage.declare(expression('c.cells.length === 2'), owners, () => true);
+  expect(() => storage.storage('c', 'cells')).toThrow(/requires c.cells/);
+  const arrays = new Set(['a$cells', 'b$cells']);
   expect(storage.constraints(owners, new Aliases(owners))).toEqual(['!alias$a$b']);
-  expect(storage.constraints(arrays, new Aliases(arrays))).toEqual(['!alias$a$elements$b$elements']);
+  expect(storage.constraints(arrays, new Aliases(arrays))).toEqual(['!alias$a$cells$b$cells']);
+});
+
+const onlyM = (_: string, field: string) => field === 'm';
+test('only fields the caller types as numeric storage are claimed, whatever their name', () => {
+  const storage = new MatrixStorage(ts.factory.createNodeArray([]));
+  const owners = new Set(['a']);
+  expect(storage.declare(expression('a.elements.length === 16'), owners, onlyM)).toBe(false);
+  expect(storage.declare(expression('a.m.length === 16'), owners, onlyM)).toBe(true);
+  expect(storage.storage('a')).toEqual({ root: 'a$m', width: 16 });
+  expect(() => storage.storage('a', 'elements')).toThrow(/requires a.elements/);
 });
 
 test.each(['a[i]', 'a[1 * 1]'])('rejects symbolic or non-additive indices: %s', (text) => {
@@ -45,4 +55,21 @@ test('a constant loop may invoke a helper once per iteration', () => {
   });
   expect(result).toMatchObject({ index: 'i', count: 4 });
   expect(result.call?.getText()).toBe('this.visit(i)');
+});
+
+test('one owner cannot declare two different storage fields', () => {
+  const storage = new MatrixStorage(ts.factory.createNodeArray([]));
+  const owners = new Set(['a']);
+  storage.declare(expression('a.cells.length === 2'), owners, () => true);
+  expect(() => storage.declare(expression('a.data.length === 2'), owners, () => true)).toThrow(
+    'Conflicting matrix storage fields',
+  );
+});
+
+test('a numeric array parameter outside the modeled objects declares nothing', () => {
+  const fn = statement('/** @param {Array<number>} xs */\nfunction f(xs) {}');
+  if (!ts.isFunctionDeclaration(fn)) throw Error('Expected a function');
+  const storage = new MatrixStorage(fn.parameters);
+  expect(storage.isArray('xs')).toBe(true);
+  expect(storage.declare(expression('xs.length === 2'), new Set(), () => true)).toBe(false);
 });
