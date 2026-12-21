@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { literal } from '../packages/core/src/regression.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-counterexamples-'));
@@ -87,4 +88,38 @@ test('a measure failure shows a state that enters the loop', async () => {
   const c = d.counterexample!;
   expect(Number(c['i (iteration start)'])).toBeLessThan(Number(c.n));
   expect(Number(c['i (iteration end)'])).toBeGreaterThanOrEqual(Number(c['i (iteration start)']));
+});
+
+test('a long array caps the listed cells with an ellipsis', async () => {
+  const reads = Array.from({ length: 10 }, (_, k) => `xs[${k}]`).join(' + ');
+  const d = await model(`export function total(xs: readonly bigint[]): bigint
+    requires xs.length > 100;
+    ensures result !== 7n;
+  { return ${reads}; }`);
+  expect(Object.keys(d.counterexample!).filter((key) => key.startsWith('xs['))).toHaveLength(9);
+  expect(d.counterexample!['xs[…]']).toBe('…');
+});
+
+test('array literals in models replay element by element', () => {
+  expect(literal('bigint[]', '[1, -2]')).toBe('[1n, -2n]');
+  expect(literal('number[]', '[]')).toBe('[]');
+  expect(literal('number[]', '[1.5, NaN]')).toBe('[1.5, NaN]');
+  expect(literal('number[]', '1')).toBeUndefined();
+  expect(literal('bigint[]', '[x]')).toBeUndefined();
+});
+
+test('loop state omits mutable local arrays', async () => {
+  const d = await model(`export function fill(n: int): int
+    requires n >= 0 && n <= 4;
+  {
+    const ys = [0, 0, 0, 0];
+    let i = 0;
+    while (i < n)
+      invariant 0 <= i && i <= n && ys.length === 4;
+      decreases i;
+    { ys[i] = i; i = i + 1; }
+    return i;
+  }`);
+  expect(d.message).toBe('Loop measure did not strictly decrease');
+  expect(Object.keys(d.counterexample!)).toEqual(['n', 'i (iteration start)', 'i (iteration end)']);
 });
