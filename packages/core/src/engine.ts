@@ -1415,26 +1415,27 @@ class Execution {
         // lengths. Keep the original query and all assumptions, leaving alias
         // choices symbolic. Restricted unsat proves nothing.
         if (status === 'unknown' && !q.expectSat) {
-          const restrictions: { timeout: number; facts: Bool[] }[] = [];
+          const restrictions: Bool[][] = [];
           if (args.some((arg) => arg.sort === 'float64')) {
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
             for (const sample of witness ? [undefined, witness] : [undefined])
-              restrictions.push({
-                timeout: 500,
-                facts: args.flatMap((arg) =>
+              restrictions.push(
+                args.flatMap((arg) =>
                   arg.sort === 'float64' ? [arg.z.eq(sample ? sample.eval(arg.z, true) : one)] : [],
                 ),
-              });
+              );
           }
           const lengths = fn.params.flatMap(({ name }, i) => (this.arrays.has(name) ? [args[i]!.z as Arith] : []));
-          if (lengths.length) restrictions.push({ timeout: 1000, facts: lengths.map((length) => length.le(3)) });
-          for (const { timeout, facts } of restrictions) {
+          if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
+          // A pinned sqrt query takes about 80 ms locally and several times
+          // that on a loaded CI runner.
+          for (const facts of restrictions) {
             retry?.release();
             retry = new this.ctx.Solver();
-            retry.set('timeout', timeout);
+            retry.set('timeout', 1000);
             retry.add(solver.assertions());
             for (const fact of facts) retry.add(fact);
-            if ((await attempt('retry', timeout, () => retry!.check())) === 'sat') {
+            if ((await attempt('retry', 1000, () => retry!.check())) === 'sat') {
               status = 'sat';
               break;
             }
