@@ -602,6 +602,7 @@ async function analyze(
   const classFiles = new Map<string, ts.SourceFile>();
   const annotations = new Map<string, Parsed>();
   const annotationErrors = new Map<string, Diagnostic>();
+  const rejectedSources = new Map<string, ts.SourceFile>();
   const parsedSource = (file: string) => native.get(resolve(file)) ?? annotations.get(resolve(file));
   host.getSourceFile = (path, ...args) => {
     // TypeScript normalizes Windows paths to forward slashes. The roots and
@@ -635,6 +636,10 @@ async function analyze(
       if (!annotated) return path.endsWith('.js') ? withNumericTypes(original) : original;
       if ('message' in annotated) {
         annotationErrors.set(path, annotated);
+        if (config.isolated) {
+          rejectedSources.set(path, original);
+          return ts.createSourceFile(path, '', ts.ScriptTarget.ES2022, true);
+        }
         return path.endsWith('.js') ? withNumericTypes(original) : original;
       }
       annotations.set(path, annotated);
@@ -669,7 +674,7 @@ async function analyze(
   for (const group of groups(program, files)) {
     const skipped = () => {
       const count = group.reduce((sum, file) => {
-        const source = program.getSourceFile(file);
+        const source = rejectedSources.get(file) ?? program.getSourceFile(file);
         return sum + (source ? topLevelFunctions(source) : 0);
       }, 0);
       if (count) report.unchecked = (report.unchecked ?? 0) + count;

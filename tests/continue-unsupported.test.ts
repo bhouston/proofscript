@@ -185,12 +185,13 @@ test('counts functions in a JavaScript module rejected before isolated projectio
     'isolated-jsdoc-error.js',
     `/** @ensure result > 0 */
      export function first() { return 1; }
-     export function second() { return 2; }`,
+     export function second() { return 2; }
+     class Unmodeled { constructor() { this.dynamic = this.missing; } }`,
   );
   const report = await verify([file], { isolated: true });
   expect(report.verified).toEqual([]);
   expect(report.unchecked).toBe(2);
-  expect(report.diagnostics.some((d) => d.message.includes('Unknown contract tag @ensure'))).toBe(true);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Unknown contract tag @ensure. Did you mean @ensures?']);
 });
 
 // If the callee were trusted, its postcondition would prove the caller.
