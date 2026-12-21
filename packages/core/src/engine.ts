@@ -115,9 +115,12 @@ interface Query {
   expectSat?: boolean;
   result?: Term;
   fields?: Term[];
+  // Raised while checking this loop candidate. In a Houdini round its failure drops the candidate.
+  candidate?: [Expr, Loop];
   // Labelled loop state shown with a counterexample.
   state?: [string, Term][];
 }
+type Loop = Extract<Stmt, { kind: 'while' }>;
 
 // Print at most this many array cells in a counterexample.
 const CELLS = 8;
@@ -213,15 +216,23 @@ class Execution {
   private jumps: Jumps[] = [];
   private measures = new Map<Fn[], Arith>();
   private remaining = 10_000;
+  private guessed = { quantifiers: 0, nodes: 0 };
   private callDepth = 0;
   private quantifierDepth = 0;
   private quantifiers = 0;
+
+  // Candidate invariants refuted (or not proved) in this Houdini round.
+  readonly refuted = new Map<Expr, Loop>();
 
   constructor(
     private ctx: Context,
     private functions: Fn[],
     private options: Options,
     private groups: Map<string, Fn[]>,
+    // Candidates dropped by earlier rounds. The lowered IR stays unchanged
+    // so that incremental sessions can still compare it.
+    private dropped = new WeakSet<Expr>(),
+    private houdini = false,
   ) {}
 
   private termSort(sort: Sort) {
@@ -1089,8 +1100,36 @@ class Execution {
     }
   }
 
-  private loop(stmt: Extract<Stmt, { kind: 'while' }>, env: Env, path: Bool, exits: Exit[]): Bool {
+  private loop(stmt: Loop, env: Env, path: Bool, exits: Exit[]): Bool {
     const { test, body, decreases, invariants, inferred } = stmt;
+    let candidates = (stmt.candidates ?? []).filter((c) => !this.dropped.has(c));
+    // Tag every obligation a candidate raises. In a Houdini round an
+    // unsupported candidate is refuted, which forces another round. Candidates
+    // spend their own quantifier and inlining budget, never the user's.
+    const guessing = (inv: Expr, run: () => void) => {
+      const start = this.queries.length;
+      const { quantifiers, quantifierDepth, remaining } = this;
+      try {
+        run();
+        this.guessed.quantifiers += this.quantifiers - quantifiers;
+        this.guessed.nodes += remaining - this.remaining;
+        if (this.houdini && (this.guessed.quantifiers > 64 || this.guessed.nodes > 10_000))
+          throw new Unsupported(inv.loc, 'Candidate budget exceeded');
+        for (let k = start; k < this.queries.length; k++) {
+          const q = this.queries[k]!;
+          if (!('assume' in q)) q.candidate = [inv, stmt];
+        }
+      } catch (error) {
+        if (!(this.houdini && error instanceof Unsupported)) throw error;
+        this.queries.length = start;
+        this.quantifierDepth = quantifierDepth;
+        this.refuted.set(inv, stmt);
+        candidates = candidates.filter((c) => c !== inv);
+      } finally {
+        this.quantifiers = quantifiers;
+        this.remaining = remaining;
+      }
+    };
     // Only publish inferred expressions in evidence for a completely verified function.
     // Failure, unknown and certificate paths all use the annotation request.
     const clause = (key: keyof typeof inferred, message: string) =>
@@ -1115,6 +1154,17 @@ class Execution {
         });
         guard = guard.and(check);
       }
+      for (const inv of candidates)
+        guessing(inv, () => {
+          const check = predicate(this.expr(inv, scope, guard), inv.loc);
+          this.queries.push({
+            loc: loc ?? inv.loc,
+            message,
+            suggestion: message + ' (inferred candidate)',
+            formula: guard.and(check.not()),
+          });
+          guard = guard.and(check);
+        });
     };
     establish(env, path, 'Loop invariant failed on entry');
 
@@ -1158,6 +1208,8 @@ class Execution {
       // Avoid requiring it to be defined on arbitrary non-invariant states.
       path = path.and(predicate(this.expr(inv, env, this.ctx.Bool.val(false)), inv.loc));
     }
+    for (const inv of candidates)
+      guessing(inv, () => (path = path.and(predicate(this.expr(inv, env, this.ctx.Bool.val(false)), inv.loc))));
     const condition = predicate(this.expr(test, env, path), test.loc);
     const running = path.and(condition);
     const before = this.expr(decreases, env, running);
@@ -1559,6 +1611,8 @@ class Execution {
           if (requireCertificates || goals) assumptions.push(q);
           continue;
         }
+        // Once a candidate falls, only other candidates matter in this round.
+        if (this.refuted.size && !q.candidate) continue;
         goal++;
         if (tape?.replay) {
           const reason = tape.step(
@@ -1625,11 +1679,14 @@ class Execution {
         ) {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const sample = new this.ctx.Solver();
+          // About 50 ms locally, but over 250 ms on a loaded CI runner, and
+          // the unrestricted fallback can then take over a minute (#214).
+          const budget = 2000;
           try {
-            sample.set('timeout', 250);
+            sample.set('timeout', budget);
             sample.add(solver.assertions());
             for (const arg of args) if (arg.sort === 'float64') sample.add(arg.z.eq(one));
-            if ((await attempt('sample', 250, () => sample.check())) === 'sat') {
+            if ((await attempt('sample', budget, () => sample.check())) === 'sat') {
               witness?.release();
               witness = sample.model();
               if (goals) await record(q);
@@ -1650,6 +1707,11 @@ class Execution {
         // long: quantified array facts are much cheaper to model at small
         // lengths. Keep the original query and all assumptions, leaving alias
         // choices symbolic. Restricted unsat proves nothing.
+        if (this.houdini && q.candidate && status !== 'unsat') {
+          this.refuted.set(...q.candidate);
+          solver.pop();
+          continue;
+        }
         if (status === 'unknown' && !q.expectSat) {
           const restrictions: Bool[][] = [];
           if (args.some((arg) => arg.sort === 'float64')) {
@@ -1751,6 +1813,20 @@ class Execution {
       witness?.release();
       retry?.release();
       solver.release();
+    }
+  }
+}
+
+const maxRounds = 8;
+
+function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
+  for (const s of body) {
+    if (s.kind === 'while') {
+      visit(s);
+      forEachLoop(s.body, visit);
+    } else if (s.kind === 'if') {
+      forEachLoop(s.yes, visit);
+      forEachLoop(s.else, visit);
     }
   }
 }
@@ -1864,6 +1940,47 @@ export async function solve(
   const ordered = callGroups(functions, calls);
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
+  const dropped = new WeakSet<Expr>();
+  const certify = !!tape || !!options.requireCertificates;
+  // Houdini: each round drops the loop candidates it could not prove
+  // inductive, until a round refutes none. Dropping is always sound, and the
+  // last round checks every survivor exactly like an explicit invariant.
+  // Certified runs prune without certificates, then check the survivors once.
+  const prove = async (fn: Fn, items?: GoalEvidence[]): Promise<Diagnostic | undefined> => {
+    let guessing = false;
+    forEachLoop(fn.body, (loop) => (guessing ||= !!loop.candidates?.length));
+    if (certify && !guessing) return new Execution(ctx, functions, options, groups, dropped).check(fn, items, tape);
+    const plain = certify ? { ...options, requireCertificates: false } : options;
+    // Loops that lost a guess, named when the proof still fails.
+    const lines = new Set<number>();
+    let clean = false;
+    for (let round = 0; round < maxRounds; round++) {
+      const execution = new Execution(ctx, functions, plain, groups, dropped, true);
+      const goals = certify ? undefined : items && [];
+      const diagnostic = await execution.check(fn, goals, certify ? undefined : tape);
+      if (execution.refuted.size) {
+        for (const [inv, loop] of execution.refuted) {
+          dropped.add(inv);
+          lines.add(loop.loc.line);
+        }
+        continue;
+      }
+      clean = true;
+      if (certify) break;
+      if (goals) items!.push(...goals);
+      if (!diagnostic || !lines.size) return diagnostic;
+      return {
+        ...diagnostic,
+        message:
+          diagnostic.message +
+          '. No inferred invariant proves it. Write invariant(...) for the loop at line ' +
+          [...lines].join(', '),
+      };
+    }
+    // Over budget: give up on the remaining guesses.
+    if (!clean) forEachLoop(fn.body, (loop) => loop.candidates?.forEach((c) => dropped.add(c)));
+    return new Execution(ctx, functions, options, groups, dropped).check(fn, items, tape);
+  };
   const proofs = new Map<Fn[], Proof>();
   const verified = new Set<Fn[]>();
   for (const members of ordered) {
@@ -1897,7 +2014,7 @@ export async function solve(
       const check = async () => {
         for (const fn of members) {
           const items: GoalEvidence[] | undefined = evidence && [];
-          const diagnostic = await new Execution(ctx, functions, options, groups).check(fn, items, tape);
+          const diagnostic = await prove(fn, items);
           if (diagnostic) return diagnostic;
           if (items) goals.set(fn.name, items);
         }
@@ -1925,7 +2042,7 @@ export async function solve(
       if (options.isolated && fn.name.includes('$')) continue;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
-          return await new Execution(ctx, functions, options, groups).check(variant);
+          return await new Execution(ctx, functions, options, groups, dropped).check(variant);
         } catch (error) {
           if (!(error instanceof Unsupported)) throw error;
           return { ...error.loc, message: error.message };
