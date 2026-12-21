@@ -106,6 +106,31 @@ test('specialized projections reject numeric annotations they cannot enforce', a
   );
 });
 
+test('only numeric names that reach a selected declaration count as shadowed', async () => {
+  const head = `import { int } from './tsl.js';
+ class Model {
+  /** @type {int} */
+  samples = int(4);
+  `;
+  const policy = head + '/** @returns {boolean}\n * @ensures result === true\n */\n isRequired() { return true; }\n}';
+  expect(await check(policy)).toEqual({ verified: ['Model.isRequired'], diagnostics: [] });
+  expect((await check(policy.replace('return true', 'return false'))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: { $result: 'false' },
+  });
+  const same = `/** @param {int} x
+   * @ensures result === x
+   */`;
+  for (const source of [
+    head + '/** @returns {int}\n * @ensures result === this.samples\n */\n count() { return this.samples; }\n}',
+    head + same + '\n same(x) { return x; }\n}',
+    head + same.replace('{int}', '{readonly int[]}') + '\n same(x) { return x; }\n}',
+    head + same.replace('{int}', '{number}') + '\n same(x) { /** @type {int} */ const y = x; return y; }\n}',
+    "import { int } from './tsl.js';\n" + same + '\nfunction same(x) { return x; }',
+  ])
+    expect((await check(source)).diagnostics[0]?.message).toMatch(/^Shadowed numeric type int /);
+});
+
 test('getter, setter, and field annotations agree at a byte boundary', async () => {
   const source = `class Channel {
     /** @type {uint8} */

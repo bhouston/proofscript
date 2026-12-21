@@ -13,8 +13,12 @@ const names = new Set([
 
 const numericWord = new RegExp('\\b(?:' + [...names].join('|') + ')\\b', 'g');
 
+const bindings = new WeakMap<ts.SourceFile, Set<string>>();
 function numericBindings(source: ts.SourceFile) {
+  const cached = bindings.get(source);
+  if (cached) return cached;
   const bound = new Set<string>();
+  bindings.set(source, bound);
   function add(name: ts.Identifier | undefined) {
     if (name && names.has(name.text)) bound.add(name.text);
   }
@@ -41,12 +45,18 @@ function numericBindings(source: ts.SourceFile) {
   return bound;
 }
 
+function shadowed(name: string) {
+  return new Error('Shadowed numeric type ' + name + ' is unsupported in isolated mode');
+}
+
 // An isolated projection drops imports, classes and typedefs. Reject a
-// conflict before a user-defined type can be mistaken for a numeric type.
-export function checkNumericBindings(source: ts.SourceFile): void {
-  if (!source.text.match(numericWord)) return;
-  for (const name of numericBindings(source))
-    throw new Error('Shadowed numeric type ' + name + ' is unsupported in isolated mode');
+// projection that mentions a name they bind before a user-defined type can
+// be mistaken for a numeric type. Bindings the projection never mentions
+// cannot be confused with one.
+export function checkNumericBindings(projection: string, sources: Iterable<ts.SourceFile>): void {
+  const used = new Set(projection.match(numericWord));
+  if (!used.size) return;
+  for (const source of sources) for (const name of numericBindings(source)) if (used.has(name)) throw shadowed(name);
 }
 
 // Module-local types keep ordinary TS files and their diagnostics untouched.
@@ -75,7 +85,11 @@ export function packType(type: ts.TypeNode | undefined) {
 // Isolated projections work from syntax before the checker is available.
 export function jsdocNumericName(type: ts.TypeNode | undefined): string | undefined {
   if (!type) return;
-  if (ts.isTypeReferenceNode(type)) return packType(type);
+  if (ts.isTypeReferenceNode(type)) {
+    const name = packType(type);
+    if (name && numericBindings(type.getSourceFile()).has(name)) throw shadowed(name);
+    return name;
+  }
   if (
     ts.isImportTypeNode(type) &&
     ts.isLiteralTypeNode(type.argument) &&
@@ -96,7 +110,7 @@ export function numericAnnotationName(type: ts.TypeNode | undefined, checker: ts
   if (!binding) return;
   if (ts.isJSDocTypedefTag(binding)) {
     const start = generated.get(binding.getSourceFile());
-    if (start !== undefined && binding.pos >= start) return jsdocNumericName(type);
+    if (start !== undefined && binding.pos >= start) return packType(type);
     return;
   }
   if (!ts.isImportSpecifier(binding)) return;
