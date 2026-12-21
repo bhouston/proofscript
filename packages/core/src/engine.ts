@@ -535,7 +535,13 @@ class Execution {
           throw new Unsupported(loc, 'Expected safe integer bounds');
         const index = this.ctx.Int.const('bound' + this.fresh++);
         const range = index.ge(lower.z).and(index.lt(upper.z));
-        const scope = new Map(env).set(e.name, { sort: 'number', z: index });
+        // The runtime starts at lower, preserving -0. Incrementing -1
+        // instead reaches +0, so only the initial index can carry the sign.
+        const scope = new Map(env).set(e.name, {
+          sort: 'number',
+          z: index,
+          negativeZero: lower.negativeZero?.and(index.eq(lower.z)),
+        });
         // Definedness queries use an arbitrary free index, even for exists.
         // Bind it only in the predicate, never in the enclosing path.
         const body = predicate(this.expr(e.body, scope, path.and(range)), e.body.loc);
@@ -585,6 +591,10 @@ class Execution {
         if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
+          // Promotion is exact for safe integers. Keep quantified Object.is
+          // checks in integer arithmetic instead of bit-blasting both casts.
+          if (e.op === 'is' && a.integer && b.integer)
+            return bool(a.integer.z.eq(b.integer.z).and(minusZero(a.integer).eq(minusZero(b.integer))));
           // Structural equality lets the solver propagate literal inputs.
           // Strict equality admits either signed zero and never matches NaN.
           if ((e.op === '===' || e.op === '!==') && e.right.kind === 'literal' && e.right.floating) {
