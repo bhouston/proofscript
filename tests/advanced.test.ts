@@ -10,7 +10,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(code: string) {
   const file = join(dir, 'case.ts');
   writeFileSync(file, "import { requires, ensures, invariant, decreases, assert } from '@rattlescript/core';\n" + code);
-  return verify([file]);
+  return verify([file], { numericMode: 'safe-integer' });
 }
 
 test('proves an array scan, a conservation law and signed division', async () => {

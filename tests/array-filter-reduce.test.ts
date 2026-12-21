@@ -13,7 +13,8 @@ function write(source: string, extension = 'rts') {
   writeFileSync(file, source);
   return file;
 }
-const check = (source: string, extension = 'rts') => verify([write(source, extension)]);
+const check = (source: string, extension = 'rts') =>
+  verify([write(source, extension)], { numericMode: 'safe-integer' });
 const messages = async (source: string, extension = 'rts') =>
   (await check(source, extension)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
@@ -77,7 +78,7 @@ test('proves filter order, membership and completeness, and reduce invariants', 
 }, 60_000);
 
 test('runs the emitted code on random inputs and agrees with each guarantee', async () => {
-  const report = await compile([write(positive)]);
+  const report = await compile([write(positive)], { numericMode: 'safe-integer' });
   expect(report.diagnostics).toEqual([]);
   const { javascript } = report.outputs[0];
   // Fold invariants are erased. The callback body ships unchanged.

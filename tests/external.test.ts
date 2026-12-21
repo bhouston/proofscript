@@ -50,7 +50,7 @@ test('binds receiver fields and arguments at each call under its branch guard', 
     }
   `,
   );
-  expect(await verify([file], { contracts: [pack], inlineCalls: true })).toEqual({
+  expect(await verify([file], { numericMode: 'safe-integer', contracts: [pack], inlineCalls: true })).toEqual({
     verified: ['measure'],
     diagnostics: [],
   });
@@ -67,7 +67,7 @@ test('checks each precondition and keeps distinct external results independent',
     { return m.sample() === m.sample(); }
   `,
   );
-  const report = await verify([file], { contracts: [pack] });
+  const report = await verify([file], { numericMode: 'safe-integer', contracts: [pack] });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Precondition failed calling Meter.span',
@@ -136,7 +136,7 @@ test('checks graphics argument bounds and enum membership at the call site', asy
     }
   `,
   );
-  const report = await compile([file], { contracts: ['dom'] });
+  const report = await compile([file], { numericMode: 'safe-integer', contracts: ['dom'] });
   expect(report.outputs).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Precondition failed calling WebGLRenderingContext.drawArrays',
@@ -164,7 +164,7 @@ test('uses a variable-width Buffer read contract and a typed array search guaran
     { return bytes.indexOf(value); }
   `,
   );
-  const report = await verify([file], { contracts: ['node', 'es'] });
+  const report = await verify([file], { numericMode: 'safe-integer', contracts: ['node', 'es'] });
   expect(report.verified.toSorted()).toEqual(['find', 'lastThree']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(
     Array(2).fill('Precondition failed calling Buffer.readUIntLE'),
@@ -187,7 +187,9 @@ test('checks float64 static methods without assuming integer results or acceptin
   expect(report.verified).toEqual(['root']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(Array(2).fill('Precondition failed calling Math.sqrt'));
   const integer = fixture('integer.rts', 'function bad(): number { return Math.sqrt(2); }');
-  expect((await verify([integer], { contracts: ['es'] })).diagnostics[0]?.message).toMatch(/float64/);
+  expect((await verify([integer], { numericMode: 'safe-integer', contracts: ['es'] })).diagnostics[0]?.message).toMatch(
+    /float64/,
+  );
 });
 
 test('void entry points can establish argument bounds with preconditions and guards', async () => {
@@ -202,7 +204,7 @@ test('void entry points can establish argument bounds with preconditions and gua
     }
   `,
   );
-  const report = await compile([file], { contracts: ['dom'] });
+  const report = await compile([file], { numericMode: 'safe-integer', contracts: ['dom'] });
   expect(report.diagnostics).toEqual([]);
   expect(report.outputs[0].declarations).toContain('): void');
 });
@@ -243,7 +245,7 @@ test('checks definedness and never assumes a guarantee before proving its precon
     function overflow(g: Guard): void { g.increment(9007199254740991); }
   `,
   );
-  const report = await verify([file], { contracts: [local] });
+  const report = await verify([file], { numericMode: 'safe-integer', contracts: [local] });
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Precondition failed calling Guard.positive',
     'Unsafe integer arithmetic',
@@ -259,7 +261,9 @@ test('rejects external calls in proof-only expressions', async () => {
     { return 0; }
   `,
   );
-  expect((await verify([file], { contracts: [pack] })).diagnostics[0]?.message).toMatch(/executable code/);
+  expect((await verify([file], { numericMode: 'safe-integer', contracts: [pack] })).diagnostics[0]?.message).toMatch(
+    /executable code/,
+  );
 });
 
 test('mixed functions retain integer method bounds and floating-point static results', async () => {

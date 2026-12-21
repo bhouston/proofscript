@@ -17,7 +17,9 @@ function fixture(text: string, ext: string) {
 }
 const prelude = "import { ensures, requires } from '@rattlescript/core';\n";
 async function check(body: string, numericMode?: 'float64' | 'mixed', ext = 'ts') {
-  const report = await verify([fixture((ext === 'ts' ? prelude : '') + body, ext)], numericMode ? { numericMode } : {});
+  const report = await verify([fixture((ext === 'ts' ? prelude : '') + body, ext)], {
+    numericMode: numericMode ?? 'safe-integer',
+  });
   return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
 }
 
@@ -147,9 +149,10 @@ test.each([
 });
 
 test('RattleScript compound updates verify and emit runnable JavaScript', async () => {
-  const result = await compile([
-    fixture(
-      `export function step(a: number, y: number): number
+  const result = await compile(
+    [
+      fixture(
+        `export function step(a: number, y: number): number
   requires a >= 0 && a <= 10 && y >= 0 && y <= 10;
   ensures result === (a != y ? 2 * (a - y + 1) : 1);
 {
@@ -159,9 +162,11 @@ test('RattleScript compound updates verify and emit runnable JavaScript', async 
   if (a != y) { x *= 2; }
   return x;
 }`,
-      'rts',
-    ),
-  ]);
+        'rts',
+      ),
+    ],
+    { numericMode: 'safe-integer' },
+  );
   expect(result.diagnostics).toEqual([]);
   const { step } = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(result.outputs[0]!.javascript)
