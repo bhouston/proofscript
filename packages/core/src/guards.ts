@@ -1,7 +1,7 @@
 import { errorChecks } from './error-budget.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { isArray, type Diagnostic, type Expr, type Fn, type Location } from './ir.js';
+import { isArray, type Diagnostic, type Expr, type Fn, type Location, type Shape } from './ir.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
@@ -112,16 +112,38 @@ export function guardExports(javascript: string, functions: Fn[], parsed: Parsed
       diagnostics.push(error(fn.loc, 'Checked exports cannot shadow globalThis'));
       continue;
     }
+    const inputs = [...new Set(fn.params.map((p) => p.name.split('.')[0]!))];
     if (
-      node.parameters.length !== fn.params.length ||
-      fn.params.some((p, i) => p.range || p.name !== node.parameters[i].name.getText())
+      fn.params.some(
+        (p) => p.range || (p.name.includes('.') && !fn.records?.some((r) => p.name.startsWith(r.name + '.'))),
+      ) ||
+      node.parameters.length !== inputs.length ||
+      inputs.some((name, i) => name !== node.parameters[i].name.getText())
     ) {
       diagnostics.push(error(fn.loc, 'Checked exports require scalar or readonly array parameters'));
       continue;
     }
     const offset = node.body.getStart() + 1;
     const checks: string[] = [];
+    // A record argument must be an object whose fields are own data
+    // properties. Accessors are rejected before any field is read.
+    const record = (path: string, shape: Shape) => {
+      const fail = failure(fn.loc, 'invalid argument ' + path);
+      checks.push(`if (typeof ${path} !== "object" || ${path} === null) ${fail}`);
+      for (const { name, sort } of shape) {
+        const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${JSON.stringify(name)})`;
+        const value = path + '.' + name;
+        checks.push(
+          `if (!${cell} || !globalThis.Object.hasOwn(${cell}, "value")) ${failure(fn.loc, 'invalid argument ' + value)}`,
+        );
+        if (typeof sort === 'string')
+          checks.push(`if (!(${scalar(value, sort)})) ${failure(fn.loc, 'invalid argument ' + value)}`);
+        else record(value, sort);
+      }
+    };
+    for (const shape of fn.records ?? []) record(shape.name, shape.sort as Shape);
     for (const p of fn.params) {
+      if (p.name.includes('.')) continue;
       const fail = failure(fn.loc, 'invalid argument ' + p.name);
       if (isArray(p.sort)) {
         scans.push(fn.name + '.' + p.name);

@@ -60,6 +60,41 @@ Use a fresh object literal with inline `readonly` fields of type `bigint`, `numb
 
 Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
 
+## Pass a readonly record
+
+A parameter can be a record with fixed keys. In [points.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/points.rts), a box holds two points and a label.
+
+```ts
+interface Point {
+  readonly x: int;
+  readonly y: int;
+}
+
+type Box = { readonly min: Point; readonly max: Point; readonly label: string };
+
+export function width(box: Box): int
+  requires small(box.min) && small(box.max);
+  requires box.min.x <= box.max.x;
+  ensures result === box.max.x - box.min.x;
+  ensures 0 <= result && result <= 2000;
+{
+  return box.max.x - box.min.x;
+}
+
+export function span(n: int): int
+  requires 0 <= n && n <= 1000;
+  ensures result === n;
+{
+  return width({ min: { x: 0, y: 0 }, max: { x: n, y: 0 }, label: "span" });
+}
+```
+
+Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. Every field must be `readonly` and required, with type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. Range-refined types such as `uint8` are rejected. Recursive types, interfaces with `extends` or type parameters, optional fields, index signatures, `Record<string, T>`, methods, array fields and a `__proto__` key are rejected.
+
+Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with exactly the declared fields to another verified function or a specification. The record itself cannot be stored in a local, returned or read with a computed key.
+
+The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`, because the function never writes to it. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+
 ## Check array callbacks
 
 In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
@@ -353,6 +388,6 @@ Inspired by [esverify](https://github.com/levjj/esverify#supported-features), th
 
 Use `pnpm rts build --checked-exports examples/native/clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds still erase all contracts. Checked builds keep the same declaration files and need no runtime package.
 
-Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. Readonly array guards inspect every index for an own data property of the expected type. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
+Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](#pass-a-readonly-record) must have their fields as own data properties. Readonly array guards inspect every index for an own data property of the expected type. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
 
 Checked exports support scalar expressions, short-circuit conditions, array reads and supported numeric intrinsics. External objects, calls to erased specifications (including parameter refinements), quantifiers and shadowing of `globalThis` at entry block a checked build. The guards assume ordinary stable arrays and standard built-ins. Proxies and changes after validation remain outside the guarantee. Postconditions stay static.
