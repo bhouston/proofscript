@@ -1,5 +1,39 @@
 # Class methods and isolated checks
 
+## Check a class in an ordinary module
+
+A top-level class in a `.js` or `.ts` file can carry JSDoc contracts on its methods. `pnpm rts check` checks them without `--isolated`. In [counter.ts](https://github.com/bhouston/rattlescript/blob/main/examples/classes/counter.ts), `old(this.count)` is the field value on entry.
+
+```ts
+import type { int } from '@rattlescript/core';
+
+/** @invariant 0 <= this.count && this.count <= this.limit */
+export class Counter {
+  count: int = 0;
+  readonly limit: int = 1000;
+
+  /**
+   * @requires 0 <= step && step <= this.limit - this.count
+   * @ensures result === old(this.count) + step
+   * @ensures this.count === result
+   */
+  increment(step: int): int {
+    this.count += step;
+    return this.count;
+  }
+}
+```
+
+RattleScript reports `Counter.increment`. Without the precondition, `this.count += step` can leave the safe integer range, and the check fails with a counterexample. The same class in JavaScript uses `@param {int} step`, `@returns {int}` and `/** @type {int} */` on each field, as in [counter.js](https://github.com/bhouston/rattlescript/blob/main/examples/classes/counter.js).
+
+Any class whose JSDoc mentions `@requires`, `@ensures`, `@invariant`, `@snapshot`, `@reads`, `@writes` or `@preserves` goes to the isolated method checker described in the rest of this page. A method can update numeric or string fields and return either a scalar or an object. A call to another method of the same class, such as `this.increment(step)`, expands the callee's body and checks its preconditions. A parameter of the class type can be the receiver itself, so `copyFrom(other)` must be correct when `other === this`. Counterexamples report this case as `alias.this.other`.
+
+Top-level functions in the same module keep the ordinary checker and its features. A class method can call a top-level helper only through the [isolated helper rules](#follow-calls-between-methods). The checker uses `float64` for plain `number`, unless you pass `--safe-integer`, and allows ten seconds per solver query. In TypeScript, type annotations become JSDoc types, and `public`, `private`, `protected`, `readonly`, `override` and `abstract` are dropped. The checker sees only the classes of the file. Other TypeScript syntax inside a class, such as `as` casts or generics, is rejected.
+
+For a class with an `@invariant`, no constructor and no base class, RattleScript checks that the field initializers establish each invariant. They must be numeric literals or closed arithmetic, and the check is reported as `Counter.constructor`. Every method may assume the invariant for its receiver and its arguments of that class on entry, and must restore it on exit. RattleScript does not check an explicit or inherited constructor, an instance created by other code, or a field written from outside a checked method. Those remain obligations for the caller, as in isolated mode.
+
+`--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
+
 ## Check class methods in isolation
 
 Use `pnpm rts check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.

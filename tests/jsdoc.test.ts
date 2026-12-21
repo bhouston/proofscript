@@ -142,7 +142,7 @@ test('isolated failures identify the original method contract and field values',
 });
 
 test.each([
-  'class Point { /** @ensures true */ move() { this.x = 1; return this.x; } }',
+  'class Point { /** @ensures true */ move() { this.p.x = 1; return this.x; } }',
   'class C { /** @ensures true */ f() { return this; } }',
   'class C { /** @ensures true */ f() { return this?.x; } }',
   'class C { /** @ensures true */ static f() { return 1; } }',

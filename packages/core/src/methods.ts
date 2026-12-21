@@ -42,6 +42,15 @@ function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined
   return { file: type.getSourceFile(), name: '<record>', record };
 }
 
+// A top-level class whose JSDoc carries contract tags. Ordinary checks hand
+// such a JavaScript class to the isolated method checker.
+export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
+  return (
+    ts.isClassDeclaration(node) &&
+    /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText())
+  );
+}
+
 export function hasMethodCall(node: ts.Node): boolean {
   if (ts.isNewExpression(node)) return true;
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text !== 'old') return true;

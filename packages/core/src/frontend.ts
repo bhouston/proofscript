@@ -4,6 +4,7 @@ import { errorChecks } from './error-budget.js';
 import { recordFields, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
 import { trigArity } from './float64.js';
+import { contractClass } from './methods.js';
 import {
   scalar,
   numeric,
@@ -1647,6 +1648,7 @@ export function lower(
   }
 
   const aliases: ts.TypeAliasDeclaration[] = [];
+  let classes = false;
   const sources = Array.isArray(source) ? source : [source];
   for (const file of sources)
     for (const node of file.statements)
@@ -1656,6 +1658,11 @@ export function lower(
           return;
         }
         if (ts.isImportDeclaration(node)) return checkImport(node, sources, checker);
+        // The isolated method checker verifies these classes in a separate pass.
+        if (inert(node) && contractClass(node) && /(?<!\.rts)\.[jt]s$/.test(file.fileName)) {
+          classes = true;
+          return;
+        }
         if (inert(node)) owner = '';
         if (
           !ts.isFunctionDeclaration(node) ||
@@ -1667,7 +1674,9 @@ export function lower(
           return fail(
             node,
             ts.isClassDeclaration(node)
-              ? 'Unsupported top-level class. Use --isolated on a .js file'
+              ? file.fileName.endsWith('.rts.ts')
+                ? 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file'
+                : 'Unsupported top-level class. Add JSDoc contracts to its methods to check them'
               : 'Unsupported top-level statement. Expected a named synchronous function or named import',
           );
         }
@@ -1812,7 +1821,7 @@ export function lower(
       owner = entry.fn.name;
       lowerBody(entry, signatures, checker, libs);
     });
-  if (sources[0] && !signatures.size && !diagnostics.length)
+  if (sources[0] && !signatures.size && !diagnostics.length && !classes)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
   return {
     signatures,
