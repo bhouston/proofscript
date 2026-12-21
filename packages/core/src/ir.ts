@@ -97,6 +97,12 @@ export type Expr = { loc: Location } & (
   // Array-valued forms: an existing binding or a literal.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
+  // An unaliased local array that the function may mutate. `fresh` creates it
+  // from a dense literal; `push` and `store` are the values of the assignments
+  // that lower `name.push(...values)` and `name[index] = value`.
+  | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
+  | { kind: 'push'; name: string; values: Expr[] }
+  | { kind: 'store'; name: string; index: Expr; value: Expr }
 );
 export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
 export type Stmt = { loc: Location } & (
