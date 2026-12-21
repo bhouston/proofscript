@@ -327,7 +327,7 @@ class Execution {
         sort: elem === 'float32[]' ? 'float32' : 'float64',
         read: (index) => {
           const raw = values.select(index) as FP;
-          return fp.floating(elem === 'float32[]' ? fp.fround(raw) : raw);
+          return elem === 'float32[]' ? { ...fp.floating(fp.fround(raw)), binary32: true } : fp.floating(raw);
         },
       };
     }
@@ -894,21 +894,26 @@ class Execution {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
           // Promotion is exact for safe integers. Keep quantified Object.is
           // checks in integer arithmetic instead of bit-blasting both casts.
-          if (e.op === 'is' && a.integer && b.integer)
-            return bool(a.integer.z.eq(b.integer.z).and(minusZero(a.integer).eq(minusZero(b.integer))));
-          // A widened safe integer (for example a string length) compared with
-          // another one or with a safe-integer literal compares exactly as an
-          // integer. This avoids a symbolic integer-to-binary64 conversion.
-          if (e.op !== 'is' && (a.integer || b.integer)) {
-            const exact = (t: fp.FloatTerm, x: Expr) => {
-              if (t.integer) return t.integer.z;
+          // A widened safe integer (for example a string length), a scaled one
+          // or a safe-integer literal compares exactly as an integer. This
+          // avoids a symbolic integer-to-binary64 conversion.
+          if (a.integer || b.integer || a.scaled || b.scaled) {
+            const exact = (t: fp.FloatTerm, x: Expr): [IntegerTerm, number] | undefined => {
+              if (t.integer) return [t.integer, 0];
+              if (t.scaled) return [t.scaled.base, t.scaled.exponent];
               const value = floatingLiteral(x);
-              if (value !== undefined && Number.isSafeInteger(value)) return this.ctx.Int.val(value);
+              if (e.op !== 'is' && value !== undefined && Number.isSafeInteger(value))
+                return [{ sort: 'number', z: this.ctx.Int.val(value) }, 0];
             };
             const left = exact(a, e.left);
             const right = exact(b, e.right);
-            const comparison = left && right && compareIntegers(e.op, left, right);
-            if (comparison) return bool(comparison);
+            if (left && right) {
+              const shift = Math.min(left[1], right[1]);
+              const lift = ([t, k]: [IntegerTerm, number]) => (k === shift ? t.z : t.z.mul(2n ** BigInt(k - shift)));
+              const comparison = compareIntegers(e.op === 'is' ? '===' : e.op, lift(left), lift(right));
+              if (comparison && e.op === 'is') return bool(comparison.and(minusZero(left[0]).eq(minusZero(right[0]))));
+              if (comparison) return bool(comparison);
+            }
           }
           // Structural equality lets the solver propagate literal inputs.
           // Strict equality admits either signed zero and never matches NaN.
@@ -945,6 +950,12 @@ class Execution {
             return bool(test);
           }
           const result = fp.arithmetic(this.ctx, e.op, a, b);
+          if (result && (e.op === '*' || e.op === '/')) {
+            const scaled =
+              fp.scale(e.op, a, floatingLiteral(e.right), result) ??
+              (e.op === '*' ? fp.scale(e.op, b, floatingLiteral(e.left), result) : undefined);
+            if (scaled) return scaled;
+          }
           if (result && e.op === '/' && a.integer && b.integer) {
             // The largest finite quotient of two safe integers has magnitude
             // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
@@ -1062,7 +1073,9 @@ class Execution {
             this.fresh++;
             return fp.trig(this.ctx, e.method, args);
           }
+          if (e.method === 'fround' && terms[0].binary32) return terms[0];
           const value = e.method === 'fround' ? fp.fround(args[0]) : fp.math(this.ctx, e.method, args);
+          if (e.method === 'fround' && value) return { ...fp.floating(value), binary32: true };
           if (!value) throw new Unsupported(loc, 'Unsupported float64 Math.' + e.method);
           // Extrema select an input unless any argument is NaN.
           if (e.method === 'min' || e.method === 'max') {
@@ -1725,7 +1738,7 @@ class Execution {
       if (sort === 'float64' || sort === 'float32') {
         const z = this.ctx.Float.const(symbol, this.ctx.Float.sort64());
         if (sort === 'float32') path = path.and(z.eq(fp.fround(z)));
-        return fp.floating(z);
+        return { ...fp.floating(z), binary32: sort === 'float32' };
       }
       if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
       const z = this.ctx.Int.const(symbol);
@@ -1864,19 +1877,23 @@ class Execution {
           witness?.release();
           witness = solver.model();
         }
-        // After a timeout, try a concrete violation at unit inputs or at the
-        // precondition witness, then with every array parameter at most three
-        // long: quantified array facts are much cheaper to model at small
-        // lengths. Keep the original query and all assumptions, leaving alias
-        // choices symbolic. Restricted unsat proves nothing.
         if (this.houdini && q.candidate && status !== 'unsat') {
           this.refuted.set(...q.candidate);
           solver.pop();
           continue;
         }
+        // After a timeout, try a concrete violation at unit inputs or at the
+        // precondition witness, then with every array parameter at most three
+        // long: quantified array facts are much cheaper to model at small
+        // lengths. Keep the original query and all assumptions, leaving alias
+        // choices symbolic. Restricted unsat proves nothing. Finally retry
+        // binary64 queries without restrictions in a fresh solver: after push()
+        // Z3 solves incrementally, which can be far slower than bit-blasting
+        // the query once. Only this last retry can prove the goal.
         if (status === 'unknown' && !q.expectSat) {
           const restrictions: Bool[][] = [];
-          if (args.some((arg) => arg.sort === 'float64')) {
+          const floating = args.some((arg) => arg.sort === 'float64');
+          if (floating) {
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
             for (const sample of witness ? [undefined, witness] : [undefined])
               restrictions.push(
@@ -1887,16 +1904,19 @@ class Execution {
           }
           const lengths = fn.params.flatMap(({ name }, i) => (this.arrays.has(name) ? [args[i]!.z as Arith] : []));
           if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
+          if (floating) restrictions.push([]);
           // A pinned sqrt query takes about 80 ms locally and several times
           // that on a loaded CI runner.
           for (const facts of restrictions) {
             retry?.release();
             retry = new this.ctx.Solver();
-            retry.set('timeout', 1000);
+            const timeout = facts.length ? 1000 : Math.min(budget, 3000);
+            retry.set('timeout', timeout);
             retry.add(solver.assertions());
             for (const fact of facts) retry.add(fact);
-            if ((await attempt('retry', 1000, () => retry!.check())) === 'sat') {
-              status = 'sat';
+            const outcome = await attempt('retry', timeout, () => retry!.check());
+            if (outcome === 'sat' || (outcome === 'unsat' && !facts.length)) {
+              status = outcome;
               break;
             }
           }
