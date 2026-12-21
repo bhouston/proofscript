@@ -2,9 +2,11 @@
 
 Use ordinary JSDoc types and add one contract expression per line. The verifier checks these comments without changing your JavaScript. No import or build step is needed to run the function.
 
+Use the exact spelling and case of each tag. The CLI exits with code 1 and the Node API returns a diagnostic for likely typos such as `@ensure` at the start of a JSDoc line. This check catches missing letters, swapped adjacent letters, capitalization errors and `@invariants`. Unrelated custom tags remain available.
+
 ## Check a discount
 
-In [discount.js](https://github.com/bhouston/rattlescript/blob/main/examples/discount.js), the price and coupon must be nonnegative. The result must stay between zero and the original price. The last clause also rules out a function that always returns zero for small coupons.
+In [discount.js](https://github.com/bhouston/rattlescript/blob/main/examples/discount.js), the price and coupon must be nonnegative. The result must stay between zero and the original price. A smaller coupon reduces the price by exactly its value. A coupon worth at least the price makes the purchase free.
 
 ```js
 /**
@@ -15,6 +17,7 @@ In [discount.js](https://github.com/bhouston/rattlescript/blob/main/examples/dis
  * @requires price >= 0n && coupon >= 0n
  * @ensures result >= 0n && result <= price
  * @ensures coupon >= price || result + coupon === price
+ * @ensures coupon < price || result === 0n
  */
 export function discount(price, coupon) {
   return coupon >= price ? 0n : price - coupon;
@@ -24,6 +27,8 @@ export function discount(price, coupon) {
 ```sh
 pnpm check examples/discount.js
 ```
+
+Try changing `? 0n` to `? price` in a copy. The first guarantee allows the original price, and the second is automatically true when `coupon >= price`. Only the final guarantee catches the mistake. For example, a 100-cent coupon on a 100-cent purchase must leave zero to pay.
 
 ## State a conditional guarantee
 
@@ -67,6 +72,18 @@ pnpm check examples/discount.js examples/lookup.js
 Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. Contract tags in a `.ts` or `.rts` file are an error, because RattleScript would not check them. Use the imported helpers below in TypeScript and native clauses in `.rts`. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply.
 
 For methods that read or write fields, see [Class methods](classes.md).
+
+## Loop over an array
+
+JSDoc tags describe functions only. A [counted `for` loop or `for...of`](rts.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. [count.js](https://github.com/bhouston/rattlescript/blob/main/examples/count.js) imports `invariant` to bound the count by the number of elements processed so far.
+
+```js
+let count = 0;
+for (const [i, amount] of amounts.entries()) {
+  invariant(0 <= count && count <= i);
+  if (amount > 0n) count++;
+}
+```
 
 ## Check array callbacks
 
