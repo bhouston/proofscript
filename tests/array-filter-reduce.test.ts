@@ -140,6 +140,24 @@ test('rejects claims that would pass with a wrong filter encoding', async () => 
   expect(f([0]).length).not.toBe(1);
 }, 60_000);
 
+test('finds filter counterexamples at small lengths after the main query times out', async () => {
+  // A 1 ms budget makes the unrestricted search give up, so the verdict must
+  // come from the retry that bounds every array parameter to three elements.
+  const timings: string[] = [];
+  for (const claim of ['result.every(x => x > 1)', 'result.length === 0']) {
+    const report = await verify(
+      [
+        write(`export function f(xs: readonly number[]): readonly number[]
+          ensures ${claim};
+        { return xs.filter(x => x > 0); }`),
+      ],
+      { queryTimeoutMs: 1, onQuery: (q) => timings.push(q.strategy + ' ' + q.outcome) },
+    );
+    expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  }
+  expect(timings.filter((t) => t === 'retry sat')).toHaveLength(2);
+}, 60_000);
+
 test('checks reducer obligations in every state allowed by the invariant', async () => {
   // A plain sum of safe integers can overflow without a bound.
   expect(
