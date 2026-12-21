@@ -362,3 +362,33 @@ test('a string getter returns its declared field, and the empty string is a lite
     message: 'Postcondition failed',
   });
 });
+
+test('a literal union field leaves the methods that never name it on the ordinary path', async () => {
+  const audio = (member: string) =>
+    check(`class Audio {
+  constructor() {
+    /** @type {('empty'|'buffer')} */
+    this.sourceType = 'empty';
+  }
+  ${member}
+}`);
+  // A nested numeric path is outside the token model, as it was before unions were string fields.
+  const volume = await audio(
+    '/** @return {float64}\n * @ensures Object.is(result, this.gain.gain.value) */\ngetVolume() { return this.gain.gain.value; }',
+  );
+  expect(volume).toEqual({ verified: ['Audio.getVolume'], diagnostics: [] });
+  const named = await audio('/** @ensures true */\nbad() { return this.sourceType + 1; }');
+  expect(named.verified).toEqual([]);
+  expect(named.diagnostics[0]?.message).toBe('Strings support only strict equality with another string');
+  const other = await check(`class Audio {
+  /** @type {('empty'|'buffer')} */
+  sourceType = 'empty';
+}
+class Mixer {
+  /** @param {Audio} audio
+   * @ensures true */
+  bad(audio) { return audio.sourceType * 2; }
+}`);
+  expect(other.verified).toEqual([]);
+  expect(other.diagnostics).toHaveLength(1);
+});
