@@ -1,10 +1,10 @@
 // Build arrays locally with push. Each loop states the length and contents built so far.
-export function range(n: number): readonly number[]
+export function range(n: int): readonly int[]
   requires 0 <= n && n <= 1000000;
   ensures result.length === n;
   ensures result.every((x, i) => x === i);
 {
-  const r: number[] = [];
+  const r: int[] = [];
   for (let i = 0; i < n; i++)
     invariant 0 <= i && i <= n;
     invariant r.length === i;
@@ -15,13 +15,13 @@ export function range(n: number): readonly number[]
   return r;
 }
 
-export function clampAll(xs: readonly number[], low: number, high: number): readonly number[]
+export function clampAll(xs: readonly int[], low: int, high: int): readonly int[]
   requires low <= high;
   ensures result.length === xs.length;
   ensures result.every((x, i) => low <= x && x <= high);
   ensures result.every((x, i) => xs[i] < low || xs[i] > high || x === xs[i]);
 {
-  const r: number[] = [];
+  const r: int[] = [];
   for (const [i, x] of xs.entries())
     invariant r.length === i;
     invariant forall(0, i, k => low <= r[k] && r[k] <= high);

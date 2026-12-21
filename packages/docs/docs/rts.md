@@ -249,12 +249,12 @@ Here `i` is that hidden index. On entry to each iteration it equals the number o
 A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it as a readonly array. In [build.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/build.rts), `range` states the length and contents built so far as loop invariants.
 
 ```text
-export function range(n: number): readonly number[]
+export function range(n: int): readonly int[]
   requires 0 <= n && n <= 1000000;
   ensures result.length === n;
   ensures result.every((x, i) => x === i);
 {
-  const r: number[] = [];
+  const r: int[] = [];
   for (let i = 0; i < n; i++)
     invariant 0 <= i && i <= n;
     invariant r.length === i;
@@ -268,7 +268,7 @@ export function range(n: number): readonly number[]
 
 The checker treats the local as a fresh array with its own length. `push(a, b)` writes at the current length and grows it, and must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported. `r[i] = e` must write within the current length. In JavaScript, writing at or past the length grows the array or leaves holes. Like any other local, a loop forgets the array, so write its length and contents as invariants. Pushing to the array that a `for...of` loop is visiting makes the measure fail.
 
-- Initialize the local with an array literal. Annotate an empty literal, as in `const r: number[] = []`, unless the function returns it.
+- Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it.
 - The array cannot escape while it can still change. Read it with `.length`, indexing, array callbacks, `for...of` and specification or lemma calls, and return it. Assigning it to another binding, passing it to an executable function, reassigning it and using the result of `push` are rejected.
 - Only `push` and `r[i] = e` change the array. Other methods such as `pop`, compound assignment to an element and spread arguments are rejected. Array parameters stay readonly because the caller could hold another reference.
 

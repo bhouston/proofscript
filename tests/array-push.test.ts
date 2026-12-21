@@ -21,11 +21,11 @@ const messages = async (source: string, extension = 'rts') =>
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
 
 const counted = (body: string, ensures = 'ensures result.length === n;', invariants = '') => `
-export function f(n: number): readonly number[]
+export function f(n: int): readonly int[]
   requires 0 <= n && n <= 1000;
   ${ensures}
 {
-  const r: number[] = [];
+  const r: int[] = [];
   for (let i = 0; i < n; i++)
     invariant 0 <= i && i <= n;
     invariant r.length === i;
@@ -58,12 +58,12 @@ test('verifies the range and clampAll examples and runs them in Node', async () 
 
 test('push and index assignment verify in loops, branches and literals', async () => {
   const report = await check(`
-export function evens(n: number): readonly number[]
+export function evens(n: int): readonly int[]
   requires 0 <= n && n <= 1000;
   ensures result.length === 2 * n;
   ensures result.every((x, i) => x === i - i % 2);
 {
-  let r: number[] = [];
+  let r: int[] = [];
   let i = 0;
   while (i < n)
     invariant 0 <= i && i <= n && r.length === 2 * i;
@@ -86,11 +86,11 @@ export function swap(a: bigint, b: bigint): readonly bigint[]
   return r;
 }
 
-export function positives(xs: readonly number[]): readonly number[]
+export function positives(xs: readonly int[]): readonly int[]
   ensures result.length <= xs.length;
   ensures result.every((x) => x > 0);
 {
-  const r: number[] = [];
+  const r: int[] = [];
   for (const [i, x] of xs.entries())
     invariant r.length <= i;
     invariant forall(0, r.length, k => r[k] > 0);
@@ -101,11 +101,11 @@ export function positives(xs: readonly number[]): readonly number[]
   return r;
 }
 
-export function doubled(n: number): readonly number[]
+export function doubled(n: int): readonly int[]
   requires 0 <= n && n <= 1000;
   ensures result.length === n && result.every((x, i) => x === 2 * i);
 {
-  const r: number[] = [];
+  const r: int[] = [];
   for (let i = 0; i < n; i++)
     invariant 0 <= i && i <= n && r.length === i;
     invariant forall(0, i, k => r[k] === k);
@@ -125,12 +125,13 @@ export function doubled(n: number): readonly number[]
   expect(report.verified.toSorted()).toEqual(['doubled', 'evens', 'positives', 'swap']);
 }, 120_000);
 
-test('TypeScript and float64 code can build arrays with push', async () => {
+test('TypeScript code and binary64 arrays, including NaN and -0, can be built with push', async () => {
   const ts = await check(
     `import { ensures, invariant, requires } from '@rattlescript/core';
-export function range(n: number): readonly number[] {
+import type { int } from '@rattlescript/core';
+export function range(n: int): readonly int[] {
   requires(0 <= n && n <= 1000);
-  ensures((result: readonly number[]) => result.length === n);
+  ensures((result: readonly int[]) => result.length === n);
   const r = [];
   for (let i = 0; i < n; i++) {
     invariant(0 <= i && i <= n);
@@ -159,7 +160,7 @@ export function copy(xs: readonly number[]): readonly number[]
   return r;
 }`),
     ],
-    { ...budget, numericMode: 'mixed' },
+    budget,
   );
   expect(report.diagnostics).toEqual([]);
 }, 120_000);
@@ -167,11 +168,11 @@ export function copy(xs: readonly number[]): readonly number[]
 test('wrong push loops produce counterexamples', async () => {
   // Off by one: the loop pushes n + 1 elements.
   const offByOne = await check(`
-export function f(n: number): readonly number[]
+export function f(n: int): readonly int[]
   requires 0 <= n && n <= 1000;
   ensures result.length === n;
 {
-  const r: number[] = [];
+  const r: int[] = [];
   for (let i = 0; i <= n; i++)
     invariant 0 <= i && i <= n + 1 && r.length === i;
     decreases n + 1 - i;
@@ -194,7 +195,7 @@ export function f(n: number): readonly number[]
   ]);
   // Index assignment must stay within the current length.
   const store = await check(`
-export function f(n: number): readonly number[]
+export function f(n: int): readonly int[]
   requires 0 <= n && n <= 3;
 {
   const r = [0, 0, 0];
@@ -208,10 +209,10 @@ export function f(n: number): readonly number[]
   // An unbounded loop can exceed the maximum array length.
   expect(
     await messages(`
-export function f(n: number): readonly number[]
+export function f(n: int): readonly int[]
   requires 0 <= n;
 {
-  const r: number[] = [];
+  const r: int[] = [];
   for (let i = 0; i < n; i++) {
     r.push(i);
   }
@@ -235,27 +236,27 @@ export function f(): number {
 
 test('mutation that could be observed through another reference is rejected', async () => {
   const cases: [string, string][] = [
-    ['export function f(xs: number[]): number { xs.push(1); return 0; }', 'found a mutable array'],
+    ['export function f(xs: int[]): number { xs.push(1); return 0; }', 'found a mutable array'],
     [
-      'export function f(xs: readonly number[]): number { return xs.length; }\nexport function g(): number { const r = [1]; const s = r; r.push(2); return s.length; }',
+      'export function f(xs: readonly int[]): number { return xs.length; }\nexport function g(): number { const r = [1]; const s = r; r.push(2); return s.length; }',
       'A mutable local array cannot be aliased',
     ],
     [
-      'function id(xs: readonly number[]): readonly number[] { return xs; }\nexport function g(): number { const r = [1]; const s = id(r); r.push(2); return s.length; }',
+      'function id(xs: readonly int[]): readonly int[] { return xs; }\nexport function g(): number { const r = [1]; const s = id(r); r.push(2); return s.length; }',
       'A mutable local array cannot be passed to a function',
     ],
     ['export function g(): number { const r = [1]; return r.push(2); }', 'Call push only as a statement'],
     [
-      'export function g(xs: readonly number[]): readonly number[] { const r = xs.map((x) => x); r.push(1); return r; }',
+      'export function g(xs: readonly int[]): readonly int[] { const r = xs.map((x) => x); r.push(1); return r; }',
       'Only an array literal assigned to a local can be mutated',
     ],
-    ['export function g(): readonly number[] { const r = [1]; r[0] += 1; return r; }', 'Only r[i] = e is supported'],
+    ['export function g(): readonly int[] { const r = [1]; r[0] += 1; return r; }', 'Only r[i] = e is supported'],
     [
-      'export function g(): readonly number[] { let r = [1]; r.push(2); r = [3]; return r; }',
+      'export function g(): readonly int[] { let r = [1]; r.push(2); r = [3]; return r; }',
       'A mutable local array cannot be reassigned',
     ],
-    ['export function g(): readonly number[] { const r = [1]; r.push(...[2]); return r; }', 'Spread arguments'],
-    ['export function g(): readonly number[] { const r = [1]; r.pop(); return r; }', 'Unsupported array method pop'],
+    ['export function g(): readonly int[] { const r = [1]; r.push(...[2]); return r; }', 'Spread arguments'],
+    ['export function g(): readonly int[] { const r = [1]; r.pop(); return r; }', 'Unsupported array method pop'],
   ];
   for (const [source, message] of cases) {
     const found = await messages(source);

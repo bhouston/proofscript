@@ -208,6 +208,13 @@ function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, 
   );
 }
 
+function aliasing(operation: string) {
+  return (
+    operation +
+    ' is supported only on a local array initialized with an array literal in this function. Parameters and other bindings may be aliased'
+  );
+}
+
 function elementSort(sort: ArraySort): Sort {
   return sort.slice(0, -2) as Sort;
 }
@@ -1394,8 +1401,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
       const name = d.name.text;
       declare(d.name, scope);
-      const binding = checker.getSymbolAtLocation(d.name);
-      if (binding && mutated.has(binding)) return local(d, scope);
+      const symbol = checker.getSymbolAtLocation(d.name);
+      if (symbol && mutated.has(symbol)) return local(d, scope);
       const array =
         !ghost && arrayValue(d.initializer, scope, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
       if (array) {
@@ -1486,13 +1493,6 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     });
     const loc = location(call);
     return [{ loc, kind: 'assign', name: receiver.text, expr: { kind: 'push', loc, name: receiver.text, values } }];
-  }
-
-  function aliasing(operation: string) {
-    return (
-      operation +
-      ' is supported only on a local array initialized with an array literal in this function. Parameters and other bindings may be aliased'
-    );
   }
 
   // Returns undefined when `update` is not an assignment, ++ or -- expression.
