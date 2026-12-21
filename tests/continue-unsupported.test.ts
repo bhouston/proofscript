@@ -302,3 +302,35 @@ test('incremental sessions never cache an unsupported function', async () => {
   expect(again.diagnostics).toHaveLength(1);
   expect(again.reused).toBe(1);
 });
+
+test.each(['const', 'let'])('fail-fast rejects every function after multiple invalid %s bindings', async (kind) => {
+  const file = write(
+    `failfast-${kind}.ts`,
+    `${kind} first = Date.now(), second = Math.random();
+     export function good(): number { return 1; }
+     export function other(): number { return 2; }`,
+  );
+  const report = await verify([file], { failFast: true });
+  expect(report.verified).toEqual([]);
+  expect(report.unchecked).toBe(2);
+  expect(report.diagnostics).toHaveLength(2);
+  expect(report.diagnostics.every((d) => d.message.includes('Top-level'))).toBe(true);
+});
+
+test('a malformed function annotation rejects isolated methods in the same module', async () => {
+  const file = write(
+    'isolated-invalid-with-class.js',
+    `/** @ensure result > 0 */
+     export function invalid() { return 1; }
+     export class Box {
+       /** @ensures result === this.x */
+       read() { return this.x; }
+     }`,
+  );
+  for (const failFast of [false, true]) {
+    const report = await verify([file], { isolated: true, failFast });
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.some((d) => d.message.includes('Unknown contract tag @ensure'))).toBe(true);
+    expect(report.unchecked).toBeGreaterThanOrEqual(1);
+  }
+});
