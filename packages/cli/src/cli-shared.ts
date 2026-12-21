@@ -76,6 +76,7 @@ export function printReport(report: Report & { review?: ReviewCase[]; summaries?
             count(postconditions, 'postcondition') + trivial,
             count(returnRefinements, 'return refinement'),
             'built-in checks passed',
+            'number defaults to ' + summary.defaultNumber,
           ].join(', '),
       );
       if (summary.requiresPostcondition && postconditions === trivialPostconditions)
