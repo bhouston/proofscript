@@ -1001,6 +1001,18 @@ class Execution {
                     .and(signed(a).xor(signed(b)))
                 : undefined,
             );
+          case '&': {
+            // ToInt32 preserves the low 32 bits; the allowed mask excludes the sign bit.
+            const mask = Number((e.right as { value: number }).value);
+            const word = a.z.mod(2 ** 32);
+            if (Number.isInteger(Math.log2(mask + 1))) return { sort: 'number', z: word.mod(mask + 1) };
+            let z: Arith = this.ctx.Int.val(0);
+            for (let bit = 0; bit < 31; bit++) {
+              const power = 2 ** bit;
+              if (Math.floor(mask / power) % 2 === 1) z = z.add(word.div(power).mod(2).mul(power));
+            }
+            return { sort: 'number', z };
+          }
           case '>>':
           case '>>>': {
             // The frontend requires a literal count; JavaScript uses its low five bits.

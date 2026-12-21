@@ -40,6 +40,8 @@ The rounded binary64 quotient always equals the rounded real quotient here. An i
 
 Multiplying or dividing by a positive power-of-two literal is exact unless it overflows or underflows. A safe integer scaled by at most 2⁶⁴ either way does neither, so the checker tracks `a / 2` exactly and proves `a / 2 * 2 === a` for an `int` without floating-point reasoning. For a binary64 `a` the claim fails: halving a value below 2⁻¹⁰²¹ can round. Multiplying or dividing a `float32` or integer value by `1` returns it unchanged, and `Math.fround` returns a `float32` value unchanged.
 
+On safe integers, `a & mask` is supported when `mask` is a nonnegative integer literal at most 2147483647. It follows JavaScript’s 32-bit coercion and yields a nonnegative result no greater than the mask. Dynamic masks and masks with the sign bit set are unsupported.
+
 On safe integers, `a >> k` and `a >>> k` with an integer literal `k` follow ToInt32 and ToUint32 exactly. JavaScript uses the low five bits of `k`. For example, `-1 >>> 1` is 2147483647, and `2147483648 >> 0` is −2147483648.
 
 Run `pnpm rts check examples/search.js` for a [binary search](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) using `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
