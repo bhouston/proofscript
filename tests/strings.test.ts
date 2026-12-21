@@ -189,7 +189,9 @@ const wrong: [string, string[], string, string, string][] = [
 test.each(wrong)('counterexample replays in Node: %s', async (_, params, sort, body, post) => {
   const typed = params.map((p) => (p.includes(':') ? p : p + ':string'));
   const names = params.map((p) => p.split(':')[0]!);
-  const source = `export function f(${typed.join(', ')}): ${sort} { ensures((r: ${sort}) => ${post}); return ${body}; }`;
+  // Short strings keep the model printable; the solver may otherwise pick one past the 4096-unit display limit.
+  const short = names.filter((_, i) => typed[i]!.endsWith(':string')).map((n) => `${n}.length <= 64`);
+  const source = `export function f(${typed.join(', ')}): ${sort} { requires(${short.join(' && ')}); ensures((r: ${sort}) => ${post}); return ${body}; }`;
   const result = await check(source);
   expect(result.verified).toEqual([]);
   expect(result.messages).toEqual(['Postcondition failed']);
