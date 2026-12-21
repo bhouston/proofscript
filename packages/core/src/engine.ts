@@ -1717,18 +1717,18 @@ class Execution {
           solver.pop();
           continue;
         }
-        // After a timeout, retry binary64 queries once without restrictions
-        // in a fresh solver: after push() Z3 solves incrementally, which can
-        // be far slower than bit-blasting the query once. Then try a concrete
-        // violation at unit inputs or at the precondition witness, then with
-        // every array parameter at most three long: quantified array facts are
-        // much cheaper to model at small lengths. Keep the original query and
-        // all assumptions, leaving alias choices symbolic. Only the unrestricted
-        // retry can prove the goal. Restricted unsat proves nothing.
+        // After a timeout, try a concrete violation at unit inputs or at the
+        // precondition witness, then with every array parameter at most three
+        // long: quantified array facts are much cheaper to model at small
+        // lengths. Keep the original query and all assumptions, leaving alias
+        // choices symbolic. Restricted unsat proves nothing. Finally retry
+        // binary64 queries without restrictions in a fresh solver: after push()
+        // Z3 solves incrementally, which can be far slower than bit-blasting
+        // the query once. Only this last retry can prove the goal.
         if (status === 'unknown' && !q.expectSat) {
           const restrictions: Bool[][] = [];
-          if (args.some((arg) => arg.sort === 'float64')) {
-            restrictions.push([]);
+          const floating = args.some((arg) => arg.sort === 'float64');
+          if (floating) {
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
             for (const sample of witness ? [undefined, witness] : [undefined])
               restrictions.push(
@@ -1739,12 +1739,13 @@ class Execution {
           }
           const lengths = fn.params.flatMap(({ name }, i) => (this.arrays.has(name) ? [args[i]!.z as Arith] : []));
           if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
+          if (floating) restrictions.push([]);
           // A pinned sqrt query takes about 80 ms locally and several times
           // that on a loaded CI runner.
           for (const facts of restrictions) {
             retry?.release();
             retry = new this.ctx.Solver();
-            const timeout = facts.length ? 1000 : budget;
+            const timeout = facts.length ? 1000 : Math.min(budget, 3000);
             retry.set('timeout', timeout);
             retry.add(solver.assertions());
             for (const fact of facts) retry.add(fact);

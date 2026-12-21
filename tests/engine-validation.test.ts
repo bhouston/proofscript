@@ -170,8 +170,8 @@ test('only single-expression specifications may be expanded inside a quantifier'
   });
 });
 
-// Simulate only the timeouts of the incremental query and the unrestricted
-// retry. Every restricted retry still uses the real solver.
+// Simulate the timeout of the incremental query and, without a witness, of
+// the final unrestricted retry. Every restricted retry uses the real solver.
 test.each([false, true])('checks whether a retry found a genuine violation (with witness: %s)', async (witness) => {
   const ctx = await getContext();
   const check = vi.spyOn(ctx.Solver.prototype, 'check');
@@ -185,18 +185,20 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
     });
     const report = await solve([candidate], {
       onQuery(query) {
-        if (query.message === 'Missing return') check.mockResolvedValueOnce('unknown').mockResolvedValueOnce('unknown');
-        if (query.strategy === 'retry') retries.push(query.outcome);
+        if (query.message === 'Missing return') check.mockResolvedValueOnce('unknown');
+        if (query.strategy !== 'retry') return;
+        retries.push(query.outcome);
+        if (!witness) check.mockResolvedValueOnce('unknown');
       },
     });
     expect(report.verified).toEqual([]);
     if (witness) {
-      expect(retries).toEqual(['unknown', 'unsat', 'sat']);
+      expect(retries).toEqual(['unsat', 'sat']);
       expect(report.diagnostics).toMatchObject([
         { message: 'Postcondition failed', counterexample: { x: '2', $result: '2' } },
       ]);
     } else {
-      expect(retries).toEqual(['unknown', 'unsat']);
+      expect(retries).toEqual(['unsat', 'unknown']);
       expect(report.diagnostics).toEqual([{ ...loc, message: 'Inconclusive solver result for Postcondition failed' }]);
     }
   } finally {
@@ -223,7 +225,7 @@ test.each([false, true])('an unrestricted retry decides a timed-out goal (holds:
         if (query.strategy === 'retry') retries.push(query.outcome);
       },
     });
-    expect(retries).toEqual([holds ? 'unsat' : 'sat']);
+    expect(retries).toEqual(['unsat', holds ? 'unsat' : 'sat']);
     expect(report.verified).toEqual(holds ? ['example'] : []);
     expect(report.diagnostics.map((d) => d.message)).toEqual(holds ? [] : ['Postcondition failed']);
   } finally {
