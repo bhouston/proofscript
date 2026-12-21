@@ -222,6 +222,9 @@ function* declarations(file: ts.SourceFile) {
 }
 
 function constant(node: ts.VariableStatement, checker: ts.TypeChecker, constants: Constants) {
+  // Mutable module bindings are not modeled. Ignore their declarations here;
+  // reads and writes in a function are rejected during body lowering.
+  if ((node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Let) return;
   if (
     (node.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
     node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword)

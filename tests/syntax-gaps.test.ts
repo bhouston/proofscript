@@ -165,7 +165,6 @@ test('top-level constants inline their closed initializer in each numeric mode',
 });
 
 test.each([
-  ['let K = 1;', 'Only top-level const declarations are supported'],
   ['const K = 4n / 0n;', 'Top-level constants need a closed initializer'],
   ['const K = Math.random();', 'Top-level constants need a closed initializer'],
   ['const K = [1];', 'Top-level constants need a closed initializer'],
@@ -174,6 +173,29 @@ test.each([
 ])('rejects the top-level %s', async (decl, message) => {
   const { messages } = await check(decl + '\nexport function f(a: number): number { return a; }');
   expect(messages[0]).toContain(message);
+});
+
+test('module let bindings only prevent checking functions that use them', async () => {
+  expect(
+    await check(`
+      let calls = 0;
+      export function clamp(x: number): number {
+        ensures((r: number) => 0 <= r && r <= 10);
+        return x < 0 ? 0 : x > 10 ? 10 : x;
+      }
+      export function incorrect(): number { ensures((r: number) => r === 1); return 0; }
+      export function read(): number { return calls; }
+      export function write(): void { calls = 1; }
+      export function shadow(calls: number): number { return calls; }
+    `),
+  ).toEqual({
+    verified: ['clamp', 'shadow'],
+    messages: [
+      "Unknown or unsupported variable 'calls'",
+      'Assignment only supported for let locals and parameters',
+      'Postcondition failed',
+    ],
+  });
 });
 
 test('the safe integer bounds and Math.abs/sign/min/max need no contract pack', async () => {
