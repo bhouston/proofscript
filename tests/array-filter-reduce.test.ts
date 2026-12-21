@@ -13,7 +13,8 @@ function write(source: string, extension = 'rts') {
   writeFileSync(file, source);
   return file;
 }
-const check = (source: string, extension = 'rts') => verify([write(source, extension)]);
+const check = (source: string, extension = 'rts') =>
+  verify([write(source, extension)], { numericMode: 'safe-integer' });
 const messages = async (source: string, extension = 'rts') =>
   (await check(source, extension)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
@@ -71,13 +72,13 @@ export function count(xs: readonly number[]): number
 `;
 
 test('proves filter order, membership and completeness, and reduce invariants', async () => {
-  const report = await check(positive);
+  const report = await verify([write(positive)], { numericMode: 'safe-integer', queryTimeoutMs: 15000 });
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['positives', 'quadrupledEvens', 'sum', 'total', 'count']);
 }, 60_000);
 
 test('runs the emitted code on random inputs and agrees with each guarantee', async () => {
-  const report = await compile([write(positive)]);
+  const report = await compile([write(positive)], { numericMode: 'safe-integer', queryTimeoutMs: 15000 });
   expect(report.diagnostics).toEqual([]);
   const { javascript } = report.outputs[0];
   // Fold invariants are erased. The callback body ships unchanged.
@@ -146,7 +147,7 @@ test('finds filter counterexamples at small lengths after the main query times o
   for (const claim of ['result.every(x => x > 1)', 'result.length === 0']) {
     const report = await verify(
       [
-        write(`export function f(xs: readonly number[]): readonly number[]
+        write(`export function f(xs: readonly int[]): readonly int[]
           ensures ${claim};
         { return xs.filter(x => x > 0); }`),
       ],

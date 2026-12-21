@@ -6,7 +6,7 @@ import { verify, verifyWithEvidence } from '../packages/core/src/index.js';
 import { minimumProduct, maximumProduct } from '../packages/core/src/verified-arithmetic.js';
 
 const file = 'packages/core/src/verified-arithmetic.js';
-const options = { approvedContracts: [], requireCertificates: true };
+const options = { numericMode: 'safe-integer' as const, approvedContracts: [], requireCertificates: true };
 
 test('the core arithmetic contracts have checked proofs, including both endpoints', async () => {
   const report = await verifyWithEvidence([file], options);

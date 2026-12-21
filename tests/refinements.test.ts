@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, test, expect } from 'vitest';
@@ -24,6 +24,13 @@ test('refinements are proved at boundaries and erased in the emitted program', a
   expect(javascript + declarations).not.toMatch(/isByte|where/);
   const mod = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
   for (let x = 0; x < 256; x++) expect(mod.brighten(x)).toBe(Math.min(x + 16, 255));
+});
+
+test('the Byte refinement excludes fractional callers under binary64 defaults', async () => {
+  const source = readFileSync('examples/native/byte.rts', 'utf8');
+  const report = await check(source + '\nfunction fractional(): number { return brighten(0.5); }');
+  expect(report.outputs).toEqual([]);
+  expect(report.diagnostics).toMatchObject([{ message: 'Conversion to int requires a safe integer' }]);
 });
 
 test.each([

@@ -1,5 +1,5 @@
 // The array length doubles as the sentinel for an unsuccessful search.
-export function findNonzero(items: readonly bigint[]): number
+export function findNonzero(items: readonly bigint[]): int
   ensures 0 <= result && result <= items.length;
   ensures result === items.length || items[result] !== 0n;
 {
