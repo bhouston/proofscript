@@ -65,9 +65,9 @@ test.each([
 test('@fixed names any number of fields and keeps @fixedXYZ as its legacy alias', async () => {
   const generic = source.replace('@fixedXYZ', '@fixed x y z');
   expect(await check(generic)).toEqual({ verified: ['Scene.translate'], diagnostics: [] });
-  // The named field order decides which argument each field keeps.
+  // The named field order must match the fields the constructor stores.
   expect((await check(generic.replace('@fixed x y z', '@fixed y x z'))).diagnostics[0]?.message).toBe(
-    'Postcondition failed',
+    'A @fixed class constructor must store each argument unchanged in its named field, in order',
   );
   const pair = source
     .replace('constructor(x,y,z){this.x=x;this.y=y;this.z=z;}', 'constructor(x,y){this.x=x;this.y=y;}')
@@ -91,4 +91,46 @@ test('@fixed names any number of fields and keeps @fixedXYZ as its legacy alias'
     expect(report.verified).toEqual([]);
     expect(report.diagnostics[0]?.message).not.toBe('Postcondition failed');
   }
+});
+
+// #209: the checker validates the @fixed constructor and module obligations.
+test('accepts @fixed reads, prototype flags and defaults that follow the obligations', async () => {
+  const ok = source
+    .replace('constructor(x,y,z)', 'static { this.prototype.isPosition = true; }\n  constructor(x = 0,y = 0,z = 0)')
+    .replace('class Scene', 'function size(){return {X: X.x + X.y}.X;}\nclass Scene');
+  expect(await check(ok)).toEqual({ verified: ['Scene.translate'], diagnostics: [] });
+});
+
+test.each([
+  ['class Position {', 'class Base {}\nclass Position extends Base {'],
+  ['constructor(x,y,z){', 'constructor(...x){'],
+  ['constructor(x,y,z){', 'constructor({x},y,z){'],
+  ['constructor(x,y,z){', 'constructor(x,y){'],
+  ['this.z=z;}', '}'],
+  ['this.z=z;}', 'this.z=z;}\n  constructor(){}'],
+  ['this.z=z;}', 'this.z=z;}\n  w = 0;'],
+  ['this.z=z;}', 'this.z=z;}\n  static { this.prototype.x = true; }'],
+  ['this.z=z;}', 'this.z=z;}\n  static { this.prototype.isPosition = 1; }'],
+  ['this.z=z;}', 'this.z=z;}\n  static { this.isPosition = true; }'],
+  ['this.x=x;', 'this.x+=x;'],
+  ['this.x=x;', 'this.x=y;'],
+  ['this.x=x;', 'x;'],
+  ['this.x=x;', 'that.x=x;'],
+  ['this.x=x;', 'this.x=x*1;'],
+  ['class Scene', 'function bad(){X.x++;}\nclass Scene'],
+  ['class Scene', 'function bad(){delete X.x;}\nclass Scene'],
+  ['class Scene', 'function bad(){X.x+=1;}\nclass Scene'],
+  ['class Scene', 'function bad(){X.shift(X);}\nclass Scene'],
+  ['class Scene', 'function bad(){return [X];}\nclass Scene'],
+  ['class Scene', 'function bad(){register(X);}\nclass Scene'],
+  ['class Scene', 'function bad(){this.position.items.push(X);}\nclass Scene'],
+  ['class Scene', 'function bad(){return {X};}\nclass Scene'],
+  ['class Scene', 'function bad(){X();}\nclass Scene'],
+  ['class Scene', 'const y = X.x;\nclass Scene'],
+])('rejects a broken @fixed obligation %s -> %s', async (from, to) => {
+  const code = source.replace(from, to);
+  expect(code).not.toBe(source);
+  const report = await check(code);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(/^A @fixed /);
 });

@@ -162,7 +162,7 @@ class Scene {
   test.each(trusted)('trusted obligation: %s fails at runtime', (_, from, to) => {
     expect(holds(source.replace(from, to))).toBe(false);
   });
-  test.fails.each(trusted)('trusted obligation: %s is rejected', (_, from, to) =>
+  test.each(trusted)('trusted obligation: %s is rejected', (_, from, to) =>
     rejectedAndReplays(source.replace(from, to))(),
   );
 });
