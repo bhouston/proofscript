@@ -581,7 +581,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     }
     if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString' && !call.arguments.length)
       if (!stringType(checker.getTypeAtLocation(access.expression)))
-        fail(node, 'toString() is unsupported. Number to string conversion is not modeled');
+        fail(node, 'toString() is unsupported. Use String(x)');
     if (!stringType(checker.getTypeAtLocation(access.expression))) {
       // Report the unsupported method in `s.split(',')[0]`, not the outer access.
       const inner = access.expression;

@@ -322,7 +322,7 @@ test.each([
   ['s.replace(/a/, "b")', 'Unsupported expression: RegularExpressionLiteral'],
   ['s.replace("a", s)', 'String method replace needs a string literal replacement without $'],
   ['s.at(0) === s ? s : s', 'String method at is unsupported'],
-  ['s.length.toString()', 'toString() is unsupported. Number to string conversion is not modeled'],
+  ['s.length.toString()', 'toString() is unsupported. Use String(x)'],
   ['s.slice()', 'Invalid argument count for String method slice'],
   ['s?.slice(1)', 'Optional chaining on strings is unsupported'],
   ['s.at === s.charAt ? s : s', 'String property at is unsupported'],

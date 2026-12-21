@@ -154,7 +154,7 @@ test.each([
   ['String(true)', 'Boolean to string conversion is unsupported'],
   ['`${s.length > 0}`', 'Boolean to string conversion is unsupported'],
   ["s + (s === '')", 'Boolean to string conversion is unsupported'],
-  ['s.length.toString()', 'toString() is unsupported. Number to string conversion is not modeled'],
+  ['s.length.toString()', 'toString() is unsupported. Use String(x)'],
 ])('rejects %s', async (expr, message) => {
   const result = await check(`export function f(s: string): string { return ${expr}; }`);
   expect(result.verified).toEqual([]);
