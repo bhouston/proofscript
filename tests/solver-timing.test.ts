@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { createVerificationSession, type QueryTiming } from '../packages/core/src/verify.js';
 
 test('reports attempts and reuses completed proofs even with a different trace listener', async () => {
@@ -34,4 +34,19 @@ test('explicit solver budgets apply to main queries and invalidate session reuse
   }
   for (const queryTimeoutMs of [0, -1, 1.5, NaN, Infinity, 2147483648])
     await expect(session.verify(paths, { queryTimeoutMs })).rejects.toThrow('queryTimeoutMs');
+});
+
+test('RATTLESCRIPT_QUERY_TIMEOUT_MS replaces only the default budget', async ({ onTestFinished }) => {
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const paths = ['examples/native/samples.rts'];
+  const budgets = async (queryTimeoutMs?: number) => {
+    const events: QueryTiming[] = [];
+    await createVerificationSession().verify(paths, { queryTimeoutMs, onQuery: (e) => events.push(e) });
+    return events.filter((e) => e.strategy === 'solver').map((e) => e.timeoutMs);
+  };
+  vi.stubEnv('RATTLESCRIPT_QUERY_TIMEOUT_MS', '4321');
+  expect(new Set(await budgets())).toEqual(new Set([4321]));
+  expect(new Set(await budgets(5000))).toEqual(new Set([5000]));
+  vi.stubEnv('RATTLESCRIPT_QUERY_TIMEOUT_MS', 'soon');
+  await expect(createVerificationSession().verify(paths)).rejects.toThrow('RATTLESCRIPT_QUERY_TIMEOUT_MS');
 });

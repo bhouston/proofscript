@@ -152,7 +152,7 @@ function contractSummary(signature: Signature, parsed: Parsed | undefined, name:
 
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
-  /** Millisecond limit per main solver query. Defaults to 3000 or 10000 in isolated mode. */
+  /** Millisecond limit per main solver query. Defaults to `RATTLESCRIPT_QUERY_TIMEOUT_MS` if set, otherwise 3000 or 10000 in isolated mode. */
   queryTimeoutMs?: number;
   /** Optional solver attempt telemetry, including unsuccessful probes. */
   onQuery?: (timing: QueryTiming) => void;
@@ -514,9 +514,13 @@ async function analyze(
     review?: ReviewCase[];
   } = {},
 ): Promise<CompileReport> {
-  const timeout = config.queryTimeoutMs;
+  // The environment variable only replaces the default budget, for slow
+  // machines such as shared CI runners. An explicit option still wins.
+  const fallback = globalThis.process?.env.RATTLESCRIPT_QUERY_TIMEOUT_MS;
+  const timeout = config.queryTimeoutMs ?? (fallback === undefined ? undefined : Number(fallback));
   if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647))
-    throw new Error('Expected queryTimeoutMs in the range 1 to 2147483647');
+    throw new Error('Expected queryTimeoutMs or RATTLESCRIPT_QUERY_TIMEOUT_MS in the range 1 to 2147483647');
+  config = { ...config, queryTimeoutMs: timeout };
   const mode = config.numericMode ?? 'safe-integer';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
   const float64 = mode === 'float64';
