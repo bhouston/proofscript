@@ -52,7 +52,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
   | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod }
-  | { kind: 'math'; method: string; args: Expr[] }
+  // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division.
+  | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
   | { kind: 'call'; name: string; bind?: string; args: Expr[]; callback?: { name: string; loc: Location } }

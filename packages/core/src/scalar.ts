@@ -18,6 +18,8 @@ const binaryOperators = {
   [ts.SyntaxKind.ExclamationEqualsToken]: '!==',
   [ts.SyntaxKind.AmpersandAmpersandToken]: '&&',
   [ts.SyntaxKind.BarBarToken]: '||',
+  [ts.SyntaxKind.GreaterThanGreaterThanToken]: '>>',
+  [ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken]: '>>>',
 } as const;
 
 export interface Typed {
@@ -140,6 +142,12 @@ export function binary(
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
 ): Typed {
+  if (op === '>>' || op === '>>>') {
+    // ToInt32 and ToUint32 are exact on safe integers. Shift counts stay literal.
+    if (a.sort !== 'number' || b.expr.kind !== 'literal' || typeof b.expr.value !== 'number' || b.expr.floating)
+      fail(node, 'Shifts require a safe integer operand and an integer literal count');
+    return { sort: 'number', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
+  }
   let sort = common(a.sort, b.sort, node, fail);
   if (op === '||' && (sort === 'float64' || sort === 'float32')) {
     const left = convert(a, 'float64', leftNode, fail);
