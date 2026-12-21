@@ -94,7 +94,7 @@ test.each([
     }`,
   ],
 ])('infers the invariants of %s', async (name, body) => {
-  const report = await verify([fixture(body)]);
+  const report = await verify([fixture(body)], { numericMode: 'safe-integer' });
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual([name]);
 });
@@ -128,7 +128,7 @@ test.each([
     { 'xs.length': expect.any(String) },
   ],
 ])('rejects a postcondition that only an unchecked candidate would prove', async (body, counterexample) => {
-  const report = await verify([fixture(body)]);
+  const report = await verify([fixture(body)], { numericMode: 'safe-integer' });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics).toEqual([
     expect.objectContaining({
@@ -153,7 +153,7 @@ test('keeps inference within budget on a loop with many accumulators', async () 
   }`);
   let queries = 0;
   const start = performance.now();
-  const report = await verify([file], { onQuery: () => queries++ });
+  const report = await verify([file], { numericMode: 'safe-integer', onQuery: () => queries++ });
   // At most 24 candidates per loop, guessed one template at a time across
   // the locals, and at most 8 rounds per function.
   expect(report.diagnostics).toEqual([]);
