@@ -52,7 +52,7 @@ pnpm rts check examples/scan.ts examples/transfer.ts examples/division.ts
   JavaScript yields `-1n` whole seconds and `-500n` leftover milliseconds.
 
 ```sh
-pnpm rts check examples/count.js
+pnpm rts check examples/count.js examples/search.js
 ```
 
 - [count.js](count.js) counts with `for...of` and searches with a counted
@@ -60,6 +60,9 @@ pnpm rts check examples/count.js
   measure. `entries()` names the index so the invariant can bound the count.
   Remove the invariant and `count++` may overflow, because the verifier
   knows nothing about `count` in an arbitrary iteration.
+- [search.js](search.js) is a binary search over sorted numbers. The
+  midpoint `Math.floor((lo + hi) / 2)` is exact integer division, so the
+  verifier proves it stays in bounds and narrows the search range.
 
 ## Check array callbacks
 
