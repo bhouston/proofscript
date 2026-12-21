@@ -2,6 +2,8 @@
 
 Use ordinary JSDoc types and add one contract expression per line. The verifier checks these comments without changing your JavaScript. No import or build step is needed to run the function.
 
+Use the exact spelling and case of each tag. The CLI exits with code 1 and the Node API returns a diagnostic for likely typos such as `@ensure` at the start of a JSDoc line. This check catches missing letters, swapped adjacent letters, capitalization errors and `@invariants`. Unrelated custom tags remain available.
+
 ## Check a discount
 
 In [discount.js](https://github.com/bhouston/rattlescript/blob/main/examples/discount.js), the price and coupon must be nonnegative. The result must stay between zero and the original price. The last clause also rules out a function that always returns zero for small coupons.
