@@ -10,6 +10,7 @@ import {
   binary as scalarBinary,
   compoundOperator,
   convert as convertScalar,
+  toText,
   type Typed,
 } from './scalar.js';
 import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
@@ -706,10 +707,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     if (ts.isTemplateExpression(node)) {
       let expr: Expr = { kind: 'literal', loc, value: node.head.text };
       for (const span of node.templateSpans) {
-        const part = expression(span.expression, scope);
-        if (part.sort !== 'string')
-          fail(span.expression, 'Template literal parts must be strings. Number to string conversion is not modeled');
-        expr = { kind: 'binary', op: '+', loc, left: expr, right: part.expr };
+        const part = toText(expression(span.expression, scope), span.expression, fail);
+        expr = { kind: 'binary', op: '+', loc, left: expr, right: part };
         expr = { kind: 'binary', op: '+', loc, left: expr, right: { kind: 'literal', loc, value: span.literal.text } };
       }
       return { sort: 'string', expr };
@@ -719,8 +718,18 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       ts.isIdentifier(node.expression) &&
       node.expression.text === 'String' &&
       !signatures.has('String')
-    )
-      fail(node, 'String(x) is unsupported. Number to string conversion is not modeled');
+    ) {
+      const [arg] = node.arguments;
+      if (
+        !checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib ||
+        node.questionDotToken ||
+        node.typeArguments ||
+        node.arguments.length !== 1 ||
+        ts.isSpreadElement(arg!)
+      )
+        fail(node, 'Expected String(x) with the global String and one argument');
+      return { sort: 'string', expr: toText(expression(arg!, scope), arg!, fail) };
+    }
     const access =
       ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
         ? node
@@ -751,7 +760,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     }
     if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString' && !call.arguments.length)
       if (!stringType(checker.getTypeAtLocation(access.expression)))
-        fail(node, 'toString() is unsupported. Number to string conversion is not modeled');
+        fail(node, 'toString() is unsupported. Use String(x)');
     if (!stringType(checker.getTypeAtLocation(access.expression))) {
       // Report the unsupported method in `s.split(',')[0]`, not the outer access.
       const inner = access.expression;
