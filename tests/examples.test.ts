@@ -5,7 +5,13 @@ import { expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 test('verifies the TypeScript and JSDoc examples together', async () => {
-  const report = await verify(['examples/clamp.ts', 'examples/refund.js', 'examples/blend.ts', 'examples/count.js']);
+  const report = await verify([
+    'examples/clamp.ts',
+    'examples/refund.js',
+    'examples/blend.ts',
+    'examples/count.js',
+    'examples/truncate.js',
+  ]);
 
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual([
@@ -15,6 +21,7 @@ test('verifies the TypeScript and JSDoc examples together', async () => {
     'limitOffset',
     'multiplyChannels',
     'refund',
+    'truncate',
   ]);
 }, 30_000);
 
