@@ -65,3 +65,11 @@ test('one owner cannot declare two different storage fields', () => {
     'Conflicting matrix storage fields',
   );
 });
+
+test('a numeric array parameter outside the modeled objects declares nothing', () => {
+  const fn = statement('/** @param {Array<number>} xs */\nfunction f(xs) {}');
+  if (!ts.isFunctionDeclaration(fn)) throw Error('Expected a function');
+  const storage = new MatrixStorage(fn.parameters);
+  expect(storage.isArray('xs')).toBe(true);
+  expect(storage.declare(expression('xs.length === 2'), new Set(), () => true)).toBe(false);
+});
