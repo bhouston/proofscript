@@ -148,6 +148,7 @@ test('top-level constants inline their closed initializer in each numeric mode',
 test.each([
   ['let K = 1;', 'Only top-level const declarations are supported'],
   ['const K = 4n / 0n;', 'Top-level constants need a closed initializer'],
+  ['const K = Math.random();', 'Top-level constants need a closed initializer'],
   ['function g(): number { return 1; }\nconst K = g();', 'Top-level constants need a closed initializer'],
   ['const K: Uint8Array = new Uint8Array(1);', 'Top-level constants need a closed initializer'],
 ])('rejects the top-level %s', async (decl, message) => {

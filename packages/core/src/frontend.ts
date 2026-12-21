@@ -173,6 +173,10 @@ function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constan
       !node.expression.questionDotToken &&
       node.expression.expression.getText() === 'Math' &&
       global(node.expression.expression) &&
+      // Deterministic functions only: inlining repeats the call at every use.
+      ['abs', 'sign', 'min', 'max', 'floor', 'ceil', 'round', 'trunc', 'fround', 'imul', 'clz32', 'sqrt'].includes(
+        node.expression.name.text,
+      ) &&
       node.arguments.every(recurse)
     );
   return false;
