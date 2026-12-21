@@ -10,14 +10,16 @@ const type = (node: ts.TypeNode) => node.getText().replace(/\s+/g, ' ');
 
 export function classesAsJavaScript(
   source: ts.SourceFile,
-): { text: string; origin: (offset: number) => number } | { unsupported: ts.Node } | undefined {
+): { text: string; origin: (offset: number) => number } | { unsupported: ts.Node } {
   const classes = source.statements.filter(contractClass);
-  if (!classes.length) return;
-  // An optional field or parameter may be undefined, unlike its JSDoc type.
+  // An optional field or parameter may be undefined, unlike its JSDoc type, and
+  // a parameter property declares a field that JavaScript would not.
   for (const cls of classes)
     for (const member of cls.members) {
       const optional = [member, ...(ts.isFunctionLike(member) ? member.parameters : [])].find(
-        (node) => (ts.isPropertyDeclaration(node) || ts.isParameter(node)) && node.questionToken,
+        (node) =>
+          ((ts.isPropertyDeclaration(node) || ts.isParameter(node)) && node.questionToken) ||
+          ts.isParameterPropertyDeclaration(node, member),
       );
       if (optional) return { unsupported: optional };
     }
@@ -26,7 +28,6 @@ export function classesAsJavaScript(
   const remove = (node: ts.Node, from = node.getStart()) => edits.push({ start: from, end: node.end, text: '' });
   // Add tags to the last JSDoc block, or create one before the declaration.
   function document(node: ts.Node, tags: string[]) {
-    if (!tags.length) return;
     const doc = ts.getJSDocCommentsAndTags(node).filter(ts.isJSDoc).at(-1);
     const lines = tags.map((t) => ' * ' + t + '\n').join('');
     if (doc) edits.push({ start: doc.end - 2, end: doc.end - 2, text: '\n' + lines + ' ' });
@@ -41,7 +42,7 @@ export function classesAsJavaScript(
     ts.SyntaxKind.AbstractKeyword,
   ]);
   function modifiers(node: ts.Node) {
-    for (const m of ts.canHaveModifiers(node) ? (ts.getModifiers(node) ?? []) : [])
+    for (const m of ts.getModifiers(node as ts.HasModifiers) ?? [])
       if (typeOnly.has(m.kind)) edits.push({ start: m.getStart(), end: m.end, text: '' });
   }
   for (const cls of classes) {
@@ -62,12 +63,11 @@ export function classesAsJavaScript(
       if (!ts.isMethodDeclaration(member) && !ts.isConstructorDeclaration(member) && !ts.isAccessor(member)) continue;
       const tags: string[] = [];
       for (const param of member.parameters) {
-        modifiers(param);
         if (!param.type) continue;
         tags.push('@param {' + type(param.type) + '} ' + param.name.getText());
         remove(param.type, param.type.getFullStart() - 1);
       }
-      if (member.type && !ts.isSetAccessor(member)) {
+      if (member.type) {
         tags.push('@returns {' + type(member.type) + '}');
         remove(member.type, member.type.getFullStart() - 1);
       }
@@ -75,12 +75,13 @@ export function classesAsJavaScript(
     }
   }
   edits.sort((a, b) => a.start - b.start || a.end - b.end);
-  const segments: { from: number; to: number; origin: number }[] = [];
+  // Copied text maps offset by offset; inserted text maps to where it was inserted.
+  const segments: { from: number; origin: number; span: number }[] = [];
   let text = '';
   for (const cls of classes) {
     let cursor = cls.getFullStart();
     const append = (chunk: string, origin: number, copied: boolean) => {
-      segments.push({ from: text.length, to: text.length + chunk.length, origin: copied ? origin : -origin - 1 });
+      segments.push({ from: text.length, origin, span: copied ? chunk.length : 0 });
       text += chunk;
     };
     for (const edit of edits) {
@@ -94,8 +95,8 @@ export function classesAsJavaScript(
   return {
     text,
     origin(offset: number) {
-      const segment = segments.find((s) => offset < s.to) ?? segments.at(-1)!;
-      return segment.origin >= 0 ? segment.origin + offset - segment.from : -segment.origin - 1;
+      const segment = segments.findLast((s) => s.from <= offset)!;
+      return segment.origin + Math.min(offset - segment.from, segment.span);
     },
   };
 }

@@ -2,7 +2,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import {
+  type ContractSummary,
+  verify,
+  verifyWithAssumptions,
+  verifyWithEvidence,
+  verifyWithTests,
+} from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-classes-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -116,6 +122,7 @@ test.each([
   ['a cast', 'return this.count;', 'return this.count as int;'],
   ['an optional field', 'count: int = 0;', 'count?: int = 0;'],
   ['an optional parameter', 'increment(step: int)', 'increment(step?: int)'],
+  ['a parameter property', 'count: int = 0;', 'count: int = 0;\n  constructor(private seed: int) {}'],
 ])(
   'TypeScript classes with %s are rejected',
   async (_, before, after) => {
@@ -125,3 +132,56 @@ test.each([
   },
   60_000,
 );
+
+const bag = `import type { int } from '@rattlescript/core';
+/** @invariant 0 <= this.n */
+export class Bag {
+  /** Number of items. */
+  public n: int = 0;
+  label!: string;
+  /** @ensures result === this.n */
+  size(): int {
+    return this.n;
+  }
+  /**
+   * @requires this.n < 1000
+   * @ensures this.n === old(this.n) + 1
+   */
+  bump(): int {
+    this.n += 1;
+    return this.n;
+  }
+}
+/** @invariant 0 <= this.v && this.v <= 10 */
+export class Cell {
+  v: int = 0;
+  /**
+   * @requires 0 <= k && k <= 10 - this.v
+   * @ensures this.v === old(this.v) + k
+   */
+  add(k: int): int {
+    this.v += k;
+    return this.v;
+  }
+}
+`;
+
+test('TypeScript rewriting keeps JSDoc, drops TypeScript-only syntax and reports through every API', async () => {
+  const file = save(bag, 'ts');
+  const names = ['Bag.bump', 'Bag.constructor', 'Bag.size', 'Cell.add', 'Cell.constructor'];
+  const summaries: ContractSummary[] = [];
+  const report = await verify([file], { numericMode: 'safe-integer', onSummary: (s) => summaries.push(s) });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified.toSorted()).toEqual(names);
+  expect(summaries.find((s) => s.name === 'Cell.constructor')).toMatchObject({ postconditions: 1 });
+  const { assumptions } = await verifyWithAssumptions([file]);
+  expect(assumptions.length).toBeGreaterThan(0);
+  expect(assumptions.every((a) => a.file === file)).toBe(true);
+  const { evidence } = await verifyWithEvidence([file]);
+  expect(evidence.map((e) => e.name).toSorted()).toEqual(names);
+  expect(evidence.every((e) => e.file === file && e.goals.every((g) => g.file === file))).toBe(true);
+  const broken = save(bag.replace('k <= 10 - this.v', 'k <= 10'), 'ts');
+  const generated = await verifyWithTests([broken], join(dir, 'bag.test.js'));
+  expect(generated.diagnostics).toMatchObject([{ file: broken, line: 25 }]);
+  expect(generated.generation.reasons.map((r) => r.diagnostic)).toEqual(generated.generation.reasons.length ? [0] : []);
+}, 120_000);

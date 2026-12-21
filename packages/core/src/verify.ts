@@ -785,10 +785,10 @@ async function analyze(
       continue;
     }
     const source = program.getSourceFile(file)!;
-    const rewritten = classesAsJavaScript(source)!;
+    const rewritten = classesAsJavaScript(source);
     if ('unsupported' in rewritten) {
       const { line, character } = source.getLineAndCharacterOfPosition(rewritten.unsupported.getStart());
-      const message = 'Optional fields and parameters are unsupported in checked classes';
+      const message = 'Optional members and parameter properties are unsupported in checked classes';
       report.diagnostics.push({ file, line: line + 1, column: character + 1, message });
       continue;
     }
