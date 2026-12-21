@@ -76,7 +76,7 @@ function primitive(type: ts.Type, node: ts.Node): Sort {
   let found = name && !name.startsWith('__') ? ', found ' + name : '';
   if (name === 'Map' || name === 'Set' || name === 'ReadonlyMap' || name === 'ReadonlySet')
     found = ts.isParameter(node)
-      ? ', found ' + name + '. Use ReadonlyMap or ReadonlySet with scalar type arguments'
+      ? ', found ' + name + '. Write ReadonlyMap<K, V> or ReadonlySet<K> directly, without an alias'
       : ', found ' + name + '. Map and Set results are unsupported';
   else if (name === 'Array' || name === 'ReadonlyArray')
     found = ts.isFunctionDeclaration(node)
@@ -886,8 +886,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
     ) {
       const call = ts.isNonNullExpression(inner) ? inner.expression : inner.left;
-      const read =
-        ts.isCallExpression(call) && collectionRead(call, scope, ts.isNonNullExpression(inner) ? null! : inner.right);
+      const read = collectionRead(call, scope, ts.isNonNullExpression(inner) ? null! : inner.right);
       if (read) return read;
     }
     const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope), fail);
@@ -1621,8 +1620,9 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     const arity = { set: 2, add: 1, delete: 1, clear: 0 }[method];
     // Reports iteration and other unsupported methods with a specific message.
     if (arity === undefined) collectionRead(call, scope);
-    if (arity === undefined || (method === 'set' && !value) || (method === 'add' && value)) return;
-    if (!collections.has(name)) fail(call, 'Only a local Map or Set created with new in this function can be changed');
+    // TypeScript rejects mutation of a readonly parameter, so only locals remain.
+    if (arity === undefined || !collections.has(name) || (method === 'set' && !value) || (method === 'add' && value))
+      return;
     if (call.questionDotToken || callee.questionDotToken || call.arguments.length !== arity)
       fail(call, `Expected ${name}.${method}(${['key', 'value'].slice(0, arity).join(', ')})`);
     const [k, v] = call.arguments;
@@ -1639,19 +1639,24 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
   }
 
   // A Map or Set read: `m.has(k)`, `m.get(k)!` or `m.get(k) ?? fallback`.
-  function collectionRead(node: ts.CallExpression, scope: Scope, fallback?: ts.Expression): Typed | undefined {
-    const callee = node.expression;
-    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
-    const name = callee.expression.text;
-    const sort = scope.get(name);
-    if (!isCollection(sort)) return;
+  function collectionRead(node: ts.Expression, scope: Scope, fallback?: ts.Expression): Typed | undefined {
+    const callee = ts.isCallExpression(node) ? node.expression : node;
+    const receiver = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
+    const sort = ts.isIdentifier(receiver) ? scope.get(receiver.text) : undefined;
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(callee) || !isCollection(sort)) return;
+    const name = (receiver as ts.Identifier).text;
     const method = callee.name.text;
     const { key, value } = collectionParts(sort);
     const loc = location(node);
-    if (['forEach', 'keys', 'values', 'entries'].includes(method))
-      fail(node, 'Iterating a Map or Set is unsupported because insertion order is not modeled');
-    if (['set', 'add', 'delete', 'clear'].includes(method)) fail(node, `Call ${method} only as a statement`);
-    if (method !== 'has' && (method !== 'get' || !value)) fail(node, 'Unsupported Map or Set method ' + method);
+    if (method !== 'has' && (method !== 'get' || !value))
+      fail(
+        node,
+        ['forEach', 'keys', 'values', 'entries'].includes(method)
+          ? 'Iterating a Map or Set is unsupported because insertion order is not modeled'
+          : ['set', 'add', 'delete', 'clear'].includes(method)
+            ? `Call ${method} only as a statement`
+            : 'Unsupported Map or Set method ' + method,
+      );
     if (node.questionDotToken || callee.questionDotToken || node.arguments.length !== 1)
       fail(node, `Expected ${name}.${method}(key)`);
     const k = expected(node.arguments[0]!, scope, key);

@@ -124,6 +124,10 @@ export function floats(m: ReadonlyMap<string, number>, k: string): boolean
   return Object.is(x, m.get(k)!);
 }
 
+export function singles(m: ReadonlyMap<string, float32>, k: string): float32 {
+  return m.get(k) ?? 0;
+}
+
 export function widened(m: ReadonlyMap<number, string>, i: int): boolean
   requires m.has(i);
   ensures result;
@@ -179,6 +183,7 @@ export function caller(k: string, v: int): int
     'integerZeros',
     'lookup',
     'present',
+    'singles',
     'widened',
     'zeros',
   ]);
@@ -334,6 +339,9 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
     ["export function f(m: ReadonlyMap<string, int>): int { return m['size']; }", 'supports only size, has, get'],
     ['export function f(m: ReadonlyMap<string, int>, k: string): int { m.has(k); return 0; }', 'Unsupported statement'],
     ['export function f(x: int): int { return x!; }', 'Unsupported expression'],
+    ['export function f(): int { const s = new Set(); return s.size; }', 'Annotate the element type'],
+    ['export function f(): int { const d = new Date(); return 0; }', 'Unsupported expression'],
+    ['export function f(m: globalThis.ReadonlyMap<string, int>): int { return m.size; }', 'without an alias'],
     [
       'export function f(m: ReadonlyMap<string, int>, k: string): int { return m?.get(k) ?? 0; }',
       'Expected m.get(key)',

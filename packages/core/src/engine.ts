@@ -1201,11 +1201,6 @@ class Execution {
         return this.reduce(e, env, path);
       case 'array':
       case 'elements':
-      case 'fresh':
-      case 'push':
-      case 'store':
-      case 'collection':
-      case 'update':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
         return { sort: 'number', z: (env.get(e.name) as Coll).z };
@@ -1225,6 +1220,9 @@ class Execution {
         // `??` evaluates the fallback only for a missing key.
         return select(this.ctx, present, value, evaluate(e.fallback, path.and(present.not())), loc);
       }
+      // Local array and collection updates are statements, handled by `block`.
+      default:
+        throw new Unsupported(loc, 'Expected a local array statement');
     }
   }
 
