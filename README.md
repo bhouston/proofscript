@@ -45,7 +45,7 @@ Without the final `@ensures`, returning the full price for a coupon worth exactl
 
 ## RattleScript modules (`.rts`)
 
-Write clauses directly before the function body in [discount.rts](examples/native/discount.rts). A successful build emits JavaScript and TypeScript declarations with proof clauses erased. The emitted code performs no runtime checks for those clauses.
+Write clauses directly before the function body in [discount.rts](examples/native/discount.rts). By default, a successful build emits JavaScript and TypeScript declarations with proof clauses erased. The emitted code performs no runtime checks for those clauses. Use [checked exports](packages/docs/docs/rts.md#validate-callers-of-a-native-module) to validate arguments and preconditions at runtime.
 
 ```ts
 export function discount(price: bigint, coupon: bigint): bigint
