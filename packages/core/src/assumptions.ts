@@ -13,16 +13,26 @@ export interface TrustedDeclaration extends Location {
   declaration: string;
 }
 
-/** Conservative inventory of inputs to a successful proof, including transitive dependencies. */
-export interface Assumptions extends Location {
-  /** Verified function or method. */
-  name: string;
-  /** Whole-module analysis or an isolated JavaScript projection. */
-  scope: 'module' | 'isolated';
+export interface NumericAssumptions {
   /** Effective numeric policy for this function. */
   numericMode: 'mixed' | 'float64' | 'safe-integer';
   /** Interpretation of an unqualified number in this function. */
   defaultNumber: 'float64' | 'safe-integer';
+}
+
+export function numericAssumptions(policy: Signature['policy']): NumericAssumptions {
+  return {
+    numericMode: policy.mixed ? 'mixed' : policy.floating ? 'float64' : 'safe-integer',
+    defaultNumber: policy.defaultSort === 'number' ? 'safe-integer' : 'float64',
+  };
+}
+
+/** Conservative inventory of inputs to a successful proof, including transitive dependencies. */
+export interface Assumptions extends Location, NumericAssumptions {
+  /** Verified function or method. */
+  name: string;
+  /** Whole-module analysis or an isolated JavaScript projection. */
+  scope: 'module' | 'isolated';
   /** Lowered input names and types, including any density and stability assumptions. */
   parameters: {
     /** Name in the lowered function signature. */
@@ -131,8 +141,7 @@ export function collectAssumptions(
       ...(permissions && { permissions }),
       name,
       scope: isolated ? 'isolated' : 'module',
-      numericMode: policy.mixed ? 'mixed' : policy.floating ? 'float64' : 'safe-integer',
-      defaultNumber: policy.defaultSort === 'number' ? 'safe-integer' : 'float64',
+      ...numericAssumptions(policy),
       parameters: [
         ...(fn.callback
           ? [{ name: fn.callback, sort: fn.callbackContext ? 'GrowingStep<T>' : 'IncreasingBigInt' }]

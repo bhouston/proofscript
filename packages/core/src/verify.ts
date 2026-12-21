@@ -4,7 +4,13 @@ export type { PropertyProposal, PropertySuggester, PropertySuggesterInput, Prope
 export { writeSpanSuggester } from './properties.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { MethodFields } from './field-access.js';
-import { declarationIndex, collectAssumptions, type Assumptions } from './assumptions.js';
+import {
+  declarationIndex,
+  collectAssumptions,
+  numericAssumptions,
+  type Assumptions,
+  type NumericAssumptions,
+} from './assumptions.js';
 import { ProofTape, type LinearProof } from './certificates.js';
 export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
 import { ProofPass } from './incremental.js';
@@ -102,7 +108,7 @@ export interface QueryTiming extends Location {
 }
 
 /** Source clauses for a successful check. Counts are independent of solver queries and return paths. */
-export interface ContractSummary extends Location {
+export interface ContractSummary extends Location, NumericAssumptions {
   /** Display name, qualified for isolated methods. */
   name: string;
   /** Explicit requires clauses, excluding parameter refinements. */
@@ -130,6 +136,7 @@ function contractSummary(signature: Signature, parsed: Parsed | undefined, name:
     line: loc.line,
     column: loc.column,
     name,
+    ...numericAssumptions(signature.policy),
     preconditions: tags?.filter((t) => t.tagName.text === 'requires').length ?? signature.preconditions,
     postconditions: guarantees?.length ?? explicit.length,
     trivialPostconditions: guarantees
