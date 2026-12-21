@@ -101,6 +101,29 @@ export function positives(xs: readonly int[]): readonly int[]
   return r;
 }
 
+spec function allSmall(a: readonly int[]): boolean {
+  return a.every((x) => x < 10);
+}
+
+export function small(n: int): readonly int[]
+  requires 0 <= n && n <= 1000;
+  ensures result.every((x) => x < 10);
+{
+  const r: int[] = [];
+  for (let i = 0; i < n; i++)
+    invariant 0 <= i && i <= n && r.length === i && allSmall(r);
+  {
+    r.push(i % 10);
+  }
+  return r;
+}
+
+export function sum(a: bigint, b: bigint): bigint {
+  const r = [a];
+  r.push(b);
+  return r.reduce((acc, x) => acc + x, 0n);
+}
+
 export function doubled(n: int): readonly int[]
   requires 0 <= n && n <= 1000;
   ensures result.length === n && result.every((x, i) => x === 2 * i);
@@ -122,7 +145,7 @@ export function doubled(n: int): readonly int[]
   return r;
 }`);
   expect(report.diagnostics).toEqual([]);
-  expect(report.verified.toSorted()).toEqual(['doubled', 'evens', 'positives', 'swap']);
+  expect(report.verified.toSorted()).toEqual(['allSmall', 'doubled', 'evens', 'positives', 'small', 'sum', 'swap']);
 }, 120_000);
 
 test('TypeScript code and binary64 arrays, including NaN and -0, can be built with push', async () => {
@@ -257,6 +280,12 @@ test('mutation that could be observed through another reference is rejected', as
     ],
     ['export function g(): readonly int[] { const r = [1]; r.push(...[2]); return r; }', 'Spread arguments'],
     ['export function g(): readonly int[] { const r = [1]; r.pop(); return r; }', 'Unsupported array method pop'],
+    ['export function g(): int { [0].push(1); return 0; }', 'push is supported only on a local array'],
+    [
+      'export function g(xs: readonly int[]): readonly int[] { const r = [...xs]; r.push(1); return r; }',
+      'Expected a dense array literal without spreads',
+    ],
+    ['export function g(): int { const r = []; r.push(1); return r.length; }', 'Annotate the element type'],
   ];
   for (const [source, message] of cases) {
     const found = await messages(source);

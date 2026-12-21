@@ -74,6 +74,29 @@ function minusZero(value: IntegerTerm) {
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
 }
+// Math.floor/ceil/trunc(a / b) for safe integers a and nonzero b equals the
+// mathematical rounding of the real quotient q = a / b. If q is an integer,
+// |q| <= |a| < 2^53 so binary64 represents it. Otherwise q lies at distance at
+// least 1 / |b| from every integer, while rounding to nearest moves it by at
+// most |q| * 2^-53 = |a| / |b| * 2^-53 < 1 / |b|, so it never reaches an integer.
+// Math.round also needs exactness at half integers, so the frontend limits it
+// to power-of-two divisors, where binary64 division is exact.
+function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: IntegerTerm): IntegerTerm {
+  // SMT div rounds toward -infinity for a positive divisor.
+  const floor = (x: Arith, y: Arith) => ctx.If(y.gt(0), x.div(y), x.neg().div(y.neg()));
+  const down = floor(a.z, b.z);
+  const up = floor(a.z.neg(), b.z).neg();
+  const z =
+    method === 'floor'
+      ? down
+      : method === 'ceil'
+        ? up
+        : method === 'trunc'
+          ? ctx.If(a.z.lt(0).xor(b.z.lt(0)), up, down)
+          : floor(a.z.mul(2).add(b.z), b.z.mul(2));
+  // A zero result is -0 exactly when the quotient is negative or -0.
+  return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a).xor(signed(b))) };
+}
 type Env = Map<string, Term | Cells | Coll>;
 // A dense array value: its length and a pure read for any in-bounds index.
 type ArrayValue = { length: Arith; sort: 'number' | 'bigint' | 'float64' | 'float32'; read: (index: Arith) => Term };
@@ -306,11 +329,10 @@ class Execution {
     return local?.sort === 'cells' ? this.view(local) : this.arrays.get(name);
   }
 
-  // Write one element of a local array. Stored numbers are already safe
-  // integers, so the projection in `view` returns them unchanged.
-  private write(cells: Cells, index: Arith, value: Term, loc: Location): Cells {
-    const sort = this.termSort(cells.elem.slice(0, -2) as Sort);
-    if (value.sort !== sort) throw new Unsupported(loc, 'Incorrect array element type');
+  // Write one element of a local array. The frontend converts the value to
+  // the element sort. Stored numbers are already safe integers, so the
+  // projection in `view` returns them unchanged.
+  private write(cells: Cells, index: Arith, value: Term): Cells {
     return {
       ...cells,
       values: cells.values.store(index, value.z as Arith),
@@ -604,43 +626,35 @@ class Execution {
   private mutate(e: Expr, env: Env, path: Bool): Cells {
     const { loc } = e;
     const evaluate = (x: Expr) => this.expr(x, env, path);
-    switch (e.kind) {
-      case 'fresh': {
-        let cells = this.freshCells(e.sort, 'fresh' + this.fresh++, this.ctx.Int.val(e.values.length));
-        e.values.forEach((x, i) => (cells = this.write(cells, this.ctx.Int.val(i), evaluate(x), x.loc)));
-        return cells;
-      }
-      case 'push': {
-        let cells = env.get(e.name);
-        if (cells?.sort !== 'cells') throw new Unsupported(loc, 'Expected a local array');
-        // JavaScript evaluates every argument before writing any element.
-        const values = e.values.map((x) => evaluate(x));
-        for (const value of values) {
-          this.queries.push({
-            loc,
-            message: 'Array length may exceed 2^32 - 1',
-            formula: path.and(cells.z.ge(maxLength)),
-          });
-          cells = this.write(cells, cells.z, value, loc);
-          cells = { ...cells, z: cells.z.add(1) };
-        }
-        return cells;
-      }
-      case 'store': {
-        const cells = env.get(e.name);
-        if (cells?.sort !== 'cells') throw new Unsupported(loc, 'Expected a local array');
-        const index = evaluate(e.index);
-        if (index.sort !== 'number') throw new Unsupported(loc, 'Expected number index');
-        const value = evaluate(e.value);
+    if (e.kind === 'fresh') {
+      let cells = this.freshCells(e.sort, 'fresh' + this.fresh++, this.ctx.Int.val(e.values.length));
+      e.values.forEach((x, i) => (cells = this.write(cells, this.ctx.Int.val(i), evaluate(x))));
+      return cells;
+    }
+    const { name } = e as Extract<Expr, { kind: 'push' | 'store' }>;
+    let cells = env.get(name) as Cells;
+    if (e.kind === 'push') {
+      // JavaScript evaluates every argument before writing any element.
+      const values = e.values.map((x) => evaluate(x));
+      for (const value of values) {
         this.queries.push({
           loc,
-          message: 'Array index out of bounds',
-          formula: path.and(index.z.lt(0).or(index.z.ge(cells.z))),
+          message: 'Array length may exceed 2^32 - 1',
+          formula: path.and(cells.z.ge(maxLength)),
         });
-        return this.write(cells, index.z, value, loc);
+        cells = { ...this.write(cells, cells.z, value), z: cells.z.add(1) };
       }
+      return cells;
     }
-    throw new Unsupported(loc, 'Expected a local array statement');
+    const { index, value } = e as Extract<Expr, { kind: 'store' }>;
+    const at = evaluate(index).z as Arith;
+    const stored = evaluate(value);
+    this.queries.push({
+      loc,
+      message: 'Array index out of bounds',
+      formula: path.and(at.lt(0).or(at.ge(cells.z))),
+    });
+    return this.write(cells, at, stored);
   }
 
   private update(e: Expr, env: Env, path: Bool): Coll {
@@ -953,6 +967,14 @@ class Execution {
                     .and(signed(a).xor(signed(b)))
                 : undefined,
             );
+          case '>>':
+          case '>>>': {
+            // The frontend requires a literal count; JavaScript uses its low five bits.
+            const shift = 2 ** (Number((e.right as { value: number }).value) & 31);
+            const word = a.z.mod(2 ** 32);
+            const value = e.op === '>>>' ? word : this.ctx.If(word.ge(2 ** 31), word.sub(2 ** 32), word);
+            return { sort: 'number', z: value.div(shift) };
+          }
           case '/':
           case '%': {
             if (
@@ -992,6 +1014,14 @@ class Execution {
             return bool(fp.classify(e.method, value));
           }
           return bool(this.ctx.Bool.val(value.sort === 'number' && e.method !== 'isNaN'));
+        }
+        const quotient = e.args[0];
+        if (e.quotient && quotient?.kind === 'binary') {
+          const a = evaluate(quotient.left);
+          const b = evaluate(quotient.right);
+          if (a.sort !== 'number' || b.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
+          this.queries.push({ loc: quotient.loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+          return integerQuotient(this.ctx, e.method, a, b);
         }
         const terms = e.args.map((arg) => evaluate(arg));
         if (terms[0]?.sort === 'float64') {
@@ -1166,13 +1196,12 @@ class Execution {
         return this.reduce(e, env, path);
       case 'array':
       case 'elements':
-        throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'fresh':
       case 'push':
       case 'store':
       case 'collection':
       case 'update':
-        throw new Unsupported(loc, 'Expected a local array statement');
+        throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
         return { sort: 'number', z: (env.get(e.name) as Coll).z };
       case 'has': {
@@ -1468,11 +1497,7 @@ class Execution {
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (isArray(sort)) return;
-      if (arg.sort === 'collection') {
-        env.set(name, arg);
-        return;
-      }
-      if (arg.sort !== this.termSort(sort)) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
+      if (!isCollection(sort) && arg.sort !== this.termSort(sort)) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
     path = this.preconditions(fn, env, path, call);

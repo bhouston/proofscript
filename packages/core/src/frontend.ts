@@ -1045,9 +1045,20 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         const args = [expression(node.arguments[0]!, scope).expr];
         return { sort: 'boolean', expr: { kind: 'math', loc, method, args } };
       }
+      let quotient = node.arguments[0];
+      while (quotient && ts.isParenthesizedExpression(quotient)) quotient = quotient.expression;
+      const rounding = ['floor', 'ceil', 'trunc', 'round'].includes(method);
+      const division =
+        rounding &&
+        node.arguments.length === 1 &&
+        ts.isBinaryExpression(quotient) &&
+        quotient.operatorToken.kind === ts.SyntaxKind.SlashToken
+          ? quotient
+          : undefined;
       if (
         name === 'Math' &&
         (libs.get('Math')?.intrinsics?.has(method) ||
+          division ||
           (mixed && ['abs', 'sign', 'min', 'max', 'fround', 'round', 'trunc', 'floor', 'ceil'].includes(method)))
       ) {
         const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
@@ -1057,6 +1068,40 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         const arity = method === 'imul' ? 2 : 1;
         if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
           fail(node, 'Invalid argument count for Math.' + method);
+        if (division) {
+          // Rounding the binary64 quotient of two safe integers is exact for
+          // floor, ceil and trunc. Round needs an exact quotient, so the
+          // divisor must be a power of two. See integerQuotient in engine.ts.
+          const left = expression(division.left, scope);
+          const right = expression(division.right, scope);
+          const divisor = Number(ts.isNumericLiteral(division.right) ? division.right.text : NaN);
+          if (
+            left.sort === 'number' &&
+            right.sort === 'number' &&
+            (method !== 'round' || (Number.isSafeInteger(divisor) && divisor > 0 && (divisor & (divisor - 1)) === 0))
+          ) {
+            const args: Expr[] = [
+              { kind: 'binary', loc: location(division), op: '/', left: left.expr, right: right.expr },
+            ];
+            return { sort: 'number', expr: { kind: 'math', loc, method, args, quotient: true } };
+          }
+          const value = scalarBinary(
+            division,
+            location(division),
+            '/',
+            division.left,
+            left,
+            division.right,
+            right,
+            float64,
+            mixed,
+            fail,
+          );
+          return {
+            sort: 'float64',
+            expr: { kind: 'math', loc, method, args: [convertScalar(value, 'float64', division, fail)] },
+          };
+        }
         const operands = node.arguments.map((arg) => expression(arg, scope));
         const floating =
           method === 'fround' || operands.some((value) => value.sort === 'float64' || value.sort === 'float32');
@@ -1610,8 +1655,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
   // `const r: number[] = []` or `let r = [a, b]` that the body later mutates.
   function local(d: ts.VariableDeclaration, scope: Scope): Stmt[] {
     const name = (d.name as ts.Identifier).text;
-    let init = d.initializer!;
-    while (ts.isParenthesizedExpression(init)) init = init.expression;
+    const init = d.initializer!;
     if (!ts.isArrayLiteralExpression(init))
       fail(d, 'Only an array literal assigned to a local can be mutated with push or index assignment');
     const values = init.elements.map((e) => {

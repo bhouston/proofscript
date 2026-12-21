@@ -18,6 +18,8 @@ const binaryOperators = {
   [ts.SyntaxKind.ExclamationEqualsToken]: '!==',
   [ts.SyntaxKind.AmpersandAmpersandToken]: '&&',
   [ts.SyntaxKind.BarBarToken]: '||',
+  [ts.SyntaxKind.GreaterThanGreaterThanToken]: '>>',
+  [ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken]: '>>>',
 } as const;
 
 export interface Typed {
@@ -93,7 +95,7 @@ export function scalar(
       fail(
         node.operatorToken,
         `Unsupported binary operator ${token}` +
-          (['&', '|', '^', '<<', '>>>'].includes(token) ? '. Bitwise operators require --isolated' : ''),
+          (['&', '|', '^', '<<'].includes(token) ? '. Bitwise operators require --isolated' : ''),
       );
     }
     return binary(
@@ -147,6 +149,12 @@ export function binary(
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
 ): Typed {
+  if (op === '>>' || op === '>>>') {
+    // ToInt32 and ToUint32 are exact on safe integers. Shift counts stay literal.
+    if (a.sort !== 'number' || b.expr.kind !== 'literal' || typeof b.expr.value !== 'number' || b.expr.floating)
+      fail(node, 'Shifts require a safe integer operand and an integer literal count');
+    return { sort: 'number', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
+  }
   if (op === '+' && (a.sort === 'string') !== (b.sort === 'string'))
     fail(node, 'String concatenation needs two strings. Number to string conversion is not modeled');
   let sort = common(a.sort, b.sort, node, fail);
