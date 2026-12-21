@@ -62,7 +62,7 @@ test.each([
   ['function f(a:number):number{return a.length;}', 'Expected a readonly array parameter'],
   ['function f():number{return missing;}', 'Unknown or unsupported variable'],
   ['function f():void{let x=0;let y=0;y=x++;}', 'Unsupported expression: PostfixUnaryExpression'],
-  ['function f():void{while(true) return;}', 'Unsupported while without a block'],
+  ['function f():void{while(true) return;}', 'Unsupported loop'],
   ['function f():void{while(true){invariant();}}', 'Expected one loop annotation argument'],
   ['function f():void{while(true){decreases(1); invariant(true);}}', 'Put invariants before decreases'],
   ['function f():void{requires();}', 'Expected one contract argument'],
