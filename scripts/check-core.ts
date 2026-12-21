@@ -1,7 +1,8 @@
 import { deepStrictEqual, ok } from 'node:assert/strict';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import ts from 'typescript';
-import { verifyWithEvidence, type Options } from '@rattlescript/core';
+import { verifyWithEvidence, type GoalEvidence, type Options } from '@rattlescript/core';
+import { replayFeasibility, witnesses, type Witness } from './replay-feasibility.js';
 
 const certificatePolicy: Options = { approvedContracts: [], requireCertificates: true };
 const modules: Record<string, Options> = {
@@ -25,6 +26,8 @@ const proofs: {
   mode: string;
   trusted: string[];
   queries: number;
+  goals: (GoalEvidence & { witness?: Witness })[];
+  checks: { linear: number; replayedSat: number; solverOnly: number };
   certified: boolean;
 }[] = [];
 for (const pkg of ['core', 'cli']) {
@@ -34,17 +37,11 @@ for (const pkg of ['core', 'cli']) {
     const key = pkg + '/src/' + path.replaceAll('\\', '/');
     const file = 'packages/' + key;
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-    const signatures = new Map<string, string[]>();
+    const functions = new Map<string, ts.FunctionDeclaration>();
     for (const node of source.statements) {
       if (ts.isFunctionDeclaration(node) && node.body && node.name) {
         declarations++;
-        signatures.set(
-          node.name.text,
-          ts
-            .getJSDocTags(node)
-            .filter((tag) => tag.tagName.text === 'requires')
-            .map((tag) => ts.getTextOfJSDocComment(tag.comment)?.trim() ?? ''),
-        );
+        functions.set(node.name.text, node);
       }
       if (ts.isClassDeclaration(node))
         for (const member of node.members) {
@@ -63,28 +60,52 @@ for (const pkg of ['core', 'cli']) {
     // Binary64 rounding and subtraction can exceed the interactive budget on CI.
     const report = await verifyWithEvidence([file], { queryTimeoutMs: 60000, ...options });
     deepStrictEqual(report.diagnostics, []);
-    deepStrictEqual(report.evidence.map((e) => e.name).toSorted(), [...signatures.keys()].toSorted());
+    deepStrictEqual(report.evidence.map((e) => e.name).toSorted(), [...functions.keys()].toSorted());
     for (const { name, goals, trusted, numericMode } of report.evidence) {
       const clauses = [
         ...new Set(goals.flatMap((g) => (g.clause && g.result === 'unsat' ? [g.clause] : []))),
       ].toSorted();
       ok(clauses.length, 'Missing named guarantees for ' + name);
-      if (options.requireCertificates) deepStrictEqual(trusted, []);
+      const fn = functions.get(name)!;
+      const requires = ts
+        .getJSDocTags(fn)
+        .filter((tag) => tag.tagName.text === 'requires')
+        .map((tag) => ts.getTextOfJSDocComment(tag.comment)?.trim() ?? '');
+      const sat = goals.filter((g) => g.result === 'sat');
+      const linear = goals.filter((g) => g.method === 'checked-linear-certificate').length;
+      let witness: Witness | undefined;
+      if (options.requireCertificates) {
+        deepStrictEqual(trusted, []);
+        deepStrictEqual(
+          sat.map((g) => g.violation),
+          requires.length ? ['Unsatisfiable preconditions'] : [],
+        );
+        deepStrictEqual(linear, goals.length - sat.length);
+        if (requires.length) {
+          deepStrictEqual(numericMode, 'safe-integer');
+          witness = witnesses[name];
+          ok(witness, 'Missing feasibility witness for ' + name);
+          replayFeasibility(fn, witness);
+        }
+      }
+      const replayedSat = witness ? 1 : 0;
       proofs.push({
         key,
         name,
         clauses,
-        requires: signatures.get(name)!,
+        requires,
         mode: numericMode,
         trusted: trusted.map((t) => t.name).toSorted(),
         queries: goals.length,
+        goals: goals.map((g) => ({ ...g, file, witness: g.result === 'sat' ? witness : undefined })),
+        checks: { linear, replayedSat, solverOnly: goals.length - linear - replayedSat },
         certified: !!options.requireCertificates,
       });
     }
   }
   inventory[pkg] = declarations;
 }
-const snapshot = proofs.map(({ key, name, clauses, requires, mode, trusted, certified }) => ({
+const snapshot = proofs.map(({ key, name, clauses, requires, mode, trusted, certified, checks }) => ({
   key,
   name,
   clauses,
@@ -92,25 +113,37 @@ const snapshot = proofs.map(({ key, name, clauses, requires, mode, trusted, cert
   mode,
   trusted,
   certified,
+  checks,
 }));
 const baseline = 'scripts/self-coverage.json';
 if (process.argv.includes('--update')) writeFileSync(baseline, JSON.stringify(snapshot, null, 2) + '\n');
 deepStrictEqual(snapshot, JSON.parse(readFileSync(baseline, 'utf8')));
+const goals = proofs.flatMap((p) => p.goals);
+const total = goals.length;
+const linear = goals.filter((g) => g.method === 'checked-linear-certificate').length;
+const replayedSat = goals.filter((g) => g.witness).length;
+const sat = goals.filter((g) => g.result === 'sat').length;
+const external = goals.filter((g) => g.support?.used.some((p) => p.kind === 'external')).length;
+const counts = { total, linear, sat, replayedSat, solverOnly: total - linear - replayedSat, external };
 const summary = [
   '### RattleScript self-verification',
   ...Object.entries(inventory).map(
-    ([pkg, total]) =>
+    ([pkg, declarations]) =>
       '- ' +
       pkg +
       ' verified ' +
       proofs.filter((p) => p.key.startsWith(pkg + '/')).length +
       ' of ' +
-      total +
+      declarations +
       ' declarations',
   ),
   '',
-  '| Package | Function | Mode | Requires | Named guarantees | Queries | Certificate required | Trusted declarations |',
-  '|---|---|---|---|---|---|---|---|',
+  '- Excludes constructors, nested functions, arrows, signatures and declaration files. Counts cover helper bodies only, leaving translation and the overall proof checker trusted.',
+  `- Of ${total} goals, ${linear} have checked linear certificates, ${replayedSat} have independently replayed feasibility witnesses and ${counts.solverOnly} rely on solver answers alone.`,
+  `- Replayed ${replayedSat} of ${sat} feasibility goals. External assumptions appear in recorded support for ${external} of ${total - sat} unsatisfiable goals. Pack references include intrinsics and do not imply dependence.`,
+  '',
+  '| Package | Function | Mode | Requires | Named guarantees | Goals | Linear | Replayed SAT | Solver only | Pack references |',
+  '|---|---|---|---|---|---|---|---|---|---|',
   ...proofs.map((p) =>
     [
       '',
@@ -120,7 +153,9 @@ const summary = [
       p.requires.length,
       p.clauses.length,
       p.queries,
-      p.certified ? 'yes' : 'no',
+      p.checks.linear,
+      p.checks.replayedSat,
+      p.checks.solverOnly,
       p.trusted.join(', ') || 'none',
       '',
     ].join(' | '),
@@ -129,6 +164,6 @@ const summary = [
 ].join('\n');
 console.log(summary);
 mkdirSync('coverage/self', { recursive: true });
-writeFileSync('coverage/self/report.json', JSON.stringify({ inventory, proofs }, null, 2));
+writeFileSync('coverage/self/report.json', JSON.stringify({ inventory, counts, proofs }, null, 2));
 writeFileSync('coverage/self/summary.md', summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
