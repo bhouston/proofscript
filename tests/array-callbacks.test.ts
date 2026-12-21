@@ -266,7 +266,7 @@ test('rejects callbacks outside the pure inline subset', async () => {
       'xs.find(x => x > 0) === 1',
       'Array find is unsupported because its result can be undefined. Use findIndex and an indexed read',
     ],
-    ['xs.includes(1)', 'Unsupported array method includes. Expected every, some, findIndex or map'],
+    ['xs.includes(1)', 'Unsupported array method includes. Expected every, some, findIndex, map, filter or reduce'],
     ['xs.map(x => x > 0)[0]', 'Unsupported expression: ElementAccessExpression'],
     ['xs.every(x => { return x > 0; })', ''],
   ];
