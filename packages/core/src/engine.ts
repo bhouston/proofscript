@@ -10,7 +10,7 @@ import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import { isArray, type ArraySort } from './ir.js';
 import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
-import { init, type Context, type Bool, type Arith, type Model, type FP, type Seq } from 'z3-solver';
+import { init, type Context, type Bool, type Arith, type Model, type FP, type Seq, type SMTArray } from 'z3-solver';
 import { stringLiteral, stringOperation, showString, type StringTerm } from './strings.js';
 
 let context: Promise<Context> | undefined;
@@ -53,6 +53,11 @@ function display(ctx: Context, model: Model, term: Term): string {
 }
 
 type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool } | IntegerTerm | StringTerm;
+// The current state of an unaliased local array: its length, the cell values
+// and, for safe-integer cells, the sign of zero. It lives in the environment,
+// so branches merge it and loops forget it like any other local.
+type Cells = { sort: 'cells'; z: Arith; elem: ArraySort; values: SMTArray; signs?: SMTArray };
+const maxLength = 0xffffffff;
 type IntegerTerm = fp.IntegerTerm;
 function minusZero(value: IntegerTerm) {
   return value.negativeZero ?? value.z.ctx.Bool.val(false);
@@ -60,7 +65,7 @@ function minusZero(value: IntegerTerm) {
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
 }
-type Env = Map<string, Term>;
+type Env = Map<string, Term | Cells>;
 // A dense array value: its length and a pure read for any in-bounds index.
 type ArrayValue = { length: Arith; sort: 'number' | 'bigint' | 'float64' | 'float32'; read: (index: Arith) => Term };
 type Exit = { path: Bool; result: Term; fields?: Term[]; array?: ArrayValue };
@@ -125,9 +130,17 @@ function predicate(term: Term, loc: Location): Bool {
 
 type Jumps = Record<'break' | 'continue', { path: Bool; env: Env; loc: Location }[]>;
 
-function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term {
+function select<T extends Term | Cells>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
+function select(ctx: Context, test: Bool, a: Term | Cells, b: Term | Cells, loc: Location): Term | Cells {
   if (a.sort === 'boolean' && b.sort === 'boolean') return bool(ctx.If(test, a.z, b.z));
   if (a.sort === 'string' && b.sort === 'string') return { sort: 'string', z: ctx.If(test, a.z, b.z) };
+  if (a.sort === 'cells' && b.sort === 'cells' && a.elem === b.elem)
+    return {
+      ...a,
+      z: ctx.If(test, a.z, b.z),
+      values: ctx.If(test, a.values, b.values) as SMTArray,
+      signs: a.signs && b.signs && (ctx.If(test, a.signs, b.signs) as SMTArray),
+    };
   if (a.sort === 'float64' && b.sort === 'float64')
     return { ...fp.floating(ctx.If(test, a.z, b.z)), ...fp.unitBounds(ctx, 'select', [a, b]) };
   if ((a.sort === 'number' || a.sort === 'bigint') && a.sort === b.sort) {
@@ -225,29 +238,58 @@ class Execution {
   // An unconstrained dense array of the given sort. Number cells are
   // projected to safe integers pointwise, including under quantifiers.
   private freshArray(sort: ArraySort, name: string, length: Arith): ArrayValue {
+    return this.view(this.freshCells(sort, name, length));
+  }
+
+  private freshCells(elem: ArraySort, name: string, length: Arith): Cells {
     // Z3's sort() constructs a logical sort, unrelated to Array.prototype.sort.
     // oxlint-disable-next-line unicorn/no-array-sort
     const intSort = this.ctx.Int.sort();
-    if (sort === 'float64[]' || sort === 'float32[]') {
-      const values = this.ctx.Array.const('cells' + name, intSort, this.ctx.Float.sort64());
+    const floating = elem === 'float64[]' || elem === 'float32[]';
+    const values = this.ctx.Array.const('cells' + name, intSort, floating ? this.ctx.Float.sort64() : intSort);
+    // oxlint-disable-next-line unicorn/no-array-sort
+    const signs = elem === 'number[]' ? this.ctx.Array.const('signs' + name, intSort, this.ctx.Bool.sort()) : undefined;
+    return { sort: 'cells', z: length, elem, values, signs };
+  }
+
+  private view({ z: length, elem, values, signs }: Cells): ArrayValue {
+    if (elem === 'float64[]' || elem === 'float32[]') {
       return {
         length,
-        sort: sort === 'float32[]' ? 'float32' : 'float64',
-        read: (index) => fp.floating(sort === 'float32[]' ? fp.fround(values.select(index)) : values.select(index)),
+        sort: elem === 'float32[]' ? 'float32' : 'float64',
+        read: (index) => {
+          const raw = values.select(index) as FP;
+          return fp.floating(elem === 'float32[]' ? fp.fround(raw) : raw);
+        },
       };
     }
-    const values = this.ctx.Array.const('cells' + name, intSort, intSort);
-    // oxlint-disable-next-line unicorn/no-array-sort
-    const signs = this.ctx.Array.const('signs' + name, intSort, this.ctx.Bool.sort());
     return {
       length,
-      sort: sort === 'bigint[]' ? 'bigint' : 'number',
+      sort: elem === 'bigint[]' ? 'bigint' : 'number',
       read: (index) => {
-        const raw = values.select(index);
-        if (sort === 'bigint[]') return { sort: 'bigint', z: raw };
+        const raw = values.select(index) as Arith;
+        if (elem === 'bigint[]') return { sort: 'bigint', z: raw };
         const value = this.ctx.If(safe(raw), raw, this.ctx.Int.val(0));
-        return { sort: 'number', z: value, negativeZero: value.eq(0).and(signs.select(index)) };
+        return { sort: 'number', z: value, negativeZero: value.eq(0).and(signs!.select(index) as Bool) };
       },
+    };
+  }
+
+  // A readonly array binding or the current state of a local array.
+  private array(name: string, env: Env): ArrayValue | undefined {
+    const local = env.get(name);
+    return local?.sort === 'cells' ? this.view(local) : this.arrays.get(name);
+  }
+
+  // Write one element of a local array. Stored numbers are already safe
+  // integers, so the projection in `view` returns them unchanged.
+  private write(cells: Cells, index: Arith, value: Term, loc: Location): Cells {
+    const sort = this.termSort(cells.elem.slice(0, -2) as Sort);
+    if (value.sort !== sort) throw new Unsupported(loc, 'Incorrect array element type');
+    return {
+      ...cells,
+      values: cells.values.store(index, value.z as Arith),
+      signs: cells.signs?.store(index, minusZero(value as IntegerTerm)),
     };
   }
 
@@ -255,7 +297,7 @@ class Execution {
   // checked for every in-bounds index. The body must be a pure function of
   // that index, so no assumptions may be introduced while evaluating it.
   private callback(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool) {
-    const array = this.arrays.get(e.name);
+    const array = this.array(e.name, env);
     if (!array) throw new Unsupported(e.loc, 'Expected an array binding');
     if (this.quantifierDepth >= 8 || ++this.quantifiers > 64)
       throw new Unsupported(e.loc, 'Quantifier budget exceeded');
@@ -327,7 +369,7 @@ class Execution {
   // an arbitrary accumulator preserves them. Callback obligations are checked
   // in that arbitrary state. The result satisfies them at the array length.
   private reduce(e: Extract<Expr, { kind: 'reduce' }>, env: Env, path: Bool): Term {
-    const array = this.arrays.get(e.name);
+    const array = this.array(e.name, env);
     if (!array) throw new Unsupported(e.loc, 'Expected an array binding');
     if (this.quantifierDepth >= 8 || ++this.quantifiers > 64)
       throw new Unsupported(e.loc, 'Quantifier budget exceeded');
@@ -386,7 +428,7 @@ class Execution {
   private arrayValue(e: Expr, env: Env, path: Bool): ArrayValue {
     switch (e.kind) {
       case 'array': {
-        const value = this.arrays.get(e.name);
+        const value = this.array(e.name, env);
         if (!value) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
         return value;
       }
@@ -444,7 +486,8 @@ class Execution {
     const args = e.args.map((x, i): Term => {
       const param = fn.params[i];
       if (!param || !isArray(param.sort)) return evaluate(x);
-      const value = x.kind === 'var' ? caller.get(x.name) : undefined;
+      const local = x.kind === 'var' ? env.get(x.name) : undefined;
+      const value = local?.sort === 'cells' ? this.view(local) : x.kind === 'var' ? caller.get(x.name) : undefined;
       if (!value || value.sort + '[]' !== param.sort) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
@@ -472,6 +515,50 @@ class Execution {
       this.callDepth--;
       this.arrays = caller;
     }
+  }
+
+  // Create or update a local array. Only statements reach here, so the
+  // previous state is never observable through another binding.
+  private mutate(e: Expr, env: Env, path: Bool): Cells {
+    const { loc } = e;
+    const evaluate = (x: Expr) => this.expr(x, env, path);
+    switch (e.kind) {
+      case 'fresh': {
+        let cells = this.freshCells(e.sort, 'fresh' + this.fresh++, this.ctx.Int.val(e.values.length));
+        e.values.forEach((x, i) => (cells = this.write(cells, this.ctx.Int.val(i), evaluate(x), x.loc)));
+        return cells;
+      }
+      case 'push': {
+        let cells = env.get(e.name);
+        if (cells?.sort !== 'cells') throw new Unsupported(loc, 'Expected a local array');
+        // JavaScript evaluates every argument before writing any element.
+        const values = e.values.map((x) => evaluate(x));
+        for (const value of values) {
+          this.queries.push({
+            loc,
+            message: 'Array length may exceed 2^32 - 1',
+            formula: path.and(cells.z.ge(maxLength)),
+          });
+          cells = this.write(cells, cells.z, value, loc);
+          cells = { ...cells, z: cells.z.add(1) };
+        }
+        return cells;
+      }
+      case 'store': {
+        const cells = env.get(e.name);
+        if (cells?.sort !== 'cells') throw new Unsupported(loc, 'Expected a local array');
+        const index = evaluate(e.index);
+        if (index.sort !== 'number') throw new Unsupported(loc, 'Expected number index');
+        const value = evaluate(e.value);
+        this.queries.push({
+          loc,
+          message: 'Array index out of bounds',
+          formula: path.and(index.z.lt(0).or(index.z.ge(cells.z))),
+        });
+        return this.write(cells, index.z, value, loc);
+      }
+    }
+    throw new Unsupported(loc, 'Expected a local array statement');
   }
 
   private expr(e: Expr, env: Env, path: Bool): Term {
@@ -530,7 +617,7 @@ class Execution {
       }
       case 'var': {
         if (e.guard) {
-          const ok = predicate(env.get(e.guard)!, loc);
+          const ok = predicate(env.get(e.guard) as Term, loc);
           this.queries.push({
             loc,
             message: 'Record payload requires a successful result',
@@ -538,12 +625,12 @@ class Execution {
           });
         }
         const value = env.get(e.name);
-        if (!value) throw new Unsupported(loc, 'Unknown variable ' + e.name);
+        if (!value || value.sort === 'cells') throw new Unsupported(loc, 'Unknown variable ' + e.name);
         return value;
       }
       case 'length':
       case 'index': {
-        const a = this.arrays.get(e.name);
+        const a = this.array(e.name, env);
         if (!a) throw new Unsupported(loc, 'Expected array parameter');
         if (e.kind === 'length') return { sort: 'number', z: a.length };
         const index = evaluate(e.index);
@@ -954,6 +1041,10 @@ class Execution {
       case 'array':
       case 'elements':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
+      case 'fresh':
+      case 'push':
+      case 'store':
+        throw new Unsupported(loc, 'Expected a local array statement');
     }
   }
 
@@ -1004,6 +1095,12 @@ class Execution {
       const old = env.get(name);
       if (!old) continue;
       const symbol = 'loop' + this.fresh++;
+      if (old.sort === 'cells') {
+        const cells = this.freshCells(old.elem, symbol, this.ctx.Int.const(symbol));
+        path = path.and(cells.z.ge(0)).and(cells.z.le(maxLength));
+        env.set(name, cells);
+        continue;
+      }
       const fresh = this.symbol(old.sort, symbol);
       if (fresh.sort === 'number') path = path.and(safe(fresh.z));
       path = bounded(fresh, path);
@@ -1099,6 +1196,10 @@ class Execution {
         }
         exits.push({ path, result: { sort: 'number', z: array.length }, array });
         return this.ctx.Bool.val(false);
+      }
+      if ('name' in stmt && ['fresh', 'push', 'store'].includes(stmt.expr.kind)) {
+        env.set(stmt.name, this.mutate(stmt.expr, env, path));
+        continue;
       }
       const value = this.expr(stmt.expr, env, path);
       if (stmt.kind === 'lemma') continue;
@@ -1603,7 +1704,13 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
         e.invariants.forEach(expr);
         break;
       case 'elements':
+      case 'fresh':
+      case 'push':
         e.values.forEach(expr);
+        break;
+      case 'store':
+        expr(e.index);
+        expr(e.value);
         break;
       case 'call':
         calls.set(e.name, e.loc);
