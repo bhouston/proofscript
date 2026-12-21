@@ -170,7 +170,8 @@ test('only single-expression specifications may be expanded inside a quantifier'
   });
 });
 
-// Simulate only the timeout. Every restricted retry still uses the real solver.
+// Simulate the timeout of the incremental query and, without a witness, of
+// the final unrestricted retry. Every restricted retry uses the real solver.
 test.each([false, true])('checks whether a retry found a genuine violation (with witness: %s)', async (witness) => {
   const ctx = await getContext();
   const check = vi.spyOn(ctx.Solver.prototype, 'check');
@@ -185,7 +186,9 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
     const report = await solve([candidate], {
       onQuery(query) {
         if (query.message === 'Missing return') check.mockResolvedValueOnce('unknown');
-        if (query.strategy === 'retry') retries.push(query.outcome);
+        if (query.strategy !== 'retry') return;
+        retries.push(query.outcome);
+        if (!witness) check.mockResolvedValueOnce('unknown');
       },
     });
     expect(report.verified).toEqual([]);
@@ -195,9 +198,36 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
         { message: 'Postcondition failed', counterexample: { x: '2', $result: '2' } },
       ]);
     } else {
-      expect(retries).toEqual(['unsat']);
+      expect(retries).toEqual(['unsat', 'unknown']);
       expect(report.diagnostics).toEqual([{ ...loc, message: 'Inconclusive solver result for Postcondition failed' }]);
     }
+  } finally {
+    check.mockRestore();
+  }
+});
+
+// Only the unrestricted retry may prove a goal after an incremental timeout.
+test.each([false, true])('an unrestricted retry decides a timed-out goal (holds: %s)', async (holds) => {
+  const ctx = await getContext();
+  const check = vi.spyOn(ctx.Solver.prototype, 'check');
+  const retries: string[] = [];
+  try {
+    const candidate = fn(variable, {
+      params: [{ name: 'x', sort: 'float64' }],
+      sort: 'float64',
+      ensures: [
+        { result: 'r', expr: { kind: 'binary', op: 'is', left: variable, right: holds ? variable : float, loc } },
+      ],
+    });
+    const report = await solve([candidate], {
+      onQuery(query) {
+        if (query.message === 'Missing return') check.mockResolvedValueOnce('unknown');
+        if (query.strategy === 'retry') retries.push(query.outcome);
+      },
+    });
+    expect(retries).toEqual(['unsat', holds ? 'unsat' : 'sat']);
+    expect(report.verified).toEqual(holds ? ['example'] : []);
+    expect(report.diagnostics.map((d) => d.message)).toEqual(holds ? [] : ['Postcondition failed']);
   } finally {
     check.mockRestore();
   }

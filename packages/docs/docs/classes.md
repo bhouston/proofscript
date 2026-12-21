@@ -1,5 +1,39 @@
 # Class methods and isolated checks
 
+## Check a class in an ordinary module
+
+A top-level class in a `.js` or `.ts` file can carry JSDoc contracts on its methods. `pnpm rts check` checks them without `--isolated`. In [counter.ts](https://github.com/bhouston/rattlescript/blob/main/examples/classes/counter.ts), `old(this.count)` is the field value on entry.
+
+```ts
+import type { int } from '@rattlescript/core';
+
+/** @invariant 0 <= this.count && this.count <= this.limit */
+export class Counter {
+  count: int = 0;
+  readonly limit: int = 1000;
+
+  /**
+   * @requires 0 <= step && step <= this.limit - this.count
+   * @ensures result === old(this.count) + step
+   * @ensures this.count === result
+   */
+  increment(step: int): int {
+    this.count += step;
+    return this.count;
+  }
+}
+```
+
+RattleScript reports `Counter.increment`. Without the precondition, `this.count += step` can leave the safe integer range, and the check fails with a counterexample. The same class in JavaScript uses `@param {int} step`, `@returns {int}` and `/** @type {int} */` on each field, as in [counter.js](https://github.com/bhouston/rattlescript/blob/main/examples/classes/counter.js).
+
+Any class whose JSDoc mentions `@requires`, `@ensures`, `@invariant`, `@snapshot`, `@reads`, `@writes` or `@preserves` goes to the isolated method checker described in the rest of this page. A method can update numeric or string fields and return either a scalar or an object. A call to another method of the same class, such as `this.increment(step)`, expands the callee's body and checks its preconditions. A parameter of the class type can be the receiver itself, so `copyFrom(other)` must be correct when `other === this`. Counterexamples report this case as `alias.this.other`.
+
+Top-level functions in the same module keep the ordinary checker and its features. A class method can call a top-level helper only through the [isolated helper rules](#follow-calls-between-methods). The checker uses `float64` for plain `number`, unless you pass `--safe-integer`, and allows ten seconds per solver query. In TypeScript, type annotations become JSDoc types, and `public`, `private`, `protected`, `readonly`, `override` and `abstract` are dropped. The checker sees only the classes of the file. Classes with `extends` or `implements`, decorators, static initializers or blocks, or computed member names are reported as unsupported. Optional fields and parameters, parameter properties such as `constructor(private x: int)`, and other TypeScript syntax inside a class, such as `as` casts or generics, are rejected.
+
+For a class with an `@invariant`, no constructor and no base class, RattleScript checks that the field initializers establish each invariant. They must be numeric literals or closed arithmetic, and the check is reported as `Counter.constructor`. Every method may assume the invariant for its receiver and its arguments of that class on entry, and must restore it on exit. RattleScript does not check an explicit or inherited constructor, an instance created by other code, or a field written from outside a checked method. Those remain obligations for the caller, as in isolated mode.
+
+`--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
+
 ## Check class methods in isolation
 
 Use `pnpm rts check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
@@ -135,7 +169,7 @@ RattleScript expands the actual body of `subtract`, even though it has no contra
 
 This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. To replay a concrete failure like the in-place swap, run `pnpm rts check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class. The test calls its prototype method on plain objects with numeric fields, reuses one object per alias group and saves `old(field)` values before the call. It bypasses constructors. Method calls inside the body, nested fields, missing identity information and unsupported predicates are skipped. Running the test imports the original module.
 
-Isolated functions with a single return can reference module constants initialized with numeric literals, `Math.PI` and arithmetic. Isolated methods can call single-return numeric helpers in the same module or through named relative imports. Read-only calls on the right of short-circuit operators use the branch condition when checking preconditions. A JSDoc field type can also refer to a class in a same-named sibling module. Fixed matrix cells require an explicit length such as `@requires this.elements.length === 16` and ordinary dense writable numeric storage. Aliases can share the same array. Array parameters use `Array<number>` with an explicit length and fixed numeric indices. Only supplied arrays meeting the shape contract are covered. Fixed forward loops support cell copies and read-only searches with a bound of at most 64. A read-only search may also stop at a receiver field with a top-level upper bound such as `@requires this.count <= 2`. Both early success and early failure are supported. Declare the storage size separately, including nested array shapes such as `@requires this.views[0].planes.length === 6`. A guard such as `if (a !== b) b.update()` can prevent a second write to a shared object.
+Isolated functions with a single return can reference module constants initialized with numeric literals, `Math.PI` and arithmetic. Isolated methods can call single-return numeric helpers in the same module or through named relative imports. Read-only calls on the right of short-circuit operators use the branch condition when checking preconditions. A JSDoc field type can also refer to a class in a same-named sibling module. Fixed matrix cells require an explicit top-level length such as `@requires this.elements.length === 16` on a field that is either undeclared or declared `@type {Array<number>}`, and ordinary dense writable numeric storage. The field name carries no meaning; a field declared with another type, such as `Array<Point>`, is an object array instead. Aliases can share the same array. Array parameters use `Array<number>` with an explicit length and fixed numeric indices. Only supplied arrays meeting the shape contract are covered. Fixed forward loops support cell copies and read-only searches with a bound of at most 64. A read-only search may also stop at a receiver field with a top-level upper bound such as `@requires this.count <= 2`. Both early success and early failure are supported. Declare the storage size separately, including nested array shapes such as `@requires this.views[0].planes.length === 6`. A guard such as `if (a !== b) b.update()` can prevent a second write to a shared object.
 
 ## State-preserving notifications
 

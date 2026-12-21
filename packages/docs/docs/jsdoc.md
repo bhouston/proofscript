@@ -69,7 +69,7 @@ export function lookup(samples, index) {
 pnpm rts check examples/discount.js examples/lookup.js
 ```
 
-Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. Contract tags in a `.ts` or `.rts` file are an error, because RattleScript would not check them. Use the imported helpers below in TypeScript and native clauses in `.rts`. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply.
+Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. Contract tags in a `.ts` or `.rts` file are an error, because RattleScript would not check them. Use the imported helpers below in TypeScript and native clauses in `.rts`. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply. A parameter documented as optional, such as `@param {number} [b]`, needs a constant default such as `b = 1`. The [checked subset](verification.md#what-is-checked) also covers top-level constants, parameter reassignment, block shadowing, `??` on non-nullable values and the built-in `Math` and `Number` members listed there.
 
 Contract tags can contain single-line string literals, for example `@ensures result.startsWith("v")`. A literal cannot contain `@`. See [Strings](strings.md) for the supported operations. For methods that read or write fields, see [Class methods](classes.md).
 
@@ -96,6 +96,20 @@ for (const [i, x] of xs.entries()) {
   if (x > 0) kept.push(x);
 }
 return kept;
+```
+
+A `ReadonlyMap` or `ReadonlySet` parameter supports [the Map and Set subset](rts.md#use-map-and-set). Since JavaScript has no non-null assertion, read values with a fallback, as in [stock.js](https://github.com/bhouston/rattlescript/blob/main/examples/stock.js):
+
+```js
+/**
+ * @param {ReadonlyMap<string, int>} counts
+ * @param {string} item
+ * @returns {int}
+ * @ensures counts.has(item) || result === 0
+ */
+export function stockOrZero(counts, item) {
+  return counts.get(item) ?? 0;
+}
 ```
 
 ## Check array callbacks

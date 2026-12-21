@@ -15,10 +15,23 @@ export type StringMethod =
   | 'slice'
   | 'substring'
   | 'replace'
-  | 'test';
+  | 'test'
+  // String(x) of a safe integer or bigint; args[0] is the number.
+  | 'String';
 export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]';
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return sort === 'bigint[]' || sort === 'number[]' || sort === 'float64[]' || sort === 'float32[]';
+}
+
+// A JS Map or Set with scalar keys compared by SameValueZero. Parameters are
+// readonly; locals are created empty and never escape.
+export type CollectionSort = `Map<${Sort},${Sort}>` | `Set<${Sort}>`;
+export function isCollection(sort: Param['sort'] | undefined): sort is CollectionSort {
+  return !!sort && (sort.startsWith('Map<') || sort.startsWith('Set<'));
+}
+export function collectionParts(sort: CollectionSort): { key: Sort; value?: Sort } {
+  const [key, value] = sort.slice(4, -1).split(',') as Sort[];
+  return { key: key!, ...(value && { value }) };
 }
 
 /** A source position in the original input. */
@@ -45,7 +58,7 @@ export interface Param {
   refinement?: string;
   range?: Range;
   name: string;
-  sort: Sort | ArraySort;
+  sort: Sort | ArraySort | CollectionSort;
 }
 export interface ExternalCall {
   kind: 'external';
@@ -57,7 +70,7 @@ export interface ExternalCall {
 export type Expr = { loc: Location } & (
   | ExternalCall
   | { kind: 'literal'; value: bigint | boolean | number | string; floating?: boolean; intrinsic?: string }
-  | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr }
+  | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr; message?: string }
   | { kind: 'var'; name: string; guard?: string }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'unary'; op: string; operand: Expr }
@@ -105,6 +118,15 @@ export type Expr = { loc: Location } & (
   | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
   | { kind: 'push'; name: string; values: Expr[] }
   | { kind: 'store'; name: string; index: Expr; value: Expr }
+  // Map and Set reads. `get` without a fallback obliges the key to be present,
+  // as in `m.get(k)!`; with one it is `m.get(k) ?? fallback`.
+  | { kind: 'size'; name: string }
+  | { kind: 'has'; name: string; key: Expr }
+  | { kind: 'get'; name: string; key: Expr; fallback?: Expr }
+  // A new empty local Map or Set and the values of the assignments that lower
+  // its mutation statements.
+  | { kind: 'collection'; sort: CollectionSort }
+  | { kind: 'update'; name: string; method: 'set' | 'add' | 'delete' | 'clear'; key?: Expr; value?: Expr }
 );
 export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
 export type Stmt = { loc: Location } & (
@@ -119,6 +141,8 @@ export type Stmt = { loc: Location } & (
       decreases: Expr;
       inferred: { invariant?: string; decreases?: string };
       body: Stmt[];
+      // Inferred guesses. Verification keeps only those it proves inductive.
+      candidates?: Expr[];
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`

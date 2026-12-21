@@ -10,6 +10,10 @@ export interface FloatTerm {
   nanCondition?: Bool;
   finiteCondition?: Bool;
   integer?: IntegerTerm;
+  /** The exact value base * 2^exponent of a scaled safe integer. */
+  scaled?: { base: IntegerTerm; exponent: number };
+  /** The value is a binary32 value, so Math.fround returns it unchanged. */
+  binary32?: boolean;
 }
 
 export function floating(z: FP): FloatTerm {
@@ -48,6 +52,31 @@ export function compare(op: string, a: FP, b: FP): Bool | undefined {
     case 'is':
       return a.eq(b);
   }
+}
+
+// Multiplying or dividing by 1 returns every binary64 value unchanged,
+// including NaN, infinities and both zeros. Apply that only to float32,
+// integer and scaled values: rewriting a general product would break the
+// structural match with an identical product elsewhere, such as in a
+// contract. A power-of-two factor 2^k only
+// rounds on overflow or underflow. A nonzero safe integer scaled by at most
+// 2^64 either way stays within [2^-64, 2^117], so the result is exact. Scaling
+// by a positive factor keeps the sign of zero.
+export function scale(
+  op: '*' | '/',
+  left: FloatTerm,
+  factor: number | undefined,
+  result: FloatTerm,
+): FloatTerm | undefined {
+  if (factor === 1 && (left.binary32 || left.integer || left.scaled)) return left;
+  if (factor === undefined || !(factor > 0)) return;
+  const k = Math.round(Math.log2(factor));
+  const base = left.scaled?.base ?? left.integer;
+  if (2 ** k !== factor || !base) return;
+  const exponent = (left.scaled?.exponent ?? 0) + (op === '*' ? k : -k);
+  if (Math.abs(exponent) > 64) return;
+  if (exponent === 0) return { ...floating(result.z), integer: base };
+  return { ...floating(result.z), scaled: { base, exponent } };
 }
 
 export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: FloatTerm): FloatTerm | undefined {
@@ -124,6 +153,14 @@ function integer(x: FP): Bool {
 export function classify(method: string, term: FloatTerm): Bool {
   const x = term.z;
   if (term.integer) return x.ctx.Bool.val(method !== 'isNaN');
+  if (term.scaled) {
+    const { base, exponent } = term.scaled;
+    if (method === 'isNaN' || method === 'isFinite') return x.ctx.Bool.val(method === 'isFinite');
+    const whole = exponent > 0 ? x.ctx.Bool.val(true) : base.z.mod(2n ** BigInt(-exponent)).eq(0);
+    if (method === 'isInteger' || exponent <= 0) return whole;
+    const bound = Math.floor(Number.MAX_SAFE_INTEGER / 2 ** exponent);
+    return base.z.le(bound).and(base.z.ge(-bound));
+  }
   switch (method) {
     case 'isNaN':
       return term.nanCondition ?? x.isNaN();

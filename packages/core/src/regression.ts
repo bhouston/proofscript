@@ -26,6 +26,7 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
     case 'string': {
       const [receiver, ...args] = expr.args.map(print);
       if (!receiver || args.includes(undefined)) return;
+      if (expr.method === 'String') return `String(${receiver})`;
       if (expr.method === 'length') return `${receiver}.length`;
       if (expr.method === 'index') return `${receiver}[${args[0]}]`;
       if (expr.regex) return `${expr.regex}.test(${receiver})`;
@@ -40,8 +41,15 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
   }
 }
 
-export function literal(sort: string, value: string) {
+export function literal(sort: string, value: string): string | undefined {
   if (typeof value !== 'string') return;
+  if (sort.endsWith('[]')) {
+    // Counterexamples print short arrays in full, as `[1, 2]`.
+    if (!value.startsWith('[') || !value.endsWith(']')) return;
+    const inner = value.slice(1, -1);
+    const items = inner ? inner.split(', ').map((item) => literal(sort.slice(0, -2), item)) : [];
+    return items.includes(undefined) ? undefined : '[' + items.join(', ') + ']';
+  }
   if (sort === 'boolean') return /^(true|false)$/.test(value) ? value : undefined;
   if (sort === 'string') {
     try {
