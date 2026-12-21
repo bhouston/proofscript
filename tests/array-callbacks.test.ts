@@ -362,6 +362,25 @@ test('callback branches combine integer and floating results', async () => {
   expect(report.verified).toEqual(['f']);
 });
 
+test('callback locals preserve typed boolean conditions and branch scope', async () => {
+  const file = write(
+    `
+    import { ensures } from '@rattlescript/core';
+    export function f(xs: readonly number[]): boolean {
+      ensures((r: boolean) => r === xs.every(x => x >= 0));
+      return xs.every(x => {
+        const ok: boolean = x >= 0;
+        if (ok) { const value: number = x; return value >= 0; }
+        else { const value: number = x; return value >= 0; }
+      });
+    }`,
+    'ts',
+  );
+  const report = await verify([file], { numericMode: 'safe-integer' });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['f']);
+});
+
 test('rejects callbacks outside the pure inline subset', async () => {
   const cases: [string, string][] = [
     ['xs.every(pos)', 'Expected every((x) => e) or every((x, i) => e) with one inline arrow and no thisArg'],
