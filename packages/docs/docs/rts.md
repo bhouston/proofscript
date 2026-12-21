@@ -228,6 +228,34 @@ A final update such as `i += 3` or `i = i + 3` (or `i++` for a step of one) lets
 
 The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. Keep the prefix invariant and bounds in the first-match example to prove the stronger result. Inferred clauses add no runtime checks.
 
+### Infer invariants for sums, counts, maxima and searches
+
+A loop without explicit invariants also gets a small set of guessed invariants. RattleScript keeps only the guesses it can prove inductive, so these loops verify with just the function contract:
+
+```ts
+export function allPositive(xs: readonly number[]): boolean {
+  ensures((r: boolean) => r === forall(0, xs.length, (j) => xs[j] > 0));
+  let ok = true;
+  for (let i = 0; i < xs.length; i++) {
+    if (!(xs[i] > 0)) {
+      ok = false;
+      break;
+    }
+  }
+  return ok;
+}
+```
+
+The guesses come from the loop index `i`, its limit, the locals the body assigns and the function contract:
+
+- Each postcondition conjunct, and each `forall`, `exists`, `every` or `some` inside it, with the limit (such as `xs.length`) replaced by `i` and the result replaced by an assigned local of the same type. Here this yields `ok === forall(0, i, (j) => xs[j] > 0)`. The same rule covers a running maximum (`forall(0, i, (j) => xs[j] <= m)`), a find-first search and a `return false` inside the loop.
+- `0 <= v`, `v === -1`, `v <= k * i` and `-(k * i) <= v` for each assigned integer `v`, where `k` is 1 or one of the first few integer constants in the contract. With `requires(forall(0, xs.length, (j) => 0 <= xs[j] && xs[j] <= 100))`, the guess `s <= 100 * i` proves that `s += xs[i]` cannot overflow.
+- `v` and `!v` for each assigned boolean.
+
+This is the Houdini algorithm. The verifier assumes every remaining guess, checks each one on entry and across an iteration, and drops every guess that fails or is inconclusive. It repeats until a round drops nothing, then that final round checks every survivor exactly like an explicit invariant. A guess is never trusted unchecked, so a wrong guess costs time, not soundness. A loop gets at most 24 guesses and a function at most 8 rounds; over budget, all guesses are dropped. Inference is deterministic apart from solver timeouts.
+
+A sum's exact value needs a recursive specification, which RattleScript cannot guess. Use [`reduce` with an invariant](#fold-an-array-with-reduce) or write the loop invariant. Guesses are only made for loops that have no explicit `invariant`, so existing annotated loops are unaffected. When a proof still fails after inference dropped guesses, the diagnostic says that no inferred invariant proves it and names the loop to annotate.
+
 ### Loop with for and for...of
 
 A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body and before each `continue`. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as `invariant(...)` and `decreases(...)` calls at the start of the body in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.

@@ -209,7 +209,12 @@ test.each([
       }
       return t;
     }`,
-    { line: 5, column: 9, message: 'Unsafe integer arithmetic' },
+    {
+      line: 5,
+      column: 9,
+      message:
+        'Unsafe integer arithmetic. No inferred invariant proves it. Write invariant(...) for the loop at line 4',
+    },
   ],
   [
     'a nested loop whose inner index escapes the outer bound',
@@ -224,7 +229,12 @@ test.each([
       }
       return t;
     }`,
-    { line: 8, column: 15, message: 'Array index out of bounds' },
+    {
+      line: 8,
+      column: 15,
+      message:
+        'Array index out of bounds. No inferred invariant proves it. Write invariant(...) for the loop at line 4',
+    },
   ],
   [
     'a callback decrement the invariant forbids',

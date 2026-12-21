@@ -295,11 +295,166 @@ function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
     bounds += ' && ' + left.name + ' % ' + show(step) + ' === ' + show(0n);
   }
   return {
+    index: left.name,
+    sort,
+    limit: right,
     invariant,
     bounds,
     decreases: binary('-', right, left),
     distance: bound + ' - ' + left.name,
   };
+}
+
+// Houdini-style candidate invariants for a loop without explicit ones. These
+// are guesses: the engine drops each candidate it cannot prove inductive
+// (refuted or inconclusive) and rechecks the survivors like user clauses.
+const maxCandidates = 24;
+function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Scope, body: Stmt[], fn: Fn): Expr[] {
+  const { loc } = limit;
+  const num = (value: number, s: Sort | undefined = sort): Expr => ({
+    kind: 'literal',
+    value: s === 'bigint' ? BigInt(value) : value,
+    loc,
+  });
+  const bin = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+  const ref = (name: string): Expr => ({ kind: 'var', name, loc });
+  const i = ref(index);
+  const modified = new Set<string>();
+  const visit = (items: Stmt[]) => {
+    for (const item of items) {
+      if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
+      if (item.kind === 'while') visit(item.body);
+      if (item.kind === 'if') {
+        visit(item.yes);
+        visit(item.else);
+      }
+    }
+  };
+  visit(body);
+  const out: Expr[] = [];
+  const seen = new Set<string>();
+  const add = (e: Expr) => {
+    const k = key(e);
+    if (out.length >= maxCandidates || seen.has(k)) return;
+    seen.add(k);
+    out.push(e);
+  };
+  // Weaken each postcondition conjunct and its quantified parts: the visited
+  // prefix replaces the whole array and a modified local replaces the result.
+  const parts: { result: string; expr: Expr }[] = [];
+  const quantified = (e: Expr): Expr[] =>
+    e.kind === 'quantifier' || e.kind === 'iterate' ? [e] : children(e).flatMap(quantified);
+  for (const post of fn.ensures) {
+    const conjuncts = (e: Expr): Expr[] =>
+      e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
+    for (const c of conjuncts(post.expr))
+      for (const e of [c, ...quantified(c)]) parts.push({ result: post.result, expr: e });
+  }
+  const results = [...modified].filter((v) => scope.get(v) === fn.sort);
+  let fresh = 0;
+  for (const { result, expr } of parts) {
+    for (const v of [undefined, ...results]) {
+      let changed = false;
+      const weak = rewrite(expr, (e) => {
+        if (e.kind === 'var' && e.name === result && v) return ((changed = true), ref(v));
+        if (key(e) === key(limit) || (limit.kind === 'length' && e.kind === 'length' && e.name === limit.name))
+          return ((changed = true), i);
+        // xs.every/some over the scanned array becomes forall/exists over the prefix.
+        if (
+          e.kind === 'iterate' &&
+          (e.method === 'every' || e.method === 'some') &&
+          limit.kind === 'length' &&
+          e.name === limit.name
+        ) {
+          const j = '#candidate' + fresh++;
+          const at = (name: string) => (x: Expr) =>
+            x.kind === 'var' && x.name === name
+              ? ({ kind: 'index', name: e.name, index: ref(j), loc } as Expr)
+              : undefined;
+          let inner = rewrite(e.body, at(e.element));
+          if (e.position)
+            inner = rewrite(inner, (x) => (x.kind === 'var' && x.name === e.position ? ref(j) : undefined));
+          changed = true;
+          return {
+            kind: 'quantifier',
+            op: e.method === 'every' ? 'forall' : 'exists',
+            name: j,
+            lower: num(0, 'number'),
+            upper: i,
+            body: inner,
+            loc,
+          };
+        }
+        return undefined;
+      });
+      if (changed && !mentions(weak, result)) add(weak);
+    }
+  }
+  // Bounds on counters and accumulators, scaled by constants from the contract.
+  const constants = new Set<number>([1]);
+  const collect = (e: Expr) => {
+    if (e.kind === 'literal' && (typeof e.value === 'number' || typeof e.value === 'bigint')) {
+      const value = Math.abs(Number(e.value));
+      if (Number.isInteger(value) && value > 1 && value <= 2 ** 20 && constants.size < 4) constants.add(value);
+    }
+    children(e).forEach(collect);
+  };
+  fn.requires.forEach(collect);
+  fn.ensures.forEach((post) => collect(post.expr));
+  // One template at a time across all locals, so a cap still covers each local.
+  const integers = [...modified].filter((v) => scope.get(v) === 'number' || scope.get(v) === 'bigint');
+  const booleans = [...modified].filter((v) => scope.get(v) === 'boolean');
+  const templates: ((v: string, s: Sort) => Expr | undefined)[] = [
+    (v, s) => bin('<=', num(0, s), ref(v)),
+    ...[...constants].map((k) => (v: string, s: Sort) => {
+      if (s !== sort) return undefined;
+      return bin('<=', ref(v), k === 1 ? i : bin('*', num(k), i));
+    }),
+    ...[...constants].map((k) => (v: string, s: Sort) => {
+      if (s !== sort) return undefined;
+      return bin('<=', { kind: 'unary', op: '-', operand: k === 1 ? i : bin('*', num(k), i), loc }, ref(v));
+    }),
+    (v, s) => bin('===', ref(v), num(-1, s)),
+  ];
+  for (const v of booleans) add(ref(v));
+  for (const v of booleans) add({ kind: 'unary', op: '!', operand: ref(v), loc });
+  for (const template of templates)
+    for (const v of integers) {
+      const e = template(v, scope.get(v) as Sort);
+      if (e) add(e);
+    }
+  return out;
+}
+
+function key(e: Expr) {
+  return JSON.stringify(e, (k, v) => (k === 'loc' ? undefined : typeof v === 'bigint' ? v + 'n' : v));
+}
+
+function isExpr(value: unknown): value is Expr {
+  return !!value && typeof value === 'object' && 'kind' in value && 'loc' in value;
+}
+
+function children(e: Expr): Expr[] {
+  return Object.entries(e).flatMap(([k, v]) =>
+    k === 'loc' || k === 'spec' ? [] : Array.isArray(v) ? v.filter(isExpr) : isExpr(v) ? [v] : [],
+  );
+}
+
+// Rebuild an expression bottom-up, replacing each node for which `f` returns a value.
+function rewrite(e: Expr, f: (e: Expr) => Expr | undefined): Expr {
+  const replaced = f(e);
+  if (replaced) return replaced;
+  const copy: Record<string, unknown> = { ...e };
+  for (const [k, v] of Object.entries(e)) {
+    if (k === 'loc' || k === 'spec') continue;
+    if (Array.isArray(v)) copy[k] = v.map((x) => (isExpr(x) ? rewrite(x, f) : x));
+    else if (isExpr(v)) copy[k] = rewrite(v, f);
+  }
+  return copy as Expr;
+}
+
+function mentions(e: Expr, name: string): boolean {
+  return (e.kind === 'var' && e.name === name) || children(e).some((c) => mentions(c, name));
 }
 
 export interface Signature {
@@ -1161,17 +1316,30 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => statement(s, inner)), ...tail];
     tails.pop();
     const inferred: { invariant?: string; decreases?: string } = {};
+    let candidates: Expr[] | undefined;
     if (!invariants.length || !decreases || counter) {
       const candidate = inferLoop(test, scope, body);
       if (!candidate) fail(node, 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)');
-      if (!invariants.length) inferred.invariant = candidate.bounds;
+      if (!invariants.length) {
+        inferred.invariant = candidate.bounds;
+        candidates = guess(candidate.index, candidate.sort, candidate.limit, scope, body, fn);
+      }
       if (!invariants.length || counter) invariants.push(candidate.invariant);
       if (!decreases) {
         decreases = candidate.decreases;
         inferred.decreases = candidate.distance;
       }
     }
-    return { kind: 'while', loc: location(node), test, invariants, decreases, inferred, body };
+    return {
+      kind: 'while',
+      loc: location(node),
+      test,
+      invariants,
+      decreases,
+      inferred,
+      body,
+      ...(candidates?.length && { candidates }),
+    };
   }
 
   function declare(name: ts.Identifier, scope: Scope) {

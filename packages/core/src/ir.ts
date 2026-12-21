@@ -110,6 +110,8 @@ export type Stmt = { loc: Location } & (
       decreases: Expr;
       inferred: { invariant?: string; decreases?: string };
       body: Stmt[];
+      // Inferred guesses. Verification keeps only those it proves inductive.
+      candidates?: Expr[];
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
