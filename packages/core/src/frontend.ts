@@ -1139,8 +1139,6 @@ function lowerBody(
         return [{ loc, kind: 'assert', expr }];
       }
     }
-    if (ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node))
-      return fail(node, `Unsupported ${ts.SyntaxKind[node.kind]}. Use a while loop with an integer counter`);
     return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);
   }
 

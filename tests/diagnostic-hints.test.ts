@@ -38,14 +38,6 @@ test.each([
     'Unsupported library method Math.max. Try --contracts es',
   ],
   [
-    fn('number', 'number', 'result >= 0', 'let s = 0; for (let i = 0; i < x; i++) { s = s + 1; } return s;'),
-    'Unsupported ForStatement. Use a while loop with an integer counter',
-  ],
-  [
-    fn('readonly number[]', 'number', 'result >= 0', 'let s = 0; for (const v of x) { s = s + 1; } return s;'),
-    'Unsupported ForOfStatement. Use a while loop with an integer counter',
-  ],
-  [
     fn('number', 'number', 'result >= 0', 'return x >>> 0;'),
     'Unsupported binary operator >>>. Bitwise operators require --isolated',
   ],
