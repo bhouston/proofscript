@@ -13,6 +13,27 @@ function field(node: ts.Expression): node is ts.PropertyAccessExpression {
   );
 }
 
+// A longer path such as `this.data.count` reads through other objects. The
+// projection checks that every step is declared plain data or an array length.
+function path(node: ts.Expression): boolean {
+  return (
+    node.kind === ts.SyntaxKind.ThisKeyword ||
+    (ts.isPropertyAccessExpression(node) &&
+      !node.questionDotToken &&
+      ts.isIdentifier(node.name) &&
+      path(node.expression))
+  );
+}
+
+function unmodelled(node: ts.Node): boolean {
+  return (
+    ts.isCallExpression(node) ||
+    ts.isElementAccessExpression(node) ||
+    (ts.isPropertyAccessExpression(node) && !!node.questionDotToken) ||
+    !!ts.forEachChild(node, unmodelled)
+  );
+}
+
 // Accessors are verified as separate entry points. Calls through another
 // accessor could run arbitrary code, so only plain numeric or boolean data may
 // be used. A field is boolean only if its declaration says so: every other
@@ -66,7 +87,7 @@ export function accessorParameters(member: Accessor, methods: Methods, booleanFi
     if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
     if (ts.isIdentifier(node))
       return locals.has(node.text) ? !flags.has(node.text) : methods.numericImport(node) !== undefined;
-    if (ts.isPropertyAccessExpression(node)) return field(node) && !booleanField(node.name.text);
+    if (ts.isPropertyAccessExpression(node)) return field(node) ? !booleanField(node.name.text) : path(node);
     if (ts.isConditionalExpression(node))
       return condition(node.condition) && arithmetic(node.whenTrue) && arithmetic(node.whenFalse);
     if (ts.isParenthesizedExpression(node)) return arithmetic(node.expression);
@@ -162,7 +183,11 @@ export function accessorParameters(member: Accessor, methods: Methods, booleanFi
         'Expected a single ' +
           (want ?? 'numeric or boolean') +
           ' getter return' +
-          (want === 'boolean' && value && arithmetic(value) ? hint : ''),
+          (want === 'boolean' && value && arithmetic(value)
+            ? hint
+            : value && unmodelled(value)
+              ? ': calls, optional chaining and computed access are not modeled'
+              : ''),
       );
   }
   return params;

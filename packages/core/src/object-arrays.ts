@@ -30,6 +30,10 @@ export class ObjectArrays {
     this.widths.set(root, width);
   }
 
+  has(root: string) {
+    return this.widths.has(root);
+  }
+
   width(root: string) {
     const width = this.widths.get(root);
     if (width === undefined) throw new Error('Expected @requires ' + root.replaceAll('$', '.') + '.length === N');
