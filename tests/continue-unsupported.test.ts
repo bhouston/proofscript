@@ -1,0 +1,177 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { compile, createVerificationSession, verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-continue-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+function write(name: string, source: string) {
+  const file = join(dir, name);
+  writeFileSync(file, source);
+  return file;
+}
+
+const mixed = `
+/**
+ * @param {number} x
+ * @returns {number}
+ * @requires x >= 0 && x < 100
+ * @ensures result >= 1
+ */
+export function inc(x) {
+  return x + 1;
+}
+
+/**
+ * @param {number[]} xs
+ * @returns {number}
+ */
+export function total(xs) {
+  let s = 0;
+  for (const x of xs) s += x;
+  return s;
+}
+`;
+
+test('checks supported functions next to an unsupported one and still fails', async () => {
+  const file = write('mixed.js', mixed);
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['inc']);
+  expect(report.diagnostics.map((d) => [d.line, d.message])).toEqual([
+    [16, expect.stringContaining('Expected bigint, number or boolean')],
+  ]);
+  const cli = spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', file], {
+    encoding: 'utf8',
+  });
+  expect(cli.status).toBe(1);
+  expect(cli.stdout).toContain('✓ inc');
+});
+
+test('failFast restores the whole-module rejection', async () => {
+  const file = write('fast.js', mixed);
+  expect(await verify([file], { failFast: true })).toEqual({
+    verified: [],
+    diagnostics: [
+      expect.objectContaining({ line: 16, message: expect.stringContaining('Expected bigint, number or boolean') }),
+    ],
+  });
+  const cli = spawnSync(
+    process.execPath,
+    ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', '--fail-fast', '--json', file],
+    { encoding: 'utf8' },
+  );
+  expect(cli.status).toBe(1);
+  expect(JSON.parse(cli.stdout).verified).toEqual([]);
+});
+
+// If the callee were trusted, its postcondition would prove the caller.
+const callee = `import { requires, ensures } from '@rattlescript/core';
+function broken(n: bigint): bigint {
+  ensures((r: bigint) => r > 0n);
+  let s = 0n;
+  try { s = n; } finally { s = s; }
+  return s;
+}
+function caller(n: bigint): bigint {
+  ensures((r: bigint) => r > 0n);
+  return broken(n);
+}
+function independent(n: bigint): bigint {
+  requires(n >= 0n);
+  ensures((r: bigint) => r > n);
+  return n + 1n;
+}
+`;
+
+test('never trusts the contract of an unsupported callee', async () => {
+  const report = await verify([write('callee.ts', callee)]);
+  expect(report.verified).toEqual(['independent']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringContaining('Unsupported statement: TryStatement'),
+    'Unverified callee broken',
+  ]);
+  expect(report.diagnostics[0].line).toBe(5);
+});
+
+test('treats a mutual recursion group with an unsupported member as unverified', async () => {
+  const report = await verify([
+    write(
+      'group.ts',
+      `import { requires, ensures, decreases } from '@rattlescript/core';
+function even(n: bigint): boolean {
+  requires(n >= 0n);
+  decreases(n);
+  return n === 0n ? true : odd(n - 1n);
+}
+function odd(n: bigint): boolean {
+  requires(n >= 0n);
+  decreases(n);
+  try { n = n; } finally { n = n; }
+  return n === 0n ? false : even(n - 1n);
+}
+function client(): boolean { return even(4n); }
+`,
+    ),
+  ]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message).slice(1)).toEqual([
+    'Unverified callee odd',
+    'Unverified callee even',
+  ]);
+});
+
+test('reports and skips declarations that run no code, but rejects the rest', async () => {
+  const fn = `export function one(): bigint { return 1n; }\n`;
+  const skipped = await verify([
+    write(
+      'inert.ts',
+      fn + 'interface Shape { x: number }\ntype Pair = [number, number];\nclass Box { y = 0; get v() { return 1; } }\n',
+    ),
+  ]);
+  expect(skipped.verified).toEqual(['one']);
+  expect(skipped.diagnostics).toHaveLength(3);
+  for (const statement of [
+    'class Base {}\nclass Child extends Base {}',
+    'class Counter { static count = 1; }',
+    "class Keyed { ['k']() { return 1; } }",
+    'const x = 1;',
+  ]) {
+    const report = await verify([write('effect.ts', fn + statement + '\n')]);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.length).toBeGreaterThan(0);
+  }
+});
+
+test('build emits nothing while any function is unsupported', async () => {
+  const file = write(
+    'mixed.rts',
+    `export function one(): bigint
+{
+  return 1n;
+}
+export function total(xs: bigint[]): bigint
+{
+  let s = 0n;
+  for (const x of xs) s += x;
+  return s;
+}
+`,
+  );
+  const report = await compile([file]);
+  expect(report.verified).toEqual(['one']);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+  expect(report.outputs).toEqual([]);
+});
+
+test('incremental sessions never cache an unsupported function', async () => {
+  const file = write('session.js', mixed);
+  const session = createVerificationSession();
+  await session.verify([file]);
+  const again = await session.verify([file]);
+  expect(again.verified).toEqual(['inc']);
+  expect(again.diagnostics).toHaveLength(1);
+  expect(again.reused).toBe(1);
+});
