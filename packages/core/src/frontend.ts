@@ -87,7 +87,7 @@ function primitive(type: ts.Type, node: ts.Node): Sort {
       : ts.isParameter(node)
         ? name === 'Array'
           ? ', found a mutable array. Use readonly number[] or readonly bigint[]'
-          : ', found an array. Array parameters need bigint or number elements'
+          : ', found an array. Array parameters need numeric, boolean or string elements'
         : ', found an array';
   return fail(node, 'Expected bigint, number, boolean or string' + found);
 }
@@ -345,6 +345,8 @@ function arraySort(
   if (array && ts.isArrayTypeNode(array)) {
     const element = array.elementType;
     if (element.kind === ts.SyntaxKind.BigIntKeyword) return 'bigint[]';
+    if (!mutable && element.kind === ts.SyntaxKind.StringKeyword) return 'string[]';
+    if (!mutable && element.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean[]';
     if (element.kind === ts.SyntaxKind.NumberKeyword || annotationSort(element, checker)) {
       const sort = declared('number', element, checker, policy);
       if (sort === 'float32') return 'float32[]';
