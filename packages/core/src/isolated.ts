@@ -7,7 +7,7 @@ import { guardedArraySource } from './array-stability.js';
 import { rangeListSource } from './range-list.js';
 import { accessorParameters } from './accessors.js';
 import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
-import { stringDefault } from './string-tokens.js';
+import { stringDefault, isStringType, literalUnion } from './string-tokens.js';
 import ts from 'typescript';
 import { stridedStore } from './strided-store.js';
 import { bufferSource } from './buffers.js';
@@ -19,6 +19,7 @@ import {
   hasMethodCall,
   checkBindings,
   namedType,
+  type ClassRef,
 } from './methods.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
@@ -88,7 +89,14 @@ function methodSource(
     return guardedArraySource(method, name, tags, methods);
   }
   const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
-  let useTokens = tokens.size > 0;
+  // A literal union field joins the token model only in a method that names
+  // it, so the other methods of its class keep their ordinary projection.
+  const hasTokens = (type: ClassRef) =>
+    [...(methods.stringFields(type) ?? [])].some(
+      (field) => !literalUnion(methods.fieldTypeNode(type, field)) || raw.includes(field),
+    );
+  // A declared string result is an opaque token, as are string fields and parameters.
+  let useTokens = hasTokens({ file: source, name: owner }) || isStringType(ts.getJSDocReturnType(method));
   let invariant = methods.invariants({ file: source, name: owner }).length > 0;
   const objects = new Set(['this']);
   const params = new Map<string, string>();
@@ -131,12 +139,12 @@ function methodSource(
           if (types.length > 1) return error(param.getStart(), 'Ambiguous type invariant on union parameter');
           invariant = true;
         }
-        if (ref && methods.stringFields(ref)?.size) {
+        if (ref && hasTokens(ref)) {
           if (types.length > 1) return error(param.getStart(), 'Ambiguous string fields on a union parameter');
           useTokens = true;
         }
       }
-    } else if (type.kind === ts.SyntaxKind.StringKeyword) {
+    } else if (isStringType(type)) {
       useTokens = true;
       params.set(id, 'bigint');
     } else if (['number', 'boolean', 'bigint'].includes(type.getText())) params.set(id, type.getText());
@@ -646,7 +654,7 @@ function project(
           mapped.counterexample = Object.fromEntries(
             Object.entries(maskInputs(d.counterexample)).map(([k, v]) => [
               k.startsWith('$') ? k : k.replaceAll('$', '.'),
-              piece.stringInputs?.has(k) ? JSON.stringify('token' + v) : v,
+              piece.stringInputs?.has(k) ? JSON.stringify(piece.literals?.[Number(v)] ?? 'token' + v) : v,
             ]),
           );
         return mapped;

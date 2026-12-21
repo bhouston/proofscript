@@ -66,7 +66,14 @@ test.each([
   's < this.order',
   'Math.abs(s)',
   's.length',
-  's === "XYZ"',
+  "s + 'x'",
+  "s === 'x' + 'y'",
+  "s < 'x'",
+  "'x' === 1",
+  "'x'.length",
+  "s.startsWith('x')",
+  "this.x === 'x'",
+  's ? 1 : 2',
 ])('rejects unsupported string expression %s', async (expression) => {
   const report = await check(
     declaration +
@@ -115,10 +122,12 @@ test('a foreign class must respect explicitly declared string fields in read-onl
   expect(report.diagnostics).toHaveLength(1);
 });
 
-test.each(["'xyz'", 'string | number', "'xyz' | 'zyx'"])(
+test.each(['string | number', "'xyz' | number", "('xyz' | null)", "'xyz' | string"])(
   'disallows narrowed or mixed string declarations %s',
   (type) => {
-    expect(() => declaredFields('/** @type {' + type + '} */\n order;')).toThrow('Only plain string fields');
+    expect(() => declaredFields('/** @type {' + type + '} */\n order;')).toThrow(
+      'Only plain string or string literal union fields',
+    );
   },
 );
 
@@ -136,4 +145,250 @@ test('only receiver writes participate in string field consistency checks', () =
   expect(() => declaredFields(field + assignment.replace('other.order', 'this.order'))).toThrow(
     'Conflicting field types for order',
   );
+});
+
+test('declares literal unions as string fields and rejects conflicting unions', () => {
+  expect(declaredFields("/** @type {'xyz'} */\n a;\n/** @type {('xyz' | 'zyx')} */\n b;")).toEqual(new Set(['a', 'b']));
+  const again = "constructor(){\n/** @type {('zyx'|'xyz')} */\nthis.b = 'xyz';\n}";
+  expect(declaredFields("/** @type {('xyz' | 'zyx')} */\n b;\n" + again)).toEqual(new Set(['b']));
+  expect(() => declaredFields('/** @type {string} */\n b;\n' + again)).toThrow('Conflicting field types for b');
+});
+
+const node = `class Node {
+  constructor(order) {
+    /** @type {string} */
+    this.order = order;
+    /** @type {string} */
+    this.name = order;
+    /** @type {('low'|'medium'|'high')} */
+    this.precision = 'low';
+  }
+`;
+async function method(source: string) {
+  const report = await check(node + source + '\n}');
+  return report.diagnostics.length ? report.diagnostics[0]! : report.verified;
+}
+
+test('returns a constant string and rejects a different literal', async () => {
+  const body = "getInputType() { return 'buffer'; }";
+  expect(await method("/** @returns {string}\n * @ensures result === 'buffer' */\n" + body)).toEqual([
+    'Node.getInputType',
+  ]);
+  expect(await method("/** @returns {string}\n * @ensures result !== 'float' */\n" + body)).toEqual([
+    'Node.getInputType',
+  ]);
+  expect(await method("/** @returns {string}\n * @ensures result === 'float' */\n" + body)).toMatchObject({
+    message: 'Postcondition failed',
+  });
+  // Without a string field or a declared result the ordinary string model applies.
+  const report = await check("class Plain {\n/** @ensures result === 'float' */\n" + body + '\n}');
+  expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test('returns a declared string field and rejects another field', async () => {
+  const body = 'getOrder() { return this.order; }';
+  expect(await method('/** @returns {string}\n * @ensures result === this.order */\n' + body)).toEqual([
+    'Node.getOrder',
+  ]);
+  const wrong = await method('/** @returns {string}\n * @ensures result === this.name */\n' + body);
+  expect(wrong).toMatchObject({ message: 'Postcondition failed' });
+  const inputs = (wrong as { counterexample: Record<string, string> }).counterexample;
+  expect(inputs['this.order']).not.toEqual(inputs['this.name']);
+  // An opaque field is not known to hold any particular literal.
+  const literal = await method("/** @returns {string}\n * @ensures result === 'XYZ' */\n" + body);
+  expect(literal).toMatchObject({ message: 'Postcondition failed' });
+  expect((literal as { counterexample: Record<string, string> }).counterexample['this.order']).not.toBe('"XYZ"');
+});
+
+const clause = (param: string, type: string, ensures: string) =>
+  '/** @param {' + param + '\n * @returns {' + type + '}\n * @ensures ' + ensures + ' */\n';
+const branching = (ensures: string) => clause('number} x', 'string', ensures);
+const predicate = (ensures: string) => clause('string} type', 'boolean', ensures);
+
+test('returns a string on every branch', async () => {
+  const body = "pick(x) { if (x > 0) { return this.order; } return 'none'; }";
+  expect(await method(branching("result === (x > 0 ? this.order : 'none')") + body)).toMatchObject({
+    message: 'Expected a scalar expression',
+  });
+  expect(await method(branching("x > 0 || result === 'none'") + body)).toEqual(['Node.pick']);
+  expect(await method(branching("result === 'none'") + body)).toMatchObject({ message: 'Postcondition failed' });
+  expect(await method(branching('true') + 'mixed(x) { if (x > 0) { return this.order; } return 1; }')).toMatchObject({
+    message: 'Expected a string on every return',
+  });
+});
+
+test.each([
+  ['@returns {number}', 'return this.order;'],
+  ['@returns {boolean}', "return 'buffer';"],
+  ['@returns {string}', 'return 1;'],
+  ['@returns {string}', 'return this.x;'],
+  ["@returns {('a'|'b')}", 'return this.x;'],
+])('rejects a result of another sort: %s %s', async (type, body) => {
+  const result = await method('/** ' + type + '\n * @ensures true */\nbad() { ' + body + ' }');
+  expect(result).toMatchObject({ message: expect.stringContaining('Expected a result of the declared type') });
+});
+
+test('an undeclared field is a number, never a string', async () => {
+  expect(
+    await method('/** @returns {string}\n * @ensures result === this.label */\ngetLabel() { return this.label; }'),
+  ).toMatchObject({ message: expect.stringContaining('Expected a result of the declared type') });
+  expect(
+    await method("/** @ensures this.label === 'a' */\nsetLabel() { this.label = 'a'; return this; }"),
+  ).toMatchObject({ message: expect.stringContaining('declare a string field with @type {string}') });
+});
+
+test('compares a string with literals and rejects a predicate over other literals', async () => {
+  const body = "isScalar(type) { return type === 'float' || type === 'bool' || type === 'int'; }";
+  expect(await method(predicate("result === (type === 'float' || type === 'bool' || type === 'int')") + body)).toEqual([
+    'Node.isScalar',
+  ]);
+  expect(await method(predicate("type !== 'float' || result") + body)).toEqual(['Node.isScalar']);
+  const wrong = await method(predicate("result === (type === 'float' || type === 'bool' || type === 'uint')") + body);
+  expect(wrong).toMatchObject({ message: 'Postcondition failed' });
+  expect(['"int"', '"uint"']).toContain((wrong as { counterexample: Record<string, string> }).counterexample.type);
+  // Distinct literals are distinct strings, and equal literals are equal.
+  expect(await method("/** @ensures result === false */\nsame() { return 'a' === 'b'; }")).toEqual(['Node.same']);
+  expect(await method("/** @ensures result === true */\nsame() { return 'a' === 'b'; }")).toMatchObject({
+    message: 'Postcondition failed',
+  });
+  expect(await method('/** @ensures result === true */\nsame() { return \'a\' === "a"; }')).toEqual(['Node.same']);
+});
+
+test('compares a declared string field with a literal', async () => {
+  const body = "isXYZ() { return this.order === 'XYZ'; }";
+  expect(await method("/** @ensures result === (this.order === 'XYZ') */\n" + body)).toEqual(['Node.isXYZ']);
+  expect(await method("/** @ensures result === (this.order !== 'ZYX') */\n" + body)).toMatchObject({
+    message: 'Postcondition failed',
+  });
+  expect(await method("/** @requires this.order === 'XYZ'\n * @ensures result */\n" + body)).toEqual(['Node.isXYZ']);
+});
+
+const union = "/** @param {('low'|'medium'|'high')} value\n";
+test('a literal union parameter is one of its literals', async () => {
+  const body = 'setPrecision(value) { this.precision = value; return this; }';
+  expect(
+    await method(
+      union + ' * @returns {Node}\n * @ensures result === this\n * @ensures this.precision === value */\n' + body,
+    ),
+  ).toEqual(['Node.setPrecision']);
+  expect(
+    await method(
+      union +
+        " * @ensures this.precision === 'low' || this.precision === 'medium' || this.precision === 'high' */\n" +
+        body,
+    ),
+  ).toEqual(['Node.setPrecision']);
+  const outside = await method(
+    union + " * @ensures this.precision === 'low' || this.precision === 'medium' */\n" + body,
+  );
+  expect(outside).toMatchObject({ message: 'Postcondition failed', counterexample: { value: '"high"' } });
+  expect(await method(union + " * @ensures value === 'ultra' */\n" + body)).toMatchObject({
+    message: 'Postcondition failed',
+  });
+});
+
+test('a write must keep a field inside its declared union', async () => {
+  const stored = (value: string, type = "('low'|'medium'|'high'|'ultra')") =>
+    method(
+      '/** @param {' +
+        type +
+        '} value\n * @ensures true */\nset(value) { this.precision = ' +
+        value +
+        '; return this; }',
+    );
+  expect(await stored("'medium'")).toEqual(['Node.set']);
+  expect(await stored("'ultra'")).toMatchObject({
+    message: 'Precondition failed calling the declared values of this.precision',
+  });
+  expect(await stored('value')).toMatchObject({
+    message: 'Precondition failed calling the declared values of this.precision',
+    counterexample: { value: '"ultra"' },
+  });
+  expect(await stored('value', 'string')).toMatchObject({
+    message: 'Precondition failed calling the declared values of this.precision',
+  });
+  expect(await stored('this.order')).toMatchObject({
+    message: 'Precondition failed calling the declared values of this.precision',
+  });
+  // An unreachable store needs no proof, and the entry value is in the union.
+  expect(
+    await method(
+      "/** @ensures this.precision !== 'ultra' */\nkeep() { if (this.precision === 'ultra') { this.precision = 'ultra'; } return this; }",
+    ),
+  ).toEqual(['Node.keep']);
+  expect(await stored('1')).toMatchObject({ message: 'Expected a string assignment' });
+});
+
+test('a declared union result must hold', async () => {
+  const contract = "/** @returns {('low'|'medium'|'high')}\n * @ensures true */\n";
+  expect(await method(contract + 'get() { return this.precision; }')).toEqual(['Node.get']);
+  expect(await method(contract + "get() { return 'low'; }")).toEqual(['Node.get']);
+  expect(await method(contract + "get() { return 'ultra'; }")).toMatchObject({
+    message: 'Precondition failed calling the declared result type',
+  });
+  expect(await method(contract + 'get() { return this.order; }')).toMatchObject({
+    message: 'Precondition failed calling the declared result type',
+  });
+});
+
+test.each(["('low'|null)", "?('low'|'high')", "('low'|number)", "('low'|string)"])(
+  'rejects a mixed union parameter %s',
+  async (type) => {
+    const result = await method('/** @param {' + type + '} value\n * @ensures true */\nbad(value) { return this; }');
+    expect(result).toHaveProperty('message');
+  },
+);
+
+test('an inlined call does not pass a string to a literal union parameter', async () => {
+  const result = await method(
+    union +
+      ' * @ensures true */\nsetPrecision(value) { this.precision = value; return this; }\n' +
+      "/** @ensures true */\nreset() { return this.setPrecision('low'); }",
+  );
+  expect(result).toMatchObject({ message: 'Incorrect method argument kind' });
+});
+
+test('a string getter returns its declared field, and the empty string is a literal', async () => {
+  expect(await method('/** @ensures result === this.order */\nget first() { return this.order; }')).toEqual([
+    'Node.get.first',
+  ]);
+  expect(await method('/** @ensures result === this.name */\nget first() { return this.order; }')).toMatchObject({
+    message: 'Postcondition failed',
+  });
+  const contract =
+    "/** @param {('json'|'')} value\n * @returns {boolean}\n * @ensures result === (value !== 'json') */\n";
+  expect(await method(contract + "isDefault(value) { return value === ''; }")).toEqual(['Node.isDefault']);
+  expect(await method(contract + "isDefault(value) { return value !== ''; }")).toMatchObject({
+    message: 'Postcondition failed',
+  });
+});
+
+test('a literal union field leaves the methods that never name it on the ordinary path', async () => {
+  const audio = (member: string) =>
+    check(`class Audio {
+  constructor() {
+    /** @type {('empty'|'buffer')} */
+    this.sourceType = 'empty';
+  }
+  ${member}
+}`);
+  // A nested numeric path is outside the token model, as it was before unions were string fields.
+  const volume = await audio(
+    '/** @return {float64}\n * @ensures Object.is(result, this.gain.gain.value) */\ngetVolume() { return this.gain.gain.value; }',
+  );
+  expect(volume).toEqual({ verified: ['Audio.getVolume'], diagnostics: [] });
+  const named = await audio('/** @ensures true */\nbad() { return this.sourceType + 1; }');
+  expect(named.verified).toEqual([]);
+  expect(named.diagnostics[0]?.message).toBe('Strings support only strict equality with another string');
+  const other = await check(`class Audio {
+  /** @type {('empty'|'buffer')} */
+  sourceType = 'empty';
+}
+class Mixer {
+  /** @param {Audio} audio
+   * @ensures true */
+  bad(audio) { return audio.sourceType * 2; }
+}`);
+  expect(other.verified).toEqual([]);
+  expect(other.diagnostics).toHaveLength(1);
 });
