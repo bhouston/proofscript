@@ -4,6 +4,7 @@ import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
 import { externalMethod, type ExternalMethod } from './external.js';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -32,6 +33,15 @@ export function contractPath(name: string) {
     return fileURLToPath(new URL('../contracts/' + name + '/index.d.ts', import.meta.url));
   if (!name.endsWith('.d.ts')) throw new Error('Expected es, dom, node or a .d.ts path');
   return resolve(name);
+}
+
+/** Name a bundled pack that declares `type.method`, for diagnostics. */
+export function contractPack(type: string, method: string) {
+  for (const pack of ['es', 'dom', 'node']) {
+    const text = readFileSync(contractPath(pack), 'utf8');
+    for (const [, body] of text.matchAll(new RegExp(`^interface ${type} \\{([^]*?)^\\}`, 'gm')))
+      if (new RegExp(`^\\s*(?:readonly )?${method}\\b`, 'm').test(body!)) return pack;
+  }
 }
 
 // Supply plain numbers to TypeScript without introducing global type aliases.
