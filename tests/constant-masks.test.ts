@@ -84,3 +84,38 @@ test('rejects an incorrect masked result', async () => {
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
 });
+
+test('bitwise AND converts negative zero to positive zero', async () => {
+  const report = await check(`/** @param {int} a
+   * @requires Object.is(a, -0)
+   * @ensures Object.is(result, 0)
+   */
+  export function zero(a) { return a & 5; }`);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['zero']);
+});
+
+test('enforces masked integer preconditions from a contract pack', async () => {
+  const source = join(dir, 'pack-user.js');
+  const pack = join(dir, 'masks.d.ts');
+  writeFileSync(
+    pack,
+    `interface Sensor {
+    /** @requires (x & 5) === 0 */
+    read(x: number): number;
+  }`,
+  );
+  writeFileSync(
+    source,
+    `/** @numeric int
+ * @param {Sensor} s
+ * @returns {number}
+ */
+export function good(s) { return s.read(8); }
+/** @param {Sensor} s */
+export function bad(s) { return s.read(5); }`,
+  );
+  const report = await verify([source], { contracts: [pack], numericMode: 'mixed' });
+  expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['good']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Precondition failed calling Sensor.read']);
+});

@@ -8,7 +8,7 @@ function predicate(text: string, bindings: Map<string, string>, fields: Set<stri
   const source = ts.createSourceFile('post.js', '(' + text + ')', ts.ScriptTarget.ES2022, true);
   const stmt = source.statements[0];
   if (source.statements.length !== 1 || !ts.isExpressionStatement(stmt)) return;
-  const ops = new Set(['+', '-', '*', '/', '<', '>', '<=', '>=', '===', '!==', '&&', '||']);
+  const ops = new Set(['+', '-', '*', '/', '&', '<', '>', '<=', '>=', '===', '!==', '&&', '||']);
   function print(node: ts.Expression): string | undefined {
     if (ts.isParenthesizedExpression(node)) return print(node.expression);
     if (ts.isNumericLiteral(node)) return String(Number(node.text));
