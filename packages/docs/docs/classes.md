@@ -254,6 +254,14 @@ An accessor can read through another object, as in `get count() { return this.da
 
 An accessor can also read the length of an array field, as in `return this._instanceInfo.length - this._availableInstanceIds.length`. The field must be declared with an array type such as `/** @type {Array<number>} */`, or without a type by a declaration that creates an array literal, such as `this._instanceInfo = [];`. The length is a `uint32`, so `@ensures result >= 0` holds for a single length and fails for a difference of two. Elements, other array properties, calls and optional chaining are not modeled. The assumption report lists every step of a path under `fields` as an own data property and each length as a parameter with the `uint32` refinement. RattleScript assumes these fields hold ordinary objects and arrays that nothing redefines.
 
+## Clear a cache or reset an optional field
+
+A field holds `null` or `undefined` only if its declaration says so. Declare `/** @type {?Array<number>} */`, `/** @type {number|null} */` or `/** @type {number|undefined} */` on the class field or on its constructor assignment. A method can then store the declared value, as in `this.cacheArcLengths = null`, and state the result with `@ensures this.cacheArcLengths === null`. A reset uses `this.bytesPerRow = undefined` and `@ensures this.bytesPerRow === undefined`.
+
+`null` and `undefined` equal only themselves under `===` and `Object.is`. Neither equals the other or any number, so a contract that says `=== undefined` fails when the body stores `null`. A field declared `number|null` can also store a number. Compare it with `Object.is(this.rows, n)` and preserve it with `@ensures Object.is(this.rows, old(this.rows))`. Counterexamples list the field's tag as `this.rows.kind`: `0` is `null`, `1` is `undefined` and any other value is a present number.
+
+A nullable field is never a number. Arithmetic, ordering, truthiness and a local copy are rejected, even behind a guard. Storing `null` in an undeclared field is rejected, as is storing a value the declaration omits. A nullable field of another type, such as `?Array<number>`, holds only a known `null` or `undefined`: its present value cannot be stored or compared. The existing `@requires this.listener === null` precondition still specializes a method to an absent collaborator.
+
 ## Verify layer masks and camera constants
 
 An isolated method with one bitwise assignment or return can use `&`, `|`, `^`, `~`, `1 << layer` and `mask >>> 0`. RattleScript checks all 32-bit input patterns and uses the low five bits of a shift count. Raw input numbers must first undergo bitwise conversion. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.

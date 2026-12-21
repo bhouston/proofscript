@@ -1,5 +1,6 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import { stringFields } from './string-tokens.js';
+import { nullableDomain } from './null-guard.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 
@@ -337,6 +338,11 @@ export class Methods {
   // result names a scalar: a numeric type or `boolean`.
   field(type: ClassRef, key: string) {
     return fieldType(this.fieldTypeNode(type, key));
+  }
+
+  // A field holds null or undefined only if its declaration says so.
+  nullable(type: ClassRef, key: string) {
+    return nullableDomain(this.fieldTypeNode(type, key));
   }
 
   // A field declared `@type {Array<number>}` is dense numeric storage.

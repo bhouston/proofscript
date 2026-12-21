@@ -206,6 +206,10 @@ function methodSource(
     return mutationSource(method, name, tags, objects, params, error, methods, usage);
   const accesses = usage && new FieldUsage();
   const chars = raw.split('');
+  // Textual projection reads every field as a number. A field declared
+  // nullable needs the typed model instead.
+  const scalars = new Map(params);
+  let nullable = false;
   let problem: Diagnostic | undefined;
   function visit(node: ts.Node, base: number) {
     if (ts.isPropertyAccessExpression(node)) {
@@ -234,6 +238,7 @@ function methodSource(
         let numeric: string | undefined;
         for (const key of keys) {
           if (numeric) throw new Error('Cannot read a field on a scalar');
+          if (ref && methods.nullable(ref, key)) nullable = true;
           const member = ref && methods.field(ref, key);
           if (typeof member === 'string') numeric = member;
           else ref = member;
@@ -254,6 +259,7 @@ function methodSource(
     const expr = ts.createSourceFile('contract.js', text, ts.ScriptTarget.ES2022, true);
     visit(expr, tag.tagName.end);
   }
+  if (nullable) return mutationSource(method, name, tags, objects, scalars, error, methods, usage);
   if (problem) return problem;
   if (usage) accesses?.save(usage, name);
   const type = ts.getJSDocReturnType(method);
