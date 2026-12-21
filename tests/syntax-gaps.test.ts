@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -363,4 +363,44 @@ test('the same forms keep binary64 semantics in the default numeric mode', async
     verified: ['scale', 'half', 'twice', 'zero'],
     messages: ['Postcondition failed', 'Postcondition failed'],
   });
+});
+
+test('const arrows check concise returns, leading contracts and calls through the binding', async () => {
+  const library = fixture(`
+    import type { int } from '@rattlescript/core';
+    export const clamp = (x: int, lo: int, hi: int): int => (x < lo ? lo : x > hi ? hi : x);
+    export const step = (x: int): int => {
+      requires(x >= 0 && x < 10);
+      ensures((r: int) => r === x + 1);
+      return x + 1;
+    };
+  `);
+  const caller = fixture(`
+    import type { int } from '@rattlescript/core';
+    import { step } from './${basename(library, '.ts') + '.js'}';
+    export const good = (): int => step(0);
+    export const bad = (): int => step(10);
+    export const wrong = (x: int): int => {
+      ensures((r: int) => r > x);
+      return x;
+    };
+  `);
+  const report = await verify([library, caller]);
+  expect(report.verified).toEqual(['clamp', 'step', 'good']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Precondition failed calling step',
+    'Postcondition failed',
+  ]);
+});
+
+test('async arrows are unsupported', async () => {
+  const report = await check('export const f = async (n: number) => n;');
+  expect(report.verified).toEqual([]);
+  expect(report.messages[0]).toContain('synchronous function');
+});
+
+test('a concise arrow checks the return expression for overflow', async () => {
+  const report = await check('export const inc = (n: number): number => n + 1;');
+  expect(report.verified).toEqual([]);
+  expect(report.messages[0]).toContain('safe integer');
 });

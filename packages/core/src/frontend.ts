@@ -190,6 +190,37 @@ function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constan
   return false;
 }
 
+type CheckedFunction = ts.FunctionDeclaration | ts.ArrowFunction;
+
+// Keep native proof declarations and JavaScript JSDoc contracts on their
+// existing paths. The TypeScript arrow itself supplies the signature.
+function arrowBinding(
+  d: ts.Node,
+): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
+  return (
+    ts.isVariableDeclaration(d) &&
+    ts.isVariableDeclarationList(d.parent) &&
+    (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
+    ts.isIdentifier(d.name) &&
+    !d.type &&
+    !!d.initializer &&
+    ts.isArrowFunction(d.initializer) &&
+    !isNative(d.getSourceFile()) &&
+    d.getSourceFile().fileName.endsWith('.ts')
+  );
+}
+
+function functionBinding(fn: CheckedFunction) {
+  return ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;
+}
+
+function* declarations(file: ts.SourceFile) {
+  for (const node of file.statements) {
+    if (!ts.isVariableStatement(node)) yield node;
+    else for (const d of node.declarationList.declarations) if (arrowBinding(d)) yield d;
+  }
+}
+
 function constant(node: ts.VariableStatement, checker: ts.TypeChecker, constants: Constants) {
   if (
     (node.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
@@ -197,6 +228,7 @@ function constant(node: ts.VariableStatement, checker: ts.TypeChecker, constants
   )
     fail(node, 'Only top-level const declarations are supported');
   for (const d of node.declarationList.declarations) {
+    if (arrowBinding(d)) continue;
     const type = d.type ?? ts.getJSDocType(d);
     if (
       !ts.isIdentifier(d.name) ||
@@ -229,7 +261,7 @@ function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker):
 }
 
 function numericDefaults(
-  node: ts.FunctionDeclaration,
+  node: CheckedFunction,
   checker: ts.TypeChecker,
   legacyFloat: boolean,
   forceMixed: boolean,
@@ -636,7 +668,7 @@ export interface Signature {
   policy: Policy;
   returnsVoid: boolean;
   preconditions: number;
-  declaration: ts.FunctionDeclaration;
+  declaration: CheckedFunction;
   fn: Fn;
   // Library parameters retain their original names here, even though the
   // solver sees only the individual scalar fields.
@@ -665,7 +697,7 @@ function checkCallback(
   if (
     !candidate ||
     candidate.declaration.getSourceFile() !== arg.getSourceFile() ||
-    checker.getSymbolAtLocation(arg)?.valueDeclaration !== candidate.declaration
+    checker.getSymbolAtLocation(arg)?.valueDeclaration !== functionBinding(candidate.declaration)
   )
     fail(arg, 'Expected a named callback declared in this module');
   const { declaration, fn } = candidate;
@@ -684,7 +716,8 @@ function checkCallback(
       arg,
       generic ? 'Expected a bigint step with a bigint or readonly record context' : 'Expected a unary bigint callback',
     );
-  const statements = declaration.body!.statements;
+  const body = declaration.body!;
+  const statements = ts.isBlock(body) ? body.statements : [];
   for (const stmt of statements.slice(0, -1)) {
     if (ts.isExpressionStatement(stmt) && ts.isCallExpression(stmt.expression)) {
       const kind = marker(checker, stmt.expression);
@@ -717,8 +750,8 @@ function checkCallback(
     );
   }
   const last = statements.at(-1);
-  if (!last || !ts.isReturnStatement(last) || !last.expression || !arithmetic(last.expression))
-    fail(arg, 'Unsupported callback body: expected a single pure arithmetic return');
+  const result = ts.isBlock(body) ? last && ts.isReturnStatement(last) && last.expression : body;
+  if (!result || !arithmetic(result)) fail(arg, 'Unsupported callback body: expected a single pure arithmetic return');
   const loc = location(arg);
   fn.growthObligation ??= loc;
   return { name: fn.name, loc, field };
@@ -1535,7 +1568,10 @@ function lowerBody(
         };
       }
       const target = signatures.get(name);
-      if (!target || !resolveSymbol(node.expression, checker)?.declarations?.includes(target.declaration))
+      if (
+        !target ||
+        !resolveSymbol(node.expression, checker)?.declarations?.includes(functionBinding(target.declaration))
+      )
         return fail(node, 'Only direct calls to verified functions are supported');
       if (target.fn.lemma) {
         if (!lemmaStatement) fail(node, 'Call a lemma only as a standalone proof statement');
@@ -1846,6 +1882,19 @@ function lowerBody(
     return [...start, loop(node, inner, test, undefined, update)];
   }
 
+  function returned(value: ts.Expression, scope: Scope, loc: Location): Stmt {
+    if (fn.arrayResult) {
+      const array = arrayValue(value, scope, fn.arrayResult, true);
+      if (!array) fail(value, 'Expected an array binding, a dense literal, map or an array-returning call');
+      return { loc, kind: 'return', expr: array.expr };
+    }
+    if (fn.fields) {
+      const fields = recordValues(value, fn.fields, (e, sort) => expected(e, scope, sort), fail);
+      return { loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields };
+    }
+    return { loc, kind: 'return', expr: expected(value, scope, fn.sort) };
+  }
+
   function statement(node: ts.Statement, scope: Scope): Stmt[] {
     const loc = location(node);
     if (ts.isWhileStatement(node)) return [loop(node, scope, condition(node.expression, scope))];
@@ -1863,16 +1912,7 @@ function lowerBody(
     if (ts.isReturnStatement(node)) {
       if (returnsVoid && !node.expression) return [complete(loc)];
       if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
-      if (fn.arrayResult) {
-        const value = arrayValue(node.expression, scope, fn.arrayResult, true);
-        if (!value) fail(node.expression, 'Expected an array binding, a dense literal, map or an array-returning call');
-        return [{ loc, kind: 'return', expr: value.expr }];
-      }
-      if (fn.fields) {
-        const fields = recordValues(node.expression, fn.fields, (e, sort) => expected(e, scope, sort), fail);
-        return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
-      }
-      return [{ loc, kind: 'return', expr: expected(node.expression, scope, fn.sort) }];
+      return [returned(node.expression, scope, loc)];
     }
     // A plain block runs once. Its own scope keeps shadowing locals apart.
     if (ts.isBlock(node))
@@ -2230,8 +2270,10 @@ function lowerBody(
     declaration.type ?? declaration,
   );
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
+  const implementation = declaration.body!;
   if (fn.spec) {
-    const body = declaration.body!.statements;
+    if (!ts.isBlock(implementation)) fail(implementation, 'Expected a specification block');
+    const body = implementation.statements;
     if (
       declaration.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword) ||
       objects.size ||
@@ -2258,7 +2300,13 @@ function lowerBody(
         ),
       });
   const locals = new Map(params);
-  for (const node of declaration.body!.statements) {
+  if (!ts.isBlock(implementation)) {
+    inContract = false;
+    if (returnsVoid) fail(implementation, 'Return value does not match the function return type');
+    fn.body.push(returned(implementation, locals, location(implementation)));
+    return;
+  }
+  for (const node of implementation.statements) {
     if (inContract && ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
       const kind = marker(checker, call);
@@ -2373,7 +2421,11 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
     if (contracts) continue;
     if (specifier.propertyName) fail(specifier, 'Relative imports cannot use aliases');
     const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
-    if (!declaration || !ts.isFunctionDeclaration(declaration) || !sources.includes(declaration.getSourceFile()))
+    if (
+      !declaration ||
+      (!ts.isFunctionDeclaration(declaration) && !arrowBinding(declaration)) ||
+      !sources.includes(declaration.getSourceFile())
+    )
       fail(specifier, 'Import must resolve to a supplied function declaration');
     if (isNative(node.getSourceFile()) && !proofOnly(declaration))
       fail(specifier, 'Native imports require a specification or lemma');
@@ -2423,9 +2475,9 @@ export function lower(
     for (const node of file.statements)
       if (ts.isVariableStatement(node)) attempt(() => constant(node, checker, constants));
   for (const file of sources)
-    for (const node of file.statements)
+    for (const item of declarations(file))
       attempt(() => {
-        if (ts.isVariableStatement(node)) return;
+        const node = ts.isVariableDeclaration(item) ? item.initializer : item;
         if (ts.isTypeAliasDeclaration(node) && refinement(file, node.name.text)) {
           aliases.push(node);
           return;
@@ -2439,8 +2491,8 @@ export function lower(
         if (recordDeclaration(node, checker)) return;
         if (inert(node)) owner = '';
         if (
-          !ts.isFunctionDeclaration(node) ||
-          !node.name ||
+          (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
+          (ts.isFunctionDeclaration(node) && !node.name) ||
           !node.body ||
           node.asteriskToken ||
           node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword)
@@ -2454,14 +2506,14 @@ export function lower(
               : 'Unsupported top-level statement. Expected a named synchronous function, named import or const',
           );
         }
-        const name = node.name.text;
+        const name = ts.isVariableDeclaration(item) ? item.name.text : node.name!.text;
         if (signatures.has(name)) fail(node, 'Duplicate function');
         owner = name;
         const objects: Libraries = new Map();
         const records: Shape = [];
         const params: Param[] = [];
         let callback: string | undefined;
-        const callbackContext = genericStep(node, checker);
+        const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
         if (node.typeParameters && !callbackContext) fail(node, 'Expected a generic step with one opaque context');
         const numericPolicy = numericDefaults(node, checker, float64, forceMixed);
         const names = new Set<string>();
@@ -2485,7 +2537,7 @@ export function lower(
           const type = param.type ?? ts.getJSDocType(param);
           if (callbackContext && param === node.parameters[2]) continue;
           if (increasingCallback(param.type, checker, !!callbackContext)) {
-            if (node.modifiers?.length || proofOnly(node) || param !== node.parameters[0])
+            if (ts.isArrowFunction(node) || node.modifiers?.length || proofOnly(node) || param !== node.parameters[0])
               fail(
                 param,
                 (callbackContext ? 'GrowingStep' : 'IncreasingBigInt') +
