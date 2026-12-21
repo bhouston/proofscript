@@ -14,7 +14,7 @@ import {
 import { ProofTape, type LinearProof } from './certificates.js';
 export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
 import { ProofPass } from './incremental.js';
-import { basename, resolve } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { contractPath, loadLibraries, packForChecker } from './library.js';
@@ -63,6 +63,7 @@ function groups(program: ts.Program, files: string[]): string[][] {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
   function visit(file: string) {
+    file = resolve(file);
     if (edges.has(file)) return;
     const links = new Set<string>();
     edges.set(file, links);
@@ -71,9 +72,10 @@ function groups(program: ts.Program, files: string[]): string[][] {
       if (!/^\.\.?\//.test(node.moduleSpecifier.text)) continue;
       const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
       if (!target) continue;
-      links.add(target.fileName);
-      visit(target.fileName);
-      edges.get(target.fileName)!.add(file);
+      const dependency = resolve(target.fileName);
+      links.add(dependency);
+      visit(dependency);
+      edges.get(dependency)!.add(file);
     }
   }
   for (const file of files) visit(file);
@@ -550,7 +552,10 @@ async function analyze(
   const packs = config.contracts ?? [];
   const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
   const host = ts.createCompilerHost(options, true);
-  host.fileExists = (path) => native.has(path) || !!classes?.has(path) || ts.sys.fileExists(path);
+  host.fileExists = (path) => {
+    const file = resolve(path);
+    return native.has(file) || !!classes?.has(file) || ts.sys.fileExists(file);
+  };
   const read = host.getSourceFile.bind(host);
   const originals = new Map<string, string>();
   const targets = new Map<Diagnostic, Fn[]>();
@@ -560,7 +565,11 @@ async function analyze(
   const classFiles = new Map<string, ts.SourceFile>();
   const annotations = new Map<string, Parsed>();
   const annotationErrors = new Map<string, Diagnostic>();
+  const parsedSource = (file: string) => native.get(resolve(file)) ?? annotations.get(resolve(file));
   host.getSourceFile = (path, ...args) => {
+    // TypeScript normalizes Windows paths to forward slashes. The roots and
+    // virtual-source maps use node:path, so use one spelling at this boundary.
+    path = resolve(path);
     let parsed = native.get(path);
     if (!parsed) {
       const generated = classes?.get(path)?.text;
@@ -679,7 +688,7 @@ async function analyze(
     if (diagnostics.length && (config.failFast || !functions.length)) continue;
     if (pass && usage)
       for (const fn of functions) {
-        const effects = usage.get(fn.loc.file);
+        const effects = usage.get(resolve(fn.loc.file));
         if (effects)
           fn.effectKey = JSON.stringify([
             effects.get(fn.name),
@@ -691,11 +700,7 @@ async function analyze(
     const display = (name: string) =>
       config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
     const summarize = (fn: Fn) =>
-      contractSummary(
-        signatures.get(fn.name)!,
-        native.get(fn.loc.file) ?? annotations.get(fn.loc.file),
-        display(fn.name),
-      );
+      contractSummary(signatures.get(fn.name)!, parsedSource(fn.loc.file), display(fn.name));
     const policy = (fn: Fn) => {
       const summary = summarize(fn);
       if (summary.requiresPostcondition && summary.postconditions === summary.trivialPostconditions)
@@ -721,7 +726,7 @@ async function analyze(
         !!config.isolated,
         usage,
       )) {
-        const parsed = native.get(item.file) ?? annotations.get(item.file);
+        const parsed = parsedSource(item.file);
         const loc = parsed?.original({ ...item, message: '' }) ?? item;
         const inputs = {
           ...item,
@@ -735,7 +740,7 @@ async function analyze(
         evidence?.push({
           ...inputs,
           goals: goals!.get(item.name)!.map((goal) => {
-            const source = native.get(goal.file) ?? annotations.get(goal.file);
+            const source = parsedSource(goal.file);
             if (!source) return goal;
             const { file, line, column, clause } = source.original({ ...goal, message: goal.violation });
             return { ...goal, file, line, column, ...(clause && { clause }) };
@@ -747,11 +752,12 @@ async function analyze(
     if (tests) for (const d of checked.diagnostics) targets.set(d, functions);
   }
   report.diagnostics = report.diagnostics.map((d, index) => {
-    const mapped = (native.get(d.file) ?? annotations.get(d.file))?.original(d) ?? d;
+    const file = isAbsolute(d.file) ? resolve(d.file) : d.file;
+    const mapped = parsedSource(file)?.original({ ...d, file }) ?? { ...d, file };
     if (!tests) return mapped;
     const skip = (reason: string) => tests.reasons.push({ diagnostic: index, reason });
     const functions = targets.get(d);
-    if (native.has(d.file)) skip('native-module');
+    if (native.has(file)) skip('native-module');
     else if (!functions || mapped.message !== 'Postcondition failed') skip('not-postcondition');
     else if (mapped.abstract) skip('abstract-model');
     else if (!mapped.counterexample) skip('missing-model');
@@ -759,7 +765,7 @@ async function analyze(
       // Mutation checks are assertions in the projection. Replay needs the
       // original method, mapped property names and the failing JSDoc tag.
       const specifier = replayPath(tests.file, d.file);
-      const code = specifier && methodReplay(originals.get(d.file)!, mapped, specifier, tests.cases.length);
+      const code = specifier && methodReplay(originals.get(file)!, mapped, specifier, tests.cases.length);
       if (code) tests.cases.push(code);
       else skip('unsupported-isolated-method');
     } else {
@@ -771,7 +777,7 @@ async function analyze(
   });
   if (review) {
     for (const item of review) {
-      if (native.has(item.file)) item.file = item.file.slice(0, -3);
+      if (native.has(resolve(item.file))) item.file = resolve(item.file).slice(0, -3);
     }
   }
   // Classes with contracts run through the isolated method checker. The
@@ -806,7 +812,7 @@ async function analyze(
     // Report positions in the TypeScript source, not the generated JavaScript.
     const lines = new Map<string, ts.SourceFile>();
     const locate = <T extends Location>(loc: T): T => {
-      const entry = generated.get(loc.file);
+      const entry = generated.get(resolve(loc.file));
       if (!entry) return loc;
       let text = lines.get(loc.file);
       if (!text) lines.set(loc.file, (text = ts.createSourceFile(loc.file, entry.text, ts.ScriptTarget.ES2022)));
