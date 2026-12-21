@@ -1620,15 +1620,29 @@ export function lower(
   libs: Libraries = new Map(),
   float64 = false,
   forceMixed = false,
-): { functions: Fn[]; diagnostics: Diagnostic[]; signatures: Map<string, Signature> } {
+): {
+  functions: Fn[];
+  diagnostics: Diagnostic[];
+  signatures: Map<string, Signature>;
+  unsupported: Set<string>;
+  fatal: boolean;
+} {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
+  // A failure inside one function only removes that function. Its callers
+  // then fail as unverified callees. Anything else makes the module unusable.
+  const unsupported = new Set<string>();
+  let fatal = false;
+  let owner: string | undefined;
   function attempt(action: () => void) {
+    owner = undefined;
     try {
       action();
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
       diagnostics.push({ ...location(e.node), message: e.message });
+      if (owner === undefined) fatal = true;
+      else if (owner) unsupported.add(owner);
     }
   }
 
@@ -1642,6 +1656,7 @@ export function lower(
           return;
         }
         if (ts.isImportDeclaration(node)) return checkImport(node, sources, checker);
+        if (inert(node)) owner = '';
         if (
           !ts.isFunctionDeclaration(node) ||
           !node.name ||
@@ -1658,6 +1673,7 @@ export function lower(
         }
         const name = node.name.text;
         if (signatures.has(name)) fail(node, 'Duplicate function');
+        owner = name;
         const objects: Libraries = new Map();
         const params: Param[] = [];
         let callback: string | undefined;
@@ -1791,12 +1807,40 @@ export function lower(
       }
       checkUse(file);
     });
-  for (const entry of signatures.values()) attempt(() => lowerBody(entry, signatures, checker, libs));
+  for (const entry of signatures.values())
+    attempt(() => {
+      owner = entry.fn.name;
+      lowerBody(entry, signatures, checker, libs);
+    });
   if (sources[0] && !signatures.size && !diagnostics.length)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
   return {
     signatures,
-    functions: diagnostics.length ? [] : [...signatures.values()].map((s) => s.fn),
+    functions: fatal ? [] : [...signatures.values()].map((s) => s.fn).filter((fn) => !unsupported.has(fn.name)),
     diagnostics,
+    unsupported,
+    fatal,
   };
+}
+
+// Declarations that run no code when the module loads, so no proof can
+// depend on them. They are reported but do not stop other functions.
+function inert(node: ts.Statement) {
+  if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return true;
+  return (
+    ts.isClassDeclaration(node) &&
+    !node.heritageClauses &&
+    !ts.getDecorators(node) &&
+    node.members.every(
+      (m) =>
+        (ts.isMethodDeclaration(m) ||
+          ts.isConstructorDeclaration(m) ||
+          ts.isGetAccessorDeclaration(m) ||
+          ts.isSetAccessorDeclaration(m) ||
+          (ts.isPropertyDeclaration(m) &&
+            !(m.initializer && ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static))) &&
+        !(m.name && ts.isComputedPropertyName(m.name)) &&
+        !(ts.canHaveDecorators(m) && ts.getDecorators(m)),
+    )
+  );
 }

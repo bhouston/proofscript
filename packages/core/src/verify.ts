@@ -165,6 +165,11 @@ export interface Options {
   inlineCalls?: boolean;
   /** Verify only JSDoc annotated JavaScript functions and instance methods. */
   isolated?: boolean;
+  /**
+   * Stop checking a module group at the first unsupported function or declaration.
+   * By default other functions are still checked; the report fails either way.
+   */
+  failFast?: boolean;
 }
 
 /**
@@ -313,6 +318,7 @@ export function createVerificationSession() {
         isolated: config.isolated,
         inlineCalls: config.inlineCalls,
         requireCertificates: config.requireCertificates,
+        failFast: config.failFast,
         requirePostconditions: config.requirePostconditions,
         contracts: config.contracts?.slice(),
         approvedContracts: config.approvedContracts?.slice(),
@@ -643,11 +649,15 @@ async function analyze(
       sources.push(source);
     }
     if (sources.length !== group.length) continue;
-    const { functions, diagnostics, signatures } = lower(sources, checker, libs, float64, mode === 'mixed');
-    if (diagnostics.length) {
-      report.diagnostics.push(...diagnostics);
-      continue;
-    }
+    const { functions, diagnostics, signatures, unsupported } = lower(
+      sources,
+      checker,
+      libs,
+      float64,
+      mode === 'mixed',
+    );
+    report.diagnostics.push(...diagnostics);
+    if (diagnostics.length && (config.failFast || !functions.length)) continue;
     if (pass && usage)
       for (const fn of functions) {
         const effects = usage.get(fn.loc.file);
@@ -674,6 +684,7 @@ async function analyze(
       evidence: goals,
       tape,
       policy: config.requirePostconditions ? policy : undefined,
+      unsupported,
     });
     if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);
     report.verified.push(...checked.verified.map(display));

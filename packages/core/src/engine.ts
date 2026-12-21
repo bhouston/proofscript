@@ -1647,12 +1647,14 @@ export async function solve(
     evidence,
     policy,
     tape,
+    unsupported,
   }: {
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
     pass?: ProofPass;
     review?: ReviewCase[];
     evidence?: Map<string, GoalEvidence[]>;
+    unsupported?: Set<string>;
   } = {},
 ): Promise<Report> {
   const ctx = await getContext();
@@ -1680,7 +1682,8 @@ export async function solve(
         }
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
-          if (!target) throw new Unsupported(loc, 'Unknown function ' + name);
+          if (!target)
+            throw new Unsupported(loc, (unsupported?.has(name) ? 'Unverified callee ' : 'Unknown function ') + name);
           if (target === members) {
             if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + fn.name + ' requires decreases');
             continue;
