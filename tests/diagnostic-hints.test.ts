@@ -31,7 +31,7 @@ test.each([
   ],
   [
     fn('Map<string, number>', 'number', 'result >= 0', 'return 0;'),
-    'Expected bigint, number, boolean or string, found Map',
+    'Declare Map and Set parameters as ReadonlyMap or ReadonlySet. The caller may hold another reference',
   ],
   [
     fn('number', 'number', 'result >= 0', 'return Math.max(x, 0);'),
