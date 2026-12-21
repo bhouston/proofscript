@@ -2,8 +2,8 @@ import { validArrayLength } from './verified-es.js';
 import ts from 'typescript';
 import type { ClassRef } from './methods.js';
 
-// A length precondition describes an ordinary dense array of stable object
-// references. No coercions or element replacement are modeled.
+// A length precondition not claimed as matrix storage describes an ordinary
+// dense array of stable object references. No coercions or element replacement are modeled.
 export class ObjectArrays {
   private widths = new Map<string, number>();
 
@@ -20,7 +20,7 @@ export class ObjectArrays {
     )
       return;
     const base = left.expression;
-    if (!ts.isPropertyAccessExpression(base) || base.questionDotToken || base.name.text === 'elements') return;
+    if (!ts.isPropertyAccessExpression(base) || base.questionDotToken) return;
     const owner = objectPath(base.expression, objects);
     if (!owner) return;
     const width = Number(right.text);

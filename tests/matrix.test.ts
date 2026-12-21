@@ -260,3 +260,8 @@ test('accepts a braced Boolean exit and rejects an arbitrary return expression',
   expect((await search(body)).verified).toEqual(['Pair.equals']);
   expect((await search(body.replace('false', 'current'))).diagnostics[0]?.message).toContain('Boolean literal');
 });
+
+test('rejects an indexed write through a scalar receiver', async () => {
+  const report = await check('i[0]=1;', widths + '\n * @ensures result === this');
+  expect(report.diagnostics[0]?.message).toContain('Expected a named object receiver');
+});
