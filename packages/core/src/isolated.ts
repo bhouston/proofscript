@@ -378,6 +378,20 @@ function constants(fn: ts.FunctionDeclaration): Piece[] {
   return parts;
 }
 
+// Generated names contain $, so no source text may spell one, directly or
+// with an escape. The `${` that opens a template substitution is punctuation.
+function reserved(fn: ts.FunctionDeclaration): boolean {
+  const start = fn.getStart();
+  const chars = fn.getText().split('');
+  function visit(node: ts.Node) {
+    if (node.kind === ts.SyntaxKind.TemplateHead || node.kind === ts.SyntaxKind.TemplateMiddle)
+      chars[node.end - 2 - start] = '';
+    ts.forEachChild(node, visit);
+  }
+  visit(fn);
+  return /[$\\]/.test(chars.join(''));
+}
+
 export function isolate(
   source: ts.SourceFile,
   unbound: Set<number>,
@@ -432,8 +446,7 @@ export function isolate(
       }
       if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
         return error(statement.getStart(), 'Snapshots require an instance method');
-      if (statement.getText().includes('$') || statement.getText().includes('\\'))
-        return error(statement.getStart(), 'Reserved $ or escape in isolated function');
+      if (reserved(statement)) return error(statement.getStart(), 'Reserved $ or escape in isolated function');
       if (tags.some((t) => typeof t.comment === 'string' && t.comment.startsWith('uintRange('))) {
         if (!float64) return error(statement.getStart(), 'uintRange requires float64 mode');
         try {
