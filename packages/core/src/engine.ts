@@ -1537,8 +1537,15 @@ export async function solve(
     pass,
     review,
     evidence,
+    policy,
     tape,
-  }: { tape?: ProofTape; pass?: ProofPass; review?: ReviewCase[]; evidence?: Map<string, GoalEvidence[]> } = {},
+  }: {
+    policy?: (fn: Fn) => string | undefined;
+    tape?: ProofTape;
+    pass?: ProofPass;
+    review?: ReviewCase[];
+    evidence?: Map<string, GoalEvidence[]>;
+  } = {},
 ): Promise<Report> {
   const ctx = await getContext();
   const report: Report = { verified: [], diagnostics: [] };
@@ -1552,6 +1559,8 @@ export async function solve(
     const inputs: Proof[] = [];
     try {
       for (const fn of members) {
+        const issue = policy?.(fn);
+        if (issue) throw new Unsupported(fn.loc, issue);
         if (members.length > 1) {
           if (fn.spec || fn.callback)
             throw new Unsupported(fn.loc, 'Mutual recursion requires first-order functions or lemmas');

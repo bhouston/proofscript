@@ -193,3 +193,64 @@ test('the executable reports a command discovery failure before parsing argument
     process.exitCode = exitCode;
   }
 });
+
+test('distinguishes safety checks, literal true, refinements and explicit guarantees', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'contracts.js');
+  writeFileSync(
+    file,
+    `function bare(){return 1n;}
+/** @param {bigint} x
+ * @requires x >= 0n
+ */
+function pre(x){return x;}
+/** @ensures placeholder: (true) */
+function trivial(){return true;}
+/** @param {uint8} x
+ * @returns {uint8}
+ */
+function byte(x){return x;}
+/** @ensures result === 0n */
+function zero(){return 0n;}`,
+  );
+  const normal = await cli.run(['check', file]);
+  expect(normal).toSucceed();
+  expect(normal.stdout).toContain('1 precondition, 0 postconditions');
+  expect(normal.stdout).toContain('1 postcondition (1 literal true)');
+  expect(normal.stdout).toContain('1 return refinement, built-in checks passed');
+  expect(normal.stdout.match(/No functional guarantee from explicit postconditions/g)).toHaveLength(4);
+  expect((await cli.run(['check', file, '--json'])).json()).toMatchObject({
+    summaries: [
+      { name: 'bare', preconditions: 0, postconditions: 0, safetyChecksPassed: true },
+      { name: 'pre', preconditions: 1, postconditions: 0 },
+      { name: 'trivial', postconditions: 1, trivialPostconditions: 1 },
+      { name: 'byte', preconditions: 0, postconditions: 0, returnRefinements: 1 },
+      { name: 'zero', postconditions: 1, trivialPostconditions: 0 },
+    ],
+  });
+  for (const mode of ['--json', '--assumptions', '--evidence']) {
+    const strict = await cli.run(['check', file, mode, '--require-postconditions']);
+    expect(strict.exitCode).toBe(1);
+    expect(strict.json()).toMatchObject({
+      verified: ['zero'],
+      summaries: [{ name: 'zero' }],
+      diagnostics: ['bare', 'pre', 'trivial', 'byte'].map((name) => ({
+        message: expect.stringContaining('postcondition other than true for ' + name),
+      })),
+    });
+  }
+});
+
+test('strict builds reject uncovered private helpers before emission', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'native.rts');
+  const out = join(dir.path, 'out');
+  const run = () => cli.run(['build', file, '--outDir', out, '--require-postconditions']);
+  writeFileSync(file, 'function helper(): bigint {return 1n;}');
+  expect((await run()).exitCode).toBe(1);
+  expect(existsSync(out)).toBe(false);
+  writeFileSync(file, 'function helper(): bigint ensures result === 1n; {return 1n;}');
+  expect(await run()).toSucceed();
+});
