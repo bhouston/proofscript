@@ -192,11 +192,7 @@ export function binary(
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
     fail(node, `Invalid operands for ${op}`);
   }
-  if (
-    op === '%' &&
-    numeric(sort) &&
-    !(sort === 'number' && b.expr.kind === 'literal' && typeof b.expr.value === 'number' && b.expr.value > 0)
-  )
+  if (op === '%' && numeric(sort) && sort !== 'number')
     fail(node, float64 ? 'Unsupported float64 remainder' : 'Unsupported division or remainder on numbers. Use bigint');
   if (op === '/' && sort === 'number' && !mixed) fail(node, 'Unsupported division or remainder on numbers. Use bigint');
   if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
