@@ -377,18 +377,31 @@ function numericExpression(node: ts.Expression): string {
 }
 
 // Entry contracts observe parameters after default evaluation. Restrict
-// defaults to values with no effects or dependencies on other arguments.
+// defaults to effect-free values: literals, or arithmetic over literals and
+// numeric parameters to the left. Parameters bind left to right, so a later
+// one is still uninitialized when the default runs.
 export function scalarDefault(p: ts.ParameterDeclaration) {
   const value = p.initializer;
   if (!value) return false;
-  const kind = ts.getJSDocType(p)?.kind;
-  return kind === ts.SyntaxKind.NumberKeyword || jsdocNumericName(ts.getJSDocType(p))
-    ? ts.isNumericLiteral(value) ||
-        (ts.isPrefixUnaryExpression(value) &&
-          value.operator === ts.SyntaxKind.MinusToken &&
-          ts.isNumericLiteral(value.operand))
-    : kind === ts.SyntaxKind.BooleanKeyword &&
-        (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword);
+  const numeric = (q: ts.ParameterDeclaration) =>
+    ts.getJSDocType(q)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(q));
+  if (!numeric(p))
+    return (
+      ts.getJSDocType(p)?.kind === ts.SyntaxKind.BooleanKeyword &&
+      (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword)
+    );
+  const all = p.parent.parameters;
+  const earlier = all.slice(0, all.indexOf(p));
+  const arithmetic = (n: ts.Expression): boolean =>
+    ts.isNumericLiteral(n) ||
+    (ts.isIdentifier(n) && earlier.some((q) => !q.dotDotDotToken && q.name.getText() === n.text && numeric(q))) ||
+    (ts.isParenthesizedExpression(n) && arithmetic(n.expression)) ||
+    (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && arithmetic(n.operand)) ||
+    (ts.isBinaryExpression(n) &&
+      ['+', '-', '*', '/'].includes(n.operatorToken.getText()) &&
+      arithmetic(n.left) &&
+      arithmetic(n.right));
+  return arithmetic(value);
 }
 
 // Recognize a setter whose trailing argument falls back to a field when
