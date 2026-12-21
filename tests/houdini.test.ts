@@ -273,3 +273,21 @@ test('infers the prefix specification of the first-match example', async () => {
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['allZero', 'firstNonzero']);
 });
+
+test('infers uint32 accumulator bounds and rejects a write outside them', async () => {
+  const hash = `export function hash(s: string): int {
+    ensures((result: int) => result >= 0);
+    let h = 0;
+    for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) >>> 0; }
+    return h;
+  }`;
+  const report = await verify([fixture(hash)], { numericMode: 'safe-integer' });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['hash']);
+  const bad = hash.replace(
+    'h = (h * 31 + s.charCodeAt(i)) >>> 0;',
+    'h = (h * 31 + s.charCodeAt(i)) >>> 0; if (i === 0) h = 5000000000;',
+  );
+  const rejected = await verify([fixture(bad)], { numericMode: 'safe-integer' });
+  expect(rejected.verified).not.toContain('hash');
+});
