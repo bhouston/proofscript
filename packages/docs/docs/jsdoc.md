@@ -25,7 +25,7 @@ export function discount(price, coupon) {
 ```
 
 ```sh
-pnpm check examples/discount.js
+pnpm rts check examples/discount.js
 ```
 
 Try changing `? 0n` to `? price` in a copy. The first guarantee allows the original price, and the second is automatically true when `coupon >= price`. Only the final guarantee catches the mistake. For example, a 100-cent coupon on a 100-cent purchase must leave zero to pay.
@@ -66,7 +66,7 @@ export function lookup(samples, index) {
 ```
 
 ```sh
-pnpm check examples/discount.js examples/lookup.js
+pnpm rts check examples/discount.js examples/lookup.js
 ```
 
 Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. Contract tags in a `.ts` or `.rts` file are an error, because RattleScript would not check them. Use the imported helpers below in TypeScript and native clauses in `.rts`. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply.
@@ -119,8 +119,8 @@ export function increment(x: number): number {
 ```
 
 ```sh
-pnpm check examples/clamp.ts examples/refund.js
-pnpm check --json examples/failing/overflow.ts
+pnpm rts check examples/clamp.ts examples/refund.js
+pnpm rts check --json examples/failing/overflow.ts
 ```
 
 The second command intentionally fails. See the [example guide](https://github.com/bhouston/rattlescript/blob/main/examples/README.md) and [plain JavaScript with JSDoc](https://github.com/bhouston/rattlescript/blob/main/examples/refund.js).

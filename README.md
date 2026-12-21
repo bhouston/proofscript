@@ -36,7 +36,7 @@ export function discount(price, coupon) {
 ```
 
 ```sh
-pnpm check examples/discount.js
+pnpm rts check examples/discount.js
 ```
 
 ## RattleScript modules (`.rts`)
@@ -55,17 +55,17 @@ export function discount(price: bigint, coupon: bigint): bigint
 ```
 
 ```sh
-pnpm check examples/native/discount.rts
-pnpm rattlescript build examples/native/discount.rts
+pnpm rts check examples/native/discount.rts
+pnpm rts build examples/native/discount.rts
 ```
 
 ## Packages
 
-Use [`@rattlescript/core`](packages/core) to call `verify` and `compile` directly from Node.js. [`@rattlescript/cli`](packages/cli) provides the `rattlescript` command. [`@rattlescript/docs`](packages/docs) builds the documentation site.
+Use [`@rattlescript/core`](packages/core) to call `verify` and `compile` directly from Node.js. [`@rattlescript/cli`](packages/cli) provides the `rts` command. [`@rattlescript/docs`](packages/docs) builds the documentation site.
 
 ## See a failure
 
-Run `pnpm check examples/failing/broken.rts`. The absolute-value function returns `-1n` for `-1n`. Changing its condition from `x < -1n` to `x < 0n` fixes the counterexample.
+Run `pnpm rts check examples/failing/broken.rts`. The absolute-value function returns `-1n` for `-1n`. Changing its condition from `x < -1n` to `x < 0n` fixes the counterexample.
 
 RattleScript is experimental. A passing check covers the stated contracts and built-in checks under [the verifier’s assumptions](packages/docs/docs/verification.md). For example, `number` defaults to safe integers and external callers must honor preconditions.
 

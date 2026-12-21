@@ -5,7 +5,7 @@ Load only the declarations you need. The verifier assumes the ranges and
 read behavior you declare. It cannot check that the host honors them.
 
 ```sh
-pnpm check --contracts es,dom,node examples/platform/*.rts
+pnpm rts check --contracts es,dom,node examples/platform/*.rts
 ```
 
 ```ts
@@ -60,7 +60,7 @@ Other supported fields include the following.
 Use the same `dom` pack for both APIs.
 
 ```sh
-pnpm check --contracts dom examples/platform/draw.rts examples/platform/webgpu.rts
+pnpm rts check --contracts dom examples/platform/draw.rts examples/platform/webgpu.rts
 ```
 
 [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and

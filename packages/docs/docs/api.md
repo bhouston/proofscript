@@ -36,8 +36,8 @@ The report includes the usual `verified` names and `diagnostics`. The `checked` 
 ## Inspect proof evidence and restrict trusted packs
 
 ```sh
-pnpm check --evidence --require-certificates examples/native/clamp.rts
-pnpm rattlescript build --contracts node --approved-contracts node examples/platform/buffer.rts
+pnpm rts check --evidence --require-certificates examples/native/clamp.rts
+pnpm rts build --contracts node --approved-contracts node examples/platform/buffer.rts
 ```
 
 Use `verifyWithEvidence(paths, options)` from `@rattlescript/core` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
@@ -76,7 +76,7 @@ If any proof lacks a certificate, verification fails and compilation emits nothi
 
 ## Strided writes in isolated JavaScript
 
-Run `pnpm check --isolated --float64 examples/isolated/strided-write.js` or use `verify` with `{ isolated: true, numericMode: 'float64' }`. The [example](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/rattlescript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
+Run `pnpm rts check --isolated --float64 examples/isolated/strided-write.js` or use `verify` with `{ isolated: true, numericMode: 'float64' }`. The [example](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/rattlescript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
 
 - `@requires stridedFloat64(this.array, this.stride, this.offset, 3, index)` describes a fixed, attached Float64Array with ordinary stable fields. The index, stride and offset are nonnegative safe integers in elements. The positive literal width must fit in the stride after the offset. The offset may be a sum of fields, literals and integer parameters, so `stridedFloat64(this.array, this.stride, this.offset + component, 1, index)` with `@ensures writesRow(this.array, value)` specifies a single-component store such as `setComponent(index, component, value)`.
 - `@requires completeRow(this.array)` requires the indexed row through its last stride element to fit the view. Without this clause the actual writes still have to prove their bounds. An impossible layout or a complete-row claim on an empty view fails the precondition consistency check.
