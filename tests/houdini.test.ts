@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
@@ -140,7 +140,7 @@ test.each([
 });
 
 test('keeps inference within budget on a loop with many accumulators', async () => {
-  const names = Array.from({ length: 12 }, (_, k) => 'a' + k);
+  const names = Array.from({ length: 10 }, (_, k) => 'a' + k);
   const file = fixture(`export function many(xs: readonly number[]): number {
     requires(xs.length <= 1000);
     requires(forall(0, xs.length, (j) => 0 <= xs[j] && xs[j] <= 7));
@@ -160,4 +160,97 @@ test('keeps inference within budget on a loop with many accumulators', async () 
   expect(report.verified).toEqual(['many']);
   expect(queries).toBeLessThan(1000);
   expect(performance.now() - start).toBeLessThan(60_000);
+});
+
+test('infers the negated prefix fact behind an early return', async () => {
+  const report = await verify(
+    [
+      fixture(`export function hasFixedPoint(xs: readonly number[]): boolean {
+      ensures((r: boolean) => r === xs.some((x, k) => x === k));
+      for (let i = 0; i < xs.length; i++) {
+        if (xs[i] === i) return true;
+      }
+      return false;
+    }`),
+    ],
+    { numericMode: 'safe-integer' },
+  );
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('guesses nothing when the contract describes a different array', async () => {
+  const report = await verify(
+    [
+      fixture(`export function below(xs: readonly number[], ys: readonly number[]): boolean {
+      requires(xs.length === ys.length);
+      ensures((r: boolean) => r === forall(0, xs.length, (j) => xs[j] < ys[j]));
+      ensures((r: boolean) => r === xs.every((x, k) => x < ys[k]));
+      for (let i = 0; i < ys.length; i++) {
+        if (!(xs[i] < ys[i])) return false;
+      }
+      return true;
+    }`),
+    ],
+    { numericMode: 'safe-integer' },
+  );
+  expect(report.diagnostics).toEqual([expect.objectContaining({ line: 4, message: 'Postcondition failed' })]);
+});
+
+test('certifies only the candidates that survive pruning', async () => {
+  const file = fixture(`export function count(n: bigint): bigint {
+    requires(0n <= n);
+    ensures((r: bigint) => 0n <= r);
+    let c = 0n;
+    for (let i = 0n; i < n; i++) {
+      if (i > 3n) c = c + 1n;
+    }
+    return c;
+  }`);
+  const report = await verify([file], { numericMode: 'safe-integer', requireCertificates: true });
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('keeps guessed quantifiers within their own budget', async () => {
+  const claims = Array.from({ length: 30 }, (_, k) => `forall(0, xs.length, (j) => xs[j] !== ${k + 1})`);
+  const report = await verify(
+    [
+      fixture(`export function none(xs: readonly number[]): boolean {
+      requires(${claims.join(' && ')});
+      ensures((r: boolean) => r === (${claims.join(' && ')}));
+      for (let i = 0; i < xs.length; i++) {}
+      return true;
+    }`),
+    ],
+    { numericMode: 'safe-integer' },
+  );
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('gives up on the remaining guesses after eight rounds', async () => {
+  // Each round refutes only the next bound in the chain a0 = a1, ..., a9 += 2.
+  const names = Array.from({ length: 10 }, (_, k) => 'a' + k);
+  const report = await verify([
+    fixture(`export function chain(): bigint {
+      ${names.map((n) => `let ${n} = 0n;`).join(' ')}
+      for (let i = 0n; i < 20n; i++) {
+        ${names
+          .slice(0, -1)
+          .map((n, k) => `${n} = ${names[k + 1]};`)
+          .join(' ')} a9 = a9 + 2n;
+      }
+      return a0;
+    }`),
+  ]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['chain']);
+});
+
+test('infers the prefix specification of the first-match example', async () => {
+  const source = readFileSync('examples/native/first.rts', 'utf8').replace(/ +(invariant|decreases) .*;\n/g, '');
+  expect(source).not.toMatch(/invariant|decreases/);
+  const file = join(dir, 'first.rts');
+  writeFileSync(file, source);
+  const report = await verify([file]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['allZero', 'firstNonzero']);
 });

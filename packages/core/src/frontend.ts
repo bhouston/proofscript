@@ -350,7 +350,8 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
     for (const c of conjuncts(post.expr))
       for (const e of [c, ...quantified(c)]) parts.push({ result: post.result, expr: e });
   }
-  const results = [...modified].filter((v) => scope.get(v) === fn.sort);
+  // The index itself is a common result, as in a search that returns it.
+  const results = [...modified, index].filter((v) => scope.get(v) === fn.sort);
   let fresh = 0;
   for (const { result, expr } of parts) {
     for (const v of [undefined, ...results]) {
@@ -387,7 +388,10 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
         }
         return undefined;
       });
-      if (changed && !mentions(weak, result)) add(weak);
+      if (!changed || mentions(weak, result)) continue;
+      add(weak);
+      // An early return can leave the opposite fact about the visited prefix.
+      if (weak.kind === 'quantifier') add({ kind: 'unary', op: '!', operand: weak, loc });
     }
   }
   // Bounds on counters and accumulators, scaled by constants from the contract.
@@ -435,9 +439,7 @@ function isExpr(value: unknown): value is Expr {
 }
 
 function children(e: Expr): Expr[] {
-  return Object.entries(e).flatMap(([k, v]) =>
-    k === 'loc' || k === 'spec' ? [] : Array.isArray(v) ? v.filter(isExpr) : isExpr(v) ? [v] : [],
-  );
+  return Object.values(e).flatMap((v) => (Array.isArray(v) ? v.filter(isExpr) : isExpr(v) ? [v] : []));
 }
 
 // Rebuild an expression bottom-up, replacing each node for which `f` returns a value.
@@ -446,7 +448,6 @@ function rewrite(e: Expr, f: (e: Expr) => Expr | undefined): Expr {
   if (replaced) return replaced;
   const copy: Record<string, unknown> = { ...e };
   for (const [k, v] of Object.entries(e)) {
-    if (k === 'loc' || k === 'spec') continue;
     if (Array.isArray(v)) copy[k] = v.map((x) => (isExpr(x) ? rewrite(x, f) : x));
     else if (isExpr(v)) copy[k] = rewrite(v, f);
   }

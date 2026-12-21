@@ -1011,8 +1011,8 @@ class Execution {
     const { test, body, decreases, invariants, inferred } = stmt;
     let candidates = (stmt.candidates ?? []).filter((c) => !this.dropped.has(c));
     // Tag every obligation a candidate raises. In a Houdini round an
-    // unsupported candidate is simply refuted.
-    // Candidates spend their own quantifier and inlining budget, never the user's.
+    // unsupported candidate is refuted, which forces another round. Candidates
+    // spend their own quantifier and inlining budget, never the user's.
     const guessing = (inv: Expr, run: () => void) => {
       const start = this.queries.length;
       const { quantifiers, quantifierDepth, remaining } = this;
@@ -1800,6 +1800,7 @@ export async function solve(
     forEachLoop(fn.body, (loop) => (guessing ||= !!loop.candidates?.length));
     if (certify && !guessing) return new Execution(ctx, functions, options, groups, dropped).check(fn, items, tape);
     const plain = certify ? { ...options, requireCertificates: false } : options;
+    // Loops that lost a guess, named when the proof still fails.
     const lines = new Set<number>();
     let clean = false;
     for (let round = 0; round < maxRounds; round++) {

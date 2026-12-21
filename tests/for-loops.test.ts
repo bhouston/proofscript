@@ -174,7 +174,11 @@ test.each([
       }
       return -1;
     }`,
-    { line: 3, column: 30, message: 'Postcondition failed' },
+    {
+      line: 3,
+      column: 30,
+      message: 'Postcondition failed. No inferred invariant proves it. Write invariant(...) for the loop at line 4',
+    },
   ],
   [
     'an update past MAX_SAFE_INTEGER',
