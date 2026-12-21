@@ -1,4 +1,4 @@
-import type { Arith, Bool, Context, Model, Seq } from 'z3-solver';
+import type { Arith, Bool, Context, IntNum, Model, Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
@@ -29,13 +29,11 @@ export function quote(units: number[]): string {
 }
 
 export function showString(ctx: Context, model: Model, z: Seq): string {
-  const int = (x: Arith) => {
-    const v = model.eval(x, true);
-    return ctx.isIntVal(v) ? Number(v.value()) : NaN;
-  };
+  // Model completion makes every evaluated length and code an integer numeral.
+  const int = (x: Arith) => Number((model.eval(x, true) as IntNum).value());
   const length = int(z.length());
   // ponytail: per-unit model evaluation; long witnesses print only their length.
-  if (!Number.isSafeInteger(length) || length > 4096) return '<string of length ' + length + '>';
+  if (length > 4096) return '<string of length ' + length + '>';
   const units: number[] = [];
   for (let i = 0; i < length; i++) units.push(int(z.at(i).toCode()));
   return quote(units);
@@ -55,16 +53,9 @@ export function stringOperation(
   args: Operand[],
   obligation: (message: string, violation: Bool) => void,
 ): Result {
-  const text = (i: number) => {
-    const a = args[i];
-    if (a?.sort !== 'string') throw new Error('Expected a string operand');
-    return a.z;
-  };
-  const int = (i: number) => {
-    const a = args[i];
-    if (a?.sort !== 'number') throw new Error('Expected a safe-integer operand');
-    return a.z;
-  };
+  // The frontend fixes the sort of every argument for each method.
+  const text = (i: number) => (args[i] as StringTerm).z;
+  const int = (i: number) => (args[i] as { z: Arith }).z;
   const optional = (i: number) => (args.length > i ? int(i) : undefined);
   const s = text(0);
   const n = s.length();

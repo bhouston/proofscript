@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
+import { compile, reviewContracts, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 // JS strings are Z3 strings over the BMP alphabet: one SMT character per
 // UTF-16 code unit. Every case below would pass if a semantic detail (code
@@ -324,6 +324,8 @@ test.each([
   ['String(s.length)', 'String(x) is unsupported. Number to string conversion is not modeled'],
   ['s.length.toString()', 'toString() is unsupported. Number to string conversion is not modeled'],
   ['s.slice()', 'Invalid argument count for String method slice'],
+  ['s?.slice(1)', 'Optional chaining on strings is unsupported'],
+  ['s.at === s.charAt ? s : s', 'String property at is unsupported'],
   ['s.slice(1.5)', 'Only safe integer literals are supported. Try --float64'],
 ])('rejects %s', async (expr, message) => {
   const result = await check(`export function f(s: string): string { return ${expr}; }`);
@@ -401,9 +403,9 @@ export function wrap(s) {
 test('native modules emit string code unchanged and guard exported string arguments', async () => {
   const file = fixture(
     `export function greet(name: string): string
-  requires !name.includes("\\\\");
+  requires name.length > 0 && name[0] !== " " && !name.includes("\\\\");
   ensures result.startsWith("Hi, ") && result.length === name.length + 4;
-  ensures result === \`Hi, \${name}\`;
+  ensures result === \`Hi, \${name}\` && \`\${name}\${result}\`.length === 2 * name.length + 4;
 {
   const greeting = \`Hi, \${name}\`;
   return greeting;
@@ -420,6 +422,8 @@ test('native modules emit string code unchanged and guard exported string argume
   expect(module.greet('Ada')).toBe('Hi, Ada');
   expect(() => module.greet(1)).toThrow('invalid argument name');
   expect(() => module.greet('a\\b')).toThrow('precondition failed');
+  expect(() => module.greet('')).toThrow('precondition failed');
+  expect(() => module.greet(' x')).toThrow('precondition failed');
 });
 
 test('string refinements in native modules', async () => {
@@ -447,4 +451,32 @@ test('generated regression tests pass string counterexamples as literals', async
   const { tests } = await verifyWithTests([file], join(dir, 'regression.test.mjs'));
   expect(tests).toMatch(/subject0\("[^"]*"\)/);
   expect(tests).toContain('(result.length === 2)');
+});
+
+test('generated tests render string operations and skip unprintable witnesses', async () => {
+  const file = fixture(
+    prelude +
+      `export function f(s: string): string { requires(s.length > 0); ensures((r: string) => r.length < s.length && r[0] === s.slice(0, 1)); return s; }
+       export function g(s: string): boolean { requires(s.length > 5000); ensures((r: boolean) => r); return s.length < 5000; }`,
+  );
+  const { tests, diagnostics, generation } = await verifyWithTests([file], join(dir, 'regression2.test.mjs'));
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+  expect(diagnostics[1]!.counterexample!.s).toBe('<string of length 5001>');
+  expect(tests).toContain('((result.length < "');
+  expect(tests).toContain('result[0] === "');
+  expect(tests).toContain('.slice(0, 1)');
+  expect(generation.reasons.map((r) => r.reason)).toEqual(['unsupported-input']);
+});
+
+test('contract review proposes string replacements', async () => {
+  const file = fixture(
+    prelude +
+      `export function f(s: string): string { ensures((r: string) => r.length <= s.length); return s.slice(1); }`,
+  );
+  const report = await reviewContracts([file]);
+  expect(report.review.map((c) => [c.replacement, c.status])).toEqual([
+    ['""', 'allowed'],
+    ['"a"', 'rejected'],
+    ['s', 'allowed'],
+  ]);
 });

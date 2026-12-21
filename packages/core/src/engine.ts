@@ -629,7 +629,6 @@ class Execution {
             case '+':
               return this.concat(a.z.concat(b.z), path);
           }
-          throw new Unsupported(loc, 'Unsupported string operator ' + e.op);
         }
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
@@ -857,12 +856,8 @@ class Execution {
         return { sort: 'number', z, negativeZero };
       }
       case 'string': {
-        const args = e.args.map((x) => {
-          const value = evaluate(x);
-          if (value.sort === 'string') return value;
-          if (value.sort !== 'number') throw new Unsupported(x.loc, 'Expected string or safe-integer operands');
-          return { sort: value.sort, z: value.z };
-        });
+        // The frontend fixes each argument to a string or a safe integer.
+        const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });
         const result = stringOperation(this.ctx, e.method, args, (message, violation) =>
           this.queries.push({ loc, message, formula: path.and(violation) }),
         );
