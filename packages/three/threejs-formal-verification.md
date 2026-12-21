@@ -156,7 +156,7 @@ This pass also added 77 postconditions across 11 matrix methods, including eleme
 
 ## Solver measurements at a0914b2
 
-Run `pnpm exec tsx scripts/benchmark-solver.ts` for three fresh processes per workload, each checking once cold and once in the same verification session. Concurrency is one. For individual attempts use `pnpm check --trace-solver --isolated --float64 submodules/three.js/src/math/Box3.js`. The JSON lines on stderr include the arguments, lowered location, declaration, goal ordinal, strategy, timeout and outcome. A sample or retry can find a witness only. A Boolean fallback requires the full solver check. An inconclusive full query cannot establish a proof.
+Run `pnpm exec tsx scripts/benchmark-solver.ts` for three fresh processes per workload, each checking once cold and once in the same verification session. Concurrency is one. For individual attempts use `pnpm rts check --trace-solver --isolated --float64 submodules/three.js/src/math/Box3.js`. The JSON lines on stderr include the arguments, lowered location, declaration, goal ordinal, strategy, timeout and outcome. A sample or retry can find a witness only. A Boolean fallback requires the full solver check. An inconclusive full query cannot establish a proof.
 
 Local medians before and after simplifying isolated formulas and trying Boolean contradictions for trigonometric calls, with unchanged timeout budgets. The mixed control does not use either optimization. Host load varies, so these are observations from this run.
 
@@ -429,7 +429,7 @@ git-dedup submodule update --init --depth 1 submodules/three.js
 pnpm install --frozen-lockfile
 pnpm build
 pnpm check:three
-pnpm check --isolated --float64 submodules/three.js/src/math/Triangle.js
+pnpm rts check --isolated --float64 submodules/three.js/src/math/Triangle.js
 ```
 
 To reproduce the centroid failure at 0152311, copy the math source directory to a temporary directory. In the copy, replace the precondition on `Triangle.getMidpoint` with the following line and check the copied file with the same flags.
@@ -490,13 +490,13 @@ To reproduce the proof, copy the documented function into a temporary JS file an
  */
 ```
 
-Run `pnpm check --isolated --float64 --json` with the file path. The failed clause is `midpoint`. For the other rows, bind each parameter to the corresponding table argument and check the expected result with `Object.is`. These checks ask for an independent mathematical value. Restating the implemented formula as a contract permits all four errors.
+Run `pnpm rts check --isolated --float64 --json` with the file path. The failed clause is `midpoint`. For the other rows, bind each parameter to the corresponding table argument and check the expected result with `Object.is`. These checks ask for an independent mathematical value. Restating the implemented formula as a contract permits all four errors.
 
 A possible repair is to normalize before multiplying and rescale the inputs when the span overflows. Check subnormal spans, signed zeros and endpoint behavior separately before changing the implementation.
 
 ### Adversarial replay at a0914b2
 
-Run `pnpm rattlescript explore-numerics packages/three/scripts/three-numerics.mjs --seed 114 --budget 128 --gen-tests repro.mjs`, then `node --test repro.mjs`. Both commands intentionally fail on the pinned revision. The four MathUtils probes reuse the source bodies with fixed-input midpoint contracts. Bounded Node comparisons exercise those four methods, degenerate Box2 and Box3 centers, and a Vector3 interpolation endpoint. These probes add zero direct proofs.
+Run `pnpm rts explore-numerics packages/three/scripts/three-numerics.mjs --seed 114 --budget 128 --gen-tests repro.mjs`, then `node --test repro.mjs`. Both commands intentionally fail on the pinned revision. The four MathUtils probes reuse the source bodies with fixed-input midpoint contracts. Bounded Node comparisons exercise those four methods, degenerate Box2 and Box3 centers, and a Vector3 interpolation endpoint. These probes add zero direct proofs.
 
 Shrinking exposed underflow in addition to the known overflow. With `u = Number.MIN_VALUE`, `mapLinear(u, 0, 2*u, 0, 2*u)` returns zero on the fork. The identity map should return `u`. Its intermediate product rounds to zero. This is a runtime finding.
 
@@ -553,6 +553,6 @@ The original `Box3.getBoundingSphere` caller still stops at the assignment to `t
 
 ## Pairwise alias exploration (#108)
 
-Run `pnpm rattlescript explore-aliases packages/three/scripts/box3-aliases.mjs --budget 64 --gen-tests box3.test.mjs`, then `node --test box3.test.mjs`. Both commands intentionally exit 1 on the pinned fork at `a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7`. The fresh sphere passes. Sharing the center with either endpoint changes the radius from the expected 2 to 1 on the original segment. The fixture snapshots the midpoint and half-distance before the call. It rejects coincident endpoint identities. Four configurations were considered, one excluded by that precondition, and both failures still reproduce after reducing the segment length to 1 and starting radius to 0. Reading the size before writing the center passes both regressions in the adapted test implementation.
+Run `pnpm rts explore-aliases packages/three/scripts/box3-aliases.mjs --budget 64 --gen-tests box3.test.mjs`, then `node --test box3.test.mjs`. Both commands intentionally exit 1 on the pinned fork at `a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7`. The fresh sphere passes. Sharing the center with either endpoint changes the radius from the expected 2 to 1 on the original segment. The fixture snapshots the midpoint and half-distance before the call. It rejects coincident endpoint identities. Four configurations were considered, one excluded by that precondition, and both failures still reproduce after reducing the segment length to 1 and starting radius to 0. Reading the size before writing the center passes both regressions in the adapted test implementation.
 
 This runtime experiment independently reproduces the existing Box3 finding. It adds no formally verified declarations or new bugs.

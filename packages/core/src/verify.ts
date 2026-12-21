@@ -12,7 +12,7 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { contractPath, loadLibraries, packForChecker } from './library.js';
-import { lower } from './frontend.js';
+import { lower, type Signature } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
@@ -98,12 +98,58 @@ export interface QueryTiming extends Location {
   outcome: string;
 }
 
+/** Source clauses for a successful check. Counts are independent of solver queries and return paths. */
+export interface ContractSummary extends Location {
+  /** Display name, qualified for isolated methods. */
+  name: string;
+  /** Explicit requires clauses, excluding parameter refinements. */
+  preconditions: number;
+  /** Explicit ensures clauses, including literal true. */
+  postconditions: number;
+  /** How many postconditions consist of literal true. */
+  trivialPostconditions: number;
+  /** Return type predicates checked separately from explicit clauses. */
+  returnRefinements: number;
+  /** Applicable built-in obligations passed. */
+  safetyChecksPassed: true;
+  /** Whether the strict policy applies to this declaration. */
+  requiresPostcondition: boolean;
+}
+
+function contractSummary(signature: Signature, parsed: Parsed | undefined, name: string): ContractSummary {
+  const { fn, returnsVoid } = signature;
+  const loc = parsed?.original({ ...fn.loc, message: '' }) ?? fn.loc;
+  const explicit = fn.ensures.filter((post) => !post.refinement);
+  const tags = parsed?.isolatedTags?.get(fn.name.replace(/\$\$(?:uint|scan)$/, ''));
+  const guarantees = tags?.filter((t) => t.tagName.text === 'ensures');
+  return {
+    file: loc.file,
+    line: loc.line,
+    column: loc.column,
+    name,
+    preconditions: tags?.filter((t) => t.tagName.text === 'requires').length ?? signature.preconditions,
+    postconditions: guarantees?.length ?? explicit.length,
+    trivialPostconditions: guarantees
+      ? guarantees.filter((t) =>
+          /^\s*(?:[\w$]+\s*:\s*)?(?:\(\s*)*true(?:\s*\))*\s*;?\s*$/.test(ts.getTextOfJSDocComment(t.comment) ?? ''),
+        ).length
+      : explicit.filter((post) => post.expr.kind === 'literal' && post.expr.value === true).length,
+    returnRefinements: fn.ensures.length - explicit.length,
+    safetyChecksPassed: true,
+    requiresPostcondition: !fn.spec && !fn.lemma && !returnsVoid,
+  };
+}
+
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
   /** Millisecond limit per main solver query. Defaults to 3000 or 10000 in isolated mode. */
   queryTimeoutMs?: number;
   /** Optional solver attempt telemetry, including unsuccessful probes. */
   onQuery?: (timing: QueryTiming) => void;
+  /** Receive clause counts for each verified declaration, including reused proofs. */
+  onSummary?: (summary: ContractSummary) => void;
+  /** Require an explicit ensures clause other than literal true on every executable value-returning function. */
+  requirePostconditions?: boolean;
   /** Require checked linear certificates for all unsatisfiability proofs. */
   requireCertificates?: boolean;
   /** Trusted packs to load. Use `es`, `dom`, `node` or a path to a .d.ts pack. */
@@ -270,13 +316,19 @@ export function createVerificationSession() {
         inlineCalls: config.inlineCalls,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,
+        requirePostconditions: config.requirePostconditions,
         contracts: config.contracts?.slice(),
         approvedContracts: config.approvedContracts?.slice(),
       };
       const pass = new ProofPass(
         previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
       );
-      const { verified, diagnostics } = await analyze(paths, false, { ...options, onQuery: config.onQuery }, { pass });
+      const { verified, diagnostics } = await analyze(
+        paths,
+        false,
+        { ...options, onQuery: config.onQuery, onSummary: config.onSummary },
+        { pass },
+      );
       previous = { options, proofs: pass.next };
       return { verified, diagnostics, reused: pass.reused, checked: pass.checked };
     },
@@ -614,11 +666,26 @@ async function analyze(
           ]);
       }
     const goals = evidence && new Map<string, GoalEvidence[]>();
-    const checked = await solve(functions, config, { pass, review, evidence: goals, tape, unsupported });
-    if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);
     const display = (name: string) =>
       config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
+    const summarize = (fn: Fn) =>
+      contractSummary(signatures.get(fn.name)!, native.get(fn.loc.file) ?? js.get(fn.loc.file), display(fn.name));
+    const policy = (fn: Fn) => {
+      const summary = summarize(fn);
+      if (summary.requiresPostcondition && summary.postconditions === summary.trivialPostconditions)
+        return 'Expected an explicit postcondition other than true for ' + summary.name;
+    };
+    const checked = await solve(functions, config, {
+      pass,
+      review,
+      evidence: goals,
+      tape,
+      policy: config.requirePostconditions ? policy : undefined,
+      unsupported,
+    });
+    if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);
     report.verified.push(...checked.verified.map(display));
+    for (const name of checked.verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
     if (trustedIndex) {
       for (const item of collectAssumptions(
         checked.verified,

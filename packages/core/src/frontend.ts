@@ -256,6 +256,7 @@ function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
 export interface Signature {
   policy: Policy;
   returnsVoid: boolean;
+  preconditions: number;
   declaration: ts.FunctionDeclaration;
   fn: Fn;
   // Library parameters retain their original names here, even though the
@@ -344,12 +345,8 @@ function checkCallback(
   return { name: fn.name, loc, field };
 }
 
-function lowerBody(
-  { declaration, fn, objects, returnsVoid, policy }: Signature,
-  signatures: Map<string, Signature>,
-  checker: ts.TypeChecker,
-  libs: Libraries,
-) {
+function lowerBody(signature: Signature, signatures: Map<string, Signature>, checker: ts.TypeChecker, libs: Libraries) {
+  const { declaration, fn, objects, returnsVoid, policy } = signature;
   const { mixed, floating: float64 } = policy;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   let inContract = true;
@@ -1359,6 +1356,7 @@ function lowerBody(
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
         const arg = call.arguments[0]!;
         if (kind === 'requires') {
+          signature.preconditions++;
           fn.requires.push(expected(arg, params, 'boolean'));
         } else if (kind === 'decreases') {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
@@ -1606,6 +1604,7 @@ export function lower(
           declaration: node,
           policy: numericPolicy,
           returnsVoid,
+          preconditions: 0,
           objects,
           fn: {
             ...(fields && { fields }),
