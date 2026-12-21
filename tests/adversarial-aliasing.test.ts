@@ -117,40 +117,45 @@ describe('alias-sensitive field updates', () => {
     const [first] = report.diagnostics;
     expect(replay(code, contract, first?.abstract ? undefined : (first?.counterexample as Cex))).toContain(false);
   });
-  test('random straight-line updates accepted by the checker hold for every alias partition', async () => {
-    let seed = 174;
-    const pick = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) >>> 8) % n;
-    const terms = ['a.x', 'a.y', 'b.x', 'b.y', 'this.x', 'this.y', '1'];
-    const requirements = ['', '@requires this !== a', '@requires this !== b', '@requires this !== a && this !== b'];
-    let accepted = 0;
-    // Rejections need a floating-point counterexample and take seconds each, so
-    // CI runs a small sample. Set ADVERSARIAL_PROGRAMS for a longer probe.
-    const programs = Number(process.env.ADVERSARIAL_PROGRAMS ?? 10);
-    for (let program = 0; program < programs; program++) {
-      // Contracts state the result each store would have without aliasing.
-      const model: Record<string, string> = { 'this.x': 'old(this.x)', 'this.y': 'old(this.y)' };
-      const value = (t: string) => model[t] ?? (t === '1' ? '1' : 'old(' + t + ')');
-      let body = '';
-      for (let i = 1 + pick(3); i > 0; i--) {
-        const target = pick(2) ? 'this.x' : 'this.y';
-        const [l, r] = [terms[pick(terms.length)]!, terms[pick(terms.length)]!];
-        const op = ['+', '-', '*'][pick(3)]!;
-        body += `${target} = ${l} ${op} ${r}; `;
-        model[target] = `(${value(l)} ${op} ${value(r)})`;
+  // Rejections need a floating-point counterexample and take seconds each, and
+  // that solver load slows unrelated timing-sensitive suites, so this probe is
+  // opt-in: ADVERSARIAL_PROGRAMS=150 pnpm exec vitest run tests/adversarial-aliasing.test.ts
+  test.runIf(process.env.ADVERSARIAL_PROGRAMS)(
+    'random straight-line updates accepted by the checker hold for every alias partition',
+    async () => {
+      let seed = 174;
+      const pick = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) >>> 8) % n;
+      const terms = ['a.x', 'a.y', 'b.x', 'b.y', 'this.x', 'this.y', '1'];
+      const requirements = ['', '@requires this !== a', '@requires this !== b', '@requires this !== a && this !== b'];
+      let accepted = 0;
+      const programs = Number(process.env.ADVERSARIAL_PROGRAMS);
+      for (let program = 0; program < programs; program++) {
+        // Contracts state the result each store would have without aliasing.
+        const model: Record<string, string> = { 'this.x': 'old(this.x)', 'this.y': 'old(this.y)' };
+        const value = (t: string) => model[t] ?? (t === '1' ? '1' : 'old(' + t + ')');
+        let body = '';
+        for (let i = 1 + pick(3); i > 0; i--) {
+          const target = pick(2) ? 'this.x' : 'this.y';
+          const [l, r] = [terms[pick(terms.length)]!, terms[pick(terms.length)]!];
+          const op = ['+', '-', '*'][pick(3)]!;
+          body += `${target} = ${l} ${op} ${r}; `;
+          model[target] = `(${value(l)} ${op} ${value(r)})`;
+        }
+        const contract = [
+          requirements[pick(requirements.length)],
+          ...['x', 'y'].map((f) => `@ensures Object.is(this.${f}, ${model['this.' + f]})`),
+        ]
+          .filter(Boolean)
+          .join('\n');
+        const code = source(contract, body);
+        if ((await check(code)).verified.length === 0) continue;
+        accepted++;
+        expect(replay(code, contract, undefined), code).not.toContain(false);
       }
-      const contract = [
-        requirements[pick(requirements.length)],
-        ...['x', 'y'].map((f) => `@ensures Object.is(this.${f}, ${model['this.' + f]})`),
-      ]
-        .filter(Boolean)
-        .join('\n');
-      const code = source(contract, body);
-      if ((await check(code)).verified.length === 0) continue;
-      accepted++;
-      expect(replay(code, contract, undefined), code).not.toContain(false);
-    }
-    expect(accepted).toBeGreaterThan(programs / 4);
-  }, 600000);
+      expect(accepted).toBeGreaterThan(programs / 4);
+    },
+    600000,
+  );
 });
 
 describe('field permissions and @preserves', () => {
