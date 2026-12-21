@@ -1,0 +1,125 @@
+import type { Arith, Bool, Context, IntNum, Model, Seq } from 'z3-solver';
+import type { StringMethod } from './ir.js';
+
+// A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
+// character is one UTF-16 code unit, never a code point.
+export type StringTerm = { sort: 'string'; z: Seq };
+type Operand = StringTerm | { sort: 'number'; z: Arith };
+type Result = Operand | { sort: 'boolean'; z: Bool };
+
+/** Encode the code units of a JS string, never its code points. */
+export function stringLiteral(ctx: Context, value: string): Seq {
+  let text = '';
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    text += c >= 0x20 && c <= 0x7e && c !== 0x5c && c !== 0x22 ? value[i] : '\\u{' + c.toString(16) + '}';
+  }
+  return ctx.String.val(text);
+}
+
+/** A JS string literal, with non-printable code units and surrogates as \uXXXX. */
+export function quote(units: number[]): string {
+  let out = '"';
+  for (const c of units) {
+    if (c === 0x22 || c === 0x5c) out += '\\' + String.fromCharCode(c);
+    else if (c >= 0x20 && c <= 0x7e) out += String.fromCharCode(c);
+    else out += '\\u' + c.toString(16).padStart(4, '0');
+  }
+  return out + '"';
+}
+
+export function showString(ctx: Context, model: Model, z: Seq): string {
+  // Model completion makes every evaluated length and code an integer numeral.
+  const int = (x: Arith) => Number((model.eval(x, true) as IntNum).value());
+  const length = int(z.length());
+  // ponytail: per-unit model evaluation; long witnesses print only their length.
+  if (length > 4096) return '<string of length ' + length + '>';
+  const units: number[] = [];
+  for (let i = 0; i < length; i++) units.push(int(z.at(i).toCode()));
+  return quote(units);
+}
+
+const num = (z: Arith): Result => ({ sort: 'number', z });
+const str = (z: Seq): Result => ({ sort: 'string', z });
+
+/**
+ * Exact String.prototype semantics (ECMA-262 §22.1.3) on safe-integer
+ * arguments. `obligation` records a state in which the JS result would not be
+ * the modeled value (undefined or NaN), so the caller must rule it out.
+ */
+export function stringOperation(
+  ctx: Context,
+  method: StringMethod,
+  args: Operand[],
+  obligation: (message: string, violation: Bool) => void,
+): Result {
+  // The frontend fixes the sort of every argument for each method.
+  const text = (i: number) => (args[i] as StringTerm).z;
+  const int = (i: number) => (args[i] as { z: Arith }).z;
+  const optional = (i: number) => (args.length > i ? int(i) : undefined);
+  const s = text(0);
+  const n = s.length();
+  const clamp = (x: Arith) => ctx.If(x.lt(0), ctx.Int.val(0), ctx.If(x.gt(n), n, x));
+  switch (method) {
+    case 'length':
+      return num(n);
+    case 'index': {
+      const i = int(1);
+      obligation('String index out of bounds', i.lt(0).or(i.ge(n)));
+      return str(s.at(i));
+    }
+    case 'charAt':
+      // str.at is "" outside [0, length), exactly like charAt.
+      return str(s.at(int(1)));
+    case 'charCodeAt': {
+      const i = int(1);
+      obligation('String index out of bounds in charCodeAt (the result would be NaN)', i.lt(0).or(i.ge(n)));
+      return num(s.at(i).toCode());
+    }
+    case 'indexOf': {
+      // §22.1.3.9: the start clamps to [0, length]; an empty needle matches there.
+      const from = optional(2);
+      return num(s.indexOf(text(1), from ? clamp(from) : 0));
+    }
+    case 'includes': {
+      const from = optional(2);
+      return { sort: 'boolean', z: from ? s.indexOf(text(1), clamp(from)).ge(0) : s.contains(text(1)) };
+    }
+    case 'startsWith': {
+      const t = text(1);
+      const from = optional(2);
+      if (!from) return { sort: 'boolean', z: t.prefixOf(s) };
+      const start = clamp(from);
+      return { sort: 'boolean', z: start.add(t.length()).le(n).and(s.extract(start, t.length()).eq(t)) };
+    }
+    case 'endsWith': {
+      const t = text(1);
+      const end = optional(2);
+      if (!end) return { sort: 'boolean', z: t.suffixOf(s) };
+      const start = clamp(end).sub(t.length());
+      return { sort: 'boolean', z: start.ge(0).and(s.extract(start, t.length()).eq(t)) };
+    }
+    case 'slice': {
+      // §22.1.3.22: negative positions count from the end, then clamp.
+      const relative = (x: Arith) =>
+        ctx.If(x.lt(0), ctx.If(x.add(n).lt(0), ctx.Int.val(0), x.add(n)), ctx.If(x.gt(n), n, x));
+      const from = relative(int(1));
+      const end = optional(2);
+      const to = end ? relative(end) : n;
+      return str(s.extract(from, ctx.If(to.gt(from), to.sub(from), ctx.Int.val(0))));
+    }
+    case 'substring': {
+      // §22.1.3.25: clamp both ends, then order them.
+      const a = clamp(int(1));
+      const end = optional(2);
+      const b = end ? clamp(end) : n;
+      const lo = ctx.If(a.lt(b), a, b);
+      const hi = ctx.If(a.lt(b), b, a);
+      return str(s.extract(lo, hi.sub(lo)));
+    }
+    case 'replace':
+      // Only the first occurrence. An empty pattern prepends the replacement,
+      // as in JS. The frontend admits only replacements without `$` patterns.
+      return str(s.replace(text(1), text(2)));
+  }
+}

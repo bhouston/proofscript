@@ -24,7 +24,7 @@ function evaluate(fn: Fn, ...args: (number | number[])[]) {
   function read(expr: Expr): number | boolean {
     switch (expr.kind) {
       case 'literal':
-        if (typeof expr.value !== 'bigint') return expr.value;
+        if (typeof expr.value === 'number' || typeof expr.value === 'boolean') return expr.value;
         break;
       case 'var': {
         const value = inputs.get(expr.name);

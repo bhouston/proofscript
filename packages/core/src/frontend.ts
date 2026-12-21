@@ -15,7 +15,19 @@ import {
 import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
 import { isArray } from './ir.js';
-import type { ArrayMethod, ArraySort, Diagnostic, Expr, ExternalCall, Fn, Location, Param, Sort, Stmt } from './ir.js';
+import type {
+  ArrayMethod,
+  ArraySort,
+  Diagnostic,
+  Expr,
+  ExternalCall,
+  Fn,
+  Location,
+  Param,
+  Sort,
+  Stmt,
+  StringMethod,
+} from './ir.js';
 import { contractPack, type Libraries } from './library.js';
 import ts from 'typescript';
 
@@ -58,11 +70,10 @@ function primitive(type: ts.Type, node: ts.Node): Sort {
   if (type.flags & ts.TypeFlags.BigIntLike) return 'bigint';
   if (type.flags & ts.TypeFlags.NumberLike) return 'number';
   if (type.flags & ts.TypeFlags.BooleanLike) return 'boolean';
+  if (type.flags & ts.TypeFlags.StringLike) return 'string';
   const name = type.aliasSymbol?.name ?? type.getSymbol()?.name;
   let found = name && !name.startsWith('__') ? ', found ' + name : '';
-  if (type.flags & ts.TypeFlags.StringLike)
-    found = ', found string. Strings are supported only as opaque values under --isolated';
-  else if (name === 'Array' || name === 'ReadonlyArray')
+  if (name === 'Array' || name === 'ReadonlyArray')
     found = ts.isFunctionDeclaration(node)
       ? ', found an array. Declare array results as readonly number[]'
       : ts.isParameter(node)
@@ -70,7 +81,7 @@ function primitive(type: ts.Type, node: ts.Node): Sort {
           ? ', found a mutable array. Use readonly number[] or readonly bigint[]'
           : ', found an array. Array parameters need bigint or number elements'
         : ', found an array';
-  return fail(node, 'Expected bigint, number or boolean' + found);
+  return fail(node, 'Expected bigint, number, boolean or string' + found);
 }
 
 function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeChecker, generic: boolean) {
@@ -200,6 +211,24 @@ function elementSort(sort: ArraySort): Sort {
 
 type Scope = Map<string, Param['sort']>;
 
+// Supported String.prototype methods and the sorts of their arguments. The
+// trailing argument of the two-argument search and slice methods is optional.
+const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: number; result: Sort }>> = {
+  charAt: { args: ['number'], required: 1, result: 'string' },
+  charCodeAt: { args: ['number'], required: 1, result: 'number' },
+  indexOf: { args: ['string', 'number'], required: 1, result: 'number' },
+  includes: { args: ['string', 'number'], required: 1, result: 'boolean' },
+  startsWith: { args: ['string', 'number'], required: 1, result: 'boolean' },
+  endsWith: { args: ['string', 'number'], required: 1, result: 'boolean' },
+  slice: { args: ['number', 'number'], required: 1, result: 'string' },
+  substring: { args: ['number', 'number'], required: 1, result: 'string' },
+  replace: { args: ['string', 'string'], required: 2, result: 'string' },
+};
+
+function stringType(type: ts.Type): boolean {
+  return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
+}
+
 // Only propose facts about simple integer guards. The engine checks them
 // exactly like user clauses, even if the body changes the bound or counter.
 function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
@@ -211,7 +240,7 @@ function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
     guard.left.kind === 'binary' &&
     guard.left.op === '+' &&
     guard.left.right.kind === 'literal' &&
-    typeof guard.left.right.value !== 'boolean' &&
+    (typeof guard.left.right.value === 'number' || typeof guard.left.right.value === 'bigint') &&
     guard.left.right.value >= 0
       ? guard.left
       : undefined;
@@ -219,13 +248,21 @@ function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
   if (left.kind !== 'var') return;
   const sort = scope.get(left.name);
   if (sort !== 'number' && sort !== 'bigint') return;
-  if (right.kind !== 'length' && right.kind !== 'var' && right.kind !== 'literal') return;
+  const text =
+    right.kind === 'string' && right.method === 'length' && right.args[0]?.kind === 'var'
+      ? right.args[0].name
+      : undefined;
+  if (right.kind !== 'length' && right.kind !== 'var' && right.kind !== 'literal' && !text) return;
   const bound =
     right.kind === 'literal'
       ? String(right.value) + (sort === 'bigint' ? 'n' : '')
       : right.kind === 'length'
         ? right.name + '.length'
-        : right.name;
+        : text
+          ? text + '.length'
+          : right.kind === 'var'
+            ? right.name
+            : '';
   const zero: Expr = { kind: 'literal', value: sort === 'bigint' ? 0n : 0, loc };
   function binary(op: string, a: Expr, b: Expr): Expr {
     return { kind: 'binary', op, left: a, right: b, loc };
@@ -242,7 +279,7 @@ function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
     update.left.kind === 'var' &&
     update.left.name === left.name &&
     update.right.kind === 'literal' &&
-    typeof update.right.value !== 'boolean' &&
+    (typeof update.right.value === 'number' || typeof update.right.value === 'bigint') &&
     update.right.value > 0
       ? BigInt(update.right.value)
       : 1n;
@@ -446,8 +483,87 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     return { kind: 'external', loc: location(call), receiver, spec, args };
   }
 
+  // Integer results of string operations keep the numeric sort of the mode.
+  function integer(expr: Expr): Typed {
+    if (!float64 || mixed) return { sort: 'number', expr };
+    return { sort: 'float64', expr: { kind: 'convert', target: 'float64', operand: expr, loc: expr.loc } };
+  }
+
+  function text(node: ts.Expression, scope: Scope): Typed | undefined {
+    const loc = location(node);
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
+      return { sort: 'string', expr: { kind: 'literal', loc, value: node.text } };
+    if (ts.isTemplateExpression(node)) {
+      let expr: Expr = { kind: 'literal', loc, value: node.head.text };
+      for (const span of node.templateSpans) {
+        const part = expression(span.expression, scope);
+        if (part.sort !== 'string')
+          fail(span.expression, 'Template literal parts must be strings. Number to string conversion is not modeled');
+        expr = { kind: 'binary', op: '+', loc, left: expr, right: part.expr };
+        expr = { kind: 'binary', op: '+', loc, left: expr, right: { kind: 'literal', loc, value: span.literal.text } };
+      }
+      return { sort: 'string', expr };
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'String' &&
+      !signatures.has('String')
+    )
+      fail(node, 'String(x) is unsupported. Number to string conversion is not modeled');
+    const access =
+      ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
+        ? node
+        : ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+          ? node.expression
+          : undefined;
+    if (!access) return;
+    const call = access === node ? undefined : (node as ts.CallExpression);
+    if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString' && !call.arguments.length)
+      if (!stringType(checker.getTypeAtLocation(access.expression)))
+        fail(node, 'toString() is unsupported. Number to string conversion is not modeled');
+    if (!stringType(checker.getTypeAtLocation(access.expression))) {
+      // Report the unsupported method in `s.split(',')[0]`, not the outer access.
+      const inner = access.expression;
+      if (
+        ts.isCallExpression(inner) &&
+        ts.isPropertyAccessExpression(inner.expression) &&
+        stringType(checker.getTypeAtLocation(inner.expression.expression))
+      )
+        expression(inner, scope);
+      return;
+    }
+    if (access.questionDotToken || call?.questionDotToken) fail(node, 'Optional chaining on strings is unsupported');
+    if (ts.isElementAccessExpression(access)) {
+      const args = [expected(access.expression, scope, 'string'), expected(access.argumentExpression, scope, 'number')];
+      return { sort: 'string', expr: { kind: 'string', loc, method: 'index', args } };
+    }
+    const name = access.name.text;
+    if (!call) {
+      if (name !== 'length') fail(node, `String property ${name} is unsupported`);
+      return integer({ kind: 'string', loc, method: 'length', args: [expected(access.expression, scope, 'string')] });
+    }
+    const shape = Object.hasOwn(stringMethods, name) ? stringMethods[name as StringMethod] : undefined;
+    if (!shape) return fail(node, `String method ${name} is unsupported`);
+    if (call.typeArguments || call.arguments.length < shape.required || call.arguments.length > shape.args.length)
+      fail(node, `Invalid argument count for String method ${name}`);
+    if (name === 'replace') {
+      // A `$` in the replacement selects a GetSubstitution pattern, which is not modeled.
+      const replacement = call.arguments[1]!;
+      if (
+        !(ts.isStringLiteral(replacement) || ts.isNoSubstitutionTemplateLiteral(replacement)) ||
+        replacement.text.includes('$')
+      )
+        fail(replacement, 'String method replace needs a string literal replacement without $');
+    }
+    const receiver = expected(access.expression, scope, 'string');
+    const args = call.arguments.map((arg, i) => expected(arg, scope, shape.args[i]!));
+    const expr: Expr = { kind: 'string', loc, method: name as StringMethod, args: [receiver, ...args] };
+    return shape.result === 'number' ? integer(expr) : { sort: shape.result, expr };
+  }
+
   function arrayOf(sort: Sort, node: ts.Node): ArraySort {
-    if (sort === 'boolean') return fail(node, 'Array elements must be bigint or numeric');
+    if (sort === 'boolean' || sort === 'string') return fail(node, 'Array elements must be bigint or numeric');
     return (sort + '[]') as ArraySort;
   }
 
@@ -657,6 +773,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     arrayCall = false;
     const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope), fail);
     if (simple) return simple;
+    const string = text(node, scope);
+    if (string) return string;
     if (
       float64 &&
       ts.isPropertyAccessExpression(node) &&

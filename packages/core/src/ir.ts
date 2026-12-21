@@ -2,7 +2,19 @@ import type { ExternalMethod } from './external.js';
 import type { Range, ReadMethod } from './library.js';
 // 'number' is the original exact safe-integer sort. Float32 values
 // are represented by binary64 terms constrained to the binary32 subset.
-export type Sort = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32';
+export type Sort = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string';
+export type StringMethod =
+  | 'length'
+  | 'index'
+  | 'charAt'
+  | 'charCodeAt'
+  | 'indexOf'
+  | 'includes'
+  | 'startsWith'
+  | 'endsWith'
+  | 'slice'
+  | 'substring'
+  | 'replace';
 export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]';
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return sort === 'bigint[]' || sort === 'number[]' || sort === 'float64[]' || sort === 'float32[]';
@@ -43,7 +55,7 @@ export interface ExternalCall {
 }
 export type Expr = { loc: Location } & (
   | ExternalCall
-  | { kind: 'literal'; value: bigint | boolean | number; floating?: boolean; intrinsic?: string }
+  | { kind: 'literal'; value: bigint | boolean | number | string; floating?: boolean; intrinsic?: string }
   | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr }
   | { kind: 'var'; name: string; guard?: string }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
@@ -56,6 +68,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
+  // A string operation. args[0] is the receiver; numeric arguments are safe integers.
+  | { kind: 'string'; method: StringMethod; args: Expr[] }
   | { kind: 'call'; name: string; bind?: string; args: Expr[]; callback?: { name: string; loc: Location } }
   // An inline pure arrow over a readonly dense array. `map` is array-valued and
   // appears only as a const initializer, a return value or inside another array value.
