@@ -26,6 +26,32 @@ async function check(body: string) {
 
 test.each([
   [
+    'an unbraced for...of sums bounded elements',
+    `export function f(xs: readonly number[]): number {
+      requires(xs.length < 1000 && xs.every((x) => 0 <= x && x < 1000));
+      let s = 0;
+      for (const x of xs) s += x;
+      return s;
+    }`,
+  ],
+  [
+    'an unbraced while advances the counter',
+    `export function f(xs: readonly number[]): number {
+      ensures((r: number) => r === xs.length);
+      let i = 0;
+      while (i < xs.length) i++;
+      return i;
+    }`,
+  ],
+  [
+    'an unbraced counted loop contains an unbraced if',
+    `export function f(xs: readonly number[]): number {
+      ensures((r: number) => -1 <= r && r < xs.length);
+      for (let i = 0; i < xs.length; i++) if (xs[i] === 3) return i;
+      return -1;
+    }`,
+  ],
+  [
     'a canonical scan infers its bounds and progress',
     `export function f(xs: readonly number[]): number {
       ensures((r: number) => -1 <= r && r < xs.length);
@@ -127,6 +153,15 @@ test.each([
 });
 
 test.each([
+  [
+    'an out-of-bounds read inside an unbraced loop',
+    `export function f(xs: readonly number[]): number {
+      for (let i = 0; i < xs.length; i++)
+        if (xs[i + 1] === 3) return i;
+      return -1;
+    }`,
+    { line: 4, column: 13, message: 'Array index out of bounds' },
+  ],
   [
     'reading xs[i] under i <= xs.length',
     `export function f(xs: readonly number[]): number {
@@ -269,7 +304,7 @@ test.each([
   ['for (let x of xs) {}', 'Expected for (const x of xs) or for (const [i, x] of xs.entries())'],
   ['for (const [i] of xs.entries()) {}', 'Expected for (const [i, x] of xs.entries()) over a readonly array'],
   ['for (const x of xs) { invariant(x >= 0); }', "Unknown or unsupported variable 'x'"],
-  ['for (const x of xs) n = x;', 'Unsupported for without a block'],
+  ['for (const x of xs) invariant(x >= 0);', "Unknown or unsupported variable 'x'"],
   ['for (const n of xs) {}', 'Shadowing is unsupported'],
   ['for (let i = 0; ; i++) {}', 'Unsupported for loop without a condition'],
   ['for (n = 0; n < 2; n++) {}', 'Expected a let declaration in the for initializer'],

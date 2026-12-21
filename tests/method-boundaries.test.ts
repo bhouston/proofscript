@@ -51,16 +51,37 @@ test.each(['async function f(){return 1;}', 'function f(){return new Date();}', 
   },
 );
 
-test('accepts only closed scalar defaults of the declared kind', () => {
+test('accepts only scalar defaults of the declared kind over earlier numeric parameters', () => {
   const file = source(`
  /** @param {number} n
   * @param {boolean} enabled
   * @param {number} x
-  * @param {number} y */
- function f(n=-1,enabled=false,x=n,y){}
+  * @param {number} y
+  * @param {number} later
+  * @param {number} self
+  * @param {number} flag
+  * @param {boolean} copy
+  * @param {number} effect
+  * @param {number} call
+  * @param {number} field
+  * @param {number} outer */
+ function f(n=-1,enabled=false,x=-(n+1)*0.2/2,y,later=outer,self=self,flag=enabled,copy=enabled,effect=n++,call=g(n),field=this.n,outer=limit){}
  `);
   const fn = file.statements.find(ts.isFunctionDeclaration)!;
-  expect(fn.parameters.map(scalarDefault)).toEqual([true, true, false, false]);
+  expect(fn.parameters.map(scalarDefault)).toEqual([
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
 });
 
 function method(body: string) {

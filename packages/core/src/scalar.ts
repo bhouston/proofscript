@@ -197,7 +197,12 @@ export function binary(
     numeric(sort) &&
     !(sort === 'number' && b.expr.kind === 'literal' && typeof b.expr.value === 'number' && b.expr.value > 0)
   )
-    fail(node, float64 ? 'Unsupported float64 remainder' : 'Unsupported division or remainder on numbers. Use bigint');
+    fail(
+      node,
+      sort === 'number'
+        ? 'Remainder on numbers requires a positive literal divisor. Use bigint for a variable divisor'
+        : `Unsupported ${a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32'} remainder`,
+    );
   if (op === '/' && sort === 'number' && !mixed) fail(node, 'Unsupported division or remainder on numbers. Use bigint');
   if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
   const left = convert(a, sort, leftNode, fail),

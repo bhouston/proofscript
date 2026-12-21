@@ -66,7 +66,7 @@ test.each([
   ['x ** 2 > 0', 'Unsupported binary operator'],
   ['true + false', 'Invalid operands for +'],
   ['x && x', 'Invalid operands for &&'],
-  ['x % x === 0', 'Unsupported division or remainder on numbers. Use bigint'],
+  ['x % x === 0', 'Remainder on numbers requires a positive literal divisor'],
   ['x / 2 === 0', 'Unsupported division or remainder on numbers. Use bigint'],
 ])('rejects invalid scalar expressions in pack contracts: %s', (predicate, reason) => {
   expect(() =>

@@ -15,13 +15,13 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
-## Check JavaScript with JSDoc
+## Check JavaScript and TypeScript with JSDoc
 
 ```sh
-pnpm rts check examples/discount.js
+pnpm rts check examples/discount.js examples/change.ts
 ```
 
-[The JSDoc guide](jsdoc.md) shows how to add `@requires` and `@ensures` to ordinary JavaScript. The function runs exactly as written.
+[The JSDoc guide](jsdoc.md) shows how to add `@requires` and `@ensures` to JavaScript and TypeScript. The function runs exactly as written.
 
 ## Check and build RattleScript
 

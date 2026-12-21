@@ -1,4 +1,4 @@
-import { iteratorKey } from './methods.js';
+import { iteratorKey, type Methods } from './methods.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 
@@ -17,7 +17,7 @@ function field(node: ts.Expression): node is ts.PropertyAccessExpression {
 // accessor could run arbitrary code, so only plain numeric or boolean data may
 // be used. A field is boolean only if its declaration says so: every other
 // field is a number, and the two sorts never mix.
-export function accessorParameters(member: Accessor, booleanField: (key: string) => boolean) {
+export function accessorParameters(member: Accessor, methods: Methods, booleanField: (key: string) => boolean) {
   const setter = ts.isSetAccessorDeclaration(member);
   const line = member.body?.statements.at(-1);
   if (
@@ -61,7 +61,8 @@ export function accessorParameters(member: Accessor, booleanField: (key: string)
   const locals = new Set(params.keys());
   function arithmetic(node: ts.Expression): boolean {
     if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
-    if (ts.isIdentifier(node)) return locals.has(node.text) && !flags.has(node.text);
+    if (ts.isIdentifier(node))
+      return locals.has(node.text) ? !flags.has(node.text) : methods.numericImport(node) !== undefined;
     if (ts.isPropertyAccessExpression(node)) return field(node) && !booleanField(node.name.text);
     if (ts.isConditionalExpression(node))
       return condition(node.condition) && arithmetic(node.whenTrue) && arithmetic(node.whenFalse);

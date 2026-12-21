@@ -342,9 +342,10 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
   ];
 }
 
-// Copy only closed numeric initializers. A single return has no local
-// declarations, and a parameter with the same name takes precedence.
-function constants(fn: ts.FunctionDeclaration): Piece[] {
+// Copy only closed numeric initializers, including those of imported consts.
+// A single return has no local declarations, and a parameter with the same
+// name takes precedence.
+function constants(fn: ts.FunctionDeclaration, methods: Methods): Piece[] {
   const body = fn.body;
   if (
     !body ||
@@ -353,9 +354,10 @@ function constants(fn: ts.FunctionDeclaration): Piece[] {
     fn.parameters.some((p) => !ts.isIdentifier(p.name))
   )
     return [];
-  const names = new Set<string>();
+  const names = new Map<string, ts.Identifier>();
   function visit(node: ts.Node) {
-    if (ts.isIdentifier(node)) names.add(node.text);
+    if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node))
+      names.set(node.text, node);
     ts.forEachChild(node, visit);
   }
   visit(body);
@@ -375,7 +377,25 @@ function constants(fn: ts.FunctionDeclaration): Piece[] {
       parts.push({ origin: d.getStart(), text: 'const ' + d.getText() + ';\n' });
     }
   }
+  for (const [name, id] of names) {
+    const value = methods.numericImport(id);
+    if (value !== undefined) parts.push({ origin: id.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
+  }
   return parts;
+}
+
+// Generated names contain $, so no source text may spell one, directly or
+// with an escape. The `${` that opens a template substitution is punctuation.
+function reserved(fn: ts.FunctionDeclaration): boolean {
+  const start = fn.getStart();
+  const chars = fn.getText().split('');
+  function visit(node: ts.Node) {
+    if (node.kind === ts.SyntaxKind.TemplateHead || node.kind === ts.SyntaxKind.TemplateMiddle)
+      chars[node.end - 2 - start] = '';
+    ts.forEachChild(node, visit);
+  }
+  visit(fn);
+  return /[$\\]/.test(chars.join(''));
 }
 
 export function isolate(
@@ -432,8 +452,7 @@ export function isolate(
       }
       if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
         return error(statement.getStart(), 'Snapshots require an instance method');
-      if (statement.getText().includes('$') || statement.getText().includes('\\'))
-        return error(statement.getStart(), 'Reserved $ or escape in isolated function');
+      if (reserved(statement)) return error(statement.getStart(), 'Reserved $ or escape in isolated function');
       if (tags.some((t) => typeof t.comment === 'string' && t.comment.startsWith('uintRange('))) {
         if (!float64) return error(statement.getStart(), 'uintRange requires float64 mode');
         try {
@@ -444,7 +463,12 @@ export function isolate(
         continue;
       }
       const origin = statement.getFullStart();
-      const bindings = constants(statement);
+      let bindings: Piece[];
+      try {
+        bindings = constants(statement, methods);
+      } catch (e) {
+        return error(statement.getStart(), (e as Error).message);
+      }
       if (!bindings.length) pieces.push({ origin, text: statement.getFullText() + '\n' });
       else {
         const split = statement.body!.getStart() + 1;
@@ -496,7 +520,7 @@ export function isolate(
             name,
             tags,
             new Set(['this']),
-            accessorParameters(method, (key) => methods.field(owner, key) === 'boolean'),
+            accessorParameters(method, methods, (key) => methods.field(owner, key) === 'boolean'),
             error,
             methods,
             usage,

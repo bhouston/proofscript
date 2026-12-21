@@ -2161,7 +2161,8 @@ export async function solve(
       clean = true;
       if (certify) break;
       if (goals) items!.push(...goals);
-      if (!diagnostic || !lines.size) return diagnostic;
+      if (!diagnostic || !lines.size || diagnostic.message.includes('was inferred as int from its initializer'))
+        return diagnostic;
       return {
         ...diagnostic,
         message:
