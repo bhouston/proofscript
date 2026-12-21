@@ -13,6 +13,14 @@ The [parser](https://github.com/bhouston/rattlescript/blob/main/packages/core/sr
 - A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.
 - Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The default main solver budget is three seconds per query or ten seconds in isolated mode. The Node API accepts a positive integer `queryTimeoutMs` up to 2147483647. Self-verification allows 60 seconds per main query for expensive floating-point proofs. The engine limits each function to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
 
+## What you still have to trust
+
+- **Translation.** The parser, TypeScript frontend and symbolic engine must translate the source and its contracts faithfully. Any library contracts used in the proof must also describe the real libraries accurately.
+- **Proof checking.** RattleScript relies on its solver integration and on Z3’s answers. [Checked linear certificates](api.md#require-checked-linear-certificates) independently validate certain arithmetic contradictions. For those results you still rely on the certificate checker and the translation that produced the obligations.
+- **Execution.** For native builds, the JavaScript emitter must preserve the behavior of the checked source. The runtime must implement the modeled operations, and external callers must meet the input assumptions. The [helper proofs](#how-rattlescript-checks-its-own-arithmetic) cover selected production functions. They leave the overall verifier and compiler in the trusted code.
+
+Keep regression tests that run the code you ship against independently chosen expected results. For example, a test that expects `discount(100n, 100n)` to return `0n` catches a full-price charge even if someone removes the [clause covering that case](jsdoc.md#check-a-discount). Running the emitted JavaScript also exercises the compiler and runtime.
+
 ## How RattleScript checks its own arithmetic
 
 Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and load no trusted packs. The [report](https://github.com/bhouston/rattlescript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
@@ -66,7 +74,7 @@ The required `signal` and optional `state` and `buffer` parameters have stable i
 
 ## How it compares with Rattle
 
-RattleScript takes inspiration from [Anthropic’s Rattle](https://github.com/anthropics/rattle). Both let you specify what a function must do and check that its implementation meets those requirements. RattleScript uses Z3 to check source code and trusts the JavaScript emitter and runtime.
+RattleScript takes inspiration from [Anthropic’s Rattle](https://github.com/anthropics/rattle). Both let you specify what a function must do and check that its implementation meets those requirements. Rattle’s backend theorem relates executions on a model of x86-64 Linux to executions of its intermediate representation (MIR), subject to assumptions including the exclusion of foreign code. RattleScript uses Z3 to check a supported source subset. It has no equivalent proof connecting that model to execution of the emitted JavaScript.
 
 This comparison draws on the [Rattle guide](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md), its [backend theorem](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md) and [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md).
 
@@ -99,7 +107,7 @@ For the detailed comparison and executable examples, see the [Rattle capability 
 
 ## Explore aliases at runtime
 
-Run `rattlescript explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs` only on **trusted code**. The command imports and executes the fixture in Node. See `packages/three/scripts/box3-aliases.mjs` for a complete example. The JSON report records concrete runtime checks, independently of abstract witnesses from `check`. Exit 1 indicates a failed predicate. Replay with `node --test regression.mjs`. Keep the fixture alongside its generated tests.
+Run `rts explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs` only on **trusted code**. The command imports and executes the fixture in Node. See `packages/three/scripts/box3-aliases.mjs` for a complete example. The JSON report records concrete runtime checks, independently of abstract witnesses from `check`. Exit 1 indicates a failed predicate. Replay with `node --test regression.mjs`. Keep the fixture alongside its generated tests.
 
 Export synchronous functions from the fixture. Return a new deterministic graph of named receiver and argument roots from `create()`. Put inputs before output targets. Supply a pure boolean `requires(roots)` for disjointness, input ranges and other preconditions, including any JSDoc restrictions. Use `snapshot(roots)` to copy relevant entry values, `invoke(roots)` to call the implementation and `check(before, roots, result)` to return one boolean property. Exceptions abort the run.
 

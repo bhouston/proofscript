@@ -31,6 +31,7 @@ export function proofOnly(node: ts.Node): boolean {
 }
 export interface Parsed {
   imports?: string[];
+  isolatedTags?: Map<string, ts.JSDocTag[]>;
   bind(file: ts.SourceFile): void;
   text: string;
   original(d: Diagnostic): Diagnostic;

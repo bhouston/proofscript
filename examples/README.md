@@ -3,7 +3,7 @@
 Run these commands from the repository root after `pnpm install` and `pnpm build`.
 
 ```sh
-pnpm check examples/clamp.ts examples/refund.js examples/blend.ts
+pnpm rts check examples/clamp.ts examples/refund.js examples/blend.ts
 ```
 
 - [clamp.ts](clamp.ts) uses exact `bigint` arithmetic. Try removing
@@ -29,7 +29,7 @@ pnpm check examples/truncate.js
 ## Explore loops, arrays and division
 
 ```sh
-pnpm check examples/scan.ts examples/transfer.ts examples/division.ts
+pnpm rts check examples/scan.ts examples/transfer.ts examples/division.ts
 ```
 
 - [scan.ts](scan.ts) reads an element only if its index is in bounds.
@@ -45,7 +45,7 @@ pnpm check examples/scan.ts examples/transfer.ts examples/division.ts
   JavaScript yields `-1n` whole seconds and `-500n` leftover milliseconds.
 
 ```sh
-pnpm check examples/count.js
+pnpm rts check examples/count.js
 ```
 
 - [count.js](count.js) counts with `for...of` and searches with a counted
@@ -57,7 +57,7 @@ pnpm check examples/count.js
 ## Check array callbacks
 
 ```sh
-pnpm check examples/curve.js examples/native/arrays.rts
+pnpm rts check examples/curve.js examples/native/arrays.rts
 ```
 
 - [curve.js](curve.js) and [arrays.rts](native/arrays.rts) use `every`,
@@ -69,7 +69,7 @@ pnpm check examples/curve.js examples/native/arrays.rts
 ## Debug a counterexample
 
 ```sh
-pnpm check examples/failing/clamp.ts
+pnpm rts check examples/failing/clamp.ts
 ```
 
 This command should exit with an error. Look for an input where `x > high`.
@@ -79,10 +79,10 @@ branch to `return high;` and rerun the command.
 Two other examples show where a proof can fail before a return value
 is checked.
 
-| Command                                   | Why it fails                                                      | Try this fix                               |
-| ----------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------ |
-| `pnpm check examples/failing/caller.ts`   | A zero balance cannot cover the fee.                              | Require `balance >= 1n` in `payFee`.       |
-| `pnpm check examples/failing/overflow.ts` | Incrementing the largest safe integer leaves the supported range. | Add `requires(count < 9007199254740991);`. |
+| Command                                       | Why it fails                                                      | Try this fix                               |
+| --------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------ |
+| `pnpm rts check examples/failing/caller.ts`   | A zero balance cannot cover the fee.                              | Require `balance >= 1n` in `payFee`.       |
+| `pnpm rts check examples/failing/overflow.ts` | Incrementing the largest safe integer leaves the supported range. | Add `requires(count < 9007199254740991);`. |
 
 The tests expect the original bugs. Make a copy before editing if you
 want to run `pnpm test` afterward.
