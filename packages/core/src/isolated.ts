@@ -11,7 +11,15 @@ import { stringDefault } from './string-tokens.js';
 import ts from 'typescript';
 import { stridedStore } from './strided-store.js';
 import { bufferSource } from './buffers.js';
-import { rejectNumericProjection, Methods, scalarDefault, hasMethodCall, checkBindings, namedType } from './methods.js';
+import {
+  rejectNumericProjection,
+  methodConflict,
+  Methods,
+  scalarDefault,
+  hasMethodCall,
+  checkBindings,
+  namedType,
+} from './methods.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import type { Parsed } from './syntax.js';
@@ -414,8 +422,8 @@ export function isolate(
       if (!ts.isMethodDeclaration(method) || !method.body) continue;
       const tags = contracts(method);
       if (!tags.length) continue;
-      if (statement.members.some((other) => other !== method && other.name?.getText() === method.name.getText()))
-        return error(method.getStart(), 'Duplicate method in isolated class');
+      if (methodConflict(statement, method))
+        return error(method.getStart(), 'Duplicate or potentially shadowed method in isolated class');
       try {
         const permissions: Permissions = {};
         const clauses = tags.filter((tag) => {
