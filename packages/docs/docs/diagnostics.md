@@ -5,7 +5,7 @@
 [broken.rts](https://github.com/bhouston/rattlescript/blob/main/examples/failing/broken.rts) computes an absolute value using `x < -1n`. Ask RattleScript for a counterexample.
 
 ```sh
-pnpm check examples/failing/broken.rts
+pnpm rts check examples/failing/broken.rts
 ```
 
 ```text
@@ -32,7 +32,7 @@ On failure the CLI prints `Postcondition failed [inRange]`. JSON and API diagnos
 ## Check whether a contract permits a simpler implementation
 
 ```sh
-pnpm check --review examples/native/scan.rts examples/native/first.rts
+pnpm rts check --review examples/native/scan.rts examples/native/first.rts
 ```
 
 Both searches verify. The review finds that [findNonzero](https://github.com/bhouston/rattlescript/blob/main/examples/native/scan.rts) could always return `items.length`, even when a match exists. [firstNonzero](https://github.com/bhouston/rattlescript/blob/main/examples/native/first.rts) rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
@@ -48,7 +48,7 @@ Review skips specifications, lemmas, functions without guarantees, functions wit
 Inspired by [TheoremTS](https://github.com/theoremts/theorem), `check --gen-tests` writes a Node test that calls the original export with the solver’s inputs and checks the failed postcondition. Generation never executes your module. Running the test does.
 
 ```sh
-pnpm check --gen-tests clamp.test.mjs examples/failing/clamp.ts
+pnpm rts check --gen-tests clamp.test.mjs examples/failing/clamp.ts
 node --test clamp.test.mjs
 ```
 

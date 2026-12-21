@@ -1,6 +1,6 @@
 import { relative } from 'node:path';
 import type { Argv } from 'yargs';
-import type { Options, Report, ReviewCase } from '@rattlescript/core';
+import type { ContractSummary, Options, Report, ReviewCase } from '@rattlescript/core';
 
 export function sourceOptions(parser: Argv, describe: string) {
   return parser.positional('files', { type: 'string', array: true, demandOption: true, describe }).options({
@@ -15,6 +15,10 @@ export function sourceOptions(parser: Argv, describe: string) {
       type: 'string',
       requiresArg: true,
       describe: 'Allow only these comma-separated packs, including implicit es, or none',
+    },
+    'require-postconditions': {
+      type: 'boolean',
+      describe: 'Require an explicit ensures clause other than true on each value-returning function',
     },
     'require-certificates': {
       type: 'boolean',
@@ -33,8 +37,11 @@ function packs(value: string) {
   return names;
 }
 
-export function verificationOptions(args: Awaited<ReturnType<typeof sourceOptions>['argv']>): Options {
-  return {
+export function verificationOptions(args: Awaited<ReturnType<typeof sourceOptions>['argv']>) {
+  const summaries: ContractSummary[] = [];
+  const options: Options = {
+    requirePostconditions: args.requirePostconditions,
+    onSummary: (summary) => summaries.push(summary),
     numericMode: args.mixed ? 'mixed' : args.float64 ? 'float64' : 'safe-integer',
     contracts: args.contracts === undefined ? [] : packs(args.contracts),
     approvedContracts:
@@ -46,14 +53,34 @@ export function verificationOptions(args: Awaited<ReturnType<typeof sourceOption
     requireCertificates: args.requireCertificates,
     inlineCalls: args.inlineCalls,
   };
+  return { options, summaries };
 }
 
-export function printReport(report: Report & { review?: ReviewCase[] }, json = false) {
+const count = (n: number, label: string) => n + ' ' + label + (n === 1 ? '' : 's');
+
+export function printReport(report: Report & { review?: ReviewCase[]; summaries?: ContractSummary[] }, json = false) {
   const { review } = report;
   if (json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    for (const name of report.verified) console.log('✓ ' + name);
+    for (const [i, name] of report.verified.entries()) {
+      console.log('✓ ' + name);
+      const summary = report.summaries?.[i];
+      if (!summary) continue;
+      const { preconditions, postconditions, trivialPostconditions, returnRefinements } = summary;
+      const trivial = trivialPostconditions ? ' (' + trivialPostconditions + ' literal true)' : '';
+      console.log(
+        '  ' +
+          [
+            count(preconditions, 'precondition'),
+            count(postconditions, 'postcondition') + trivial,
+            count(returnRefinements, 'return refinement'),
+            'built-in checks passed',
+          ].join(', '),
+      );
+      if (summary.requiresPostcondition && postconditions === trivialPostconditions)
+        console.log('  No functional guarantee from explicit postconditions');
+    }
     if (review) {
       for (const item of review) {
         if (item.status === 'allowed' || item.status === 'inconclusive') {

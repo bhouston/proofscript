@@ -7,7 +7,14 @@ const run = (...args: string[]) => execFileSync(process.execPath, [...cli, ...ar
 
 test('CLI reports every input file in structured output', () => {
   const output = run('check', '--json', 'examples/refund.js', 'examples/native/discount.rts');
-  expect(JSON.parse(output)).toEqual({ verified: ['refund', 'discount'], diagnostics: [] });
+  expect(JSON.parse(output)).toMatchObject({
+    verified: ['refund', 'discount'],
+    diagnostics: [],
+    summaries: [
+      { name: 'refund', postconditions: 4 },
+      { name: 'discount', postconditions: 3 },
+    ],
+  });
 }, 15000);
 
 test('CLI separates verification failures from usage errors', () => {
@@ -19,21 +26,22 @@ test('CLI separates verification failures from usage errors', () => {
   expect(error.stderr).toContain('balance = 0');
   const empty = spawnSync(process.execPath, [...cli, 'check'], { encoding: 'utf8' });
   expect(empty.status).toBe(2);
-  expect(empty.stderr).toContain('Usage');
+  expect(empty.stderr).toContain('Usage: rts <command> --help');
 }, 15000);
 
 test('OpenCLI describes the same file commands and flags as help', () => {
   const { commands } = JSON.parse(run('__opencli'));
   expect(Object.keys(commands).toSorted()).toEqual([
-    'rattlescript build',
-    'rattlescript check',
-    'rattlescript explore-aliases',
-    'rattlescript explore-numerics',
+    'rts build',
+    'rts check',
+    'rts explore-aliases',
+    'rts explore-numerics',
   ]);
   for (const name of ['check', 'build']) {
-    const command = commands['rattlescript ' + name];
+    const command = commands['rts ' + name];
     expect(command.args).toMatchObject([{ name: 'files', required: true, variadic: true }]);
     const help = run(name, '--help');
+    expect(help).toContain(`rts ${name} `);
     for (const flag of command.flags) expect(help).toContain('--' + flag.name);
     expect(command.flags).toContainEqual(
       expect.objectContaining({ name: name === 'check' ? 'gen-tests' : 'checked-exports' }),

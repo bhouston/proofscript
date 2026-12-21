@@ -3,8 +3,8 @@
 Like type declarations in DefinitelyTyped, [contract packs](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md) describe libraries separately from their implementation. They give the verifier trusted facts about library behavior. Opt in explicitly.
 
 ```sh
-pnpm check --contracts es,dom,node examples/platform/*.rts
-pnpm rattlescript build --contracts es,dom,node --outDir build/platform examples/platform/*.rts
+pnpm rts check --contracts es,dom,node examples/platform/*.rts
+pnpm rts build --contracts es,dom,node --outDir build/platform examples/platform/*.rts
 ```
 
 | Pack                                                                                               | Modeled subset                                                                    | Example                                                                                                    |
@@ -41,7 +41,7 @@ Use mixed mode for floating fields or methods that combine integers with floatin
 ## Audit the inputs to a proof
 
 ```sh
-pnpm check --assumptions --contracts node examples/platform/buffer.rts
+pnpm rts check --assumptions --contracts node examples/platform/buffer.rts
 ```
 
 The JSON report adds an `assumptions` entry for each verified function. For `readUInt24LE`, inspect the declarations for `Buffer.readUInt16LE` and `Buffer.readUInt8`, the length bound and the indexed byte range. A change from little-endian to big-endian in a pack changes this report even if emitted JavaScript stays identical. Use `verifyWithAssumptions(paths, options)` from `@rattlescript/core` for the same data in memory.
