@@ -16,6 +16,7 @@ function write(source: string, extension = 'rts') {
 const check = (source: string, extension = 'rts') =>
   verify([write(source, extension)], { numericMode: 'safe-integer' });
 const messages = async (source: string) => (await check(source)).diagnostics.map((d) => d.message);
+const messagesTs = async (source: string) => (await check(source, 'ts')).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
 
 // A small deterministic generator for differential runs.
@@ -242,6 +243,57 @@ test('checks callback obligations at every index', async () => {
   expect((await refined('xs.map((x) => (x + 1) % 256)')).diagnostics).toEqual([]);
 }, 30_000);
 
+test('pure callback blocks preserve control flow and initializer checks', async () => {
+  expect(
+    await messagesTs(`
+    export function f(xs: readonly bigint[]): boolean {
+      return xs.every(x => { const y = x + 1n; if (y > 0n) return true; return y <= 0n; });
+    }`),
+  ).toEqual([]);
+  expect(
+    await messagesTs(`
+    export function f(xs: readonly bigint[]): boolean {
+      return xs.some(x => { const unused = 1n / x; return true; });
+    }`),
+  ).toEqual(['Division by zero']);
+  expect(
+    await messagesTs(`
+    export function f(xs: readonly bigint[]): boolean {
+      return xs.every(x => { if (x === 0n) return true; const y = 1n / x; return y === y; });
+    }`),
+  ).toEqual([]);
+  expect(
+    await messagesTs(`
+    export function f(xs: readonly bigint[]): bigint {
+      return xs.reduce((acc, x) => { const y = x + 1n; if (x > 0n) return acc + y; return acc; }, 0n);
+    }`),
+  ).toEqual([]);
+  for (const method of ['every', 'some', 'findIndex', 'filter', 'map']) {
+    const sort =
+      method === 'map' || method === 'filter' ? 'readonly bigint[]' : method === 'findIndex' ? 'number' : 'boolean';
+    const result = method === 'map' ? 'y' : 'y > 0n';
+    expect(
+      await messagesTs(`export function f(xs: readonly bigint[]): ${sort} {
+      return xs.${method}(x => { const y = x + 1n; if (x > 0n) return ${result}; return ${result}; });
+    }`),
+      method,
+    ).toEqual([]);
+  }
+  expect(
+    await messagesTs(`
+    import { ensures } from '@rattlescript/core';
+    export function f(xs: readonly bigint[]): boolean {
+      ensures((r: boolean) => r); return xs.some(x => { const y = x; return y > 0n; });
+    }`),
+  ).toEqual(['Postcondition failed']);
+  expect(
+    await messagesTs(`
+    export function f(xs: readonly bigint[]): boolean {
+      let n = 0n; return xs.every(x => { n = x; return true; });
+    }`),
+  ).toEqual(['Unsupported statement or write in array callback: n = x']);
+}, 30_000);
+
 test('rejects callbacks outside the pure inline subset', async () => {
   const cases: [string, string][] = [
     ['xs.every(pos)', 'Expected every((x) => e) or every((x, i) => e) with one inline arrow and no thisArg'],
@@ -257,10 +309,7 @@ test('rejects callbacks outside the pure inline subset', async () => {
       'xs.some(function (x) { return x > 0; })',
       'Expected some((x) => e) or some((x, i) => e) with one inline arrow and no thisArg',
     ],
-    [
-      'xs.every(x => { const y = x; return y > 0; })',
-      'Expected an arrow callback with an expression body or { return e; }',
-    ],
+    ['xs.every(x => { const y = x; return y > 0; })', ''],
     ['xs.every(x => pos(x))', 'Array callbacks can only call specification functions in contracts'],
     ['xs.every(xs => xs > 0)', 'Callback parameters cannot shadow a binding'],
     [

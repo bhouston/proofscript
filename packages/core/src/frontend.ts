@@ -775,6 +775,7 @@ function lowerBody(
   let quantified = false;
   // Inside an inline array callback. Only pure expressions are admitted.
   let inCallback = false;
+  let callbackLocals = new Map<ts.Symbol, Typed>();
   // Set by arrayValue for the one call that may produce an array result.
   let arrayCall = false;
   const ghosts = new Set<ts.Symbol>();
@@ -1015,6 +1016,88 @@ function lowerBody(
     return (sort + '[]') as ArraySort;
   }
 
+  // Lower a pure callback block to a conditional expression. Sequencing the
+  // initializer separately retains its checks even if the binding is unused.
+  function callbackBody(body: ts.ConciseBody, scope: Scope, callbackStatements?: readonly ts.Statement[]): Typed {
+    if (!ts.isBlock(body)) return expression(body, scope);
+    // Lowering duplicates continuations and local expressions. Bound the
+    // resulting expression tree until the IR has explicit local bindings.
+    let complexity = 0;
+    function count(node: ts.Node) {
+      if (ts.isIfStatement(node) || ts.isVariableDeclaration(node)) complexity++;
+      ts.forEachChild(node, count);
+    }
+    for (const callbackStatement of callbackStatements ?? body.statements) count(callbackStatement);
+    if (complexity > 8) fail(body, 'Array callback has too many local declarations and branches');
+    const initial = callbackLocals;
+    function lowerCallback(items: readonly ts.Statement[], locals: Map<ts.Symbol, Typed>): Typed {
+      const [first, ...rest] = items;
+      if (!first) return fail(body, 'Array callback must return a value on every path');
+      callbackLocals = locals;
+      if (ts.isReturnStatement(first) && first.expression) return expression(first.expression, scope);
+      if (ts.isBlock(first)) return lowerCallback([...first.statements, ...rest], locals);
+      if (ts.isIfStatement(first)) {
+        const test = expected(first.expression, scope, 'boolean');
+        const yes = lowerCallback([first.thenStatement, ...rest], new Map(locals));
+        const no = lowerCallback(first.elseStatement ? [first.elseStatement, ...rest] : rest, new Map(locals));
+        const sort = yes.sort === no.sort ? yes.sort : numeric(yes.sort) && numeric(no.sort) ? 'float64' : undefined;
+        if (!sort) return fail(first, `Expected ${yes.sort}, got ${no.sort}`);
+        return {
+          sort,
+          expr: {
+            kind: 'conditional',
+            loc: location(first),
+            test,
+            yes: convert(yes, sort, first),
+            else: convert(no, sort, first),
+          },
+        };
+      }
+      if (
+        ts.isVariableStatement(first) &&
+        (first.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+      ) {
+        const bindings = first.declarationList.declarations;
+        function bind(index: number, env: Map<ts.Symbol, Typed>): Typed {
+          if (index === bindings.length) return lowerCallback(rest, env);
+          const d = bindings[index]!;
+          if (!ts.isIdentifier(d.name) || !d.initializer || d.type)
+            return fail(d, 'Array callback locals need a simple unannotated const initializer');
+          if (scope.has(d.name.text) || objects.has(d.name.text))
+            return fail(d, 'Array callback locals cannot shadow an outer binding');
+          callbackLocals = env;
+          const value = expression(d.initializer, scope);
+          if (!numeric(value.sort) && value.sort !== 'bigint' && value.sort !== 'boolean')
+            return fail(d, 'Array callback locals must be numeric or boolean');
+          const symbol = checker.getSymbolAtLocation(d.name);
+          if (!symbol) return fail(d, 'Unbound array callback local');
+          const next = new Map(env).set(symbol, value);
+          const result = bind(index + 1, next);
+          const loc = location(d);
+          return {
+            sort: result.sort,
+            expr: {
+              kind: 'conditional',
+              loc,
+              test: { kind: 'math', loc, method: 'isFinite', args: [value.expr] },
+              yes: result.expr,
+              else: result.expr,
+            },
+          };
+        }
+        return bind(0, locals);
+      }
+      if (ts.isExpressionStatement(first))
+        return fail(first, 'Unsupported statement or write in array callback: ' + first.expression.getText());
+      return fail(first, 'Array callbacks support only const declarations, if statements and returns');
+    }
+    try {
+      return lowerCallback(callbackStatements ?? body.statements, new Map(initial));
+    } finally {
+      callbackLocals = initial;
+    }
+  }
+
   // Lower an inline pure arrow over a readonly dense array. The body is a
   // single expression evaluated for every index, so its obligations are
   // checked for all elements, including ones after a short-circuit.
@@ -1049,13 +1132,7 @@ function lowerBody(
         node,
         'Expected ' + method + '((x) => e) or ' + method + '((x, i) => e) with one inline arrow and no thisArg',
       );
-    let body = arrow.body;
-    if (ts.isBlock(body)) {
-      const [only] = body.statements;
-      if (body.statements.length !== 1 || !only || !ts.isReturnStatement(only) || !only.expression)
-        return fail(body, 'Expected an arrow callback with an expression body or { return e; }');
-      body = only.expression;
-    }
+    const body = arrow.body;
     const [element, position] = arrow.parameters.map((p) => {
       const id = parameterName(p).text;
       if (scope.has(id) || objects.has(id)) fail(p, 'Callback parameters cannot shadow a binding');
@@ -1068,7 +1145,7 @@ function lowerBody(
     let value: Typed;
     try {
       const wanted = method === 'map' ? target : 'boolean';
-      value = expression(body, inner);
+      value = callbackBody(body, inner);
       if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
     } finally {
       [quantified, inCallback] = saved;
@@ -1114,17 +1191,17 @@ function lowerBody(
     const state = new Map(scope).set(acc!, init.sort);
     if (position) state.set(position, 'number');
     const invariants: Expr[] = [];
-    let body: ts.Expression;
+    let statements: readonly ts.Statement[] | undefined;
     if (ts.isBlock(arrow.body)) {
-      const statements = arrow.body.statements;
-      const last = statements.at(-1);
-      for (const annotation of statements.slice(0, -1)) {
+      let count = 0;
+      for (const annotation of arrow.body.statements) {
         const call =
           ts.isExpressionStatement(annotation) && ts.isCallExpression(annotation.expression)
             ? annotation.expression
             : undefined;
-        if (!call || marker(checker, call) !== 'invariant' || call.questionDotToken || call.arguments.length !== 1)
-          return fail(annotation, 'Expected invariant clauses followed by a single return');
+        if (!call || marker(checker, call) !== 'invariant') break;
+        if (call.questionDotToken || call.arguments.length !== 1)
+          return fail(annotation, 'Expected invariant with one argument');
         const saved = [inContract, quantified, inCallback];
         inContract = quantified = inCallback = true;
         try {
@@ -1132,16 +1209,19 @@ function lowerBody(
         } finally {
           [inContract, quantified, inCallback] = saved;
         }
+        count++;
       }
-      if (!last || !ts.isReturnStatement(last) || !last.expression)
-        return fail(arrow.body, 'Expected invariant clauses followed by a single return');
-      body = last.expression;
-    } else body = arrow.body;
+      statements = arrow.body.statements.slice(count);
+    }
     const saved = [quantified, inCallback];
     quantified = inCallback = true;
     let next: Expr;
     try {
-      next = expected(body, new Map(state).set(element!, elementSort(sort)), init.sort);
+      next = convert(
+        callbackBody(arrow.body, new Map(state).set(element!, elementSort(sort)), statements),
+        init.sort,
+        arrow.body,
+      );
     } finally {
       [quantified, inCallback] = saved;
     }
@@ -1269,6 +1349,8 @@ function lowerBody(
       const binding = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
         : checker.getSymbolAtLocation(node);
+      const callbackLocal = binding && callbackLocals.get(binding);
+      if (callbackLocal) return callbackLocal;
       if (binding && ghosts.has(binding) && !proofContext()) fail(node, 'Ghost values cannot affect executable code');
       const value = binding?.valueDeclaration;
       if (value && constants.has(value)) return expression((value as ts.VariableDeclaration).initializer!, new Map());
