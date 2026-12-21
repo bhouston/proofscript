@@ -194,6 +194,30 @@ test('the executable reports a command discovery failure before parsing argument
   }
 });
 
+test('reports the effective default for number on each function without a guarantee', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'defaults.rts');
+  writeFileSync(
+    file,
+    `/** @numeric int */
+function integer(x: number): number {return x;}
+/** @numeric float64 */
+function floating(x: number): number {return x;}`,
+  );
+  const normal = await cli.run(['check', file]);
+  expect(normal).toSucceed();
+  expect(normal.stdout).toMatch(/✓ integer\n  .*0 postconditions.*number defaults to safe-integer/);
+  expect(normal.stdout).toMatch(/✓ floating\n  .*0 postconditions.*number defaults to float64/);
+  expect(normal.stdout.match(/No functional guarantee from explicit postconditions/g)).toHaveLength(2);
+  expect((await cli.run(['check', file, '--json'])).json()).toMatchObject({
+    summaries: [
+      { name: 'integer', defaultNumber: 'safe-integer', postconditions: 0 },
+      { name: 'floating', defaultNumber: 'float64', postconditions: 0 },
+    ],
+  });
+});
+
 test('distinguishes safety checks, literal true, refinements and explicit guarantees', async () => {
   await using dir = scratchDirectory();
   await dir.create();

@@ -1449,18 +1449,32 @@ class Execution {
           witness = solver.model();
         }
         // After a timeout, try a concrete violation at unit inputs or at the
-        // precondition witness. Keep the original query and all assumptions,
-        // leaving alias choices symbolic. Restricted unsat proves nothing.
-        if (status === 'unknown' && !q.expectSat && args.some((arg) => arg.sort === 'float64')) {
-          const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
-          for (const sample of witness ? [undefined, witness] : [undefined]) {
+        // precondition witness, then with every array parameter at most three
+        // long: quantified array facts are much cheaper to model at small
+        // lengths. Keep the original query and all assumptions, leaving alias
+        // choices symbolic. Restricted unsat proves nothing.
+        if (status === 'unknown' && !q.expectSat) {
+          const restrictions: Bool[][] = [];
+          if (args.some((arg) => arg.sort === 'float64')) {
+            const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
+            for (const sample of witness ? [undefined, witness] : [undefined])
+              restrictions.push(
+                args.flatMap((arg) =>
+                  arg.sort === 'float64' ? [arg.z.eq(sample ? sample.eval(arg.z, true) : one)] : [],
+                ),
+              );
+          }
+          const lengths = fn.params.flatMap(({ name }, i) => (this.arrays.has(name) ? [args[i]!.z as Arith] : []));
+          if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
+          // A pinned sqrt query takes about 80 ms locally and several times
+          // that on a loaded CI runner.
+          for (const facts of restrictions) {
             retry?.release();
             retry = new this.ctx.Solver();
-            retry.set('timeout', 500);
+            retry.set('timeout', 1000);
             retry.add(solver.assertions());
-            for (const arg of args)
-              if (arg.sort === 'float64') retry.add(arg.z.eq(sample ? sample.eval(arg.z, true) : one));
-            if ((await attempt('retry', 500, () => retry!.check())) === 'sat') {
+            for (const fact of facts) retry.add(fact);
+            if ((await attempt('retry', 1000, () => retry!.check())) === 'sat') {
               status = 'sat';
               break;
             }

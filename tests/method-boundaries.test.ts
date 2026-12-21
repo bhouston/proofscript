@@ -144,3 +144,12 @@ test('rejects replay when a parameter has no type or a nested expression has no 
   expect(replay('result === unknown(this.x)', model)).toBeUndefined();
   expect(replay('arbitrary(this.x,1)', model)).toBeUndefined();
 });
+
+const lookupMagnitude = (extra: string) =>
+  new Methods().method({ file: source(`class Box { magnitude(){return 1;} ${extra} }`), name: 'Box' }, 'magnitude');
+
+test('isolated calls reject an overwritten method and allow disjoint keys', () => {
+  expect(() => lookupMagnitude("'magnitude'(){return -1}")).toThrow('Expected a unique synchronous instance method');
+  expect(() => lookupMagnitude('[key](){return -1}')).toThrow('Expected a unique synchronous instance method');
+  expect(lookupMagnitude("static magnitude(){} ['other'](){} *[Symbol.iterator](){}").name.getText()).toBe('magnitude');
+});
