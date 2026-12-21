@@ -1,4 +1,5 @@
 import { guardExports } from '../packages/core/src/guards.js';
+import { lower } from '../packages/core/src/frontend.js';
 import type { Expr, Fn } from '../packages/core/src/ir.js';
 import { parse } from '../packages/core/src/syntax.js';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -7,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile } from '../packages/core/src/verify.js';
+import ts from 'typescript';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-guards-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -188,4 +190,39 @@ test('guard emission preserves a folded negative zero and rejects proof-only tol
   expect(guardExports(javascript, [{ ...fn, requires: [tolerance] }], parsed).diagnostics).toMatchObject([
     { message: 'Unsupported precondition in checked export accept' },
   ]);
+  const proofOnly: Expr = { kind: 'call', name: 'finite', args: [input], loc };
+  const binding: Expr = { kind: 'binding', name: 'local', value: proofOnly, body: input, loc };
+  expect(guardExports(javascript, [{ ...fn, requires: [binding] }], parsed).diagnostics).toMatchObject([
+    { message: 'Unsupported precondition in checked export accept' },
+  ]);
+});
+
+test('checked export guards execute lowered callback bindings with branches and collision-free names', async () => {
+  const text = `
+    import { requires } from '@rattlescript/core';
+    export function accept(xs: readonly bigint[], __rts_callback_1: bigint): bigint {
+      requires(xs.every(x => {
+        const y = x + __rts_callback_1;
+        if (x > 0n) { const y = x + __rts_callback_1 + 1n; return y > 1n; }
+        return y >= 0n;
+      }));
+      return __rts_callback_1;
+    }`;
+  const source = ts.createSourceFile('callback.ts', text, ts.ScriptTarget.ES2022, true);
+  const options: ts.CompilerOptions = { types: [], target: ts.ScriptTarget.ES2022 };
+  const host = ts.createCompilerHost(options);
+  const read = host.getSourceFile;
+  host.getSourceFile = (file, ...args) => (file === source.fileName ? source : read(file, ...args));
+  const program = ts.createProgram([source.fileName], options, host);
+  const lowered = lower(source, program.getTypeChecker());
+  expect(lowered.diagnostics).toEqual([]);
+  const javascript = 'export function accept(xs, __rts_callback_1) { return __rts_callback_1; }';
+  const parsed = { text, bind: () => {}, original: (d: import('../packages/core/src/ir.js').Diagnostic) => d };
+  const guarded = guardExports(javascript, lowered.functions, parsed);
+  expect(guarded.diagnostics).toEqual([]);
+  const { accept } = await load(guarded.javascript);
+  expect(accept([1n, 0n], 0n)).toBe(0n);
+  expect(accept([-1n], 1n)).toBe(1n);
+  expect(() => accept([-1n], 0n)).toThrow('precondition failed');
+  expect(() => accept([1n], -1n)).toThrow('precondition failed');
 });

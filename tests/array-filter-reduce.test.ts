@@ -232,29 +232,46 @@ test('rejects unsupported folds', async () => {
       'xs.reduce(add, 0n)',
       'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow',
     ],
-    [
-      'xs.reduce((a, x) => { const b = a; return b + x; }, 0n)',
-      'Expected invariant clauses followed by a single return',
-    ],
     ['xs.reduce((a, x) => add(a, x), 0n)', 'Array callbacks can only call specification functions in contracts'],
   ];
   for (const [body, message] of cases) {
     const source = `function add(a: bigint, b: bigint): bigint { return a + b; }
     export function f(xs: readonly bigint[]): bigint { return ${body}; }`;
-    expect(await messages(source), body).toEqual([message]);
+    expect(await messages(source, 'ts'), body).toEqual([message]);
   }
   expect(
-    await messages(`export function f(xs: readonly bigint[]): bigint {
+    await messages(
+      `import { invariant } from '@rattlescript/core';
+    export function f(xs: readonly bigint[]): bigint {
       return xs.reduce((a, x) => {
-        invariant x >= 0n;
+        invariant(x >= 0n);
         return a + x;
       }, 0n);
-    }`),
+    }`,
+      'ts',
+    ),
   ).toEqual(["Unknown or unsupported variable 'x'"]);
   expect(
-    await messages(`export function f(xs: readonly bigint[]): number { return xs.filter(x => x > 0n).length; }`),
+    await messages(`export function f(xs: readonly bigint[]): number { return xs.filter(x => x > 0n).length; }`, 'ts'),
   ).toEqual(['Unsupported expression: PropertyAccessExpression']);
 }, 60_000);
+
+test('reduce callbacks allow local constants while checking their initializers', async () => {
+  const source = `export function f(xs: readonly bigint[]): bigint {
+    return xs.reduce((a, x) => { const b = a; return b + x; }, 0n);
+  }`;
+  const report = await check(source, 'ts');
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['f']);
+  expect(
+    await messages(
+      `export function f(xs: readonly bigint[]): bigint {
+      return xs.reduce((a, x) => { const b = 1n / x; return a; }, 0n);
+    }`,
+      'ts',
+    ),
+  ).toEqual(['Division by zero']);
+}, 30_000);
 
 test('supports invariant helpers in JavaScript and TypeScript', async () => {
   const js = await check(

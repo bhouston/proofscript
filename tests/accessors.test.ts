@@ -397,3 +397,133 @@ test('a length precondition and a declared numeric record combine with a symboli
     'Undeclared numeric record field y',
   );
 });
+
+// Reduced from Material.alphaTest in Three.js: the version changes only when
+// the feature flips between enabled and disabled.
+const material = `class Material {
+  /**
+   * @param {float64} value
+   * @ensures Object.is(this._alphaTest, value)
+   * @ensures Object.is(this.version, (old(this._alphaTest) > 0) !== (value > 0) ? old(this.version) + 1 : old(this.version))
+   */
+  set alphaTest(value) {
+    if (this._alphaTest > 0 !== value > 0) this.version++;
+    this._alphaTest = value;
+  }
+}`;
+const increment = 'if (this._alphaTest > 0 !== value > 0) this.version++;';
+
+test('a setter increments a version only when a threshold is crossed', async () => {
+  expect(await check(material)).toEqual({ verified: ['Material.set.alphaTest'], diagnostics: [] });
+  // One postcondition for each transition between disabled and enabled.
+  const transitions = material.replace(
+    /@ensures Object\.is\(this\.version.*/,
+    [
+      '@ensures !(old(this._alphaTest) > 0) && !(value > 0) ? Object.is(this.version, old(this.version)) : true',
+      '@ensures !(old(this._alphaTest) > 0) && value > 0 ? Object.is(this.version, old(this.version) + 1) : true',
+      '@ensures old(this._alphaTest) > 0 && !(value > 0) ? Object.is(this.version, old(this.version) + 1) : true',
+      '@ensures old(this._alphaTest) > 0 && value > 0 ? Object.is(this.version, old(this.version)) : true',
+    ].join('\n   * '),
+  );
+  expect(await check(transitions)).toEqual({ verified: ['Material.set.alphaTest'], diagnostics: [] });
+  for (const [from, to] of [
+    ['old(this.version)) : true', 'old(this.version) + 1) : true'],
+    ['old(this.version) + 1) : true', 'old(this.version)) : true'],
+  ] as const)
+    for (const at of [0, 1]) {
+      let seen = 0;
+      const changed = transitions.replaceAll(from, (text) => (seen++ === at ? to : text));
+      expect((await failure(changed))?.message).toBe('Postcondition failed');
+    }
+  // A comparison is a boolean, in a constant and in a getter as well.
+  const named = material.replace(
+    increment,
+    'const flip = this._alphaTest > 0 !== value > 0; if (flip) this.version++;',
+  );
+  expect((await check(named)).diagnostics).toEqual([]);
+  const getter = `class Material {
+  /** @returns {boolean}
+   * @ensures result === (this._alphaTest > 0)
+   */
+  get alphaTested() { return this._alphaTest > 0; }
+}`;
+  expect((await check(getter)).diagnostics).toEqual([]);
+  // Either zero separates the two comparisons.
+  expect(await failure(getter.replace('return this._alphaTest > 0', 'return this._alphaTest >= 0'))).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: { 'this._alphaTest': expect.stringMatching(/^-?0$/) },
+  });
+});
+
+test.each([
+  ['unconditional increment', increment, 'this.version++;'],
+  ['missing increment', increment, ''],
+  ['inverted guard', '> 0 !== value', '> 0 === value'],
+  ['guard on the new value alone', increment, 'if (value > 0) this.version++;'],
+  ['guard on the old value alone', increment, 'if (this._alphaTest > 0) this.version++;'],
+  ['inclusive threshold', 'this._alphaTest > 0 !==', 'this._alphaTest >= 0 !=='],
+  ['decrement', 'this.version++', 'this.version--'],
+  ['wrong amount in the contract', 'old(this.version) + 1', 'old(this.version) + 2'],
+  ['store before the guard', /(if .*;)\n\s*(this\._alphaTest = value;)/, '$2\n    $1'],
+  ['stored value', 'this._alphaTest = value', 'this._alphaTest = -value'],
+  ['guarded store', 'this._alphaTest = value', 'if (value > 0) this._alphaTest = value'],
+])('finds a counterexample for a threshold setter with %s', async (_, from, to) => {
+  const changed = material.replace(from, to);
+  expect(changed).not.toBe(material);
+  const result = await check(changed);
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test('NaN and signed zeros keep binary64 comparison semantics', async () => {
+  // NaN is disabled: storing it over a disabled value leaves the version alone.
+  const nan = material.replace(
+    '@ensures Object.is(this._alphaTest, value)',
+    '@requires Object.is(this._alphaTest, -0) && Object.is(value, NaN)\n   * @ensures Object.is(this.version, old(this.version))',
+  );
+  expect((await check(nan)).diagnostics).toEqual([]);
+  expect((await failure(nan.replace('> 0 !== value > 0', '> 0 !== !(value <= 0)')))?.message).toBe(
+    'Postcondition failed',
+  );
+  // An increment past 2**53 is absorbed, so the version need not change.
+  const changes = material.replace(
+    /@ensures Object\.is\(this\.version.*/,
+    '@ensures (old(this._alphaTest) > 0) !== (value > 0) ? this.version !== old(this.version) : true',
+  );
+  expect(await failure(changes)).toMatchObject({ message: 'Postcondition failed' });
+  expect(
+    (
+      await check(
+        changes.replace('@param', '@requires 0 <= this.version && this.version < 9007199254740992\n   * @param'),
+      )
+    ).diagnostics,
+  ).toEqual([]);
+});
+
+test.each([
+  ['a double increment', 'this._alphaTest = value;', 'this.version++; this._alphaTest = value;'],
+  ['a repeated store', 'this._alphaTest = value;', 'this._alphaTest = 0; this._alphaTest = value;'],
+])('rejects %s to one setter field', async (_, from, to) => {
+  expect((await failure(material.replace(from, to)))?.message).toMatch(/^Expected at most one write to this\.\w+ in/);
+});
+
+test.each([
+  ['an else branch', increment, increment + ' else this.version--;'],
+  ['two writes under one guard', 'this.version++;', '{ this.version++; this._alphaTest = value; }'],
+  ['a numeric guard', '(this._alphaTest > 0 !== value > 0)', '(value)'],
+  ['a guard mixing sorts', '!== value > 0', '!== value'],
+  ['a loose comparison', '!== value > 0', '!= value > 0'],
+  ['a compound update', 'this.version++', 'this.version += 1'],
+  ['an increment used as a value', 'this._alphaTest = value', 'this._alphaTest = this.version++'],
+  ['a guard with a side effect', 'this._alphaTest > 0 !==', 'this.version++ > 0 !=='],
+  ['a nested setter call', 'this._alphaTest = value', 'this.alphaTest = value'],
+  ['a method call', 'this.version++', 'this.bump()'],
+  ['a constant after a write', 'this._alphaTest = value;', 'const next = value; this._alphaTest = next;'],
+  ['an early return', 'this._alphaTest = value;', 'return; this._alphaTest = value;'],
+])('rejects a threshold setter with %s', async (_, from, to) => {
+  const changed = material.replace(from, to);
+  expect(changed).not.toBe(material);
+  const result = await check(changed);
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics[0]?.message).toMatch(/^Expected |^Nested accessor /);
+});
