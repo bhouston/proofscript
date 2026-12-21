@@ -76,7 +76,7 @@ Each entry groups the named data fields a method body may read or write across b
 
 ## Copy and compare string fields
 
-An isolated method can copy and compare opaque strings. Declare a parameter with `@param {string} order` or a field with `/** @type {string} */ this.order = order` in the constructor. For example, `@ensures this.order === old(other.order)` checks a copy even when the two receivers alias. A default such as `order = this.order` refers to a declared string field. Contracts see parameter values after defaults are applied. Only strict equality and inequality between strings are supported. String literals, indexing, concatenation and ordering remain unsupported.
+An isolated method can copy and compare opaque strings. Declare a parameter with `@param {string} order` or a field with `/** @type {string} */ this.order = order` in the constructor. For example, `@ensures this.order === old(other.order)` checks a copy even when the two receivers alias. A default such as `order = this.order` refers to a declared string field. Contracts see parameter values after defaults are applied. Isolated methods support only strict equality and inequality between strings. String literals, indexing, concatenation and ordering in isolated methods remain unsupported. Plain functions support [more string operations](strings.md).
 
 ## Name an entry value
 

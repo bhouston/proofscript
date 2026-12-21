@@ -6,11 +6,12 @@ The [parser](https://github.com/bhouston/rattlescript/blob/main/packages/core/sr
 
 - Use named synchronous functions, explicit scalar or [readonly record](rts.md#verify-a-record-result) return types, `const`, `let`, assignments, branches, ternaries, short-circuit logic and direct calls. Compound assignments (`+=`, `-=`, `*=`, `/=`, `%=`) and `++`/`--` statements on a local check exactly like `x = x op e` and `x = x ± 1`; `++` and `--` cannot be used as values. `==` and `!=` are accepted only between two numbers, two bigints or two booleans, where they equal `===` and `!==`. Contracts go before executable statements. Native files may import named proofs from relative .rts paths. TS and JS can use unaliased named relative imports with unique function names per connected group.
 - For a `while` loop, provide one or more `invariant` clauses and a `decreases` measure or use [integer scan inference](rts.md#infer-bounds-and-progress-for-an-integer-scan). RattleScript checks the initial state, an arbitrary iteration, and progress. A [counted `for` loop or `for...of` over a readonly array](rts.md#loop-with-for-and-forof) is checked as the equivalent `while` loop. Unlabeled [`break` and `continue`](rts.md#leave-or-skip-an-iteration-with-break-and-continue) are supported. Labeled statements, `for...in` and other iterables are rejected. Direct and [mutual recursion](rts.md#prove-mutually-recursive-calls) use the callee's postconditions as the induction hypothesis for strictly smaller nonnegative measures.
+- [Strings](strings.md) are sequences of UTF-16 code units. Comparison, concatenation, `length`, indexing and a subset of search and slicing methods follow JavaScript exactly. Other string methods are rejected.
 - In functions without numeric annotations or flags, `number` inputs are assumed to be safe integers. Select [float mode](numbers.md#check-floating-point-code) to include fractions, infinities, NaN and signed zeros.
 - Readonly arrays support `.length`, indexed reads and [inline array callbacks](rts.md#check-array-callbacks): `every`, `some`, `findIndex`, `map` and `filter` with a pure arrow `(x) => e` or `(x, i) => e`, and [`reduce`](rts.md#fold-an-array-with-reduce) with an explicit initial value and optional fold invariants. Each callback obligation, such as overflow, division or an index bound, is checked for every element, even after the point where `some` or `findIndex` would stop. A reducer's obligations are checked from every accumulator its invariants allow. Functions can return a `readonly` array built by `map`, `filter`, a dense literal or another array result. `find`, `reduceRight`, `reduce` without an initial value, function references, `thisArg` and extra callback parameters are rejected.
 - Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.
 - A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.
-- Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The default main solver budget is three seconds per query or ten seconds in isolated mode. The Node API accepts a positive integer `queryTimeoutMs` up to 2147483647. Self-verification allows 60 seconds per main query for expensive floating-point proofs. The engine limits each function to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
+- Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. Unsupported syntax inside one function is reported at that function, and the other functions in the module are still checked. The unsupported function is never verified, and a caller that relies on it, including any member of its mutual recursion group, fails with `Unverified callee`. Interfaces, plain type aliases and classes without static initializers, static blocks, `extends`, decorators or computed member names are reported and skipped in the same way. Other unsupported top-level statements, imports, refinement aliases, duplicate functions, TypeScript errors, parse and JSDoc projection errors still reject the whole module and every module connected to it by relative imports. Pass `--fail-fast` to `check` or `build`, or set `{ failFast: true }` in the API, to reject the whole module at the first unsupported function instead. `build` never writes output while any diagnostic remains. The default main solver budget is three seconds per query or ten seconds in isolated mode. The Node API accepts a positive integer `queryTimeoutMs` up to 2147483647. Self-verification allows 60 seconds per main query for expensive floating-point proofs. The engine limits each function to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
 
 ## What you still have to trust
 
@@ -32,7 +33,15 @@ The Node pack models [performance.now()](https://nodejs.org/api/perf_hooks.html#
 
 CLI exploration uses the ES pack to check budgets, seed validation, the unsigned generator step and shrinking decisions. Tests compare seeded sequences with the previous bitwise implementation. Neither the random distribution nor the behavior of user-provided fixtures is verified.
 
-CI checks the names of verified functions, guarantees, explicit preconditions, numeric mode, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
+### Reading the self-check evidence
+
+In `coverage/self/report.json`, each function lists its goals, locations, solver results and checks. The three counts in `checks` partition the goals. A goal can also depend on external assumptions.
+
+- **Linear.** The engine generates a violation formula. The certificate code translates it to integer inequalities, finds nonnegative weights and checks that their sum gives a contradiction. [Proof replay](api.md#save-and-replay-a-linear-proof) reuses the translation and row checker, so a shared translation error can survive both checks.
+- **Replayed SAT.** A satisfiable precondition needs only one valid input. For the integer helpers under the certificate policy, [the feasibility checker](https://github.com/bhouston/rattlescript/blob/main/scripts/replay-feasibility.ts) checks a hand-written assignment directly against every source `@requires` tag. It binds each declared parameter, checks its safe-integer or bigint type, then evaluates comparisons joined by `&&` and `||`. Unsupported expressions fail the self-check. The goal retains the solver's `method` and adds the separately validated `witness`. The checker shares TypeScript's JSDoc parsing and trusts Node arithmetic. It bypasses IR lowering, Z3 and certificate code. A witness establishes source feasibility only. It cannot establish that the solver received equivalent constraints or that the implementation meets its guarantees.
+- **Solver only.** Remaining answers include floating-point obligations and feasibility goals outside the integer policy. For unsatisfiable goals, `support.used` lists sufficient premise groups from a separate solver audit. The external count includes goals with an external premise in that set, which can be conservative when `minimal` is false. The function's `trusted` list includes every referenced pack declaration, including intrinsics.
+
+CI checks the per-function method counts and the names of verified functions, guarantees, explicit preconditions, numeric mode, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
 
 For example, when multiplying two intervals, the analyzer computes four endpoint products. The lower bound must be at most each product and equal to one of them. The second condition rules out an implementation that always returns a smaller value. The upper bound has the corresponding maximum guarantee.
 
@@ -40,11 +49,33 @@ The check also covers safe integer limits, the lower bound used for signed remai
 
 ## Check an async task
 
-`verifyAsync` enumerates interleavings for one plain async JavaScript function. This separate API checks a restricted protocol without executing source. The regular file checker still requires synchronous functions.
+`verifyAsync` checks one async function against a fixed protocol of recognized helper calls (`acquire`, `release`, `read`, `write`, `assert`, `await pause()` and buffer `transfer`, `detach` and `slice(0)`) and returns `unsupported` for anything else. It is not a general async verifier. Within the protocol it enumerates every interleaving at each suspension without executing source. The regular file checker still requires synchronous functions.
 
 ```js
 import { verifyAsync } from '@rattlescript/core';
 
+// Covered: recognized helpers only. Reports verified.
+verifyAsync(`async function save(signal) {
+  acquire();
+  try {
+    await pause();
+    if (signal.aborted) return;
+    write();
+  } finally {
+    release();
+  }
+}`);
+
+// Not covered: any other awaited call. Reports unsupported ("Expected await pause()").
+verifyAsync(`async function save(signal) {
+  await fetch('/api');
+  write();
+}`);
+```
+
+A larger example:
+
+```js
 const report = verifyAsync(`async function publish(signal, state, buffer) {
   if (signal.aborted) return;
   const ready = state.ready;
@@ -96,7 +127,7 @@ This comparison draws on the [Rattle guide](https://github.com/anthropics/rattle
 | Handwritten proofs and independent checking | AnTT proofs and kernel checking                        | **Partial**. [Lemmas](rts.md#reuse-a-proof-in-a-native-module) and [linear proof replay](api.md#save-and-replay-a-linear-proof) cover selected obligations. Replay checks premises and weights independently. Z3 still checks feasibility.                        |
 | Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler         | **No**. RattleScript trusts the frontend, emitter and runtime. Rattle's backend theorem also has assumptions, including restrictions on foreign code.                                                                                                             |
 
-Two dedicated APIs check control flow beyond ordinary synchronous contracts. [`verifyCleanup`](https://github.com/bhouston/rattlescript/blob/main/tests/cleanup.test.ts) checks a single resource across normal exits, throws and finalizers. [`verifyAsync`](#check-an-async-task) considers interference at explicit suspension points. Neither establishes an ownership guarantee for arbitrary callbacks.
+Two dedicated APIs check control flow beyond ordinary synchronous contracts. [`verifyCleanup`](https://github.com/bhouston/rattlescript/blob/main/tests/cleanup.test.ts) checks a synchronous body that calls only `acquire()`, `use()` and `release()` for a single resource across normal exits, throws and finalizers; any other statement is unsupported. [`verifyAsync`](#check-an-async-task) considers interference at explicit suspension points. Neither establishes an ownership guarantee for arbitrary callbacks.
 
 ### An example from Three.js
 

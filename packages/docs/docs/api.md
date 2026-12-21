@@ -17,13 +17,13 @@ The programmatic compiler returns JavaScript and declarations in memory. Use `pn
 
 ## Check which guarantees were proved
 
-`check` and `build` show the number of explicit preconditions and postconditions for each verified function. The counts reflect source clauses even when several return paths create separate proof obligations. Parameter refinements do not count as explicit preconditions. Return refinements and the status of applicable built-in checks, such as index bounds and safe arithmetic, appear separately. A function with no postconditions can pass those checks without establishing its intended result.
+`check` and `build` show the number of explicit preconditions and postconditions for each verified function. Each entry also shows the effective default for plain `number` after applying per-function annotations. Explicit numeric types keep their own semantics. The counts reflect source clauses even when several return paths create separate proof obligations. Parameter refinements do not count as explicit preconditions. Return refinements and the status of applicable built-in checks, such as index bounds and safe arithmetic, appear separately. A function with no postconditions can pass those checks without establishing its intended result.
 
 For CI, run `pnpm check --require-postconditions examples/discount.js`. This policy requires at least one explicit postcondition other than literal `true` on every checked executable function returning a value, including private and imported helpers. It exempts void functions, specification functions and lemmas. Return refinements alone do not qualify. Isolated mode applies the policy to the selected projections and counts the original JSDoc tags, including guarantees about writes. Unannotated methods outside that selection remain unchecked.
 
 A missing guarantee produces a diagnostic and exit code 1. The same flag on `build` prevents emission. Omit the flag to allow safety-only checks. This is a syntax check for the presence of a clause. More complicated tautologies and incomplete specifications can still pass.
 
-`check --json` includes a `summaries` array in the order of `verified`. Use `onSummary` with any verification run to collect the same entries in Node, including reused proofs.
+`check --json` includes a `summaries` array in the order of `verified`. Each summary includes the numeric policy (`numericMode`) and the interpretation of plain `number` (`defaultNumber`). Use `onSummary` with any verification run to collect the same entries in Node, including reused proofs.
 
 ```ts
 import { verify, type ContractSummary } from '@rattlescript/core';
@@ -109,3 +109,7 @@ The supported body adjusts the row index at most once, stores numeric parameters
 ## Typed views
 
 For executable comparisons, `new TypedStore('Float32', 64).view(4, 8)` creates an eight-element view at byte offset four. Use the same store object for shared storage. `subarray(begin, end)` shares storage and `slice(begin, end)` copies. `set(source, offset)` snapshots the source. Indices and element ranges must be nonnegative, integral and in bounds. Use `get(index)` and `put(index, value, normalized?)` for scalar access. Supported homogeneous formats include Float32/64 and signed or unsigned 8/16/32-bit integers. Integer normalization accepts the Three.js unit range, signed for signed formats. Mixed formats, resizing, shared-memory races and NaN payload identity are outside the model.
+
+## Protocol checkers
+
+`verifyAsync(source, options)` and `verifyCleanup(body, options)` check a source string against one fixed protocol and do not verify general code. `verifyAsync` accepts one async function that calls only recognized helpers (`acquire`, `release`, `read`, `write`, `assert`, `await pause()` and buffer `transfer`, `detach` and `slice(0)`), and reports `unsupported` for anything else. `verifyCleanup` accepts a synchronous body that calls only `acquire()`, `use()` and `release()`. See [Check an async task](verification.md#check-an-async-task) for what each step models.

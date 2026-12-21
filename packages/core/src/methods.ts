@@ -60,6 +60,35 @@ export function hasMethodCall(node: ts.Node): boolean {
   return !!ts.forEachChild(node, hasMethodCall);
 }
 
+export function iteratorKey(name: ts.ComputedPropertyName) {
+  // checkBindings rejects local Symbol bindings. The well-known iterator
+  // symbol cannot equal the string name of a method or accessor.
+  const key = name.expression;
+  return (
+    ts.isPropertyAccessExpression(key) &&
+    !key.questionDotToken &&
+    ts.isIdentifier(key.expression) &&
+    key.expression.text === 'Symbol' &&
+    key.name.text === 'iterator'
+  );
+}
+
+function isStaticMember(member: ts.ClassElement) {
+  return ts.canHaveModifiers(member) && ts.getModifiers(member)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+}
+
+// A computed key can replace a method even if its spelling differs. Only
+// disjoint literal keys and the well-known iterator symbol are safe to skip.
+export function methodConflict(cls: ts.ClassDeclaration, method: ts.MethodDeclaration) {
+  return cls.members.find((other) => {
+    const key = other.name;
+    if (!key || other === method || isStaticMember(other)) return false;
+    if (!ts.isComputedPropertyName(key)) return key.text === method.name.getText();
+    if (ts.isStringLiteralLike(key.expression)) return key.expression.text === method.name.getText();
+    return !iteratorKey(key);
+  });
+}
+
 export class Methods {
   private files = new Map<string, ts.SourceFile>();
 
@@ -203,12 +232,13 @@ export class Methods {
 
   method(type: ClassRef, name: string) {
     const cls = this.resolve(type);
-    const matches = cls.members.filter((m) => m.name?.getText() === name);
-    const m = matches[0];
+    const m = cls.members.find(
+      (member) => member.name && ts.isIdentifier(member.name) && member.name.text === name && !isStaticMember(member),
+    );
     if (
-      matches.length !== 1 ||
       !m ||
       !ts.isMethodDeclaration(m) ||
+      methodConflict(cls, m) ||
       !m.body ||
       m.modifiers?.length ||
       m.asteriskToken ||

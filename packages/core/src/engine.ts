@@ -10,11 +10,19 @@ import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import { isArray, type ArraySort } from './ir.js';
 import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
-import { init, type Context, type Bool, type Arith, type Model, type FP } from 'z3-solver';
+import { init, type Context, type Bool, type Arith, type Model, type FP, type Seq } from 'z3-solver';
+import { stringLiteral, stringOperation, showString, type StringTerm } from './strings.js';
 
 let context: Promise<Context> | undefined;
 export function getContext() {
-  return (context ??= init().then(({ Context }) => new Context('main')));
+  return (context ??= init().then(({ Context, setParam }) => {
+    // Restrict the string alphabet to 0..0xFFFF before creating the context.
+    // Each SMT character is then exactly one UTF-16 code unit, so length,
+    // indexing and lexicographic order agree with JavaScript, lone surrogates
+    // included. Every string term, fresh or derived, has this invariant.
+    setParam('encoding', 'bmp');
+    return new Context('main');
+  }));
 }
 
 // Mixed mode parses plain integer tokens as safe integers. Preserve literal
@@ -30,7 +38,13 @@ function safe(x: Arith): Bool {
   return x.ge(Number.MIN_SAFE_INTEGER).and(x.le(Number.MAX_SAFE_INTEGER));
 }
 
+// Every JS string has at most 2^53 - 1 code units (ECMA-262 §6.1.4).
+function bounded(term: { sort: string; z: unknown }, path: Bool): Bool {
+  return term.sort === 'string' ? path.and((term as StringTerm).z.length().le(Number.MAX_SAFE_INTEGER)) : path;
+}
+
 function display(ctx: Context, model: Model, term: Term): string {
+  if (term.sort === 'string') return showString(ctx, model, term.z);
   if (term.sort === 'number' && term.negativeZero && ctx.isTrue(model.eval(term.negativeZero, true))) return '-0';
   const x = term.z;
   if (ctx.isFP(x)) return fp.displayFloat(ctx, model, x);
@@ -38,7 +52,7 @@ function display(ctx: Context, model: Model, term: Term): string {
   return ctx.isIntVal(v) ? v.value().toString() : v.toString();
 }
 
-type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool } | IntegerTerm;
+type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool } | IntegerTerm | StringTerm;
 type IntegerTerm = fp.IntegerTerm;
 function minusZero(value: IntegerTerm) {
   return value.negativeZero ?? value.z.ctx.Bool.val(false);
@@ -113,9 +127,10 @@ type Jumps = Record<'break' | 'continue', { path: Bool; env: Env; loc: Location 
 
 function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term {
   if (a.sort === 'boolean' && b.sort === 'boolean') return bool(ctx.If(test, a.z, b.z));
+  if (a.sort === 'string' && b.sort === 'string') return { sort: 'string', z: ctx.If(test, a.z, b.z) };
   if (a.sort === 'float64' && b.sort === 'float64')
     return { ...fp.floating(ctx.If(test, a.z, b.z)), ...fp.unitBounds(ctx, 'select', [a, b]) };
-  if (a.sort !== 'boolean' && a.sort !== 'float64' && a.sort === b.sort) {
+  if ((a.sort === 'number' || a.sort === 'bigint') && a.sort === b.sort) {
     return {
       sort: a.sort,
       z: ctx.If(test, a.z, b.z),
@@ -171,6 +186,7 @@ class Execution {
   private symbol(sort: Term['sort'], name: string): Term {
     if (sort === 'boolean') return bool(this.ctx.Bool.const(name));
     if (sort === 'float64') return fp.floating(this.ctx.Float.const(name, this.ctx.Float.sort64()));
+    if (sort === 'string') return { sort, z: this.ctx.String.const(name) };
     const z = this.ctx.Int.const(name);
     return {
       sort,
@@ -184,6 +200,15 @@ class Execution {
   private project(x: FP) {
     const n = this.ctx.ToInt(x.toReal());
     return this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+  }
+
+  // A concatenation throws a RangeError beyond 2^53 - 1 code units, so a
+  // normal path may assume the bound. Quantified bodies and callbacks must
+  // stay assumption-free; omitting the fact there is only weaker.
+  private concat(z: Seq, path: Bool): StringTerm {
+    const result: StringTerm = { sort: 'string', z };
+    if (!this.quantifierDepth) this.queries.push({ assume: path.implies(bounded(result, this.ctx.Bool.val(true))) });
+    return result;
   }
 
   private arithmetic(sort: IntegerTerm['sort'], z: Arith, path: Bool, loc: Location, negativeZero?: Bool): Term {
@@ -391,6 +416,7 @@ class Execution {
             const replace = <T extends Bool | Arith | FP>(t: T) => this.ctx.substitute(t, [index, at]) as T;
             if (body.sort === 'float64') return fp.floating(replace(body.z));
             if (body.sort === 'boolean') return bool(replace(body.z));
+            if (body.sort === 'string') throw new Unsupported(e.loc, 'Arrays of strings are unsupported');
             return {
               sort: body.sort,
               z: replace(body.z),
@@ -455,6 +481,7 @@ class Execution {
     switch (e.kind) {
       case 'literal':
         if (typeof e.value === 'boolean') return bool(this.ctx.Bool.val(e.value));
+        if (typeof e.value === 'string') return { sort: 'string', z: stringLiteral(this.ctx, e.value) };
         if (typeof e.value === 'bigint') return { sort: 'bigint', z: this.ctx.Int.val(e.value) };
         if (e.floating) return fp.floating(this.ctx.Float.val(e.value, this.ctx.Float.sort64()));
         if (!Number.isSafeInteger(e.value)) throw new Unsupported(loc, 'Expected a safe integer literal');
@@ -564,7 +591,7 @@ class Execution {
           if (e.op === '-') return fp.floating(v.z.neg());
           throw new Unsupported(loc, 'Expected numeric negation');
         }
-        if (e.op === '-' && v.sort !== 'boolean')
+        if (e.op === '-' && (v.sort === 'number' || v.sort === 'bigint'))
           return {
             sort: v.sort,
             z: v.z.neg(),
@@ -593,12 +620,46 @@ class Execution {
         }
         const b = evaluate(e.right);
         if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
+        if (a.sort === 'string' && b.sort === 'string') {
+          // Code-unit lexicographic order (IsLessThan, ECMA-262 §7.2.13) is
+          // str.< over the BMP alphabet.
+          switch (e.op) {
+            case '===':
+              return bool(a.z.eq(b.z));
+            case '!==':
+              return bool(a.z.neq(b.z));
+            case '<':
+              return bool(a.z.lt(b.z));
+            case '<=':
+              return bool(a.z.le(b.z));
+            case '>':
+              return bool(b.z.lt(a.z));
+            case '>=':
+              return bool(b.z.le(a.z));
+            case '+':
+              return this.concat(a.z.concat(b.z), path);
+          }
+        }
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
           // Promotion is exact for safe integers. Keep quantified Object.is
           // checks in integer arithmetic instead of bit-blasting both casts.
           if (e.op === 'is' && a.integer && b.integer)
             return bool(a.integer.z.eq(b.integer.z).and(minusZero(a.integer).eq(minusZero(b.integer))));
+          // A widened safe integer (for example a string length) compared with
+          // another one or with a safe-integer literal compares exactly as an
+          // integer. This avoids a symbolic integer-to-binary64 conversion.
+          if (e.op !== 'is' && (a.integer || b.integer)) {
+            const exact = (t: fp.FloatTerm, x: Expr) => {
+              if (t.integer) return t.integer.z;
+              const value = floatingLiteral(x);
+              if (value !== undefined && Number.isSafeInteger(value)) return this.ctx.Int.val(value);
+            };
+            const left = exact(a, e.left);
+            const right = exact(b, e.right);
+            const comparison = left && right && compareIntegers(e.op, left, right);
+            if (comparison) return bool(comparison);
+          }
           // Structural equality lets the solver propagate literal inputs.
           // Strict equality admits either signed zero and never matches NaN.
           if ((e.op === '===' || e.op === '!==') && e.right.kind === 'literal' && e.right.floating) {
@@ -645,7 +706,8 @@ class Execution {
         }
         if (e.op === '===') return bool(a.z.eq(b.z));
         if (e.op === '!==') return bool(a.z.neq(b.z));
-        if (a.sort === 'boolean' || b.sort === 'boolean') throw new Unsupported(loc, 'Expected integers');
+        if (a.sort === 'boolean' || b.sort === 'boolean' || a.sort === 'string' || b.sort === 'string')
+          throw new Unsupported(loc, 'Expected integers');
         const comparison = compareIntegers(e.op, a.z, b.z);
         if (comparison) return bool(comparison);
         switch (e.op) {
@@ -807,6 +869,14 @@ class Execution {
         }
         return { sort: 'number', z, negativeZero };
       }
+      case 'string': {
+        // The frontend fixes each argument to a string or a safe integer.
+        const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });
+        const result = stringOperation(this.ctx, e.method, args, (message, violation) =>
+          this.queries.push({ loc, message, formula: path.and(violation) }),
+        );
+        return result.sort === 'string' && e.method === 'replace' ? this.concat(result.z, path) : result;
+      }
       case 'external': {
         const result = this.external(e, env, path);
         if (!result) throw new Unsupported(loc, 'Expected a non-void external method');
@@ -936,6 +1006,7 @@ class Execution {
       const symbol = 'loop' + this.fresh++;
       const fresh = this.symbol(old.sort, symbol);
       if (fresh.sort === 'number') path = path.and(safe(fresh.z));
+      path = bounded(fresh, path);
       env.set(name, fresh);
     }
     for (const inv of invariants) {
@@ -946,7 +1017,7 @@ class Execution {
     const condition = predicate(this.expr(test, env, path), test.loc);
     const running = path.and(condition);
     const before = this.expr(decreases, env, running);
-    if (before.sort === 'boolean' || before.sort === 'float64')
+    if (before.sort === 'boolean' || before.sort === 'float64' || before.sort === 'string')
       throw new Unsupported(decreases.loc, 'Expected integer loop measure');
     this.queries.push({
       loc: decreases.loc,
@@ -1157,7 +1228,7 @@ class Execution {
     const summary = call && !fn.spec && fn.ensures.length > 0 && !inline;
     if (fn.decreases && (previous || !summary)) {
       const rank = this.expr(fn.decreases, env, path);
-      if (rank.sort === 'boolean' || rank.sort === 'float64')
+      if (rank.sort === 'boolean' || rank.sort === 'float64' || rank.sort === 'string')
         throw new Unsupported(fn.decreases.loc, 'Expected integer recursion measure');
       this.queries.push({
         loc: fn.decreases.loc,
@@ -1194,6 +1265,11 @@ class Execution {
         });
       if (result.sort === 'number')
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(safe(result.z)) });
+      if (result.sort === 'string')
+        this.queries.push({
+          source: { kind: 'callee', name: fn.name },
+          assume: bounded(result, this.ctx.Bool.val(true)),
+        });
       for (const post of fn.ensures) {
         const scope = postScope(post.result, result);
         const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
@@ -1294,7 +1370,9 @@ class Execution {
         path = path.and(z.ge(0)).and(z.le(0xffffffff));
         return { sort: 'number', z };
       }
-      return this.symbol(sort, symbol);
+      const term = this.symbol(sort, symbol);
+      path = bounded(term, path);
+      return term;
     });
     this.invoke(fn, args, path);
 
@@ -1410,18 +1488,32 @@ class Execution {
           witness = solver.model();
         }
         // After a timeout, try a concrete violation at unit inputs or at the
-        // precondition witness. Keep the original query and all assumptions,
-        // leaving alias choices symbolic. Restricted unsat proves nothing.
-        if (status === 'unknown' && !q.expectSat && args.some((arg) => arg.sort === 'float64')) {
-          const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
-          for (const sample of witness ? [undefined, witness] : [undefined]) {
+        // precondition witness, then with every array parameter at most three
+        // long: quantified array facts are much cheaper to model at small
+        // lengths. Keep the original query and all assumptions, leaving alias
+        // choices symbolic. Restricted unsat proves nothing.
+        if (status === 'unknown' && !q.expectSat) {
+          const restrictions: Bool[][] = [];
+          if (args.some((arg) => arg.sort === 'float64')) {
+            const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
+            for (const sample of witness ? [undefined, witness] : [undefined])
+              restrictions.push(
+                args.flatMap((arg) =>
+                  arg.sort === 'float64' ? [arg.z.eq(sample ? sample.eval(arg.z, true) : one)] : [],
+                ),
+              );
+          }
+          const lengths = fn.params.flatMap(({ name }, i) => (this.arrays.has(name) ? [args[i]!.z as Arith] : []));
+          if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
+          // A pinned sqrt query takes about 80 ms locally and several times
+          // that on a loaded CI runner.
+          for (const facts of restrictions) {
             retry?.release();
             retry = new this.ctx.Solver();
-            retry.set('timeout', 500);
+            retry.set('timeout', 1000);
             retry.add(solver.assertions());
-            for (const arg of args)
-              if (arg.sort === 'float64') retry.add(arg.z.eq(sample ? sample.eval(arg.z, true) : one));
-            if ((await attempt('retry', 500, () => retry!.check())) === 'sat') {
+            for (const fact of facts) retry.add(fact);
+            if ((await attempt('retry', 1000, () => retry!.check())) === 'sat') {
               status = 'sat';
               break;
             }
@@ -1490,6 +1582,7 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
     switch (e.kind) {
       case 'external':
       case 'math':
+      case 'string':
         e.args.forEach(expr);
         break;
       case 'read':
@@ -1568,12 +1661,14 @@ export async function solve(
     evidence,
     policy,
     tape,
+    unsupported,
   }: {
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
     pass?: ProofPass;
     review?: ReviewCase[];
     evidence?: Map<string, GoalEvidence[]>;
+    unsupported?: Set<string>;
   } = {},
 ): Promise<Report> {
   const ctx = await getContext();
@@ -1601,7 +1696,8 @@ export async function solve(
         }
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
-          if (!target) throw new Unsupported(loc, 'Unknown function ' + name);
+          if (!target)
+            throw new Unsupported(loc, (unsupported?.has(name) ? 'Unverified callee ' : 'Unknown function ') + name);
           if (target === members) {
             if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + fn.name + ' requires decreases');
             continue;
