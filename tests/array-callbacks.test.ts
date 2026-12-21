@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify } from '../packages/core/src/verify.js';
+import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-array-callbacks-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -388,15 +388,67 @@ test('callback local refinements are checked on every reachable element', async 
   }
 }, 30_000);
 
+test('string locals in callbacks preserve control flow and reject false guarantees', async () => {
+  const file = write(
+    `
+    import { ensures } from '@rattlescript/core';
+    export function classified(xs: readonly bigint[]): boolean {
+      ensures((r: boolean) => r === xs.every(x => x >= 0n));
+      return xs.every(x => { const label: string = x >= 0n ? 'yes' : 'no'; return label === 'yes'; });
+    }
+    export function wrong(xs: readonly bigint[]): boolean {
+      ensures((r: boolean) => r);
+      return xs.some(x => { const label = x >= 0n ? 'yes' : 'no'; return label === 'yes'; });
+    }`,
+    'ts',
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['classified']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  expect(
+    await messagesTs(`export function f(xs: readonly number[]): boolean {
+      return xs.every(x => { const unused = 'a'[x]; return true; });
+    }`),
+  ).toEqual(['String index out of bounds']);
+});
+
+test('string callback locals execute correctly in emitted code and checked guards', async () => {
+  const file = write(`
+    export function accepted(xs: readonly bigint[]): boolean
+      requires xs.every(x => x >= 0n);
+    { return xs.every(x => { const label = x >= 0n ? 'yes' : 'no'; return label === 'yes'; }); }`);
+  const report = await compile([file], { numericMode: 'safe-integer', checkedExports: true });
+  expect(report.diagnostics).toEqual([]);
+  const { accepted } = await execute(report.outputs[0].javascript);
+  expect(accepted([0n, 3n])).toBe(true);
+  expect(() => accepted([-1n])).toThrow('precondition failed');
+});
+
+test('counterexample test generation remains valid with string callback locals', async () => {
+  const file = write(
+    `/** @param {readonly bigint[]} xs
+ * @returns {boolean}
+ * @ensures result
+ */
+export function wrong(xs) {
+  return xs.some(x => { const label = x >= 0n ? 'yes' : 'no'; return label === 'yes'; });
+}`,
+    'js',
+  );
+  const report = await verifyWithTests([file], join(dir, 'generated.test.js'), { numericMode: 'safe-integer' });
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  expect(report.generation.generated).toBe(0);
+  expect(report.tests).toBeUndefined();
+});
+
 test('callback blocks reject unsupported control flow and bindings', async () => {
   const cases: [string, string][] = [
     ['if (x > 0n) return true;', 'Array callback must return a value on every path'],
     ['const { length } = xs; return true;', 'Array callback locals need a simple const initializer'],
     [
-      'const n: string = "x"; return true;',
+      'const n: "x" = "x"; return true;',
       'Array callback locals support only primitive or built-in numeric annotations',
     ],
-    ['const n = "x"; return true;', 'Array callback locals must be numeric or boolean'],
     ['const xs = 1n; return true;', 'Array callback locals cannot shadow an outer binding'],
     ['let y = x; return true;', 'Array callbacks support only const declarations, if statements and returns'],
     ['while (x > 0n) {} return true;', 'Array callbacks support only const declarations, if statements and returns'],

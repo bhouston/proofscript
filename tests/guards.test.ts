@@ -226,3 +226,26 @@ test('checked export guards execute lowered callback bindings with branches and 
   expect(() => accept([-1n], 0n)).toThrow('precondition failed');
   expect(() => accept([1n], -1n)).toThrow('precondition failed');
 });
+
+test('checked export guards evaluate string callback bindings', async () => {
+  const text = `
+    import { requires } from '@rattlescript/core';
+    export function accept(xs: readonly bigint[]): bigint {
+      requires(xs.every(x => { const label: string = x >= 0n ? 'yes' : 'no'; return label === 'yes'; }));
+      return 1n;
+    }`;
+  const source = ts.createSourceFile('strings.ts', text, ts.ScriptTarget.ES2022, true);
+  const options: ts.CompilerOptions = { types: [], target: ts.ScriptTarget.ES2022 };
+  const host = ts.createCompilerHost(options);
+  const read = host.getSourceFile;
+  host.getSourceFile = (file, ...args) => (file === source.fileName ? source : read(file, ...args));
+  const program = ts.createProgram([source.fileName], options, host);
+  const lowered = lower(source, program.getTypeChecker());
+  expect(lowered.diagnostics).toEqual([]);
+  const parsed = { text, bind: () => {}, original: (d: import('../packages/core/src/ir.js').Diagnostic) => d };
+  const guarded = guardExports('export function accept(xs) { return 1n; }', lowered.functions, parsed);
+  expect(guarded.diagnostics).toEqual([]);
+  const { accept } = await load(guarded.javascript);
+  expect(accept([0n, 1n])).toBe(1n);
+  expect(() => accept([-1n])).toThrow('precondition failed');
+});
