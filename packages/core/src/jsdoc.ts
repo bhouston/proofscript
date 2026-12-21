@@ -170,7 +170,12 @@ export function annotate(
     }
   }
   for (const offset of unbound)
-    return diagnostic(offset, 'Expected a contract tag on a top-level function declaration');
+    return diagnostic(
+      offset,
+      source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end)
+        ? 'Class contracts require --isolated'
+        : 'Expected a contract tag on a top-level function declaration',
+    );
   text += input.slice(cursor);
   const end = text.length;
   text +=
