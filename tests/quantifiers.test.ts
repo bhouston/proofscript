@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { exists, forall } from '../packages/core/src/annotations.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-quantifiers-'));
@@ -129,4 +130,62 @@ test('uses a quantified callee summary with the actual array argument', async ()
     { return bound(data); }`);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['bound', 'caller']);
+});
+
+test('a negative-zero lower bound cannot strengthen the runtime precondition', async () => {
+  const file = join(dir, 'positive.ts');
+  writeFileSync(
+    file,
+    `
+    import { requires, ensures, forall, type int } from '@rattlescript/core';
+    export function positive(x: int): int {
+      requires(forall(-0, 1, i => !Object.is(i, 0) || x > 0));
+      ensures((result: int) => result > 0);
+      return x;
+    }`,
+  );
+  const x = -5;
+  expect(forall(-0, 1, (i) => !Object.is(i, 0) || x > 0)).toBe(true);
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+test('a quantified index retains -0 only on the first iteration', async () => {
+  const report = await check(`
+    function good(start: int): int
+      ensures forall(start, 1, i => i !== 0 || Object.is(i, -0) === Object.is(start, -0));
+    {return start;}
+    function bad(start: int): int
+      ensures forall(start, 1, i => i !== 0 || Object.is(i, 0) === Object.is(start, -0));
+    {return start;}`);
+  expect(report.verified).toEqual(['good']);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+test.each(['-0', '0', '-1', '1'])('runtime and symbolic quantifiers agree from %s to 1', async (lower) => {
+  const start = Number(lower);
+  const all = forall(start, 1, (i) => i !== 0 || Object.is(i, -0));
+  const some = exists(start, 1, (i) => Object.is(i, -0));
+  const report = await check(`
+    function literal(): int
+      ensures forall(${lower}, 1, i => i !== 0 || Object.is(i, -0)) === ${all};
+      ensures exists(${lower}, 1, i => Object.is(i, -0)) === ${some};
+    {return 0;}
+    function symbolic(start: int): int
+      requires Object.is(start, ${lower});
+      ensures forall(start, 1, i => i !== 0 || Object.is(i, -0)) === ${all};
+      ensures exists(start, 1, i => Object.is(i, -0)) === ${some};
+    {return start;}`);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['literal', 'symbolic']);
+});
+
+test('reports the signed-zero assertion that throws at runtime', async () => {
+  const report = await check(`
+    function checkZero(start: int): boolean {
+      assert forall(start, 1, i => i !== 0 || Object.is(i, 0));
+      return true;
+    }`);
+  expect(report.diagnostics).toMatchObject([{ message: 'Assertion failed', counterexample: { start: '-0' } }]);
 });
