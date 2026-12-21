@@ -18,9 +18,16 @@ export type StringMethod =
   | 'test'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
-export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]';
+export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]' | 'string[]' | 'boolean[]';
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
-  return sort === 'bigint[]' || sort === 'number[]' || sort === 'float64[]' || sort === 'float32[]';
+  return (
+    sort === 'bigint[]' ||
+    sort === 'number[]' ||
+    sort === 'float64[]' ||
+    sort === 'float32[]' ||
+    sort === 'string[]' ||
+    sort === 'boolean[]'
+  );
 }
 
 // A JS Map or Set with scalar keys compared by SameValueZero. Parameters are

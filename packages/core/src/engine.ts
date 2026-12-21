@@ -100,7 +100,7 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
 }
 type Env = Map<string, Term | Cells | Coll>;
 // A dense array value: its length and a pure read for any in-bounds index.
-type ArrayValue = { length: Arith; sort: 'number' | 'bigint' | 'float64' | 'float32'; read: (index: Arith) => Term };
+type ArrayValue = { length: Arith; sort: Sort; read: (index: Arith) => Term };
 type Exit = { path: Bool; result: Term; fields?: Term[]; array?: ArrayValue };
 /** One successful query recorded by {@link verifyWithEvidence}. */
 export interface GoalEvidence extends Location {
@@ -314,7 +314,15 @@ class Execution {
     // oxlint-disable-next-line unicorn/no-array-sort
     const intSort = this.ctx.Int.sort();
     const floating = elem === 'float64[]' || elem === 'float32[]';
-    const values = this.ctx.Array.const('cells' + name, intSort, floating ? this.ctx.Float.sort64() : intSort);
+    const valueSort =
+      elem === 'string[]'
+        ? this.ctx.String.sort()
+        : elem === 'boolean[]'
+          ? this.ctx.Bool.sort()
+          : floating
+            ? this.ctx.Float.sort64()
+            : intSort;
+    const values = this.ctx.Array.const('cells' + name, intSort, valueSort);
     // oxlint-disable-next-line unicorn/no-array-sort
     const signs = elem === 'number[]' ? this.ctx.Array.const('signs' + name, intSort, this.ctx.Bool.sort()) : undefined;
     return { sort: 'cells', z: length, elem, values, signs };
@@ -331,6 +339,9 @@ class Execution {
         },
       };
     }
+    if (elem === 'string[]')
+      return { length, sort: 'string', read: (index) => ({ sort: 'string', z: values.select(index) as Seq }) };
+    if (elem === 'boolean[]') return { length, sort: 'boolean', read: (index) => bool(values.select(index) as Bool) };
     return {
       length,
       sort: elem === 'bigint[]' ? 'bigint' : 'number',
