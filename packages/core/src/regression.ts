@@ -40,8 +40,15 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
   }
 }
 
-export function literal(sort: string, value: string) {
+export function literal(sort: string, value: string): string | undefined {
   if (typeof value !== 'string') return;
+  if (sort.endsWith('[]')) {
+    // Counterexamples print short arrays in full, as `[1, 2]`.
+    if (!value.startsWith('[') || !value.endsWith(']')) return;
+    const inner = value.slice(1, -1);
+    const items = inner ? inner.split(', ').map((item) => literal(sort.slice(0, -2), item)) : [];
+    return items.includes(undefined) ? undefined : '[' + items.join(', ') + ']';
+  }
   if (sort === 'boolean') return /^(true|false)$/.test(value) ? value : undefined;
   if (sort === 'string') {
     try {
@@ -75,6 +82,7 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
     if (!declaration) return { reason: 'unsupported-declaration' };
     const flags = ts.getCombinedModifierFlags(declaration);
     if (!(flags & ts.ModifierFlags.Export) || flags & ts.ModifierFlags.Default) return { reason: 'not-named-export' };
+    if (fn.records) return { reason: 'unsupported-input' };
     const inputs = new Map<string, string>();
     for (const param of fn.params) {
       const value = literal(param.sort, d.counterexample[param.name]);

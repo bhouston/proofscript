@@ -117,8 +117,13 @@ interface Query {
   fields?: Term[];
   // Raised while checking this loop candidate. In a Houdini round its failure drops the candidate.
   candidate?: [Expr, Loop];
+  // Labelled loop state shown with a counterexample.
+  state?: [string, Term][];
 }
 type Loop = Extract<Stmt, { kind: 'while' }>;
+
+// Print at most this many array cells in a counterexample.
+const CELLS = 8;
 
 class Unsupported extends Error {
   constructor(
@@ -185,6 +190,9 @@ function select(ctx: Context, test: Bool, a: Term | Cells, b: Term | Cells, loc:
 class Execution {
   private queries: (Query | Assumption)[] = [];
   private arrays = new Map<string, ArrayValue>();
+  // Array parameters and the concrete-index reads of them, for counterexamples.
+  private inputs = new Map<ArrayValue, string>();
+  private reads: { array: ArrayValue; index: Arith; path: Bool }[] = [];
   // One immutable sequence per receiver. Range projection stays inside
   // quantifiers and keeps two reads at equal offsets consistent.
   private cells = new Map<string, (index: Arith) => Arith>();
@@ -661,6 +669,7 @@ class Execution {
         if (e.kind === 'length') return { sort: 'number', z: a.length };
         const index = evaluate(e.index);
         if (index.sort !== 'number') throw new Unsupported(loc, 'Expected number index');
+        if (!this.quantifierDepth && this.inputs.has(a)) this.reads.push({ array: a, index: index.z, path });
         this.queries.push({
           loc,
           message: 'Array index out of bounds',
@@ -1188,6 +1197,12 @@ class Execution {
       path = bounded(fresh, path);
       env.set(name, fresh);
     }
+    const start = [...modified].flatMap((name) => {
+      const value = env.get(name);
+      // ponytail: mutable local arrays are not printed.
+      return value && value.sort !== 'cells' ? [[name + ' (iteration start)', value] as [string, Term]] : [];
+    });
+    const first = this.queries.length;
     for (const inv of invariants) {
       // Definedness of the invariant is proved on entry and after the body.
       // Avoid requiring it to be defined on arbitrary non-invariant states.
@@ -1218,6 +1233,7 @@ class Execution {
     }
     const back = (state: Env, guard: Bool, at?: Location) => {
       const suffix = at ? ' at continue' : '';
+      const from = this.queries.length;
       establish(state, guard, 'Loop invariant not preserved' + suffix, at);
       const after = this.expr(decreases, state, guard);
       if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
@@ -1226,9 +1242,16 @@ class Execution {
         ...clause('decreases', 'Loop measure did not strictly decrease' + suffix),
         formula: guard.and(after.z.ge(before.z)),
       });
+      const finish = start.map(([key]): [string, Term] => {
+        const name = key.slice(0, key.indexOf(' ('));
+        return [name + ' (iteration end)', state.get(name) as Term];
+      });
+      for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...finish];
     };
     back(next, end);
     for (const jump of jumps.continue) back(jump.env, jump.path, jump.loc);
+    // Inner loops label their own queries first.
+    for (const q of this.queries.slice(first)) if (!('assume' in q)) q.state ??= start;
     // A break leaves with its own state. It assumes neither the invariant nor the negated test.
     let exit = path.and(condition.not());
     for (const jump of jumps.break) {
@@ -1551,7 +1574,9 @@ class Execution {
         else path = path.and(bounds);
       }
       if (isArray(sort)) {
-        this.arrays.set(name, this.freshArray(sort, String(i), z));
+        const array = this.freshArray(sort, String(i), z);
+        this.arrays.set(name, array);
+        this.inputs.set(array, name);
         path = path.and(z.ge(0)).and(z.le(0xffffffff));
         return { sort: 'number', z };
       }
@@ -1721,6 +1746,25 @@ class Execution {
                 display(this.ctx, model, args[i]!),
               ]),
             );
+            for (const [array, name] of this.inputs) {
+              const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));
+              const cell = (k: number) => display(this.ctx, model, array.read(this.ctx.Int.val(k)));
+              if (length <= CELLS) {
+                counterexample[name] = '[' + Array.from({ length }, (_, k) => cell(k)).join(', ') + ']';
+                continue;
+              }
+              // Long arrays list only the cells read on the failing path.
+              const cells = new Set<number>();
+              for (const read of this.reads) {
+                if (read.array !== array || !this.ctx.isTrue(model.eval(read.path, true))) continue;
+                const k = Number(display(this.ctx, model, { sort: 'number', z: read.index }));
+                if (Number.isInteger(k) && k >= 0 && k < length) cells.add(k);
+              }
+              for (const k of [...cells].toSorted((a, b) => a - b).slice(0, CELLS))
+                counterexample[name + '[' + k + ']'] = cell(k);
+              if (cells.size > CELLS) counterexample[name + '[…]'] = '…';
+            }
+            for (const [key, value] of q.state ?? []) counterexample[key] = display(this.ctx, model, value);
             q.fields?.forEach((value, i) => {
               const field = fn.fields![i];
               if (field.payload && counterexample['$result.ok'] === 'false') return;
@@ -1731,7 +1775,11 @@ class Execution {
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
               counterexample[key] = display(this.ctx, model, q.result);
             }
-            const abstract = this.fresh > 0 || this.arrays.size > 0 || fn.params.some((p) => p.range);
+            // Inputs are concrete only when every array is a fully printed parameter.
+            const partial = [...this.arrays.values()].some(
+              (array) => !this.inputs.has(array) || !Object.hasOwn(counterexample, this.inputs.get(array)!),
+            );
+            const abstract = this.fresh > 0 || partial || this.cells.size > 0 || fn.params.some((p) => p.range);
             return { ...q.loc, message: q.message, counterexample, ...(abstract ? { abstract: true } : {}) };
           } finally {
             model.release();

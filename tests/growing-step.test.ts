@@ -68,7 +68,7 @@ test.each([
     '): bigint requires n > 0n; {\n  return n + amount',
     'preconditions are unsupported',
   ],
-  ['writable record', 'readonly offset', 'offset', 'Expected one readonly bigint property'],
+  ['writable record', 'readonly offset', 'offset', 'Expected a required readonly data field'],
   ['local alias', 'return n + amount', 'const alias = amount; return n + alias', 'Unsupported callback body'],
   ['unchecked division', '{ offset: delta }', '{ offset: delta / delta }', 'Expected a bigint literal'],
   ['indirect context', '{ offset: delta }', '{ get offset(){return delta;} }', 'Expected a fresh record'],
