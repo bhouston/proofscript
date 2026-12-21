@@ -226,15 +226,21 @@ function* declarations(file: ts.SourceFile) {
   }
 }
 
-function constant(node: ts.VariableStatement, checker: ts.TypeChecker, constants: Constants) {
+function constant(
+  node: ts.VariableStatement,
+  checker: ts.TypeChecker,
+  constants: Constants,
+  attempt: (action: () => void) => void,
+) {
   // Mutable bindings are not modeled, but their initializers still run at
   // module load. Admit only inert initializers; reads and writes in functions
   // remain unsupported and the bindings must not enter the constants set.
   if ((node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Let) {
-    for (const d of node.declarationList.declarations) {
-      if (!ts.isIdentifier(d.name) || (d.initializer && !closed(d.initializer, checker, constants)))
-        fail(d, 'Top-level let bindings need an initializer without effects or exceptions');
-    }
+    for (const d of node.declarationList.declarations)
+      attempt(() => {
+        if (!ts.isIdentifier(d.name) || (d.initializer && !closed(d.initializer, checker, constants)))
+          fail(d, 'Top-level let bindings need an initializer without effects or exceptions');
+      });
     return;
   }
   if (
@@ -242,27 +248,28 @@ function constant(node: ts.VariableStatement, checker: ts.TypeChecker, constants
     node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword)
   )
     fail(node, 'Only top-level const declarations are supported');
-  for (const d of node.declarationList.declarations) {
-    if (inertArrowBinding(d)) continue;
-    const type = d.type ?? ts.getJSDocType(d);
-    if (
-      !ts.isIdentifier(d.name) ||
-      !d.initializer ||
-      (type &&
-        ![
-          ts.SyntaxKind.NumberKeyword,
-          ts.SyntaxKind.BigIntKeyword,
-          ts.SyntaxKind.BooleanKeyword,
-          ts.SyntaxKind.StringKeyword,
-        ].includes(type.kind)) ||
-      !closed(d.initializer, checker, constants)
-    )
-      fail(
-        d,
-        'Top-level constants need a closed initializer of literals, operators, earlier constants and Math or Number members',
-      );
-    constants.add(d);
-  }
+  for (const d of node.declarationList.declarations)
+    attempt(() => {
+      if (inertArrowBinding(d)) return;
+      const type = d.type ?? ts.getJSDocType(d);
+      if (
+        !ts.isIdentifier(d.name) ||
+        !d.initializer ||
+        (type &&
+          ![
+            ts.SyntaxKind.NumberKeyword,
+            ts.SyntaxKind.BigIntKeyword,
+            ts.SyntaxKind.BooleanKeyword,
+            ts.SyntaxKind.StringKeyword,
+          ].includes(type.kind)) ||
+        !closed(d.initializer, checker, constants)
+      )
+        fail(
+          d,
+          'Top-level constants need a closed initializer of literals, operators, earlier constants and Math or Number members',
+        );
+      constants.add(d);
+    });
 }
 
 type Numeric = 'number' | 'float64' | 'float32';
@@ -2664,7 +2671,7 @@ export function lower(
   const constants: Constants = new Set();
   for (const file of sources)
     for (const node of file.statements)
-      if (ts.isVariableStatement(node)) attempt(() => constant(node, checker, constants));
+      if (ts.isVariableStatement(node)) attempt(() => constant(node, checker, constants, attempt));
   for (const file of sources)
     for (const item of declarations(file))
       attempt(() => {

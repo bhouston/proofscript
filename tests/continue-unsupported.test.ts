@@ -148,6 +148,51 @@ test('counts skipped functions when a TypeScript error blocks the module', async
   expect(report.diagnostics.some((d) => d.message.includes('TS2322'))).toBe(true);
 });
 
+test.each([
+  ['const first = Date.now(), second = Math.random();', 'Top-level constants need a closed initializer'],
+  ['let first = Date.now(), second = Math.random();', 'Top-level let bindings need an initializer'],
+])('reports each invalid binding in one module declaration', async (declaration, message) => {
+  const file = write(
+    'multiple-bindings.ts',
+    `${declaration}\nexport function firstFunction(): number { return 1; }\nexport function secondFunction(): number { return 2; }`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.unchecked).toBe(2);
+  expect(report.diagnostics).toHaveLength(2);
+  expect(report.diagnostics.every((d) => d.message.includes(message))).toBe(true);
+  expect(report.diagnostics[0].column).not.toBe(report.diagnostics[1].column);
+});
+
+test('reports TypeScript errors alongside a malformed JSDoc contract', async () => {
+  const file = write(
+    'jsdoc-and-type-error.ts',
+    `/** @ensure result > 0 */
+     export function first(): number { return 1; }
+     export function second(): number { return 'wrong'; }`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.unchecked).toBe(2);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Unknown contract tag @ensure. Did you mean @ensures?',
+    expect.stringContaining('TS2322'),
+  ]);
+});
+
+test('counts functions in a JavaScript module rejected before isolated projection', async () => {
+  const file = write(
+    'isolated-jsdoc-error.js',
+    `/** @ensure result > 0 */
+     export function first() { return 1; }
+     export function second() { return 2; }`,
+  );
+  const report = await verify([file], { isolated: true });
+  expect(report.verified).toEqual([]);
+  expect(report.unchecked).toBe(2);
+  expect(report.diagnostics.some((d) => d.message.includes('Unknown contract tag @ensure'))).toBe(true);
+});
+
 // If the callee were trusted, its postcondition would prove the caller.
 const callee = `import { requires, ensures } from '@rattlescript/core';
 function broken(n: bigint): bigint {

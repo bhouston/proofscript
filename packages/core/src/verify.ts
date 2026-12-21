@@ -635,8 +635,7 @@ async function analyze(
       if (!annotated) return path.endsWith('.js') ? withNumericTypes(original) : original;
       if ('message' in annotated) {
         annotationErrors.set(path, annotated);
-        if (config.isolated) return ts.createSourceFile(path, '', ts.ScriptTarget.ES2022, true);
-        return original;
+        return path.endsWith('.js') ? withNumericTypes(original) : original;
       }
       annotations.set(path, annotated);
       parsed = annotated;
@@ -709,15 +708,10 @@ async function analyze(
         }
       }
       const annotationError = annotationErrors.get(file);
-      if (annotationError) {
-        report.diagnostics.push(annotationError);
-        continue;
-      }
+      if (annotationError) report.diagnostics.push(annotationError);
       const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)];
-      if (errors.length) {
-        report.diagnostics.push(...errors.map(diagnostic));
-        continue;
-      }
+      report.diagnostics.push(...errors.map(diagnostic));
+      if (annotationError || errors.length) continue;
       sources.push(source);
     }
     if (sources.length !== group.length) {
