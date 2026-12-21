@@ -74,24 +74,38 @@ export class MatrixStorage {
     return { root, width };
   }
 
+  // Record the exact value of a constant argument under the local that
+  // carries it into an inlined callee.
+  fix(binding: string, value: number | undefined) {
+    if (value !== undefined && Number.isSafeInteger(value) && value >= 0) this.offsets.set(binding, value);
+  }
+
+  // Fold only literals, unrolled counters, parameters fixed by a top-level
+  // equality and constant arguments of inlined calls. Preserve the actual
+  // binary64 order of additions. Only an argument may also scale a constant
+  // by a stride, which must be exact integer arithmetic.
+  constant(node: ts.Expression, env: ReadonlyMap<string, unknown>, products = false): number | undefined {
+    if (ts.isNumericLiteral(node)) return Number(node.text);
+    if (ts.isBinaryExpression(node)) {
+      const plus = node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+      if (!plus && !(products && node.operatorToken.kind === ts.SyntaxKind.AsteriskToken)) return;
+      const left = this.constant(node.left, env, products),
+        right = this.constant(node.right, env, products);
+      if (left === undefined || right === undefined) return;
+      if (plus) return left + right;
+      const product = left * right;
+      return [left, right, product].every(Number.isSafeInteger) ? product : undefined;
+    }
+    if (ts.isIdentifier(node)) {
+      const binding = env.get(node.text);
+      if (typeof binding === 'string') return /^\d+$/.test(binding) ? Number(binding) : this.offsets.get(binding);
+    }
+  }
+
   index(access: ts.ElementAccessExpression, width: number | undefined, env: ReadonlyMap<string, unknown>) {
-    // Fold only literals, unrolled counters and parameters fixed by a
-    // top-level equality. Preserve the actual binary64 order of additions.
-    const value = (node: ts.Expression): number => {
-      if (ts.isNumericLiteral(node)) return Number(node.text);
-      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken)
-        return value(node.left) + value(node.right);
-      if (ts.isIdentifier(node)) {
-        const binding = env.get(node.text);
-        if (typeof binding === 'string') {
-          if (/^\d+$/.test(binding)) return Number(binding);
-          if (this.offsets.has(binding)) return this.offsets.get(binding)!;
-        }
-      }
-      throw new Error('Expected a fixed numeric index');
-    };
     if (!width || access.questionDotToken) throw new Error('Expected a fixed numeric array');
-    const index = value(access.argumentExpression);
+    const index = this.constant(access.argumentExpression, env);
+    if (index === undefined) throw new Error('Expected a fixed numeric index');
     if (!validMatrixIndex(index, width)) throw new Error('Matrix element index out of bounds');
     return String(index);
   }
