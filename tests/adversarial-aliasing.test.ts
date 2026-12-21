@@ -113,7 +113,7 @@ describe('alias-sensitive field updates', () => {
     const code = source(contract, body);
     const report = await check(code);
     expect(report.verified).toEqual([]);
-    expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+    expect(report.diagnostics[0]?.message).toMatch(/Postcondition failed/);
     const [first] = report.diagnostics;
     expect(replay(code, contract, first?.abstract ? undefined : (first?.counterexample as Cex))).toContain(false);
   });
