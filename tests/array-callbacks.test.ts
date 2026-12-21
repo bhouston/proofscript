@@ -315,12 +315,77 @@ test('callback locals evaluate once and do not duplicate the continuation', asyn
       return xs.every(x => { const a: bigint = x; return a >= __rts_callback_1; });
     }`),
   ).toEqual([]);
+}, 30_000);
+
+test('callback local refinements are checked on every reachable element', async () => {
+  const prefix = `import { type uint8, type int, type NormalizedFloat } from '@rattlescript/core';`;
   expect(
-    await messagesTs(`import { type int } from '@rattlescript/core';
+    await messagesTs(`${prefix}
+    export function f(xs: readonly int[]): boolean {
+      return xs.every(x => { if (x < 0 || x > 255) return true; const y: uint8 = x; return y >= 0; });
+    }`),
+  ).toEqual([]);
+  expect(
+    await messagesTs(`${prefix}
+    export function f(xs: readonly int[]): boolean {
+      return xs.every(x => { const y: uint8 = x; return true; });
+    }`),
+  ).toEqual(['Type invariant failed: uint8']);
+  const unsafeInt = await verify(
+    [
+      write(
+        `${prefix}
+    export function f(xs: readonly number[]): boolean {
+      return xs.every(x => { const y: int = x; return true; });
+    }`,
+        'ts',
+      ),
+    ],
+    { numericMode: 'mixed' },
+  );
+  expect(unsafeInt.diagnostics.map((d) => d.message)).toContain('Conversion to int requires a safe integer');
+  const normalized = await verify(
+    [
+      write(
+        `${prefix}
+    export function f(xs: readonly number[]): boolean {
+      return xs.every(x => { const y: NormalizedFloat = x; return true; });
+    }`,
+        'ts',
+      ),
+    ],
+    { numericMode: 'mixed' },
+  );
+  expect(normalized.diagnostics.map((d) => d.message)).toContain('Type invariant failed: NormalizedFloat');
+  const guardedFloat = await verify(
+    [
+      write(
+        `${prefix}
       export function f(xs: readonly number[]): boolean {
-        return xs.every(x => { const a: int = x; return a >= 0; });
-      }`),
-  ).toEqual(['Array callback locals support only primitive number, bigint or boolean annotations']);
+        return xs.every(x => { if (!(x >= 0 && x <= 1)) return true; const y: NormalizedFloat = x; return y <= 1; });
+      }`,
+        'ts',
+      ),
+    ],
+    { numericMode: 'mixed' },
+  );
+  expect(guardedFloat.diagnostics).toEqual([]);
+  for (const method of ['some', 'findIndex', 'filter', 'map', 'reduce']) {
+    const sort =
+      method === 'map' || method === 'filter'
+        ? 'readonly int[]'
+        : method === 'findIndex' || method === 'reduce'
+          ? 'int'
+          : 'boolean';
+    const call =
+      method === 'reduce'
+        ? 'xs.reduce((a, x) => { const y: uint8 = x; return a; }, 0)'
+        : `xs.${method}(x => { const y: uint8 = x; return ${method === 'map' ? 'y' : 'true'}; })`;
+    expect(
+      await messagesTs(`${prefix} export function f(xs: readonly int[]): ${sort} { return ${call}; }`),
+      method,
+    ).toContain('Type invariant failed: uint8');
+  }
 }, 30_000);
 
 test('rejects callbacks outside the pure inline subset', async () => {

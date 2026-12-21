@@ -76,7 +76,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'unary'; op: string; operand: Expr }
   | { kind: 'conditional'; test: Expr; yes: Expr; else: Expr }
   // Evaluate the initializer once, then evaluate the body in its extended scope.
-  | { kind: 'binding'; name: string; value: Expr; body: Expr }
+  | { kind: 'binding'; name: string; value: Expr; body: Expr; check?: { expr: Expr; refinement: string } }
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
   | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod }

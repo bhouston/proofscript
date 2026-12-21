@@ -1082,14 +1082,12 @@ function lowerBody(
           const annotation = d.type ?? ts.getJSDocType(d);
           if (annotation) {
             if (
+              !numericAnnotationName(annotation, checker) &&
               ![ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.BigIntKeyword, ts.SyntaxKind.BooleanKeyword].includes(
                 annotation.kind,
               )
             )
-              return fail(
-                annotation,
-                'Array callback locals support only primitive number, bigint or boolean annotations',
-              );
+              return fail(annotation, 'Array callback locals support only primitive or built-in numeric annotations');
             const sort = declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy);
             value = { sort, expr: convert(value, sort, d) };
           }
@@ -1098,12 +1096,13 @@ function lowerBody(
           const symbol = checker.getSymbolAtLocation(d.name);
           if (!symbol) return fail(d, 'Unbound array callback local');
           const name = freshCallbackBinding();
+          const check = obligation(annotation, name, d);
           const next = new Map(env).set(symbol, { sort: value.sort, expr: { kind: 'var', loc: location(d), name } });
           const result = bind(index + 1, next);
           const loc = location(d);
           return {
             sort: result.sort,
-            expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr },
+            expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr, ...(check && { check }) },
           };
         }
         return bind(0, locals);

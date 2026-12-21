@@ -1040,7 +1040,15 @@ class Execution {
       }
       case 'binding': {
         const value = evaluate(e.value);
-        return this.expr(e.body, new Map(env).set(e.name, value), path);
+        const scope = new Map(env).set(e.name, value);
+        if (!e.check) return this.expr(e.body, scope, path);
+        const test = predicate(this.expr(e.check.expr, scope, path), e.loc);
+        this.queries.push({
+          loc,
+          message: 'Type invariant failed: ' + e.check.refinement,
+          formula: path.and(test.not()),
+        });
+        return this.expr(e.body, scope, path.and(test));
       }
       case 'math': {
         // Classification never coerces its argument. Evaluate it even when
@@ -2086,6 +2094,7 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
         break;
       case 'binding':
         expr(e.value);
+        if (e.check) expr(e.check.expr);
         expr(e.body);
         break;
       case 'index':
