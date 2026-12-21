@@ -13,7 +13,7 @@ export function sample(values: readonly float64[], index: int, gain: float32): f
 }
 ```
 
-Run `pnpm rattlescript build examples/native/samples.rts`. The [same module](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
+Run `pnpm rts build examples/native/samples.rts`. The [same module](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
 
 | Declaration | What RattleScript checks                                                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ The rounded binary64 quotient always equals the rounded real quotient here. An i
 
 On safe integers, `a >> k` and `a >>> k` with an integer literal `k` follow ToInt32 and ToUint32 exactly. JavaScript uses the low five bits of `k`. For example, `-1 >>> 1` is 2147483647, and `2147483648 >> 0` is −2147483648.
 
-Run `pnpm check examples/search.js` for a [binary search](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) using `Math.floor((lo + hi) / 2)` over `readonly number[]`. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+Run `pnpm rts check examples/search.js` for a [binary search](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) using `Math.floor((lo + hi) / 2)` over `readonly number[]`. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
 
 ### Select a default for each function
 
@@ -50,7 +50,7 @@ Native modules have the three type names in scope. In TypeScript, import them wi
 
 ## Numeric types in JavaScript
 
-Use the short names directly in JSDoc. Run `pnpm check examples/sample.js` to verify this [JavaScript example](https://github.com/bhouston/rattlescript/blob/main/examples/sample.js).
+Use the short names directly in JSDoc. Run `pnpm rts check examples/sample.js` to verify this [JavaScript example](https://github.com/bhouston/rattlescript/blob/main/examples/sample.js).
 
 ```js
 /**
@@ -122,9 +122,9 @@ JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-type
 The selected default applies to imported functions too. All modes emit ordinary JavaScript. Use `bigint` for arbitrary-precision integer arithmetic.
 
 ```sh
-pnpm check --float64 examples/float64/clamp.rts examples/float64/reciprocal.js
-pnpm rattlescript build --float64 examples/float64/clamp.rts
-pnpm check --float64 examples/failing/rounding.rts
+pnpm rts check --float64 examples/float64/clamp.rts examples/float64/reciprocal.js
+pnpm rts build --float64 examples/float64/clamp.rts
+pnpm rts check --float64 examples/failing/rounding.rts
 ```
 
 The last command intentionally fails. Adding `0.1` and `0.2` produces `0.30000000000000004`, so the postcondition `result === 0.3` is false.
