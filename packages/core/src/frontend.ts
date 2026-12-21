@@ -752,14 +752,7 @@ function lowerBody(
       }
       const index = expected(node.argumentExpression, scope, 'number');
       return {
-        sort:
-          sort === 'bigint[]'
-            ? 'bigint'
-            : sort === 'float64[]'
-              ? 'float64'
-              : sort === 'float32[]'
-                ? 'float32'
-                : 'number',
+        sort: elementSort(sort),
         expr: { loc, kind: 'index', name, index },
       };
     }
@@ -974,15 +967,32 @@ function lowerBody(
     return value.expr;
   }
 
-  function loop(node: ts.WhileStatement, scope: Scope): Stmt {
-    if (!ts.isBlock(node.statement)) fail(node, 'Unsupported while without a block');
+  function condition(node: ts.Expression, scope: Scope): Expr {
+    inContract = true;
+    loopTest = true;
+    const test = expected(node, scope, 'boolean');
+    loopTest = false;
+    inContract = false;
+    return test;
+  }
+
+  // Every loop form lowers to the same checked while. `head` runs after the
+  // annotations (so invariants cannot see it) and `tail` after the body.
+  // A for...of counter is hidden, so its bounds are always added.
+  function loop(
+    node: ts.IterationStatement,
+    scope: Scope,
+    test: Expr,
+    head: (inner: Scope) => Stmt[] = () => [],
+    tail: Stmt[] = [],
+    counter = false,
+  ): Stmt {
+    if (!ts.isBlock(node.statement))
+      fail(node, `Unsupported ${ts.isWhileStatement(node) ? 'while' : 'for'} without a block`);
     const { statements } = node.statement;
     const invariants: Expr[] = [];
     let decreases: Expr | undefined;
     inContract = true;
-    loopTest = true;
-    const test = expected(node.expression, scope, 'boolean');
-    loopTest = false;
     for (const annotation of statements) {
       if (!ts.isExpressionStatement(annotation) || !ts.isCallExpression(annotation.expression)) break;
       const call = annotation.expression;
@@ -1008,15 +1018,13 @@ function lowerBody(
       fail(first, 'Unsupported loop. Put invariants before decreases');
     inContract = false;
     const inner = new Map(scope);
-    const body = statements.slice(annotations).flatMap((s) => statement(s, inner));
+    const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => statement(s, inner)), ...tail];
     const inferred: { invariant?: string; decreases?: string } = {};
-    if (!invariants.length || !decreases) {
+    if (!invariants.length || !decreases || counter) {
       const candidate = inferLoop(test, scope, body);
       if (!candidate) fail(node, 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)');
-      if (!invariants.length) {
-        invariants.push(candidate.invariant);
-        inferred.invariant = candidate.bounds;
-      }
+      if (!invariants.length) inferred.invariant = candidate.bounds;
+      if (!invariants.length || counter) invariants.push(candidate.invariant);
       if (!decreases) {
         decreases = candidate.decreases;
         inferred.decreases = candidate.distance;
@@ -1025,9 +1033,120 @@ function lowerBody(
     return { kind: 'while', loc: location(node), test, invariants, decreases, inferred, body };
   }
 
+  function declare(name: ts.Identifier, scope: Scope) {
+    if (scope.has(name.text) || scope.has('#record:' + name.text) || objects.has(name.text))
+      fail(name, 'Shadowing is unsupported');
+  }
+
+  // `for (const x of xs)` over a readonly array parameter or const array local reads `xs[k]` for a
+  // counter k from 0 to xs.length. `for (const [i, x] of xs.entries())` names k.
+  function forOf(node: ts.ForOfStatement, scope: Scope): Stmt[] {
+    const loc = location(node);
+    const list = node.initializer;
+    if (
+      node.awaitModifier ||
+      !ts.isVariableDeclarationList(list) ||
+      (list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+      list.declarations.length !== 1
+    )
+      fail(node, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
+    const binding = list.declarations[0]!.name;
+    let source = node.expression;
+    let index: ts.Identifier | undefined;
+    let element: ts.Identifier;
+    if (ts.isArrayBindingPattern(binding)) {
+      const [i, x] = binding.elements;
+      if (
+        binding.elements.length !== 2 ||
+        !i ||
+        !x ||
+        !ts.isBindingElement(i) ||
+        !ts.isBindingElement(x) ||
+        i.dotDotDotToken ||
+        x.dotDotDotToken ||
+        i.initializer ||
+        x.initializer ||
+        !ts.isIdentifier(i.name) ||
+        !ts.isIdentifier(x.name) ||
+        !ts.isCallExpression(source) ||
+        source.arguments.length ||
+        source.questionDotToken ||
+        !ts.isPropertyAccessExpression(source.expression) ||
+        source.expression.questionDotToken ||
+        source.expression.name.text !== 'entries'
+      )
+        fail(binding, 'Expected for (const [i, x] of xs.entries()) over a readonly array');
+      index = i.name;
+      element = x.name;
+      source = source.expression.expression;
+    } else if (ts.isIdentifier(binding)) element = binding;
+    else fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
+    const array = ts.isIdentifier(source) ? scope.get(source.text) : undefined;
+    if (!isArray(array) || !ts.isIdentifier(source))
+      fail(
+        node.expression,
+        'for...of is only supported over a readonly array parameter or const array local. Strings, Maps, Sets and other iterables are unsupported',
+      );
+    const name = source.text;
+    for (const id of index ? [index, element] : [element]) declare(id, scope);
+    if (index?.text === element.text) fail(element, 'Shadowing is unsupported');
+    const k = index?.text ?? element.text + '#index';
+    const kLoc = index ? location(index) : loc;
+    const at = location(element);
+    const counter: Expr = { loc: kLoc, kind: 'var', name: k };
+    const inner = new Map(scope);
+    inner.set(k, 'number');
+    const test: Expr = {
+      loc: location(node.expression),
+      kind: 'binary',
+      op: '<',
+      left: counter,
+      right: { loc: location(source), kind: 'length', name },
+    };
+    const next: Stmt = {
+      loc: kLoc,
+      kind: 'assign',
+      name: k,
+      expr: { loc: kLoc, kind: 'binary', op: '+', left: counter, right: { loc: kLoc, kind: 'literal', value: 1 } },
+    };
+    const read: Stmt = {
+      loc: at,
+      kind: 'const',
+      name: element.text,
+      expr: { loc: at, kind: 'index', name, index: counter },
+    };
+    const head = (body: Scope) => {
+      body.set(element.text, elementSort(array));
+      return [read];
+    };
+    return [
+      { loc: kLoc, kind: 'let', name: k, expr: { loc: kLoc, kind: 'literal', value: 0 } },
+      loop(node, inner, test, head, [next], true),
+    ];
+  }
+
+  // `for (let i = a; test; update) body` is `let i = a; while (test) { body; update }`.
+  // Without break, continue or closures the per-iteration binding is unobservable.
+  function forLoop(node: ts.ForStatement, scope: Scope): Stmt[] {
+    const inner = new Map(scope);
+    const init = node.initializer;
+    if (init && (!ts.isVariableDeclarationList(init) || (init.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Let))
+      fail(init, 'Expected a let declaration in the for initializer');
+    if (!node.condition) fail(node, 'Unsupported for loop without a condition');
+    const start = init ? variables(init, inner, false) : [];
+    const test = condition(node.condition, inner);
+    const update = node.incrementor ? assign(node.incrementor, node.incrementor, inner) : [];
+    if (!update) fail(node.incrementor!, 'Expected an update such as i++, i--, i += c or i -= c');
+    return [...start, loop(node, inner, test, undefined, update)];
+  }
+
   function statement(node: ts.Statement, scope: Scope): Stmt[] {
     const loc = location(node);
-    if (ts.isWhileStatement(node)) return [loop(node, scope)];
+    if (ts.isWhileStatement(node)) return [loop(node, scope, condition(node.expression, scope))];
+    if (ts.isForStatement(node)) return forLoop(node, scope);
+    if (ts.isForOfStatement(node)) return forOf(node, scope);
+    if (ts.isForInStatement(node))
+      fail(node, 'for...in is unsupported. Use for...of over a readonly array or a counted for loop');
     if (ts.isReturnStatement(node)) {
       if (returnsVoid && !node.expression) return [complete(loc)];
       if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
@@ -1057,120 +1176,11 @@ function lowerBody(
       const ghost = proofOnly(node);
       if (ghost && (!ts.isBlock(node.parent) || node.declarationList.declarations.length !== 1))
         fail(node, 'Expected a single ghost const inside a block');
-      const flags = node.declarationList.flags & ts.NodeFlags.BlockScoped;
-      if (flags !== ts.NodeFlags.Const && flags !== ts.NodeFlags.Let)
-        fail(node, 'Only let and const declarations are supported');
-      return node.declarationList.declarations.flatMap((d) => {
-        if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
-        const name = d.name.text;
-        if (scope.has(name) || scope.has('#record:' + name) || objects.has(name)) fail(d, 'Shadowing is unsupported');
-        const array =
-          !ghost && arrayValue(d.initializer, scope, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
-        if (array) {
-          if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
-          scope.set(name, array.sort);
-          return [{ loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
-        }
-        if (ghost) inContract = true;
-        const initial = expression(
-          d.initializer,
-          scope,
-          false,
-          !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
-        );
-        if (initial.expr.kind === 'call' && initial.expr.bind) {
-          scope.set('#record:' + name, 'boolean');
-          bindRecord(d.name, signatures.get(initial.expr.name)!.fn.fields!);
-          return [{ loc: location(d), kind: 'const', name, expr: initial.expr } as Stmt];
-        }
-        const annotation = d.type ?? ts.getJSDocType(d);
-        const sort = annotation
-          ? declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy)
-          : initial.sort;
-        const expr = convert(initial, sort, d);
-        if (ghost) {
-          inContract = false;
-          const binding = checker.getSymbolAtLocation(d.name);
-          if (!binding) fail(d, 'Unbound ghost local');
-          ghosts.add(binding);
-        }
-        scope.set(name, sort);
-        return write(
-          { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr },
-          annotation,
-          name,
-          d,
-        );
-      });
+      return variables(node.declarationList, scope, ghost);
     }
     const update = ts.isExpressionStatement(node) ? node.expression : undefined;
-    const assignment =
-      update &&
-      ts.isBinaryExpression(update) &&
-      (update.operatorToken.kind === ts.SyntaxKind.EqualsToken || compoundOperator(update.operatorToken.kind))
-        ? update
-        : undefined;
-    // `x++`, `++x`, `x--` and `--x` as whole statements desugar to `x = x ± 1`.
-    const step =
-      update &&
-      (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) &&
-      compoundOperator(update.operator)
-        ? update
-        : undefined;
-    if (assignment || step) {
-      const left = assignment ? assignment.left : step!.operand;
-      if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals');
-      const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
-      const sort = scope.get(left.text);
-      if (
-        !sort ||
-        isArray(sort) ||
-        !binding ||
-        (!(
-          ts.isParameter(binding) &&
-          binding.parent === declaration &&
-          !left.text.includes('$') &&
-          sort === 'float64'
-        ) &&
-          (!ts.isVariableDeclaration(binding) ||
-            !ts.isVariableDeclarationList(binding.parent) ||
-            !(binding.parent.flags & ts.NodeFlags.Let)))
-      )
-        fail(left, 'Assignment only supported for let locals');
-      let expr: Expr;
-      if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken) expr = expected(assignment.right, scope, sort);
-      else {
-        // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
-        const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator)!;
-        const one: Typed =
-          sort === 'bigint'
-            ? { sort, expr: { loc, kind: 'literal', value: 1n } }
-            : {
-                sort: float64 && !mixed ? 'float64' : 'number',
-                expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
-              };
-        const right = assignment ? assignment.right : left;
-        const value = scalarBinary(
-          update!,
-          loc,
-          op,
-          left,
-          expression(left, scope),
-          right,
-          assignment ? expression(right, scope) : one,
-          float64,
-          mixed,
-          fail,
-        );
-        expr = convert(value, sort, update!);
-      }
-      return write(
-        { loc, kind: 'assign', name: left.text, expr },
-        binding.type ?? ts.getJSDocType(binding),
-        left.text,
-        node,
-      );
-    }
+    const assigned = update && assign(update, node, scope);
+    if (assigned) return assigned;
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
       if (
@@ -1193,6 +1203,117 @@ function lowerBody(
       }
     }
     return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);
+  }
+
+  function variables(list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
+    const flags = list.flags & ts.NodeFlags.BlockScoped;
+    if (flags !== ts.NodeFlags.Const && flags !== ts.NodeFlags.Let)
+      fail(list, 'Only let and const declarations are supported');
+    return list.declarations.flatMap((d) => {
+      if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
+      const name = d.name.text;
+      declare(d.name, scope);
+      const array =
+        !ghost && arrayValue(d.initializer, scope, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
+      if (array) {
+        if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
+        scope.set(name, array.sort);
+        return [{ loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
+      }
+      if (ghost) inContract = true;
+      const initial = expression(
+        d.initializer,
+        scope,
+        false,
+        !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
+      );
+      if (initial.expr.kind === 'call' && initial.expr.bind) {
+        scope.set('#record:' + name, 'boolean');
+        bindRecord(d.name, signatures.get(initial.expr.name)!.fn.fields!);
+        return [{ loc: location(d), kind: 'const', name, expr: initial.expr } as Stmt];
+      }
+      const annotation = d.type ?? ts.getJSDocType(d);
+      const sort = annotation
+        ? declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy)
+        : initial.sort;
+      const expr = convert(initial, sort, d);
+      if (ghost) {
+        inContract = false;
+        const binding = checker.getSymbolAtLocation(d.name);
+        if (!binding) fail(d, 'Unbound ghost local');
+        ghosts.add(binding);
+      }
+      scope.set(name, sort);
+      return write(
+        { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr },
+        annotation,
+        name,
+        d,
+      );
+    });
+  }
+
+  // Returns undefined when `update` is not an assignment, ++ or -- expression.
+  function assign(update: ts.Expression, node: ts.Node, scope: Scope): Stmt[] | undefined {
+    const loc = location(node);
+    const assignment =
+      ts.isBinaryExpression(update) &&
+      (update.operatorToken.kind === ts.SyntaxKind.EqualsToken || compoundOperator(update.operatorToken.kind))
+        ? update
+        : undefined;
+    // `x++`, `++x`, `x--` and `--x` as whole statements desugar to `x = x ± 1`.
+    const step =
+      (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) && compoundOperator(update.operator)
+        ? update
+        : undefined;
+    if (!assignment && !step) return;
+    const left = assignment ? assignment.left : step!.operand;
+    if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals');
+    const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
+    const sort = scope.get(left.text);
+    if (
+      !sort ||
+      isArray(sort) ||
+      !binding ||
+      (!(ts.isParameter(binding) && binding.parent === declaration && !left.text.includes('$') && sort === 'float64') &&
+        (!ts.isVariableDeclaration(binding) ||
+          !ts.isVariableDeclarationList(binding.parent) ||
+          !(binding.parent.flags & ts.NodeFlags.Let)))
+    )
+      fail(left, 'Assignment only supported for let locals');
+    let expr: Expr;
+    if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken) expr = expected(assignment.right, scope, sort);
+    else {
+      // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
+      const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator)!;
+      const one: Typed =
+        sort === 'bigint'
+          ? { sort, expr: { loc, kind: 'literal', value: 1n } }
+          : {
+              sort: float64 && !mixed ? 'float64' : 'number',
+              expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
+            };
+      const right = assignment ? assignment.right : left;
+      const value = scalarBinary(
+        update!,
+        loc,
+        op,
+        left,
+        expression(left, scope),
+        right,
+        assignment ? expression(right, scope) : one,
+        float64,
+        mixed,
+        fail,
+      );
+      expr = convert(value, sort, update);
+    }
+    return write(
+      { loc, kind: 'assign', name: left.text, expr },
+      binding.type ?? ts.getJSDocType(binding),
+      left.text,
+      node,
+    );
   }
 
   for (const input of fn.params) {
