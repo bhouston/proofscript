@@ -526,9 +526,18 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
   const ref = (name: string): Expr => ({ kind: 'var', name, loc });
   const i = ref(index);
   const modified = new Set<string>();
+  const unsigned = new Set<string>();
   const visit = (items: Stmt[]) => {
     for (const item of items) {
       if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
+      if (
+        item.kind === 'assign' &&
+        item.expr.kind === 'binary' &&
+        item.expr.op === '>>>' &&
+        item.expr.right.kind === 'literal' &&
+        item.expr.right.value === 0
+      )
+        unsigned.add(item.name);
       if (item.kind === 'while') visit(item.body);
       if (item.kind === 'if') {
         visit(item.yes);
@@ -613,6 +622,9 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
   fn.ensures.forEach((post) => collect(post.expr));
   // One template at a time across all locals, so a cap still covers each local.
   const integers = [...modified].filter((v) => scope.get(v) === 'number' || scope.get(v) === 'bigint');
+  // A zero-fill shift by zero yields a uint32. These are only candidates:
+  // Houdini must prove them at entry and after every possible write.
+  for (const v of integers) if (unsigned.has(v)) add(bin('<=', ref(v), num(2 ** 32 - 1, 'number')));
   const booleans = [...modified].filter((v) => scope.get(v) === 'boolean');
   const templates: ((v: string, s: Sort) => Expr | undefined)[] = [
     (v, s) => bin('<=', num(0, s), ref(v)),
