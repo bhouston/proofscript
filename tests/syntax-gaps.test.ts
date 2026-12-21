@@ -16,9 +16,9 @@ function fixture(text: string) {
   writeFileSync(file, "import { decreases, ensures, invariant, requires } from '@rattlescript/core';\n" + text);
   return file;
 }
-// Integer mode unless a test asks for another; undefined selects the default.
-async function check(body: string, numericMode: 'safe-integer' | 'float64' | 'mixed' | undefined = 'safe-integer') {
-  const report = await verify([fixture(body)], numericMode ? { numericMode } : {});
+// Integer mode unless a test asks for another. Mixed is the default mode.
+async function check(body: string, numericMode: 'safe-integer' | 'float64' | 'mixed' = 'safe-integer') {
+  const report = await verify([fixture(body)], { numericMode });
   return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
 }
 
@@ -55,9 +55,10 @@ test('an omitted argument takes its default, and the body holds for every passed
 });
 
 test('a default is checked even when no verified caller omits it', async () => {
-  expect(
-    await check(`export function f(a: number, b = Number.MAX_SAFE_INTEGER + 1): number { return a; }`),
-  ).toEqual({ verified: [], messages: ['Unsafe integer arithmetic'] });
+  expect(await check(`export function f(a: number, b = Number.MAX_SAFE_INTEGER + 1): number { return a; }`)).toEqual({
+    verified: [],
+    messages: ['Unsafe integer arithmetic'],
+  });
   expect(
     await check(
       `function f(a: number, b = 0.5): number { return a + b; }
@@ -70,7 +71,10 @@ test('a default is checked even when no verified caller omits it', async () => {
 
 test('checked exports apply defaults before the argument guards', async () => {
   const file = join(dir, 'defaults.rts');
-  writeFileSync(file, 'const B = 3;\nexport function f(a: number, b: number = B): number\n  requires b > 0 && b < 10 && a >= 0 && a < 10;\n{ return a + b; }\n');
+  writeFileSync(
+    file,
+    'const B = 3;\nexport function f(a: number, b: number = B): number\n  requires b > 0 && b < 10 && a >= 0 && a < 10;\n{ return a + b; }\n',
+  );
   const { outputs, diagnostics } = await compile([file], { checkedExports: true, numericMode: 'safe-integer' });
   expect(diagnostics).toEqual([]);
   const { f } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0].javascript));
@@ -88,10 +92,16 @@ test.each([
     'Parameter defaults must be closed constant',
   ],
   ['export function f(...xs: number[]): number { return 0; }', 'Only simple required parameters'],
-  ['export function f(a: number, b = 1): number { return a; }\nexport function g(): number { return f(1, undefined); }', "Unknown or unsupported variable 'undefined'"],
+  [
+    'export function f(a: number, b = 1): number { return a; }\nexport function g(): number { return f(1, undefined); }',
+    "Unknown or unsupported variable 'undefined'",
+  ],
 ])('rejects %s', async (body, message) => {
   const { messages } = await check(body);
-  expect(messages.some((m) => m.startsWith(message)), messages.join('\n')).toBe(true);
+  expect(
+    messages.some((m) => m.startsWith(message)),
+    messages.join('\n'),
+  ).toBe(true);
 });
 
 test('nullish coalescing on a non-nullable value is that value', async () => {
@@ -104,9 +114,9 @@ test('nullish coalescing on a non-nullable value is that value', async () => {
     await check(`
       export function same(a: number): number { requires(a >= 0 && a <= 9); ensures((r: number) => r === a + 7); return (a ?? 0) + 7; }`),
   ).toEqual({ verified: ['same'], messages: [] });
-  expect((await check('export function f(a: number): number { return (a > 0 ? a : undefined) ?? 0; }')).messages).toEqual([
-    'Nullish coalescing needs a left operand whose type excludes null and undefined',
-  ]);
+  expect(
+    (await check('export function f(a: number): number { return (a > 0 ? a : undefined) ?? 0; }')).messages,
+  ).toEqual(['Nullish coalescing needs a left operand whose type excludes null and undefined']);
 });
 
 test('top-level constants inline their closed initializer in each numeric mode', async () => {
@@ -172,7 +182,10 @@ test('binary64 Math.min and Math.max order zeros and propagate NaN', async () =>
       export function absolute(x: number): number { ensures((r: number) => Number.isNaN(x) || r >= 0); return Math.abs(x); }`,
       'float64',
     ),
-  ).toEqual({ verified: ['maxZero', 'minZero', 'absolute'], messages: ['Postcondition failed', 'Postcondition failed'] });
+  ).toEqual({
+    verified: ['maxZero', 'minZero', 'absolute'],
+    messages: ['Postcondition failed', 'Postcondition failed'],
+  });
 });
 
 test('postconditions read a reassigned parameter at entry', async () => {
@@ -232,11 +245,7 @@ test('a block-scoped local can shadow an outer local, which stays unchanged', as
 
 test('shadowing arrays and loop variables stays rejected', async () => {
   expect(
-    (
-      await check(
-        'export function f(xs: readonly number[]): number { { const xs = [1]; return xs[0]; } }',
-      )
-    ).messages,
+    (await check('export function f(xs: readonly number[]): number { { const xs = [1]; return xs[0]; } }')).messages,
   ).toEqual(['Shadowing is supported only for scalar locals']);
   expect(
     (
@@ -286,5 +295,29 @@ export function ignored(a) {
   expect({ verified: report.verified, messages: report.diagnostics.map((d) => d.message) }).toEqual({
     verified: ['add', 'omitted'],
     messages: ['Postcondition failed'],
+  });
+});
+
+test('the same forms keep binary64 semantics in the default numeric mode', async () => {
+  expect(
+    await check(
+      `
+      const HALF = 0.5;
+      function scale(x: number, k = HALF): number { return x * k; }
+      export function half(x: number): number { ensures((r: number) => Object.is(r, x * 0.5)); return scale(x); }
+      export function whole(x: number): number { ensures((r: number) => Object.is(r, x)); return scale(x); }
+      export function twice(x: number): number {
+        ensures((r: number) => Object.is(r, x + x));
+        x = x + x;
+        { const x = -0; }
+        return x ?? 1;
+      }
+      export function zero(): number { ensures((r: number) => Object.is(r, 0)); return Math.max(-0, 0); }
+      export function nan(x: number): number { ensures((r: number) => r >= 0); return Math.max(x, 0); }`,
+      'mixed',
+    ),
+  ).toEqual({
+    verified: ['scale', 'half', 'twice', 'zero'],
+    messages: ['Postcondition failed', 'Postcondition failed'],
   });
 });

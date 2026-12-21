@@ -121,8 +121,7 @@ function parameterName(param: ts.ParameterDeclaration, defaults = false) {
 type Constants = Set<ts.Declaration>;
 function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): boolean {
   const global = (id: ts.Expression) =>
-    ts.isIdentifier(id) &&
-    !!checker.getSymbolAtLocation(id)?.valueDeclaration?.getSourceFile().hasNoDefaultLib;
+    ts.isIdentifier(id) && !!checker.getSymbolAtLocation(id)?.valueDeclaration?.getSourceFile().hasNoDefaultLib;
   const recurse = (child: ts.Expression) => closed(child, checker, constants);
   if (
     ts.isNumericLiteral(node) ||
@@ -135,8 +134,12 @@ function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constan
     return true;
   if (ts.isParenthesizedExpression(node)) return recurse(node.expression);
   if (ts.isPrefixUnaryExpression(node))
-    return (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.ExclamationToken) && recurse(node.operand);
-  if (ts.isConditionalExpression(node)) return recurse(node.condition) && recurse(node.whenTrue) && recurse(node.whenFalse);
+    return (
+      (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.ExclamationToken) &&
+      recurse(node.operand)
+    );
+  if (ts.isConditionalExpression(node))
+    return recurse(node.condition) && recurse(node.whenTrue) && recurse(node.whenFalse);
   if (ts.isBinaryExpression(node)) {
     const op = node.operatorToken.kind;
     // bigint division and remainder by zero throw.
@@ -156,7 +159,10 @@ function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constan
   }
   if (ts.isIdentifier(node)) {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
-    return !!declaration && (constants.has(declaration) || ((node.text === 'NaN' || node.text === 'Infinity') && global(node)));
+    return (
+      !!declaration &&
+      (constants.has(declaration) || ((node.text === 'NaN' || node.text === 'Infinity') && global(node)))
+    );
   }
   if (ts.isPropertyAccessExpression(node))
     return !node.questionDotToken && ['Math', 'Number'].includes(node.expression.getText()) && global(node.expression);
@@ -888,10 +894,7 @@ function lowerBody(
       // Under strict null checks a left operand of a non-nullable primitive
       // type is the value. The right operand never runs.
       const type = checker.getTypeAtLocation(node.left);
-      if (
-        type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
-        checker.getNonNullableType(type) !== type
-      )
+      if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || checker.getNonNullableType(type) !== type)
         fail(node, 'Nullish coalescing needs a left operand whose type excludes null and undefined');
       return expression(node.left, scope);
     }
@@ -1661,12 +1664,7 @@ function lowerBody(
       );
       expr = convert(value, sort, update);
     }
-    return write(
-      { loc, kind: 'assign', name, expr },
-      binding.type ?? ts.getJSDocType(binding),
-      name,
-      node,
-    );
+    return write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
   }
 
   for (const input of fn.params) {
@@ -1906,10 +1904,17 @@ export function lower(
         for (const param of node.parameters) {
           const id = parameterName(param, true).text;
           if (param.initializer) {
-            if (proofOnly(node) || callbackContext || node.parameters.some((p) => increasingCallback(p.type, checker, !!callbackContext)))
+            if (
+              proofOnly(node) ||
+              callbackContext ||
+              node.parameters.some((p) => increasingCallback(p.type, checker, !!callbackContext))
+            )
               fail(param, 'Defaults are supported only on parameters of first-order executable functions');
             if (!closed(param.initializer, checker, constants))
-              fail(param.initializer, 'Parameter defaults must be closed constant expressions without parameters or calls');
+              fail(
+                param.initializer,
+                'Parameter defaults must be closed constant expressions without parameters or calls',
+              );
           }
           if (names.has(id)) fail(param, 'Duplicate parameter');
           names.add(id);

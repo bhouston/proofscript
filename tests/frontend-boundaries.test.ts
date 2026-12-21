@@ -291,7 +291,10 @@ test.each([
   ],
   ['function f():boolean{return withinUlps(1,1,1);}', 'Expected a binary64 proof context'],
   ['function f():number{return [1,2];}', 'Unsupported expression: ArrayLiteralExpression'],
-  ['function f(xs:readonly number[]):number{const x=0;for(const x of xs){return x;}return x;}', 'Shadowing is unsupported'],
+  [
+    'function f(xs:readonly number[]):number{const x=0;for(const x of xs){return x;}return x;}',
+    'Shadowing is unsupported',
+  ],
 ])('checks restricted expressions and generic context forwarding: %s', (text, message) => {
   const prelude = "import {type GrowingStep,withinUlps} from '@rattlescript/core';";
   expect(lower(...checked(prelude + text)).diagnostics).toEqual([expect.objectContaining({ message })]);
