@@ -1,7 +1,7 @@
 import { errorChecks } from './error-budget.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { isArray, type Diagnostic, type Expr, type Fn, type Location } from './ir.js';
+import { isArray, isCollection, type Diagnostic, type Expr, type Fn, type Location } from './ir.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
@@ -112,7 +112,7 @@ export function guardExports(javascript: string, functions: Fn[], parsed: Parsed
     }
     if (
       node.parameters.length !== fn.params.length ||
-      fn.params.some((p, i) => p.range || p.name !== node.parameters[i].name.getText())
+      fn.params.some((p, i) => p.range || isCollection(p.sort) || p.name !== node.parameters[i].name.getText())
     ) {
       diagnostics.push(error(fn.loc, 'Checked exports require scalar or readonly array parameters'));
       continue;

@@ -14,7 +14,7 @@ import {
 } from './scalar.js';
 import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
 import { dirname, resolve } from 'node:path';
-import { isArray } from './ir.js';
+import { collectionParts, isArray, isCollection, type CollectionSort } from './ir.js';
 import type {
   ArrayMethod,
   ArraySort,
@@ -73,7 +73,11 @@ function primitive(type: ts.Type, node: ts.Node): Sort {
   if (type.flags & ts.TypeFlags.StringLike) return 'string';
   const name = type.aliasSymbol?.name ?? type.getSymbol()?.name;
   let found = name && !name.startsWith('__') ? ', found ' + name : '';
-  if (name === 'Array' || name === 'ReadonlyArray')
+  if (name === 'Map' || name === 'Set' || name === 'ReadonlyMap' || name === 'ReadonlySet')
+    found = ts.isParameter(node)
+      ? ', found ' + name + '. Use ReadonlyMap or ReadonlySet with scalar type arguments'
+      : ', found ' + name + '. Map and Set results are unsupported';
+  else if (name === 'Array' || name === 'ReadonlyArray')
     found = ts.isFunctionDeclaration(node)
       ? ', found an array. Declare array results as readonly number[]'
       : ts.isParameter(node)
@@ -200,8 +204,56 @@ function arraySort(
   }
 }
 
+// `Map<K, V>`, `Set<K>` and their readonly forms with scalar type arguments.
+// Keys compare by SameValueZero, so object keys (compared by identity) are rejected.
+function collectionSort(
+  name: ts.Node,
+  args: readonly ts.TypeNode[] | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): { sort: CollectionSort; readonly: boolean } | undefined {
+  if (!ts.isIdentifier(name)) return;
+  const map = name.text === 'Map' || name.text === 'ReadonlyMap';
+  if (!map && name.text !== 'Set' && name.text !== 'ReadonlySet') return;
+  const binding = checker.getSymbolAtLocation(name)?.declarations?.[0];
+  if (!binding?.getSourceFile().hasNoDefaultLib) return;
+  if (args?.length !== (map ? 2 : 1))
+    fail(
+      name,
+      `Annotate the ${map ? 'key and value types' : 'element type'}, for example ${map ? 'Map<string, number>' : 'Set<string>'}`,
+    );
+  const [key, value] = args.map((a) => {
+    let base: Sort;
+    try {
+      base = primitive(checker.getTypeFromTypeNode(a), a);
+    } catch {
+      return fail(
+        a,
+        'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',
+      );
+    }
+    return declared(base, a, checker, policy);
+  });
+  return { sort: map ? `Map<${key!},${value!}>` : `Set<${key!}>`, readonly: name.text.startsWith('Readonly') };
+}
+
+function annotatedCollection(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) {
+  return type && ts.isTypeReferenceNode(type)
+    ? collectionSort(type.typeName, type.typeArguments, checker, policy)
+    : undefined;
+}
+
 function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, policy: Policy): Param['sort'] {
   const annotation = param.type ?? ts.getJSDocType(param);
+  const collection = annotatedCollection(annotation, checker, policy);
+  if (collection) {
+    if (!collection.readonly)
+      fail(
+        param,
+        'Declare Map and Set parameters as ReadonlyMap or ReadonlySet. The caller may hold another reference',
+      );
+    return collection.sort;
+  }
   return (
     arraySort(annotation, checker, policy) ??
     declared(primitive(checker.getTypeAtLocation(param), param), annotation, checker, policy)
@@ -423,6 +475,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
   // fresh literal that never escapes, so its state can live in the environment.
   const mutated = new Set<ts.Symbol>();
   const mutable = new Set<string>();
+  const collections = new Set<string>();
   (function scan(node: ts.Node) {
     const target =
       ts.isCallExpression(node) &&
@@ -472,7 +525,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     if (fn.spec) fail(type, 'Specifications must use unrefined primitive types');
     const loc = location(at);
     const target = signatures.get(predicate)?.fn.params[0]?.sort;
-    if (!target || isArray(target)) fail(type, 'Invalid refinement parameter');
+    if (!target || isArray(target) || isCollection(target)) fail(type, 'Invalid refinement parameter');
     const actual = declared(primitive(checker.getTypeAtLocation(type), type), type, checker, policy);
     const input = convert({ sort: actual, expr: { kind: 'var', name, loc } }, target, type);
     const expr: Expr = { kind: 'call', name: predicate, args: [input], loc };
@@ -806,6 +859,18 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     const loc = location(node);
     const wantArray = arrayCall;
     arrayCall = false;
+    let inner: ts.Expression = node;
+    while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
+    if (
+      ts.isNonNullExpression(inner) ||
+      (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+    ) {
+      let call = ts.isNonNullExpression(inner) ? inner.expression : inner.left;
+      while (ts.isParenthesizedExpression(call)) call = call.expression;
+      const read =
+        ts.isCallExpression(call) && collectionRead(call, scope, ts.isNonNullExpression(inner) ? null! : inner.right);
+      if (read) return read;
+    }
     const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope), fail);
     if (simple) return simple;
     const string = text(node, scope);
@@ -840,6 +905,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       const sort = scope.get(node.text);
       if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
       if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
+      if (isCollection(sort))
+        fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
       return { sort, expr: { loc, kind: 'var', name: node.text } };
     }
     if (
@@ -848,6 +915,11 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       ts.isIdentifier(node.expression)
     ) {
       const name = node.expression.text;
+      if (isCollection(scope.get(name))) {
+        if (ts.isPropertyAccessExpression(node) && node.name.text === 'size')
+          return { sort: 'number', expr: { kind: 'size', loc, name } };
+        fail(node, 'A Map or Set supports only size, has, get, set, add, delete and clear');
+      }
       const fields = records.get(checker.getSymbolAtLocation(node.expression)!);
       if (fields && ts.isPropertyAccessExpression(node)) {
         const field = fields.find((f) => f.name === node.name.text);
@@ -937,6 +1009,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       const name = receiver.text;
       const method = node.expression.name.text;
       const receiverSort = scope.get(name);
+      if (isCollection(receiverSort)) return collectionRead(node, scope)!;
       if (isArray(receiverSort) && !objects.has(name)) {
         if (method === 'map' || method === 'filter')
           fail(node, 'Bind a ' + method + ' result directly to a const or return it');
@@ -1112,6 +1185,10 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       }
       const args = node.arguments.slice(offset, offset + target.fn.params.length).map((arg, i): Expr => {
         const sort = target.fn.params[i]!.sort;
+        if (isCollection(sort)) {
+          if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort) fail(arg, `Expected a ${sort} binding`);
+          return { loc: location(arg), kind: 'var', name: arg.text };
+        }
         if (isArray(sort)) {
           if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort)
             fail(arg, `Expected a readonly ${sort} parameter identifier`);
@@ -1379,6 +1456,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         inContract = false;
         return [{ kind: 'lemma', expr, loc }];
       }
+      const updated = collectionUpdate(call, scope);
+      if (updated) return updated;
       const pushed = push(call, scope);
       if (pushed) return pushed;
       const method = external(call, scope);
@@ -1403,6 +1482,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       declare(d.name, scope);
       const symbol = checker.getSymbolAtLocation(d.name);
       if (symbol && mutated.has(symbol)) return local(d, scope);
+      const collection = !ghost && newCollection(d, scope);
+      if (collection) return collection;
       const array =
         !ghost && arrayValue(d.initializer, scope, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
       if (array) {
@@ -1441,6 +1522,89 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         d,
       );
     });
+  }
+
+  // `const m = new Map<K, V>()` or `new Set<K>()`: an empty local that only this function can see.
+  function newCollection(d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+    const init = d.initializer!;
+    if (!ts.isNewExpression(init) || !ts.isIdentifier(init.expression)) return;
+    const { text } = init.expression;
+    const global = checker.getSymbolAtLocation(init.expression)?.declarations?.[0]?.getSourceFile().hasNoDefaultLib;
+    if ((text !== 'Map' && text !== 'Set') || !global) return;
+    const declaredType = annotatedCollection(d.type ?? ts.getJSDocType(d), checker, policy);
+    const collection =
+      init.typeArguments || !declaredType
+        ? collectionSort(init.expression, init.typeArguments, checker, policy)!
+        : declaredType;
+    if (declaredType && declaredType.sort !== collection.sort) fail(d, 'Mismatched Map or Set type arguments');
+    if (init.arguments?.length) fail(init, 'Create an empty Map or Set and add entries with set or add');
+    const name = (d.name as ts.Identifier).text;
+    scope.set(name, collection.sort);
+    collections.add(name);
+    const kind = d.parent.flags & ts.NodeFlags.Let ? 'let' : 'const';
+    return [{ loc: location(d), kind, name, expr: { kind: 'collection', loc: location(init), sort: collection.sort } }];
+  }
+
+  // `m.set(k, v)`, `s.add(k)`, `x.delete(k)` and `x.clear()` statements on a local Map or Set.
+  function collectionUpdate(call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
+    const callee = call.expression;
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
+    const name = callee.expression.text;
+    const sort = scope.get(name);
+    if (!isCollection(sort)) return;
+    const method = callee.name.text;
+    const { key, value } = collectionParts(sort);
+    const arity = { set: 2, add: 1, delete: 1, clear: 0 }[method];
+    // Reports iteration and other unsupported methods with a specific message.
+    if (arity === undefined) collectionRead(call, scope);
+    if (arity === undefined || (method === 'set' && !value) || (method === 'add' && value)) return;
+    if (!collections.has(name)) fail(call, 'Only a local Map or Set created with new in this function can be changed');
+    if (call.questionDotToken || callee.questionDotToken || call.arguments.length !== arity)
+      fail(call, `Expected ${name}.${method}(${['key', 'value'].slice(0, arity).join(', ')})`);
+    const [k, v] = call.arguments;
+    const loc = location(call);
+    const expr: Expr = {
+      kind: 'update',
+      loc,
+      name,
+      method: method as 'set',
+      ...(k && { key: expected(k, scope, key) }),
+      ...(v && { value: expected(v, scope, value!) }),
+    };
+    return [{ loc, kind: 'assign', name, expr }];
+  }
+
+  // A Map or Set read: `m.has(k)`, `m.get(k)!` or `m.get(k) ?? fallback`.
+  function collectionRead(node: ts.CallExpression, scope: Scope, fallback?: ts.Expression): Typed | undefined {
+    const callee = node.expression;
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
+    const name = callee.expression.text;
+    const sort = scope.get(name);
+    if (!isCollection(sort)) return;
+    const method = callee.name.text;
+    const { key, value } = collectionParts(sort);
+    const loc = location(node);
+    if (['forEach', 'keys', 'values', 'entries'].includes(method))
+      fail(node, 'Iterating a Map or Set is unsupported because insertion order is not modeled');
+    if (['set', 'add', 'delete', 'clear'].includes(method)) fail(node, `Call ${method} only as a statement`);
+    if (method !== 'has' && (method !== 'get' || !value)) fail(node, 'Unsupported Map or Set method ' + method);
+    if (node.questionDotToken || callee.questionDotToken || node.arguments.length !== 1)
+      fail(node, `Expected ${name}.${method}(key)`);
+    const k = expected(node.arguments[0]!, scope, key);
+    if (method === 'has') return { sort: 'boolean', expr: { kind: 'has', loc, name, key: k } };
+    if (fallback === undefined)
+      fail(
+        node,
+        `${name}.get(key) can be undefined. Write ${name}.get(key)! where ${name}.has(key) holds, or ${name}.get(key) ?? fallback`,
+      );
+    const expr: Expr = {
+      kind: 'get',
+      loc,
+      name,
+      key: k,
+      ...(fallback && { fallback: expected(fallback, scope, value!) }),
+    };
+    return { sort: value!, expr };
   }
 
   // `const r: number[] = []` or `let r = [a, b]` that the body later mutates.
@@ -1526,6 +1690,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
     const sort = scope.get(left.text);
     if (mutable.has(left.text)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
+    if (isCollection(sort)) fail(left, 'A Map or Set cannot be reassigned. Use its update methods');
     if (
       !sort ||
       isArray(sort) ||

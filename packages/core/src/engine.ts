@@ -8,7 +8,7 @@ import * as fp from './float64.js';
 import type { Options, QueryTiming } from './verify.js';
 import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
-import { isArray, type ArraySort } from './ir.js';
+import { collectionParts, isArray, isCollection, type ArraySort, type CollectionSort } from './ir.js';
 import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import { init, type Context, type Bool, type Arith, type Model, type FP, type Seq, type SMTArray } from 'z3-solver';
 import { stringLiteral, stringOperation, showString, type StringTerm } from './strings.js';
@@ -43,7 +43,7 @@ function bounded(term: { sort: string; z: unknown }, path: Bool): Bool {
   return term.sort === 'string' ? path.and((term as StringTerm).z.length().le(Number.MAX_SAFE_INTEGER)) : path;
 }
 
-function display(ctx: Context, model: Model, term: Term): string {
+function display(ctx: Context, model: Model, term: Term | Coll): string {
   if (term.sort === 'string') return showString(ctx, model, term.z);
   if (term.sort === 'number' && term.negativeZero && ctx.isTrue(model.eval(term.negativeZero, true))) return '-0';
   const x = term.z;
@@ -58,6 +58,15 @@ type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool } | IntegerTerm | StringTe
 // so branches merge it and loops forget it like any other local.
 type Cells = { sort: 'cells'; z: Arith; elem: ArraySort; values: SMTArray; signs?: SMTArray };
 const maxLength = 0xffffffff;
+// A Map or Set: which normalized keys are present, their values and the size.
+type Coll = {
+  sort: 'collection';
+  z: Arith;
+  type: CollectionSort;
+  present: SMTArray;
+  values?: SMTArray;
+  signs?: SMTArray;
+};
 type IntegerTerm = fp.IntegerTerm;
 function minusZero(value: IntegerTerm) {
   return value.negativeZero ?? value.z.ctx.Bool.val(false);
@@ -65,7 +74,7 @@ function minusZero(value: IntegerTerm) {
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
 }
-type Env = Map<string, Term | Cells>;
+type Env = Map<string, Term | Cells | Coll>;
 // A dense array value: its length and a pure read for any in-bounds index.
 type ArrayValue = { length: Arith; sort: 'number' | 'bigint' | 'float64' | 'float32'; read: (index: Arith) => Term };
 type Exit = { path: Bool; result: Term; fields?: Term[]; array?: ArrayValue };
@@ -130,8 +139,24 @@ function predicate(term: Term, loc: Location): Bool {
 
 type Jumps = Record<'break' | 'continue', { path: Bool; env: Env; loc: Location }[]>;
 
-function select<T extends Term | Cells>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
-function select(ctx: Context, test: Bool, a: Term | Cells, b: Term | Cells, loc: Location): Term | Cells {
+function select<T extends Term | Cells | Coll>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
+function select(
+  ctx: Context,
+  test: Bool,
+  a: Term | Cells | Coll,
+  b: Term | Cells | Coll,
+  loc: Location,
+): Term | Cells | Coll {
+  if (a.sort === 'collection' && b.sort === 'collection' && a.type === b.type) {
+    const pick = (x?: SMTArray, y?: SMTArray) => x && y && (ctx.If(test, x, y) as SMTArray);
+    return {
+      ...a,
+      z: ctx.If(test, a.z, b.z),
+      present: pick(a.present, b.present)!,
+      values: pick(a.values, b.values),
+      signs: pick(a.signs, b.signs),
+    };
+  }
   if (a.sort === 'boolean' && b.sort === 'boolean') return bool(ctx.If(test, a.z, b.z));
   if (a.sort === 'string' && b.sort === 'string') return { sort: 'string', z: ctx.If(test, a.z, b.z) };
   if (a.sort === 'cells' && b.sort === 'cells' && a.elem === b.elem)
@@ -291,6 +316,59 @@ class Execution {
       values: cells.values.store(index, value.z as Arith),
       signs: cells.signs?.store(index, minusZero(value as IntegerTerm)),
     };
+  }
+
+  private smtSort(sort: Sort) {
+    // oxlint-disable-next-line unicorn/no-array-sort
+    if (sort === 'boolean') return this.ctx.Bool.sort();
+    // oxlint-disable-next-line unicorn/no-array-sort
+    if (sort === 'string') return this.ctx.String.sort();
+    if (sort === 'float64' || sort === 'float32') return this.ctx.Float.sort64();
+    // oxlint-disable-next-line unicorn/no-array-sort
+    return this.ctx.Int.sort();
+  }
+
+  // An arbitrary Map or Set. Every real collection has a safe-integer size
+  // that is zero exactly when no key is present.
+  private freshCollection(type: CollectionSort, name: string): { coll: Coll; facts: Bool } {
+    const { key, value } = collectionParts(type);
+    const domain = this.smtSort(key);
+    const size = this.ctx.Int.const('size' + name);
+    const present = this.ctx.Array.const('present' + name, domain, this.ctx.Bool.sort());
+    const values = value && this.ctx.Array.const('values' + name, domain, this.smtSort(value));
+    const signs = value === 'number' ? this.ctx.Array.const('zeros' + name, domain, this.ctx.Bool.sort()) : undefined;
+    const coll: Coll = { sort: 'collection', z: size, type, present, values, signs };
+    const k = this.ctx.Const('key' + this.fresh++, domain);
+    let facts = size
+      .ge(0)
+      .and(size.le(Number.MAX_SAFE_INTEGER))
+      .and(size.eq(0).eq(this.ctx.ForAll([k], (present.select(k) as Bool).not())));
+    if (key === 'boolean') {
+      const one = (b: boolean) => this.ctx.If(present.select(this.ctx.Bool.val(b)) as Bool, 1, 0);
+      facts = facts.and(size.eq(one(true).add(one(false))));
+    }
+    return { coll, facts };
+  }
+
+  // SameValueZero: -0 and +0 are one key. SMT floating point has a single NaN,
+  // so every NaN is one key too. Safe-integer zero carries its sign separately.
+  private key(value: Term) {
+    if (value.sort !== 'float64') return value.z;
+    return this.ctx.If(value.z.isZero(), this.ctx.Float.val(0, this.ctx.Float.sort64()), value.z);
+  }
+
+  private stored(coll: Coll, key: unknown): Term {
+    const value = collectionParts(coll.type).value!;
+    const raw = coll.values!.select(key as Arith);
+    if (value === 'number') {
+      const z = this.ctx.If(safe(raw as Arith), raw as Arith, this.ctx.Int.val(0));
+      return { sort: 'number', z, negativeZero: z.eq(0).and(coll.signs!.select(key as Arith) as Bool) };
+    }
+    if (value === 'float64' || value === 'float32')
+      return fp.floating(value === 'float32' ? fp.fround(raw as FP) : (raw as FP));
+    if (value === 'boolean') return bool(raw as Bool);
+    if (value === 'string') return { sort: 'string', z: raw as Seq };
+    return { sort: 'bigint', z: raw as Arith };
   }
 
   // Evaluate an inline callback once at a fresh index. Its obligations are
@@ -483,8 +561,12 @@ class Execution {
     // Evaluate all arguments in caller scope before rebinding array names.
     const caller = this.arrays;
     const arrays: typeof caller = new Map();
-    const args = e.args.map((x, i): Term => {
+    const args = e.args.map((x, i): Term | Coll => {
       const param = fn.params[i];
+      if (param && isCollection(param.sort)) {
+        // The callee cannot keep the collection, so it reads the current state.
+        return env.get((x as Extract<Expr, { kind: 'var' }>).name) as Coll;
+      }
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
       const value = local?.sort === 'cells' ? this.view(local) : x.kind === 'var' ? caller.get(x.name) : undefined;
@@ -561,6 +643,49 @@ class Execution {
     throw new Unsupported(loc, 'Expected a local array statement');
   }
 
+  private update(e: Expr, env: Env, path: Bool): Coll {
+    if (e.kind === 'collection') {
+      const { key } = collectionParts(e.sort);
+      const { coll } = this.freshCollection(e.sort, 'new' + this.fresh++);
+      return {
+        ...coll,
+        z: this.ctx.Int.val(0),
+        present: this.ctx.Array.K(this.smtSort(key), this.ctx.Bool.val(false)),
+      };
+    }
+    const update = e as Extract<Expr, { kind: 'update' }>;
+    const coll = env.get(update.name) as Coll;
+    if (update.method === 'clear') {
+      const { key } = collectionParts(coll.type);
+      return {
+        ...coll,
+        z: this.ctx.Int.val(0),
+        present: this.ctx.Array.K(this.smtSort(key), this.ctx.Bool.val(false)),
+      };
+    }
+    // JavaScript evaluates the key, then the value, then updates the entry.
+    const key = this.key(this.expr(update.key!, env, path));
+    const value = update.value && this.expr(update.value, env, path);
+    const had = coll.present.select(key as Arith) as Bool;
+    if (update.method === 'delete') {
+      return {
+        ...coll,
+        z: coll.z.sub(this.ctx.If(had, 1, 0)),
+        present: coll.present.store(key as Arith, this.ctx.Bool.val(false)),
+      };
+    }
+    const z = coll.z.add(this.ctx.If(had, 0, 1));
+    // No engine holds 2^53 entries; this bounds the size as it grows.
+    this.queries.push({ assume: path.implies(z.le(Number.MAX_SAFE_INTEGER)) });
+    const next: Coll = { ...coll, z, present: coll.present.store(key as Arith, this.ctx.Bool.val(true)) };
+    if (!value) return next;
+    return {
+      ...next,
+      values: coll.values!.store(key as Arith, value.z as Arith),
+      signs: coll.signs?.store(key as Arith, minusZero(value as IntegerTerm)),
+    };
+  }
+
   private expr(e: Expr, env: Env, path: Bool): Term {
     const { loc } = e;
     if (--this.remaining < 0) throw new Unsupported(loc, 'Inlining budget exceeded');
@@ -625,7 +750,8 @@ class Execution {
           });
         }
         const value = env.get(e.name);
-        if (!value || value.sort === 'cells') throw new Unsupported(loc, 'Unknown variable ' + e.name);
+        if (!value || value.sort === 'cells' || value.sort === 'collection')
+          throw new Unsupported(loc, 'Unknown variable ' + e.name);
         return value;
       }
       case 'length':
@@ -1044,7 +1170,27 @@ class Execution {
       case 'fresh':
       case 'push':
       case 'store':
+      case 'collection':
+      case 'update':
         throw new Unsupported(loc, 'Expected a local array statement');
+      case 'size':
+        return { sort: 'number', z: (env.get(e.name) as Coll).z };
+      case 'has': {
+        const coll = env.get(e.name) as Coll;
+        return bool(coll.present.select(this.key(evaluate(e.key)) as Arith) as Bool);
+      }
+      case 'get': {
+        const coll = env.get(e.name) as Coll;
+        const key = this.key(evaluate(e.key));
+        const present = coll.present.select(key as Arith) as Bool;
+        const value = this.stored(coll, key);
+        if (!e.fallback) {
+          this.queries.push({ loc, message: 'Map key may be missing', formula: path.and(present.not()) });
+          return value;
+        }
+        // `??` evaluates the fallback only for a missing key.
+        return select(this.ctx, present, value, evaluate(e.fallback, path.and(present.not())), loc);
+      }
     }
   }
 
@@ -1095,6 +1241,12 @@ class Execution {
       const old = env.get(name);
       if (!old) continue;
       const symbol = 'loop' + this.fresh++;
+      if (old.sort === 'collection') {
+        const { coll, facts } = this.freshCollection(old.type, symbol);
+        path = path.and(facts);
+        env.set(name, coll);
+        continue;
+      }
       if (old.sort === 'cells') {
         const cells = this.freshCells(old.elem, symbol, this.ctx.Int.const(symbol));
         path = path.and(cells.z.ge(0)).and(cells.z.le(maxLength));
@@ -1201,6 +1353,10 @@ class Execution {
         env.set(stmt.name, this.mutate(stmt.expr, env, path));
         continue;
       }
+      if ('name' in stmt && (stmt.expr.kind === 'collection' || stmt.expr.kind === 'update')) {
+        env.set(stmt.name, this.update(stmt.expr, env, path));
+        continue;
+      }
       const value = this.expr(stmt.expr, env, path);
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
@@ -1289,7 +1445,7 @@ class Execution {
 
   private invoke(
     fn: Fn,
-    args: Term[],
+    args: (Term | Coll)[],
     path: Bool,
     call?: Location,
   ): { result: Term; output: Term[]; array?: ArrayValue } {
@@ -1312,6 +1468,10 @@ class Execution {
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (isArray(sort)) return;
+      if (arg.sort === 'collection') {
+        env.set(name, arg);
+        return;
+      }
       if (arg.sort !== this.termSort(sort)) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
@@ -1451,8 +1611,13 @@ class Execution {
 
   async check(fn: Fn, goals?: GoalEvidence[], tape?: ProofTape): Promise<Diagnostic | undefined> {
     let path = this.ctx.Bool.val(true);
-    const args = fn.params.map(({ name, sort, range }, i): Term => {
+    const args = fn.params.map(({ name, sort, range }, i): Term | Coll => {
       const symbol = 'p' + i;
+      if (isCollection(sort)) {
+        const { coll, facts } = this.freshCollection(sort, symbol);
+        path = path.and(facts);
+        return coll;
+      }
       if (sort === 'float64' || sort === 'float32') {
         const z = this.ctx.Float.const(symbol, this.ctx.Float.sort64());
         if (sort === 'float32') path = path.and(z.eq(fp.fround(z)));
@@ -1626,7 +1791,7 @@ class Execution {
           try {
             const counterexample = Object.fromEntries(
               fn.params.map(({ name }, i) => [
-                this.arrays.has(name) ? name + '.length' : name,
+                this.arrays.has(name) ? name + '.length' : isCollection(fn.params[i]!.sort) ? name + '.size' : name,
                 display(this.ctx, model, args[i]!),
               ]),
             );
@@ -1711,6 +1876,17 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
       case 'store':
         expr(e.index);
         expr(e.value);
+        break;
+      case 'has':
+        expr(e.key);
+        break;
+      case 'get':
+        expr(e.key);
+        if (e.fallback) expr(e.fallback);
+        break;
+      case 'update':
+        if (e.key) expr(e.key);
+        if (e.value) expr(e.value);
         break;
       case 'call':
         calls.set(e.name, e.loc);
