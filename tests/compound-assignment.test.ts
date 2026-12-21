@@ -16,8 +16,8 @@ function fixture(text: string, ext: string) {
   return file;
 }
 const prelude = "import { ensures, requires } from '@rattlescript/core';\n";
-async function check(body: string, numericMode?: 'float64' | 'mixed', ext = 'ts', queryTimeoutMs?: number) {
-  const report = await verify([fixture((ext === 'ts' ? prelude : '') + body, ext)], { numericMode, queryTimeoutMs });
+async function check(body: string, numericMode?: 'float64' | 'mixed', ext = 'ts') {
+  const report = await verify([fixture((ext === 'ts' ? prelude : '') + body, ext)], numericMode ? { numericMode } : {});
   return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
 }
 
@@ -64,7 +64,6 @@ test('bigint compound updates are exact', async () => {
 });
 
 test('float64 updates keep signed-zero and rounding semantics', async () => {
-  // Binary64 proof that can exceed the default per-query budget on a loaded CI runner (#214).
   const result = await check(
     `
     export function minusZero(a: number): number { ensures((r: number) => Object.is(r, a)); let x = a; x -= 0; return x; }
@@ -72,8 +71,6 @@ test('float64 updates keep signed-zero and rounding semantics', async () => {
     export function increment(a: number): number { ensures((r: number) => r !== a); let x = a; x++; return x; }
     export function parameter(a: number): number { ensures((r: number) => r === a * 0.5 || a !== a); a *= 0.5; return a; }`,
     'float64',
-    'ts',
-    10000,
   );
   // -0 + 0 is +0 and x + 1 === x for large or infinite x, so both of those must fail.
   expect(result).toEqual({
