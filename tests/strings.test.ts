@@ -113,6 +113,14 @@ test.each([
     `export function f(s: string): boolean { let i = 0; while (i < s.length) { if (s[i] !== 'a') return false; i = i + 1; } return true; }`,
   ],
   [
+    'concatenation inside quantifiers and reduce callbacks stays pure',
+    `import { forall } from '@rattlescript/core';
+     export function f(xs: readonly number[], s: string, t: string): string {
+       requires(forall(0, s.length, (i: number) => (s + t)[i] === s[i]));
+       return xs.reduce((a: string, x: number) => a + 'x', '');
+     }`,
+  ],
+  [
     'counted for loops over string indices',
     `export function f(s: string): boolean { for (let i = 0; i < s.length; i++) { if (s[i] !== 'a') return false; } return true; }`,
   ],

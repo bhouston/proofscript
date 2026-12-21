@@ -53,6 +53,6 @@ Strings work in every numeric mode. Lengths and indices are safe integers. In fl
 
 The checker never treats an inconclusive answer as success. Quantified string properties and prefix facts about slices of concatenations, such as `label.startsWith(result.slice(0, -1))`, can exceed the solver budget. Restate them as equalities between slices where possible, as in the example above.
 
-Each modeled string has at most 2<sup>53</sup> - 1 code units. JavaScript throws a `RangeError` before exceeding that limit, so a concatenation is checked only on paths where it succeeds. Actual engines throw at much smaller lengths. As with memory limits, that failure is outside the model.
+Each string has at most 2<sup>53</sup> - 1 code units. JavaScript throws a `RangeError` before exceeding that limit, so a concatenation outside a quantifier or callback is checked only on paths where it succeeds. Actual engines throw at much smaller lengths. As with memory limits, that failure is outside the model.
 
 Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.

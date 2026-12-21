@@ -10,7 +10,7 @@ import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import { isArray, type ArraySort } from './ir.js';
 import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
-import { init, type Context, type Bool, type Arith, type Model, type FP } from 'z3-solver';
+import { init, type Context, type Bool, type Arith, type Model, type FP, type Seq } from 'z3-solver';
 import { stringLiteral, stringOperation, showString, type StringTerm } from './strings.js';
 
 let context: Promise<Context> | undefined;
@@ -196,6 +196,15 @@ class Execution {
   private project(x: FP) {
     const n = this.ctx.ToInt(x.toReal());
     return this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+  }
+
+  // A concatenation throws a RangeError beyond 2^53 - 1 code units, so a
+  // normal path may assume the bound. Quantified bodies and callbacks must
+  // stay assumption-free; omitting the fact there is only weaker.
+  private concat(z: Seq, path: Bool): StringTerm {
+    const result: StringTerm = { sort: 'string', z };
+    if (!this.quantifierDepth) this.queries.push({ assume: path.implies(bounded(result, this.ctx.Bool.val(true))) });
+    return result;
   }
 
   private arithmetic(sort: IntegerTerm['sort'], z: Arith, path: Bool, loc: Location, negativeZero?: Bool): Term {
@@ -617,12 +626,8 @@ class Execution {
               return bool(b.z.lt(a.z));
             case '>=':
               return bool(b.z.le(a.z));
-            case '+': {
-              // Concatenation throws a RangeError beyond 2^53 - 1 code units.
-              const result: StringTerm = { sort: 'string', z: a.z.concat(b.z) };
-              this.queries.push({ assume: path.implies(bounded(result, this.ctx.Bool.val(true))) });
-              return result;
-            }
+            case '+':
+              return this.concat(a.z.concat(b.z), path);
           }
           throw new Unsupported(loc, 'Unsupported string operator ' + e.op);
         }
@@ -861,9 +866,7 @@ class Execution {
         const result = stringOperation(this.ctx, e.method, args, (message, violation) =>
           this.queries.push({ loc, message, formula: path.and(violation) }),
         );
-        if (e.method === 'replace')
-          this.queries.push({ assume: path.implies(bounded(result, this.ctx.Bool.val(true))) });
-        return result;
+        return result.sort === 'string' && e.method === 'replace' ? this.concat(result.z, path) : result;
       }
       case 'external': {
         const result = this.external(e, env, path);
