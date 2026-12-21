@@ -1,7 +1,9 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { annotate } from '../packages/core/src/jsdoc.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-jsdoc-'));
@@ -286,4 +288,53 @@ export function clamp(value: number, min: number, max: number): number {
 `,
   );
   expect(await verify([path])).toEqual({ verified: ['clamp'], diagnostics: [] });
+});
+
+test('a misspelled guarantee fails before verification and correcting it exposes the bug', async () => {
+  const source = `/**
+ * @param {bigint} x
+ * @returns {bigint}
+ * @requires x >= 0n
+ * @ensure result >= 0n
+ */
+export function negate(x) { return -x; }`;
+  const path = fixture(source);
+  expect(await verify([path])).toEqual({
+    verified: [],
+    diagnostics: [{ file: path, line: 5, column: 4, message: 'Unknown contract tag @ensure. Did you mean @ensures?' }],
+  });
+  const cli = spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', path], {
+    encoding: 'utf8',
+  });
+  expect(cli.status).toBe(1);
+  expect(cli.stderr).toContain('Did you mean @ensures?');
+  writeFileSync(path, source.replace('@ensure', '@ensures'));
+  expect((await verify([path])).diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test.each([
+  ['ensure', 'ensures'],
+  ['ensuers', 'ensures'],
+  ['Ensures', 'ensures'],
+  ['require', 'requires'],
+  ['decrease', 'decreases'],
+  ['invariants', 'invariant'],
+])('diagnoses @%s without another contract', async (name, suggestion) => {
+  const path = fixture(`/** @${name} false */ export function sample(){ return true; }`);
+  expect((await verify([path])).diagnostics[0]).toMatchObject({
+    line: 1,
+    column: 5,
+    message: expect.stringContaining('@' + suggestion + '?'),
+  });
+});
+
+test('ignores unrelated custom tags, prose, and string contents', async () => {
+  expect(annotate('strings.js', `const text = '/** @ensure false */';`)).toBeUndefined();
+  const path = fixture(`/**
+ * Use @ensure as an example of a typo.
+ * @required by the caller
+ * @ensure-safe custom metadata
+ */
+export function identity(){ return true; }`);
+  expect(await verify([path])).toEqual({ verified: ['identity'], diagnostics: [] });
 });
