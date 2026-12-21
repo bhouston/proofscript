@@ -1245,7 +1245,11 @@ export function mutationSource(
     if (result instanceof StringToken) throw new Error('String returns are unsupported');
     if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
     // A read-only method may return an object held in a field, never an input.
-    if (!writes && typeof result !== 'string' && (objects.has(result.root) || result.width || result.type?.element))
+    if (
+      !writes &&
+      typeof result !== 'string' &&
+      (objects.has(result.root) || result.width || result.array || result.type?.element)
+    )
       throw new Error('Read-only methods must return a scalar or a field reference');
     if (!voidEntry && !ts.isSetAccessorDeclaration(method)) postScope.set('result', result);
     for (const tag of tags) {
