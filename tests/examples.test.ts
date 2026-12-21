@@ -1,6 +1,8 @@
-import { basename } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { compile, verify } from '../packages/core/src/verify.js';
 
 test('verifies the TypeScript and JSDoc examples together', async () => {
   const report = await verify(['examples/clamp.ts', 'examples/refund.js', 'examples/blend.ts', 'examples/count.js']);
@@ -43,3 +45,50 @@ test('finds reproducible counterexamples for all three buggy programs', async ()
     counterexample: { count: String(Number.MAX_SAFE_INTEGER) },
   });
 }, 30_000);
+
+test('the compiled and JSDoc discounts agree with expected prices on both sides of the cutoff', async () => {
+  const js = 'examples/discount.js';
+  expect(await verify([js])).toEqual({ verified: ['discount'], diagnostics: [] });
+  const { outputs, diagnostics } = await compile(['examples/native/discount.rts']);
+  expect(diagnostics).toEqual([]);
+  const native = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0].javascript));
+  const original = await import('../' + js);
+  for (const discount of [original.discount, native.discount]) {
+    expect(discount(0n, 0n)).toBe(0n);
+    expect(discount(100n, 0n)).toBe(100n);
+    expect(discount(100n, 99n)).toBe(1n);
+    expect(discount(100n, 100n)).toBe(0n);
+    expect(discount(100n, 101n)).toBe(0n);
+  }
+});
+
+test('example guarantees reject incorrect results that still satisfy their range or bounds checks', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-example-mutations-'));
+  try {
+    const files: string[] = [];
+    function mutate(file: string, before: string, after: string) {
+      const source = readFileSync(file, 'utf8');
+      expect(source).toContain(before);
+      const path = join(dir, files.length + '-' + basename(file));
+      writeFileSync(path, source.replace(before, after));
+      files.push(path);
+    }
+    for (const file of ['examples/discount.js', 'examples/native/discount.rts']) {
+      // Leave the original price when the coupon covers it, then isolate each side of the boundary.
+      mutate(file, '? 0n', '? price');
+      mutate(file, '? 0n', '? (coupon === price ? price : 0n)');
+      mutate(file, '? 0n', '? (coupon > price ? price : 0n)');
+      mutate(file, ': price - coupon', ': 0n');
+    }
+    mutate('examples/native/clamp.rts', 'return x;', 'return low;');
+    mutate('examples/lookup.js', 'return samples[index];', 'return samples[0];');
+
+    const { verified, diagnostics } = await verify(files);
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => [basename(d.file), d.message]).toSorted()).toEqual(
+      files.map((file) => [basename(file), 'Postcondition failed']).toSorted(),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

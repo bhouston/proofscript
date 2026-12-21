@@ -13,7 +13,7 @@ Write contracts in **JSDoc** on existing JavaScript or write **RattleScript modu
 
 From a checkout with Node.js 26 and pnpm 12.16.1, run `pnpm install --frozen-lockfile` and `pnpm build`.
 
-Both examples apply a coupon to a price in cents. The caller supplies nonnegative values (`requires`). The function promises to stay within the original price range and subtract the exact coupon amount when the coupon is smaller than the price (`ensures`).
+Both examples apply a coupon to a price in cents. The caller supplies nonnegative values (`requires`). The function promises to subtract the exact coupon amount when it is smaller than the price and return zero when it covers the price (`ensures`).
 
 ## JavaScript with JSDoc
 
@@ -28,6 +28,7 @@ Add tags to [discount.js](examples/discount.js). The comments leave runtime beha
  * @requires price >= 0n && coupon >= 0n
  * @ensures result >= 0n && result <= price
  * @ensures coupon >= price || result + coupon === price
+ * @ensures coupon < price || result === 0n
  */
 export function discount(price, coupon) {
   return coupon >= price ? 0n : price - coupon;
@@ -47,6 +48,7 @@ export function discount(price: bigint, coupon: bigint): bigint
   requires price >= 0n && coupon >= 0n;
   ensures result >= 0n && result <= price;
   ensures coupon >= price || result + coupon === price;
+  ensures coupon < price || result === 0n;
 {
   return coupon >= price ? 0n : price - coupon;
 }
