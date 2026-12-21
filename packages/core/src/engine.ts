@@ -1497,7 +1497,8 @@ class Execution {
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (isArray(sort)) return;
-      if (!isCollection(sort) && arg.sort !== this.termSort(sort)) throw new Unsupported(loc, 'Incorrect argument type for ' + name);
+      if (!isCollection(sort) && arg.sort !== this.termSort(sort))
+        throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
     path = this.preconditions(fn, env, path, call);

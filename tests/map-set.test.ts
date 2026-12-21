@@ -108,6 +108,22 @@ export function annotated(k: string): int
   return m.size;
 }
 
+export function branches(k: string, c: boolean): bigint
+  ensures c ? result === 2n : result === 0n;
+{
+  const m = new Map<string, bigint>();
+  if (c) m.set(k, 2n);
+  return m.get(k) ?? 0n;
+}
+
+export function floats(m: ReadonlyMap<string, number>, k: string): boolean
+  requires m.has(k);
+  ensures result;
+{
+  const x = m.get(k)!;
+  return Object.is(x, m.get(k)!);
+}
+
 export function widened(m: ReadonlyMap<number, string>, i: int): boolean
   requires m.has(i);
   ensures result;
@@ -154,10 +170,12 @@ export function caller(k: string, v: int): int
   expect(report.verified.toSorted()).toEqual([
     'annotated',
     'booleans',
+    'branches',
     'caller',
     'counts',
     'deletes',
     'exactSize',
+    'floats',
     'integerZeros',
     'lookup',
     'present',
@@ -171,6 +189,16 @@ export function caller(k: string, v: int): int
   m.set(0 / 0, 'c');
   expect([m.has(0), m.get(0), m.get(NaN), m.size]).toEqual([true, 'a', 'c', 2]);
 }, 120_000);
+
+test('checked exports reject Map and Set parameters', async () => {
+  const report = await compile(
+    [write('export function f(m: ReadonlyMap<string, int>, k: string): boolean { return m.has(k); }')],
+    { ...budget, checkedExports: true },
+  );
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Checked exports require scalar or readonly array parameters',
+  ]);
+}, 60_000);
 
 test('JavaScript can build a Set annotated with JSDoc', async () => {
   const report = await check(
@@ -302,6 +330,21 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
     [
       'export function f(): int { let m = new Map<string, int>(); m = new Map<string, int>(); return m.size; }',
       'cannot be reassigned',
+    ],
+    ["export function f(m: ReadonlyMap<string, int>): int { return m['size']; }", 'supports only size, has, get'],
+    ['export function f(m: ReadonlyMap<string, int>, k: string): int { m.has(k); return 0; }', 'Unsupported statement'],
+    ['export function f(x: int): int { return x!; }', 'Unsupported expression'],
+    [
+      'export function f(m: ReadonlyMap<string, int>, k: string): int { return m?.get(k) ?? 0; }',
+      'Expected m.get(key)',
+    ],
+    [
+      'export function f(k: string): int { const m = new Map<string, int>(); m?.set(k, 1); return 0; }',
+      'Expected m.set(key, value)',
+    ],
+    [
+      'function g(m: ReadonlyMap<string, int>): int { return m.size; }\nexport function f(): int { return g(new Map<string, int>()); }',
+      'Expected a Map<string,number> binding',
     ],
     [
       'export function f(): int { const m: Map<string, number> = new Map<string, int>(); return m.size; }',

@@ -212,11 +212,10 @@ function collectionSort(
   checker: ts.TypeChecker,
   policy: Policy,
 ): { sort: CollectionSort; readonly: boolean } | undefined {
-  if (!ts.isIdentifier(name)) return;
-  const map = name.text === 'Map' || name.text === 'ReadonlyMap';
-  if (!map && name.text !== 'Set' && name.text !== 'ReadonlySet') return;
+  const text = ts.isIdentifier(name) ? name.text : '';
+  const map = text === 'Map' || text === 'ReadonlyMap';
   const binding = checker.getSymbolAtLocation(name)?.declarations?.[0];
-  if (!binding?.getSourceFile().hasNoDefaultLib) return;
+  if ((!map && text !== 'Set' && text !== 'ReadonlySet') || !binding?.getSourceFile().hasNoDefaultLib) return;
   if (args?.length !== (map ? 2 : 1))
     fail(
       name,
@@ -234,7 +233,7 @@ function collectionSort(
     }
     return declared(base, a, checker, policy);
   });
-  return { sort: map ? `Map<${key!},${value!}>` : `Set<${key!}>`, readonly: name.text.startsWith('Readonly') };
+  return { sort: map ? `Map<${key!},${value!}>` : `Set<${key!}>`, readonly: text.startsWith('Readonly') };
 }
 
 function annotatedCollection(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) {
@@ -865,8 +864,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       ts.isNonNullExpression(inner) ||
       (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
     ) {
-      let call = ts.isNonNullExpression(inner) ? inner.expression : inner.left;
-      while (ts.isParenthesizedExpression(call)) call = call.expression;
+      const call = ts.isNonNullExpression(inner) ? inner.expression : inner.left;
       const read =
         ts.isCallExpression(call) && collectionRead(call, scope, ts.isNonNullExpression(inner) ? null! : inner.right);
       if (read) return read;
