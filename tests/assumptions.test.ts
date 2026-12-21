@@ -30,7 +30,7 @@ test('lists only used decoding methods and their source declarations', () => {
       name: 'readUInt24LE',
       file: expect.stringMatching(/buffer\.rts$/),
       line: 2,
-      numericMode: 'safe-integer',
+      numericMode: 'mixed',
       trusted: [
         { name: 'Buffer.[index]', declaration: expect.stringContaining('readonly [index: number]: uint8') },
         { name: 'Buffer.length' },

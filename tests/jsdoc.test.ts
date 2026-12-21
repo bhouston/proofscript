@@ -36,7 +36,7 @@ export function identity(x) { return x; }`);
 });
 
 test('remaps executable expressions on the same line after injected contracts', async () => {
-  const path = fixture(`/** @param {number} x
+  const path = fixture(`/** @param {int} x
  * @ensures result > x
  */
 export function next(x) { return x + 1; }`);

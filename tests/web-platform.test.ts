@@ -11,7 +11,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(source: string, pack: string) {
   const file = join(dir, 'test.rts');
   writeFileSync(file, source);
-  return verify([file], { contracts: [pack] });
+  return verify([file], { numericMode: 'safe-integer', contracts: [pack] });
 }
 
 async function load(example: string, pack: string) {

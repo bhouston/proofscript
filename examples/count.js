@@ -3,7 +3,7 @@ import { invariant } from '@rattlescript/core';
 /**
  * Count the positive amounts.
  * @param {readonly bigint[]} amounts
- * @returns {number}
+ * @returns {int}
  * @ensures 0 <= result && result <= amounts.length
  */
 export function countPositive(amounts) {
@@ -17,8 +17,8 @@ export function countPositive(amounts) {
 
 /**
  * Return the index of the first zero sample, or -1 when there is none.
- * @param {readonly number[]} samples
- * @returns {number}
+ * @param {readonly int[]} samples
+ * @returns {int}
  * @ensures result === -1 || (0 <= result && result < samples.length && samples[result] === 0)
  */
 export function firstZero(samples) {

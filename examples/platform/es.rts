@@ -1,5 +1,5 @@
 // Read the last signed PCM sample in a view and limit it to a symmetric peak.
-export function limitedSample(view: DataView, peak: number, littleEndian: boolean): number
+export function limitedSample(view: DataView, peak: int, littleEndian: boolean): int
   requires view.byteLength >= 2;
   requires 0 <= peak && peak <= 32767;
   ensures -peak <= result && result <= peak;
