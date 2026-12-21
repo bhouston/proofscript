@@ -87,12 +87,13 @@ export class Scratch {
       };
       if (escapes(file)) throw new Error('Scratch objects cannot escape through a return or module alias');
       const type = { file, name: value.expression.text };
-      methods.resolve(type);
+      const cls = methods.resolve(type);
+      if (fixed) checkFixed(cls, fixed, decl);
       const root = 'scratch$$' + this.objects.size;
       const ref = { root, type };
       this.objects.set(id, ref);
       const cells = new Map<string, string>();
-      // @fixed asserts that these private fields retain the constructor arguments.
+      // checkFixed proved that these private fields keep the constructor arguments.
       if (fixed) {
         value.arguments!.forEach((n, i) => {
           if (!ts.isNumericLiteral(n)) throw new Error('Expected literal @fixed arguments');
@@ -118,4 +119,97 @@ export class Scratch {
     if (guard) throw new Error('Conditional scratch writes are unsupported');
     this.values.get(root)!.set(key, value);
   }
+}
+
+const isThis = (n: ts.Node) => n.kind === ts.SyntaxKind.ThisKeyword;
+
+// `@fixed` cells are sound only if construction stores each literal argument
+// unchanged and no module code writes or leaks the constant (#209).
+function checkFixed(cls: ts.ClassDeclaration, fixed: string[], decl: ts.VariableDeclaration) {
+  // The constructor must be exactly `this.f_i = p_i;` per named field. A
+  // default never runs because every argument is a literal.
+  const ctors = cls.members.filter(ts.isConstructorDeclaration);
+  const ctor = ctors[0];
+  const params = ctor?.parameters ?? [];
+  const stores = ctor?.body?.statements ?? [];
+  const stored = (s: ts.Statement, i: number) =>
+    ts.isExpressionStatement(s) &&
+    ts.isBinaryExpression(s.expression) &&
+    s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isPropertyAccessExpression(s.expression.left) &&
+    isThis(s.expression.left.expression) &&
+    s.expression.left.name.text === fixed[i] &&
+    ts.isIdentifier(s.expression.right) &&
+    s.expression.right.text === params[i]?.name.getText();
+  // Members that run during class definition or construction must not
+  // intercept the stores. A static block may only set prototype flags.
+  const inert = (m: ts.ClassElement) =>
+    ts.isMethodDeclaration(m) ||
+    ts.isConstructorDeclaration(m) ||
+    (ts.isClassStaticBlockDeclaration(m) &&
+      m.body.statements.every(
+        (s) =>
+          ts.isExpressionStatement(s) &&
+          ts.isBinaryExpression(s.expression) &&
+          s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(s.expression.left) &&
+          ts.isPropertyAccessExpression(s.expression.left.expression) &&
+          isThis(s.expression.left.expression.expression) &&
+          s.expression.left.expression.name.text === 'prototype' &&
+          !fixed.includes(s.expression.left.name.text) &&
+          (s.expression.right.kind === ts.SyntaxKind.TrueKeyword ||
+            s.expression.right.kind === ts.SyntaxKind.FalseKeyword),
+      ));
+  if (
+    cls.heritageClauses?.length ||
+    ctors.length !== 1 ||
+    params.length !== fixed.length ||
+    params.some((p) => p.dotDotDotToken || !ts.isIdentifier(p.name)) ||
+    stores.length !== fixed.length ||
+    !stores.every(stored) ||
+    !cls.members.every(inert)
+  )
+    throw new Error('A @fixed class constructor must store each argument unchanged in its named field, in order');
+
+  // Other code may only read a field or pass the constant to a `this` method
+  // inside a function. Callee writes are checked on verified call paths.
+  const name = decl.name.getText();
+  const use = (id: ts.Identifier) => {
+    const p = id.parent;
+    if (
+      ts.isPropertyAccessExpression(p) &&
+      p.expression === id &&
+      !ts.isCallExpression(p.parent) &&
+      !(
+        ts.isBinaryExpression(p.parent) &&
+        p.parent.left === p &&
+        p.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        p.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      ) &&
+      !ts.isPrefixUnaryExpression(p.parent) &&
+      !ts.isPostfixUnaryExpression(p.parent) &&
+      !ts.isDeleteExpression(p.parent)
+    )
+      return true;
+    return (
+      ts.isCallExpression(p) &&
+      p.arguments.includes(id) &&
+      ts.isPropertyAccessExpression(p.expression) &&
+      (isThis(p.expression.expression) ||
+        (ts.isPropertyAccessExpression(p.expression.expression) && isThis(p.expression.expression.expression)))
+    );
+  };
+  const visit = (n: ts.Node, inFunction: boolean): void => {
+    if (
+      ts.isIdentifier(n) &&
+      n.text === name &&
+      n !== decl.name &&
+      !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) &&
+      !(ts.isPropertyAssignment(n.parent) && n.parent.name === n) &&
+      !(inFunction && use(n))
+    )
+      throw new Error('A @fixed constant may only be read or passed to a this method inside a function');
+    ts.forEachChild(n, (c) => visit(c, inFunction || ts.isFunctionLike(n)));
+  };
+  visit(decl.getSourceFile(), false);
 }
