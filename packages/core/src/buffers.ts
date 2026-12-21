@@ -468,7 +468,9 @@ export function bufferSource(
     if (ts.isClassDeclaration(owner) && owner.name) {
       const ref = { file: method.getSourceFile(), name: owner.name.text };
       for (const key of [...(direct ? [] : keys), ...disabled]) {
-        if (typeof methods.field(ref, key.split('$')[0]!) === 'string')
+        const type = methods.field(ref, key.split('$')[0]!);
+        // A disabled flag may be declared as the boolean it is.
+        if (typeof type === 'string' && !(type === 'boolean' && disabled.has(key)))
           fail('A buffer or flag cannot be a numeric field');
       }
     }
