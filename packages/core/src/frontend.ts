@@ -848,6 +848,7 @@ function lowerBody(
   // Inside an inline array callback. Only pure expressions are admitted.
   let inCallback = false;
   let callbackLocals = new Map<ts.Symbol, Typed>();
+  let callbackDeclared = new Set<ts.Symbol>();
   const identifiers = new Set<string>();
   (function collectIdentifiers(node: ts.Node) {
     if (ts.isIdentifier(node)) identifiers.add(node.text);
@@ -1114,6 +1115,16 @@ function lowerBody(
     for (const callbackStatement of callbackStatements ?? body.statements) count(callbackStatement);
     if (complexity > 8) fail(body, 'Array callback has too many branches');
     const initial = callbackLocals;
+    const declaredBefore = callbackDeclared;
+    callbackDeclared = new Set(declaredBefore);
+    function collectLocals(node: ts.Node) {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+        const symbol = checker.getSymbolAtLocation(node.name);
+        if (symbol) callbackDeclared.add(symbol);
+      }
+      ts.forEachChild(node, collectLocals);
+    }
+    for (const callbackStatement of callbackStatements ?? body.statements) collectLocals(callbackStatement);
     function lowerCallback(items: readonly ts.Statement[], locals: Map<ts.Symbol, Typed>): Typed {
       const [first, ...rest] = items;
       if (!first) return fail(body, 'Array callback must return a value on every path');
@@ -1147,8 +1158,16 @@ function lowerBody(
           const d = bindings[index]!;
           if (!ts.isIdentifier(d.name) || !d.initializer)
             return fail(d, 'Array callback locals need a simple const initializer');
-          if (scope.has(d.name.text) || objects.has(d.name.text))
-            return fail(d, 'Array callback locals cannot shadow an outer binding');
+          const shadowName = d.name.text;
+          const outer = scope.get(shadowName);
+          if (
+            isArray(outer) ||
+            isCollection(outer) ||
+            objects.has(shadowName) ||
+            scope.has('#record:' + shadowName) ||
+            fn.records?.some((entry) => entry.name === shadowName)
+          )
+            return fail(d, 'Array callback locals cannot shadow an outer array, collection or record');
           callbackLocals = env;
           let value = expression(d.initializer, scope);
           const annotation = d.type ?? ts.getJSDocType(d);
@@ -1187,6 +1206,7 @@ function lowerBody(
       return lowerCallback(callbackStatements ?? body.statements, new Map(initial));
     } finally {
       callbackLocals = initial;
+      callbackDeclared = declaredBefore;
     }
   }
 
@@ -1443,6 +1463,7 @@ function lowerBody(
         : checker.getSymbolAtLocation(node);
       const callbackLocal = binding && callbackLocals.get(binding);
       if (callbackLocal) return callbackLocal;
+      if (binding && callbackDeclared.has(binding)) fail(node, 'Callback local used before its declaration');
       if (binding && ghosts.has(binding) && !proofContext()) fail(node, 'Ghost values cannot affect executable code');
       const value = binding?.valueDeclaration;
       if (value && constants.has(value)) return expression((value as ts.VariableDeclaration).initializer!, new Map());
