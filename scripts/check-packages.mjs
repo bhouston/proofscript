@@ -53,10 +53,10 @@ try {
   const cli = manifest('cli');
   assert.equal(cli.version, core.version);
   assert.equal(cli.dependencies['@rattlescript/core'], core.version);
-  const bin = join(cwd, 'node_modules/.bin/rattlescript');
+  const bin = join(cwd, 'node_modules/.bin/rts');
   assert.equal(run(bin, ['--version']).trim(), core.version);
   assert.deepEqual(JSON.parse(run(bin, ['check', '--json', 'discount.js'])).verified, ['discount']);
-  assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['rattlescript build']);
+  assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['rts build']);
   console.log('Verified both packed packages at version ' + core.version);
 } finally {
   rmSync(cwd, { recursive: true, force: true });

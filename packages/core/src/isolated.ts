@@ -309,8 +309,16 @@ export function isolate(
     return error(0, (e as Error).message);
   }
   const pieces: Piece[] = [];
+  // Some projections turn postconditions into assertions. Retain the source
+  // tags so reporting counts clauses, even for methods with several exits.
+  const isolatedTags = new Map<string, ts.JSDocTag[]>();
   function contracts(node: ts.Node) {
     const tags = ts.getJSDocTags(node).filter((tag) => unbound.has(tag.getStart()));
+    if (ts.isFunctionDeclaration(node) && node.name) isolatedTags.set(node.name.text, tags);
+    if (ts.isClassDeclaration(node.parent) && node.parent.name && ts.isClassElement(node)) {
+      const prefix = ts.isGetAccessorDeclaration(node) ? 'get$' : ts.isSetAccessorDeclaration(node) ? 'set$' : '';
+      isolatedTags.set(node.parent.name.text + '$' + prefix + (node.name?.getText() ?? 'constructor'), tags);
+    }
     for (const tag of tags) {
       if (!ts.isMethodDeclaration(node) && ['reads', 'writes', 'preserves'].includes(tag.tagName.text)) continue;
       unbound.delete(tag.getStart());
@@ -489,5 +497,5 @@ export function isolate(
     return d;
   }
   if ('message' in parsed) return original(parsed);
-  return { ...parsed, original: (d) => original(parsed.original(d)) };
+  return { ...parsed, isolatedTags, original: (d) => original(parsed.original(d)) };
 }
