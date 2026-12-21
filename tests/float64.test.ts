@@ -417,7 +417,7 @@ test('propagates bounds through clamping and alternative returns without droppin
 });
 
 test('square root guards can discharge repeated predicates but still expose real counterexamples', async () => {
-  const file = fixture(`
+  const report = await check(`
     function guarded(x: number, y: number): number
       requires Number.isFinite(x) && Number.isFinite(y);
       ensures result >= 0;
@@ -431,20 +431,18 @@ test('square root guards can discharge repeated predicates but still expose real
       ensures result > 0;
     { return Math.sqrt(x); }
   `);
-  const report = await verify([file], { ...options, queryTimeoutMs: 10000 });
   expect(report.verified).toEqual(['guarded']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });
 
 test('absolute value preserves a two-sided unit bound but requires both sides', async () => {
-  const file = fixture(`
+  const report = await check(`
     function angle(a: number, b: number, c: number, d: number): number
       requires !Number.isNaN(a * b + c * d);
       ensures Object.is(result, Math.acos(Math.abs(Math.max(-1, Math.min(1, a * b + c * d)))));
     { return Math.acos(Math.abs(Math.max(-1, Math.min(1, a * b + c * d)))); }
     function wrong(): number ensures result <= 1; { return Math.abs(Math.min(1, -2)); }
   `);
-  const report = await verify([file], { ...options, queryTimeoutMs: 10000 });
   expect(report.verified).toEqual(['angle']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { $result: '2' } }]);
 });

@@ -272,8 +272,7 @@ test('mixed functions retain integer method bounds and floating-point static res
     { return Math.sqrt(b.readUIntLE(i, 2)); }
   `,
   );
-  // The mixed integer-to-float proof can exceed the default 3s under parallel CI load.
-  expect(await verify([file], { contracts: ['es', 'node'], queryTimeoutMs: 10000 })).toEqual({
+  expect(await verify([file], { contracts: ['es', 'node'] })).toEqual({
     verified: ['rootOfValue'],
     diagnostics: [],
   });
