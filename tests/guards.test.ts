@@ -190,6 +190,11 @@ test('guard emission preserves a folded negative zero and rejects proof-only tol
   expect(guardExports(javascript, [{ ...fn, requires: [tolerance] }], parsed).diagnostics).toMatchObject([
     { message: 'Unsupported precondition in checked export accept' },
   ]);
+  const proofOnly: Expr = { kind: 'call', name: 'finite', args: [input], loc };
+  const binding: Expr = { kind: 'binding', name: 'local', value: proofOnly, body: input, loc };
+  expect(guardExports(javascript, [{ ...fn, requires: [binding] }], parsed).diagnostics).toMatchObject([
+    { message: 'Unsupported precondition in checked export accept' },
+  ]);
 });
 
 test('checked export guards execute lowered callback bindings with branches and collision-free names', async () => {

@@ -388,6 +388,45 @@ test('callback local refinements are checked on every reachable element', async 
   }
 }, 30_000);
 
+test('callback blocks reject unsupported control flow and bindings', async () => {
+  const cases: [string, string][] = [
+    ['if (x > 0n) return true;', 'Array callback must return a value on every path'],
+    ['const { length } = xs; return true;', 'Array callback locals need a simple const initializer'],
+    [
+      'const n: string = "x"; return true;',
+      'Array callback locals support only primitive number, bigint or boolean annotations',
+    ],
+    ['const n = "x"; return true;', 'Array callback locals must be numeric or boolean'],
+    ['const xs = 1n; return true;', 'Array callback locals cannot shadow an outer binding'],
+    ['let y = x; return true;', 'Array callbacks support only const declarations, if statements and returns'],
+    ['while (x > 0n) {} return true;', 'Array callbacks support only const declarations, if statements and returns'],
+    ['if (x > 0n) return true; else return 1n;', 'Expected boolean, got bigint'],
+    [Array(9).fill('if (x > 0n) return true;').join(' ') + ' return false;', 'Array callback has too many branches'],
+  ];
+  for (const [body, message] of cases) {
+    expect(
+      await messagesTs(`export function f(xs: readonly bigint[]): boolean {
+      return xs.every(x => { ${body} });
+    }`),
+      body,
+    ).toEqual([message]);
+  }
+}, 30_000);
+
+test('callback branches combine integer and floating results', async () => {
+  const file = write(
+    `
+    import { type float64 } from '@rattlescript/core';
+    export function f(xs: readonly float64[]): readonly float64[] {
+      return xs.map(x => { if (x > 0) return 1; else return x; });
+    }`,
+    'ts',
+  );
+  const report = await verify([file], { numericMode: 'mixed' });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['f']);
+});
+
 test('rejects callbacks outside the pure inline subset', async () => {
   const cases: [string, string][] = [
     ['xs.every(pos)', 'Expected every((x) => e) or every((x, i) => e) with one inline arrow and no thisArg'],
