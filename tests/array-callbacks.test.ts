@@ -13,7 +13,8 @@ function write(source: string, extension = 'rts') {
   writeFileSync(file, source);
   return file;
 }
-const check = (source: string, extension = 'rts') => verify([write(source, extension)]);
+const check = (source: string, extension = 'rts') =>
+  verify([write(source, extension)], { numericMode: 'safe-integer' });
 const messages = async (source: string) => (await check(source)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
 
@@ -109,7 +110,7 @@ test('proves every, some, findIndex and map against exact quantified specificati
 }, 60_000);
 
 test('runs the emitted code on random inputs and agrees with each guarantee', async () => {
-  const report = await compile([write(positive)]);
+  const report = await compile([write(positive)], { numericMode: 'safe-integer' });
   expect(report.diagnostics).toEqual([]);
   // Contracts are erased. The callbacks ship unchanged.
   expect(report.outputs[0].javascript).toContain('return xs.every(x => x > 0);');
@@ -322,7 +323,7 @@ export function inc(xs: readonly number[]): readonly number[] {
   ensures result.every((y, i) => y === xs[i] * k);
 { return xs.map(x => x * k); }`),
     ],
-    { checkedExports: true },
+    { numericMode: 'safe-integer', checkedExports: true },
   );
   expect(built.diagnostics).toEqual([]);
   const { javascript } = built.outputs[0];

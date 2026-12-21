@@ -58,10 +58,10 @@ test('respects mixed numeric modes and rejects holes and accessors without invok
 
 test('one public call scans an array once even when a private helper runs inside a loop', async () => {
   const file = fixture(`
-    function item(xs: readonly number[], i: number): number
+    function item(xs: readonly int[], i: int): int
       requires 0 <= i && i < xs.length;
     { return xs[i]; }
-    export function last(xs: readonly number[]): number {
+    export function last(xs: readonly int[]): int {
       let i = 0;
       let value = 0;
       while(i < xs.length) {
