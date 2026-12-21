@@ -56,6 +56,7 @@ function predicate(e: Expr): string | undefined {
     case 'string': {
       const [receiver, ...args] = e.args.map(predicate);
       if (!receiver || args.includes(undefined)) return;
+      if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
       return `${receiver}.${e.method}(${args.join(', ')})`;

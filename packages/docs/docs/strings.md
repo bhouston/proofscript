@@ -33,7 +33,8 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | Operation                                        | What RattleScript checks                                                                                       |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
 | `===`, `!==`, `<`, `<=`, `>`, `>=`               | Equality and code-unit order. `==` and `!=` between two strings mean `===` and `!==`.                          |
-| `a + b`, `s += t`, `` `x${s}` ``                 | Concatenation. Every operand and template part must be a string.                                               |
+| `a + b`, `s += t`, `` `x${s}` ``                 | Concatenation. A number or bigint operand or template part is converted with `String(n)`.                      |
+| `String(n)`                                      | Exact decimal for a safe integer or bigint. See [numbers to strings](#convert-integers-to-strings).            |
 | `s.length`                                       | The number of code units.                                                                                      |
 | `s[i]`                                           | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise. |
 | `s.charAt(i)`                                    | The code unit at `i`, or `""` out of range.                                                                    |
@@ -45,7 +46,23 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.substring(start, end?)`                       | Positions clamp to `0..s.length` and swap when reversed.                                                       |
 | `s.replace(pattern, "literal")`                  | Replaces the first occurrence of a string pattern. An empty pattern prepends the replacement.                  |
 
-Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `at`, `lastIndexOf`, `codePointAt`, `toUpperCase`, `toLowerCase`, `trim`, `padStart`, `padEnd`, `repeat`, `split`, `normalize`, `localeCompare` and `match`. Regular expressions, `replace` with a replacement that is not a literal or that contains `$`, `String(x)`, `toString()`, number-to-string concatenation and template parts that are not strings are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `at`, `lastIndexOf`, `codePointAt`, `toUpperCase`, `toLowerCase`, `trim`, `padStart`, `padEnd`, `repeat`, `split`, `normalize`, `localeCompare` and `match`. Regular expressions, `replace` with a replacement that is not a literal or that contains `$`, `toString()` and booleans in `String(x)`, concatenation or templates are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+
+## Convert integers to strings
+
+`String(n)`, `` `${n}` ``, `s + n` and `n + s` are exact when `n` is a safe integer or a bigint. The result is the decimal digits with a leading `-` for negatives. `-0` prints as `"0"`, and a bigint has no `n` suffix.
+
+```ts
+export function label(n: int): string {
+  requires(n < 0);
+  ensures((r: string) => r.startsWith('-') && r.length >= 2);
+  return String(n);
+}
+```
+
+An `int` or bigint converts without conditions. A plain `number` is binary64 by default and may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. Converting one reports `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition. Non-integer values are not modeled. `n.toString()`, `toFixed` and `String(true)` stay unsupported.
+
+Facts that mix the digits of a symbolic integer with other string operations can exceed the solver budget. Bounding the sign helps. For example, a length bound on `String(n)` proves or fails quickly for `n < 0`, but may be inconclusive across both signs.
 
 ## Numeric modes and solver limits
 

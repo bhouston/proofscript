@@ -507,7 +507,7 @@ class Execution {
           if (source.sort === 'float64' && source.integer) return source.integer;
           this.queries.push({
             loc,
-            message: 'Conversion to int requires a safe integer',
+            message: e.message ?? 'Conversion to int requires a safe integer',
             formula: path.and(fp.classify('isSafeInteger', fp.floating(value)).not()),
           });
           return {

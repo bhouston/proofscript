@@ -57,6 +57,12 @@ export function stringOperation(
   const text = (i: number) => (args[i] as StringTerm).z;
   const int = (i: number) => (args[i] as { z: Arith }).z;
   const optional = (i: number) => (args.length > i ? int(i) : undefined);
+  if (method === 'String') {
+    // Number::toString and BigInt::toString of an integer are exact decimal
+    // with a leading '-'. str.from_int is "" for negatives, and -0 is 0.
+    const x = int(0);
+    return str(ctx.If(x.lt(0), ctx.String.val('-').concat(ctx.String.fromInt(x.neg())), ctx.String.fromInt(x)));
+  }
   const s = text(0);
   const n = s.length();
   const clamp = (x: Arith) => ctx.If(x.lt(0), ctx.Int.val(0), ctx.If(x.gt(n), n, x));
