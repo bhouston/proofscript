@@ -1674,9 +1674,7 @@ function lowerBody(
     tail: Stmt[] = [],
     counter = false,
   ): Stmt {
-    if (!ts.isBlock(node.statement))
-      fail(node, `Unsupported ${ts.isWhileStatement(node) ? 'while' : 'for'} without a block`);
-    const { statements } = node.statement;
+    const statements = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
     const invariants: Expr[] = [];
     let decreases: Expr | undefined;
     inContract = true;
