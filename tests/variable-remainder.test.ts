@@ -95,3 +95,46 @@ export function floating(a, b) { return a % b; }
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toMatch(/remainder/);
 });
+
+test('checks literal zero divisors and evaluates negative literal divisors with truncation', async () => {
+  const report = await check(`
+/** @param {int} a */
+export function zero(a) { return a % 0; }
+/** @param {int} a
+ * @requires a === -7
+ * @ensures result === -1
+ */
+export function negative(a) { return a % -3; }
+/** @param {int} a
+ * @requires a === -7
+ * @ensures result === -1
+ */
+export function positive(a) { return a % 3; }
+/** @param {int} a
+ * @requires a === 0
+ */
+export function guarded(a) { return a === 0 ? 0 : a % 0; }
+`);
+  expect(report.verified.toSorted()).toEqual(['guarded', 'negative', 'positive']);
+  expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toEqual(['Division by zero']);
+});
+
+test('checks a remainder precondition across a string-returning callee summary', async () => {
+  const report = await check(`
+/** @param {int} a
+ * @param {int} b
+ * @requires b !== 0 && a % b === 0
+ * @ensures result === 'ok'
+ * @returns {string}
+ */
+function label(a, b) { return 'ok'; }
+/** @returns {string}
+ * @ensures result === 'ok'
+ */
+export function good() { return label(6, 3); }
+/** @returns {string} */
+export function bad() { return label(7, 3); }
+`);
+  expect(report.verified).toContain('good');
+  expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain('Precondition failed calling label');
+});
