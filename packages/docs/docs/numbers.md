@@ -32,7 +32,7 @@ The first three types emit as `number` in declarations. They introduce no runtim
 - An integer overflow fails even when a later operation would bring the value back into range. For instance, `(9007199254740991 + 2) - 9007199254740991` fails at the addition.
 - Readonly arrays support these scalar element types. Indices, bounded quantifier limits and loop measures can stay integer-valued while the data uses floats. Floating-point remainder is unsupported. Complex conversions can reach the solver timeout.
 
-### Integer division, remainder and shifts
+### Integer division and shifts
 
 Every numeric mode checks `Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers as exact integer division. The divisor must be nonzero. `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor. Other rounding falls back to binary64 in mixed functions and is rejected otherwise. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
 
