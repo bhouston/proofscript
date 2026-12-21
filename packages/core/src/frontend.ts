@@ -542,6 +542,7 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
   const i = ref(index);
   const modified = new Set<string>();
   const unsigned = new Set<string>();
+  const masks = new Map<string, Set<number>>();
   const bounded: { name: string; lower?: number; upper?: number }[] = [];
   const visit = (items: Stmt[]) => {
     for (const item of items) {
@@ -554,6 +555,18 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
         item.expr.right.value === 0
       )
         unsigned.add(item.name);
+      if (
+        item.kind === 'assign' &&
+        scope.get(item.name) === 'number' &&
+        item.expr.kind === 'binary' &&
+        item.expr.op === '&' &&
+        item.expr.right.kind === 'literal' &&
+        typeof item.expr.right.value === 'number'
+      ) {
+        const found = masks.get(item.name) ?? new Set<number>();
+        found.add(item.expr.right.value);
+        masks.set(item.name, found);
+      }
       if (item.kind === 'assign' && scope.get(item.name) === 'number') {
         const value = item.expr;
         if (
@@ -665,6 +678,7 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
   // A zero-fill shift by zero yields a uint32. These are only candidates:
   // Houdini must prove them at entry and after every possible write.
   for (const v of integers) if (unsigned.has(v)) add(bin('<=', ref(v), num(2 ** 32 - 1, 'number')));
+  for (const v of integers) for (const mask of masks.get(v) ?? []) add(bin('<=', ref(v), num(mask, 'number')));
   for (const { name, lower, upper } of bounded) {
     if (lower !== undefined) add(bin('<=', num(lower, 'number'), ref(name)));
     if (upper !== undefined) add(bin('<=', ref(name), num(upper, 'number')));
