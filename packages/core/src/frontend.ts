@@ -650,14 +650,14 @@ function children(e: Expr): Expr[] {
 
 // Rebuild an expression bottom-up, replacing each node for which `f` returns a value.
 function rewrite(e: Expr, f: (e: Expr) => Expr | undefined): Expr {
-  const replaced = f(e);
-  if (replaced) return replaced;
   const copy: Record<string, unknown> = { ...e };
   for (const [k, v] of Object.entries(e)) {
     if (Array.isArray(v)) copy[k] = v.map((x) => (isExpr(x) ? rewrite(x, f) : x));
     else if (isExpr(v)) copy[k] = rewrite(v, f);
   }
-  return copy as Expr;
+  // Substitute the result in a callback before turning every/some into a prefix quantifier.
+  const rebuilt = copy as Expr;
+  return f(rebuilt) ?? rebuilt;
 }
 
 function mentions(e: Expr, name: string): boolean {
