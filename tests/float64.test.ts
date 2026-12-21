@@ -15,7 +15,30 @@ function fixture(source: string, extension = 'rts') {
   return file;
 }
 async function check(source: string, queryTimeoutMs?: number) {
-  return verify([fixture(source)], { ...options, queryTimeoutMs });
+  const t0 = performance.now();
+  const report = await verify([fixture(source)], {
+    ...options,
+    queryTimeoutMs,
+    onQuery: (q) => {
+      if (q.elapsedMs > 500)
+        console.log(
+          'PROBE214',
+          q.functionName,
+          q.goal,
+          q.message,
+          q.strategy,
+          q.outcome,
+          q.timeoutMs,
+          Math.round(q.elapsedMs),
+        );
+    },
+  });
+  console.log(
+    'PROBE214 total',
+    Math.round(performance.now() - t0),
+    JSON.stringify(report.diagnostics.map((d) => d.message)),
+  );
+  return report;
 }
 
 test('verifies the example and executes its emitted JavaScript at the boundaries', async () => {
