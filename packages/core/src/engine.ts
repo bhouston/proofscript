@@ -1057,6 +1057,18 @@ class Execution {
         const test = predicate(evaluate(e.test), loc);
         return select(this.ctx, test, evaluate(e.yes, path.and(test)), evaluate(e.else, path.and(test.not())), loc);
       }
+      case 'binding': {
+        const value = evaluate(e.value);
+        const scope = new Map(env).set(e.name, value);
+        if (!e.check) return this.expr(e.body, scope, path);
+        const test = predicate(this.expr(e.check.expr, scope, path), e.loc);
+        this.queries.push({
+          loc,
+          message: 'Type invariant failed: ' + e.check.refinement,
+          formula: path.and(test.not()),
+        });
+        return this.expr(e.body, scope, path.and(test));
+      }
       case 'math': {
         // Classification never coerces its argument. Evaluate it even when
         // its static sort determines the answer, to check intermediate safety.
@@ -2098,6 +2110,11 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
         expr(e.test);
         expr(e.yes);
         expr(e.else);
+        break;
+      case 'binding':
+        expr(e.value);
+        if (e.check) expr(e.check.expr);
+        expr(e.body);
         break;
       case 'index':
         expr(e.index);

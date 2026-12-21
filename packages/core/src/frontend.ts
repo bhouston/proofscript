@@ -714,17 +714,19 @@ function isExpr(value: unknown): value is Expr {
   return !!value && typeof value === 'object' && 'kind' in value && 'loc' in value;
 }
 
-function children(e: Expr): Expr[] {
-  return Object.values(e).flatMap((v) => (Array.isArray(v) ? v.filter(isExpr) : isExpr(v) ? [v] : []));
+export function children(e: Expr): Expr[] {
+  const direct = Object.values(e).flatMap((v) => (Array.isArray(v) ? v.filter(isExpr) : isExpr(v) ? [v] : []));
+  return e.kind === 'binding' && e.check ? [...direct, e.check.expr] : direct;
 }
 
 // Rebuild an expression bottom-up, replacing each node for which `f` returns a value.
-function rewrite(e: Expr, f: (e: Expr) => Expr | undefined): Expr {
+export function rewrite(e: Expr, f: (e: Expr) => Expr | undefined): Expr {
   const copy: Record<string, unknown> = { ...e };
   for (const [k, v] of Object.entries(e)) {
     if (Array.isArray(v)) copy[k] = v.map((x) => (isExpr(x) ? rewrite(x, f) : x));
     else if (isExpr(v)) copy[k] = rewrite(v, f);
   }
+  if (e.kind === 'binding' && e.check) copy.check = { ...e.check, expr: rewrite(e.check.expr, f) };
   // Substitute the result in a callback before turning every/some into a prefix quantifier.
   const rebuilt = copy as Expr;
   return f(rebuilt) ?? rebuilt;
@@ -845,6 +847,20 @@ function lowerBody(
   let quantified = false;
   // Inside an inline array callback. Only pure expressions are admitted.
   let inCallback = false;
+  let callbackLocals = new Map<ts.Symbol, Typed>();
+  const identifiers = new Set<string>();
+  (function collectIdentifiers(node: ts.Node) {
+    if (ts.isIdentifier(node)) identifiers.add(node.text);
+    ts.forEachChild(node, collectIdentifiers);
+  })(declaration);
+  let callbackBinding = 0;
+  function freshCallbackBinding() {
+    let name: string;
+    do name = '__rts_callback_' + ++callbackBinding;
+    while (identifiers.has(name));
+    identifiers.add(name);
+    return name;
+  }
   // Set by arrayValue for the one call that may produce an array result.
   let arrayCall = false;
   const ghosts = new Set<ts.Symbol>();
@@ -1085,6 +1101,95 @@ function lowerBody(
     return (sort + '[]') as ArraySort;
   }
 
+  // Lower a pure callback block to a conditional expression. Sequencing the
+  // initializer separately retains its checks even if the binding is unused.
+  function callbackBody(body: ts.ConciseBody, scope: Scope, callbackStatements?: readonly ts.Statement[]): Typed {
+    if (!ts.isBlock(body)) return expression(body, scope);
+    // Branch lowering duplicates continuations, so bound the expression tree.
+    let complexity = 0;
+    function count(node: ts.Node) {
+      if (ts.isIfStatement(node)) complexity++;
+      ts.forEachChild(node, count);
+    }
+    for (const callbackStatement of callbackStatements ?? body.statements) count(callbackStatement);
+    if (complexity > 8) fail(body, 'Array callback has too many branches');
+    const initial = callbackLocals;
+    function lowerCallback(items: readonly ts.Statement[], locals: Map<ts.Symbol, Typed>): Typed {
+      const [first, ...rest] = items;
+      if (!first) return fail(body, 'Array callback must return a value on every path');
+      callbackLocals = locals;
+      if (ts.isReturnStatement(first) && first.expression) return expression(first.expression, scope);
+      if (ts.isBlock(first)) return lowerCallback([...first.statements, ...rest], locals);
+      if (ts.isIfStatement(first)) {
+        const test = expected(first.expression, scope, 'boolean');
+        const yes = lowerCallback([first.thenStatement, ...rest], new Map(locals));
+        const no = lowerCallback(first.elseStatement ? [first.elseStatement, ...rest] : rest, new Map(locals));
+        const sort = yes.sort === no.sort ? yes.sort : numeric(yes.sort) && numeric(no.sort) ? 'float64' : undefined;
+        if (!sort) return fail(first, `Expected ${yes.sort}, got ${no.sort}`);
+        return {
+          sort,
+          expr: {
+            kind: 'conditional',
+            loc: location(first),
+            test,
+            yes: convert(yes, sort, first),
+            else: convert(no, sort, first),
+          },
+        };
+      }
+      if (
+        ts.isVariableStatement(first) &&
+        (first.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+      ) {
+        const bindings = first.declarationList.declarations;
+        function bind(index: number, env: Map<ts.Symbol, Typed>): Typed {
+          if (index === bindings.length) return lowerCallback(rest, env);
+          const d = bindings[index]!;
+          if (!ts.isIdentifier(d.name) || !d.initializer)
+            return fail(d, 'Array callback locals need a simple const initializer');
+          if (scope.has(d.name.text) || objects.has(d.name.text))
+            return fail(d, 'Array callback locals cannot shadow an outer binding');
+          callbackLocals = env;
+          let value = expression(d.initializer, scope);
+          const annotation = d.type ?? ts.getJSDocType(d);
+          if (annotation) {
+            if (
+              !numericAnnotationName(annotation, checker) &&
+              ![ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.BigIntKeyword, ts.SyntaxKind.BooleanKeyword].includes(
+                annotation.kind,
+              )
+            )
+              return fail(annotation, 'Array callback locals support only primitive or built-in numeric annotations');
+            const sort = declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy);
+            value = { sort, expr: convert(value, sort, d) };
+          }
+          if (!numeric(value.sort) && value.sort !== 'bigint' && value.sort !== 'boolean')
+            return fail(d, 'Array callback locals must be numeric or boolean');
+          const symbol = checker.getSymbolAtLocation(d.name);
+          if (!symbol) return fail(d, 'Unbound array callback local');
+          const name = freshCallbackBinding();
+          const check = obligation(annotation, name, d);
+          const next = new Map(env).set(symbol, { sort: value.sort, expr: { kind: 'var', loc: location(d), name } });
+          const result = bind(index + 1, next);
+          const loc = location(d);
+          return {
+            sort: result.sort,
+            expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr, ...(check && { check }) },
+          };
+        }
+        return bind(0, locals);
+      }
+      if (ts.isExpressionStatement(first))
+        return fail(first, 'Unsupported statement or write in array callback: ' + first.expression.getText());
+      return fail(first, 'Array callbacks support only const declarations, if statements and returns');
+    }
+    try {
+      return lowerCallback(callbackStatements ?? body.statements, new Map(initial));
+    } finally {
+      callbackLocals = initial;
+    }
+  }
+
   // Lower an inline pure arrow over a readonly dense array. The body is a
   // single expression evaluated for every index, so its obligations are
   // checked for all elements, including ones after a short-circuit.
@@ -1119,13 +1224,7 @@ function lowerBody(
         node,
         'Expected ' + method + '((x) => e) or ' + method + '((x, i) => e) with one inline arrow and no thisArg',
       );
-    let body = arrow.body;
-    if (ts.isBlock(body)) {
-      const [only] = body.statements;
-      if (body.statements.length !== 1 || !only || !ts.isReturnStatement(only) || !only.expression)
-        return fail(body, 'Expected an arrow callback with an expression body or { return e; }');
-      body = only.expression;
-    }
+    const body = arrow.body;
     const [element, position] = arrow.parameters.map((p) => {
       const id = parameterName(p).text;
       if (scope.has(id) || objects.has(id)) fail(p, 'Callback parameters cannot shadow a binding');
@@ -1138,7 +1237,7 @@ function lowerBody(
     let value: Typed;
     try {
       const wanted = method === 'map' ? target : 'boolean';
-      value = expression(body, inner);
+      value = callbackBody(body, inner);
       if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
     } finally {
       [quantified, inCallback] = saved;
@@ -1184,17 +1283,17 @@ function lowerBody(
     const state = new Map(scope).set(acc!, init.sort);
     if (position) state.set(position, 'number');
     const invariants: Expr[] = [];
-    let body: ts.Expression;
+    let statements: readonly ts.Statement[] | undefined;
     if (ts.isBlock(arrow.body)) {
-      const statements = arrow.body.statements;
-      const last = statements.at(-1);
-      for (const annotation of statements.slice(0, -1)) {
+      let count = 0;
+      for (const annotation of arrow.body.statements) {
         const call =
           ts.isExpressionStatement(annotation) && ts.isCallExpression(annotation.expression)
             ? annotation.expression
             : undefined;
-        if (!call || marker(checker, call) !== 'invariant' || call.questionDotToken || call.arguments.length !== 1)
-          return fail(annotation, 'Expected invariant clauses followed by a single return');
+        if (!call || marker(checker, call) !== 'invariant') break;
+        if (call.questionDotToken || call.arguments.length !== 1)
+          return fail(annotation, 'Expected invariant with one argument');
         const saved = [inContract, quantified, inCallback];
         inContract = quantified = inCallback = true;
         try {
@@ -1202,16 +1301,19 @@ function lowerBody(
         } finally {
           [inContract, quantified, inCallback] = saved;
         }
+        count++;
       }
-      if (!last || !ts.isReturnStatement(last) || !last.expression)
-        return fail(arrow.body, 'Expected invariant clauses followed by a single return');
-      body = last.expression;
-    } else body = arrow.body;
+      statements = arrow.body.statements.slice(count);
+    }
     const saved = [quantified, inCallback];
     quantified = inCallback = true;
     let next: Expr;
     try {
-      next = expected(body, new Map(state).set(element!, elementSort(sort)), init.sort);
+      next = convert(
+        callbackBody(arrow.body, new Map(state).set(element!, elementSort(sort)), statements),
+        init.sort,
+        arrow.body,
+      );
     } finally {
       [quantified, inCallback] = saved;
     }
@@ -1339,6 +1441,8 @@ function lowerBody(
       const binding = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
         : checker.getSymbolAtLocation(node);
+      const callbackLocal = binding && callbackLocals.get(binding);
+      if (callbackLocal) return callbackLocal;
       if (binding && ghosts.has(binding) && !proofContext()) fail(node, 'Ghost values cannot affect executable code');
       const value = binding?.valueDeclaration;
       if (value && constants.has(value)) return expression((value as ts.VariableDeclaration).initializer!, new Map());
