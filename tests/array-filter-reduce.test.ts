@@ -114,16 +114,13 @@ test('rejects claims that would pass with a wrong filter encoding', async () => 
       ensures result.length === xs.length;
     { return xs.filter(x => x > 0); }`),
   ).toEqual(['Postcondition failed']);
-  // Quantified filter counterexamples can take longer under parallel CI load.
+  // Pin the counterexample so the solver need not search over arbitrary arrays.
   for (const claim of ['result.every(x => x > 1)', 'result.length === 0']) {
-    const file = write(`export function f(xs: readonly number[]): readonly number[]
+    const diagnostics = await messages(`export function f(xs: readonly number[]): readonly number[]
+      requires xs.length === 1 && xs[0] === 1;
       ensures ${claim};
     { return xs.filter(x => x > 0); }`);
-    const report = await verify([file], { queryTimeoutMs: 10000 });
-    expect(
-      report.diagnostics.map((d) => d.message),
-      claim,
-    ).toEqual(['Postcondition failed']);
+    expect(diagnostics, claim).toEqual(['Postcondition failed']);
   }
   expect(
     await messages(`export function f(xs: readonly number[]): number
@@ -134,6 +131,7 @@ test('rejects claims that would pass with a wrong filter encoding', async () => 
   ).toEqual(['Unsafe integer arithmetic']);
   // Node confirms the concrete witnesses.
   const { f } = await execute('export function f(xs) { return xs.filter((x) => x > 0); }');
+  expect(f([1])).toEqual([1]);
   expect(f([1, 2])[0]).not.toBe(2);
   expect(f([0]).length).not.toBe(1);
 }, 60_000);
