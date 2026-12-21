@@ -163,3 +163,75 @@ test('rejects invalid Math inputs and leaves overflow possible', async () => {
     'Postcondition failed',
   ]);
 });
+
+// https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.exp
+test('bounds Math.exp by one for nonpositive inputs only', async () => {
+  const proved = fixture(`
+    function decay(x: number): number
+      requires x <= 0;
+      ensures 0 <= result && result <= 1;
+    { return Math.exp(x); }
+    function zeros(): boolean
+      ensures result;
+    { return Math.exp(0) <= 1 && Math.exp(-0) <= 1 && Math.exp(-Infinity) <= 1; }
+    function complement(a: number): number
+      requires Number.isFinite(a) && a >= 0;
+      ensures 0 <= result && result <= 1;
+    { return 1 - Math.exp(-a); }
+    // The damp weight with its product abstracted. Infinity covers overflow.
+    function weight(product: number): number
+      requires product >= 0;
+      ensures 0 <= result && result <= 1;
+    { return 1 - Math.exp(-product); }
+  `);
+  const ok = await verify([proved], { numericMode: 'float64' });
+  expect(ok.diagnostics).toEqual([]);
+  expect(ok.verified).toHaveLength(4);
+
+  const refuted = fixture(`
+    function growth(x: number): number
+      requires x > 0;
+      ensures result <= 1;
+    { return Math.exp(x); }
+    function anySign(x: number): number
+      requires !Number.isNaN(x);
+      ensures result <= 1;
+    { return Math.exp(x); }
+    function strict(x: number): number
+      requires x < 0;
+      ensures result < 1;
+    { return Math.exp(x); }
+    function maybeNaN(x: number): number
+      ensures result <= 1;
+    { return Math.exp(x); }
+    function nanResult(x: number): number
+      requires !(x > 0);
+      ensures result <= 1;
+    { return Math.exp(x); }
+  `);
+  const bad = await verify([refuted], { numericMode: 'float64' });
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics.map((d) => d.message)).toEqual([
+    'Postcondition failed',
+    'Postcondition failed',
+    'Postcondition failed',
+    'Precondition failed calling Math.exp',
+    'Precondition failed calling Math.exp',
+  ]);
+});
+
+test('never refutes the damp weight over a binary64 product', async () => {
+  // The binary64 product makes this proof depend on the solver budget (#235).
+  // A short budget keeps the test fast. The result may be inconclusive but
+  // must never be refuted.
+  const damp = fixture(`
+    function weight(lambda: number, dt: number): number
+      requires Number.isFinite(lambda) && lambda >= 0 && Number.isFinite(dt) && dt >= 0;
+      ensures 0 <= result && result <= 1;
+    { return 1 - Math.exp(-lambda * dt); }
+  `);
+  const full = await verify([damp], { numericMode: 'float64', queryTimeoutMs: 1000 });
+  const messages = full.diagnostics.map((d) => d.message);
+  for (const message of messages) expect(message).toMatch(/^Inconclusive solver result for /);
+  expect(full.verified).toHaveLength(messages.length === 0 ? 1 : 0);
+});

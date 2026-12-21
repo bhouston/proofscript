@@ -51,6 +51,29 @@ test('mixed declarations preserve integer intermediates, binary64 division and c
   expect(report.diagnostics[3].counterexample?.x).toBe(String(Number.MAX_SAFE_INTEGER));
 });
 
+test('explains narrowing into an inferred integer accumulator', async () => {
+  const file = fixture(
+    `
+    import { requires, type int } from '@rattlescript/core';
+    export function sum(xs:readonly number[]):number {
+      let s = 0;
+      for (const x of xs) { s += x; }
+      return s;
+    }
+    export function explicit(x:number):int { let s:int = 0; s = x; return s; }
+    export function safe(x:number):int { requires(Number.isSafeInteger(x)); let s = 0; s = x; return s; }
+  `,
+    'ts',
+  );
+  const report = await verify([file], { numericMode: 'mixed' });
+  expect(report.verified).toEqual(['safe']);
+  expect(report.diagnostics[0].message).toContain(
+    's was inferred as int from its initializer; use let s: float64 = 0 if it should hold floating-point values',
+  );
+  expect(report.diagnostics[0].message).not.toContain('Write invariant');
+  expect(report.diagnostics[1].message).toBe('Conversion to int requires a safe integer');
+});
+
 test('checks safe narrowing under guards and preserves signed zero on promotion', async () => {
   const file = fixture(`
     function cast(x:float64):int requires Number.isSafeInteger(x); ensures Object.is(result,x); {return x;}
@@ -311,4 +334,30 @@ test.each(['uint8 | number', 'Alias'])('rejects unsupported nested numeric annot
     'js',
   );
   expect((await verify([file])).diagnostics[0]?.message).toContain('numeric annotation directly');
+});
+
+test('remainder diagnostics distinguish integer and floating operands', async () => {
+  const integerMessage = 'Remainder on numbers requires a positive literal divisor. Use bigint for a variable divisor';
+  const source = (left: string, right: string, divisor: string, marker = '') =>
+    `/** ${marker}@param {${left}} a
+ * @param {${right}} b
+ */
+export function mod(a, b) { return a % ${divisor}; }`;
+  for (const input of [source('int', 'int', 'b'), source('number', 'number', 'b', '@numeric int\n * ')]) {
+    const report = await verify([fixture(input, 'js')]);
+    expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(integerMessage);
+  }
+  for (const divisor of ['0', '-1', 'b']) {
+    const report = await verify([fixture(source('int', 'int', divisor), 'js')]);
+    expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(integerMessage);
+  }
+  expect((await verify([fixture(source('int', 'int', '4'), 'js')])).diagnostics).toEqual([]);
+  for (const [left, right, expected] of [
+    ['float64', 'int', 'float64'],
+    ['int', 'float64', 'float64'],
+    ['float32', 'int', 'float32'],
+  ]) {
+    const report = await verify([fixture(source(left, right, 'b'), 'js')]);
+    expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(`Unsupported ${expected} remainder`);
+  }
 });
