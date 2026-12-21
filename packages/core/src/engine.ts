@@ -1146,7 +1146,8 @@ class Execution {
     }
     const start = [...modified].flatMap((name) => {
       const value = env.get(name);
-      return value ? [[name + ' (iteration start)', value] as [string, Term]] : [];
+      // ponytail: mutable local arrays are not printed.
+      return value && value.sort !== 'cells' ? [[name + ' (iteration start)', value] as [string, Term]] : [];
     });
     const first = this.queries.length;
     for (const inv of invariants) {
@@ -1188,7 +1189,7 @@ class Execution {
       });
       const finish = start.map(([key]): [string, Term] => {
         const name = key.slice(0, key.indexOf(' ('));
-        return [name + ' (iteration end)', state.get(name)!];
+        return [name + ' (iteration end)', state.get(name) as Term];
       });
       for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...finish];
     };
