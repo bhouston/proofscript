@@ -150,6 +150,8 @@ export function mutationSource(
     const actuals = args.map((arg) =>
       arg.getText() === 'undefined' ? undefined : capture(expression(arg, env, 'body')),
     );
+    // The syntactic constant is the value the callee observes at run time.
+    const constants = args.map((arg) => matrix.constant(arg, env, true));
     const frame: Scope = new Map([['this', receiver]]);
     for (const [i, p] of target.parameters.entries()) {
       const id = p.name.getText(),
@@ -163,6 +165,7 @@ export function mutationSource(
       )
         throw new Error('Unsupported method parameter default');
       let arg = actuals[i];
+      let constant = constants[i];
       if (arg === undefined) {
         const init =
           p.initializer ??
@@ -171,10 +174,13 @@ export function mutationSource(
             : undefined);
         if (!init) throw new Error('Missing required method argument ' + id);
         arg = capture(expression(init, frame, 'body'));
+        constant = matrix.constant(init, frame, true);
       }
       const numeric = jsdocNumericName(type);
+      if (numeric) arg = capture(arg, numeric);
+      if (typeof arg === 'string') matrix.fix(arg, constant);
       if (numeric) {
-        frame.set(id, capture(arg, numeric));
+        frame.set(id, arg);
         continue;
       }
       const types = ts.isUnionTypeNode(type) ? type.types : [type];
