@@ -1,0 +1,18 @@
+import { discount } from './discount.js';
+
+/**
+ * @param {bigint} price
+ * @param {bigint} coupon
+ * @requires price >= 0n && coupon >= 0n
+ * @ensures result >= 0n && result <= price
+ */
+export function savings(price, coupon) {
+  return price - discount(price, coupon);
+}
+
+/** @param {bigint} cents
+ * @ensures result === (cents > 0n)
+ */
+export function payable(cents) {
+  return cents > 0n;
+}
