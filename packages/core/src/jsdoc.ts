@@ -8,6 +8,18 @@ import type { Parsed } from './syntax.js';
 const markers = new Set(['requires', 'ensures', 'decreases']);
 const prefix = '__rattlescript_js_';
 
+// Limit suggestions to common inflections, dropped letters and swapped pairs.
+// Arbitrary edit-distance matching would also reject tags such as @required.
+const misspellings = new Map([['invariants', 'invariant']]);
+for (const name of [...markers, 'invariant']) {
+  misspellings.set(name, name);
+  for (let i = 0; i < name.length; i++) {
+    misspellings.set(name.slice(0, i) + name.slice(i + 1), name);
+    if (i + 1 < name.length) misspellings.set(name.slice(0, i) + name[i + 1] + name[i] + name.slice(i + 2), name);
+  }
+}
+const possibleContract = new RegExp('@(?:' + [...misspellings.keys()].join('|') + ')\\b', 'i');
+
 export function annotate(
   file: string,
   input: string,
@@ -15,7 +27,7 @@ export function annotate(
   float64 = false,
   usage?: MethodFields,
 ): Parsed | Diagnostic | undefined {
-  if (!isolated && !/@(?:requires|ensures|decreases|invariant)\b/.test(input)) return;
+  if (!isolated && !possibleContract.test(input)) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
@@ -75,7 +87,19 @@ export function annotate(
     for (const match of input.slice(start, end).matchAll(pattern)) unbound.add(start + match.index);
   }
   function inspect(node: ts.Node): Diagnostic | undefined {
-    if (ts.isJSDoc(node)) return;
+    if (ts.isJSDoc(node)) {
+      for (const tag of node.tags ?? []) {
+        const name = tag.tagName.text;
+        const suggestion = misspellings.get(name.toLowerCase());
+        if (!suggestion || name === suggestion) continue;
+        // TypeScript also parses inline mentions in prose as JSDoc tags.
+        const start = tag.getStart();
+        const line = input.slice(Math.max(node.pos + 3, input.lastIndexOf('\n', start) + 1), start);
+        if (/^\s*\*?\s*$/.test(line))
+          return diagnostic(start, 'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?');
+      }
+      return;
+    }
     if (ts.isIdentifier(node) && node.text.startsWith(prefix))
       return diagnostic(node.getFullStart(), 'Reserved JSDoc helper identifier');
     if (ts.isToken(node)) {
