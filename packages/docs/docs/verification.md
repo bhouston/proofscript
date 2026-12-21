@@ -32,7 +32,29 @@ The check also covers safe integer limits, the lower bound used for signed remai
 
 ## Check an async task
 
-`verifyAsync` enumerates interleavings for one plain async JavaScript function. This separate API checks a restricted protocol without executing source. The regular file checker still requires synchronous functions.
+`verifyAsync` checks one async function against a fixed protocol of recognized helper calls (`acquire`, `release`, `read`, `write`, `assert`, `await pause()` and buffer `transfer`, `detach` and `slice(0)`) and returns `unsupported` for anything else. It is not a general async verifier. Within the protocol it enumerates every interleaving at each suspension without executing source. The regular file checker still requires synchronous functions.
+
+```js
+// Covered: recognized helpers only. Reports verified.
+verifyAsync(`async function save(signal) {
+  acquire();
+  try {
+    await pause();
+    if (signal.aborted) return;
+    write();
+  } finally {
+    release();
+  }
+}`);
+
+// Not covered: any other awaited call. Reports unsupported ("Expected await pause()").
+verifyAsync(`async function save(signal) {
+  await fetch('/api');
+  write();
+}`);
+```
+
+A larger example:
 
 ```js
 import { verifyAsync } from '@rattlescript/core';
@@ -88,7 +110,7 @@ This comparison draws on the [Rattle guide](https://github.com/anthropics/rattle
 | Handwritten proofs and independent checking | AnTT proofs and kernel checking                        | **Partial**. [Lemmas](rts.md#reuse-a-proof-in-a-native-module) and [linear proof replay](api.md#save-and-replay-a-linear-proof) cover selected obligations. Replay checks premises and weights independently. Z3 still checks feasibility.                        |
 | Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler         | **No**. RattleScript trusts the frontend, emitter and runtime. Rattle's backend theorem also has assumptions, including restrictions on foreign code.                                                                                                             |
 
-Two dedicated APIs check control flow beyond ordinary synchronous contracts. [`verifyCleanup`](https://github.com/bhouston/rattlescript/blob/main/tests/cleanup.test.ts) checks a single resource across normal exits, throws and finalizers. [`verifyAsync`](#check-an-async-task) considers interference at explicit suspension points. Neither establishes an ownership guarantee for arbitrary callbacks.
+Two dedicated APIs check control flow beyond ordinary synchronous contracts. [`verifyCleanup`](https://github.com/bhouston/rattlescript/blob/main/tests/cleanup.test.ts) checks a synchronous body that calls only `acquire()`, `use()` and `release()` for a single resource across normal exits, throws and finalizers; any other statement is unsupported. [`verifyAsync`](#check-an-async-task) considers interference at explicit suspension points. Neither establishes an ownership guarantee for arbitrary callbacks.
 
 ### An example from Three.js
 

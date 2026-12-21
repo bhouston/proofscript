@@ -21,9 +21,14 @@ const unsupported = (node: ts.Node): never => {
 };
 
 /**
- * Check a synchronous, loop-free body against a single resource protocol.
- * acquire and release are total. Each use may independently throw a fresh error.
- * Boolean guards are nondeterministic. Only throw of the caught variable rethrows.
+ * Check a synchronous, loop-free body against a single acquire/use/release protocol.
+ *
+ * This is not a general cleanup checker. The body may only call `acquire()`,
+ * `use()` and `release()` without arguments, branch with `if` on an identifier,
+ * use bare `return`, throw a string or the caught `error`, and use
+ * `try`/`catch (error)`/`finally`. Anything else reports unsupported syntax.
+ * acquire and release are total. Each use may independently throw a fresh
+ * error. Boolean guards are nondeterministic.
  */
 export function verifyCleanup(body: string, { propagate = true } = {}): CleanupResult {
   const text = 'function cleanup(){\n' + body + '\n}';
