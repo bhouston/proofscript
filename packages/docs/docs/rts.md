@@ -230,7 +230,7 @@ The verifier checks the inferred clauses on entry and across an arbitrary iterat
 
 ### Loop with for and for...of
 
-A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as `invariant(...)` and `decreases(...)` calls at the start of the body in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
+A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body and before each `continue`. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as `invariant(...)` and `decreases(...)` calls at the start of the body in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
 
 `for (const x of xs)` visits each element of a readonly array parameter or `const` array local (such as a `map` result) with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
 
@@ -242,7 +242,29 @@ for (const [i, x] of xs.entries())
 }
 ```
 
-Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. `for...of` over strings, `Map`, `Set`, array literals or other iterables, `for...in`, `for await`, `break` and `continue` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
+Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. `for...of` over strings, `Map`, `Set`, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
+
+### Leave or skip an iteration with break and continue
+
+An unlabeled `break` or `continue` applies to the innermost `while`, counted `for` or `for...of` loop.
+
+```text
+let found = -1;
+for (let i = 0; i < xs.length; i++)
+  invariant 0 <= i && i <= xs.length && found === -1;
+{
+  if (xs[i] === v) {
+    found = i;
+    break;
+  }
+}
+```
+
+A `break` leaves the loop with the state at the `break`. The invariants need not hold there, and the code after the loop cannot assume the loop test is false on that path. Here the postcondition can rely on `found === -1` only when the loop ran to completion.
+
+A `continue` starts the next iteration, so like the end of the body it must preserve every invariant, including inferred bounds, and strictly decrease the measure. In a counted `for` loop the update runs first, and in `for...of` the hidden index advances first. A `continue` in a `while` loop that skips the increment fails the progress check. Failures on that path point at the `continue`.
+
+Labeled statements, `break` inside `switch` and jumps out of callbacks are rejected.
 
 ### Give a scalar type an invariant
 

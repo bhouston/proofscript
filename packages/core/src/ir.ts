@@ -99,6 +99,10 @@ export type Stmt = { loc: Location } & (
       body: Stmt[];
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
+  // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
+  // continue is preceded by a copy of the loop update.
+  | { kind: 'break' }
+  | { kind: 'continue' }
 );
 export interface Field {
   name: string;

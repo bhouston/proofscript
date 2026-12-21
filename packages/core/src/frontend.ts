@@ -364,6 +364,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
   let inContract = true;
   let inAssertion = false;
   let loopTest = false;
+  // The update of each enclosing loop, innermost last, replayed before a continue.
+  const tails: Stmt[][] = [];
   let quantified = false;
   // Inside an inline array callback. Only pure expressions are admitted.
   let inCallback = false;
@@ -1082,7 +1084,9 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       fail(first, 'Unsupported loop. Put invariants before decreases');
     inContract = false;
     const inner = new Map(scope);
+    tails.push(tail);
     const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => statement(s, inner)), ...tail];
+    tails.pop();
     const inferred: { invariant?: string; decreases?: string } = {};
     if (!invariants.length || !decreases || counter) {
       const candidate = inferLoop(test, scope, body);
@@ -1189,8 +1193,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     ];
   }
 
-  // `for (let i = a; test; update) body` is `let i = a; while (test) { body; update }`.
-  // Without break, continue or closures the per-iteration binding is unobservable.
+  // `for (let i = a; test; update) body` is `let i = a; while (test) { body; update }`,
+  // and `continue` is `update; continue`. Without closures the per-iteration binding is unobservable.
   function forLoop(node: ts.ForStatement, scope: Scope): Stmt[] {
     const inner = new Map(scope);
     const init = node.initializer;
@@ -1209,6 +1213,13 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     if (ts.isWhileStatement(node)) return [loop(node, scope, condition(node.expression, scope))];
     if (ts.isForStatement(node)) return forLoop(node, scope);
     if (ts.isForOfStatement(node)) return forOf(node, scope);
+    if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
+    if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
+      const jump = ts.isBreakStatement(node) ? 'break' : 'continue';
+      const tail = tails.at(-1);
+      if (!tail) fail(node, `Unsupported ${jump} outside a loop`);
+      return jump === 'break' ? [{ loc, kind: jump }] : [...tail, { loc, kind: jump }];
+    }
     if (ts.isForInStatement(node))
       fail(node, 'for...in is unsupported. Use for...of over a readonly array or a counted for loop');
     if (ts.isReturnStatement(node)) {
