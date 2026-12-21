@@ -269,6 +269,10 @@ test('shadowing arrays and loop variables stays rejected', async () => {
     'Shadowing is supported only for scalar locals',
   ]);
   expect(
+    (await check('export function f(x: number): number { { const x: number[] = []; x.push(1); return x[0]; } }'))
+      .messages,
+  ).toEqual(['Shadowing is supported only for scalar locals']);
+  expect(
     (
       await check(
         'export function f(xs: readonly number[]): number { const x = 1; { const x = 2; for (const x of xs) { return x; } } return 0; }',
