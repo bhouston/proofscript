@@ -272,8 +272,7 @@ test('mixed functions retain integer method bounds and floating-point static res
     { return Math.sqrt(b.readUIntLE(i, 2)); }
   `,
   );
-  // Binary64 proof that can exceed the default per-query budget on a loaded CI runner (#214).
-  expect(await verify([file], { contracts: ['es', 'node'], queryTimeoutMs: 10000 })).toEqual({
+  expect(await verify([file], { contracts: ['es', 'node'] })).toEqual({
     verified: ['rootOfValue'],
     diagnostics: [],
   });
