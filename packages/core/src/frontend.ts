@@ -527,6 +527,7 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
   const i = ref(index);
   const modified = new Set<string>();
   const unsigned = new Set<string>();
+  const bounded: { name: string; lower?: number; upper?: number }[] = [];
   const visit = (items: Stmt[]) => {
     for (const item of items) {
       if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
@@ -538,6 +539,30 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
         item.expr.right.value === 0
       )
         unsigned.add(item.name);
+      if (item.kind === 'assign' && scope.get(item.name) === 'number') {
+        const value = item.expr;
+        if (
+          value.kind === 'binary' &&
+          value.op === '%' &&
+          value.right.kind === 'literal' &&
+          typeof value.right.value === 'number' &&
+          Number.isSafeInteger(value.right.value) &&
+          value.right.value > 0
+        ) {
+          bounded.push({ name: item.name, lower: 1 - value.right.value, upper: value.right.value - 1 });
+        }
+        if (value.kind === 'math' && (value.method === 'min' || value.method === 'max')) {
+          for (const arg of value.args) {
+            const literal = arg.kind === 'unary' && arg.op === '-' ? arg.operand : arg;
+            if (literal.kind !== 'literal' || typeof literal.value !== 'number' || !Number.isSafeInteger(literal.value))
+              continue;
+            const bound = literal === arg ? literal.value : -literal.value;
+            bounded.push(
+              value.method === 'min' ? { name: item.name, upper: bound } : { name: item.name, lower: bound },
+            );
+          }
+        }
+      }
       if (item.kind === 'while') visit(item.body);
       if (item.kind === 'if') {
         visit(item.yes);
@@ -625,6 +650,10 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
   // A zero-fill shift by zero yields a uint32. These are only candidates:
   // Houdini must prove them at entry and after every possible write.
   for (const v of integers) if (unsigned.has(v)) add(bin('<=', ref(v), num(2 ** 32 - 1, 'number')));
+  for (const { name, lower, upper } of bounded) {
+    if (lower !== undefined) add(bin('<=', num(lower, 'number'), ref(name)));
+    if (upper !== undefined) add(bin('<=', ref(name), num(upper, 'number')));
+  }
   const booleans = [...modified].filter((v) => scope.get(v) === 'boolean');
   const templates: ((v: string, s: Sort) => Expr | undefined)[] = [
     (v, s) => bin('<=', num(0, s), ref(v)),
