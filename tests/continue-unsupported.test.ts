@@ -54,6 +54,7 @@ test('failFast restores the whole-module rejection', async () => {
   const file = write('fast.js', mixed);
   expect(await verify([file], { failFast: true })).toEqual({
     verified: [],
+    unchecked: 2,
     diagnostics: [
       expect.objectContaining({
         line: 16,
@@ -68,6 +69,37 @@ test('failFast restores the whole-module rejection', async () => {
   );
   expect(cli.status).toBe(1);
   expect(JSON.parse(cli.stdout).verified).toEqual([]);
+});
+
+test('reports how many functions were skipped when the module is rejected', async () => {
+  const file = write(
+    'module-errors.ts',
+    `const bad = Math.random();
+     const alsoBad = Date.now();
+     export function first(x: number): number { return x; }
+     export const second = (x: number): number => x;`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.unchecked).toBe(2);
+  expect(report.diagnostics).toHaveLength(2);
+  const cli = spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', file], {
+    encoding: 'utf8',
+  });
+  expect(cli.status).toBe(1);
+  expect(cli.stdout).toContain('2 not checked');
+});
+
+test('counts skipped functions when a TypeScript error blocks the module', async () => {
+  const file = write(
+    'type-error.ts',
+    `export function good(x: number): number { return x; }
+     export function bad(): number { return 'wrong'; }`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.unchecked).toBe(2);
+  expect(report.diagnostics.some((d) => d.message.includes('TS2322'))).toBe(true);
 });
 
 // If the callee were trusted, its postcondition would prove the caller.

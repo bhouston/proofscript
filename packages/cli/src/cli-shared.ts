@@ -114,7 +114,10 @@ export function printReport(report: Report & { review?: ReviewCase[]; summaries?
         );
       }
     }
-    console.log(`${report.verified.length} verified, ${report.diagnostics.length} diagnostics`);
+    console.log(
+      `${report.verified.length} verified, ${report.diagnostics.length} diagnostics` +
+        (report.unchecked ? `, ${report.unchecked} not checked` : ''),
+    );
   }
   if (report.diagnostics.length) process.exitCode = 1;
 }
