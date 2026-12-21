@@ -15,7 +15,8 @@ export const command = defineCommand({
   async handler(args) {
     const { files, outDir, checkedExports } = args;
     if (!outDir || outDir.startsWith('--')) throw new Error('Expected an output directory');
-    const report = await compile(files, { ...verificationOptions(args), checkedExports });
+    const { options, summaries } = verificationOptions(args);
+    const report = await compile(files, { ...options, checkedExports });
     if (report.outputs.length) {
       mkdirSync(outDir, { recursive: true });
       for (const output of report.outputs) {
@@ -24,6 +25,6 @@ export const command = defineCommand({
         writeFileSync(join(outDir, output.name + '.d.ts'), output.declarations);
       }
     }
-    printReport(report);
+    printReport({ ...report, summaries });
   },
 });

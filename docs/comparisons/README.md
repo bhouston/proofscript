@@ -1,6 +1,6 @@
 # Where RattleScript can improve
 
-A search that always reports “no match” can pass a weak contract. Try `pnpm check --review examples/native/scan.rts examples/native/first.rts` to see which guarantees rule out that implementation. Run `pnpm check --assumptions examples/lookup.js` to see what callers must supply.
+A search that always reports “no match” can pass a weak contract. Try `pnpm rts check --review examples/native/scan.rts examples/native/first.rts` to see which guarantees rule out that implementation. Run `pnpm rts check --assumptions examples/lookup.js` to see what callers must supply.
 
 ## Implementation progress
 

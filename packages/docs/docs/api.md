@@ -15,6 +15,27 @@ const { outputs, diagnostics } = await compile(['examples/platform/pixel.rts'], 
 
 The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm --dir packages/core pack` to try the package locally in another project.
 
+## Check which guarantees were proved
+
+`check` and `build` show the number of explicit preconditions and postconditions for each verified function. The counts reflect source clauses even when several return paths create separate proof obligations. Parameter refinements do not count as explicit preconditions. Return refinements and the status of applicable built-in checks, such as index bounds and safe arithmetic, appear separately. A function with no postconditions can pass those checks without establishing its intended result.
+
+For CI, run `pnpm check --require-postconditions examples/discount.js`. This policy requires at least one explicit postcondition other than literal `true` on every checked executable function returning a value, including private and imported helpers. It exempts void functions, specification functions and lemmas. Return refinements alone do not qualify. Isolated mode applies the policy to the selected projections and counts the original JSDoc tags, including guarantees about writes. Unannotated methods outside that selection remain unchecked.
+
+A missing guarantee produces a diagnostic and exit code 1. The same flag on `build` prevents emission. Omit the flag to allow safety-only checks. This is a syntax check for the presence of a clause. More complicated tautologies and incomplete specifications can still pass.
+
+`check --json` includes a `summaries` array in the order of `verified`. Use `onSummary` with any verification run to collect the same entries in Node, including reused proofs.
+
+```ts
+import { verify, type ContractSummary } from '@rattlescript/core';
+
+const summaries: ContractSummary[] = [];
+const report = await verify(['examples/discount.js'], {
+  requirePostconditions: true,
+  onSummary: (summary) => summaries.push(summary),
+});
+console.log(summaries, report.diagnostics);
+```
+
 ## Reuse proofs between edits
 
 For editors and watch processes, keep one session per project. Pass the full set of root files on every edit.
@@ -36,8 +57,8 @@ The report includes the usual `verified` names and `diagnostics`. The `checked` 
 ## Inspect proof evidence and restrict trusted packs
 
 ```sh
-pnpm check --evidence --require-certificates examples/native/clamp.rts
-pnpm rattlescript build --contracts node --approved-contracts node examples/platform/buffer.rts
+pnpm rts check --evidence --require-certificates examples/native/clamp.rts
+pnpm rts build --contracts node --approved-contracts node examples/platform/buffer.rts
 ```
 
 Use `verifyWithEvidence(paths, options)` from `@rattlescript/core` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
@@ -76,7 +97,7 @@ If any proof lacks a certificate, verification fails and compilation emits nothi
 
 ## Strided writes in isolated JavaScript
 
-Run `pnpm check --isolated --float64 examples/isolated/strided-write.js` or use `verify` with `{ isolated: true, numericMode: 'float64' }`. The [example](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/rattlescript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
+Run `pnpm rts check --isolated --float64 examples/isolated/strided-write.js` or use `verify` with `{ isolated: true, numericMode: 'float64' }`. The [example](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/rattlescript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
 
 - `@requires stridedFloat64(this.array, this.stride, this.offset, 3, index)` describes a fixed, attached Float64Array with ordinary stable fields. The index, stride and offset are nonnegative safe integers in elements. The positive literal width must fit in the stride after the offset. The offset may be a sum of fields, literals and integer parameters, so `stridedFloat64(this.array, this.stride, this.offset + component, 1, index)` with `@ensures writesRow(this.array, value)` specifies a single-component store such as `setComponent(index, component, value)`.
 - `@requires completeRow(this.array)` requires the indexed row through its last stride element to fit the view. Without this clause the actual writes still have to prove their bounds. An impossible layout or a complete-row claim on an empty view fails the precondition consistency check.
