@@ -127,5 +127,7 @@ export function stringOperation(
       // Only the first occurrence. An empty pattern prepends the replacement,
       // as in JS. The frontend admits only replacements without `$` patterns.
       return str(s.replace(text(1), text(2)));
+    case 'test':
+      throw new Error('The engine evaluates RegExp tests with regexTerm');
   }
 }

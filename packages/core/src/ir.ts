@@ -15,6 +15,7 @@ export type StringMethod =
   | 'slice'
   | 'substring'
   | 'replace'
+  | 'test'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
 export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]';
@@ -66,11 +67,13 @@ export type Expr = { loc: Location } & (
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
   | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod }
-  | { kind: 'math'; method: string; args: Expr[] }
+  // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division.
+  | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
-  | { kind: 'string'; method: StringMethod; args: Expr[] }
+  // `regex` is the literal of a RegExp test, whose only argument is the subject.
+  | { kind: 'string'; method: StringMethod; args: Expr[]; regex?: string }
   | { kind: 'call'; name: string; bind?: string; args: Expr[]; callback?: { name: string; loc: Location } }
   // An inline pure arrow over a readonly dense array. `map` is array-valued and
   // appears only as a const initializer, a return value or inside another array value.
@@ -98,6 +101,12 @@ export type Expr = { loc: Location } & (
   // Array-valued forms: an existing binding or a literal.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
+  // An unaliased local array that the function may mutate. `fresh` creates it
+  // from a dense literal; `push` and `store` are the values of the assignments
+  // that lower `name.push(...values)` and `name[index] = value`.
+  | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
+  | { kind: 'push'; name: string; values: Expr[] }
+  | { kind: 'store'; name: string; index: Expr; value: Expr }
 );
 export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
 export type Stmt = { loc: Location } & (

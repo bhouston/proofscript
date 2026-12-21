@@ -29,6 +29,7 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       if (expr.method === 'String') return `String(${receiver})`;
       if (expr.method === 'length') return `${receiver}.length`;
       if (expr.method === 'index') return `${receiver}[${args[0]}]`;
+      if (expr.regex) return `${expr.regex}.test(${receiver})`;
       return `${receiver}.${expr.method}(${args.join(', ')})`;
     }
     case 'conditional': {

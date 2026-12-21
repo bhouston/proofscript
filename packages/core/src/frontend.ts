@@ -14,6 +14,7 @@ import {
   type Typed,
 } from './scalar.js';
 import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
+import { parseRegex } from './regex.js';
 import { dirname, resolve } from 'node:path';
 import { isArray } from './ir.js';
 import type {
@@ -181,14 +182,17 @@ function arraySort(
   annotation: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
+  mutable = false,
 ): ArraySort | undefined {
-  if (
+  const array =
     annotation &&
-    ts.isTypeOperatorNode(annotation) &&
-    annotation.operator === ts.SyntaxKind.ReadonlyKeyword &&
-    ts.isArrayTypeNode(annotation.type)
-  ) {
-    const element = annotation.type.elementType;
+    (ts.isTypeOperatorNode(annotation) && annotation.operator === ts.SyntaxKind.ReadonlyKeyword
+      ? annotation.type
+      : mutable
+        ? annotation
+        : undefined);
+  if (array && ts.isArrayTypeNode(array)) {
+    const element = array.elementType;
     if (element.kind === ts.SyntaxKind.BigIntKeyword) return 'bigint[]';
     if (element.kind === ts.SyntaxKind.NumberKeyword || annotationSort(element, checker)) {
       const sort = declared('number', element, checker, policy);
@@ -203,6 +207,13 @@ function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, 
   return (
     arraySort(annotation, checker, policy) ??
     declared(primitive(checker.getTypeAtLocation(param), param), annotation, checker, policy)
+  );
+}
+
+function aliasing(operation: string) {
+  return (
+    operation +
+    ' is supported only on a local array initialized with an array literal in this function. Parameters and other bindings may be aliased'
   );
 }
 
@@ -410,6 +421,26 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
   // Set by arrayValue for the one call that may produce an array result.
   let arrayCall = false;
   const ghosts = new Set<ts.Symbol>();
+  // Locals written by `x.push(...)` or `x[i] = e`. Such a local must be a
+  // fresh literal that never escapes, so its state can live in the environment.
+  const mutated = new Set<ts.Symbol>();
+  const mutable = new Set<string>();
+  (function scan(node: ts.Node) {
+    const target =
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'push'
+        ? node.expression.expression
+        : ts.isBinaryExpression(node) &&
+            node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+            node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+            ts.isElementAccessExpression(node.left)
+          ? node.left.expression
+          : undefined;
+    const binding = target && ts.isIdentifier(target) && checker.getSymbolAtLocation(target);
+    if (binding) mutated.add(binding);
+    ts.forEachChild(node, scan);
+  })(declaration);
   // Record values cannot escape. Only a direct field read on a known binding
   // can use one, including in the result parameter of a postcondition.
   const records = new Map<ts.Symbol, NonNullable<Fn['fields']>>();
@@ -528,6 +559,26 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
           : undefined;
     if (!access) return;
     const call = access === node ? undefined : (node as ts.CallExpression);
+    if (ts.isRegularExpressionLiteral(access.expression)) {
+      if (
+        !call ||
+        !ts.isPropertyAccessExpression(access) ||
+        access.name.text !== 'test' ||
+        access.questionDotToken ||
+        call.questionDotToken ||
+        call.typeArguments ||
+        call.arguments.length !== 1
+      )
+        fail(node, 'Only regex.test(s) with a regular expression literal and a string argument is supported');
+      const regex = access.expression.text;
+      try {
+        parseRegex(regex);
+      } catch (error) {
+        fail(access.expression, (error as Error).message);
+      }
+      const args = [expected(call.arguments[0]!, scope, 'string')];
+      return { sort: 'boolean', expr: { kind: 'string', loc, method: 'test', regex, args } };
+    }
     if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString' && !call.arguments.length)
       if (!stringType(checker.getTypeAtLocation(access.expression)))
         fail(node, 'toString() is unsupported. Number to string conversion is not modeled');
@@ -591,6 +642,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     if (method === 'find')
       fail(node, 'Array find is unsupported because its result can be undefined. Use findIndex and an indexed read');
     if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
+    if (method === 'push')
+      fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
     if (!['every', 'some', 'findIndex', 'map', 'filter'].includes(method))
       fail(node, 'Unsupported array method ' + method + '. Expected every, some, findIndex, map, filter or reduce');
     const arrow = node.arguments[0];
@@ -726,6 +779,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     original: ts.Expression,
     scope: Scope,
     target?: ArraySort,
+    returning = false,
   ): { sort: ArraySort; expr: Expr } | undefined {
     let node = original;
     while (ts.isParenthesizedExpression(node)) node = node.expression;
@@ -734,6 +788,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     if (ts.isIdentifier(node)) {
       const sort = scope.get(node.text);
       if (!isArray(sort)) return;
+      if (mutable.has(node.text) && !returning)
+        fail(node, 'A mutable local array cannot be aliased. Return it or read it with .length and indexing');
       result = { sort, expr: { kind: 'array', loc, name: node.text } };
     } else if (ts.isArrayLiteralExpression(node)) {
       const values = node.elements.map((e) => {
@@ -946,9 +1002,20 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         const args = [expression(node.arguments[0]!, scope).expr];
         return { sort: 'boolean', expr: { kind: 'math', loc, method, args } };
       }
+      let quotient = node.arguments[0];
+      while (quotient && ts.isParenthesizedExpression(quotient)) quotient = quotient.expression;
+      const rounding = ['floor', 'ceil', 'trunc', 'round'].includes(method);
+      const division =
+        rounding &&
+        node.arguments.length === 1 &&
+        ts.isBinaryExpression(quotient) &&
+        quotient.operatorToken.kind === ts.SyntaxKind.SlashToken
+          ? quotient
+          : undefined;
       if (
         name === 'Math' &&
         (libs.get('Math')?.intrinsics?.has(method) ||
+          division ||
           (mixed && ['abs', 'sign', 'min', 'max', 'fround', 'round', 'trunc', 'floor', 'ceil'].includes(method)))
       ) {
         const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
@@ -958,6 +1025,40 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         const arity = method === 'imul' ? 2 : 1;
         if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
           fail(node, 'Invalid argument count for Math.' + method);
+        if (division) {
+          // Rounding the binary64 quotient of two safe integers is exact for
+          // floor, ceil and trunc. Round needs an exact quotient, so the
+          // divisor must be a power of two. See integerQuotient in engine.ts.
+          const left = expression(division.left, scope);
+          const right = expression(division.right, scope);
+          const divisor = Number(ts.isNumericLiteral(division.right) ? division.right.text : NaN);
+          if (
+            left.sort === 'number' &&
+            right.sort === 'number' &&
+            (method !== 'round' || (Number.isSafeInteger(divisor) && divisor > 0 && (divisor & (divisor - 1)) === 0))
+          ) {
+            const args: Expr[] = [
+              { kind: 'binary', loc: location(division), op: '/', left: left.expr, right: right.expr },
+            ];
+            return { sort: 'number', expr: { kind: 'math', loc, method, args, quotient: true } };
+          }
+          const value = scalarBinary(
+            division,
+            location(division),
+            '/',
+            division.left,
+            left,
+            division.right,
+            right,
+            float64,
+            mixed,
+            fail,
+          );
+          return {
+            sort: 'float64',
+            expr: { kind: 'math', loc, method, args: [convertScalar(value, 'float64', division, fail)] },
+          };
+        }
         const operands = node.arguments.map((arg) => expression(arg, scope));
         const floating =
           method === 'fround' || operands.some((value) => value.sort === 'float64' || value.sort === 'float32');
@@ -1089,6 +1190,9 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         if (isArray(sort)) {
           if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort)
             fail(arg, `Expected a readonly ${sort} parameter identifier`);
+          // A specification or lemma reads the current state and keeps no reference.
+          if (mutable.has(arg.text) && !target.fn.spec && !target.fn.lemma)
+            fail(arg, 'A mutable local array cannot be passed to a function. Pass a copy made with map');
           return { loc: location(arg), kind: 'var', name: arg.text };
         }
         return expected(arg, scope, sort);
@@ -1308,7 +1412,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       if (returnsVoid && !node.expression) return [complete(loc)];
       if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
       if (fn.arrayResult) {
-        const value = arrayValue(node.expression, scope, fn.arrayResult);
+        const value = arrayValue(node.expression, scope, fn.arrayResult, true);
         if (!value) fail(node.expression, 'Expected an array binding, a dense literal, map or an array-returning call');
         return [{ loc, kind: 'return', expr: value.expr }];
       }
@@ -1350,6 +1454,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         inContract = false;
         return [{ kind: 'lemma', expr, loc }];
       }
+      const pushed = push(call, scope);
+      if (pushed) return pushed;
       const method = external(call, scope);
       if (method) return [method];
       if (!call.questionDotToken && marker(checker, call) === 'assert' && call.arguments.length === 1) {
@@ -1370,6 +1476,8 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
       if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
       const name = d.name.text;
       declare(d.name, scope);
+      const symbol = checker.getSymbolAtLocation(d.name);
+      if (symbol && mutated.has(symbol)) return local(d, scope);
       const array =
         !ghost && arrayValue(d.initializer, scope, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
       if (array) {
@@ -1410,6 +1518,57 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
     });
   }
 
+  // `const r: number[] = []` or `let r = [a, b]` that the body later mutates.
+  function local(d: ts.VariableDeclaration, scope: Scope): Stmt[] {
+    const name = (d.name as ts.Identifier).text;
+    const init = d.initializer!;
+    if (!ts.isArrayLiteralExpression(init))
+      fail(d, 'Only an array literal assigned to a local can be mutated with push or index assignment');
+    const values = init.elements.map((e) => {
+      if (ts.isSpreadElement(e) || ts.isOmittedExpression(e)) fail(e, 'Expected a dense array literal without spreads');
+      return expression(e, scope);
+    });
+    const annotation = d.type ?? ts.getJSDocType(d);
+    const sort =
+      (annotation && arraySort(annotation, checker, policy, true)) ??
+      (values[0] ? arrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
+    if (!sort) return fail(d, 'Annotate the element type of a mutable array local, for example number[]');
+    const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
+    scope.set(name, sort);
+    mutable.add(name);
+    const kind = d.parent.flags & ts.NodeFlags.Let ? 'let' : 'const';
+    return [
+      {
+        loc: location(d),
+        kind,
+        name,
+        expr: { kind: 'fresh', loc: location(init), sort, values: converted },
+      },
+    ];
+  }
+
+  // `r.push(a, b)` on a mutable local lowers to an assignment of its next state.
+  function push(call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
+    const callee = call.expression;
+    if (!ts.isPropertyAccessExpression(callee)) return;
+    const receiver = callee.expression;
+    if (ts.isIdentifier(receiver) && objects.has(receiver.text)) return;
+    if (callee.name.text !== 'push') {
+      if (ts.isIdentifier(receiver) && isArray(scope.get(receiver.text)))
+        fail(call, 'Unsupported array method ' + callee.name.text + '. Only push can change a local array');
+      return;
+    }
+    if (!ts.isIdentifier(receiver) || !mutable.has(receiver.text) || call.questionDotToken || callee.questionDotToken)
+      return fail(call, aliasing('push'));
+    const sort = scope.get(receiver.text) as ArraySort;
+    const values = call.arguments.map((arg) => {
+      if (ts.isSpreadElement(arg)) fail(arg, 'Spread arguments to push are unsupported');
+      return expected(arg, scope, elementSort(sort));
+    });
+    const loc = location(call);
+    return [{ loc, kind: 'assign', name: receiver.text, expr: { kind: 'push', loc, name: receiver.text, values } }];
+  }
+
   // Returns undefined when `update` is not an assignment, ++ or -- expression.
   function assign(update: ts.Expression, node: ts.Node, scope: Scope): Stmt[] | undefined {
     const loc = location(node);
@@ -1425,9 +1584,22 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
         : undefined;
     if (!assignment && !step) return;
     const left = assignment ? assignment.left : step!.operand;
+    if (ts.isElementAccessExpression(left)) {
+      const receiver = left.expression;
+      if (!ts.isIdentifier(receiver) || !mutable.has(receiver.text)) fail(left, aliasing('Index assignment'));
+      if (assignment?.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+        fail(update, 'Only r[i] = e is supported on a local array. Write r[i] = r[i] + e instead');
+      const sort = scope.get(receiver.text) as ArraySort;
+      const index = expected(left.argumentExpression, scope, 'number');
+      const value = expected(assignment.right, scope, elementSort(sort));
+      return [
+        { loc, kind: 'assign', name: receiver.text, expr: { kind: 'store', loc, name: receiver.text, index, value } },
+      ];
+    }
     if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals');
     const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
     const sort = scope.get(left.text);
+    if (mutable.has(left.text)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
     if (
       !sort ||
       isArray(sort) ||
