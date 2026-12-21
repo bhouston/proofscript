@@ -10,7 +10,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(source: string) {
   const file = join(dir, 'dom.rts');
   writeFileSync(file, source);
-  return verify([file], { contracts: ['dom'] });
+  return verify([file], { numericMode: 'safe-integer', contracts: ['dom'] });
 }
 
 test('DOM offsets and lengths use their Web IDL bounds, including signed layout positions', async () => {
