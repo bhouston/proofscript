@@ -32,7 +32,15 @@ The Node pack models [performance.now()](https://nodejs.org/api/perf_hooks.html#
 
 CLI exploration uses the ES pack to check budgets, seed validation, the unsigned generator step and shrinking decisions. Tests compare seeded sequences with the previous bitwise implementation. Neither the random distribution nor the behavior of user-provided fixtures is verified.
 
-CI checks the names of verified functions, guarantees, explicit preconditions, numeric mode, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
+### Reading the self-check evidence
+
+In `coverage/self/report.json`, each function lists its goals, locations, solver results and checks. The three counts in `checks` partition the goals. A goal can also depend on external assumptions.
+
+- **Linear.** The engine generates a violation formula. The certificate code translates it to integer inequalities, finds nonnegative weights and checks that their sum gives a contradiction. [Proof replay](api.md#save-and-replay-a-linear-proof) reuses the translation and row checker, so a shared translation error can survive both checks.
+- **Replayed SAT.** A satisfiable precondition needs only one valid input. For the integer helpers under the certificate policy, [the feasibility checker](https://github.com/bhouston/rattlescript/blob/main/scripts/replay-feasibility.ts) checks a hand-written assignment directly against every source `@requires` tag. It binds each declared parameter, checks its safe-integer or bigint type, then evaluates comparisons joined by `&&` and `||`. Unsupported expressions fail the self-check. The goal retains the solver's `method` and adds the separately validated `witness`. The checker shares TypeScript's JSDoc parsing and trusts Node arithmetic. It bypasses IR lowering, Z3 and certificate code. A witness establishes source feasibility only. It cannot establish that the solver received equivalent constraints or that the implementation meets its guarantees.
+- **Solver only.** Remaining answers include floating-point obligations and feasibility goals outside the integer policy. For unsatisfiable goals, `support.used` lists sufficient premise groups from a separate solver audit. The external count includes goals with an external premise in that set, which can be conservative when `minimal` is false. The function's `trusted` list includes every referenced pack declaration, including intrinsics.
+
+CI checks the per-function method counts and the names of verified functions, guarantees, explicit preconditions, numeric mode, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
 
 For example, when multiplying two intervals, the analyzer computes four endpoint products. The lower bound must be at most each product and equal to one of them. The second condition rules out an implementation that always returns a smaller value. The upper bound has the corresponding maximum guarantee.
 
