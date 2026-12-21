@@ -556,9 +556,10 @@ async function analyze(
   const targets = new Map<Diagnostic, Fn[]>();
   const usage = (assumptions || evidence || pass) && config.isolated ? new Map<string, MethodFields>() : undefined;
   const packSources = new Map<string, ts.SourceFile>();
-  const classFiles = new Set<string>();
-  const js = new Map<string, Parsed>();
-  const jsErrors = new Map<string, Diagnostic>();
+  // Project classes from the original source before inserting function contracts.
+  const classFiles = new Map<string, ts.SourceFile>();
+  const annotations = new Map<string, Parsed>();
+  const annotationErrors = new Map<string, Diagnostic>();
   host.getSourceFile = (path, ...args) => {
     let parsed = native.get(path);
     if (!parsed) {
@@ -572,8 +573,9 @@ async function analyze(
         return packForChecker(original);
       }
       if (!config.isolated && original && /(?<!\.d)\.[jt]s$/.test(path) && original.statements.some(contractClass))
-        classFiles.add(path);
-      if (!original || !path.endsWith('.js')) return original;
+        classFiles.set(path, original);
+      if (!original || original.isDeclarationFile || !/\.[jt]s$/.test(path)) return original;
+      if (config.isolated && !path.endsWith('.js')) return original;
       if (tests && config.isolated) originals.set(path, original.text);
       const fields: MethodFields | undefined = usage && new Map();
       const annotated = annotate(
@@ -584,13 +586,13 @@ async function analyze(
         fields,
       );
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
-      if (!annotated) return withNumericTypes(original);
+      if (!annotated) return path.endsWith('.js') ? withNumericTypes(original) : original;
       if ('message' in annotated) {
-        jsErrors.set(path, annotated);
+        annotationErrors.set(path, annotated);
         if (config.isolated) return ts.createSourceFile(path, '', ts.ScriptTarget.ES2022, true);
         return original;
       }
-      js.set(path, annotated);
+      annotations.set(path, annotated);
       parsed = annotated;
     }
     const ast = ts.createSourceFile(path, parsed.text, ts.ScriptTarget.ES2022, true);
@@ -636,31 +638,24 @@ async function analyze(
         reject('TypeScript diagnostic suppressions are unsupported');
         continue;
       }
-      // JSDoc contract tags are only read in JavaScript. Never report a .ts or
-      // .rts function as verified while its stated contract is ignored.
-      const rts = native.has(file) ? file.slice(0, -3) : undefined;
-      const text = rts ? (ts.sys.readFile(rts) ?? '') : file.endsWith('.ts') ? source.text : '';
-      // ponytail: plain comment scan, so a "/**" inside a string can cause a false rejection.
-      const tag = /@(?:requires|ensures|decreases|invariant)\b/;
-      // The isolated method checker reads the contracts of TypeScript classes.
-      const checked = rts ? [] : source.statements.filter(contractClass);
-      const ignored = [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].find(
-        (m) => tag.test(m[0]) && !checked.some((c) => c.getFullStart() <= m.index && m.index < c.end),
-      );
-      if (ignored) {
-        const offset = ignored.index + ignored[0].search(tag);
-        const before = text.slice(0, offset);
-        report.diagnostics.push({
-          file: rts ?? file,
-          line: before.split('\n').length,
-          column: offset - before.lastIndexOf('\n'),
-          message: rts
-            ? 'JSDoc contract tags are not checked in .rts files. Write requires, ensures and decreases clauses before the body'
-            : 'JSDoc contract tags are not checked in TypeScript. Use requires(...) and ensures(...) from @rattlescript/core, or a .js or .rts file',
-        });
-        continue;
+      if (native.has(file)) {
+        const rts = file.slice(0, -3);
+        const text = ts.sys.readFile(rts) ?? '';
+        const tag = /@(?:requires|ensures|decreases|invariant)\b/;
+        const ignored = [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].find((m) => tag.test(m[0]));
+        if (ignored) {
+          const before = text.slice(0, ignored.index + ignored[0].search(tag));
+          report.diagnostics.push({
+            file: rts,
+            line: before.split('\n').length,
+            column: before.length - before.lastIndexOf('\n'),
+            message:
+              'JSDoc contract tags are not checked in .rts files. Write requires, ensures and decreases clauses before the body',
+          });
+          continue;
+        }
       }
-      const annotationError = jsErrors.get(file);
+      const annotationError = annotationErrors.get(file);
       if (annotationError) {
         report.diagnostics.push(annotationError);
         continue;
@@ -696,7 +691,11 @@ async function analyze(
     const display = (name: string) =>
       config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
     const summarize = (fn: Fn) =>
-      contractSummary(signatures.get(fn.name)!, native.get(fn.loc.file) ?? js.get(fn.loc.file), display(fn.name));
+      contractSummary(
+        signatures.get(fn.name)!,
+        native.get(fn.loc.file) ?? annotations.get(fn.loc.file),
+        display(fn.name),
+      );
     const policy = (fn: Fn) => {
       const summary = summarize(fn);
       if (summary.requiresPostcondition && summary.postconditions === summary.trivialPostconditions)
@@ -722,7 +721,7 @@ async function analyze(
         !!config.isolated,
         usage,
       )) {
-        const parsed = native.get(item.file) ?? js.get(item.file);
+        const parsed = native.get(item.file) ?? annotations.get(item.file);
         const loc = parsed?.original({ ...item, message: '' }) ?? item;
         const inputs = {
           ...item,
@@ -736,7 +735,7 @@ async function analyze(
         evidence?.push({
           ...inputs,
           goals: goals!.get(item.name)!.map((goal) => {
-            const source = native.get(goal.file) ?? js.get(goal.file);
+            const source = native.get(goal.file) ?? annotations.get(goal.file);
             if (!source) return goal;
             const { file, line, column, clause } = source.original({ ...goal, message: goal.violation });
             return { ...goal, file, line, column, ...(clause && { clause }) };
@@ -748,7 +747,7 @@ async function analyze(
     if (tests) for (const d of checked.diagnostics) targets.set(d, functions);
   }
   report.diagnostics = report.diagnostics.map((d, index) => {
-    const mapped = (native.get(d.file) ?? js.get(d.file))?.original(d) ?? d;
+    const mapped = (native.get(d.file) ?? annotations.get(d.file))?.original(d) ?? d;
     if (!tests) return mapped;
     const skip = (reason: string) => tests.reasons.push({ diagnostic: index, reason });
     const functions = targets.get(d);
@@ -779,12 +778,11 @@ async function analyze(
   // ordinary pass skips them, so their methods are reported only here.
   const generated = new Map<string, { text: string; origin: (offset: number) => number; file: string }>();
   const classRoots: string[] = [];
-  for (const file of classFiles) {
+  for (const [file, source] of classFiles) {
     if (!file.endsWith('.ts')) {
       classRoots.push(file);
       continue;
     }
-    const source = program.getSourceFile(file)!;
     const rewritten = classesAsJavaScript(source);
     if ('unsupported' in rewritten) {
       const { line, character } = source.getLineAndCharacterOfPosition(rewritten.unsupported.getStart());
@@ -813,7 +811,7 @@ async function analyze(
       let text = lines.get(loc.file);
       if (!text) lines.set(loc.file, (text = ts.createSourceFile(loc.file, entry.text, ts.ScriptTarget.ES2022)));
       const offset = text.getPositionOfLineAndCharacter(loc.line - 1, loc.column - 1);
-      const position = program.getSourceFile(entry.file)!.getLineAndCharacterOfPosition(entry.origin(offset));
+      const position = classFiles.get(entry.file)!.getLineAndCharacterOfPosition(entry.origin(offset));
       return { ...loc, file: entry.file, line: position.line + 1, column: position.character + 1 };
     };
     methods.diagnostics = methods.diagnostics.map(locate);

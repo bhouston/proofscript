@@ -1,6 +1,6 @@
-# JavaScript with JSDoc
+# JavaScript and TypeScript with JSDoc
 
-Use ordinary JSDoc types and add one contract expression per line. The verifier checks these comments without changing your JavaScript. No import or build step is needed to run the function.
+Write one contract expression per line. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.
 
 Use the exact spelling and case of each tag. The CLI exits with code 1 and the Node API returns a diagnostic for likely typos such as `@ensure` at the start of a JSDoc line. This check catches missing letters, swapped adjacent letters, capitalization errors and `@invariants`. Unrelated custom tags remain available.
 
@@ -69,7 +69,7 @@ export function lookup(samples, index) {
 pnpm rts check examples/discount.js examples/lookup.js
 ```
 
-Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. Contract tags in a `.ts` or `.rts` file are an error, because RattleScript would not check them. Use the imported helpers below in TypeScript and native clauses in `.rts`. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply. A parameter documented as optional, such as `@param {number} [b]`, needs a constant default such as `b = 1`. The [checked subset](verification.md#what-is-checked) also covers top-level constants, parameter reassignment, block shadowing, `??` on non-nullable values and the built-in `Math` and `Number` members listed there.
+Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript and TypeScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. In `.rts` files, use native clauses. JSDoc contract tags there are an error. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply. A parameter documented as optional, such as `@param {number} [b]`, needs a constant default such as `b = 1`. The [checked subset](verification.md#what-is-checked) also covers top-level constants, parameter reassignment, block shadowing, `??` on non-nullable values and the built-in `Math` and `Number` members listed there.
 
 Contract tags can contain single-line string literals, for example `@ensures result.startsWith("v")`. A literal cannot contain `@`. See [Strings](strings.md) for the supported operations. For methods that read or write fields, see [Class methods](classes.md).
 
@@ -131,6 +131,29 @@ export function curve(scores, bonus) {
 }
 ```
 
+## Check a TypeScript function
+
+In [change.ts](https://github.com/bhouston/rattlescript/blob/main/examples/change.ts), the signature supplies the types of both parameters and of `result`. You can omit `@param` and `@returns`.
+
+```ts
+/**
+ * @requires paid >= price && price >= 0n
+ * @ensures result >= 0n
+ * @ensures result + price === paid
+ */
+export function change(paid: bigint, price: bigint): bigint {
+  return paid - price;
+}
+```
+
+```sh
+pnpm rts check examples/change.ts
+```
+
+The caller must pay at least the price. Returning `0n` would satisfy the first guarantee but fail the second whenever the customer overpays. RattleScript reports the failure at the expression in the comment.
+
+You can combine tags with imported helpers. The checker reads the tags before the clauses at the start of the body. Use the imported `invariant(...)` helper for loops.
+
 ## Use helpers in TypeScript or JavaScript
 
 Use imported contract helpers in a supported function and keep your current build pipeline. Both forms use the same proof engine.
@@ -155,5 +178,5 @@ The second command intentionally fails. See the [example guide](https://github.c
 | Source       | How contracts are written                      | Runtime behavior                                                                                                                  |
 | ------------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `.rts`       | Native clauses before function and loop bodies | RattleScript erases every proof clause, including proof-only `assert`                                                             |
-| `.js`        | JSDoc contract tags                            | Comments only. No runtime checks or imports                                                                                       |
+| `.ts`, `.js` | JSDoc contract tags                            | Comments only. No runtime checks or imports                                                                                       |
 | `.ts`, `.js` | Imported helpers, with JSDoc types for JS      | Your build retains calls. `requires`, `assert` and `invariant` throw on failure. `ensures` and `decreases` do no runtime checking |

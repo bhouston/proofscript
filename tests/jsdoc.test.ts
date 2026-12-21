@@ -248,9 +248,9 @@ function word(){return 1;}`);
   },
 );
 
-test('rejects JSDoc contract tags that TypeScript and native sources would ignore', async () => {
+test('checks TypeScript contracts and rejects ignored native tags', async () => {
   const body = `/**
- * @requires min <= max
+ * @requires min <= max && !Number.isNaN(value)
  * @ensures result >= min && result <= max
  */
 export function clamp(value: number, min: number, max: number): number {
@@ -259,20 +259,71 @@ export function clamp(value: number, min: number, max: number): number {
   return value;
 }
 `;
-  for (const ext of ['.ts', '.rts']) {
-    const path = join(dir, 'ignored' + ++id + ext);
-    writeFileSync(path, body);
-    const report = await verify([path]);
-    expect(report.verified).toEqual([]);
-    expect(report.diagnostics).toEqual([
-      expect.objectContaining({
-        file: path,
-        line: 2,
-        column: 4,
-        message: expect.stringMatching(/^JSDoc contract tags are not checked/),
-      }),
-    ]);
-  }
+  const ts = join(dir, 'clamp.ts');
+  writeFileSync(ts, body);
+  expect((await verify([ts])).diagnostics).toEqual([
+    expect.objectContaining({ file: ts, line: 3, column: 13, message: 'Postcondition failed' }),
+  ]);
+  writeFileSync(ts, body.replace('> max) return value', '> max) return max'));
+  expect(await verify([ts])).toEqual({ verified: ['clamp'], diagnostics: [] });
+  const path = join(dir, 'ignored.rts');
+  writeFileSync(path, body);
+  const report = await verify([path]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toEqual([
+    expect.objectContaining({
+      file: path,
+      line: 2,
+      column: 4,
+      message: expect.stringMatching(/^JSDoc contract tags are not checked/),
+    }),
+  ]);
+});
+
+test('checks imported TypeScript preconditions and recursive contracts alongside helpers', async () => {
+  const lib = join(dir, 'countdown.ts');
+  writeFileSync(
+    lib,
+    `import { requires } from '@rattlescript/core';
+/**
+ * @requires x >= 0n
+ * @ensures result === 0n
+ * @decreases x
+ */
+export function countdown(x: bigint): bigint {
+  requires(x <= 100n);
+  return x === 0n ? 0n : countdown(x - 1n);
+}`,
+  );
+  const caller = join(dir, 'caller.ts');
+  writeFileSync(
+    caller,
+    `import { countdown } from './countdown.js';
+export function broken() { return countdown(-1n); }`,
+  );
+  const report = await verify([caller]);
+  expect(report.verified).toEqual(['countdown']);
+  expect(report.diagnostics).toEqual([
+    expect.objectContaining({ file: caller, line: 2, message: 'Precondition failed calling countdown' }),
+  ]);
+});
+
+test('reports TypeScript errors in named contracts at the original expression', async () => {
+  const file = join(dir, 'typed.ts');
+  writeFileSync(
+    file,
+    `/** @ensures balance: result >= missing */
+export function identity(x: bigint): bigint { return x; }`,
+  );
+  expect((await verify([file])).diagnostics).toEqual([
+    expect.objectContaining({
+      file,
+      line: 1,
+      column: 33,
+      clause: 'balance',
+      message: expect.stringContaining('missing'),
+    }),
+  ]);
 });
 
 test('still verifies TypeScript that uses helpers and plain JSDoc', async () => {
@@ -337,4 +388,18 @@ test('ignores unrelated custom tags, prose, and string contents', async () => {
  */
 export function identity(){ return true; }`);
   expect(await verify([path])).toEqual({ verified: ['identity'], diagnostics: [] });
+});
+
+test.each([
+  ['/** @ensures result */\nexport const flag = true;', 'Expected a contract tag'],
+  ['/** @ensure result */\nexport function flag(): boolean { return true; }', 'Unknown contract tag'],
+  ['/** @requires */\nexport function flag(): boolean { return true; }', 'Expected a single-line expression'],
+])('rejects misplaced or malformed TypeScript contracts in %s', async (source, message) => {
+  const file = join(dir, 'invalid' + ++id + '.ts');
+  writeFileSync(file, source);
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toEqual([
+    expect.objectContaining({ file, line: 1, message: expect.stringContaining(message) }),
+  ]);
 });
