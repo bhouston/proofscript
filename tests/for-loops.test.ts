@@ -260,14 +260,6 @@ test.each([
   ['for (let i = 0; ; i++) {}', 'Unsupported for loop without a condition'],
   ['for (n = 0; n < 2; n++) {}', 'Expected a let declaration in the for initializer'],
   ['for (let i = 0; i < 2; f(xs)) {}', 'Expected an update such as i++, i--, i += c or i -= c'],
-  [
-    'for (let i = 0; i < 2; i++) { continue; }',
-    'Unsupported statement: ContinueStatement. Put requires, ensures and decreases first.',
-  ],
-  [
-    'for (let i = 0; i < 2; i++) { break; }',
-    'Unsupported statement: BreakStatement. Put requires, ensures and decreases first.',
-  ],
 ])('rejects %s', async (loop, message) => {
   const report = await check(`export function f(xs: readonly number[]): number {
       let n = 0;

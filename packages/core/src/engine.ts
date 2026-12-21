@@ -123,6 +123,8 @@ function predicate(term: Term, loc: Location): Bool {
   return term.z;
 }
 
+type Jumps = Record<'break' | 'continue', { path: Bool; env: Env; loc: Location }[]>;
+
 function select(ctx: Context, test: Bool, a: Term, b: Term, loc: Location): Term {
   if (a.sort === 'boolean' && b.sort === 'boolean') return bool(ctx.If(test, a.z, b.z));
   if (a.sort === 'string' && b.sort === 'string') return { sort: 'string', z: ctx.If(test, a.z, b.z) };
@@ -162,6 +164,8 @@ class Execution {
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
   private fresh = 0;
+  // Break and continue states of each enclosing loop, innermost last.
+  private jumps: Jumps[] = [];
   private measures = new Map<Fn[], Arith>();
   private remaining = 10_000;
   private callDepth = 0;
@@ -969,11 +973,11 @@ class Execution {
             suggestion: message + ' (inferred ' + inferred[key] + ')',
           }
         : { message };
-    const establish = (scope: Env, guard: Bool, message: string) => {
+    const establish = (scope: Env, guard: Bool, message: string, loc?: Location) => {
       for (const inv of invariants) {
         const check = predicate(this.expr(inv, scope, guard), inv.loc);
         this.queries.push({
-          loc: inv.loc,
+          loc: loc ?? inv.loc,
           ...clause('invariant', message),
           formula: guard.and(check.not()),
         });
@@ -1021,18 +1025,39 @@ class Execution {
       formula: running.and(before.z.lt(0)),
     });
     const next = new Map(env);
-    // Only the back edge owes preservation and progress. Returns carry
-    // their own guard to the function postconditions, even in nested loops.
-    const end = this.block(body, next, running, exits);
-    establish(next, end, 'Loop invariant not preserved');
-    const after = this.expr(decreases, next, end);
-    if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
-    this.queries.push({
-      loc: decreases.loc,
-      ...clause('decreases', 'Loop measure did not strictly decrease'),
-      formula: end.and(after.z.ge(before.z)),
-    });
-    return path.and(condition.not());
+    // Only back edges (fallthrough and continue) owe preservation and progress.
+    // Returns carry their own guard to the function postconditions, even in nested loops.
+    const jumps: Jumps = { break: [], continue: [] };
+    this.jumps.push(jumps);
+    let end: Bool;
+    try {
+      end = this.block(body, next, running, exits);
+    } finally {
+      this.jumps.pop();
+    }
+    const back = (state: Env, guard: Bool, at?: Location) => {
+      const suffix = at ? ' at continue' : '';
+      establish(state, guard, 'Loop invariant not preserved' + suffix, at);
+      const after = this.expr(decreases, state, guard);
+      if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
+      this.queries.push({
+        loc: at ?? decreases.loc,
+        ...clause('decreases', 'Loop measure did not strictly decrease' + suffix),
+        formula: guard.and(after.z.ge(before.z)),
+      });
+    };
+    back(next, end);
+    for (const jump of jumps.continue) back(jump.env, jump.path, jump.loc);
+    // A break leaves with its own state. It assumes neither the invariant nor the negated test.
+    let exit = path.and(condition.not());
+    for (const jump of jumps.break) {
+      for (const [name, value] of env) {
+        const taken = jump.env.get(name)!;
+        if (taken !== value) env.set(name, select(this.ctx, jump.path, taken, value, jump.loc));
+      }
+      exit = exit.or(jump.path);
+    }
+    return exit;
   }
 
   // Only assignments to outer bindings escape a block. Merge them on
@@ -1061,6 +1086,10 @@ class Execution {
       if (stmt.kind === 'external') {
         this.external(stmt, env, path);
         continue;
+      }
+      if (stmt.kind === 'break' || stmt.kind === 'continue') {
+        this.jumps.at(-1)![stmt.kind].push({ path, env: new Map(env), loc: stmt.loc });
+        return this.ctx.Bool.val(false);
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
         const array = this.arrayValue(stmt.expr, env, path);
@@ -1597,7 +1626,7 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
       s.yes.forEach(stmt);
       s.else.forEach(stmt);
     } else if (s.kind === 'external') expr(s);
-    else {
+    else if (s.kind !== 'break' && s.kind !== 'continue') {
       expr(s.expr);
       if (s.kind === 'return') s.fields?.forEach(expr);
     }
