@@ -1060,11 +1060,11 @@ class Execution {
         ...clause('decreases', 'Loop measure did not strictly decrease' + suffix),
         formula: guard.and(after.z.ge(before.z)),
       });
-      const end = start.map(([key]): [string, Term] => {
+      const finish = start.map(([key]): [string, Term] => {
         const name = key.slice(0, key.indexOf(' ('));
         return [name + ' (iteration end)', state.get(name)!];
       });
-      for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...end];
+      for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...finish];
     };
     back(next, end);
     for (const jump of jumps.continue) back(jump.env, jump.path, jump.loc);
@@ -1567,7 +1567,7 @@ class Execution {
                 const k = Number(display(this.ctx, model, { sort: 'number', z: read.index }));
                 if (Number.isInteger(k) && k >= 0 && k < length) cells.add(k);
               }
-              for (const k of [...cells].sort((a, b) => a - b).slice(0, CELLS))
+              for (const k of [...cells].toSorted((a, b) => a - b).slice(0, CELLS))
                 counterexample[name + '[' + k + ']'] = cell(k);
               if (cells.size > CELLS) counterexample[name + '[…]'] = '…';
             }
