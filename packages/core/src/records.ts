@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { Expr, Field, Sort } from './ir.js';
+import type { Expr, Field, Shape, Sort } from './ir.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
 
@@ -91,4 +91,105 @@ export function recordValues(
     if (!value) return fail(node, 'Missing field ' + name);
     return expected(value, sort);
   });
+}
+
+// Fields of a record parameter type: an inline type literal, or a named
+// interface, type alias or JSDoc typedef of one. Every field must be a required
+// readonly data property. Callers supply only own data properties, as checked
+// exports enforce, so each read is a stable value.
+function members(type: ts.TypeNode, checker: ts.TypeChecker, fail: Fail): ts.NodeArray<ts.TypeElement> | undefined {
+  if (ts.isParenthesizedTypeNode(type)) return members(type.type, checker, fail);
+  if (ts.isTypeLiteralNode(type)) return type.members;
+  if (!ts.isTypeReferenceNode(type) || type.typeArguments) return;
+  let symbol = checker.getSymbolAtLocation(type.typeName);
+  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  const declarations = symbol?.declarations ?? [];
+  const declaration = declarations[0];
+  if (!declaration) return;
+  if (ts.isInterfaceDeclaration(declaration)) {
+    if (declarations.length !== 1 || declaration.heritageClauses || declaration.typeParameters)
+      fail(type, 'Expected a record interface without extends, type parameters or merged declarations');
+    return declaration.members;
+  }
+  if (ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters)
+    return members(declaration.type, checker, fail);
+  if (
+    ts.isJSDocTypedefTag(declaration) &&
+    declaration.typeExpression &&
+    ts.isJSDocTypeExpression(declaration.typeExpression)
+  )
+    return members(declaration.typeExpression.type, checker, fail);
+}
+
+export function recordShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  numeric: Sort,
+  fail: Fail,
+  open: ts.NodeArray<ts.TypeElement>[] = [],
+): Shape | undefined {
+  const list = type && members(type, checker, fail);
+  return list && fieldsOf(list, type, checker, numeric, fail, open);
+}
+
+// A top-level interface or type alias that declares a valid record type runs
+// no code and is accepted silently. Other type declarations are reported.
+export function recordDeclaration(node: ts.Statement, checker: ts.TypeChecker): boolean {
+  if (!ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node)) return false;
+  const reject = (): never => {
+    throw reject;
+  };
+  try {
+    if (node.typeParameters || checker.getSymbolAtLocation(node.name)?.declarations?.length !== 1) return false;
+    if (ts.isTypeAliasDeclaration(node)) return !!recordShape(node.type, checker, 'number', reject);
+    return !node.heritageClauses && !!fieldsOf(node.members, node, checker, 'number', reject, []);
+  } catch (e) {
+    if (e === reject) return false;
+    throw e;
+  }
+}
+
+function fieldsOf(
+  list: ts.NodeArray<ts.TypeElement>,
+  type: ts.Node,
+  checker: ts.TypeChecker,
+  numeric: Sort,
+  fail: Fail,
+  open: ts.NodeArray<ts.TypeElement>[],
+): Shape {
+  if (open.includes(list)) return fail(type, 'Recursive record types are unsupported');
+  if (!list.length) fail(type, 'Expected a record with at least one field');
+  const shape: Shape = [];
+  for (const prop of list) {
+    if (ts.isIndexSignatureDeclaration(prop))
+      fail(prop, 'Index signatures are unsupported. Declare each field by name');
+    if (!ts.isPropertySignature(prop)) fail(prop, 'Expected a data field, not a method or signature');
+    if (!ts.isIdentifier(prop.name) || prop.name.text === '__proto__')
+      fail(prop, 'Expected a plain field name other than __proto__');
+    if (prop.questionToken) fail(prop, 'Optional record fields are unsupported');
+    if (!prop.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) || !prop.type)
+      fail(prop, 'Expected a required readonly data field');
+    const name = prop.name.text;
+    if (shape.some((f) => f.name === name)) fail(prop, 'Duplicate record field');
+    const kind = prop.type.kind;
+    const sort =
+      kind === ts.SyntaxKind.BigIntKeyword
+        ? 'bigint'
+        : kind === ts.SyntaxKind.NumberKeyword
+          ? numeric
+          : kind === ts.SyntaxKind.BooleanKeyword
+            ? 'boolean'
+            : kind === ts.SyntaxKind.StringKeyword
+              ? 'string'
+              : (recordShape(prop.type, checker, numeric, fail, [...open, list]) ??
+                fail(prop.type, 'Record fields must be number, bigint, boolean, string or a nested readonly record'));
+    shape.push({ name, sort });
+  }
+  return shape;
+}
+
+export function leaves(prefix: string, shape: Shape): { name: string; sort: Sort }[] {
+  return shape.flatMap(({ name, sort }) =>
+    typeof sort === 'string' ? [{ name: prefix + '.' + name, sort }] : leaves(prefix + '.' + name, sort),
+  );
 }
