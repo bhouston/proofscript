@@ -490,12 +490,13 @@ export function isolate(
             throw new Error('Expected a plain accessor without a numeric mode override');
           const name =
             statement.name.text + (ts.isGetAccessorDeclaration(method) ? '$get$' : '$set$') + method.name.getText();
+          const owner = { file: source, name: statement.name.text };
           const parts = mutationSource(
             method,
             name,
             tags,
             new Set(['this']),
-            accessorParameters(method),
+            accessorParameters(method, (key) => methods.field(owner, key) === 'boolean'),
             error,
             methods,
             usage,

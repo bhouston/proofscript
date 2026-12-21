@@ -159,6 +159,10 @@ const vertex = `class Vertex {
 
 test('proves a single-view write, receiver identity and preservation of the neighboring cell', async () => {
   expect(await check(vertex)).toEqual({ verified: ['Vertex.set'], diagnostics: [] });
+  // The disabled flag may be declared as a boolean, but never as a number.
+  const declared = (type: string) => vertex.replace('label;', 'label;\n  /** @type {' + type + '} */\n  normalized;');
+  expect(await check(declared('boolean'))).toEqual({ verified: ['Vertex.set'], diagnostics: [] });
+  expect((await check(declared('float64'))).diagnostics[0]?.message).toBe('A buffer or flag cannot be a numeric field');
   for (const change of ['this.data[i+1]=x;', 'this.data[i]=x; this.data[i+1]=x;'])
     expect((await check(vertex.replace('this.data[i]=x;', change))).diagnostics[0]?.message).toBe(
       'Postcondition failed',

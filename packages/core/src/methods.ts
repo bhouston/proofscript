@@ -24,6 +24,8 @@ export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
 
 // Inline numeric record types describe stable storage, not class instances.
 function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined {
+  // A declared boolean is a scalar field with its own sort, never a number.
+  if (type?.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
   if (!type || !ts.isTypeLiteralNode(type)) return jsdocNumericName(type) ?? namedType(type);
   const record = new Set<string>();
   for (const field of type.members) {
@@ -282,7 +284,8 @@ export class Methods {
   }
 
   // Only explicitly typed object fields can be receivers. Bare numeric
-  // coordinates continue to use the ordinary stable-field model.
+  // coordinates continue to use the ordinary stable-field model. A string
+  // result names a scalar: a numeric type or `boolean`.
   field(type: ClassRef, key: string) {
     return fieldType(this.fieldTypeNode(type, key));
   }

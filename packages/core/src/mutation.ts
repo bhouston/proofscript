@@ -124,7 +124,11 @@ export function mutationSource(
     const annotation = numeric ? '/** @type {' + numeric + '} */\n' : '';
     // A binary64 destination accepts every JavaScript number. Introducing an
     // extra conditional here obscures equalities on aliased vector updates.
-    const expr = numeric && numeric !== 'float64' && guard ? '(' + guard + ') ? (' + value + ') : 0' : value;
+    // The same holds for a boolean destination, which accepts no number.
+    const expr =
+      numeric && numeric !== 'float64' && numeric !== 'boolean' && guard
+        ? '(' + guard + ') ? (' + value + ') : 0'
+        : value;
     statements.push({ origin, text: annotation + 'const ' + id + ' = ' + expr + ';\n' });
     return id;
   }
@@ -881,9 +885,20 @@ export function mutationSource(
         expression(stmt.expression, env, 'body');
         continue;
       }
-      if (!ts.isBinaryExpression(stmt.expression)) throw new Error('Expected a field assignment');
-      const { left, right, operatorToken } = stmt.expression;
-      const op = operatorToken.getText();
+      // A statement-form `this.count++` discards its value: it is `this.count += 1`.
+      // Only accessors use it so far. Methods keep rejecting it.
+      const step = stmt.expression;
+      const assign = ts.isBinaryExpression(step) ? step : undefined;
+      const update =
+        !ts.isMethodDeclaration(m) &&
+        (ts.isPostfixUnaryExpression(step) || ts.isPrefixUnaryExpression(step)) &&
+        (step.operator === ts.SyntaxKind.PlusPlusToken || step.operator === ts.SyntaxKind.MinusMinusToken)
+          ? step
+          : undefined;
+      const left = assign?.left ?? update?.operand;
+      if (!left) throw new Error('Expected a field assignment');
+      const right = assign?.right;
+      const op = assign?.operatorToken.getText() ?? (update!.operator === ts.SyntaxKind.PlusPlusToken ? '+=' : '-=');
       // Capture one RHS once and store it right-to-left through stable
       // receiver members. Only direct numeric fields of typed members.
       if (
@@ -920,7 +935,7 @@ export function mutationSource(
         writes += targets.length;
         continue;
       }
-      if (ts.isIdentifier(left) && temporaries.has(left.text) && op === '=') {
+      if (right && ts.isIdentifier(left) && temporaries.has(left.text) && op === '=') {
         env.set(left.text, capture(expression(right, env, 'body'), temporaries.get(left.text)));
         continue;
       }
@@ -951,7 +966,7 @@ export function mutationSource(
       } else throw new Error('Expected a direct numeric assignment to this.field');
       // Compound assignments read their left operand before evaluating
       // the right operand. Reads already refer to immutable snapshots.
-      if (self.root === 'this' && absent.has(key) && op === '=' && right.kind === ts.SyntaxKind.NullKeyword) {
+      if (self.root === 'this' && absent.has(key) && op === '=' && right?.kind === ts.SyntaxKind.NullKeyword) {
         accesses?.add(self.root, key, 'write');
         writes++;
         continue;
@@ -960,7 +975,7 @@ export function mutationSource(
       if (op !== '=') accesses?.add(self.root, key, 'read');
       const temporary = scratch.owns(self.root);
       const field = temporary && op === '=' ? '' : readField(self, key, false);
-      const nextValue = expression(right, env, 'body');
+      const nextValue = right ? expression(right, env, 'body') : '1';
       if (field instanceof StringToken) {
         if (op !== '=' || !(nextValue instanceof StringToken)) throw new Error('Expected a string assignment');
         aliases.write(self.root, key, scalar(capture(nextValue.id)));
@@ -1122,7 +1137,10 @@ export function mutationSource(
     for (const root of fresh.keys())
       for (const other of roots) if (root !== other) assumptions.push('!' + aliases.identity(root, other));
     for (const id of aliases.params()) params.set(id, 'boolean');
-    assumptions.push(...aliases.constraints([...fields], tokens), ...matrix.constraints(roots, aliases));
+    // Like string tokens, aliased booleans agree by strict equality.
+    const exact = new Set(tokens);
+    for (const [id, type] of numericFields) if (type === 'boolean') exact.add(id.slice(id.lastIndexOf('$') + 1));
+    assumptions.push(...aliases.constraints([...fields], exact), ...matrix.constraints(roots, aliases));
   }
   const header = [
     '/**',
