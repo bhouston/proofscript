@@ -23,7 +23,7 @@ const possibleContract = new RegExp('@(?:' + [...misspellings.keys()].join('|') 
 export function annotate(
   file: string,
   input: string,
-  isolated = false,
+  isolated: boolean | 'classes' = false,
   float64 = false,
   usage?: MethodFields,
 ): Parsed | Diagnostic | undefined {
@@ -115,7 +115,15 @@ export function annotate(
   const issue = inspect(source);
   if (issue) return issue;
   if (isolated) {
-    const parsed = isolate(source, unbound, diagnostic, (text) => annotate(file, text), float64, usage);
+    const parsed = isolate(
+      source,
+      unbound,
+      diagnostic,
+      (text) => annotate(file, text),
+      float64,
+      usage,
+      isolated === 'classes',
+    );
     if ('message' in parsed) return labeled(parsed);
     return { ...parsed, original: (d) => labeled(parsed.original(d)) };
   }
@@ -174,13 +182,10 @@ export function annotate(
       });
     }
   }
+  // Class contracts are checked by a separate pass with the isolated method checker.
   for (const offset of unbound)
-    return diagnostic(
-      offset,
-      source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end)
-        ? 'Class contracts require --isolated'
-        : 'Expected a contract tag on a top-level function declaration',
-    );
+    if (!source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
+      return diagnostic(offset, 'Expected a contract tag on a top-level function declaration');
   text += input.slice(cursor);
   const end = text.length;
   text +=
