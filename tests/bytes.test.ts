@@ -11,7 +11,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(code: string, pack: string) {
   const path = join(dir, 'read.rts');
   writeFileSync(path, code);
-  return verify([path], { contracts: [pack] });
+  return verify([path], { numericMode: 'safe-integer', contracts: [pack] });
 }
 
 test('reconstructs overlapping Buffer reads from stable indexed bytes', async () => {

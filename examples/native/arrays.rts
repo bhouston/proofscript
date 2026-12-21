@@ -1,12 +1,12 @@
 // Inline pure callbacks over readonly dense arrays.
 // Each callback obligation is checked for every element.
-export function allInRange(scores: readonly number[]): boolean
+export function allInRange(scores: readonly int[]): boolean
   ensures result === forall(0, scores.length, i => 0 <= scores[i] && scores[i] <= 100);
 {
   return scores.every((s) => 0 <= s && s <= 100);
 }
 
-export function firstFailing(scores: readonly number[], pass: number): number
+export function firstFailing(scores: readonly int[], pass: int): int
   ensures -1 <= result && result < scores.length;
   ensures result === -1 || scores[result] < pass;
   ensures forall(0, result === -1 ? scores.length : result, i => scores[i] >= pass);
@@ -14,7 +14,7 @@ export function firstFailing(scores: readonly number[], pass: number): number
   return scores.findIndex((s) => s < pass);
 }
 
-export function curve(scores: readonly number[], bonus: number): readonly number[]
+export function curve(scores: readonly int[], bonus: int): readonly int[]
   requires 0 <= bonus && bonus <= 10;
   requires scores.every((s) => 0 <= s && s <= 100);
   ensures result.length === scores.length;
@@ -24,7 +24,7 @@ export function curve(scores: readonly number[], bonus: number): readonly number
 }
 
 // filter keeps the matching elements in their original order.
-export function passing(scores: readonly number[], pass: number): readonly number[]
+export function passing(scores: readonly int[], pass: int): readonly int[]
   ensures result.length <= scores.length;
   ensures result.every((s) => s >= pass);
   ensures result.length === scores.length || scores.some((s) => s < pass);
@@ -33,7 +33,7 @@ export function passing(scores: readonly number[], pass: number): readonly numbe
 }
 
 // A fold invariant bounds the accumulator before each element is visited.
-export function total(scores: readonly number[]): number
+export function total(scores: readonly int[]): int
   requires scores.length <= 1000000;
   requires scores.every((s) => 0 <= s && s <= 100);
   ensures 0 <= result && result <= 100 * scores.length;

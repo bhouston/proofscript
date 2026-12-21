@@ -106,7 +106,7 @@ test('audits the premises of each goal separately and never uses a later assumpt
     return a;
   }`;
   writeFileSync(file, source);
-  const options = { contracts: [pack] };
+  const options = { contracts: [pack], numericMode: 'safe-integer' as const };
   const report = await verifyWithEvidence([file], options);
   expect(report.diagnostics).toEqual([]);
   const [read] = report.evidence;

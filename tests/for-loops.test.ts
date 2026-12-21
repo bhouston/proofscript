@@ -17,7 +17,7 @@ function fixture(text: string, ext = 'ts') {
 }
 const prelude = "import { decreases, ensures, forall, invariant, requires } from '@rattlescript/core';\n";
 async function check(body: string) {
-  const report = await verify([fixture(prelude + body)]);
+  const report = await verify([fixture(prelude + body)], { numericMode: 'safe-integer' });
   return {
     verified: report.verified,
     diagnostics: report.diagnostics.map(({ line, column, message }) => ({ line, column, message })),
@@ -322,7 +322,7 @@ export function positives(xs: readonly bigint[]): bigint
 }`,
     'rts',
   );
-  const result = await compile([path]);
+  const result = await compile([path], { numericMode: 'safe-integer' });
   expect(result.diagnostics).toEqual([]);
   const js = result.outputs[0]!.javascript;
   expect(js).toContain('for (const [i, x] of xs.entries())');
@@ -333,9 +333,10 @@ export function positives(xs: readonly bigint[]): bigint
   expect(evens(5)).toBe(3);
   expect(positives([1n, 0n, 2n])).toBe(2n);
 
-  const wrong = await verify([
-    fixture(
-      `export function f(n: number): number
+  const wrong = await verify(
+    [
+      fixture(
+        `export function f(n: number): number
   requires 0 <= n;
 {
   let c = 0;
@@ -346,9 +347,11 @@ export function positives(xs: readonly bigint[]): bigint
   }
   return c;
 }`,
-      'rts',
-    ),
-  ]);
+        'rts',
+      ),
+    ],
+    { numericMode: 'safe-integer' },
+  );
   expect(wrong.diagnostics).toEqual([
     expect.objectContaining({ line: 6, column: 15, message: 'Loop invariant failed on entry' }),
   ]);

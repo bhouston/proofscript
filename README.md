@@ -39,7 +39,7 @@ export function discount(price, coupon) {
 pnpm rts check examples/discount.js
 ```
 
-A passing check covers the contracts RattleScript recognizes and its built-in safety checks under the [selected model and assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust). These examples use `bigint`. For `number`, the default model assumes safe integers. External callers must supply inputs of the declared types and satisfy `requires`.
+A passing check covers the contracts RattleScript recognizes and its built-in safety checks under the [selected model and assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust). These examples use `bigint`. Plain `number` follows JavaScript binary64 semantics by default. Use [`int`](packages/docs/docs/numbers.md) for safe integers. External callers must supply inputs of the declared types and satisfy `requires`.
 
 Without the final `@ensures`, returning the full price for a coupon worth exactly that price would pass the other checks. [Try that change](packages/docs/docs/jsdoc.md#check-a-discount) and keep a regression test for the expected result.
 

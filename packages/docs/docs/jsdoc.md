@@ -36,7 +36,7 @@ Use `implies(condition, consequence)` in a native contract clause or JSDoc contr
 
 ```js
 /**
- * @param {readonly number[]} xs
+ * @param {readonly int[]} xs
  * @ensures implies(xs.length > 0, result === xs[0])
  * @ensures implies(xs.length === 0, result === 0)
  */
@@ -54,9 +54,9 @@ In [lookup.js](https://github.com/bhouston/rattlescript/blob/main/examples/looku
 ```js
 /**
  * Return the requested sample from a dense array.
- * @param {readonly number[]} samples
- * @param {number} index
- * @returns {number}
+ * @param {readonly int[]} samples
+ * @param {int} index
+ * @returns {int}
  * @requires 0 <= index && index < samples.length
  * @ensures result === samples[index]
  */
@@ -87,13 +87,13 @@ for (const [i, amount] of amounts.entries()) {
 
 ## Check array callbacks
 
-JSDoc contracts and function bodies can use `every`, `some`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks). Write fold invariants with the imported `invariant(...)` helper at the start of a block-bodied reducer. Declare an array result with `@returns {readonly number[]}`. In [curve.js](https://github.com/bhouston/rattlescript/blob/main/examples/curve.js),
+JSDoc contracts and function bodies can use `every`, `some`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks). Write fold invariants with the imported `invariant(...)` helper at the start of a block-bodied reducer. Declare an array result with `@returns {readonly int[]}`. In [curve.js](https://github.com/bhouston/rattlescript/blob/main/examples/curve.js),
 
 ```js
 /**
- * @param {readonly number[]} scores
- * @param {number} bonus
- * @returns {readonly number[]}
+ * @param {readonly int[]} scores
+ * @param {int} bonus
+ * @returns {readonly int[]}
  * @requires 0 <= bonus && bonus <= 10
  * @requires scores.every((s) => 0 <= s && s <= 100)
  * @ensures result.length === scores.length
@@ -109,11 +109,11 @@ export function curve(scores, bonus) {
 Use imported contract helpers in a supported function and keep your current build pipeline. Both forms use the same proof engine.
 
 ```ts
-import { ensures, requires } from '@rattlescript/core';
+import { type int, ensures, requires } from '@rattlescript/core';
 
-export function increment(x: number): number {
+export function increment(x: int): int {
   requires(x < 9007199254740991);
-  ensures((result: number) => result > x);
+  ensures((result: int) => result > x);
   return x + 1;
 }
 ```

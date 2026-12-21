@@ -2,9 +2,9 @@ import { invariant } from '@rattlescript/core';
 
 /**
  * Add a bonus to every score. `map` returns a fresh array of the same length.
- * @param {readonly number[]} scores
- * @param {number} bonus
- * @returns {readonly number[]}
+ * @param {readonly int[]} scores
+ * @param {int} bonus
+ * @returns {readonly int[]}
  * @requires 0 <= bonus && bonus <= 10
  * @requires scores.every((s) => 0 <= s && s <= 100)
  * @ensures result.length === scores.length
@@ -16,8 +16,8 @@ export function curve(scores, bonus) {
 
 /**
  * Sum the scores. The invariant bounds the running total before index `i`.
- * @param {readonly number[]} scores
- * @returns {number}
+ * @param {readonly int[]} scores
+ * @returns {int}
  * @requires scores.length <= 1000000
  * @requires scores.every((s) => 0 <= s && s <= 100)
  * @ensures 0 <= result && result <= 100 * scores.length
