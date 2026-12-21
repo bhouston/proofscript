@@ -7,20 +7,47 @@ export class StringToken {
   constructor(readonly id: string) {}
 }
 
+// The literals of a type such as `('low'|'high')`, or undefined for any other
+// type. A string of this type is one of the listed values.
+export function literalUnion(type: ts.TypeNode | undefined): string[] | undefined {
+  while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  if (!type) return;
+  const literals: string[] = [];
+  for (const t of ts.isUnionTypeNode(type) ? type.types : [type]) {
+    if (!ts.isLiteralTypeNode(t) || !ts.isStringLiteral(t.literal)) return;
+    literals.push(t.literal.text);
+  }
+  return literals;
+}
+
+export function isStringType(type: ts.TypeNode | undefined) {
+  return type?.kind === ts.SyntaxKind.StringKeyword || !!literalUnion(type);
+}
+
 export function stringFields(cls: ts.ClassDeclaration) {
   const fields = new Set<string>();
   const other = new Set<string>();
+  const domains = new Map<string, string>();
   function declare(name: string, type: ts.TypeNode | undefined) {
     if (!type) return;
-    const string = type.kind === ts.SyntaxKind.StringKeyword;
+    const string = isStringType(type);
+    let inner = type;
+    while (ts.isParenthesizedTypeNode(inner)) inner = inner.type;
     if (
       !string &&
-      (ts.isUnionTypeNode(type) ? type.types : [type]).some(
+      (ts.isUnionTypeNode(inner) ? inner.types : [inner]).some(
         (t) => t.kind === ts.SyntaxKind.StringKeyword || (ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal)),
       )
     )
-      throw new Error('Only plain string fields are supported');
-    if ((string ? other : fields).has(name)) throw new Error('Conflicting field types for ' + name);
+      throw new Error('Only plain string or string literal union fields are supported');
+    const domain = String(
+      literalUnion(type)
+        ?.toSorted()
+        .map((value) => JSON.stringify(value)),
+    );
+    if ((string ? other : fields).has(name) || (string && (domains.get(name) ?? domain) !== domain))
+      throw new Error('Conflicting field types for ' + name);
+    if (string) domains.set(name, domain);
     (string ? fields : other).add(name);
   }
   for (const m of cls.members) {

@@ -4,7 +4,7 @@ import { FieldUsage, type MethodFields } from './field-access.js';
 import { expandLimits } from './numeric-limits.js';
 import { nullField, absentGuard } from './null-guard.js';
 import type { Accessor } from './accessors.js';
-import { StringToken, stringDefault } from './string-tokens.js';
+import { StringToken, stringDefault, literalUnion, isStringType } from './string-tokens.js';
 import { notification, notificationTag, isNotification } from './notifications.js';
 import { componentSwitch } from './component-switch.js';
 import ts from 'typescript';
@@ -34,6 +34,8 @@ export type Piece = {
   // An invariant checked against the field initializers of a new instance.
   construction?: boolean;
   stringInputs?: Set<string>;
+  // The string literals of the method. A token equal to an index is that literal.
+  literals?: string[];
 };
 type Reference = { root: string; type?: ClassRef; width?: number };
 type Value = string | Reference | StringToken;
@@ -49,7 +51,10 @@ const branchStatements = (node?: ts.Statement) => (!node ? [] : ts.isBlock(node)
 function contract(tag: ts.JSDocTag) {
   const value = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
   const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
-  if (!singleExpression(value) || /\$/.test(value) || !/^[ \t]+/.test(raw) || !raw.trimStart().startsWith(value))
+  // A complete one-line string literal is inert text. Its value is read from
+  // the parsed expression below, never pasted into the generated source.
+  const inert = value.replaceAll(/"[^"\\\r\n@*]*"|'[^'\\\r\n@*]*'/g, '0');
+  if (!singleExpression(inert) || /\$/.test(value) || !/^[ \t]+/.test(raw) || !raw.trimStart().startsWith(value))
     throw new Error('Expected a single-line contract expression');
   const parsed = ts.createSourceFile('contract.js', '(' + expandLimits(value) + ')', ts.ScriptTarget.ES2022, true);
   const { parseDiagnostics } = parsed as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
@@ -88,6 +93,17 @@ export function mutationSource(
   const absent = new Set<string>();
   const absentLocal: Reference = { root: '$$absent' };
   const stringInputs = new Set<string>();
+  // Equality is the only observation, so each distinct literal is a distinct
+  // token constant. An opaque token may equal any of them or none.
+  const literals: string[] = [];
+  function literal(text: string) {
+    if (!literals.includes(text)) literals.push(text);
+    // A sum has the type bigint. A bare `1n` has a literal type, and TypeScript
+    // rejects comparing two different literal types.
+    return '(0n + ' + literals.indexOf(text) + 'n)';
+  }
+  const oneOf = (id: string, domain: string[]) =>
+    '(' + domain.map((text) => id + ' === ' + literal(text)).join(' || ') + ')';
   let writes = 0;
   let comparesIdentity = false;
   let guard = '';
@@ -110,9 +126,12 @@ export function mutationSource(
   for (const p of method.parameters) {
     const id = p.name.getText();
     if (id === 'result') return error(start, 'Reserved result parameter');
-    if (ts.getJSDocType(p)?.kind === ts.SyntaxKind.StringKeyword) {
+    if (isStringType(ts.getJSDocType(p))) {
       stringInputs.add(id);
       scope.set(id, new StringToken(id));
+      // A literal union parameter is one of its listed values.
+      const domain = literalUnion(ts.getJSDocType(p));
+      if (domain) requires.push({ origin: start, text: ' * @requires ' + oneOf(id, domain) + '\n' });
     } else scope.set(id, objects.has(id) ? { root: id, type: namedType(ts.getJSDocType(p)) } : id);
   }
 
@@ -253,6 +272,8 @@ export function mutationSource(
     return ref;
   }
 
+  const domains = new Set<string>();
+  const fieldDomain = (ref: Reference, key: string) => ref.type && literalUnion(methods.fieldTypeNode(ref.type, key));
   function readField(ref: Reference, key: string, before: boolean): Value {
     if (
       !ts.isMethodDeclaration(method) &&
@@ -294,6 +315,13 @@ export function mutationSource(
     const token = !!(ref.type && methods.stringFields(ref.type)?.has(key));
     if (fields.has(key) && token !== tokens.has(key)) throw new Error('Conflicting field types for ' + key);
     if (token) tokens.add(key);
+    // A declared literal union holds on entry. Every write must preserve it.
+    const domain = token ? fieldDomain(ref, key) : undefined;
+    const entry = ref.root + '$' + key;
+    if (domain && !domains.has(entry)) {
+      domains.add(entry);
+      requires.push({ origin: start, text: ' * @requires ' + oneOf(entry, domain) + '\n' });
+    }
     fields.add(key);
     roots.add(ref.root);
     for (const root of fresh.keys()) if (ref.root !== root) aliases.exclude(aliases.identity(root, ref.root));
@@ -317,6 +345,7 @@ export function mutationSource(
       return readField(ref, matrix.index(n, ref.width, env), phase === 'requires');
     }
     if (ts.isParenthesizedExpression(n)) return expr(n.expression);
+    if (ts.isStringLiteralLike(n)) return new StringToken(literal(n.text));
     if (
       ts.isNumericLiteral(n) ||
       [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.BigIntLiteral].includes(n.kind)
@@ -855,7 +884,9 @@ export function mutationSource(
         );
         if (returns) {
           if (typeof a === 'string' && typeof b === 'string') return select(a, b);
-          if (a instanceof StringToken || b instanceof StringToken) throw new Error('String returns are unsupported');
+          if (a instanceof StringToken && b instanceof StringToken) return new StringToken(select(a.id, b.id));
+          if (a instanceof StringToken || b instanceof StringToken)
+            throw new Error('Expected a string on every return');
           if (typeof a !== 'string' && typeof b !== 'string' && a.root === b.root) return a;
           throw new Error('Expected the same object identity on every return');
         }
@@ -978,11 +1009,21 @@ export function mutationSource(
       const nextValue = right ? expression(right, env, 'body') : '1';
       if (field instanceof StringToken) {
         if (op !== '=' || !(nextValue instanceof StringToken)) throw new Error('Expected a string assignment');
-        aliases.write(self.root, key, scalar(capture(nextValue.id)));
+        const stored = scalar(capture(nextValue.id));
+        const domain = fieldDomain(self, key);
+        if (domain)
+          obligation('the declared values of ' + self.root.replaceAll('$', '.') + '.' + key, oneOf(stored, domain));
+        aliases.write(self.root, key, stored);
         writes++;
         continue;
       }
       const previous = scalar(field);
+      if (nextValue instanceof StringToken)
+        throw new Error(
+          'Expected a numeric value for ' +
+            left.getText() +
+            '. Undeclared fields are numbers: declare a string field with @type {string}',
+        );
       const value = scalar(nextValue);
       const rhs = op === '=' ? value : previous + ' ' + op[0] + ' (' + value + ')';
       if (temporary) {
@@ -1100,9 +1141,17 @@ export function mutationSource(
           ),
       ts.isGetAccessorDeclaration(method) ? jsdocNumericName(ts.getJSDocReturnType(method)) : undefined,
     );
-    if (result instanceof StringToken) throw new Error('String returns are unsupported');
-    if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
-    if (!writes && typeof result !== 'string') throw new Error('Read-only methods must return a scalar');
+    // A string result needs a string result type, and a declared union must hold.
+    const declared = ts.isSetAccessorDeclaration(method) ? undefined : ts.getJSDocReturnType(method);
+    if (result instanceof StringToken ? declared && !isStringType(declared) : isStringType(declared))
+      throw new Error('Expected a result of the declared type ' + declared!.getText());
+    if (result instanceof StringToken) {
+      const domain = literalUnion(declared);
+      if (domain) obligation('the declared result type', oneOf(result.id, domain));
+    } else {
+      if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
+      if (!writes && typeof result !== 'string') throw new Error('Read-only methods must return a scalar');
+    }
     if (!voidEntry && !ts.isSetAccessorDeclaration(method)) postScope.set('result', result);
     for (const tag of tags) {
       if (tag.tagName.text !== 'ensures') continue;
@@ -1129,7 +1178,11 @@ export function mutationSource(
       params.set(id, tokens.has(field) ? 'bigint' : (numericFields.get(id) ?? 'number'));
     }
   if (usage) accesses?.save(usage, name);
-  if (stringInputs.size) for (const piece of statements) piece.stringInputs = stringInputs;
+  if (stringInputs.size)
+    for (const piece of statements) {
+      piece.stringInputs = stringInputs;
+      piece.literals = literals;
+    }
   // A read-only scan without identity comparisons admits every input as
   // distinct. Avoid cubic alias constraints for long arrays of objects.
   const assumptions: string[] = [];

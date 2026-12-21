@@ -56,7 +56,7 @@ test.each([
 test.each([
   ['@numeric float64', 'get(){return 0}', 'Use the numeric mode option for isolated methods'],
   ['@numeric float64', 'get x(){return 0}', 'Expected a plain accessor without a numeric mode override'],
-  ['@returns {string}', 'get(){return 0}', 'Expected a scalar method result'],
+  ['@returns {string}', 'get(){return 0}', 'Expected a result of the declared type string'],
   ['@param {number} x', 'get(x=Math.random()){return x}', 'Unsupported method parameter default'],
   ['@param {number} x @param {number} y', 'get(x=y,y=1){return x}', 'Unsupported method parameter default'],
   ['@param {number} x', 'get(x=x){return x}', 'Unsupported method parameter default'],

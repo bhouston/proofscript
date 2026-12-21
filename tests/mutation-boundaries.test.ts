@@ -133,7 +133,7 @@ test('rejects a short-circuited method with observable writes', () => {
   });
 });
 
-test.each(['return name;', 'if(this.x>0){return name;}return name;'])('declines opaque string returns: %s', (body) => {
+test.each(['return name;', 'if(this.x>0){return name;}return name;'])('projects opaque string returns: %s', (body) => {
   const result = annotate(
     'Point.js',
     `class Point{
@@ -144,7 +144,7 @@ test.each(['return name;', 'if(this.x>0){return name;}return name;'])('declines 
     true,
     true,
   );
-  expect(result).toMatchObject({ message: 'String returns are unsupported' });
+  expect(result).not.toHaveProperty('message');
 });
 
 test('does not claim a complete effect summary after assuming an absent field', () => {

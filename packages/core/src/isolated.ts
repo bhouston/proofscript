@@ -7,7 +7,7 @@ import { guardedArraySource } from './array-stability.js';
 import { rangeListSource } from './range-list.js';
 import { accessorParameters } from './accessors.js';
 import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
-import { stringDefault } from './string-tokens.js';
+import { stringDefault, isStringType } from './string-tokens.js';
 import ts from 'typescript';
 import { stridedStore } from './strided-store.js';
 import { bufferSource } from './buffers.js';
@@ -88,7 +88,8 @@ function methodSource(
     return guardedArraySource(method, name, tags, methods);
   }
   const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
-  let useTokens = tokens.size > 0;
+  // A declared string result is an opaque token, as are string fields and parameters.
+  let useTokens = tokens.size > 0 || isStringType(ts.getJSDocReturnType(method));
   let invariant = methods.invariants({ file: source, name: owner }).length > 0;
   const objects = new Set(['this']);
   const params = new Map<string, string>();
@@ -136,7 +137,7 @@ function methodSource(
           useTokens = true;
         }
       }
-    } else if (type.kind === ts.SyntaxKind.StringKeyword) {
+    } else if (isStringType(type)) {
       useTokens = true;
       params.set(id, 'bigint');
     } else if (['number', 'boolean', 'bigint'].includes(type.getText())) params.set(id, type.getText());
@@ -633,7 +634,7 @@ function project(
           mapped.counterexample = Object.fromEntries(
             Object.entries(maskInputs(d.counterexample)).map(([k, v]) => [
               k.startsWith('$') ? k : k.replaceAll('$', '.'),
-              piece.stringInputs?.has(k) ? JSON.stringify('token' + v) : v,
+              piece.stringInputs?.has(k) ? JSON.stringify(piece.literals?.[Number(v)] ?? 'token' + v) : v,
             ]),
           );
         return mapped;
