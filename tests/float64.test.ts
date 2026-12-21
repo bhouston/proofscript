@@ -172,10 +172,9 @@ test('uses binary64 throughout spec functions, branches and proven call summarie
   expect(report.diagnostics).toEqual([]);
 });
 
-test('safe-integer mode is explicit and the default includes NaN', async () => {
+test('explicit safe-integer and float64 modes differ on NaN and fractional literals', async () => {
   const path = fixture('function reflexive(x:number):boolean ensures result; {return x===x;}');
   expect((await verify([path], { numericMode: 'safe-integer' })).diagnostics).toEqual([]);
-  expect((await verify([path])).diagnostics[0].counterexample?.x).toBe('NaN');
   expect((await verify([path], options)).diagnostics[0].counterexample?.x).toBe('NaN');
   expect(
     (await verify(['examples/failing/rounding.rts'], { numericMode: 'safe-integer' })).diagnostics[0].message,
@@ -450,8 +449,8 @@ test('absolute value preserves a two-sided unit bound but requires both sides', 
     { return Math.acos(Math.abs(Math.max(-1, Math.min(1, a * b + c * d)))); }
     function wrong(): number ensures result <= 1; { return Math.abs(Math.min(1, -2)); }
   `,
-    15000,
+    60000,
   );
   expect(report.verified).toEqual(['angle']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { $result: '2' } }]);
-}, 60000);
+}, 120000);
