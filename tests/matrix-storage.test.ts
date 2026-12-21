@@ -56,3 +56,12 @@ test('a constant loop may invoke a helper once per iteration', () => {
   expect(result).toMatchObject({ index: 'i', count: 4 });
   expect(result.call?.getText()).toBe('this.visit(i)');
 });
+
+test('one owner cannot declare two different storage fields', () => {
+  const storage = new MatrixStorage(ts.factory.createNodeArray([]));
+  const owners = new Set(['a']);
+  storage.declare(expression('a.cells.length === 2'), owners, () => true);
+  expect(() => storage.declare(expression('a.data.length === 2'), owners, () => true)).toThrow(
+    'Conflicting matrix storage fields',
+  );
+});
