@@ -26,6 +26,13 @@ pnpm check examples/truncate.js
   indices count UTF-16 code units, as in JavaScript, so an emoji counts as
   two. Try `label.slice(0, width)`: the result is then one unit too long.
 
+```sh
+pnpm rts check examples/slug.ts
+```
+
+- [slug.ts](slug.ts) joins two slugs and proves the result matches the slug
+  pattern. Try joining with `'--'`: the checker reports `a = "0", b = "0"`.
+
 ## Explore loops, arrays and division
 
 ```sh
