@@ -1,4 +1,5 @@
 import type { Permissions, FieldAccess, MethodFields } from './field-access.js';
+import { resolve } from 'node:path';
 import ts from 'typescript';
 import { dependencies } from './engine.js';
 import type { Signature } from './frontend.js';
@@ -133,8 +134,8 @@ export function collectAssumptions(
       for (const callee of use.calls) reachable.add(callee);
     }
     reachable.delete(name);
-    const fields = usage?.get(fn.loc.file)?.get(name);
-    const permissions = usage?.get(fn.loc.file)?.permissions?.get(name);
+    const fields = usage?.get(resolve(fn.loc.file))?.get(name);
+    const permissions = usage?.get(resolve(fn.loc.file))?.permissions?.get(name);
     return {
       ...fn.loc,
       ...(fields && { fields }),

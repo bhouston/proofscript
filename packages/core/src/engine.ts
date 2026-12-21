@@ -100,7 +100,7 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
 }
 type Env = Map<string, Term | Cells | Coll>;
 // A dense array value: its length and a pure read for any in-bounds index.
-type ArrayValue = { length: Arith; sort: 'number' | 'bigint' | 'float64' | 'float32'; read: (index: Arith) => Term };
+type ArrayValue = { length: Arith; sort: Sort; read: (index: Arith) => Term };
 type Exit = { path: Bool; result: Term; fields?: Term[]; array?: ArrayValue };
 /** One successful query recorded by {@link verifyWithEvidence}. */
 export interface GoalEvidence extends Location {
@@ -314,7 +314,15 @@ class Execution {
     // oxlint-disable-next-line unicorn/no-array-sort
     const intSort = this.ctx.Int.sort();
     const floating = elem === 'float64[]' || elem === 'float32[]';
-    const values = this.ctx.Array.const('cells' + name, intSort, floating ? this.ctx.Float.sort64() : intSort);
+    const valueSort =
+      elem === 'string[]'
+        ? this.ctx.String.sort()
+        : elem === 'boolean[]'
+          ? this.ctx.Bool.sort()
+          : floating
+            ? this.ctx.Float.sort64()
+            : intSort;
+    const values = this.ctx.Array.const('cells' + name, intSort, valueSort);
     // oxlint-disable-next-line unicorn/no-array-sort
     const signs = elem === 'number[]' ? this.ctx.Array.const('signs' + name, intSort, this.ctx.Bool.sort()) : undefined;
     return { sort: 'cells', z: length, elem, values, signs };
@@ -331,6 +339,9 @@ class Execution {
         },
       };
     }
+    if (elem === 'string[]')
+      return { length, sort: 'string', read: (index) => ({ sort: 'string', z: values.select(index) as Seq }) };
+    if (elem === 'boolean[]') return { length, sort: 'boolean', read: (index) => bool(values.select(index) as Bool) };
     return {
       length,
       sort: elem === 'bigint[]' ? 'bigint' : 'number',
@@ -753,15 +764,38 @@ class Execution {
           source.sort === 'float64' ? source.z : (source.original ?? fp.promote(source.z, source.negativeZero));
         if (e.target === 'number') {
           if (source.sort === 'float64' && source.integer) return source.integer;
+          const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
+          const guard =
+            product &&
+            product.factor.z.ge(0).and(product.factor.z.le(1)).and(safe(product.bound.z)).and(product.bound.z.ge(0));
+          let projected = this.project(value);
+          if (product && guard) {
+            // RNE multiplication is monotone: 0 <= t <= 1 and a safe
+            // nonnegative integer n imply 0 <= floor(t*n) <= n. The fresh
+            // integer over-approximates that result; all other inputs retain
+            // the exact floating-point projection and conversion check.
+            const abstract = this.ctx.Int.const('#floorProduct' + this.fresh++);
+            this.queries.push({
+              assume: path.and(guard).implies(
+                abstract
+                  .ge(0)
+                  .and(abstract.le(product.bound.z))
+                  .and(product.factor.z.isZero().or(product.bound.z.eq(0)).implies(abstract.eq(0))),
+              ),
+            });
+            projected = this.ctx.If(guard, abstract, projected);
+          }
           this.queries.push({
             loc,
             message: e.message ?? 'Conversion to int requires a safe integer',
-            formula: path.and(fp.classify('isSafeInteger', fp.floating(value)).not()),
+            formula: path
+              .and(guard ? guard.not() : this.ctx.Bool.val(true))
+              .and(fp.classify('isSafeInteger', fp.floating(value)).not()),
           });
           return {
             sort: 'number',
             original: value,
-            z: this.project(value),
+            z: projected,
             negativeZero: value.isZero().and(value.isNegative()),
           };
         }
@@ -962,6 +996,10 @@ class Execution {
             result.finiteCondition = b.integer.z.neq(0);
             result.nanCondition = a.integer.z.eq(0).and(b.integer.z.eq(0));
           }
+          if (result && e.op === '*') {
+            if (b.integer) result.product = { factor: a, bound: b.integer };
+            else if (a.integer) result.product = { factor: b, bound: a.integer };
+          }
           if (result) return result;
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
@@ -1001,6 +1039,18 @@ class Execution {
                     .and(signed(a).xor(signed(b)))
                 : undefined,
             );
+          case '&': {
+            // ToInt32 preserves the low 32 bits; the allowed mask excludes the sign bit.
+            const mask = Number((e.right as { value: number }).value);
+            const word = a.z.mod(2 ** 32);
+            if (Number.isInteger(Math.log2(mask + 1))) return { sort: 'number', z: word.mod(mask + 1) };
+            let z: Arith = this.ctx.Int.val(0);
+            for (let bit = 0; bit < 31; bit++) {
+              const power = 2 ** bit;
+              if (Math.floor(mask / power) % 2 === 1) z = z.add(word.div(power).mod(2).mul(power));
+            }
+            return { sort: 'number', z };
+          }
           case '>>':
           case '>>>': {
             // The frontend requires a literal count; JavaScript uses its low five bits.
@@ -1022,6 +1072,13 @@ class Execution {
               const z = this.ctx.If(a.z.lt(0), a.z.neg().mod(divisor).neg(), a.z.mod(divisor));
               return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
             }
+            if (a.sort === 'number' && e.op === '%') {
+              this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+              const abs = (x: Arith) => this.ctx.If(x.lt(0), x.neg(), x);
+              const magnitude = abs(a.z).mod(abs(b.z));
+              const z = this.ctx.If(a.z.lt(0), magnitude.neg(), magnitude);
+              return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
+            }
             if (a.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint division');
             this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
             // SMT integer division rounds differently from JS for negatives.
@@ -1037,6 +1094,18 @@ class Execution {
       case 'conditional': {
         const test = predicate(evaluate(e.test), loc);
         return select(this.ctx, test, evaluate(e.yes, path.and(test)), evaluate(e.else, path.and(test.not())), loc);
+      }
+      case 'binding': {
+        const value = evaluate(e.value);
+        const scope = new Map(env).set(e.name, value);
+        if (!e.check) return this.expr(e.body, scope, path);
+        const test = predicate(this.expr(e.check.expr, scope, path), e.loc);
+        this.queries.push({
+          loc,
+          message: 'Type invariant failed: ' + e.check.refinement,
+          formula: path.and(test.not()),
+        });
+        return this.expr(e.body, scope, path.and(test));
       }
       case 'math': {
         // Classification never coerces its argument. Evaluate it even when
@@ -1094,7 +1163,9 @@ class Execution {
               atMostOneOrNaN: terms[0].atLeastMinusOneOrNaN && terms[0].atMostOneOrNaN,
               nanCondition: fp.classify('isNaN', terms[0]),
             };
-          return fp.floating(value);
+          const result = fp.floating(value);
+          if (e.method === 'floor' && terms[0].product) result.floorProduct = terms[0].product;
+          return result;
         }
         const integers = terms.map((term) => {
           if (term.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
@@ -2079,6 +2150,11 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
         expr(e.test);
         expr(e.yes);
         expr(e.else);
+        break;
+      case 'binding':
+        expr(e.value);
+        if (e.check) expr(e.check.expr);
+        expr(e.body);
         break;
       case 'index':
         expr(e.index);

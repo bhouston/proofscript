@@ -1,5 +1,6 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import { stringFields } from './string-tokens.js';
+import { nullableDomain } from './null-guard.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 
@@ -370,6 +371,11 @@ export class Methods {
   // Both names denote the same declaration, or the same undeclared host type.
   sameType(a: ClassRef, b: ClassRef) {
     return a.name === b.name && this.classDeclaration(a) === this.classDeclaration(b);
+  }
+
+  // A field holds null or undefined only if its declaration says so.
+  nullable(type: ClassRef, key: string) {
+    return nullableDomain(this.fieldTypeNode(type, key));
   }
 
   // A field declared `@type {Array<number>}` is dense numeric storage.

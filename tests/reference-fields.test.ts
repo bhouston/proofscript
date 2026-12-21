@@ -132,7 +132,7 @@ test.each([
     `/** @param {Object} a
    * @ensures this.maybe === a */
   set(a) { this.maybe = a; return this; }`,
-    'Expected a field declared with an object @type to store a reference: maybe',
+    'Expected null or undefined for the nullable object field this.maybe',
   ],
   [
     'a nullable parameter',
