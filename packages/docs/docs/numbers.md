@@ -34,9 +34,9 @@ The first three types emit as `number` in declarations. They introduce no runtim
 
 ### Select a default for each function
 
-Using a numeric annotation activates mixed checking in that function. Plain `number` then means `float64`. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. Unannotated locals follow their initializer, so write `let total: float64 = 0` for a floating-point accumulator.
+Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. Unannotated locals follow their initializer, so write `let total: float64 = 0` for a floating-point accumulator.
 
-Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@rattlescript/core'`. To opt all functions into mixed checking, use `--mixed` or `{ numericMode: 'mixed' }`.
+Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@rattlescript/core'`. Ordinary modules use mixed checking by default.
 
 ## Numeric types in JavaScript
 
@@ -103,18 +103,22 @@ To enable the short names in TypeScript-aware editors, add `"@rattlescript/core/
 
 JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. For code without numeric annotations, select a default with the CLI or API.
 
-| Mode                     | Input domain                                                              | Arithmetic                                                                   |
-| ------------------------ | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Default (`safe-integer`) | Safe integers                                                             | Checks that intermediate results stay in range                               |
-| `--float64`              | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even                |
-| `--mixed`                | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](numbers.md#mix-integers-and-floats) |
+| Mode                                      | Input domain                                                              | Arithmetic                                                                   |
+| ----------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `--safe-integer`                          | Safe integers                                                             | Checks that intermediate results stay in range                               |
+| Default for isolated checks (`--float64`) | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even                |
+| Default for modules (`--mixed`)           | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](numbers.md#mix-integers-and-floats) |
+
+### Migrating integer proofs
+
+A plain `number` parameter can now be fractional or NaN. For example, `0 <= x && x <= 1` permits `0.1`, which breaks `(x + 1) - 1 === x`. Use `int` for indices, counters and values whose arithmetic must stay within the safe integer range. Existing integer-only projects can select `--safe-integer` or `{ numericMode: 'safe-integer' }` during migration. Explicit numeric annotations still take precedence.
 
 The selected default applies to imported functions too. All modes emit ordinary JavaScript. Use `bigint` for arbitrary-precision integer arithmetic.
 
 ```sh
-pnpm rts check --float64 examples/float64/clamp.rts examples/float64/reciprocal.js
-pnpm rts build --float64 examples/float64/clamp.rts
-pnpm rts check --float64 examples/failing/rounding.rts
+pnpm rts check examples/float64/clamp.rts examples/float64/reciprocal.js
+pnpm rts build examples/float64/clamp.rts
+pnpm rts check examples/failing/rounding.rts
 ```
 
 The last command intentionally fails. Adding `0.1` and `0.2` produces `0.30000000000000004`, so the postcondition `result === 0.3` is false.
@@ -173,7 +177,7 @@ Rounded operations are monotone on rectangles split at zero signs and infinities
 
 ## Error guarantees on methods
 
-Use `--isolated --float64` to check error predicates in ordinary method postconditions. The checker runs the method body and enforces the guarantee on the returned value or updated fields. These predicates also have runtime implementations exported by `@rattlescript/core`.
+Use `--isolated` to check error predicates in ordinary method postconditions. The checker runs the method body and enforces the guarantee on the returned value or updated fields. These predicates also have runtime implementations exported by `@rattlescript/core`.
 
 ```js
 class Span {

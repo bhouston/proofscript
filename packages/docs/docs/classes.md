@@ -2,7 +2,7 @@
 
 ## Check class methods in isolation
 
-Use `pnpm rts check --isolated --float64 Box.js` or `verify(['Box.js'], { isolated: true, numericMode: 'float64' })` to check JSDoc contracts in a larger JavaScript file.
+Use `pnpm rts check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
 
 ```js
 class Box {
@@ -65,7 +65,7 @@ Use `--isolated` with `--assumptions` or `--evidence` to get these lists from a 
 ```js
 import { verifyWithAssumptions } from '@rattlescript/core';
 
-const report = await verifyWithAssumptions(['point.js'], { isolated: true, numericMode: 'float64' });
+const report = await verifyWithAssumptions(['point.js'], { isolated: true });
 const fields = report.assumptions.find((item) => item.name === 'Point.swapFrom')?.fields;
 if (!fields) throw new Error('Field requirements unavailable');
 const objects = { this: point, p: source };
@@ -133,7 +133,7 @@ class Point {
 
 RattleScript expands the actual body of `subtract`, even though it has no contract. It checks callee preconditions against the state at each call, captures scalar arguments before writes, and follows object identities through chained returns. A callee's postconditions are checked separately when its file is an input. The caller does not assume them.
 
-This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. To replay a concrete failure like the in-place swap, run `pnpm rts check --isolated --float64 --gen-tests swap.test.mjs Point.js` on a named exported class. The test calls its prototype method on plain objects with numeric fields, reuses one object per alias group and saves `old(field)` values before the call. It bypasses constructors. Method calls inside the body, nested fields, missing identity information and unsupported predicates are skipped. Running the test imports the original module.
+This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. To replay a concrete failure like the in-place swap, run `pnpm rts check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class. The test calls its prototype method on plain objects with numeric fields, reuses one object per alias group and saves `old(field)` values before the call. It bypasses constructors. Method calls inside the body, nested fields, missing identity information and unsupported predicates are skipped. Running the test imports the original module.
 
 Isolated functions with a single return can reference module constants initialized with numeric literals, `Math.PI` and arithmetic. Isolated methods can call single-return numeric helpers in the same module or through named relative imports. Read-only calls on the right of short-circuit operators use the branch condition when checking preconditions. A JSDoc field type can also refer to a class in a same-named sibling module. Fixed matrix cells require an explicit top-level length such as `@requires this.elements.length === 16` on a field that is either undeclared or declared `@type {Array<number>}`, and ordinary dense writable numeric storage. The field name carries no meaning; a field declared with another type, such as `Array<Point>`, is an object array instead. Aliases can share the same array. Array parameters use `Array<number>` with an explicit length and fixed numeric indices. Only supplied arrays meeting the shape contract are covered. Fixed forward loops support cell copies and read-only searches with a bound of at most 64. A read-only search may also stop at a receiver field with a top-level upper bound such as `@requires this.count <= 2`. Both early success and early failure are supported. Declare the storage size separately, including nested array shapes such as `@requires this.views[0].planes.length === 6`. A guard such as `if (a !== b) b.update()` can prevent a second write to a shared object.
 
@@ -304,7 +304,7 @@ pnpm check:three
 To check a single file and follow its method calls, run
 
 ```sh
-pnpm rts check --isolated --float64 submodules/three.js/src/math/Vector3.js
+pnpm rts check --isolated submodules/three.js/src/math/Vector3.js
 ```
 
 The command discovers tagged JavaScript files throughout Three.js `src`, reports math and non-math counts separately, and compares verified names with the declarations carrying postconditions. The denominator counts top-level function declarations and methods of top-level classes, including static methods. It excludes constructors and nested functions. Getter and setter coverage is reported separately. A passing declaration establishes only its stated contracts under the documented assumptions.

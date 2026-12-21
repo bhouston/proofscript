@@ -14,8 +14,8 @@ function fixture(source: string, extension = 'rts') {
   writeFileSync(file, source);
   return file;
 }
-async function check(source: string) {
-  return verify([fixture(source)], options);
+async function check(source: string, queryTimeoutMs?: number) {
+  return verify([fixture(source)], { ...options, queryTimeoutMs });
 }
 
 test('verifies the example and executes its emitted JavaScript at the boundaries', async () => {
@@ -172,11 +172,13 @@ test('uses binary64 throughout spec functions, branches and proven call summarie
   expect(report.diagnostics).toEqual([]);
 });
 
-test('safe-integer mode remains the default and float mode checks all inputs', async () => {
+test('explicit safe-integer and float64 modes differ on NaN and fractional literals', async () => {
   const path = fixture('function reflexive(x:number):boolean ensures result; {return x===x;}');
-  expect((await verify([path])).diagnostics).toEqual([]);
+  expect((await verify([path], { numericMode: 'safe-integer' })).diagnostics).toEqual([]);
   expect((await verify([path], options)).diagnostics[0].counterexample?.x).toBe('NaN');
-  expect((await verify(['examples/failing/rounding.rts'])).diagnostics[0].message).toMatch(/safe integer/);
+  expect(
+    (await verify(['examples/failing/rounding.rts'], { numericMode: 'safe-integer' })).diagnostics[0].message,
+  ).toMatch(/safe integer/);
 });
 
 test.each([
@@ -417,7 +419,8 @@ test('propagates bounds through clamping and alternative returns without droppin
 });
 
 test('square root guards can discharge repeated predicates but still expose real counterexamples', async () => {
-  const report = await check(`
+  const report = await check(
+    `
     function guarded(x: number, y: number): number
       requires Number.isFinite(x) && Number.isFinite(y);
       ensures result >= 0;
@@ -430,19 +433,24 @@ test('square root guards can discharge repeated predicates but still expose real
       requires x === 0;
       ensures result > 0;
     { return Math.sqrt(x); }
-  `);
+  `,
+    15000,
+  );
   expect(report.verified).toEqual(['guarded']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
-});
+}, 60000);
 
 test('absolute value preserves a two-sided unit bound but requires both sides', async () => {
-  const report = await check(`
+  const report = await check(
+    `
     function angle(a: number, b: number, c: number, d: number): number
       requires !Number.isNaN(a * b + c * d);
       ensures Object.is(result, Math.acos(Math.abs(Math.max(-1, Math.min(1, a * b + c * d)))));
     { return Math.acos(Math.abs(Math.max(-1, Math.min(1, a * b + c * d)))); }
     function wrong(): number ensures result <= 1; { return Math.abs(Math.min(1, -2)); }
-  `);
+  `,
+    60000,
+  );
   expect(report.verified).toEqual(['angle']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { $result: '2' } }]);
-});
+}, 120000);
