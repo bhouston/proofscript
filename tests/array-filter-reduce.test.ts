@@ -72,13 +72,13 @@ export function count(xs: readonly number[]): number
 `;
 
 test('proves filter order, membership and completeness, and reduce invariants', async () => {
-  const report = await check(positive);
+  const report = await verify([write(positive)], { numericMode: 'safe-integer', queryTimeoutMs: 15000 });
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['positives', 'quadrupledEvens', 'sum', 'total', 'count']);
 }, 60_000);
 
 test('runs the emitted code on random inputs and agrees with each guarantee', async () => {
-  const report = await compile([write(positive)], { numericMode: 'safe-integer' });
+  const report = await compile([write(positive)], { numericMode: 'safe-integer', queryTimeoutMs: 15000 });
   expect(report.diagnostics).toEqual([]);
   const { javascript } = report.outputs[0];
   // Fold invariants are erased. The callback body ships unchanged.
