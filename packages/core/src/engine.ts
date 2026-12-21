@@ -1022,6 +1022,13 @@ class Execution {
               const z = this.ctx.If(a.z.lt(0), a.z.neg().mod(divisor).neg(), a.z.mod(divisor));
               return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
             }
+            if (a.sort === 'number' && e.op === '%') {
+              this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+              const abs = (x: Arith) => this.ctx.If(x.lt(0), x.neg(), x);
+              const magnitude = abs(a.z).mod(abs(b.z));
+              const z = this.ctx.If(a.z.lt(0), magnitude.neg(), magnitude);
+              return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
+            }
             if (a.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint division');
             this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
             // SMT integer division rounds differently from JS for negatives.

@@ -38,6 +38,7 @@ test.each<[Expr, string]>([
   [{ kind: 'binary', op: '+', left: zero, right: float, loc }, 'Mismatched operand types'],
   [{ kind: 'binary', op: '+', left: bool, right: bool, loc }, 'Expected integers'],
   [{ kind: 'binary', op: '/', left: zero, right: zero, loc }, 'Expected bigint division'],
+  [{ kind: 'fresh', values: [], sort: 'number[]', loc }, 'Expected a local array statement'],
   [{ kind: 'binary', op: '**', left: zero, right: zero, loc }, 'Unsupported operator **'],
   [{ kind: 'binary', op: '**', left: float, right: float, loc }, 'Unsupported floating-point operation **'],
   [{ kind: 'math', method: 'max', args: [float, zero], loc }, 'Expected binary64 operands'],

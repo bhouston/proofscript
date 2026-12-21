@@ -243,6 +243,10 @@ test.each([
   ['/\\u{41}/', 'Unsupported regular expression /\\u{41}/: the escape \\u{41}'],
   ['/[\\d-z]/', 'Unsupported regular expression /[\\d-z]/: a range with a class escape'],
   ['/a{1001}/', 'Unsupported regular expression /a{1001}/: repetition counts above 1000'],
+  ['/(/', 'Unsupported regular expression /(/: an unbalanced parenthesis'],
+  ['/)/', 'Unsupported regular expression /)/: an unbalanced parenthesis'],
+  ['/a{3,2}/', 'Unsupported regular expression /a{3,2}/: an out-of-order repetition count'],
+  ['/a**/', 'Unsupported regular expression /a**/: a repeated quantifier'],
   [
     '/(a|^b)/',
     'Unsupported regular expression /(a|^b)/: anchors are only supported at the start or end of a top-level alternative',
