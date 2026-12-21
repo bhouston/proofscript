@@ -572,8 +572,9 @@ function lowerBody(
     const loc = location(node);
     if (method === 'find')
       fail(node, 'Array find is unsupported because its result can be undefined. Use findIndex and an indexed read');
-    if (!['every', 'some', 'findIndex', 'map'].includes(method))
-      fail(node, 'Unsupported array method ' + method + '. Expected every, some, findIndex or map');
+    if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
+    if (!['every', 'some', 'findIndex', 'map', 'filter'].includes(method))
+      fail(node, 'Unsupported array method ' + method + '. Expected every, some, findIndex, map, filter or reduce');
     const arrow = node.arguments[0];
     if (
       node.typeArguments ||
@@ -613,7 +614,7 @@ function lowerBody(
     } finally {
       [quantified, inCallback] = saved;
     }
-    const result = method === 'map' ? arrayOf(value.sort, body) : undefined;
+    const result = method === 'map' ? arrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
     const expr: Expr = {
       kind: 'iterate',
       loc,
@@ -625,6 +626,80 @@ function lowerBody(
       ...(result && { sort: result }),
     };
     return { sort: result, expr };
+  }
+
+  // A left fold with an explicit initial value. The callback may start with
+  // invariant(...) clauses over the accumulator, the index and captured values.
+  // They describe the state before visiting each index, and at the end.
+  function reduce(node: ts.CallExpression, scope: Scope, name: string, sort: ArraySort): Typed {
+    const loc = location(node);
+    const [arrow, initial] = node.arguments;
+    if (node.arguments.length !== 2 || !initial)
+      return fail(node, 'Expected reduce((acc, x) => e, init) with an explicit initial value');
+    if (
+      node.typeArguments ||
+      !arrow ||
+      !ts.isArrowFunction(arrow) ||
+      arrow.modifiers?.length ||
+      arrow.typeParameters ||
+      arrow.parameters.length < 2 ||
+      arrow.parameters.length > 3
+    )
+      return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
+    const init = expression(initial, scope);
+    const [acc, element, position] = arrow.parameters.map((p) => {
+      const id = parameterName(p).text;
+      if (scope.has(id) || objects.has(id)) fail(p, 'Callback parameters cannot shadow a binding');
+      return id;
+    });
+    const state = new Map(scope).set(acc!, init.sort);
+    if (position) state.set(position, 'number');
+    const invariants: Expr[] = [];
+    let body: ts.Expression;
+    if (ts.isBlock(arrow.body)) {
+      const statements = arrow.body.statements;
+      const last = statements.at(-1);
+      for (const annotation of statements.slice(0, -1)) {
+        const call =
+          ts.isExpressionStatement(annotation) && ts.isCallExpression(annotation.expression)
+            ? annotation.expression
+            : undefined;
+        if (!call || marker(checker, call) !== 'invariant' || call.questionDotToken || call.arguments.length !== 1)
+          return fail(annotation, 'Expected invariant clauses followed by a single return');
+        const saved = [inContract, quantified, inCallback];
+        inContract = quantified = inCallback = true;
+        try {
+          invariants.push(expected(call.arguments[0]!, state, 'boolean'));
+        } finally {
+          [inContract, quantified, inCallback] = saved;
+        }
+      }
+      if (!last || !ts.isReturnStatement(last) || !last.expression)
+        return fail(arrow.body, 'Expected invariant clauses followed by a single return');
+      body = last.expression;
+    } else body = arrow.body;
+    const saved = [quantified, inCallback];
+    quantified = inCallback = true;
+    let next: Expr;
+    try {
+      next = expected(body, new Map(state).set(element!, elementSort(sort)), init.sort);
+    } finally {
+      [quantified, inCallback] = saved;
+    }
+    return {
+      sort: init.sort,
+      expr: {
+        kind: 'reduce',
+        loc,
+        name,
+        acc: acc!,
+        element: element!,
+        ...(position && { position }),
+        init: init.expr,
+        body: next,
+        invariants,
+      },
+    };
   }
 
   // Array-valued expressions: a binding, a dense literal, map, or a call to a
@@ -658,12 +733,20 @@ function lowerBody(
       ts.isPropertyAccessExpression(node.expression) &&
       !node.expression.questionDotToken &&
       ts.isIdentifier(node.expression.expression) &&
-      node.expression.name.text === 'map'
+      (node.expression.name.text === 'map' || node.expression.name.text === 'filter')
     ) {
       const name = node.expression.expression.text;
+      const method = node.expression.name.text;
       const sort = scope.get(name);
       if (!isArray(sort) || objects.has(name)) return;
-      const mapped = iterate(node, scope, name, sort, 'map', target && elementSort(target));
+      const mapped = iterate(
+        node,
+        scope,
+        name,
+        sort,
+        method,
+        method === 'map' && target ? elementSort(target) : undefined,
+      );
       result = { sort: mapped.sort!, expr: mapped.expr };
     } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       const sort = signatures.get(node.expression.text)?.fn.arrayResult;
@@ -805,7 +888,9 @@ function lowerBody(
       const method = node.expression.name.text;
       const receiverSort = scope.get(name);
       if (isArray(receiverSort) && !objects.has(name)) {
-        if (method === 'map') fail(node, 'Bind a map result directly to a const or return it');
+        if (method === 'map' || method === 'filter')
+          fail(node, 'Bind a ' + method + ' result directly to a const or return it');
+        if (method === 'reduce') return reduce(node, scope, name, receiverSort);
         const { expr } = iterate(node, scope, name, receiverSort, method);
         return { sort: (expr as { method: string }).method === 'findIndex' ? 'number' : 'boolean', expr };
       }

@@ -81,11 +81,23 @@ export type Expr = { loc: Location } & (
       body: Expr;
       sort?: ArraySort;
     }
+  // A left fold with an explicit initial value. Each invariant relates the
+  // accumulator before visiting index `position` (or the array length at the end).
+  | {
+      kind: 'reduce';
+      name: string;
+      acc: string;
+      element: string;
+      position?: string;
+      init: Expr;
+      body: Expr;
+      invariants: Expr[];
+    }
   // Array-valued forms: an existing binding or a literal.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
 );
-export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map';
+export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
 export type Stmt = { loc: Location } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }

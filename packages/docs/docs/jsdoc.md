@@ -87,7 +87,7 @@ for (const [i, amount] of amounts.entries()) {
 
 ## Check array callbacks
 
-JSDoc contracts and function bodies can use `every`, `some`, `findIndex` and `map` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks). Declare an array result with `@returns {readonly number[]}`. In [curve.js](https://github.com/bhouston/rattlescript/blob/main/examples/curve.js),
+JSDoc contracts and function bodies can use `every`, `some`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks). Write fold invariants with the imported `invariant(...)` helper at the start of a block-bodied reducer. Declare an array result with `@returns {readonly number[]}`. In [curve.js](https://github.com/bhouston/rattlescript/blob/main/examples/curve.js),
 
 ```js
 /**
