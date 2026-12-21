@@ -5,7 +5,7 @@ import styles from './index.module.css';
 
 export default function Home() {
   return (
-    <Layout description="Check JavaScript contracts in JSDoc or compile verified RattleScript modules.">
+    <Layout description="Check JavaScript and TypeScript contracts in JSDoc or compile verified RattleScript modules.">
       <main className={styles.hero}>
         <div className={styles.inner}>
           <h1>
@@ -64,7 +64,7 @@ ensures coupon < price || result === 0n;`}</code>
                     <Link to="/docs/verification">RattleScript</Link>
                   </th>
                   <td>
-                    JavaScript with JSDoc, TypeScript helpers, or native <code>.rts</code> clauses
+                    JSDoc or imported helpers in JavaScript and TypeScript, or native <code>.rts</code> clauses
                   </td>
                   <td>
                     Prove a discount stays in bounds, then ship JavaScript with optional checks on exported functions.

@@ -5,7 +5,7 @@
 
 RattleScript is an experimental static contract verifier for a subset of JavaScript and TypeScript, inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle). It uses Z3 locally to look for inputs that break a guarantee.
 
-Write contracts in **JSDoc** on existing JavaScript or write **RattleScript modules** (`.rts`) that compile to JavaScript. RattleScript checks the source and trusts the JavaScript emitter and runtime. [Compare this with Rattle’s backend theorem](packages/docs/docs/verification.md#how-it-compares-with-rattle).
+Write contracts in **JSDoc** on existing JavaScript or TypeScript, or write **RattleScript modules** (`.rts`) that compile to JavaScript. RattleScript checks the source and trusts the JavaScript emitter and runtime. [Compare this with Rattle’s backend theorem](packages/docs/docs/verification.md#how-it-compares-with-rattle).
 
 [Documentation](https://bhouston.github.io/rattlescript/) · [JSDoc guide](packages/docs/docs/jsdoc.md) · [RattleScript guide](packages/docs/docs/rts.md) · [CLI reference](https://bhouston.github.io/rattlescript/docs/cli)
 
@@ -16,6 +16,8 @@ From a checkout with the Node.js version in `.nvmrc` (26) and pnpm 12.16.1, run 
 Both examples apply a coupon to a price in cents. The caller supplies nonnegative values (`requires`). The function promises to subtract the exact coupon amount when it is smaller than the price and return zero when it covers the price (`ensures`).
 
 ## JavaScript with JSDoc
+
+For TypeScript, keep the types in the signature and use the same contract tags. See [change.ts](examples/change.ts) and the [TypeScript guide](packages/docs/docs/jsdoc.md#check-a-typescript-function).
 
 Add tags to [discount.js](examples/discount.js). The comments leave runtime behavior unchanged and require no imports.
 

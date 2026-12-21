@@ -28,7 +28,7 @@ export function annotate(
   usage?: MethodFields,
 ): Parsed | Diagnostic | undefined {
   if (!isolated && !possibleContract.test(input)) return;
-  let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+  let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
     return { file, line: pos.line + 1, column: pos.character + 1, message };
@@ -59,7 +59,7 @@ export function annotate(
       }
     }
     input = chars.join('');
-    source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+    source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
   }
   function labeled(d: Diagnostic) {
     if (!labels.length) return d;
@@ -162,7 +162,12 @@ export function annotate(
       cursor = brace;
       const start = text.length;
       text += prefix + kind + '(';
-      if (kind === 'ensures') text += '/** @param {ReturnType<typeof ' + fn.name.text + '>} result */ (result) => ';
+      if (kind === 'ensures') {
+        const resultType = 'ReturnType<typeof ' + fn.name.text + '>';
+        text += file.endsWith('.ts')
+          ? '(result: ' + resultType + ') => '
+          : '/** @param {' + resultType + '} result */ (result) => ';
+      }
       const expression = text.length;
       const edits = contractEdits(expr);
       let from = 0;
@@ -186,6 +191,7 @@ export function annotate(
   for (const offset of unbound)
     if (!source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
       return diagnostic(offset, 'Expected a contract tag on a top-level function declaration');
+  if (!spans.length) return;
   text += input.slice(cursor);
   const end = text.length;
   text +=
@@ -199,7 +205,7 @@ export function annotate(
       generated = ast;
     },
     original(d) {
-      generated ??= ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false, ts.ScriptKind.JS);
+      generated ??= ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false);
       const offset = Math.min(end, generated.getPositionOfLineAndCharacter(d.line - 1, d.column - 1));
       let origin = offset;
       for (const span of spans) {

@@ -3,9 +3,10 @@
 Run these commands from the repository root after `pnpm install` and `pnpm build`.
 
 ```sh
-pnpm rts check examples/clamp.ts examples/refund.js examples/blend.ts
+pnpm rts check examples/change.ts examples/clamp.ts examples/refund.js examples/blend.ts
 ```
 
+- [change.ts](change.ts) combines TypeScript types with JSDoc contracts. Try returning zero when the customer overpays to see the second guarantee fail.
 - [clamp.ts](clamp.ts) uses exact `bigint` arithmetic. Try removing
   `requires(radius >= 0n)` from `limitOffset`. With a negative radius, the
   lower bound passed to `clamp` exceeds the upper bound.
