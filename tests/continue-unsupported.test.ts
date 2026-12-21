@@ -55,7 +55,10 @@ test('failFast restores the whole-module rejection', async () => {
   expect(await verify([file], { failFast: true })).toEqual({
     verified: [],
     diagnostics: [
-      expect.objectContaining({ line: 16, message: expect.stringContaining('Expected bigint, number, boolean or string') }),
+      expect.objectContaining({
+        line: 16,
+        message: expect.stringContaining('Expected bigint, number, boolean or string'),
+      }),
     ],
   });
   const cli = spawnSync(
