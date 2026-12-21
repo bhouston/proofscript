@@ -1,0 +1,134 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-division-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+let id = 0;
+function check(source: string, numericMode: 'mixed' | 'safe-integer' = 'safe-integer') {
+  const file = join(directory, 'case' + ++id + '.rts');
+  writeFileSync(file, source);
+  return verify([file], { numericMode });
+}
+const literal = (x: number) => (Object.is(x, -0) ? '-0' : String(x));
+// Object.is goes through binary64, so use it only to check the sign of zero.
+const same = (code: string, value: number) =>
+  value === 0 ? `Object.is(${code}, ${literal(value)})` : `${code} === ${value}`;
+
+test('verifies the binary search example and rejects an unbounded shift midpoint', async () => {
+  expect(await verify(['examples/search.js'])).toMatchObject({ diagnostics: [], verified: ['lowerBound'] });
+  const source = readFileSync('examples/search.js', 'utf8');
+  const variants: [string, string][] = [
+    ['Math.ceil((lo + hi) / 2)', 'Array index out of bounds'],
+    // Lengths up to 2^32 - 1 make lo + hi overflow 32 bits.
+    ['(lo + hi) >>> 1', 'Loop measure did not strictly decrease'],
+    ['lo + ((hi - lo) >> 1)', 'Array index out of bounds'],
+  ];
+  for (const [mid, message] of variants) {
+    const file = join(directory, 'search' + ++id + '.js');
+    writeFileSync(file, source.replace('Math.floor((lo + hi) / 2)', mid));
+    const report = await verify([file]);
+    expect(report.verified, mid).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toContain(message);
+  }
+  const bounded = join(directory, 'search' + ++id + '.js');
+  writeFileSync(
+    bounded,
+    source
+      .replace('Math.floor((lo + hi) / 2)', '(lo + hi) >>> 1')
+      .replace(' * @ensures 0 <=', ' * @requires values.length < 2147483648\n * @ensures 0 <='),
+  );
+  expect(await verify([bounded])).toMatchObject({ diagnostics: [], verified: ['lowerBound'] });
+}, 60_000);
+
+test('rounds integer quotients toward the right direction in safe-integer mode', async () => {
+  const report = await check(`
+    export function floor(): number ensures result === -4; { return Math.floor(-7 / 2); }
+    export function trunc(): number ensures result === -3; { return Math.trunc(-7 / 2); }
+    export function ceil(): number ensures result === -3; { return Math.ceil(-7 / 2); }
+    export function round(): number ensures result === -3; { return Math.round(-7 / 2); }
+    export function badFloor(): number ensures result === -3; { return Math.floor(-7 / 2); }
+    export function badTrunc(): number ensures result === -4; { return Math.trunc(-7 / 2); }
+    export function badRound(): number ensures result === -4; { return Math.round(-7 / 2); }
+    export function half(a: number): number requires 0 <= a && a <= 510; ensures 0 <= result && result <= 255; { return Math.floor(a / 2); }
+    export function badHalf(a: number): number requires 0 <= a && a <= 512; ensures 0 <= result && result <= 255; { return Math.floor(a / 2); }
+    export function quotient(a: number): number requires -1000 <= a && a <= 1000; ensures result * 3 <= a && a < result * 3 + 3; { return Math.floor(a / 3); }
+    export function zero(a: number, b: number): number { return Math.trunc(a / b); }
+    export function shifts(): boolean ensures result; { return (-1 >> 1) === -1 && (-1 >>> 1) === 2147483647 && (-7 >> 1) === -4 && (4294967296 >> 0) === 0 && (2147483648 >> 0) === -2147483648 && (5 >>> 33) === 2; }
+    export function badShift(): boolean ensures result; { return (-1 >>> 1) === -1; }
+  `);
+  expect(report.verified.toSorted()).toEqual(['ceil', 'floor', 'half', 'quotient', 'round', 'shifts', 'trunc']);
+  expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
+    'Division by zero',
+    'Postcondition failed',
+    'Postcondition failed',
+    'Postcondition failed',
+    'Postcondition failed',
+    'Postcondition failed',
+  ]);
+}, 30_000);
+
+test('rejects inexact or unsupported forms', async () => {
+  for (const body of [
+    'return Math.round(a / 3);',
+    'return a / 2;',
+    'return a >> b;',
+    'return a % 3 >> 1.5;',
+    'return 1n >> 1n ? 1 : 0;',
+  ]) {
+    const report = await check(`export function f(a: number, b: number): number { ${body} }`);
+    expect(report.verified, body).toEqual([]);
+    expect(report.diagnostics.length, body).toBeGreaterThan(0);
+  }
+}, 30_000);
+
+test('resolves the mixed-mode quotient cases quickly', async () => {
+  const report = await check(
+    `
+    export function half(a: int): int requires 0 <= a && a <= 510; ensures 0 <= result && result <= 255; { return Math.floor(a / 2); }
+    export function trunc(a: int, b: int): int requires b !== 0; { return Math.trunc(a / b); }
+    export function each(a: int): boolean requires -100 <= a && a <= 100; ensures result; {
+      return Math.floor(a / 2) * 2 <= a && Math.ceil(a / 2) * 2 >= a && Math.abs(Math.trunc(a / 2) * 2) <= Math.abs(a) && Math.abs(Math.round(a / 2) * 2 - a) <= 1;
+    }
+    export function signs(): boolean ensures result; {
+      return Object.is(Math.trunc(-1 / 2), -0) && Object.is(Math.ceil(-1 / 2), -0) && Object.is(Math.round(-1 / 2), -0) && Object.is(Math.floor(0 / -3), -0) && Object.is(Math.floor(1 / 2), 0);
+    }
+    export function float(a: float64): float64 { return Math.floor(a / 2); }
+  `,
+    'mixed',
+  );
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified.toSorted()).toEqual(['each', 'float', 'half', 'signs', 'trunc']);
+}, 30_000);
+
+// Compare the encoding's value with Node on literal operands.
+test('matches Node on boundary and random quotients and shifts', async () => {
+  const big = 2 ** 53 - 1;
+  const edges = [0, -0, 1, -1, 2, -2, 3, -7, 7, 2 ** 31 - 1, -(2 ** 31), 2 ** 31, 2 ** 32 - 1, 2 ** 32, 2 ** 52 + 1];
+  edges.push(big, -big, big - 1, -(big - 1));
+  let seed = 172;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    const magnitude = 2 ** Math.floor((seed / 2 ** 31) * 54);
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return Math.max(-big, Math.min(big, Math.round((seed / 2 ** 31 - 0.5) * 2 * magnitude)));
+  };
+  const pairs: [number, number][] = [];
+  for (const a of edges) for (const b of [1, -1, 2, -3, 7, big - 1, -big, 2 ** 31]) pairs.push([a, b]);
+  for (let i = 0; i < 40; i++) pairs.push([random(), random() || 1]);
+  const lines: string[] = [];
+  for (const [i, [a, b]] of pairs.entries()) {
+    const x = `(${literal(a)})`;
+    const checks = (['floor', 'ceil', 'trunc'] as const).map((m) => same(`Math.${m}(${x} / ${b})`, Math[m](a / b)));
+    for (const k of [0, 1, 5, 31]) {
+      checks.push(`(${x} >> ${k}) === ${a >> k}`, `(${x} >>> ${k}) === ${a >>> k}`);
+      checks.push(same(`Math.round(${x} / ${2 ** k})`, Math.round(a / 2 ** k)));
+    }
+    lines.push(`export function p${i}(): boolean ensures result; { return ${checks.join(' && ')}; }`);
+  }
+  const report = await check(lines.join('\n'), 'mixed');
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toHaveLength(pairs.length);
+}, 120_000);
