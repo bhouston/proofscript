@@ -11,6 +11,7 @@ import { certifyUnsat, type ProofTape } from './certificates.js';
 import { isArray, type ArraySort } from './ir.js';
 import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import { init, type Context, type Bool, type Arith, type Model, type FP, type Seq, type SMTArray } from 'z3-solver';
+import { parseRegex, regexTerm } from './regex.js';
 import { stringLiteral, stringOperation, showString, type StringTerm } from './strings.js';
 
 let context: Promise<Context> | undefined;
@@ -989,6 +990,8 @@ class Execution {
       case 'string': {
         // The frontend fixes each argument to a string or a safe integer.
         const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });
+        if (e.regex)
+          return { sort: 'boolean', z: this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex))) };
         const result = stringOperation(this.ctx, e.method, args, (message, violation) =>
           this.queries.push({ loc, message, formula: path.and(violation) }),
         );

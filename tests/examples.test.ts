@@ -11,6 +11,7 @@ test('verifies the TypeScript and JSDoc examples together', async () => {
     'examples/blend.ts',
     'examples/count.js',
     'examples/truncate.js',
+    'examples/slug.ts',
   ]);
 
   expect(report.diagnostics).toEqual([]);
@@ -18,6 +19,7 @@ test('verifies the TypeScript and JSDoc examples together', async () => {
     'clamp',
     'countPositive',
     'firstZero',
+    'joinSlug',
     'limitOffset',
     'multiplyChannels',
     'refund',
