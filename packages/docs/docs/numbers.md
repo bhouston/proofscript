@@ -34,13 +34,13 @@ The first three types emit as `number` in declarations. They introduce no runtim
 
 ### Integer division and shifts
 
-All numeric modes check `Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers as exact integer division. The divisor must be nonzero. `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor. Other rounding falls back to binary64 in mixed functions and is rejected otherwise. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
+Every numeric mode checks `Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers as exact integer division. The divisor must be nonzero. `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor. Other rounding falls back to binary64 in mixed functions and is rejected otherwise. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
 
 The rounded binary64 quotient always equals the rounded real quotient here. An integer quotient is representable. A non-integer quotient lies at least 1/|b| from every integer, while rounding moves it by less than |a|/|b| × 2⁻⁵³ < 1/|b|. For `Math.round`, a non-power-of-two divisor can move a quotient across a half integer once |a| ≥ 2⁵².
 
 On safe integers, `a >> k` and `a >>> k` with an integer literal `k` follow ToInt32 and ToUint32 exactly. JavaScript uses the low five bits of `k`. For example, `-1 >>> 1` is 2147483647, and `2147483648 >> 0` is −2147483648.
 
-Run `pnpm rts check examples/search.js` for a [binary search](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) using `Math.floor((lo + hi) / 2)` over `readonly number[]`. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+Run `pnpm rts check examples/search.js` for a [binary search](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) using `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
 
 ### Select a default for each function
 

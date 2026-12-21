@@ -7,10 +7,10 @@ import { verify } from '../packages/core/src/verify.js';
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-division-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
-function check(source: string, numericMode?: 'mixed') {
+function check(source: string, numericMode: 'mixed' | 'safe-integer' = 'safe-integer') {
   const file = join(directory, 'case' + ++id + '.rts');
   writeFileSync(file, source);
-  return verify([file], numericMode && { numericMode });
+  return verify([file], { numericMode });
 }
 const literal = (x: number) => (Object.is(x, -0) ? '-0' : String(x));
 // Object.is goes through binary64, so use it only to check the sign of zero.
@@ -43,7 +43,7 @@ test('verifies the binary search example and rejects an unbounded shift midpoint
   expect(await verify([bounded])).toMatchObject({ diagnostics: [], verified: ['lowerBound'] });
 }, 60_000);
 
-test('rounds integer quotients toward the right direction in default mode', async () => {
+test('rounds integer quotients toward the right direction in safe-integer mode', async () => {
   const report = await check(`
     export function floor(): number ensures result === -4; { return Math.floor(-7 / 2); }
     export function trunc(): number ensures result === -3; { return Math.trunc(-7 / 2); }

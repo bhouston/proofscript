@@ -3,6 +3,8 @@ import { decreases, forall, invariant } from '@rattlescript/core';
 /**
  * Return the first index whose value is at least `target`, or the length
  * when every value is smaller. The values must be in ascending order.
+ * Plain numbers are safe integers in this function.
+ * @numeric int
  * @param {readonly number[]} values
  * @param {number} target
  * @returns {number}
