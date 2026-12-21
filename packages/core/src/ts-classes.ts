@@ -8,9 +8,19 @@ import { contractClass } from './methods.js';
 // offset in the generated text back to the TypeScript source.
 const type = (node: ts.TypeNode) => node.getText().replace(/\s+/g, ' ');
 
-export function classesAsJavaScript(source: ts.SourceFile) {
+export function classesAsJavaScript(
+  source: ts.SourceFile,
+): { text: string; origin: (offset: number) => number } | { unsupported: ts.Node } | undefined {
   const classes = source.statements.filter(contractClass);
   if (!classes.length) return;
+  // An optional field or parameter may be undefined, unlike its JSDoc type.
+  for (const cls of classes)
+    for (const member of cls.members) {
+      const optional = [member, ...(ts.isFunctionLike(member) ? member.parameters : [])].find(
+        (node) => (ts.isPropertyDeclaration(node) || ts.isParameter(node)) && node.questionToken,
+      );
+      if (optional) return { unsupported: optional };
+    }
   // Sorted edits on the original text: replace [start, end) with text.
   const edits: { start: number; end: number; text: string }[] = [];
   const remove = (node: ts.Node, from = node.getStart()) => edits.push({ start: from, end: node.end, text: '' });
@@ -41,7 +51,8 @@ export function classesAsJavaScript(source: ts.SourceFile) {
     for (const member of cls.members) {
       modifiers(member);
       if (ts.isPropertyDeclaration(member)) {
-        if (member.questionToken ?? member.exclamationToken) remove(member.questionToken ?? member.exclamationToken!);
+        // An optional field may be undefined. Keep `?` so the projection fails to parse.
+        if (member.exclamationToken) remove(member.exclamationToken);
         if (member.type) {
           document(member, ['@type {' + type(member.type) + '}']);
           remove(member.type, member.type.getFullStart() - 1);
@@ -52,7 +63,6 @@ export function classesAsJavaScript(source: ts.SourceFile) {
       const tags: string[] = [];
       for (const param of member.parameters) {
         modifiers(param);
-        if (param.questionToken) remove(param.questionToken);
         if (!param.type) continue;
         tags.push('@param {' + type(param.type) + '} ' + param.name.getText());
         remove(param.type, param.type.getFullStart() - 1);

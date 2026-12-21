@@ -777,15 +777,29 @@ async function analyze(
   }
   // Classes with contracts run through the isolated method checker. The
   // ordinary pass skips them, so their methods are reported only here.
-  if (classFiles.size) {
+  const generated = new Map<string, { text: string; origin: (offset: number) => number; file: string }>();
+  const classRoots: string[] = [];
+  for (const file of classFiles) {
+    if (!file.endsWith('.ts')) {
+      classRoots.push(file);
+      continue;
+    }
+    const source = program.getSourceFile(file)!;
+    const rewritten = classesAsJavaScript(source)!;
+    if ('unsupported' in rewritten) {
+      const { line, character } = source.getLineAndCharacterOfPosition(rewritten.unsupported.getStart());
+      const message = 'Optional fields and parameters are unsupported in checked classes';
+      report.diagnostics.push({ file, line: line + 1, column: character + 1, message });
+      continue;
+    }
+    generated.set(file + '.js', { ...rewritten, file });
+    classRoots.push(file + '.js');
+  }
+  if (classRoots.length) {
     const replay = tests && { ...tests, reasons: [] as typeof tests.reasons };
-    const generated = new Map<string, NonNullable<ReturnType<typeof classesAsJavaScript>> & { file: string }>();
-    for (const file of classFiles)
-      if (file.endsWith('.ts'))
-        generated.set(file + '.js', { ...classesAsJavaScript(program.getSourceFile(file)!)!, file });
     const before = { assumptions: assumptions?.length ?? 0, evidence: evidence?.length ?? 0 };
     const methods = await analyze(
-      [...classFiles].map((file) => (file.endsWith('.ts') ? file + '.js' : file)),
+      classRoots,
       false,
       { ...config, isolated: true, numericMode: config.numericMode === 'safe-integer' ? 'safe-integer' : 'float64' },
       { tape, tests: replay, pass, review, assumptions, evidence },

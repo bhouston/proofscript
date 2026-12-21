@@ -112,8 +112,16 @@ export function next(n) {
   expect(report.diagnostics).toMatchObject([{ message: 'Unsafe integer arithmetic' }]);
 }, 60_000);
 
-test('TypeScript-only syntax in a method body is rejected', async () => {
-  const report = await verify([save(typescript.replace('return this.count;', 'return this.count as int;'), 'ts')]);
-  expect(report.verified).not.toContain('Counter.increment');
-  expect(report.diagnostics.length).toBeGreaterThan(0);
-}, 60_000);
+test.each([
+  ['a cast', 'return this.count;', 'return this.count as int;'],
+  ['an optional field', 'count: int = 0;', 'count?: int = 0;'],
+  ['an optional parameter', 'increment(step: int)', 'increment(step?: int)'],
+])(
+  'TypeScript classes with %s are rejected',
+  async (_, before, after) => {
+    const report = await verify([save(typescript.replace(before, after), 'ts')]);
+    expect(report.verified).not.toContain('Counter.increment');
+    expect(report.diagnostics.length).toBeGreaterThan(0);
+  },
+  60_000,
+);
