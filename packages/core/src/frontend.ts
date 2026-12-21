@@ -1561,12 +1561,10 @@ function lowerBody(
         // are tracked by spelling, so only scalar locals are renamed.
         if (scope.has('#record:' + name) || objects.has(name) || isArray(scope.get(name)))
           fail(d.name, 'Shadowing is supported only for scalar locals');
-        const binding = checker.getSymbolAtLocation(d.name);
-        if (!binding) return fail(d.name, 'Unbound local');
         scope.delete(name);
         scope.set('#shadowed:' + name, 'boolean');
         name += '#' + ++renamed;
-        renames.set(binding, name);
+        renames.set(checker.getSymbolAtLocation(d.name)!, name);
       } else declare(d.name, scope);
       const array =
         !ghost && arrayValue(d.initializer, scope, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
@@ -1954,7 +1952,6 @@ export function lower(
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
-          if (library && param.initializer) fail(param, 'Library object parameters cannot have defaults');
           if (library) {
             objects.set(id, library);
             for (const [field, info] of library.fields) {
@@ -1964,7 +1961,6 @@ export function lower(
             }
           } else {
             const sort = parameterSort(param, checker, numericPolicy);
-            if (param.initializer && isArray(sort)) fail(param, 'Array parameters cannot have defaults');
             if (float64 && !numericPolicy.mixed && isArray(sort))
               fail(param, 'Array parameters are unsupported in float64 mode');
             params.push({ name: id, sort });

@@ -123,13 +123,14 @@ test('top-level constants inline their closed initializer in each numeric mode',
   const constants = `
     const BASE = 5;
     export const LIMIT = Number.MAX_SAFE_INTEGER - BASE, HALF = BASE / 10;
-    const NAME = 'rattle';`;
+    const NAME = 'rattle';
+    const ON = !(BASE > 9) ? -BASE < 0 : false;`;
   expect(
     await check(`${constants}
       export function shift(a: number): number { requires(a >= 0 && a <= 10); ensures((r: number) => r >= BASE); return a + BASE; }
       export function below(a: number): number { requires(a <= LIMIT); ensures((r: number) => r <= Number.MAX_SAFE_INTEGER); return a + BASE; }
       export function over(a: number): number { requires(a <= LIMIT + 1); return a + BASE; }
-      export function name(): number { ensures((r: number) => r === 6); return NAME.length; }
+      export function name(): number { ensures((r: number) => r === 6 && ON); return NAME.length; }
       export function wrong(a: number): number { requires(a >= 0 && a <= 10); ensures((r: number) => r > BASE); return a + BASE; }`),
   ).toEqual({
     verified: ['shift', 'below', 'name'],
@@ -149,6 +150,7 @@ test.each([
   ['let K = 1;', 'Only top-level const declarations are supported'],
   ['const K = 4n / 0n;', 'Top-level constants need a closed initializer'],
   ['const K = Math.random();', 'Top-level constants need a closed initializer'],
+  ['const K = [1];', 'Top-level constants need a closed initializer'],
   ['function g(): number { return 1; }\nconst K = g();', 'Top-level constants need a closed initializer'],
   ['const K: Uint8Array = new Uint8Array(1);', 'Top-level constants need a closed initializer'],
 ])('rejects the top-level %s', async (decl, message) => {
@@ -244,10 +246,28 @@ test('a block-scoped local can shadow an outer local, which stays unchanged', as
   ).toEqual({ verified: ['outer', 'inner', 'param'], messages: ['Postcondition failed'] });
 });
 
+test('defaults on proof-only functions and record shadowing stay rejected', async () => {
+  const spec = join(dir, 'spec.rts');
+  writeFileSync(spec, 'spec function valid(x: number, y: number = 1): boolean { return x >= y; }\n');
+  expect((await verify([spec], { numericMode: 'safe-integer' })).diagnostics.map((d) => d.message)).toEqual([
+    'Defaults are supported only on parameters of first-order executable functions',
+  ]);
+  expect(
+    (
+      await check(`
+        function pair(): { readonly a: number; readonly b: number } { return { a: 1, b: 2 }; }
+        export function f(r: number): number { { const r = pair(); return r.a; } }`)
+    ).messages,
+  ).toEqual(['Shadowing is supported only for scalar locals']);
+});
+
 test('shadowing arrays and loop variables stays rejected', async () => {
   expect(
     (await check('export function f(xs: readonly number[]): number { { const xs = [1]; return xs[0]; } }')).messages,
   ).toEqual(['Shadowing is supported only for scalar locals']);
+  expect((await check('export function f(x: number): number { { const x = [1]; return x[0]; } }')).messages).toEqual([
+    'Shadowing is supported only for scalar locals',
+  ]);
   expect(
     (
       await check(
