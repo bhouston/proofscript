@@ -26,7 +26,10 @@ export default function Home() {
               <h2>JavaScript with JSDoc</h2>
               <p>Add contracts to existing functions with ordinary comments.</p>
               <pre>
-                <code>{' * @requires price >= 0n && coupon >= 0n\n * @ensures result >= 0n'}</code>
+                <code>{` * @requires price >= 0n && coupon >= 0n
+ * @ensures result >= 0n && result <= price
+ * @ensures coupon >= price || result + coupon === price
+ * @ensures coupon < price || result === 0n`}</code>
               </pre>
               <Link to="/docs/jsdoc">Check JavaScript →</Link>
             </section>
@@ -34,7 +37,10 @@ export default function Home() {
               <h2>RattleScript modules (.rts)</h2>
               <p>Write proof clauses and compile to JavaScript and TypeScript declarations.</p>
               <pre>
-                <code>{'requires price >= 0n && coupon >= 0n;\nensures result >= 0n;'}</code>
+                <code>{`requires price >= 0n && coupon >= 0n;
+ensures result >= 0n && result <= price;
+ensures coupon >= price || result + coupon === price;
+ensures coupon < price || result === 0n;`}</code>
               </pre>
               <Link to="/docs/rts">Build a RattleScript module →</Link>
             </section>

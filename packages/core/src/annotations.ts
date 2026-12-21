@@ -52,6 +52,8 @@ export function requires(condition: boolean): void {
  * export function discount(price: bigint, coupon: bigint): bigint {
  *   requires(price >= 0n && coupon >= 0n);
  *   ensures((result: bigint) => result >= 0n && result <= price);
+ *   ensures((result: bigint) => coupon >= price || result + coupon === price);
+ *   ensures((result: bigint) => coupon < price || result === 0n);
  *   return coupon >= price ? 0n : price - coupon;
  * }
  * ```

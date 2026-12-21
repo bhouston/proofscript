@@ -6,7 +6,7 @@ Use the exact spelling and case of each tag. The CLI exits with code 1 and the N
 
 ## Check a discount
 
-In [discount.js](https://github.com/bhouston/rattlescript/blob/main/examples/discount.js), the price and coupon must be nonnegative. The result must stay between zero and the original price. The last clause also rules out a function that always returns zero for small coupons.
+In [discount.js](https://github.com/bhouston/rattlescript/blob/main/examples/discount.js), the price and coupon must be nonnegative. The result must stay between zero and the original price. A smaller coupon reduces the price by exactly its value. A coupon worth at least the price makes the purchase free.
 
 ```js
 /**
@@ -17,6 +17,7 @@ In [discount.js](https://github.com/bhouston/rattlescript/blob/main/examples/dis
  * @requires price >= 0n && coupon >= 0n
  * @ensures result >= 0n && result <= price
  * @ensures coupon >= price || result + coupon === price
+ * @ensures coupon < price || result === 0n
  */
 export function discount(price, coupon) {
   return coupon >= price ? 0n : price - coupon;
@@ -26,6 +27,8 @@ export function discount(price, coupon) {
 ```sh
 pnpm check examples/discount.js
 ```
+
+Try changing `? 0n` to `? price` in a copy. The first guarantee allows the original price, and the second is automatically true when `coupon >= price`. Only the final guarantee catches the mistake. For example, a 100-cent coupon on a 100-cent purchase must leave zero to pay.
 
 ## State a conditional guarantee
 
