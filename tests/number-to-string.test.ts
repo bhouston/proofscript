@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify } from '../packages/core/src/verify.js';
+import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 // String(n), template literals and string + number for safe integers and
 // bigints. Each case would pass if a detail of ToString were wrong: the sign
@@ -154,6 +154,7 @@ test.each([
   ['String(true)', 'Boolean to string conversion is unsupported'],
   ['`${s.length > 0}`', 'Boolean to string conversion is unsupported'],
   ["s + (s === '')", 'Boolean to string conversion is unsupported'],
+  ['String()', 'Expected String(x) with the global String and one argument'],
   ['s.length.toString()', 'toString() is unsupported. Use String(x)'],
 ])('rejects %s', async (expr, message) => {
   const result = await check(`export function f(s: string): string { return ${expr}; }`);
@@ -164,7 +165,7 @@ test.each([
 test('checked exports convert integers at runtime', async () => {
   const file = fixture(
     `export function label(n: int): string
-  requires n >= 0;
+  requires n >= 0 && String(n) !== "13";
   ensures result === "#" + n;
 {
   return \`#\${n}\`;
@@ -177,4 +178,14 @@ test('checked exports convert integers at runtime', async () => {
   const module = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
   expect(module.label(42)).toBe('#42');
   expect(() => module.label(-1)).toThrow('precondition failed');
+  expect(() => module.label(13)).toThrow('precondition failed');
+});
+
+test('generated regression tests print String(n)', async () => {
+  const file = fixture(
+    prelude + `export function f(n: int): string { ensures((r: string) => r === String(n)); return '0'; }`,
+  );
+  const { tests, diagnostics } = await verifyWithTests([file], join(dir, 'regression.test.mjs'), budget);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  expect(tests).toContain('(result === String(');
 });
