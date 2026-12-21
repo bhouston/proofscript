@@ -1,12 +1,12 @@
 # Three.js verification with RattleScript
 
-We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/9c801cc7f6f7cda2d90d89a82c51bb6212ebe8da). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
+We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/c414b7cb8698d66576414297b0922c72cc462346). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
 
 ## Summary
 
-At fork revision 9c801cc, `pnpm check:three` verifies **518 of 3,909 eligible declarations (13.3%)**: 360 of 556 math functions and methods (64.7%), 124 of 3,241 functions and methods outside math (3.8%) and 34 of 383 accessors. Constructors and static members are excluded from the 3,909. These numbers depend on the following:
+At fork revision c414b7c, RattleScript verifies **537 of 3,909 eligible declarations (13.7%)**. This includes 365 of 556 math functions and methods (65.6%), 138 of 3,241 functions and methods outside math (4.3%) and 34 of 383 accessors. Constructors and static members are excluded from the 3,909. These numbers depend on the following:
 
-- **Hand-written contracts in a fork.** The fork's `src` carries 3,004 contract tag lines (2,359 `@ensures`, 545 `@requires`, 87 `@snapshot`, 13 `@writes`). A declaration counts only against its own contract. Many contracts restate the implemented formula, for example `addVectors` ensures `Object.is(this.x, old(a.x) + old(b.x))`. Such a proof mainly establishes evaluation order and safety under aliasing, not that the formula is the right one. Independent properties, where stated below, are called out separately.
+- **Hand-written contracts in a fork.** The fork's `src` carries 3,018 contract tag lines (2,378 `@ensures`, 519 `@requires`, 98 `@snapshot`, 23 `@writes`). A declaration counts only against its own contract. Many contracts restate the implemented formula, for example `addVectors` ensures `Object.is(this.x, old(a.x) + old(b.x))`. Such a proof mainly establishes evaluation order and safety under aliasing, not that the formula is the right one. Independent properties, where stated below, are called out separately.
 - **Isolated, float64 checking.** Checks run in isolated mode under binary64 arithmetic. The model assumes stable object references and data fields, static dispatch, and no proxies, getters with side effects or arbitrary callbacks. Sine, cosine, tangent, acos and atan2 are abstract functions; square root is assumed correctly rounded. Constructors are excluded and not checked. Matrix proofs assume ordinary dense numeric arrays, and buffer proofs assume stable Float64Array storage. Many proofs also require distinct destination objects or a state-preserving change callback. See [Verification model and remaining gaps](#verification-model-and-remaining-gaps).
 
 The table classifies each finding by how it was first found, as the sections below describe it, and by the inputs it needs. "Solver" means RattleScript refuted a contract on source it did not execute. "Runtime" means the failure was first observed by running code or by code review, and RattleScript or Node later confirmed it. "Extreme" means it needs magnitudes near the limits of binary64 (around 1e308 or 1e-300, or subnormals) or large cancellation; "reachable" means ordinary values or ordinary object sharing trigger it.
@@ -14,6 +14,7 @@ The table classifies each finding by how it was first found, as the sections bel
 | Finding                                                                                                                                  | Found by                                              | Inputs                                       | Status                     |
 | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------- | -------------------------- |
 | `Line3.at`, `Ray.at` alias overwrite                                                                                                     | Runtime, solver-confirmed                             | Reachable                                    | Fixed in fork              |
+| `Line3` endpoint projection overflows or underflows                                                                                      | Runtime                                               | Extreme (1e200 or 1e-200)                    | Open                       |
 | `Line3.closestPointToPoint` alias overwrite                                                                                              | Runtime                                               | Reachable                                    | Fixed in fork              |
 | `Ray.closestPointToPoint` target reuse                                                                                                   | Unclear                                               | Reachable                                    | Fixed in fork              |
 | `Line3.set`/`copy`, `Ray.set`/`copy` alias overwrite                                                                                     | Solver                                                | Reachable                                    | Fixed in fork              |
@@ -27,6 +28,7 @@ The table classifies each finding by how it was first found, as the sections bel
 | `Box2`/`Box3.setFromCenterAndSize` alias overwrite                                                                                       | Solver                                                | Reachable                                    | Fixed in fork              |
 | `Box2`/`Box3.intersect` loses −0 under aliasing                                                                                          | Unclear                                               | Reachable, signed zero only                  | Fixed in fork              |
 | `SphericalHarmonics3.scale` with a repeated coefficient                                                                                  | Unclear; solver-confirmed                             | Reachable only via a modified array          | Recorded as precondition   |
+| `BezierInterpolant.evaluate` misses the value near a flat time tangent                                                                   | Runtime                                               | Reachable with monotone key times            | Open                       |
 | `cubicBezierSlope` endpoint NaN                                                                                                          | Solver                                                | Extreme (1e308); public reachability unclear | Fixed in fork              |
 | `Box3.setFromArray` reads past an incomplete vertex                                                                                      | Solver, adapted model only                            | Reachable (length not a multiple of 3)       | Unclear                    |
 | `LinearInterpolant.interpolate_` midpoint becomes 0                                                                                      | Solver                                                | Extreme (±1e308 times)                       | Fixed in fork              |
@@ -48,6 +50,18 @@ Observations that are not defects: layer 31 has two numeric representations (sol
 ## Declaration coverage and blocker tracking
 
 Run `pnpm check:three` with the pinned submodule. Open `coverage/three/index.html` to search for a declaration, filter by status or kind, expand directories and files, and follow links to exact source lines. CI publishes it in the `three-coverage` artifact alongside `results.json` (IDs, diagnostics and counts) and `changes.md` (gains and regressions).
+
+### Broader JSDoc coverage
+
+[Three.js PR #386](https://github.com/bhouston/three.js/pull/386) adds 19 verified declarations across 27 comment-only file changes. All 518 previously verified declarations retain proofs. Ten scalar stores on `BufferAttribute` and `InterleavedBufferAttribute` now cover any complete row in stable, unnormalized Float64Array storage. The contracts cover the selected cell and preservation of every other cell. This replaces checks at fixed offsets. Switching the destination component in temporary copies failed verification.
+
+| New declarations                                                                                         | Count | Scope                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Line3` closest point and parameter, `Plane.setFromCoplanarPoints`, `Matrix4.makeRotationFromQuaternion` |     4 | Binary64 formulas with private scratch vectors and trusted fixed zero and unit vectors. See the endpoint projection limits below.                       |
+| `hue2rgb`                                                                                                |     1 | The two constant intervals within one hue turn. Wraparound and the sloped intervals remain unverified.                                                  |
+| Node methods, backend policies and `Object3D.intersectsFrustum`                                          |    14 | Return values of individual implementations, including cache policy, parameter identity and vertical axis conventions. No claims about rendered output. |
+
+Additional guarantees check original bounds and in-range values in vector and box clamps, the pole limits of `Spherical.makeSafe`, aligned buffer sizes, unit light intensity, film dimensions and timer conversions. Two independent clamp mutations failed even after the formula clauses were removed. The runtime regressions below cover [endpoint projection](#endpoint-projection-at-extreme-scales) and [flat time tangents](#flat-time-tangents-in-bézier-interpolation).
 
 ### Numeric types across the fork
 
@@ -231,6 +245,24 @@ In `Box3`, the existing `_vector` is passed to an external `getVertexPosition` i
 The proofs assume that a declared temporary object stays private and that no callback reenters while it is in use. Each read must follow initialization during the call.
 
 RattleScript also refuted the endpoint slope guarantee for the internal helper `cubicBezierSlope(0, 0, 0, 1e308, -1e308)`. Subtracting the two distant controls overflows. Multiplication by the zero weight then gives NaN instead of the expected slope of zero. The fork evaluates the endpoint derivative directly at 0 and 1, and preserves the original formula elsewhere. Both endpoint derivatives and the cubic value helper's finite-input endpoints were checked. This does not establish that ordinary public interpolation calls can reach this extreme input.
+
+### Endpoint projection at extreme scales
+
+For a line from the origin to `(x, 0, 0)`, projecting the end onto the segment should give parameter 1 and the end itself whenever x is finite and nonzero. We checked `line.closestPointToPointParameter(line.end, true)` and `line.closestPointToPoint(line.end, true, new Vector3())` with a fresh output vector.
+
+| x      | Parameter | Closest point   | Cause                                                                        |
+| ------ | --------- | --------------- | ---------------------------------------------------------------------------- |
+| 1      | 1         | (1, 0, 0)       | Control case                                                                 |
+| 1e200  | NaN       | (NaN, NaN, NaN) | The projection and squared length both overflow, giving Infinity / Infinity. |
+| 1e-200 | 0         | (0, 0, 0)       | The squared length rounds to zero, selecting the degenerate segment branch.  |
+
+These runtime failures are independent of the earlier alias fix. The clamped parameter contract excludes a NaN quotient for nonzero squared length. The zero-length branch describes the computed squared length, which can vanish for a nonzero displacement. The regression script exercises all three cases.
+
+### Flat time tangents in Bézier interpolation
+
+The public `BezierInterpolant.evaluate` can return a value far from the curve near a horizontal time derivative. Use a scalar track with times and values both equal to `[0, 1]`. Set `outTangents` to `[0, 1 / 3, 0, 0]` and `inTangents` to `[0, 0, 0, 2 / 3]`. The control points give time `x(s) = s³` and value `y(s) = s` up to rounding. At time `2 ** -21`, the expected value is `2 ** -7` (0.0078125). With either Float32Array or Float64Array storage, the fork returns `2 ** -21` (about 0.000000477).
+
+The initial parameter estimate equals the query time. Its time derivative is `3 * 2 ** -42`, below the solver's `1e-10` cutoff. The Newton loop exits with a large residual relative to the query. At time 0.0001 the same curve exhausts its eight iterations and returns about 0.06439 instead of 0.04642. A bracketed fallback could handle both cases. The runtime check in `check-three-regressions.ts` exercises the first case and a control at time 0.125. This is a runtime finding. A separate abstract loop counterexample did not establish a failure of the parameter range.
 
 ## Branches, early returns and fixed loops
 
@@ -504,7 +536,7 @@ The lower bound exceeds its input and the upper bound falls below its input. A c
 
 ## Ray.intersectsPlane misses a forward hit
 
-The [pinned method](https://github.com/bhouston/three.js/blob/9c801cc7f6f7cda2d90d89a82c51bb6212ebe8da/src/math/Ray.js) compares the product of the slope and the distance to zero. A ray from `(1e-300, 0, 0)` with direction `(-1e-300, 1, 0)` meets the plane x = 0 at parameter 1. The direction has binary64 length 1. The product rounds to negative zero, so `intersectsPlane` says false. On the same inputs `distanceToPlane` returns 1 and `intersectPlane` returns `(0, 1, 0)`.
+The [pinned method](https://github.com/bhouston/three.js/blob/c414b7cb8698d66576414297b0922c72cc462346/src/math/Ray.js) compares the product of the slope and the distance to zero. A ray from `(1e-300, 0, 0)` with direction `(-1e-300, 1, 0)` meets the plane x = 0 at parameter 1. The direction has binary64 length 1. The product rounds to negative zero, so `intersectsPlane` says false. On the same inputs `distanceToPlane` returns 1 and `intersectPlane` returns `(0, 1, 0)`.
 
 The arithmetic contract passes. A fixed-input guarantee requiring a hit fails on the original method body. [The regression check](scripts/check-three-regressions.ts) runs both the independent solver query and the three Node calls. Comparing the two signs directly would avoid this underflow. The fork still contains the bug.
 

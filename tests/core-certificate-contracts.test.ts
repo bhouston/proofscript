@@ -12,7 +12,7 @@ import {
 } from '../packages/core/src/verified-certificates.js';
 
 const file = 'packages/core/src/verified-certificates.js';
-const options = { approvedContracts: [], requireCertificates: true };
+const options = { numericMode: 'safe-integer' as const, approvedContracts: [], requireCertificates: true };
 
 test('the certificate arithmetic has checked proofs without runtime assumptions', async () => {
   const report = await verifyWithEvidence([file], options);

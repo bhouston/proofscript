@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { verifyWithEvidence, type GoalEvidence, type Options } from '@rattlescript/core';
 import { replayFeasibility, witnesses, type Witness } from './replay-feasibility.js';
 
-const certificatePolicy: Options = { approvedContracts: [], requireCertificates: true };
+const certificatePolicy: Options = { numericMode: 'safe-integer', approvedContracts: [], requireCertificates: true };
 const modules: Record<string, Options> = {
   'cli/src/verified-exploration.js': { numericMode: 'mixed', contracts: ['es'], approvedContracts: ['es'] },
   'core/src/verified-clock.js': { numericMode: 'mixed', contracts: ['node', 'es'], approvedContracts: ['node', 'es'] },

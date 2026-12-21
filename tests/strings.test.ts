@@ -24,7 +24,7 @@ const budget = { queryTimeoutMs: 20_000 };
 async function check(body: string, numericMode?: Mode) {
   const report = await verify([fixture(prelude + body)], {
     queryTimeoutMs: 20_000,
-    ...(numericMode && { numericMode }),
+    numericMode: numericMode ?? 'safe-integer',
   });
   return {
     verified: report.verified,
@@ -257,7 +257,7 @@ test('model agrees with Node on random inputs, including surrogates', async () =
       // Bind the inputs through a precondition so the solver, not only the
       // simplifier, must evaluate the operation.
       lines.push(
-        `export function ${name}(s: string, t: string, i: number, j: number): boolean {
+        `export function ${name}(s: string, t: string, i: int, j: int): boolean {
            requires(s === ${js(s)} && t === ${js(t)} && i === ${i} && j === ${j});
            ensures((r: boolean) => r);
            return (${op.call}) === ${typeof value === 'string' ? js(value) : String(value)};

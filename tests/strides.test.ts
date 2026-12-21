@@ -11,7 +11,7 @@ function fixture(source: string) {
   writeFileSync(file, source);
   return [file];
 }
-const vertex = `export function scan(xs: readonly number[]): number
+const vertex = `export function scan(xs: readonly int[]): int
  ensures result % 3 === 0;
  ensures result <= xs.length;
  ensures result + 2 >= xs.length;
@@ -58,7 +58,7 @@ test('reduces a prefix with a quantified maximum and rejects a lost earlier elem
   });
 });
 test('checks a quantified prefix and all early returns in a projection of Interpolant.evaluate', async () => {
-  const source = `export function upper(pp: readonly number[],t:number):number
+  const source = `export function upper(pp: readonly int[],t:int):int
  ensures result>=0 && result<=pp.length;
  ensures forall(0,result,k=>pp[k]<=t);
  ensures result===pp.length || t<pp[result];
@@ -89,7 +89,7 @@ test('checks a quantified prefix and all early returns in a projection of Interp
   );
 });
 test('checks a nested scan and rejects a stalled inner loop', async () => {
-  const code = `function pairs(xs:readonly number[]):boolean
+  const code = `function pairs(xs:readonly int[]):boolean
  ensures !result || xs.length>0;
  {
  let i=0;
@@ -132,9 +132,9 @@ test('validates every transformed element, including earlier corrupted output', 
   });
 });
 test('tracks signed integer remainders and rejects invalid inferred congruence', async () => {
-  expect(
-    (await verify(fixture('function residue():number ensures result===-1; {return -7 % 3;}'))).diagnostics,
-  ).toEqual([]);
+  expect((await verify(fixture('function residue():int ensures result===-1; {return -7 % 3;}'))).diagnostics).toEqual(
+    [],
+  );
   const report = await verify(fixture(vertex.replace('let i=0', 'let i=1')));
   expect(report.diagnostics[0]?.message).toMatch(/explicit loop invariant/);
   expect(report.diagnostics[0]?.message).not.toContain('i %');

@@ -1,9 +1,11 @@
+/** @numeric int */
 spec function isByte(value: number): boolean {
   return 0 <= value && value <= 255;
 }
 
 export type Byte = number where isByte;
 
+/** @numeric int */
 export function saturatingAdd(a: Byte, b: Byte): Byte
   ensures result === (a + b > Uint8.MAX_VALUE ? Uint8.MAX_VALUE : a + b);
 {
@@ -12,6 +14,7 @@ export function saturatingAdd(a: Byte, b: Byte): Byte
   return channel;
 }
 
+/** @numeric int */
 export function brighten(channel: Byte): Byte {
   return saturatingAdd(channel, 16);
 }

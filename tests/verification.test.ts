@@ -12,7 +12,7 @@ let id = 0;
 function check(code: string) {
   const path = join(dir, 'case' + ++id + '.ts');
   writeFileSync(path, code);
-  return verify([path]);
+  return verify([path], { numericMode: 'safe-integer' });
 }
 
 test('runtime preconditions and assertions throw, postconditions are static', () => {
