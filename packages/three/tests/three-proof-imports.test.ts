@@ -36,7 +36,8 @@ test('Three.js clamp consumes a shared bounds proof and rejects a broken lemma',
       ensures bounded(result, min, max);
     ${body.replace('{', '{ boundClamp(value, min, max);')}`,
   );
-  const build = () => compile([client], { contracts: ['es'] });
+  // Binary64 proofs that can exceed the default per-query budget on a loaded CI runner (#214).
+  const build = () => compile([client], { contracts: ['es'], queryTimeoutMs: 10000 });
   const ok = await build();
   expect(ok.diagnostics).toEqual([]);
   expect(ok.verified).toEqual(['bounded', 'boundClamp', 'clamp']);

@@ -14,8 +14,8 @@ function fixture(source: string, extension = 'rts') {
   writeFileSync(file, source);
   return file;
 }
-async function check(source: string) {
-  return verify([fixture(source)], options);
+async function check(source: string, queryTimeoutMs?: number) {
+  return verify([fixture(source)], { ...options, queryTimeoutMs });
 }
 
 test('verifies the example and executes its emitted JavaScript at the boundaries', async () => {
@@ -417,7 +417,9 @@ test('propagates bounds through clamping and alternative returns without droppin
 });
 
 test('square root guards can discharge repeated predicates but still expose real counterexamples', async () => {
-  const report = await check(`
+  // Binary64 proof that can exceed the default per-query budget on a loaded CI runner (#214).
+  const report = await check(
+    `
     function guarded(x: number, y: number): number
       requires Number.isFinite(x) && Number.isFinite(y);
       ensures result >= 0;
@@ -430,7 +432,9 @@ test('square root guards can discharge repeated predicates but still expose real
       requires x === 0;
       ensures result > 0;
     { return Math.sqrt(x); }
-  `);
+  `,
+    10000,
+  );
   expect(report.verified).toEqual(['guarded']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });

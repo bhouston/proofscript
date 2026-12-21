@@ -1,11 +1,12 @@
-import { availableParallelism } from 'node:os';
 import { configDefaults, defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
     exclude: [...configDefaults.exclude, 'submodules/**'],
     testTimeout: 30000,
-    maxWorkers: availableParallelism(),
+    // Keep Vitest's default of one worker fewer than the CPU count. Solver
+    // queries have fixed wall-clock budgets, and a worker per CPU starves them
+    // on small CI runners (#214).
     isolate: false,
     coverage: {
       provider: 'v8',

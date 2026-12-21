@@ -8,7 +8,7 @@ import { withinAbsolute, withinRelative, withinUlps, withinMidpoint } from '../p
 const dir = mkdtempSync(join(tmpdir(), 'error-methods-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const options = { numericMode: 'float64', isolated: true } as const;
-async function method(body: string, condition: string, pre = 'true') {
+async function method(body: string, condition: string, pre = 'true', queryTimeoutMs?: number) {
   const path = join(dir, 'span.js');
   writeFileSync(
     path,
@@ -20,15 +20,19 @@ async function method(body: string, condition: string, pre = 'true') {
  center(){return ${body};}
 }`,
   );
-  return verify([path], options);
+  return verify([path], { ...options, queryTimeoutMs });
 }
 test('the midpoint of any span in [-2,2] is finite and within 2^-51', async () => {
   const pre = '-2 <= this.lo && this.lo <= this.hi && this.hi <= 2';
   const post = 'withinMidpoint(result, this.lo, this.hi, 4.440892098500626e-16)';
-  expect(await method('(this.lo+this.hi)*0.5', post, pre)).toEqual({ verified: ['Span.center'], diagnostics: [] });
+  // Can exceed the 10 s isolated default on a loaded CI runner (#214).
+  expect(await method('(this.lo+this.hi)*0.5', post, pre, 30000)).toEqual({
+    verified: ['Span.center'],
+    diagnostics: [],
+  });
   const bad = await method('(this.lo+this.hi)*0.25', post, 'this.lo === 1 && this.hi === 2');
   expect(bad.diagnostics[0]).toMatchObject({ clause: 'budget', message: 'Postcondition failed' });
-});
+}, 60_000);
 test('absolute, relative and ULP error obligations match the exact runtime predicates', async () => {
   const cases = [
     ['withinAbsolute(result,1,1)', '-5e-324', withinAbsolute(-Number.MIN_VALUE, 1, 1)],
