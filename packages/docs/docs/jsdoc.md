@@ -68,6 +68,18 @@ Use `@requires` for caller obligations, `@ensures` for guarantees about `result`
 
 Contract tags can contain single-line string literals, for example `@ensures result.startsWith("v")`. A literal cannot contain `@`. See [Strings](strings.md) for the supported operations. For methods that read or write fields, see [Class methods](classes.md).
 
+## Loop over an array
+
+JSDoc tags describe functions only. A [counted `for` loop or `for...of`](rts.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. [count.js](https://github.com/bhouston/rattlescript/blob/main/examples/count.js) imports `invariant` to bound the count by the number of elements processed so far.
+
+```js
+let count = 0;
+for (const [i, amount] of amounts.entries()) {
+  invariant(0 <= count && count <= i);
+  if (amount > 0n) count++;
+}
+```
+
 ## Check array callbacks
 
 JSDoc contracts and function bodies can use `every`, `some`, `findIndex` and `map` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks). Declare an array result with `@returns {readonly number[]}`. In [curve.js](https://github.com/bhouston/rattlescript/blob/main/examples/curve.js),

@@ -113,6 +113,10 @@ test.each([
     `export function f(s: string): boolean { let i = 0; while (i < s.length) { if (s[i] !== 'a') return false; i = i + 1; } return true; }`,
   ],
   [
+    'counted for loops over string indices',
+    `export function f(s: string): boolean { for (let i = 0; i < s.length; i++) { if (s[i] !== 'a') return false; } return true; }`,
+  ],
+  [
     'index loops with explicit invariants',
     `import { invariant, decreases } from '@rattlescript/core';
      export function f(s: string): number {
@@ -317,6 +321,15 @@ test.each([
   const result = await check(`export function f(s: string): string { return ${expr}; }`);
   expect(result.verified).toEqual([]);
   expect(result.messages).toEqual([message]);
+});
+
+test('rejects for...of over a string', async () => {
+  const result = await check(
+    `export function f(s: string): number { let n = 0; for (const c of s) { n += 1; } return n; }`,
+  );
+  expect(result.messages).toEqual([
+    'for...of is only supported over a readonly array parameter or const array local. Strings, Maps, Sets and other iterables are unsupported',
+  ]);
 });
 
 test('rejects logical operators on strings', async () => {

@@ -44,6 +44,16 @@ pnpm check examples/scan.ts examples/transfer.ts examples/division.ts
   remainder for signed `bigint` durations. With `-1500n` milliseconds,
   JavaScript yields `-1n` whole seconds and `-500n` leftover milliseconds.
 
+```sh
+pnpm check examples/count.js
+```
+
+- [count.js](count.js) counts with `for...of` and searches with a counted
+  `for` loop. RattleScript supplies the index bounds and the progress
+  measure. `entries()` names the index so the invariant can bound the count.
+  Remove the invariant and `count++` may overflow, because the verifier
+  knows nothing about `count` in an arbitrary iteration.
+
 ## Check array callbacks
 
 ```sh
