@@ -6,13 +6,14 @@ import { contractClass } from './methods.js';
 // annotation into JSDoc and drop TypeScript-only modifiers. Everything else in
 // the module is omitted, so methods can only use these classes. `origin` maps an
 // offset in the generated text back to the TypeScript source.
+const type = (node: ts.TypeNode) => node.getText().replace(/\s+/g, ' ');
+
 export function classesAsJavaScript(source: ts.SourceFile) {
   const classes = source.statements.filter(contractClass);
   if (!classes.length) return;
   // Sorted edits on the original text: replace [start, end) with text.
   const edits: { start: number; end: number; text: string }[] = [];
   const remove = (node: ts.Node, from = node.getStart()) => edits.push({ start: from, end: node.end, text: '' });
-  const type = (node: ts.TypeNode) => node.getText().replace(/\s+/g, ' ');
   // Add tags to the last JSDoc block, or create one before the declaration.
   function document(node: ts.Node, tags: string[]) {
     if (!tags.length) return;

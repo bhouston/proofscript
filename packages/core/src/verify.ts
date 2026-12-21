@@ -811,8 +811,8 @@ async function analyze(
         Infinity,
         ...evidence.slice(before.evidence).map((item) => ({ ...locate(item), goals: item.goals.map(locate) })),
       );
-    for (const { diagnostic, reason } of replay?.reasons ?? [])
-      tests!.reasons.push({ diagnostic: diagnostic + report.diagnostics.length, reason });
+    for (const { diagnostic: index, reason } of replay?.reasons ?? [])
+      tests!.reasons.push({ diagnostic: index + report.diagnostics.length, reason });
     report.verified.push(...methods.verified);
     report.diagnostics.push(...methods.diagnostics);
   }
