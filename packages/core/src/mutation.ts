@@ -269,6 +269,39 @@ export function mutationSource(
     return ref;
   }
 
+  // Reference fields hold the object last stored, in program order. Stores are
+  // unconditional, so a read needs no merge. A store through another name that
+  // may be the same object leaves the field ambiguous.
+  const stored: { root: string; key: string; value: Reference }[] = [];
+  function storedReference(root: string, key: string) {
+    for (const write of stored.toReversed()) {
+      if (write.key !== key) continue;
+      if (write.root === root) return write.value;
+      roots.add(root);
+      if (!fresh.has(root) && !fresh.has(write.root) && !aliases.separate(root, write.root))
+        throw new Error('Ambiguous reference field ' + key + ' through a possible alias');
+    }
+  }
+  function storeReference(self: Reference, key: string, value: Value, op: string) {
+    const declared = self.type && methods.referenceField(self.type, key);
+    if (!declared) throw new Error('Expected a field declared with an object @type to store a reference: ' + key);
+    if (
+      op !== '=' ||
+      typeof value === 'string' ||
+      value instanceof StringToken ||
+      value instanceof Nullable ||
+      value.width ||
+      !value.type ||
+      value.type.element ||
+      scratch.owns(value.root) ||
+      !methods.sameType(declared, value.type)
+    )
+      throw new Error('Expected a reference of the declared type ' + declared.name + ' for ' + key);
+    if (guard) throw new Error('Conditional reference writes are unsupported');
+    roots.add(self.root);
+    stored.push({ root: self.root, key, value });
+  }
+
   function readField(ref: Reference, key: string, before: boolean): Value {
     // An accessor is an entry point without verified callees, so every step
     // of a path it reads must be plain data.
@@ -333,6 +366,8 @@ export function mutationSource(
       const type = methods.field(ref.type, key);
       if (typeof type === 'string') numericFields.set(ref.root + '$' + key, type);
       else if (type) {
+        const current = before ? undefined : storedReference(ref.root, key);
+        if (current) return current;
         const root = ref.root + '$' + key;
 
         const member = { root, type };
@@ -557,7 +592,10 @@ export function mutationSource(
         (ts.isPropertyAccessExpression(n.arguments[0]!) || ts.isElementAccessExpression(n.arguments[0]!))
       ) {
         const entry = expression(n.arguments[0]!, env, 'requires');
-        return entry instanceof StringToken || entry instanceof Nullable ? entry : scalar(entry);
+        if (entry instanceof StringToken || entry instanceof Nullable) return entry;
+        // The entry value of a reference field is an object, compared by identity.
+        if (typeof entry === 'object' && !entry.width && !entry.type?.element) return entry;
+        return scalar(entry);
       }
       if (fn.getText() === 'Object.is' && n.arguments.length === 2 && !n.arguments.some(hasMethodCall)) {
         const [a, b] = n.arguments.map((x) => nullLiteral(x, (id) => env.has(id)) ?? expr(x));
@@ -1081,6 +1119,11 @@ export function mutationSource(
         writes++;
         continue;
       }
+      if (!temporary && [field, nextValue].some((v) => typeof v !== 'string' && !(v instanceof StringToken))) {
+        storeReference(self, key, nextValue, op);
+        writes++;
+        continue;
+      }
       const previous = scalar(field);
       const value = scalar(nextValue);
       const rhs = op === '=' ? value : previous + ' ' + op[0] + ' (' + value + ')';
@@ -1201,7 +1244,13 @@ export function mutationSource(
     );
     if (result instanceof StringToken) throw new Error('String returns are unsupported');
     if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
-    if (!writes && typeof result !== 'string') throw new Error('Read-only methods must return a scalar');
+    // A read-only method may return an object held in a field, never an input.
+    if (
+      !writes &&
+      typeof result !== 'string' &&
+      (objects.has(result.root) || result.width || result.array || result.type?.element)
+    )
+      throw new Error('Read-only methods must return a scalar or a field reference');
     if (!voidEntry && !ts.isSetAccessorDeclaration(method)) postScope.set('result', result);
     for (const tag of tags) {
       if (tag.tagName.text !== 'ensures') continue;

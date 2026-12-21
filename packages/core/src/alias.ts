@@ -25,6 +25,11 @@ export class Aliases {
     this.distinct.add(identity);
   }
 
+  // Two names proven to denote different objects on the current path.
+  separate(a: string, b: string) {
+    return this.distinct.has(this.identity(a, b));
+  }
+
   private writes = new Map<string, Map<string, string>>();
 
   // Fork each path from the same store. Read the final value of every

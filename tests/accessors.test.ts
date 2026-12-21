@@ -345,7 +345,11 @@ test.each([
   ['{Array<number>}', '{Float32Array}', /^Delegated read this\._availableInstanceIds\.length needs Float32Array /],
   ['{Array<number>}', '{?Array<number>}', /^Expected an object field$/],
   ['return this._instanceInfo.length;', 'return this._instanceInfo.size;', /^Expected only the length of array/],
-  ['return this._instanceInfo.length;', 'return this._instanceInfo;', /^Read-only methods must return a scalar$/],
+  [
+    'return this._instanceInfo.length;',
+    'return this._instanceInfo;',
+    /^Read-only methods must return a scalar or a field reference$/,
+  ],
   ['result === this._instanceInfo.length\n', 'result === this._instanceInfo[0]\n', /^Expected a fixed numeric array$/],
 ])('rejects the unmodeled nested getter %s replaced by %s', async (from, to, message) => {
   const changed = nested.replace(from, to);

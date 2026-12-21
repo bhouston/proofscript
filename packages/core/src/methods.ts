@@ -340,6 +340,39 @@ export class Methods {
     return fieldType(this.fieldTypeNode(type, key));
   }
 
+  // A reference field is declared with a plain object type and holds whatever
+  // object was last stored. A member of the same name on the class or a base
+  // class could run code on a read or write, so the whole chain must be known.
+  referenceField(type: ClassRef, key: string) {
+    const node = this.fieldTypeNode(type, key);
+    const declared = isNumberArray(node) ? undefined : fieldType(node);
+    if (!declared || typeof declared === 'string' || declared.record || declared.element) return;
+    for (let cls = this.classDeclaration(type); cls;) {
+      if (
+        cls.members.some(
+          (m) =>
+            m.name &&
+            !ts.isPropertyDeclaration(m) &&
+            (ts.isComputedPropertyName(m.name) ? !iteratorKey(m.name) : m.name.text === key),
+        )
+      )
+        throw new Error('Reference field ' + key + ' may be an accessor');
+      const base = cls.heritageClauses?.[0]?.types[0]?.expression;
+      if (!base) break;
+      const parent = ts.isIdentifier(base)
+        ? this.declaration({ file: cls.getSourceFile(), name: base.text }, ts.isClassDeclaration)
+        : undefined;
+      if (!parent) throw new Error('Reference field ' + key + ' may be an accessor of an unresolved base class');
+      cls = parent;
+    }
+    return declared;
+  }
+
+  // Both names denote the same declaration, or the same undeclared host type.
+  sameType(a: ClassRef, b: ClassRef) {
+    return a.name === b.name && this.classDeclaration(a) === this.classDeclaration(b);
+  }
+
   // A field holds null or undefined only if its declaration says so.
   nullable(type: ClassRef, key: string) {
     return nullableDomain(this.fieldTypeNode(type, key));

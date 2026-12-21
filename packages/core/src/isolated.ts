@@ -201,7 +201,14 @@ function methodSource(
     hasMethodCall(body) ||
     writesField(body) ||
     tags.some((t) => typeof t.comment === 'string' && /\bold\s*\(/.test(t.comment)) ||
-    (last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword)
+    (last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword) ||
+    // A getter that returns a declared reference field returns an object.
+    (last &&
+      ts.isReturnStatement(last) &&
+      last.expression &&
+      ts.isPropertyAccessExpression(last.expression) &&
+      last.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      !!methods.referenceField({ file: source, name: owner }, last.expression.name.text))
   )
     return mutationSource(method, name, tags, objects, params, error, methods, usage);
   const accesses = usage && new FieldUsage();
