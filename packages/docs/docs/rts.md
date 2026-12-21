@@ -261,7 +261,35 @@ For an integer guard starting with `i < limit`, RattleScript tries `0 <= i && i 
 
 A final update such as `i += 3` or `i = i + 3` (or `i++` for a step of one) lets a zero-based scan infer `i % 3 === 0` and `i - 2 <= limit` under `i < limit`. The guard `i + 2 < limit` strengthens the upper bound to `i <= limit`. Indexing all three coordinates requires that stronger guard or a separate fact such as `limit % 3 === 0`. Safe-integer remainder accepts a positive literal divisor. A return inside a loop must satisfy the function postconditions. Only paths continuing to the next iteration must preserve invariants and decrease the measure.
 
-The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. Keep the prefix invariant and bounds in the first-match example to prove the stronger result. Inferred clauses add no runtime checks.
+The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. The first-match example also verifies without its loop annotations, because the [guessed invariants](#infer-invariants-for-sums-counts-maxima-and-searches) include `allZero(items, index)`. Inferred clauses add no runtime checks.
+
+### Infer invariants for sums, counts, maxima and searches
+
+A loop without explicit invariants also gets a small set of guessed invariants. RattleScript keeps only the guesses it can prove inductive, so these loops verify with just the function contract:
+
+```ts
+export function allPositive(xs: readonly number[]): boolean {
+  ensures((r: boolean) => r === forall(0, xs.length, (j) => xs[j] > 0));
+  let ok = true;
+  for (let i = 0; i < xs.length; i++) {
+    if (!(xs[i] > 0)) {
+      ok = false;
+      break;
+    }
+  }
+  return ok;
+}
+```
+
+The guesses come from the loop index `i`, its limit, the locals the body assigns and the function contract:
+
+- Each postcondition conjunct, and each `forall`, `exists`, `every` or `some` inside it, with the limit (such as `xs.length`) replaced by `i` and the result replaced by an assigned local or the index itself, when its type matches. A weakened `forall` or `exists` is also guessed negated. Here this yields `ok === forall(0, i, (j) => xs[j] > 0)`. The same rule covers a running maximum (`forall(0, i, (j) => xs[j] <= m)`), a find-first search and a `return false` inside the loop. A NaN element fails every comparison, so over binary64 data these postconditions can be false. Use `int` elements or account for NaN in the contract.
+- `0 <= v`, `v === -1`, `v <= k * i` and `-(k * i) <= v` for each assigned integer `v`, where `k` is 1 or one of the first few integer constants in the contract. For `xs: readonly int[]` with `requires(forall(0, xs.length, (j) => 0 <= xs[j] && xs[j] <= 100))`, the guess `s <= 100 * i` proves that `s += xs[i]` cannot overflow.
+- `v` and `!v` for each assigned boolean.
+
+This is the Houdini algorithm. The verifier assumes every remaining guess, checks each one on entry and across an iteration, and drops every guess that fails or is inconclusive. It repeats until a round drops nothing, then that final round checks every survivor exactly like an explicit invariant. A guess is never trusted unchecked, so a wrong guess costs time, not soundness. A loop gets at most 24 guesses and a function at most 8 rounds; over budget, all guesses are dropped. Inference is deterministic apart from solver timeouts.
+
+A sum's exact value needs a recursive specification, which RattleScript cannot guess. Use [`reduce` with an invariant](#fold-an-array-with-reduce) or write the loop invariant. Guesses are only made for loops that have no explicit `invariant`, so existing annotated loops are unaffected. When a proof still fails after inference dropped guesses, the diagnostic says that no inferred invariant proves it and names the loop to annotate.
 
 ### Loop with for and for...of
 
