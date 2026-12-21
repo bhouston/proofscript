@@ -27,16 +27,26 @@ The first three types emit as `number` in declarations. They introduce no runtim
 ### Arithmetic and conversions
 
 - In mixed functions, a safe integer literal such as `2` starts as an `int`. A decimal point or exponent selects binary64, so `2.0` forces floating-point arithmetic. An integer token like `9007199254740993` that would silently round is rejected.
-- Integer division with `/` produces binary64. Mixing `int` and a float promotes the integer exactly. JavaScript evaluates arithmetic on two `float32` values in binary64 too. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
+- Integer division with `/` produces binary64, except directly inside rounding (see [below](#integer-division-and-shifts)). Mixing `int` and a float promotes the integer exactly. JavaScript evaluates arithmetic on two `float32` values in binary64 too. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
 - An `int` destination requires proof that the value is a safe integer. A guard or precondition such as `Number.isSafeInteger(x)` can establish this. Neither widening nor narrowing changes the sign of zero.
 - An integer overflow fails even when a later operation would bring the value back into range. For instance, `(9007199254740991 + 2) - 9007199254740991` fails at the addition.
 - Readonly arrays support these scalar element types. Indices, bounded quantifier limits and loop measures can stay integer-valued while the data uses floats. Number remainder is unsupported. Complex conversions can reach the solver timeout.
 
+### Integer division and shifts
+
+Every numeric mode checks `Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers as exact integer division. The divisor must be nonzero. `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor. Other rounding falls back to binary64 in mixed functions and is rejected otherwise. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
+
+The rounded binary64 quotient always equals the rounded real quotient here. An integer quotient is representable. A non-integer quotient lies at least 1/|b| from every integer, while rounding moves it by less than |a|/|b| × 2⁻⁵³ < 1/|b|. For `Math.round`, a non-power-of-two divisor can move a quotient across a half integer once |a| ≥ 2⁵².
+
+On safe integers, `a >> k` and `a >>> k` with an integer literal `k` follow ToInt32 and ToUint32 exactly. JavaScript uses the low five bits of `k`. For example, `-1 >>> 1` is 2147483647, and `2147483648 >> 0` is −2147483648.
+
+Run `pnpm rts check examples/search.js` for a [binary search](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) using `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+
 ### Select a default for each function
 
-Using a numeric annotation activates mixed checking in that function. Plain `number` then means `float64`. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. Unannotated locals follow their initializer, so write `let total: float64 = 0` for a floating-point accumulator.
+Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. Unannotated locals follow their initializer, so write `let total: float64 = 0` for a floating-point accumulator.
 
-Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@rattlescript/core'`. To opt all functions into mixed checking, use `--mixed` or `{ numericMode: 'mixed' }`.
+Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@rattlescript/core'`. Ordinary modules use mixed checking by default.
 
 ## Numeric types in JavaScript
 
@@ -103,18 +113,22 @@ To enable the short names in TypeScript-aware editors, add `"@rattlescript/core/
 
 JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. For code without numeric annotations, select a default with the CLI or API.
 
-| Mode                     | Input domain                                                              | Arithmetic                                                                   |
-| ------------------------ | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Default (`safe-integer`) | Safe integers                                                             | Checks that intermediate results stay in range                               |
-| `--float64`              | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even                |
-| `--mixed`                | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](numbers.md#mix-integers-and-floats) |
+| Mode                                      | Input domain                                                              | Arithmetic                                                                   |
+| ----------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `--safe-integer`                          | Safe integers                                                             | Checks that intermediate results stay in range                               |
+| Default for isolated checks (`--float64`) | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even                |
+| Default for modules (`--mixed`)           | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](numbers.md#mix-integers-and-floats) |
+
+### Migrating integer proofs
+
+A plain `number` parameter can now be fractional or NaN. For example, `0 <= x && x <= 1` permits `0.1`, which breaks `(x + 1) - 1 === x`. Use `int` for indices, counters and values whose arithmetic must stay within the safe integer range. Existing integer-only projects can select `--safe-integer` or `{ numericMode: 'safe-integer' }` during migration. Explicit numeric annotations still take precedence.
 
 The selected default applies to imported functions too. All modes emit ordinary JavaScript. Use `bigint` for arbitrary-precision integer arithmetic.
 
 ```sh
-pnpm rts check --float64 examples/float64/clamp.rts examples/float64/reciprocal.js
-pnpm rts build --float64 examples/float64/clamp.rts
-pnpm rts check --float64 examples/failing/rounding.rts
+pnpm rts check examples/float64/clamp.rts examples/float64/reciprocal.js
+pnpm rts build examples/float64/clamp.rts
+pnpm rts check examples/failing/rounding.rts
 ```
 
 The last command intentionally fails. Adding `0.1` and `0.2` produces `0.30000000000000004`, so the postcondition `result === 0.3` is false.
@@ -173,7 +187,7 @@ Rounded operations are monotone on rectangles split at zero signs and infinities
 
 ## Error guarantees on methods
 
-Use `--isolated --float64` to check error predicates in ordinary method postconditions. The checker runs the method body and enforces the guarantee on the returned value or updated fields. These predicates also have runtime implementations exported by `@rattlescript/core`.
+Use `--isolated` to check error predicates in ordinary method postconditions. The checker runs the method body and enforces the guarantee on the returned value or updated fields. These predicates also have runtime implementations exported by `@rattlescript/core`.
 
 ```js
 class Span {

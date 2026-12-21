@@ -18,7 +18,7 @@ function fixture(text: string, ext = 'ts') {
 }
 const prelude = "import { decreases, ensures, forall, invariant, requires } from '@rattlescript/core';\n";
 async function check(body: string) {
-  const report = await verify([fixture(prelude + body)]);
+  const report = await verify([fixture(prelude + body)], { numericMode: 'safe-integer' });
   return {
     verified: report.verified,
     diagnostics: report.diagnostics.map(({ line, column, message }) => ({ line, column, message })),
@@ -262,7 +262,7 @@ export function positives(xs: readonly bigint[]): bigint
 }`,
     'rts',
   );
-  const result = await compile([path]);
+  const result = await compile([path], { numericMode: 'safe-integer' });
   expect(result.diagnostics).toEqual([]);
   const js = result.outputs[0]!.javascript;
   expect(js).toContain('break;');

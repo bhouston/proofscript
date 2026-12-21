@@ -38,8 +38,8 @@ test.each([
     'Unsupported library method Math.trunc. Try --contracts es',
   ],
   [
-    fn('number', 'number', 'result >= 0', 'return x >>> 0;'),
-    'Unsupported binary operator >>>. Bitwise operators require --isolated',
+    fn('number', 'number', 'result >= 0', 'return x << 1;'),
+    'Unsupported binary operator <<. Bitwise operators require --isolated',
   ],
   [
     fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'),
@@ -54,7 +54,7 @@ test.each([
     'Class contracts require --isolated',
   ],
 ])('explains unsupported input %#', async (code, message) => {
-  const report = await verify([fixture(code)]);
+  const report = await verify([fixture(code)], { numericMode: 'safe-integer' });
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
 });
 
@@ -63,7 +63,7 @@ test('suggests --isolated for a class in a .rts file', async () => {
     'class Box { id(x: number) { return x; } }\nfunction f(x: bigint): bigint\n  ensures result === x;\n{ return x; }\n',
     '.rts',
   );
-  expect((await verify([path])).diagnostics.map((d) => d.message)).toEqual([
+  expect((await verify([path], { numericMode: 'safe-integer' })).diagnostics.map((d) => d.message)).toEqual([
     'Unsupported top-level class. Use --isolated on a .js file',
   ]);
 });
@@ -71,6 +71,6 @@ test('suggests --isolated for a class in a .rts file', async () => {
 test('the suggested flags accept the same input', async () => {
   const math = fixture(fn('number', 'number', 'result === x', 'return Math.trunc(x);'));
   const epsilon = fixture(fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'));
-  expect((await verify([math], { contracts: ['es'] })).diagnostics).toEqual([]);
+  expect((await verify([math], { numericMode: 'safe-integer', contracts: ['es'] })).diagnostics).toEqual([]);
   expect((await verify([epsilon], { numericMode: 'float64' })).diagnostics).toEqual([]);
 });

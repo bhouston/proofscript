@@ -18,6 +18,19 @@ const path = 'submodules/three.js/src/math/interpolants/LinearInterpolant.js';
 const source = readFileSync(path, 'utf8');
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-three-'));
 try {
+  // With x(s) = s³ and y(s) = s the independent reference is the cube root.
+  const { BezierInterpolant } = await mathModule('interpolants/BezierInterpolant');
+  for (const Storage of [Float32Array, Float64Array]) {
+    const curve = new BezierInterpolant(new Storage([0, 1]), new Storage([0, 1]), 1);
+    curve.outTangents = new Storage([0, 1 / 3, 0, 0]);
+    curve.inTangents = new Storage([0, 0, 0, 2 / 3]);
+    const time = 2 ** -21;
+    deepStrictEqual(Math.cbrt(time), 2 ** -7);
+    deepStrictEqual(curve.evaluate(time)[0], time);
+    close(curve.evaluate(0.125)[0], 0.5, 1e-7);
+  }
+  console.log('✓ Reproduced the Bézier flat time tangent failure');
+
   // Exercise the fork's actual implementation with conditional guarantees.
   const math = readFileSync('submodules/three.js/src/math/MathUtils.js', 'utf8');
   // Keep the implementation and its original contract together.
@@ -35,6 +48,17 @@ try {
   const { inverseLerp, ceilPowerOfTwo, floorPowerOfTwo } = await mathModule('MathUtils');
   deepStrictEqual(inverseLerp(-1e308, 1e308, 0), 0);
   const { Vector3 } = await mathModule('Vector3');
+  const { Line3 } = await mathModule('Line3');
+  for (const x of [1, 1e200, 1e-200]) {
+    const line = new Line3(new Vector3(), new Vector3(x, 0, 0));
+    const parameter = line.closestPointToPointParameter(line.end, true);
+    const point = line.closestPointToPoint(line.end, true, new Vector3());
+    // The geometric answer is always (1, line.end). Pin the two known failures.
+    deepStrictEqual(parameter, x === 1 ? 1 : x === 1e200 ? NaN : 0);
+    deepStrictEqual(point, x === 1 ? line.end : x === 1e200 ? new Vector3(NaN, NaN, NaN) : line.start);
+  }
+  console.log('✓ Reproduced Line3 endpoint projection overflow and underflow');
+
   const [containment] = await suggestProperties('submodules/three.js/src/math/Sphere.js', {
     suggesters: threeSuggesters,
   });

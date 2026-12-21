@@ -67,7 +67,7 @@ Bind a call directly to an inferred `const` and read fields by name. The verifie
 In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 
 ```ts
-export function curve(scores: readonly number[], bonus: number): readonly number[]
+export function curve(scores: readonly int[], bonus: int): readonly int[]
   requires 0 <= bonus && bonus <= 10;
   requires scores.every((s) => 0 <= s && s <= 100);
   ensures result.length === scores.length;
@@ -90,7 +90,7 @@ Remove the second precondition and the addition can overflow for some element. T
 `reduce((acc, x) => e, init)` and `reduce((acc, x, i) => e, init)` need an explicit initial value. Without one, JavaScript throws on an empty array. `reduceRight` is rejected. Write fold invariants at the start of a block body, before the single `return`:
 
 ```ts
-export function total(scores: readonly number[]): number
+export function total(scores: readonly int[]): int
   requires scores.length <= 1000000;
   requires scores.every((s) => 0 <= s && s <= 100);
   ensures 0 <= result && result <= 100 * scores.length;
@@ -112,11 +112,11 @@ A search can return a matching index and still skip the first match. The [first-
 
 ```text
 // The prefix before the result contains no matches.
-spec function allZero(items: readonly bigint[], end: number): boolean {
+spec function allZero(items: readonly bigint[], end: int): boolean {
   return end <= items.length && forall(0, end, i => items[i] === 0n);
 }
 
-export function firstNonzero(items: readonly bigint[]): number
+export function firstNonzero(items: readonly bigint[]): int
   ensures 0 <= result && result <= items.length;
   ensures allZero(items, result);
   ensures result === items.length || items[result] !== 0n;
@@ -163,11 +163,11 @@ Lemmas take scalar or read-only array parameters, return `void` and need at leas
 Mark a proof with `export spec function` or `export lemma function`. For example, save these declarations in `prefix.rts`.
 
 ```ts
-export spec function zeroPrefix(a: readonly bigint[], end: number): boolean {
+export spec function zeroPrefix(a: readonly bigint[], end: int): boolean {
   return end <= a.length && forall(0, end, i => a[i] === 0n);
 }
 
-export lemma function extend(a: readonly bigint[], i: number): void
+export lemma function extend(a: readonly bigint[], i: int): void
   requires 0 <= i && i < a.length;
   requires zeroPrefix(a, i) && a[i] === 0n;
   ensures zeroPrefix(a, i + 1);
@@ -179,7 +179,7 @@ A neighboring module can import both names.
 ```ts
 import { extend, zeroPrefix } from './prefix.rts';
 
-export function advance(a: readonly bigint[], i: number): number
+export function advance(a: readonly bigint[], i: int): int
   requires 0 <= i && i < a.length;
   requires zeroPrefix(a, i) && a[i] === 0n;
   ensures zeroPrefix(a, result);
@@ -273,6 +273,7 @@ Labeled statements, `break` inside `switch` and jumps out of callbacks are rejec
 [byte.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/byte.rts) defines a byte as a number that satisfies a named predicate.
 
 ```text
+/** @numeric int */
 spec function isByte(value: number): boolean {
   return 0 <= value && value <= 255;
 }

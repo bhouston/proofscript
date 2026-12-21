@@ -16,7 +16,8 @@ function fixture(text: string) {
   writeFileSync(file, "import { decreases, ensures, invariant, requires } from '@rattlescript/core';\n" + text);
   return file;
 }
-async function check(body: string, numericMode?: 'float64' | 'mixed') {
+// Integer mode unless a test asks for another; undefined selects the default.
+async function check(body: string, numericMode: 'safe-integer' | 'float64' | 'mixed' | undefined = 'safe-integer') {
   const report = await verify([fixture(body)], numericMode ? { numericMode } : {});
   return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
 }
@@ -70,7 +71,7 @@ test('a default is checked even when no verified caller omits it', async () => {
 test('checked exports apply defaults before the argument guards', async () => {
   const file = join(dir, 'defaults.rts');
   writeFileSync(file, 'const B = 3;\nexport function f(a: number, b: number = B): number\n  requires b > 0 && b < 10 && a >= 0 && a < 10;\n{ return a + b; }\n');
-  const { outputs, diagnostics } = await compile([file], { checkedExports: true });
+  const { outputs, diagnostics } = await compile([file], { checkedExports: true, numericMode: 'safe-integer' });
   expect(diagnostics).toEqual([]);
   const { f } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0].javascript));
   expect(f(1)).toBe(4);
@@ -281,7 +282,7 @@ export function ignored(a) {
 }
 `,
   );
-  const report = await verify([file]);
+  const report = await verify([file], { numericMode: 'safe-integer' });
   expect({ verified: report.verified, messages: report.diagnostics.map((d) => d.message) }).toEqual({
     verified: ['add', 'omitted'],
     messages: ['Postcondition failed'],
