@@ -198,6 +198,18 @@ test('module let bindings only prevent checking functions that use them', async 
   });
 });
 
+test.each([
+  'let state = 0; let ignored = ++state;',
+  'function sideEffect(): number { return 1; } let ignored = sideEffect();',
+  'let ignored = 1n / 0n;',
+  'let first = 0, ignored = ++first;',
+  'let { value } = { get value() { throw new Error(); } };',
+])('rejects potentially effectful module let: %s', async (declaration) => {
+  const report = await check(`${declaration}\nexport function independent(): number { return 1; }`);
+  expect(report.verified).toEqual([]);
+  expect(report.messages[0]).toContain('Top-level let bindings need an initializer without effects or exceptions');
+});
+
 test('the safe integer bounds and Math.abs/sign/min/max need no contract pack', async () => {
   expect(
     await check(`

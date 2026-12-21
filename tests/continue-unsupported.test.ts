@@ -140,7 +140,7 @@ test('reports and skips declarations that run no code, but rejects the rest', as
     'class Base {}\nclass Child extends Base {}',
     'class Counter { static count = 1; }',
     "class Keyed { ['k']() { return 1; } }",
-    'let x = 1;',
+    'let x = Date.now();',
     'const x = Date.now();',
   ]) {
     const report = await verify([write('effect.ts', fn + statement + '\n')]);
