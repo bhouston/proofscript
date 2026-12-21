@@ -72,7 +72,8 @@ test.each([
 ])('never replaces numeric names bound by %s', (input) => {
   const source = ts.createSourceFile('f.js', input, ts.ScriptTarget.ES2022, true);
   expect(withNumericTypes(source)).toBe(source);
-  expect(() => checkNumericBindings(source)).toThrow('Shadowed numeric type uint8');
+  expect(() => checkNumericBindings('/** @type {uint8} */', [source])).toThrow('Shadowed numeric type uint8');
+  expect(() => checkNumericBindings('/** @type {int} */', [source])).not.toThrow();
 });
 
 test('runtime guards allow satisfied checks and flag broken invariants', () => {

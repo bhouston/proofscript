@@ -1,4 +1,4 @@
-import { checkNumericBindings, jsdocNumericName } from './jsdoc-numeric.js';
+import { jsdocNumericName } from './jsdoc-numeric.js';
 import { stringFields } from './string-tokens.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
@@ -152,6 +152,11 @@ export class Methods {
     checkBindings(source);
     this.files.set(path, source);
     return source;
+  }
+
+  // Every dependency file whose declarations may reach a projection.
+  sources() {
+    return this.files.values();
   }
 
   private declaration<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
@@ -391,7 +396,6 @@ export class Methods {
 
 // Omitting declarations must not turn a local binding into a built-in.
 export function checkBindings(node: ts.Node): void {
-  if (ts.isSourceFile(node)) checkNumericBindings(node);
   if (
     ts.isIdentifier(node) &&
     /^(Math|Number|Object|Symbol|NaN|Infinity|undefined)$/.test(node.text) &&
