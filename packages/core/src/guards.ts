@@ -58,6 +58,7 @@ function predicate(e: Expr): string | undefined {
       if (!receiver || args.includes(undefined)) return;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
+      if (e.regex) return `${e.regex}.test(${receiver})`;
       return `${receiver}.${e.method}(${args.join(', ')})`;
     }
     case 'iterate': {

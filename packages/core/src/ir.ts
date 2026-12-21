@@ -14,7 +14,8 @@ export type StringMethod =
   | 'endsWith'
   | 'slice'
   | 'substring'
-  | 'replace';
+  | 'replace'
+  | 'test';
 export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]';
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return sort === 'bigint[]' || sort === 'number[]' || sort === 'float64[]' || sort === 'float32[]';
@@ -69,7 +70,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
-  | { kind: 'string'; method: StringMethod; args: Expr[] }
+  // `regex` is the literal of a RegExp test, whose only argument is the subject.
+  | { kind: 'string'; method: StringMethod; args: Expr[]; regex?: string }
   | { kind: 'call'; name: string; bind?: string; args: Expr[]; callback?: { name: string; loc: Location } }
   // An inline pure arrow over a readonly dense array. `map` is array-valued and
   // appears only as a const initializer, a return value or inside another array value.

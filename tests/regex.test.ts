@@ -1,0 +1,293 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { getContext } from '../packages/core/src/engine.js';
+import { parseRegex, regexTerm } from '../packages/core/src/regex.js';
+import { stringLiteral } from '../packages/core/src/strings.js';
+import { compile, verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattle-regex-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+function fixture(text: string, ext = 'ts') {
+  const file = join(dir, 'input' + ++id + '.' + ext);
+  writeFileSync(file, text);
+  return file;
+}
+const prelude = "import { ensures, requires } from '@rattlescript/core';\n";
+// A generous budget keeps these semantic tests stable on a loaded machine.
+const budget = { queryTimeoutMs: 20_000 };
+async function check(body: string) {
+  const report = await verify([fixture(prelude + body)], budget);
+  return {
+    verified: report.verified,
+    messages: report.diagnostics.map((d) => d.message),
+    counterexamples: report.diagnostics.map((d) => d.counterexample),
+  };
+}
+
+// Each pattern exercises one construct whose JS meaning differs from a naive
+// reading: unanchored search, anchors per alternative, `.` and line
+// terminators, \s and Unicode spaces, case folding limited to ASCII, empty and
+// negated classes, and repetition counts.
+const patterns = [
+  /a/,
+  /^a/,
+  /a$/,
+  /^a$/,
+  /^$/,
+  /^a|b$/,
+  /^(?:a|b)$/,
+  /^(a|b)+$/,
+  /^a*$/,
+  /^a+b?$/,
+  /^a{2}$/,
+  /^a{2,}$/,
+  /^a{1,3}$/,
+  /^a{0}$/,
+  /^a{0,0}b$/,
+  /^a*?b+?$/,
+  /^.$/,
+  /^.$/s,
+  /^.*$/,
+  /a.b/,
+  /^\s+$/,
+  /\S/,
+  /^\d\D$/,
+  /^\w+$/,
+  /\W/,
+  /^[a-c]$/,
+  /^[^a-c]$/,
+  // oxlint-disable-next-line no-empty-character-class
+  /^[]$/,
+  /^[^]$/,
+  /^[\d.-]+$/,
+  /^[a-c-e]+$/,
+  /^[\b]$/,
+  /^[^\W]$/,
+  /^\ud83d\ude00$/,
+  /^[\ud800-\udfff]+$/,
+  /😀/,
+  /^\x41\u00e9\0$/,
+  /^\.\*\+\?\(\)\[\]\{\}\|\/\\\^\$-$/,
+  /^[.*+?()[{}|^$]+$/,
+  /\t\n\v\f\r/,
+  /^a/i,
+  /^[a-z]+$/i,
+  /^[^a-z]$/i,
+  /^K$/i,
+  /^s$/i,
+  /^\w$/i,
+  /^\W$/i,
+  /^.$/i,
+  /^[^\s]$/i,
+  /^a$/m,
+  /^a$|^b/m,
+  /(ab|a)(c|bcd)(d*)$/,
+  /^(?:a|ab)(?:c|bcd)$/,
+  /^(a*)*b$/,
+  /^(?:a|)+$/,
+];
+
+// Small deterministic generator over units chosen to separate the cases above.
+function random(seed: number) {
+  let state = seed;
+  const next = () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+  const units = [
+    'a',
+    'A',
+    'b',
+    'c',
+    'd',
+    'e',
+    'k',
+    'K',
+    's',
+    'S',
+    '\u017f', // ſ, upper case S
+    '\u212a', // Kelvin sign, lower case k
+    'é',
+    'É',
+    '0',
+    '_',
+    '-',
+    '.',
+    ' ',
+    '\u00a0',
+    '\u2028',
+    '\n',
+    '\r',
+    '\t',
+    '\b',
+    '\u0000',
+    '\ud83d',
+    '\ude00',
+    '\ud800',
+    '\uffff',
+    '\ufeff',
+  ];
+  return () => Array.from({ length: Math.floor(next() * 5) }, () => units[Math.floor(next() * units.length)]).join('');
+}
+
+test('regex membership agrees with RegExp.prototype.test on random and boundary strings', async () => {
+  const ctx = await getContext();
+  const next = random(7);
+  const inputs = [
+    '',
+    'a',
+    'aa',
+    'aaa',
+    'b',
+    'ab',
+    'ba',
+    'abcd',
+    'abcdd',
+    'xaby',
+    'a\nb',
+    'a\u2028b',
+    'abc',
+    '😀',
+    '\ud83d',
+    'x😀y',
+    'Aé\0',
+    '.*+?()[]{}|/\\^$-',
+    '\t\n\v\f\r',
+    'K',
+    'k',
+    '\u212a',
+    's',
+    '\u017f',
+    ' \u00a0\u2028\ufeff\u3000',
+    'a\nb\n',
+  ];
+  for (let i = 0; i < 80; i++) inputs.push(next());
+  for (const pattern of patterns) {
+    const re = regexTerm(ctx, parseRegex(String(pattern)));
+    const solver = new ctx.Solver();
+    // One query per pattern: some input whose membership differs from Node.
+    solver.add(
+      ctx.Or(
+        ...inputs.map((s) => {
+          const member = ctx.InRe(stringLiteral(ctx, s), re);
+          return pattern.test(s) ? member.not() : member;
+        }),
+      ),
+    );
+    const result = await solver.check();
+    if (result !== 'unsat') {
+      const wrong = [];
+      for (const s of inputs) {
+        const one = new ctx.Solver();
+        const member = ctx.InRe(stringLiteral(ctx, s), re);
+        one.add(pattern.test(s) ? member.not() : member);
+        if ((await one.check()) !== 'unsat') wrong.push(s);
+      }
+      expect({ pattern: String(pattern), wrong }).toEqual({ pattern: String(pattern), wrong: [] });
+    }
+  }
+}, 120_000);
+
+test('regex tests are proved and refuted with JavaScript semantics', async () => {
+  // Unanchored: any substring may match. Anchored: the whole string.
+  expect(
+    (
+      await check(`export function f(s: string): boolean {
+        requires(/^[a-z]+@[a-z]+\\.com$/.test(s));
+        ensures((r: boolean) => r);
+        return s.includes('@') && s.length >= 7 && /@/.test(s) && /[a-z]/.test(s);
+      }`)
+    ).verified,
+  ).toEqual(['f']);
+  const unanchored = await check(`export function f(s: string): boolean {
+    requires(/[0-9]+/.test(s));
+    ensures((r: boolean) => r);
+    return /^[0-9]+$/.test(s);
+  }`);
+  expect(unanchored.messages).toEqual(['Postcondition failed']);
+  const s = JSON.parse(unanchored.counterexamples[0]!.s!) as string;
+  expect([/[0-9]+/.test(s), /^[0-9]+$/.test(s)]).toEqual([true, false]);
+  // `.` excludes line terminators, so a newline between a and b refutes this.
+  const dot = await check(`export function f(s: string): boolean {
+    requires(s.length === 3 && s[0] === 'a' && s[2] === 'b');
+    ensures((r: boolean) => r);
+    return /a.b/.test(s);
+  }`);
+  expect(dot.messages).toEqual(['Postcondition failed']);
+  expect(/a.b/.test(JSON.parse(dot.counterexamples[0]!.s!) as string)).toBe(false);
+  // Only ASCII letters fold under i.
+  const fold = await check(`export function f(s: string): boolean {
+    requires(/^k$/i.test(s));
+    ensures((r: boolean) => r === (s === 'k' || s === 'K'));
+    return true;
+  }`);
+  expect(fold.verified).toEqual(['f']);
+});
+
+test.each([
+  ['/a/g', 'Unsupported regular expression /a/g: the g flag makes test() stateful'],
+  ['/a/y', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
+  ['/a/u', 'Unsupported regular expression /a/u: the u flag'],
+  ['/a/v', 'Unsupported regular expression /a/v: the v flag'],
+  ['/(a)\\1/', 'Unsupported regular expression /(a)\\1/: backreferences'],
+  ['/a(?=b)/', 'Unsupported regular expression /a(?=b)/: lookaround, named groups and modifiers'],
+  ['/(?<x>a)/', 'Unsupported regular expression /(?<x>a)/: lookaround, named groups and modifiers'],
+  ['/\\bx/', 'Unsupported regular expression /\\bx/: word boundaries'],
+  ['/\\p{L}/', 'Unsupported regular expression /\\p{L}/: the escape \\p'],
+  ['/a{,2}/', 'Unsupported regular expression /a{,2}/: an unescaped {'],
+  ['/a]/', 'Unsupported regular expression /a]/: an unescaped ]'],
+  ['/\\012/', 'Unsupported regular expression /\\012/: the escape \\0'],
+  ['/\\u{41}/', 'Unsupported regular expression /\\u{41}/: the escape \\u{41}'],
+  ['/[\\d-z]/', 'Unsupported regular expression /[\\d-z]/: a range with a class escape'],
+  ['/a{1001}/', 'Unsupported regular expression /a{1001}/: repetition counts above 1000'],
+  [
+    '/(a|^b)/',
+    'Unsupported regular expression /(a|^b)/: anchors are only supported at the start or end of a top-level alternative',
+  ],
+  [
+    '/a$b/',
+    'Unsupported regular expression /a$b/: anchors are only supported at the start or end of a top-level alternative',
+  ],
+  ['/[é]/i', 'Unsupported regular expression /[é]/i: the i flag is only supported for ASCII characters'],
+  ['/[^é]/i', 'Unsupported regular expression /[^é]/i: the i flag is only supported for ASCII characters'],
+])('rejects %s', (regex, message) => {
+  // TypeScript itself rejects some of these; the parser must not depend on that.
+  expect(() => parseRegex(regex)).toThrow(message);
+});
+
+test('rejected patterns are reported at the literal', async () => {
+  const result = await check(`export function f(s: string): boolean { return /(a)\\1/.test(s) || /a/g.test(s); }`);
+  expect(result.messages).toEqual(['Unsupported regular expression /(a)\\1/: backreferences']);
+});
+
+test.each([
+  ['s.match(/a/) === null', 'String method match is unsupported'],
+  ['s.search(/a/) === 0', 'String method search is unsupported'],
+  ['/a/.exec(s) === null', 'Only regex.test(s) with a regular expression literal and a string argument is supported'],
+  ['/a/.source === s', 'Only regex.test(s) with a regular expression literal and a string argument is supported'],
+])('rejects %s', async (expr, message) => {
+  const result = await check(`export function f(s: string): boolean { return ${expr}; }`);
+  expect(result.messages).toEqual([message]);
+});
+
+test('checked exports evaluate regex preconditions at runtime', async () => {
+  const file = fixture(
+    `export function code(s: string): string
+  requires /^[A-Z]{3}$/.test(s);
+  ensures result.length === 3;
+{
+  return s;
+}
+`,
+    'rts',
+  );
+  const { diagnostics, outputs } = await compile([file], { ...budget, checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { javascript } = outputs[0]!;
+  const module = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
+  expect(module.code('ABC')).toBe('ABC');
+  expect(() => module.code('ABCD')).toThrow('precondition failed');
+});
