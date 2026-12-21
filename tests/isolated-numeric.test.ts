@@ -186,6 +186,56 @@ test('a typed field supplies a missing numeric argument to a guarded setter', as
   expect((await check(source.replace('@type {uint8}', '@type {uint32}'))).diagnostics[0].message).toMatch(/uint8/);
 });
 
+// Reduced from ArrowHelper.setLength in three.js.
+const arrow = (caller: string, later = '0') => `class Arrow {
+    /** @type {number} */ length = 0;
+    /** @type {number} */ headLength = 0;
+    /** @type {number} */ headWidth = 0;
+    /** @param {number} length
+     * @param {number} headLength
+     * @param {number} headWidth
+     * @ensures Object.is(this.headLength, headLength) && Object.is(this.headWidth, headWidth)
+     */
+    setLength(length, headLength = length * 0.2, headWidth = headLength * 0.2) {
+      this.length = length; this.headLength = headLength; this.headWidth = headWidth; return this;
+    }
+    /** @param {number} n
+     * @param {number} first
+     * @param {number} second
+     */
+    swapped(n, first = ${later}, second = n) { this.length = first + second; return this; }
+    /** @param {number} n
+     * @ensures ${caller}
+  }`;
+const head = 'Object.is(this.headLength, n * 0.2)';
+
+test.each([
+  [head + ' && Object.is(this.headWidth, n * 0.2 * 0.2)', 'resize(n) {return this.setLength(n);}'],
+  [head + ' && Object.is(this.headWidth, 1)', 'resize(n) {return this.setLength(n, undefined, 1);}'],
+  ['this.headLength === 0 && this.headWidth === 0', 'resize(n) {return this.setLength(n, 0);}'],
+  ['Object.is(this.headWidth, 0.5 * 0.2)', 'resize(n) {return this.setLength(n, 0.5, undefined);}'],
+])('a callee default reads the parameters to its left: %s', async (post, method) => {
+  expect((await check(arrow(post + ' */\n' + method))).verified).toEqual(['Arrow.setLength', 'Arrow.resize']);
+});
+
+test.each([
+  ['Object.is(this.headLength, n * 0.3)', 'resize(n) {return this.setLength(n);}'],
+  ['Object.is(this.headWidth, n * 0.2)', 'resize(n) {return this.setLength(n);}'],
+  // An explicit zero is an argument, so neither default may replace it.
+  [head, 'resize(n) {return this.setLength(n, 0);}'],
+  ['Object.is(this.headWidth, n * 0.2 * 0.2)', 'resize(n) {return this.setLength(n, undefined, 0);}'],
+])('a dependent default is evaluated, not assumed: %s', async (post, method) => {
+  const report = await check(arrow(post + ' */\n' + method));
+  expect(report.verified).toEqual(['Arrow.setLength']);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+test('a callee default cannot read a later parameter', async () => {
+  const report = await check(arrow('true */\nresize(n) {return this.swapped(n);}', 'second'));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0].message).toBe('Unsupported method parameter default');
+});
+
 test('mixed promotion keeps signed zero and preserves intrinsic evidence', async () => {
   const path = join(directory, 'literal.js');
   writeFileSync(

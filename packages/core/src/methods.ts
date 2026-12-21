@@ -121,6 +121,23 @@ export function methodConflict(cls: ts.ClassDeclaration, method: ts.MethodDeclar
   });
 }
 
+const relativeModule = /^\.\.?\/.*\.js$/;
+
+// The module and exported name behind a named import from a relative file.
+function importedName(file: ts.SourceFile, name: string) {
+  for (const node of file.statements) {
+    if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+    const bindings = node.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings) || !relativeModule.test(node.moduleSpecifier.text)) continue;
+    const binding = bindings.elements.find((item) => item.name.text === name);
+    if (binding)
+      return {
+        path: resolve(dirname(file.fileName), node.moduleSpecifier.text),
+        name: (binding.propertyName ?? binding.name).text,
+      };
+  }
+}
+
 export class Methods {
   private files = new Map<string, ts.SourceFile>();
 
@@ -177,36 +194,63 @@ export class Methods {
   // Expand a closed, exported const without running the imported module.
   numericImport(id: ts.Identifier) {
     const file = id.getSourceFile();
-    for (const node of file.statements) {
-      if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
-      const path = node.moduleSpecifier.text;
-      const bindings = node.importClause?.namedBindings;
-      if (!bindings || !ts.isNamedImports(bindings) || !/^\.\.?\/.*\.js$/.test(path)) continue;
-      const binding = bindings.elements.find((item) => item.name.text === id.text);
-      if (!binding) continue;
-      const method = ts.findAncestor(id, (n) => ts.isMethodDeclaration(n) || ts.isFunctionDeclaration(n));
-      if (!method) return;
-      const shadows = (n: ts.Node): boolean =>
-        (ts.isVariableDeclaration(n) && (!ts.isIdentifier(n.name) || n.name.text === id.text)) ||
-        !!ts.forEachChild(n, shadows);
-      if (shadows(method)) throw new Error('Shadowed numeric import ' + id.text);
-      const source = this.load(resolve(dirname(file.fileName), path));
-      const exported = (binding.propertyName ?? binding.name).text;
-      const listed = source.statements.some(
-        (s) =>
-          ts.isExportDeclaration(s) &&
-          !s.moduleSpecifier &&
-          s.exportClause &&
-          ts.isNamedExports(s.exportClause) &&
-          s.exportClause.elements.some((e) => !e.propertyName && e.name.text === exported),
-      );
-      for (const stmt of source.statements) {
-        if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
-        if (!listed && !stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
-        const decl = stmt.declarationList.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === exported);
-        if (decl?.initializer) return numericExpression(decl.initializer);
+    const binding = importedName(file, id.text);
+    if (!binding) return;
+    const method = ts.findAncestor(
+      id,
+      (n) => ts.isMethodDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isAccessor(n),
+    );
+    if (!method) return;
+    const shadows = (n: ts.Node): boolean =>
+      (ts.isVariableDeclaration(n) && (!ts.isIdentifier(n.name) || n.name.text === id.text)) ||
+      !!ts.forEachChild(n, shadows);
+    if (shadows(method)) throw new Error('Shadowed numeric import ' + id.text);
+    return this.exportedNumber(binding.path, binding.name, new Set([file.fileName]));
+  }
+
+  // Follow an export through aliases and named re-exports. `modules` holds the
+  // files on the current import path, so a module reached twice is a cycle.
+  private exportedNumber(path: string, name: string, modules: Set<string>): string | undefined {
+    if (modules.has(path)) throw new Error('Circular numeric import ' + name);
+    const source = this.load(path);
+    const inner = new Set(modules).add(path);
+    for (const s of source.statements) {
+      if (ts.isVariableStatement(s) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) {
+        if (s.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name))
+          return this.moduleNumber(source, name, inner, new Set());
       }
+      if (!ts.isExportDeclaration(s) || !s.exportClause || !ts.isNamedExports(s.exportClause)) continue;
+      const item = s.exportClause.elements.find((e) => e.name.text === name);
+      if (!item) continue;
+      const local = (item.propertyName ?? item.name).text;
+      if (!s.moduleSpecifier) return this.moduleNumber(source, local, inner, new Set());
+      if (!ts.isStringLiteral(s.moduleSpecifier) || !relativeModule.test(s.moduleSpecifier.text)) return;
+      return this.exportedNumber(resolve(dirname(path), s.moduleSpecifier.text), local, inner);
     }
+  }
+
+  // The value of a module-level name. Only a const can be trusted to keep its
+  // initial value, and only a closed initializer is known without running code.
+  private moduleNumber(
+    source: ts.SourceFile,
+    name: string,
+    modules: Set<string>,
+    aliases: Set<string>,
+  ): string | undefined {
+    if (aliases.has(name)) throw new Error('Circular numeric import ' + name);
+    aliases.add(name);
+    for (const stmt of source.statements) {
+      if (!ts.isVariableStatement(stmt)) continue;
+      const decl = stmt.declarationList.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === name);
+      if (!decl) continue;
+      if (!(stmt.declarationList.flags & ts.NodeFlags.Const)) throw new Error('Mutable numeric import ' + name);
+      if (!decl.initializer || !ts.isIdentifier(decl.initializer)) return numericExpression(decl.initializer);
+      const value = this.moduleNumber(source, decl.initializer.text, modules, aliases);
+      if (value === undefined) throw new Error('Expected a closed numeric import');
+      return value;
+    }
+    const binding = importedName(source, name);
+    if (binding) return this.exportedNumber(binding.path, binding.name, modules);
   }
 
   private classDeclaration(type: ClassRef) {
@@ -363,7 +407,8 @@ export function checkBindings(node: ts.Node): void {
   ts.forEachChild(node, checkBindings);
 }
 
-function numericExpression(node: ts.Expression): string {
+function numericExpression(node: ts.Expression | undefined): string {
+  if (!node) throw new Error('Expected a closed numeric import');
   if (ts.isNumericLiteral(node)) return node.getText();
   if (ts.isPropertyAccessExpression(node) && node.getText() === 'Math.PI') return String(Math.PI);
   if (ts.isParenthesizedExpression(node)) return numericExpression(node.expression);
@@ -381,18 +426,31 @@ function numericExpression(node: ts.Expression): string {
 }
 
 // Entry contracts observe parameters after default evaluation. Restrict
-// defaults to values with no effects or dependencies on other arguments.
+// defaults to effect-free values: literals, or arithmetic over literals and
+// numeric parameters to the left. Parameters bind left to right, so a later
+// one is still uninitialized when the default runs.
 export function scalarDefault(p: ts.ParameterDeclaration) {
   const value = p.initializer;
   if (!value) return false;
-  const kind = ts.getJSDocType(p)?.kind;
-  return kind === ts.SyntaxKind.NumberKeyword || jsdocNumericName(ts.getJSDocType(p))
-    ? ts.isNumericLiteral(value) ||
-        (ts.isPrefixUnaryExpression(value) &&
-          value.operator === ts.SyntaxKind.MinusToken &&
-          ts.isNumericLiteral(value.operand))
-    : kind === ts.SyntaxKind.BooleanKeyword &&
-        (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword);
+  const numeric = (q: ts.ParameterDeclaration) =>
+    ts.getJSDocType(q)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(q));
+  if (!numeric(p))
+    return (
+      ts.getJSDocType(p)?.kind === ts.SyntaxKind.BooleanKeyword &&
+      (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword)
+    );
+  const all = p.parent.parameters;
+  const earlier = all.slice(0, all.indexOf(p));
+  const arithmetic = (n: ts.Expression): boolean =>
+    ts.isNumericLiteral(n) ||
+    (ts.isIdentifier(n) && earlier.some((q) => !q.dotDotDotToken && q.name.getText() === n.text && numeric(q))) ||
+    (ts.isParenthesizedExpression(n) && arithmetic(n.expression)) ||
+    (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && arithmetic(n.operand)) ||
+    (ts.isBinaryExpression(n) &&
+      ['+', '-', '*', '/'].includes(n.operatorToken.getText()) &&
+      arithmetic(n.left) &&
+      arithmetic(n.right));
+  return arithmetic(value);
 }
 
 // Recognize a setter whose trailing argument falls back to a field when

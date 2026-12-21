@@ -1,4 +1,4 @@
-import { iteratorKey } from './methods.js';
+import { iteratorKey, type Methods } from './methods.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 
@@ -6,7 +6,7 @@ export type Accessor = ts.GetAccessorDeclaration | ts.SetAccessorDeclaration;
 
 // Accessors are verified as separate entry points. Calls through another
 // accessor could run arbitrary code, so only plain numeric data may be used.
-export function accessorParameters(member: Accessor) {
+export function accessorParameters(member: Accessor, methods: Methods) {
   const setter = ts.isSetAccessorDeclaration(member);
   const line = member.body?.statements.at(-1);
   if (
@@ -46,7 +46,7 @@ export function accessorParameters(member: Accessor) {
   const locals = new Set(params.keys());
   function arithmetic(node: ts.Expression): boolean {
     if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
-    if (ts.isIdentifier(node)) return locals.has(node.text);
+    if (ts.isIdentifier(node)) return locals.has(node.text) || methods.numericImport(node) !== undefined;
     if (ts.isPropertyAccessExpression(node))
       return !node.questionDotToken && node.expression.kind === ts.SyntaxKind.ThisKeyword && ts.isIdentifier(node.name);
     if (ts.isConditionalExpression(node))

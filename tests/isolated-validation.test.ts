@@ -1,5 +1,44 @@
-import { expect, test } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
 import { annotate } from '../packages/core/src/jsdoc.js';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-isolated-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+// Reduced from getLengthFromType in three.js NodeUtils.js.
+test.each([
+  ['return message.length === 0 ? 0 : -1;', 9, { verified: ['getLengthFromType'], diagnostics: [] }],
+  ['return message.length === 0 ? 0 : -1;', 12, { verified: [], diagnostics: [{ message: 'Postcondition failed' }] }],
+  [
+    'throw new Error( message );',
+    9,
+    { verified: [], diagnostics: [{ message: expect.stringContaining('Unsupported statement: ThrowStatement') }] },
+  ],
+])(
+  'checks a template substitution in an isolated function ending in %s for length %i',
+  async (end, length, expected) => {
+    const path = join(dir, `lengths${length}${end.length}.js`);
+    writeFileSync(
+      path,
+      `/**
+ * @param {string} type
+ * @returns {number}
+ * @ensures type !== 'mat3' || result === ${length}
+ */
+function getLengthFromType( type ) {
+  if ( type === 'vec2' ) return 2;
+  if ( type === 'mat3' ) return 9;
+  const message = \`TSL: Unsupported type: \${ type }, \${ type.length }\`;
+  ${end}
+}`,
+    );
+    expect(await verify([path], { isolated: true })).toMatchObject(expected);
+  },
+  60_000,
+);
 
 test.each([
   ['static get(){return 0}', 'Expected a simple instance method without $ or escapes'],
@@ -19,6 +58,11 @@ test.each([
   ['@numeric float64', 'get x(){return 0}', 'Expected a plain accessor without a numeric mode override'],
   ['@returns {string}', 'get(){return 0}', 'Expected a scalar method result'],
   ['@param {number} x', 'get(x=Math.random()){return x}', 'Unsupported method parameter default'],
+  ['@param {number} x @param {number} y', 'get(x=y,y=1){return x}', 'Unsupported method parameter default'],
+  ['@param {number} x', 'get(x=x){return x}', 'Unsupported method parameter default'],
+  ['@param {number} x @param {number} y', 'get(x,y=x++){return y}', 'Unsupported method parameter default'],
+  ['@param {number} x @param {number} y', 'get(x,y=this.next(x)){return y}', 'Unsupported method parameter default'],
+  ['@param {boolean} x @param {number} y', 'get(x,y=x*2){return y}', 'Unsupported method parameter default'],
   ['@param {number} x', 'get(x,x){return x}', 'Duplicate method parameter'],
   ['@param {number[]} x', 'get(x){return 0}', 'Unsupported isolated method parameter type'],
   ['@param {Float64Array} x', 'get(x){return 0}', 'Float64Array contracts require float64 mode'],
@@ -40,6 +84,16 @@ test.each([
   ['const Math = {};', 'Shadowed intrinsics are unsupported in isolated mode'],
   ['function f(){}', 'Expected a JSDoc contract in isolated mode'],
   ['/** @ensures true */ function f$(){return 1}', 'Reserved $ or escape in isolated function'],
+  ['/** @ensures true */ function f(){return `a${ y$ }b${ 1 }`}', 'Reserved $ or escape in isolated function'],
+  ['/** @ensures true */ function f(){return `${ 1 }${ `${ y$ }` }`}', 'Reserved $ or escape in isolated function'],
+  ['/** @ensures true */ function f(){return `$${ 1 }`}', 'Reserved $ or escape in isolated function'],
+  ['/** @ensures true */ function f(){return `${ 1 }$`}', 'Reserved $ or escape in isolated function'],
+  ['/** @ensures true */ function f(){return `\\u0024{ 1 }`}', 'Reserved $ or escape in isolated function'],
+  ['/** @ensures true */ function f(){return `${ 1 }\\n`}', 'Reserved $ or escape in isolated function'],
+  [
+    '/** @ensures true */ function f(){const \\u0061 = 1; return `${ a }`}',
+    'Reserved $ or escape in isolated function',
+  ],
   ['/** @requires uintRange(x) */ function f(x){return x}', 'uintRange requires float64 mode'],
   ['/** @snapshot before */ function f(){return 0}', 'Snapshots require an instance method'],
   ['/** @reads none */ function f(){return 0}', 'Expected a contract on a function or instance method'],
