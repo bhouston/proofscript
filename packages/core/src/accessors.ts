@@ -1,3 +1,4 @@
+import { iteratorKey } from './methods.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 
@@ -20,17 +21,7 @@ export function accessorParameters(member: Accessor) {
   for (const other of member.parent.members) {
     if (!other.name || other === member) continue;
     if (ts.isComputedPropertyName(other.name)) {
-      // checkBindings rejects local Symbol bindings. The well-known iterator
-      // symbol cannot equal the string name of a numeric accessor.
-      const key = other.name.expression;
-      if (
-        ts.isPropertyAccessExpression(key) &&
-        !key.questionDotToken &&
-        ts.isIdentifier(key.expression) &&
-        key.expression.text === 'Symbol' &&
-        key.name.text === 'iterator'
-      )
-        continue;
+      if (iteratorKey(other.name)) continue;
       throw new Error('Computed class members may shadow an accessor');
     }
     if (

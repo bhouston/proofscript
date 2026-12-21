@@ -6,7 +6,7 @@ test.each([
   ['get(x){return 0}', 'Expected a required parameter with a JSDoc type'],
   ['get(){return this .x}', 'Expected a simple numeric field path'],
   ['get(){return this === null}', 'Object inputs may only be used in numeric field reads'],
-  ['get(){return 0} get(){return 1}', 'Duplicate method in isolated class'],
+  ['get(){return 0} get(){return 1}', 'Duplicate or potentially shadowed method in isolated class'],
 ])('rejects ambiguous or unsupported isolated method %s', (method, message) => {
   expect(annotate('example.js', 'class A {\n/** @ensures true */\n' + method + '\n}', true)).toMatchObject({
     line: 3,
@@ -94,3 +94,17 @@ test('projects only referenced closed numeric expressions', () => {
   expect(parsed).toMatchObject({ text: expect.stringContaining('const factor=(1+2)*3;') });
   expect(parsed).toMatchObject({ text: expect.not.stringMatching(/unused|compute/) });
 });
+
+test.each(["'magnitude'", "['magnitude']", '[key]', 'magn\\u0069tude', "get 'magnitude'"])(
+  'rejects a method overwritten by %s',
+  (key) => {
+    const source = `class Box {
+    /** @ensures result === 1 */
+    magnitude() { return 1; }
+    ${key}() { return -1; }
+  }`;
+    expect(annotate('box.js', source, true, true)).toMatchObject({
+      message: 'Duplicate or potentially shadowed method in isolated class',
+    });
+  },
+);
