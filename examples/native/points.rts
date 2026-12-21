@@ -1,7 +1,7 @@
 // Readonly record parameters: each field is a separate input.
 interface Point {
-  readonly x: number;
-  readonly y: number;
+  readonly x: int;
+  readonly y: int;
 }
 
 type Box = { readonly min: Point; readonly max: Point; readonly label: string };
@@ -10,7 +10,7 @@ spec function small(p: Point): boolean {
   return -1000 <= p.x && p.x <= 1000 && -1000 <= p.y && p.y <= 1000;
 }
 
-export function width(box: Box): number
+export function width(box: Box): int
   requires small(box.min) && small(box.max);
   requires box.min.x <= box.max.x;
   ensures result === box.max.x - box.min.x;
@@ -19,21 +19,21 @@ export function width(box: Box): number
   return box.max.x - box.min.x;
 }
 
-export function dot(p: Point, q: Point): number
+export function dot(p: Point, q: Point): int
   requires small(p) && small(q);
   ensures result === p.x * q.x + p.y * q.y;
 {
   return p.x * q.x + p.y * q.y;
 }
 
-export function lengthSquared(p: Point): number
+export function lengthSquared(p: Point): int
   requires small(p);
   ensures result >= 0;
 {
   return dot(p, p);
 }
 
-export function span(n: number): number
+export function span(n: int): int
   requires 0 <= n && n <= 1000;
   ensures result === n;
 {

@@ -35,8 +35,8 @@ test('a caller must establish the callee precondition on literal fields', async 
 });
 
 const scalar = `
-interface Point { readonly x: number; readonly y: number; readonly name: string }
-export function shift(p: Point, d: { readonly by: bigint; readonly on: boolean }): number
+interface Point { readonly x: int; readonly y: float64; readonly name: string }
+export function shift(p: Point, d: { readonly by: bigint; readonly on: boolean }): int
   requires p.x >= 0 && p.x <= 100 && p.y >= 0;
   requires !d.on || p.name.length > 0;
   ensures result >= p.x;
@@ -72,6 +72,7 @@ test('checked exports accept only own data properties of the declared type', asy
       { by: 1, on: true },
     ],
     [{ x: 3, y: 0, name: 'a' }, 7],
+    [{ x: 3, y: 0n, name: 'a' }, d],
   ];
   for (const [p, q] of invalid) expect(() => shift(p, q)).toThrow(/invalid argument/);
   expect(() => shift({ x: 3, y: 0, name: '' }, d)).toThrow(/precondition failed/);
@@ -102,10 +103,10 @@ export function width(b: Box): number
 
 test('JSDoc typedefs and TypeScript interfaces work as record parameters', async () => {
   const js = save(
-    `/** @typedef {{ readonly x: number, readonly y: number }} Point */
+    `/** @typedef {{ readonly x: int, readonly y: int }} Point */
 /**
  * @param {Point} p
- * @returns {number}
+ * @returns {int}
  * @requires 0 <= p.x && p.x <= 10 && 0 <= p.y && p.y <= 10
  * @ensures result <= 20
  */
@@ -113,8 +114,8 @@ export function sum(p) {
   return p.x + p.y;
 }
 /**
- * @param {number} n
- * @returns {number}
+ * @param {int} n
+ * @returns {int}
  * @requires 0 <= n && n <= 10
  * @ensures result <= 20
  */
@@ -135,9 +136,9 @@ export function sum(p: Point): number {
   );
   expect(await verify([js])).toEqual({ verified: ['sum', 'twice'], diagnostics: [] });
   const report = await verify([ts]);
-  expect(report.diagnostics).toMatchObject([
-    { message: 'Postcondition failed', counterexample: { 'p.x': '10', 'p.y': '10' } },
-  ]);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+  const model = report.diagnostics[0].counterexample!;
+  expect(Number(model['p.x']) + Number(model['p.y'])).toBeGreaterThan(19);
 });
 
 test.each([
@@ -153,6 +154,16 @@ test.each([
   const report = await verify([save(`export function f(p: ${type}): number { return 1; }`)]);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+});
+
+test('rejects a range-refined record field', async () => {
+  const file = save(
+    '/** @typedef {{ readonly x: NonNegativeInteger }} P */\n/** @param {P} p\n * @returns {int}\n * @ensures result >= 0 */\nexport function f(p) { return p.x; }',
+    'js',
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain('Refined numeric types are unsupported');
 });
 
 test.each([

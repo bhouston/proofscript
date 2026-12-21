@@ -285,7 +285,7 @@ test.each([
     'function f<T>(step:GrowingStep<T>,x:bigint,c:T):bigint{return step(x,c);} function g(x:bigint):bigint{return x;} function h():bigint{return f(g,1n,2n);}',
     'Expected a bigint step with a bigint or readonly record context',
   ],
-  ["function f(x:bigint,c:{readonly d:bigint}):bigint{return x+c['d'];}", 'Read record fields by name'],
+  ["function f(x:bigint,c:{readonly d:bigint}):bigint{return x+c['d'];}", 'Read record fields by name, as in p.x'],
   ['function f():boolean{return withinUlps(1,1,1);}', 'Expected a binary64 proof context'],
   ['function f():number{return [1,2];}', 'Unsupported expression: ArrayLiteralExpression'],
   ['function f(x:number):number{if(x>0){const x=0;return x;}return x;}', 'Shadowing is unsupported'],

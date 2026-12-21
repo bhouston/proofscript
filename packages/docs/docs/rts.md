@@ -66,13 +66,13 @@ A parameter can be a record with fixed keys. In [points.rts](https://github.com/
 
 ```ts
 interface Point {
-  readonly x: number;
-  readonly y: number;
+  readonly x: int;
+  readonly y: int;
 }
 
 type Box = { readonly min: Point; readonly max: Point; readonly label: string };
 
-export function width(box: Box): number
+export function width(box: Box): int
   requires small(box.min) && small(box.max);
   requires box.min.x <= box.max.x;
   ensures result === box.max.x - box.min.x;
@@ -81,7 +81,7 @@ export function width(box: Box): number
   return box.max.x - box.min.x;
 }
 
-export function span(n: number): number
+export function span(n: int): int
   requires 0 <= n && n <= 1000;
   ensures result === n;
 {
@@ -89,7 +89,7 @@ export function span(n: number): number
 }
 ```
 
-Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. Every field must be `readonly` and required, with type `number`, `bigint`, `boolean`, `string` or another such record. Recursive types, interfaces with `extends` or type parameters, optional fields, index signatures, `Record<string, T>`, methods, array fields and a `__proto__` key are rejected.
+Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. Every field must be `readonly` and required, with type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. Range-refined types such as `uint8` are rejected. Recursive types, interfaces with `extends` or type parameters, optional fields, index signatures, `Record<string, T>`, methods, array fields and a `__proto__` key are rejected.
 
 Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with exactly the declared fields to another verified function or a specification. The record itself cannot be stored in a local, returned or read with a computed key.
 

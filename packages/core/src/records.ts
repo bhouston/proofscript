@@ -1,5 +1,7 @@
 import ts from 'typescript';
 import type { Expr, Field, Shape, Sort } from './ir.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
+import { numericRefinement, numericSort } from './numeric-refinement.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
 
@@ -181,11 +183,25 @@ function fieldsOf(
             ? 'boolean'
             : kind === ts.SyntaxKind.StringKeyword
               ? 'string'
-              : (recordShape(prop.type, checker, numeric, fail, [...open, list]) ??
-                fail(prop.type, 'Record fields must be number, bigint, boolean, string or a nested readonly record'));
+              : (annotated(prop.type, checker, fail) ??
+                recordShape(prop.type, checker, numeric, fail, [...open, list]) ??
+                fail(
+                  prop.type,
+                  'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested readonly record',
+                ));
     shape.push({ name, sort });
   }
   return shape;
+}
+
+// A numeric annotation such as int or float64. Range refinements would need
+// their own obligations at every call, so they are rejected.
+function annotated(type: ts.TypeNode, checker: ts.TypeChecker, fail: Fail): Sort | undefined {
+  const name = numericAnnotationName(type, checker);
+  if (!name) return;
+  if (numericRefinement(name, '', { file: '', line: 0, column: 0 }, false))
+    fail(type, 'Refined numeric types are unsupported in record fields');
+  return numericSort(name);
 }
 
 export function leaves(prefix: string, shape: Shape): { name: string; sort: Sort }[] {
