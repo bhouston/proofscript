@@ -281,7 +281,7 @@ test('infers uint32 accumulator bounds and rejects a write outside them', async 
     for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) >>> 0; }
     return h;
   }`;
-  const report = await verify([fixture(hash)], { numericMode: 'safe-integer' });
+  const report = await verify([fixture(hash)], { numericMode: 'mixed' });
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['hash']);
   const bad = hash.replace(
