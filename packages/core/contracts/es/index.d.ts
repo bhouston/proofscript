@@ -20,7 +20,7 @@ interface Math {
 
   /**
    * @requires x === x
-   * @ensures result >= 0
+   * @ensures result >= 0 && (x > 0 || result <= 1)
    */
   exp(x: float64): float64;
 
