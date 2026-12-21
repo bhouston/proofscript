@@ -15,6 +15,27 @@ const { outputs, diagnostics } = await compile(['examples/platform/pixel.rts'], 
 
 The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm --dir packages/core pack` to try the package locally in another project.
 
+## Check which guarantees were proved
+
+`check` and `build` show the number of explicit preconditions and postconditions for each verified function. The counts reflect source clauses even when several return paths create separate proof obligations. Parameter refinements do not count as explicit preconditions. Return refinements and the status of applicable built-in checks, such as index bounds and safe arithmetic, appear separately. A function with no postconditions can pass those checks without establishing its intended result.
+
+For CI, run `pnpm check --require-postconditions examples/discount.js`. This policy requires at least one explicit postcondition other than literal `true` on every checked executable function returning a value, including private and imported helpers. It exempts void functions, specification functions and lemmas. Return refinements alone do not qualify. Isolated mode applies the policy to the selected projections and counts the original JSDoc tags, including guarantees about writes. Unannotated methods outside that selection remain unchecked.
+
+A missing guarantee produces a diagnostic and exit code 1. The same flag on `build` prevents emission. Omit the flag to allow safety-only checks. This is a syntax check for the presence of a clause. More complicated tautologies and incomplete specifications can still pass.
+
+`check --json` includes a `summaries` array in the order of `verified`. Use `onSummary` with any verification run to collect the same entries in Node, including reused proofs.
+
+```ts
+import { verify, type ContractSummary } from '@rattlescript/core';
+
+const summaries: ContractSummary[] = [];
+const report = await verify(['examples/discount.js'], {
+  requirePostconditions: true,
+  onSummary: (summary) => summaries.push(summary),
+});
+console.log(summaries, report.diagnostics);
+```
+
 ## Reuse proofs between edits
 
 For editors and watch processes, keep one session per project. Pass the full set of root files on every edit.

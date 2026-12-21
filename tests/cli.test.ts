@@ -7,7 +7,14 @@ const run = (...args: string[]) => execFileSync(process.execPath, [...cli, ...ar
 
 test('CLI reports every input file in structured output', () => {
   const output = run('check', '--json', 'examples/refund.js', 'examples/native/discount.rts');
-  expect(JSON.parse(output)).toEqual({ verified: ['refund', 'discount'], diagnostics: [] });
+  expect(JSON.parse(output)).toMatchObject({
+    verified: ['refund', 'discount'],
+    diagnostics: [],
+    summaries: [
+      { name: 'refund', postconditions: 4 },
+      { name: 'discount', postconditions: 3 },
+    ],
+  });
 }, 15000);
 
 test('CLI separates verification failures from usage errors', () => {
