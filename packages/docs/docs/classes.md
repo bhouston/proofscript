@@ -250,6 +250,14 @@ Annotate the accessor itself. A getter can use `@ensures Object.is(result, this.
 
 A field is a number unless its declaration says otherwise. Declare a flag with `/** @type {boolean} */` on the class field or on its constructor assignment. A getter can then use `@ensures result === this._reversedDepth`, and a setter can take `@param {boolean} value`. The assumption report lists such a field with the `boolean` sort. Booleans and numbers never mix: a getter documented as boolean that returns an undeclared field is rejected, as is storing a boolean in an undeclared field. Flags support `!`, `&&`, `||`, `===` and `!==`. A setter can guard its single write, as in `if (value === true) this.version++;`. Specify both outcomes with `@ensures Object.is(this.version, value === true ? old(this.version) + 1 : old(this.version))`. Methods read and write declared boolean fields under the same rule. This does not model arbitrary property dispatch, proxies or chained accessors.
 
+## Clear a cache or reset an optional field
+
+A field holds `null` or `undefined` only if its declaration says so. Declare `/** @type {?Array<number>} */`, `/** @type {number|null} */` or `/** @type {number|undefined} */` on the class field or on its constructor assignment. A method can then store the declared value, as in `this.cacheArcLengths = null`, and state the result with `@ensures this.cacheArcLengths === null`. A reset uses `this.bytesPerRow = undefined` and `@ensures this.bytesPerRow === undefined`.
+
+`null` and `undefined` equal only themselves under `===` and `Object.is`. Neither equals the other or any number, so a contract that says `=== undefined` fails when the body stores `null`. A field declared `number|null` can also store a number. Compare it with `Object.is(this.rows, n)` and preserve it with `@ensures Object.is(this.rows, old(this.rows))`. Counterexamples list the field's tag as `this.rows.kind`: `0` is `null`, `1` is `undefined` and any other value is a present number.
+
+A nullable field is never a number. Arithmetic, ordering, truthiness and a local copy are rejected, even behind a guard. Storing `null` in an undeclared field is rejected, as is storing a value the declaration omits. A nullable field of another type, such as `?Array<number>`, holds only a known `null` or `undefined`: its present value cannot be stored or compared. The existing `@requires this.listener === null` precondition still specializes a method to an absent collaborator.
+
 ## Verify layer masks and camera constants
 
 An isolated method with one bitwise assignment or return can use `&`, `|`, `^`, `~`, `1 << layer` and `mask >>> 0`. RattleScript checks all 32-bit input patterns and uses the low five bits of a shift count. Raw input numbers must first undergo bitwise conversion. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.

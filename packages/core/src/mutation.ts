@@ -2,7 +2,7 @@ import { jsdocNumericName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { expandLimits } from './numeric-limits.js';
-import { nullField, absentGuard } from './null-guard.js';
+import { nullField, absentGuard, Nullable, nullLiteral, nullableEquals } from './null-guard.js';
 import type { Accessor } from './accessors.js';
 import { StringToken, stringDefault } from './string-tokens.js';
 import { notification, notificationTag, isNotification } from './notifications.js';
@@ -36,10 +36,16 @@ export type Piece = {
   stringInputs?: Set<string>;
 };
 type Reference = { root: string; type?: ClassRef; width?: number };
-type Value = string | Reference | StringToken;
-type Scope = Map<string, Value>;
+// A nullable field value is compared or stored where it is read. It is never
+// bound to a local, passed as an argument or returned.
+type Bound = string | Reference | StringToken;
+type Value = Bound | Nullable;
+type Scope = Map<string, Bound>;
+
+const notNumber = 'A nullable field is not a number: compare it with === null or === undefined';
 
 function scalar(value: Value) {
+  if (value instanceof Nullable) throw new Error(notNumber);
   if (typeof value !== 'string') throw new Error('Expected a scalar expression');
   return value;
 }
@@ -85,6 +91,7 @@ export function mutationSource(
   const scanBounds = new Map<string, number>();
   const fields = new Set<string>();
   const tokens = new Set<string>();
+  const kinds = new Set<string>();
   const absent = new Set<string>();
   const absentLocal: Reference = { root: '$$absent' };
   const stringInputs = new Set<string>();
@@ -117,7 +124,8 @@ export function mutationSource(
   }
 
   const numericFields = new Map<string, string>();
-  function capture(value: Value, numeric?: string): Value {
+  function capture(value: Value, numeric?: string): Bound {
+    if (value instanceof Nullable) throw new Error(notNumber);
     if (numeric && typeof value !== 'string') throw new Error('Expected a numeric value');
     if (typeof value !== 'string') return value;
     const id = 'local$$' + next++;
@@ -135,7 +143,8 @@ export function mutationSource(
 
   function reference(n: ts.Expression, env: Scope): Reference {
     const value = expression(n, env, 'body');
-    if (typeof value === 'string' || value instanceof StringToken) throw new Error('Expected a named object receiver');
+    if (typeof value === 'string' || value instanceof StringToken || value instanceof Nullable)
+      throw new Error('Expected a named object receiver');
     return value;
   }
 
@@ -292,12 +301,23 @@ export function mutationSource(
       }
     }
     const token = !!(ref.type && methods.stringFields(ref.type)?.has(key));
-    if (fields.has(key) && token !== tokens.has(key)) throw new Error('Conflicting field types for ' + key);
+    // A declared nullable field is a tag, plus a number if it can hold one.
+    const domain = ref.type && methods.nullable(ref.type, key);
+    const kind = key + '$kind';
+    if (
+      (fields.has(key) && token !== tokens.has(key)) ||
+      ((fields.has(key) || kinds.has(kind)) && !!domain !== kinds.has(kind))
+    )
+      throw new Error('Conflicting field types for ' + key);
     if (token) tokens.add(key);
-    fields.add(key);
+    if (domain) kinds.add(kind);
+    if (domain?.numeric) numericFields.set(ref.root + '$' + key, domain.numeric);
+    if (!domain || domain.numeric) fields.add(key);
     roots.add(ref.root);
     for (const root of fresh.keys()) if (ref.root !== root) aliases.exclude(aliases.identity(root, ref.root));
-    const value = before ? ref.root + '$' + key : aliases.read(ref.root, key);
+    const read = (field: string) => (before ? ref.root + '$' + field : aliases.read(ref.root, field));
+    if (domain) return new Nullable(read(kind), domain.numeric && read(key), domain);
+    const value = read(key);
     return token ? new StringToken(value) : value;
   }
 
@@ -307,7 +327,8 @@ export function mutationSource(
     if (ts.isElementAccessExpression(n)) {
       accesses?.unsupported();
       const ref = expr(n.expression);
-      if (typeof ref === 'string' || ref instanceof StringToken) throw new Error('Expected matrix storage');
+      if (typeof ref === 'string' || ref instanceof StringToken || ref instanceof Nullable)
+        throw new Error('Expected matrix storage');
       if (ref.type?.element) {
         const arg = n.argumentExpression;
         const index = ts.isIdentifier(arg) ? env.get(arg.text) : ts.isNumericLiteral(arg) ? arg.text : undefined;
@@ -341,7 +362,8 @@ export function mutationSource(
     if (ts.isPropertyAccessExpression(n) && !n.questionDotToken && ts.isIdentifier(n.name)) {
       if (n.expression.getText() === 'Math' && n.name.text === 'PI') return String(Math.PI);
       const base = expr(n.expression);
-      if (typeof base === 'string' || base instanceof StringToken) throw new Error('Expected an object field');
+      if (typeof base === 'string' || base instanceof StringToken || base instanceof Nullable)
+        throw new Error('Expected an object field');
       if (phase === 'body') accesses?.add(base.root, n.name.text, 'read');
       return readField(base, n.name.text, phase === 'requires');
     }
@@ -367,20 +389,27 @@ export function mutationSource(
         n.right.getText() === 'undefined' &&
         ts.isPropertyAccessExpression(n.left) &&
         ts.isIdentifier(n.left.expression) &&
-        typeof env.get(n.left.expression.text) === 'object'
+        typeof env.get(n.left.expression.text) === 'object' &&
+        !(expr(n.left) instanceof Nullable)
       ) {
         num(n.left);
         return op === '!==' ? 'true' : 'false';
       }
       const call = hasMethodCall(n.right);
-      const a = call ? capture(expr(n.left)) : expr(n.left);
+      const strict = op === '===' || op === '!==';
+      const literal = (x: ts.Expression) => (strict ? nullLiteral(x, (id) => env.has(id)) : undefined);
+      const a = literal(n.left) ?? (call ? capture(expr(n.left)) : expr(n.left));
       const previous = guard;
       const count = writes;
       const conditional = call && (op === '&&' || op === '||');
       if (conditional) guard = (previous ? previous + ' && ' : '') + (op === '||' ? '!' : '') + scalar(a);
-      const b = expr(n.right);
+      const b = literal(n.right) ?? expr(n.right);
       guard = previous;
       if (conditional && count !== writes) throw new Error('Conditional method writes are unsupported');
+      if (a instanceof Nullable || b instanceof Nullable) {
+        if (!strict) throw new Error(notNumber);
+        return (op === '!==' ? '!' : '') + nullableEquals(a, b, n.getText());
+      }
       if (a instanceof StringToken || b instanceof StringToken) {
         if (!(a instanceof StringToken && b instanceof StringToken && (op === '===' || op === '!==')))
           throw new Error('Strings support only strict equality with another string');
@@ -488,7 +517,12 @@ export function mutationSource(
         (ts.isPropertyAccessExpression(n.arguments[0]!) || ts.isElementAccessExpression(n.arguments[0]!))
       ) {
         const entry = expression(n.arguments[0]!, env, 'requires');
-        return entry instanceof StringToken ? entry : scalar(entry);
+        return entry instanceof StringToken || entry instanceof Nullable ? entry : scalar(entry);
+      }
+      if (fn.getText() === 'Object.is' && n.arguments.length === 2 && !n.arguments.some(hasMethodCall)) {
+        const [a, b] = n.arguments.map((x) => nullLiteral(x, (id) => env.has(id)) ?? expr(x));
+        if (a instanceof Nullable || b instanceof Nullable) return nullableEquals(a, b, n.getText(), true);
+        return 'Object.is(' + scalar(a!) + ',' + scalar(b!) + ')';
       }
       if (ts.isPropertyAccessExpression(fn) && !fn.questionDotToken && ts.isIdentifier(fn.name)) {
         if (['Math', 'Number', 'Object'].includes(fn.expression.getText())) {
@@ -536,7 +570,8 @@ export function mutationSource(
     // An undeclared field without a width precondition reads as a plain number.
     if (typeof self === 'string' && ts.isPropertyAccessExpression(left.expression))
       throw new Error('Expected @requires ' + left.expression.getText() + '.length === N');
-    if (typeof self === 'string' || self instanceof StringToken) throw new Error('Expected a named object receiver');
+    if (typeof self === 'string' || self instanceof StringToken || self instanceof Nullable)
+      throw new Error('Expected a named object receiver');
     accesses?.unsupported();
     const key = matrix.index(left, self.width, env);
     const storage = matrix.field(receiver.root) && matrix.storage(receiver.root).root;
@@ -562,14 +597,14 @@ export function mutationSource(
         const path = entry.trim();
         if (!/^\w+(?:\.\w+)+$/.test(path)) throw new Error('Expected a permission path');
         const [base, ...parts] = path.split('.');
-        let obj = args.get(base);
+        let obj: Value | undefined = args.get(base);
         const key = parts.pop()!;
         for (const part of parts) {
-          if (!obj || typeof obj === 'string' || obj instanceof StringToken)
+          if (!obj || typeof obj === 'string' || obj instanceof StringToken || obj instanceof Nullable)
             throw new Error('Expected a typed permission path');
           obj = readField(obj, part, false);
         }
-        if (!obj || typeof obj === 'string' || obj instanceof StringToken)
+        if (!obj || typeof obj === 'string' || obj instanceof StringToken || obj instanceof Nullable)
           throw new Error('Expected an object permission root');
         paths.add(obj.root + '$' + key);
         if (kind === 'preserves') {
@@ -856,6 +891,7 @@ export function mutationSource(
         if (returns) {
           if (typeof a === 'string' && typeof b === 'string') return select(a, b);
           if (a instanceof StringToken || b instanceof StringToken) throw new Error('String returns are unsupported');
+          if (a instanceof Nullable || b instanceof Nullable) throw new Error(notNumber);
           if (typeof a !== 'string' && typeof b !== 'string' && a.root === b.root) return a;
           throw new Error('Expected the same object identity on every return');
         }
@@ -975,6 +1011,29 @@ export function mutationSource(
       if (op !== '=') accesses?.add(self.root, key, 'read');
       const temporary = scratch.owns(self.root);
       const field = temporary && op === '=' ? '' : readField(self, key, false);
+      const cleared = right && nullLiteral(right, (id) => env.has(id));
+      if (field instanceof Nullable) {
+        // The tag and the number are separate locations of one field.
+        const domain = field.domain!;
+        if (op !== '=') scalar(field);
+        if (cleared) {
+          if (!(cleared.kind === '0n' ? domain.null : domain.undefined))
+            throw new Error(left.getText() + ' is not declared to hold ' + right.getText() + ': add it to the @type');
+        } else if (!domain.numeric)
+          throw new Error('Expected null or undefined for the nullable object field ' + left.getText());
+        else aliases.write(self.root, key, scalar(capture(scalar(expression(right!, env, 'body')), domain.numeric)));
+        aliases.write(self.root, key + '$kind', cleared?.kind ?? '2n');
+        writes++;
+        continue;
+      }
+      if (cleared)
+        throw new Error(
+          'Cannot assign ' +
+            right.getText() +
+            ' to ' +
+            left.getText() +
+            ': undeclared fields are numbers. Declare a nullable field with a type such as @type {number|null}',
+        );
       const nextValue = right ? expression(right, env, 'body') : '1';
       if (field instanceof StringToken) {
         if (op !== '=' || !(nextValue instanceof StringToken)) throw new Error('Expected a string assignment');
@@ -1128,6 +1187,7 @@ export function mutationSource(
       if (tokens.has(field)) stringInputs.add(id);
       params.set(id, tokens.has(field) ? 'bigint' : (numericFields.get(id) ?? 'number'));
     }
+  for (const obj of roots) for (const kind of kinds) params.set(obj + '$' + kind, 'bigint');
   if (usage) accesses?.save(usage, name);
   if (stringInputs.size) for (const piece of statements) piece.stringInputs = stringInputs;
   // A read-only scan without identity comparisons admits every input as
@@ -1140,7 +1200,8 @@ export function mutationSource(
     // Like string tokens, aliased booleans agree by strict equality.
     const exact = new Set(tokens);
     for (const [id, type] of numericFields) if (type === 'boolean') exact.add(id.slice(id.lastIndexOf('$') + 1));
-    assumptions.push(...aliases.constraints([...fields], exact), ...matrix.constraints(roots, aliases));
+    for (const kind of kinds) exact.add(kind);
+    assumptions.push(...aliases.constraints([...fields, ...kinds], exact), ...matrix.constraints(roots, aliases));
   }
   const header = [
     '/**',
