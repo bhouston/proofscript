@@ -43,6 +43,8 @@ The check also covers safe integer limits, the lower bound used for signed remai
 `verifyAsync` checks one async function against a fixed protocol of recognized helper calls (`acquire`, `release`, `read`, `write`, `assert`, `await pause()` and buffer `transfer`, `detach` and `slice(0)`) and returns `unsupported` for anything else. It is not a general async verifier. Within the protocol it enumerates every interleaving at each suspension without executing source. The regular file checker still requires synchronous functions.
 
 ```js
+import { verifyAsync } from '@rattlescript/core';
+
 // Covered: recognized helpers only. Reports verified.
 verifyAsync(`async function save(signal) {
   acquire();
@@ -65,8 +67,6 @@ verifyAsync(`async function save(signal) {
 A larger example:
 
 ```js
-import { verifyAsync } from '@rattlescript/core';
-
 const report = verifyAsync(`async function publish(signal, state, buffer) {
   if (signal.aborted) return;
   const ready = state.ready;
