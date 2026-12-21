@@ -7,9 +7,14 @@ export function sourceOptions(parser: Argv, describe: string) {
     float64: {
       type: 'boolean',
       conflicts: 'mixed',
-      describe: 'Treat numbers as IEEE 754 doubles instead of safe integers',
+      describe: 'Use float64 mode with the ES pack (the isolated default)',
     },
-    mixed: { type: 'boolean', describe: 'Use mixed integer and floating-point arithmetic' },
+    mixed: { type: 'boolean', describe: 'Use binary64 numbers with integer support (the module default)' },
+    'safe-integer': {
+      type: 'boolean',
+      conflicts: ['mixed', 'float64'],
+      describe: 'Use legacy safe-integer semantics for unannotated functions',
+    },
     contracts: { type: 'string', requiresArg: true, describe: 'Load comma-separated contract packs, e.g. es,dom,node' },
     'approved-contracts': {
       type: 'string',
@@ -42,7 +47,7 @@ export function verificationOptions(args: Awaited<ReturnType<typeof sourceOption
   const options: Options = {
     requirePostconditions: args.requirePostconditions,
     onSummary: (summary) => summaries.push(summary),
-    numericMode: args.mixed ? 'mixed' : args.float64 ? 'float64' : 'safe-integer',
+    numericMode: args.safeInteger ? 'safe-integer' : args.mixed ? 'mixed' : args.float64 ? 'float64' : undefined,
     contracts: args.contracts === undefined ? [] : packs(args.contracts),
     approvedContracts:
       args.approvedContracts === undefined
