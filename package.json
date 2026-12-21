@@ -12,7 +12,7 @@
     "build": "pnpm --filter @rattlescript/cli... run build",
     "test": "pnpm build && vitest run",
     "check": "tsx packages/cli/src/cli.ts check",
-    "rattlescript": "tsx packages/cli/src/cli.ts",
+    "rts": "tsx packages/cli/src/cli.ts",
     "check:core": "pnpm build && tsx scripts/check-core.ts",
     "check:three": "pnpm --filter @rattlescript/three check:three",
     "format": "oxfmt .",

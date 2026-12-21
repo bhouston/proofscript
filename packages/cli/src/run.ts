@@ -4,7 +4,7 @@ import { fromYargs } from '@clidoc/yargs';
 import yargs from 'yargs';
 import type { CommandModule } from 'yargs';
 
-const name = 'rattlescript';
+const name = 'rts';
 const { version, description } = createRequire(import.meta.url)('../package.json');
 export type Commands = CommandModule[];
 export async function runCli(argv: string[], loadCommands: () => Promise<Commands>) {
@@ -22,7 +22,7 @@ export async function runCli(argv: string[], loadCommands: () => Promise<Command
         .version(version)
         .exitProcess(false)
         .fail((message, error) => {
-          throw error ?? new Error('Usage: rattlescript <command> --help\n' + message);
+          throw error ?? new Error(`Usage: ${name} <command> --help\n${message}`);
         })
         .parseAsync();
     }

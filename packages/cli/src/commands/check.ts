@@ -39,7 +39,8 @@ export const command = defineCommand({
       },
     } as const),
   async handler(args) {
-    const options = { ...verificationOptions(args), isolated: args.isolated };
+    const { options, summaries } = verificationOptions(args);
+    options.isolated = args.isolated;
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
     const { files, genTests, json } = args;
@@ -48,7 +49,7 @@ export const command = defineCommand({
       const { tests, ...report } = await verifyWithTests(files, genTests, options);
       if (typeof tests === 'string') writeFileSync(genTests, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + genTests : 'No replayable postcondition failures');
-      printReport(report, json);
+      printReport({ ...report, summaries }, json);
       return;
     }
     const run = args.evidence
@@ -58,6 +59,6 @@ export const command = defineCommand({
         : args.review
           ? reviewContracts
           : verify;
-    printReport(await run(files, options), args.evidence || args.assumptions || json);
+    printReport({ ...(await run(files, options)), summaries }, args.evidence || args.assumptions || json);
   },
 });
