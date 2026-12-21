@@ -281,11 +281,10 @@ class Execution {
     return local?.sort === 'cells' ? this.view(local) : this.arrays.get(name);
   }
 
-  // Write one element of a local array. Stored numbers are already safe
-  // integers, so the projection in `view` returns them unchanged.
-  private write(cells: Cells, index: Arith, value: Term, loc: Location): Cells {
-    const sort = this.termSort(cells.elem.slice(0, -2) as Sort);
-    if (value.sort !== sort) throw new Unsupported(loc, 'Incorrect array element type');
+  // Write one element of a local array. The frontend converts the value to
+  // the element sort. Stored numbers are already safe integers, so the
+  // projection in `view` returns them unchanged.
+  private write(cells: Cells, index: Arith, value: Term): Cells {
     return {
       ...cells,
       values: cells.values.store(index, value.z as Arith),
@@ -522,43 +521,35 @@ class Execution {
   private mutate(e: Expr, env: Env, path: Bool): Cells {
     const { loc } = e;
     const evaluate = (x: Expr) => this.expr(x, env, path);
-    switch (e.kind) {
-      case 'fresh': {
-        let cells = this.freshCells(e.sort, 'fresh' + this.fresh++, this.ctx.Int.val(e.values.length));
-        e.values.forEach((x, i) => (cells = this.write(cells, this.ctx.Int.val(i), evaluate(x), x.loc)));
-        return cells;
-      }
-      case 'push': {
-        let cells = env.get(e.name);
-        if (cells?.sort !== 'cells') throw new Unsupported(loc, 'Expected a local array');
-        // JavaScript evaluates every argument before writing any element.
-        const values = e.values.map((x) => evaluate(x));
-        for (const value of values) {
-          this.queries.push({
-            loc,
-            message: 'Array length may exceed 2^32 - 1',
-            formula: path.and(cells.z.ge(maxLength)),
-          });
-          cells = this.write(cells, cells.z, value, loc);
-          cells = { ...cells, z: cells.z.add(1) };
-        }
-        return cells;
-      }
-      case 'store': {
-        const cells = env.get(e.name);
-        if (cells?.sort !== 'cells') throw new Unsupported(loc, 'Expected a local array');
-        const index = evaluate(e.index);
-        if (index.sort !== 'number') throw new Unsupported(loc, 'Expected number index');
-        const value = evaluate(e.value);
+    if (e.kind === 'fresh') {
+      let cells = this.freshCells(e.sort, 'fresh' + this.fresh++, this.ctx.Int.val(e.values.length));
+      e.values.forEach((x, i) => (cells = this.write(cells, this.ctx.Int.val(i), evaluate(x))));
+      return cells;
+    }
+    const { name } = e as Extract<Expr, { kind: 'push' | 'store' }>;
+    let cells = env.get(name) as Cells;
+    if (e.kind === 'push') {
+      // JavaScript evaluates every argument before writing any element.
+      const values = e.values.map((x) => evaluate(x));
+      for (const value of values) {
         this.queries.push({
           loc,
-          message: 'Array index out of bounds',
-          formula: path.and(index.z.lt(0).or(index.z.ge(cells.z))),
+          message: 'Array length may exceed 2^32 - 1',
+          formula: path.and(cells.z.ge(maxLength)),
         });
-        return this.write(cells, index.z, value, loc);
+        cells = { ...this.write(cells, cells.z, value), z: cells.z.add(1) };
       }
+      return cells;
     }
-    throw new Unsupported(loc, 'Expected a local array statement');
+    const { index, value } = e as Extract<Expr, { kind: 'store' }>;
+    const at = evaluate(index).z as Arith;
+    const stored = evaluate(value);
+    this.queries.push({
+      loc,
+      message: 'Array index out of bounds',
+      formula: path.and(at.lt(0).or(at.ge(cells.z))),
+    });
+    return this.write(cells, at, stored);
   }
 
   private expr(e: Expr, env: Env, path: Bool): Term {
@@ -1040,11 +1031,10 @@ class Execution {
         return this.reduce(e, env, path);
       case 'array':
       case 'elements':
-        throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'fresh':
       case 'push':
       case 'store':
-        throw new Unsupported(loc, 'Expected a local array statement');
+        throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
     }
   }
 

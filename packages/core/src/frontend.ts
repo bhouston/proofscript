@@ -1446,8 +1446,7 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
   // `const r: number[] = []` or `let r = [a, b]` that the body later mutates.
   function local(d: ts.VariableDeclaration, scope: Scope): Stmt[] {
     const name = (d.name as ts.Identifier).text;
-    let init = d.initializer!;
-    while (ts.isParenthesizedExpression(init)) init = init.expression;
+    const init = d.initializer!;
     if (!ts.isArrayLiteralExpression(init))
       fail(d, 'Only an array literal assigned to a local can be mutated with push or index assignment');
     const values = init.elements.map((e) => {
