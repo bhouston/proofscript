@@ -85,6 +85,19 @@ for (const [i, amount] of amounts.entries()) {
 }
 ```
 
+To build an array in a loop, annotate the local and push to it. [positives.js](https://github.com/bhouston/rattlescript/blob/main/examples/positives.js) keeps the positive amounts. See [push](rts.md#build-an-array-with-push) for the rules.
+
+```js
+/** @type {number[]} */
+const kept = [];
+for (const [i, x] of xs.entries()) {
+  invariant(kept.length <= i);
+  invariant(kept.every((k) => k > 0));
+  if (x > 0) kept.push(x);
+}
+return kept;
+```
+
 ## Check array callbacks
 
 JSDoc contracts and function bodies can use `every`, `some`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks). Write fold invariants with the imported `invariant(...)` helper at the start of a block-bodied reducer. Declare an array result with `@returns {readonly int[]}`. In [curve.js](https://github.com/bhouston/rattlescript/blob/main/examples/curve.js),
