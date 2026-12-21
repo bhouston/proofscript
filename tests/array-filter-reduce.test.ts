@@ -114,18 +114,17 @@ test('rejects claims that would pass with a wrong filter encoding', async () => 
       ensures result.length === xs.length;
     { return xs.filter(x => x > 0); }`),
   ).toEqual(['Postcondition failed']);
-  // Membership: a kept element always satisfies the predicate.
-  const membership = write(`export function f(xs: readonly number[]): readonly number[]
-      ensures result.every(x => x > 1);
+  // Quantified filter counterexamples can take longer under parallel CI load.
+  for (const claim of ['result.every(x => x > 1)', 'result.length === 0']) {
+    const file = write(`export function f(xs: readonly number[]): readonly number[]
+      ensures ${claim};
     { return xs.filter(x => x > 0); }`);
-  const report = await verify([membership], { queryTimeoutMs: 10000 });
-  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
-  // Completeness is not vacuous: an empty result needs no matches.
-  expect(
-    await messages(`export function f(xs: readonly number[]): readonly number[]
-      ensures result.length === 0;
-    { return xs.filter(x => x > 0); }`),
-  ).toEqual(['Postcondition failed']);
+    const report = await verify([file], { queryTimeoutMs: 10000 });
+    expect(
+      report.diagnostics.map((d) => d.message),
+      claim,
+    ).toEqual(['Postcondition failed']);
+  }
   expect(
     await messages(`export function f(xs: readonly number[]): number
       { const ys = xs.filter(x => x > 0); return ys[0]; }`),
