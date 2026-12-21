@@ -38,7 +38,7 @@ Every numeric mode checks `Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trun
 
 The rounded binary64 quotient always equals the rounded real quotient here. An integer quotient is representable. A non-integer quotient lies at least 1/|b| from every integer, while rounding moves it by less than |a|/|b| × 2⁻⁵³ < 1/|b|. For `Math.round`, a non-power-of-two divisor can move a quotient across a half integer once |a| ≥ 2⁵².
 
-Multiplying or dividing by a positive power-of-two literal is exact unless it overflows or underflows. A safe integer scaled by at most 2⁶⁴ either way does neither, so the checker tracks `a / 2` exactly and proves `a / 2 * 2 === a` for an `int` without floating-point reasoning. For a binary64 `a` the claim fails: halving a value below 2⁻¹⁰²¹ can round. Multiplying or dividing any number by `1` returns it unchanged, and `Math.fround` returns a `float32` value unchanged.
+Multiplying or dividing by a positive power-of-two literal is exact unless it overflows or underflows. A safe integer scaled by at most 2⁶⁴ either way does neither, so the checker tracks `a / 2` exactly and proves `a / 2 * 2 === a` for an `int` without floating-point reasoning. For a binary64 `a` the claim fails: halving a value below 2⁻¹⁰²¹ can round. Multiplying or dividing a `float32` or integer value by `1` returns it unchanged, and `Math.fround` returns a `float32` value unchanged.
 
 On safe integers, `a >> k` and `a >>> k` with an integer literal `k` follow ToInt32 and ToUint32 exactly. JavaScript uses the low five bits of `k`. For example, `-1 >>> 1` is 2147483647, and `2147483648 >> 0` is −2147483648.
 

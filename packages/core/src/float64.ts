@@ -55,7 +55,10 @@ export function compare(op: string, a: FP, b: FP): Bool | undefined {
 }
 
 // Multiplying or dividing by 1 returns every binary64 value unchanged,
-// including NaN, infinities and both zeros. A power-of-two factor 2^k only
+// including NaN, infinities and both zeros. Apply that only to float32,
+// integer and scaled values: rewriting a general product would break the
+// structural match with an identical product elsewhere, such as in a
+// contract. A power-of-two factor 2^k only
 // rounds on overflow or underflow. A nonzero safe integer scaled by at most
 // 2^64 either way stays within [2^-64, 2^117], so the result is exact. Scaling
 // by a positive factor keeps the sign of zero.
@@ -65,7 +68,7 @@ export function scale(
   factor: number | undefined,
   result: FloatTerm,
 ): FloatTerm | undefined {
-  if (factor === 1) return left;
+  if (factor === 1 && (left.binary32 || left.integer || left.scaled)) return left;
   if (factor === undefined || !(factor > 0)) return;
   const k = Math.round(Math.log2(factor));
   const base = left.scaled?.base ?? left.integer;

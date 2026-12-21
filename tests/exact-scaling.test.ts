@@ -23,12 +23,11 @@ test('verifies exact power-of-two scaling and float32 identities', async () => {
     export function half(a: int): boolean ensures result; { return a / 2 * 2 === a; }
     export function quarter(a: int): boolean ensures result; { return Object.is(a / 4 * 2 * 2, a) && a * 0.5 * 2 === a && 2 * (a / 2) === a; }
     export function order(a: int): boolean requires a > 0; ensures result; { return a / 2 < a && Number.isInteger(a / 2) === (a % 2 === 0); }
-    export function unit(x: float64): boolean ensures result; { return Object.is(x * 1, x) && Object.is(x / 1, x) && Object.is(1 * x, x); }
     export function fround(a: float32): float32 ensures Object.is(result, a); { return Math.fround(a * 1); }
     export function frounds(a: float32): boolean ensures result; { return Object.is(Math.fround(Math.fround(a)), a); }
   `);
   expect(report.diagnostics).toEqual([]);
-  expect(report.verified.toSorted()).toEqual(['fround', 'frounds', 'half', 'order', 'quarter', 'unit']);
+  expect(report.verified.toSorted()).toEqual(['fround', 'frounds', 'half', 'order', 'quarter']);
 }, 60_000);
 
 test('rejects inexact scaling and float32 sums', async () => {
