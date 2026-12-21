@@ -1,12 +1,12 @@
 # Three.js verification with RattleScript
 
-We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/c414b7cb8698d66576414297b0922c72cc462346). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
+We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/bf289493465eea25af1ca42b78dc121c314b41d7). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
 
 ## Summary
 
-At fork revision c414b7c, RattleScript verifies **537 of 3,909 eligible declarations (13.7%)**. This includes 365 of 556 math functions and methods (65.6%), 138 of 3,241 functions and methods outside math (4.3%) and 34 of 383 accessors. Constructors and static members are excluded from the 3,909. These numbers depend on the following:
+RattleScript verifies **635 of 3,909 eligible declarations (16.2%)**. This includes 369 of 556 math functions and methods (66.4%), 232 of 3,241 functions and methods outside math (7.2%) and 34 of 383 accessors. Constructors and static members are excluded from the 3,909. These numbers depend on the following:
 
-- **Hand-written contracts in a fork.** The fork's `src` carries 3,018 contract tag lines (2,378 `@ensures`, 519 `@requires`, 98 `@snapshot`, 23 `@writes`). A declaration counts only against its own contract. Many contracts restate the implemented formula, for example `addVectors` ensures `Object.is(this.x, old(a.x) + old(b.x))`. Such a proof mainly establishes evaluation order and safety under aliasing, not that the formula is the right one. Independent properties, where stated below, are called out separately.
+- **Hand-written contracts in a fork.** The fork's `src` carries 3,236 contract tag lines (2,543 `@ensures`, 536 `@requires`, 128 `@snapshot`, 29 `@writes`). A declaration counts only against its own contract. Many contracts restate the implemented formula, for example `addVectors` ensures `Object.is(this.x, old(a.x) + old(b.x))`. Such a proof mainly establishes evaluation order and safety under aliasing, not that the formula is the right one. Independent properties, where stated below, are called out separately.
 - **Isolated, float64 checking.** Checks run in isolated mode under binary64 arithmetic. The model assumes stable object references and data fields, static dispatch, and no proxies, getters with side effects or arbitrary callbacks. Sine, cosine, tangent, acos and atan2 are abstract functions; square root is assumed correctly rounded. Constructors are excluded and not checked. Matrix proofs assume ordinary dense numeric arrays, and buffer proofs assume stable Float64Array storage. Many proofs also require distinct destination objects or a state-preserving change callback. See [Verification model and remaining gaps](#verification-model-and-remaining-gaps).
 
 The table classifies each finding by how it was first found, as the sections below describe it, and by the inputs it needs. "Solver" means RattleScript refuted a contract on source it did not execute. "Runtime" means the failure was first observed by running code or by code review, and RattleScript or Node later confirmed it. "Extreme" means it needs magnitudes near the limits of binary64 (around 1e308 or 1e-300, or subnormals) or large cancellation; "reachable" means ordinary values or ordinary object sharing trigger it.
@@ -50,6 +50,55 @@ Observations that are not defects: layer 31 has two numeric representations (sol
 ## Declaration coverage and blocker tracking
 
 Run `pnpm check:three` with the pinned submodule. Open `coverage/three/index.html` to search for a declaration, filter by status or kind, expand directories and files, and follow links to exact source lines. CI publishes it in the `three-coverage` artifact alongside `results.json` (IDs, diagnostics and counts) and `changes.md` (gains and regressions).
+
+### Coverage by pull request
+
+Eight comment-only changes add 98 declarations to the previous 537. The inventory still has 3,274 eligible declarations without a substantive contract. Coverage counts each method once regardless of complexity. In particular, 47 of the new proofs pin a cache policy to a Boolean value. A policy proof does not establish the correctness of the generated shader.
+
+| Three.js change                                                                | New declarations | What the checks cover                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------------ | ---------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Math #387](https://github.com/bhouston/three.js/pull/387)                     |                4 | Four branches of quaternion extraction, triangle plane construction and two vector angle formulas. The contracts assume valid square-root arguments and exclude NaN angle quotients for nonzero denominators. The extreme-scale angle failure remains reproducible. |
+| [Nodes #388](https://github.com/bhouston/three.js/pull/388)                    |               65 | Cache policies, parameter and node identifiers, shader names, access modes, atomic state and related settings.                                                                                                                                                      |
+| [State changes #389](https://github.com/bhouston/three.js/pull/389)            |               12 | Loader configuration and preservation of unrelated paths, uniform naming, playback completion, inspector state, scissor state and two descriptor resets.                                                                                                            |
+| [Shader lines and buffers #390](https://github.com/bhouston/three.js/pull/390) |                2 | Empty lines are filtered while whitespace-only lines are retained. The default buffer update requests an upload.                                                                                                                                                    |
+| [Earcut #391](https://github.com/bhouston/three.js/pull/391)                   |                3 | Binary64 triangle predicates, first-vertex exclusion and the sign helper in the vendored source. Triangulation as a whole remains unchecked.                                                                                                                        |
+| [Canvas and renderer #392](https://github.com/bhouston/three.js/pull/392)      |                7 | Viewport and scissor copies, target identity, pixel ratio and logical and physical sizes.                                                                                                                                                                           |
+| [Buffer node #393](https://github.com/bhouston/three.js/pull/393)              |                1 | Clearing a writable array leaves zero update ranges.                                                                                                                                                                                                                |
+| [Base policies #394](https://github.com/bhouston/three.js/pull/394)            |                4 | Three NodeBuilder fallback methods and Backend.hasCompatibility return false. These checks apply only to the base implementations.                                                                                                                                  |
+
+**Documentation correction.** The base `Node.getHash()` documentation previously named `uuid`, but the implementation returns the numeric `id`. Calling the method on a new node confirmed the mismatch. #388 corrects the description and checks the result. Derived nodes can override the method.
+
+### Verifier support needed
+
+The following issues record counts from the annotated fork. Counts include overlapping candidates, so they cannot be added to estimate a coverage gain. Large groups are based on syntax in the missing-contract inventory at c414b7c. The individual issues identify reproduced examples and additional dependencies. Smaller groups give lower bounds. The isolation scan for #231 and #250 recorded the first diagnostic per declaration for 3,286 missing contracts after #387 through #391. It used a temporary postcondition in memory. Passing that step still leaves type checking and proof obligations. Six of the eight examples in #235 and all six in #236 already have proofs that could be strengthened or simplified.
+
+| RattleScript issue                                                                                     | Declarations affected |
+| ------------------------------------------------------------------------------------------------------ | --------------------: |
+| [#243 Superclass calls](https://github.com/bhouston/rattlescript/issues/243)                           |                   304 |
+| [#250 Resolution of JSDoc receiver types](https://github.com/bhouston/rattlescript/issues/250)         |                   125 |
+| [#231 Unrelated numeric type shadowing](https://github.com/bhouston/rattlescript/issues/231)           |                   113 |
+| [#245 Null and undefined writes](https://github.com/bhouston/rattlescript/issues/245)                  |                    73 |
+| [#244 Delegated calls from void methods](https://github.com/bhouston/rattlescript/issues/244)          |                    69 |
+| [#228 Boolean fields and accessors](https://github.com/bhouston/rattlescript/issues/228)               |                    31 |
+| [#240 Reference assignment and identity](https://github.com/bhouston/rattlescript/issues/240)          |                    27 |
+| [#246 String returns, literals and unions](https://github.com/bhouston/rattlescript/issues/246)        |                    27 |
+| [#241 Default vector targets](https://github.com/bhouston/rattlescript/issues/241)                     |                    11 |
+| [#227 Conditional version increments](https://github.com/bhouston/rattlescript/issues/227)             |                     9 |
+| [#235 Binary64 solver timeouts](https://github.com/bhouston/rattlescript/issues/235)                   |                     8 |
+| [#236 Pre-state expressions in preconditions](https://github.com/bhouston/rattlescript/issues/236)     |                     6 |
+| [#242 Imported numeric constants](https://github.com/bhouston/rattlescript/issues/242)                 |                     4 |
+| [#251 Numeric annotations on range arrays](https://github.com/bhouston/rattlescript/issues/251)        |                     4 |
+| [#229 Nested getter reads](https://github.com/bhouston/rattlescript/issues/229)                        |                     3 |
+| [#233 Fixed matrix column offsets](https://github.com/bhouston/rattlescript/issues/233)                |                     3 |
+| [#249 Template substitutions in diagnostic paths](https://github.com/bhouston/rattlescript/issues/249) |                     3 |
+| [#230 Loop clauses in JSDoc](https://github.com/bhouston/rattlescript/issues/230)                      |                     2 |
+| [#232 Conditional scratch writes](https://github.com/bhouston/rattlescript/issues/232)                 |                     2 |
+| [#234 Void buffer writes](https://github.com/bhouston/rattlescript/issues/234)                         |                     2 |
+| [#239 Object array arguments](https://github.com/bhouston/rattlescript/issues/239)                     |                     2 |
+| [#247 Matrix arguments to top-level functions](https://github.com/bhouston/rattlescript/issues/247)    |                     2 |
+| [#177 Read-only record parameters](https://github.com/bhouston/rattlescript/issues/177)                |                     2 |
+| [#248 Dependent scalar defaults](https://github.com/bhouston/rattlescript/issues/248)                  |                     1 |
+| [#252 Upper bounds on Math.exp](https://github.com/bhouston/rattlescript/issues/252)                   |                     1 |
 
 ### Broader JSDoc coverage
 
