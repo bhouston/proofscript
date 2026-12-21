@@ -383,6 +383,56 @@ export class Methods {
     return isNumberArray(this.fieldTypeNode(type, key));
   }
 
+  // Where a class creates one of its own fields: a property declaration or a
+  // top-level constructor assignment. `value` is the initial value, if any.
+  private fieldDeclaration(cls: ts.ClassDeclaration, key: string): { value?: ts.Expression } | undefined {
+    for (const m of cls.members) {
+      if (ts.isPropertyDeclaration(m) && !isStaticMember(m) && ts.isIdentifier(m.name) && m.name.text === key)
+        return { value: m.initializer };
+      if (!ts.isConstructorDeclaration(m)) continue;
+      for (const s of m.body?.statements ?? [])
+        if (
+          ts.isExpressionStatement(s) &&
+          ts.isBinaryExpression(s.expression) &&
+          s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          s.expression.left.getText() === 'this.' + key
+        )
+          return { value: s.expression.right };
+    }
+  }
+
+  // Whether reading `key` from an instance of a known class yields plain data.
+  // A base class could supply an accessor, and so could any other member of
+  // that name, so both are refused. Instances are assumed not to be redefined.
+  dataField(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    return (
+      !!cls &&
+      !cls.heritageClauses &&
+      key !== '__proto__' &&
+      cls.members.every(
+        (m) =>
+          !m.name ||
+          (!ts.isComputedPropertyName(m.name) &&
+            (m.name.text !== key || (ts.isPropertyDeclaration(m) && !isStaticMember(m)))),
+      ) &&
+      !!this.fieldDeclaration(cls, key)
+    );
+  }
+
+  // A field holds an ordinary array if its declared type says so. Without a
+  // declared type, a declaration that creates an array literal says the same.
+  arrayField(type: ClassRef, key: string) {
+    const declared = this.fieldTypeNode(type, key);
+    if (declared)
+      return (
+        ts.isArrayTypeNode(declared) || (ts.isTypeReferenceNode(declared) && declared.typeName.getText() === 'Array')
+      );
+    const cls = this.classDeclaration(type);
+    const value = cls && this.fieldDeclaration(cls, key)?.value;
+    return !!value && ts.isArrayLiteralExpression(value);
+  }
+
   fieldTypeNode(type: ClassRef, key: string): ts.TypeNode | undefined {
     const cls = this.classDeclaration(type);
     if (!cls) return;

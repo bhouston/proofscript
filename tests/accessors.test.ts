@@ -229,6 +229,175 @@ test('methods read and write declared boolean fields', async () => {
   expect((await failure(text.replace('= other.reversedDepthBuffer', '= other.version')))?.message).toMatch(/^TS2322/);
 });
 
+// Reduced from InterleavedBufferAttribute.count and BatchedMesh.instanceCount in Three.js.
+const nested = `class Buffer {
+  constructor(count) {
+    this.count = count;
+    this.stride = 1;
+  }
+}
+class Attribute {
+  constructor(data) {
+    /** @type {Buffer} */
+    this.data = data;
+    this._instanceInfo = [];
+    /** @type {Array<number>} */
+    this._availableInstanceIds = [];
+  }
+  /** @ensures Object.is(result, this.data.count) */
+  get count() { return this.data.count; }
+  /** @type {float64}
+   * @ensures result === this._instanceInfo.length - this._availableInstanceIds.length
+   */
+  get instanceCount() { return this._instanceInfo.length - this._availableInstanceIds.length; }
+  /** @ensures result === this._instanceInfo.length
+   * @ensures result >= 0
+   * @ensures result <= 4294967295
+   */
+  get capacity() { return this._instanceInfo.length; }
+}`;
+const nestedNames = ['Attribute.get.count', 'Attribute.get.instanceCount', 'Attribute.get.capacity'];
+
+test('getters read declared nested data fields and array lengths', async () => {
+  const path = join(dir, 'nested.js');
+  writeFileSync(path, nested);
+  const report = await verifyWithAssumptions([path], { isolated: true, numericMode: 'float64' });
+  expect(report).toMatchObject({ verified: nestedNames, diagnostics: [] });
+  // Each step of a path is reported as a data property, and a length as a uint32.
+  expect(report.assumptions.map((item) => [item.parameters, item.fields])).toEqual([
+    [
+      [{ name: 'this$data$count', sort: 'float64' }],
+      [
+        { root: 'this', read: ['data'], write: [] },
+        { root: 'this.data', read: ['count'], write: [] },
+      ],
+    ],
+    [
+      [
+        { name: 'this$_instanceInfo$length', refinement: 'uint32', sort: 'number' },
+        { name: 'this$_availableInstanceIds$length', refinement: 'uint32', sort: 'number' },
+      ],
+      [
+        { root: 'this', read: ['_availableInstanceIds', '_instanceInfo'], write: [] },
+        { root: 'this._instanceInfo', read: ['length'], write: [] },
+        { root: 'this._availableInstanceIds', read: ['length'], write: [] },
+      ],
+    ],
+    [
+      [{ name: 'this$_instanceInfo$length', refinement: 'uint32', sort: 'number' }],
+      [
+        { root: 'this', read: ['_instanceInfo'], write: [] },
+        { root: 'this._instanceInfo', read: ['length'], write: [] },
+      ],
+    ],
+  ]);
+});
+
+test('a nested getter resolves a JSDoc-only class in a sibling module', async () => {
+  writeFileSync(join(dir, 'Shared.js'), 'export class Shared { constructor() { this.count = 0; } }');
+  const text = nested.replace(/class Buffer \{[^]*?\n\}\n/, '').replace('{Buffer}', '{Shared}');
+  expect((await check(text)).verified).toEqual(nestedNames);
+  writeFileSync(join(dir, 'Shared.js'), 'export class Shared { get count() { return Math.random(); } }');
+  expect((await failure(text))?.message).toMatch(/^Delegated read this\.data\.count needs Shared /);
+});
+
+test.each([
+  ['return this.data.count', 'return this.data.stride', {}],
+  ['result, this.data.count', 'result, this.data.stride', {}],
+  [
+    'return this._instanceInfo.length - this._availableInstanceIds.length',
+    'return this._availableInstanceIds.length - this._instanceInfo.length',
+    {},
+  ],
+  ['return this._instanceInfo.length -', 'return this._instanceInfo.length +', {}],
+  // A difference of lengths may be negative, and a length never is.
+  ['@type {float64}', '@ensures result >= 0', { 'this._instanceInfo.length': '0' }],
+  ['result >= 0', 'result < 0', {}],
+  ['result >= 0', 'result > 0', { 'this._instanceInfo.length': '0' }],
+  ['result <= 4294967295', 'result < 4294967295', { 'this._instanceInfo.length': '4294967295' }],
+])('finds a counterexample for the nested getter %s replaced by %s', async (from, to, inputs) => {
+  const changed = nested.replace(from, to);
+  expect(changed).not.toBe(nested);
+  expect(await failure(changed)).toMatchObject({ message: 'Postcondition failed', counterexample: inputs });
+});
+
+const delegated = /^Delegated read this\.data\.count needs Buffer to resolve to a class without a base class/;
+const unmodeled = /getter return: calls, optional chaining and computed access are not modeled$/;
+test.each([
+  ['return this.data.count', 'return this.data.getCount()', unmodeled],
+  ['return this.data.count', 'return this.data?.count', unmodeled],
+  ['return this.data.count', 'return this.data["count"]', unmodeled],
+  ['return this._instanceInfo.length -', 'return this._instanceInfo?.length -', unmodeled],
+  ['return this._instanceInfo.length -', 'return this._instanceInfo.push(1) -', unmodeled],
+  // The class of the other object must declare the field as plain data.
+  ['this.count = count;', '', delegated],
+  ['this.count = count;', '} get count() { return Math.random(); } set count(v) {', delegated],
+  ['this.count = count;', 'this.count = count; } get count() { return 1;', delegated],
+  ['this.count = count;', 'this.count = count; } count() {', delegated],
+  ['this.count = count;', 'this.count = count; } get [key]() {', delegated],
+  ['class Buffer {', 'class Buffer extends Base {', delegated],
+  ['class Buffer {', 'class Other {', delegated],
+  ['result, this.data.count', 'result, this.data.missing', /^Delegated read this\.data\.missing /],
+  ['/** @type {Buffer} */', '', /^Expected an object field$/],
+  ['this.count = count;', '/** @type {boolean} */ this.count = true;', /^Expected a numeric field this\.data\.count$/],
+  // Only an ordinary array has a modeled length, and nothing else of it is modeled.
+  ['this._instanceInfo = [];', 'this._instanceInfo = new Proxy([], {});', /^Expected an object field$/],
+  ['{Array<number>}', '{Float32Array}', /^Delegated read this\._availableInstanceIds\.length needs Float32Array /],
+  ['{Array<number>}', '{?Array<number>}', /^Expected an object field$/],
+  ['return this._instanceInfo.length;', 'return this._instanceInfo.size;', /^Expected only the length of array/],
+  ['return this._instanceInfo.length;', 'return this._instanceInfo;', /^Read-only methods must return a scalar$/],
+  ['result === this._instanceInfo.length\n', 'result === this._instanceInfo[0]\n', /^Expected a fixed numeric array$/],
+])('rejects the unmodeled nested getter %s replaced by %s', async (from, to, message) => {
+  const changed = nested.replace(from, to);
+  expect(changed).not.toBe(nested);
+  const result = await check(changed);
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics[0]?.message).toMatch(message);
+});
+
+test('a setter that reads through another object allows for it being the receiver', async () => {
+  const text = `class Node {
+  constructor(next) {
+    /** @type {Node} */
+    this.next = next;
+    this.count = 0;
+  }
+  /** @param {number} step
+   * @ensures Object.is(this.count, old(this.next.count) + step)
+   */
+  set advance(step) { this.count = this.next.count + step; }
+}`;
+  expect(await check(text)).toEqual({ verified: ['Node.set.advance'], diagnostics: [] });
+  expect(
+    await failure(text.replace('this.count, old(this.next.count) + step', 'this.next.count, old(this.next.count)')),
+  ).toMatchObject({ message: 'Postcondition failed', counterexample: { 'alias.this.this.next': 'true' } });
+});
+
+test('a length precondition and a declared numeric record combine with a symbolic length', async () => {
+  const text = `class List {
+  constructor() {
+    /** @type {Array<string>} */
+    this.items = [];
+    /** @type {{x: number}} */
+    this.size = { x: 1 };
+  }
+  /** @requires this.items.length > 0
+   * @ensures result > 0
+   */
+  get count() { return this.items.length; }
+  /** @ensures Object.is(result, this.size.x + this.items.length) */
+  get extent() { return this.size.x + this.items.length; }
+}`;
+  expect(await check(text)).toEqual({ verified: ['List.get.count', 'List.get.extent'], diagnostics: [] });
+  expect(await failure(text.replace('@requires this.items.length > 0', '@requires true'))).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: { 'this.items.length': '0' },
+  });
+  expect((await failure(text.replace('this.size.x +', 'this.size.y +')))?.message).toBe(
+    'Undeclared numeric record field y',
+  );
+});
+
 // Reduced from Material.alphaTest in Three.js: the version changes only when
 // the feature flips between enabled and disabled.
 const material = `class Material {

@@ -35,7 +35,8 @@ export type Piece = {
   construction?: boolean;
   stringInputs?: Set<string>;
 };
-type Reference = { root: string; type?: ClassRef; width?: number };
+// `array` marks an ordinary array of unknown length: only its length is modeled.
+type Reference = { root: string; type?: ClassRef; width?: number; array?: true };
 // A nullable field value is compared or stored where it is read. It is never
 // bound to a local, passed as an argument or returned.
 type Bound = string | Reference | StringToken;
@@ -302,17 +303,50 @@ export function mutationSource(
   }
 
   function readField(ref: Reference, key: string, before: boolean): Value {
-    if (
-      !ts.isMethodDeclaration(method) &&
-      ts.isClassDeclaration(method.parent) &&
-      method.parent.members.some(
-        (m) =>
-          (ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) &&
-          (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) &&
-          m.name.text === key,
+    // An accessor is an entry point without verified callees, so every step
+    // of a path it reads must be plain data.
+    if (!ts.isMethodDeclaration(method)) {
+      const path = ref.root.replaceAll('$', '.') + '.' + key;
+      if (ref.array) {
+        if (key !== 'length') throw new Error('Expected only the length of array ' + ref.root.replaceAll('$', '.'));
+        // The length of an ordinary array is a data property holding a uint32.
+        numericFields.set(ref.root + '$length', 'uint32');
+      } else if (ref.root === 'this') {
+        if (
+          ts.isClassDeclaration(method.parent) &&
+          method.parent.members.some(
+            (m) =>
+              (ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) &&
+              (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) &&
+              m.name.text === key,
+          )
+        )
+          throw new Error('Nested accessor reads and writes are unsupported');
+      } else if (ref.type && !ref.type.element && !ref.type.record) {
+        // Another object may answer a read with its own accessor. Its class
+        // must be known and must declare the field as data.
+        if (!methods.dataField(ref.type, key))
+          throw new Error(
+            'Delegated read ' +
+              path +
+              ' needs ' +
+              ref.type.name +
+              ' to resolve to a class without a base class that declares ' +
+              key +
+              ' as a data field',
+          );
+        if (methods.field(ref.type, key) === 'boolean') throw new Error('Expected a numeric field ' + path);
+      }
+      // Without a fixed width only the length of an array field is known.
+      if (
+        ref.type &&
+        !ref.type.element &&
+        matrix.field(ref.root) !== key &&
+        !arrays.has(ref.root + '$' + key) &&
+        methods.arrayField(ref.type, key)
       )
-    )
-      throw new Error('Nested accessor reads and writes are unsupported');
+        return { root: ref.root + '$' + key, array: true };
+    }
     if (fresh.has(ref.root) && (!fresh.get(ref.root)!.has(key) || before))
       throw new Error('Expected an initialized fresh field');
     if (absent.has(key)) throw new Error('Cannot read an absent field as data');
