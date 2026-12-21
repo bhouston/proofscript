@@ -6,8 +6,9 @@ export default defineConfig({
     testTimeout: 60000,
     // Per-query solver budget for tests only; the product default stays 3 s
     // (10 s isolated). Shared CI runners can take several times longer than a
-    // developer machine for the same binary64 proof (#214).
-    env: { RATTLESCRIPT_QUERY_TIMEOUT_MS: '20000' },
+    // developer machine for the same binary64 proof (#214). Raising it past the
+    // isolated default would slow tests whose queries are expected to time out.
+    env: { RATTLESCRIPT_QUERY_TIMEOUT_MS: '10000' },
     // Keep Vitest's defaults (#214): one worker fewer than the CPU count, so
     // fixed wall-clock solver budgets are not starved, and per-file isolation.
     // The verifier shares one Z3 context per module instance; reusing it
