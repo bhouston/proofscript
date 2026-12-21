@@ -13,6 +13,7 @@ import {
   type Typed,
 } from './scalar.js';
 import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
+import { parseRegex } from './regex.js';
 import { dirname, resolve } from 'node:path';
 import { isArray } from './ir.js';
 import type {
@@ -549,6 +550,26 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
           : undefined;
     if (!access) return;
     const call = access === node ? undefined : (node as ts.CallExpression);
+    if (ts.isRegularExpressionLiteral(access.expression)) {
+      if (
+        !call ||
+        !ts.isPropertyAccessExpression(access) ||
+        access.name.text !== 'test' ||
+        access.questionDotToken ||
+        call.questionDotToken ||
+        call.typeArguments ||
+        call.arguments.length !== 1
+      )
+        fail(node, 'Only regex.test(s) with a regular expression literal and a string argument is supported');
+      const regex = access.expression.text;
+      try {
+        parseRegex(regex);
+      } catch (error) {
+        fail(access.expression, (error as Error).message);
+      }
+      const args = [expected(call.arguments[0]!, scope, 'string')];
+      return { sort: 'boolean', expr: { kind: 'string', loc, method: 'test', regex, args } };
+    }
     if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString' && !call.arguments.length)
       if (!stringType(checker.getTypeAtLocation(access.expression)))
         fail(node, 'toString() is unsupported. Number to string conversion is not modeled');
