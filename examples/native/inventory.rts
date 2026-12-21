@@ -1,0 +1,29 @@
+// Read a readonly Map parameter and count distinct values with a local Set.
+export function stock(counts: ReadonlyMap<string, int>, item: string): int
+  requires counts.has(item);
+  requires counts.get(item)! >= 0;
+  ensures result >= 0 && result === counts.get(item)!;
+{
+  return counts.get(item)!;
+}
+
+export function stockOrZero(counts: ReadonlyMap<string, int>, item: string): int
+  ensures counts.has(item) || result === 0;
+  ensures !counts.has(item) || result === counts.get(item)!;
+{
+  return counts.get(item) ?? 0;
+}
+
+export function distinct(xs: readonly number[]): int
+  ensures 0 <= result && result <= xs.length;
+  ensures xs.length === 0 || result > 0;
+{
+  const seen = new Set<number>();
+  for (const [i, x] of xs.entries())
+    invariant seen.size <= i;
+    invariant i === 0 || seen.size > 0;
+  {
+    seen.add(x);
+  }
+  return seen.size;
+}
