@@ -1,4 +1,4 @@
-import { jsdocNumericName } from './jsdoc-numeric.js';
+import { checkNumericBindings, jsdocNumericName } from './jsdoc-numeric.js';
 import { sequenceClass, sequenceMethod } from './sequence.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
@@ -342,9 +342,10 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
   ];
 }
 
-// Copy only closed numeric initializers. A single return has no local
-// declarations, and a parameter with the same name takes precedence.
-function constants(fn: ts.FunctionDeclaration): Piece[] {
+// Copy only closed numeric initializers, including those of imported consts.
+// A single return has no local declarations, and a parameter with the same
+// name takes precedence.
+function constants(fn: ts.FunctionDeclaration, methods: Methods): Piece[] {
   const body = fn.body;
   if (
     !body ||
@@ -353,9 +354,10 @@ function constants(fn: ts.FunctionDeclaration): Piece[] {
     fn.parameters.some((p) => !ts.isIdentifier(p.name))
   )
     return [];
-  const names = new Set<string>();
+  const names = new Map<string, ts.Identifier>();
   function visit(node: ts.Node) {
-    if (ts.isIdentifier(node)) names.add(node.text);
+    if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node))
+      names.set(node.text, node);
     ts.forEachChild(node, visit);
   }
   visit(body);
@@ -375,9 +377,29 @@ function constants(fn: ts.FunctionDeclaration): Piece[] {
       parts.push({ origin: d.getStart(), text: 'const ' + d.getText() + ';\n' });
     }
   }
+  for (const [name, id] of names) {
+    const value = methods.numericImport(id);
+    if (value !== undefined) parts.push({ origin: id.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
+  }
   return parts;
 }
 
+// Generated names contain $, so no source text may spell one, directly or
+// with an escape. The `${` that opens a template substitution is punctuation.
+function reserved(fn: ts.FunctionDeclaration): boolean {
+  const start = fn.getStart();
+  const chars = fn.getText().split('');
+  function visit(node: ts.Node) {
+    if (node.kind === ts.SyntaxKind.TemplateHead || node.kind === ts.SyntaxKind.TemplateMiddle)
+      chars[node.end - 2 - start] = '';
+    ts.forEachChild(node, visit);
+  }
+  visit(fn);
+  return /[$\\]/.test(chars.join(''));
+}
+
+// A shadowed numeric type is reported where a projection reads it, which
+// includes paths without a handler of their own.
 export function isolate(
   source: ts.SourceFile,
   unbound: Set<number>,
@@ -386,6 +408,22 @@ export function isolate(
   float64 = false,
   usage?: MethodFields,
   classesOnly = false,
+): Parsed | Diagnostic {
+  try {
+    return project(source, unbound, error, annotate, float64, usage, classesOnly);
+  } catch (e) {
+    return error(0, (e as Error).message);
+  }
+}
+
+function project(
+  source: ts.SourceFile,
+  unbound: Set<number>,
+  error: ErrorAt,
+  annotate: (input: string) => Parsed | Diagnostic | undefined,
+  float64: boolean,
+  usage: MethodFields | undefined,
+  classesOnly: boolean,
 ): Parsed | Diagnostic {
   const methods = new Methods();
   try {
@@ -432,8 +470,7 @@ export function isolate(
       }
       if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
         return error(statement.getStart(), 'Snapshots require an instance method');
-      if (statement.getText().includes('$') || statement.getText().includes('\\'))
-        return error(statement.getStart(), 'Reserved $ or escape in isolated function');
+      if (reserved(statement)) return error(statement.getStart(), 'Reserved $ or escape in isolated function');
       if (tags.some((t) => typeof t.comment === 'string' && t.comment.startsWith('uintRange('))) {
         if (!float64) return error(statement.getStart(), 'uintRange requires float64 mode');
         try {
@@ -444,7 +481,12 @@ export function isolate(
         continue;
       }
       const origin = statement.getFullStart();
-      const bindings = constants(statement);
+      let bindings: Piece[];
+      try {
+        bindings = constants(statement, methods);
+      } catch (e) {
+        return error(statement.getStart(), (e as Error).message);
+      }
       if (!bindings.length) pieces.push({ origin, text: statement.getFullText() + '\n' });
       else {
         const split = statement.body!.getStart() + 1;
@@ -490,12 +532,13 @@ export function isolate(
             throw new Error('Expected a plain accessor without a numeric mode override');
           const name =
             statement.name.text + (ts.isGetAccessorDeclaration(method) ? '$get$' : '$set$') + method.name.getText();
+          const owner = { file: source, name: statement.name.text };
           const parts = mutationSource(
             method,
             name,
             tags,
             new Set(['this']),
-            accessorParameters(method),
+            accessorParameters(method, methods, (key) => methods.field(owner, key) === 'boolean'),
             error,
             methods,
             usage,
@@ -560,6 +603,9 @@ export function isolate(
         " } from '@rattlescript/core';\n",
     });
   const input = pieces.map((p) => p.text).join('');
+  // ponytail: a textual match also rejects a shadowed name that the projection
+  // only mentions in a comment or as a value. Resolve identifiers if that bites.
+  checkNumericBindings(input, [source, ...methods.sources()]);
   const parsed = annotate(input);
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);

@@ -192,9 +192,9 @@ function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constan
 
 type CheckedFunction = ts.FunctionDeclaration | ts.ArrowFunction;
 
-// Keep native proof declarations and JavaScript JSDoc contracts on their
-// existing paths. The TypeScript arrow itself supplies the signature.
-function arrowBinding(
+// Creating a named const arrow does not execute its body or default parameters.
+// Even arrows outside the checked subset can therefore be skipped individually.
+function inertArrowBinding(
   d: ts.Node,
 ): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
   return (
@@ -202,12 +202,17 @@ function arrowBinding(
     ts.isVariableDeclarationList(d.parent) &&
     (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
     ts.isIdentifier(d.name) &&
-    !d.type &&
     !!d.initializer &&
-    ts.isArrowFunction(d.initializer) &&
-    !isNative(d.getSourceFile()) &&
-    d.getSourceFile().fileName.endsWith('.ts')
+    ts.isArrowFunction(d.initializer)
   );
+}
+
+// Keep native proof declarations and JavaScript JSDoc contracts on their
+// existing paths. The TypeScript arrow itself supplies the signature.
+function arrowBinding(
+  d: ts.Node,
+): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
+  return inertArrowBinding(d) && !d.type && !isNative(d.getSourceFile()) && d.getSourceFile().fileName.endsWith('.ts');
 }
 
 function functionBinding(fn: CheckedFunction) {
@@ -217,18 +222,28 @@ function functionBinding(fn: CheckedFunction) {
 function* declarations(file: ts.SourceFile) {
   for (const node of file.statements) {
     if (!ts.isVariableStatement(node)) yield node;
-    else for (const d of node.declarationList.declarations) if (arrowBinding(d)) yield d;
+    else for (const d of node.declarationList.declarations) if (inertArrowBinding(d)) yield d;
   }
 }
 
 function constant(node: ts.VariableStatement, checker: ts.TypeChecker, constants: Constants) {
+  // Mutable bindings are not modeled, but their initializers still run at
+  // module load. Admit only inert initializers; reads and writes in functions
+  // remain unsupported and the bindings must not enter the constants set.
+  if ((node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Let) {
+    for (const d of node.declarationList.declarations) {
+      if (!ts.isIdentifier(d.name) || (d.initializer && !closed(d.initializer, checker, constants)))
+        fail(d, 'Top-level let bindings need an initializer without effects or exceptions');
+    }
+    return;
+  }
   if (
     (node.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
     node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword)
   )
     fail(node, 'Only top-level const declarations are supported');
   for (const d of node.declarationList.declarations) {
-    if (arrowBinding(d)) continue;
+    if (inertArrowBinding(d)) continue;
     const type = d.type ?? ts.getJSDocType(d);
     if (
       !ts.isIdentifier(d.name) ||
@@ -526,9 +541,56 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
   const ref = (name: string): Expr => ({ kind: 'var', name, loc });
   const i = ref(index);
   const modified = new Set<string>();
+  const unsigned = new Set<string>();
+  const masks = new Map<string, Set<number>>();
+  const bounded: { name: string; lower?: number; upper?: number }[] = [];
   const visit = (items: Stmt[]) => {
     for (const item of items) {
       if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
+      if (
+        item.kind === 'assign' &&
+        item.expr.kind === 'binary' &&
+        item.expr.op === '>>>' &&
+        item.expr.right.kind === 'literal' &&
+        item.expr.right.value === 0
+      )
+        unsigned.add(item.name);
+      if (
+        item.kind === 'assign' &&
+        scope.get(item.name) === 'number' &&
+        item.expr.kind === 'binary' &&
+        item.expr.op === '&' &&
+        item.expr.right.kind === 'literal' &&
+        typeof item.expr.right.value === 'number'
+      ) {
+        const found = masks.get(item.name) ?? new Set<number>();
+        found.add(item.expr.right.value);
+        masks.set(item.name, found);
+      }
+      if (item.kind === 'assign' && scope.get(item.name) === 'number') {
+        const value = item.expr;
+        if (
+          value.kind === 'binary' &&
+          value.op === '%' &&
+          value.right.kind === 'literal' &&
+          typeof value.right.value === 'number' &&
+          Number.isSafeInteger(value.right.value) &&
+          value.right.value > 0
+        ) {
+          bounded.push({ name: item.name, lower: 1 - value.right.value, upper: value.right.value - 1 });
+        }
+        if (value.kind === 'math' && (value.method === 'min' || value.method === 'max')) {
+          for (const arg of value.args) {
+            const literal = arg.kind === 'unary' && arg.op === '-' ? arg.operand : arg;
+            if (literal.kind !== 'literal' || typeof literal.value !== 'number' || !Number.isSafeInteger(literal.value))
+              continue;
+            const bound = literal === arg ? literal.value : -literal.value;
+            bounded.push(
+              value.method === 'min' ? { name: item.name, upper: bound } : { name: item.name, lower: bound },
+            );
+          }
+        }
+      }
       if (item.kind === 'while') visit(item.body);
       if (item.kind === 'if') {
         visit(item.yes);
@@ -613,6 +675,14 @@ function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Sco
   fn.ensures.forEach((post) => collect(post.expr));
   // One template at a time across all locals, so a cap still covers each local.
   const integers = [...modified].filter((v) => scope.get(v) === 'number' || scope.get(v) === 'bigint');
+  // A zero-fill shift by zero yields a uint32. These are only candidates:
+  // Houdini must prove them at entry and after every possible write.
+  for (const v of integers) if (unsigned.has(v)) add(bin('<=', ref(v), num(2 ** 32 - 1, 'number')));
+  for (const v of integers) for (const mask of masks.get(v) ?? []) add(bin('<=', ref(v), num(mask, 'number')));
+  for (const { name, lower, upper } of bounded) {
+    if (lower !== undefined) add(bin('<=', num(lower, 'number'), ref(name)));
+    if (upper !== undefined) add(bin('<=', ref(name), num(upper, 'number')));
+  }
   const booleans = [...modified].filter((v) => scope.get(v) === 'boolean');
   const templates: ((v: string, s: Sort) => Expr | undefined)[] = [
     (v, s) => bin('<=', num(0, s), ref(v)),
@@ -644,17 +714,19 @@ function isExpr(value: unknown): value is Expr {
   return !!value && typeof value === 'object' && 'kind' in value && 'loc' in value;
 }
 
-function children(e: Expr): Expr[] {
-  return Object.values(e).flatMap((v) => (Array.isArray(v) ? v.filter(isExpr) : isExpr(v) ? [v] : []));
+export function children(e: Expr): Expr[] {
+  const direct = Object.values(e).flatMap((v) => (Array.isArray(v) ? v.filter(isExpr) : isExpr(v) ? [v] : []));
+  return e.kind === 'binding' && e.check ? [...direct, e.check.expr] : direct;
 }
 
 // Rebuild an expression bottom-up, replacing each node for which `f` returns a value.
-function rewrite(e: Expr, f: (e: Expr) => Expr | undefined): Expr {
+export function rewrite(e: Expr, f: (e: Expr) => Expr | undefined): Expr {
   const copy: Record<string, unknown> = { ...e };
   for (const [k, v] of Object.entries(e)) {
     if (Array.isArray(v)) copy[k] = v.map((x) => (isExpr(x) ? rewrite(x, f) : x));
     else if (isExpr(v)) copy[k] = rewrite(v, f);
   }
+  if (e.kind === 'binding' && e.check) copy.check = { ...e.check, expr: rewrite(e.check.expr, f) };
   // Substitute the result in a callback before turning every/some into a prefix quantifier.
   const rebuilt = copy as Expr;
   return f(rebuilt) ?? rebuilt;
@@ -775,6 +847,20 @@ function lowerBody(
   let quantified = false;
   // Inside an inline array callback. Only pure expressions are admitted.
   let inCallback = false;
+  let callbackLocals = new Map<ts.Symbol, Typed>();
+  const identifiers = new Set<string>();
+  (function collectIdentifiers(node: ts.Node) {
+    if (ts.isIdentifier(node)) identifiers.add(node.text);
+    ts.forEachChild(node, collectIdentifiers);
+  })(declaration);
+  let callbackBinding = 0;
+  function freshCallbackBinding() {
+    let name: string;
+    do name = '__rts_callback_' + ++callbackBinding;
+    while (identifiers.has(name));
+    identifiers.add(name);
+    return name;
+  }
   // Set by arrayValue for the one call that may produce an array result.
   let arrayCall = false;
   const ghosts = new Set<ts.Symbol>();
@@ -1015,6 +1101,95 @@ function lowerBody(
     return (sort + '[]') as ArraySort;
   }
 
+  // Lower a pure callback block to a conditional expression. Sequencing the
+  // initializer separately retains its checks even if the binding is unused.
+  function callbackBody(body: ts.ConciseBody, scope: Scope, callbackStatements?: readonly ts.Statement[]): Typed {
+    if (!ts.isBlock(body)) return expression(body, scope);
+    // Branch lowering duplicates continuations, so bound the expression tree.
+    let complexity = 0;
+    function count(node: ts.Node) {
+      if (ts.isIfStatement(node)) complexity++;
+      ts.forEachChild(node, count);
+    }
+    for (const callbackStatement of callbackStatements ?? body.statements) count(callbackStatement);
+    if (complexity > 8) fail(body, 'Array callback has too many branches');
+    const initial = callbackLocals;
+    function lowerCallback(items: readonly ts.Statement[], locals: Map<ts.Symbol, Typed>): Typed {
+      const [first, ...rest] = items;
+      if (!first) return fail(body, 'Array callback must return a value on every path');
+      callbackLocals = locals;
+      if (ts.isReturnStatement(first) && first.expression) return expression(first.expression, scope);
+      if (ts.isBlock(first)) return lowerCallback([...first.statements, ...rest], locals);
+      if (ts.isIfStatement(first)) {
+        const test = expected(first.expression, scope, 'boolean');
+        const yes = lowerCallback([first.thenStatement, ...rest], new Map(locals));
+        const no = lowerCallback(first.elseStatement ? [first.elseStatement, ...rest] : rest, new Map(locals));
+        const sort = yes.sort === no.sort ? yes.sort : numeric(yes.sort) && numeric(no.sort) ? 'float64' : undefined;
+        if (!sort) return fail(first, `Expected ${yes.sort}, got ${no.sort}`);
+        return {
+          sort,
+          expr: {
+            kind: 'conditional',
+            loc: location(first),
+            test,
+            yes: convert(yes, sort, first),
+            else: convert(no, sort, first),
+          },
+        };
+      }
+      if (
+        ts.isVariableStatement(first) &&
+        (first.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+      ) {
+        const bindings = first.declarationList.declarations;
+        function bind(index: number, env: Map<ts.Symbol, Typed>): Typed {
+          if (index === bindings.length) return lowerCallback(rest, env);
+          const d = bindings[index]!;
+          if (!ts.isIdentifier(d.name) || !d.initializer)
+            return fail(d, 'Array callback locals need a simple const initializer');
+          if (scope.has(d.name.text) || objects.has(d.name.text))
+            return fail(d, 'Array callback locals cannot shadow an outer binding');
+          callbackLocals = env;
+          let value = expression(d.initializer, scope);
+          const annotation = d.type ?? ts.getJSDocType(d);
+          if (annotation) {
+            if (
+              !numericAnnotationName(annotation, checker) &&
+              ![ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.BigIntKeyword, ts.SyntaxKind.BooleanKeyword].includes(
+                annotation.kind,
+              )
+            )
+              return fail(annotation, 'Array callback locals support only primitive or built-in numeric annotations');
+            const sort = declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy);
+            value = { sort, expr: convert(value, sort, d) };
+          }
+          if (!numeric(value.sort) && value.sort !== 'bigint' && value.sort !== 'boolean')
+            return fail(d, 'Array callback locals must be numeric or boolean');
+          const symbol = checker.getSymbolAtLocation(d.name);
+          if (!symbol) return fail(d, 'Unbound array callback local');
+          const name = freshCallbackBinding();
+          const check = obligation(annotation, name, d);
+          const next = new Map(env).set(symbol, { sort: value.sort, expr: { kind: 'var', loc: location(d), name } });
+          const result = bind(index + 1, next);
+          const loc = location(d);
+          return {
+            sort: result.sort,
+            expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr, ...(check && { check }) },
+          };
+        }
+        return bind(0, locals);
+      }
+      if (ts.isExpressionStatement(first))
+        return fail(first, 'Unsupported statement or write in array callback: ' + first.expression.getText());
+      return fail(first, 'Array callbacks support only const declarations, if statements and returns');
+    }
+    try {
+      return lowerCallback(callbackStatements ?? body.statements, new Map(initial));
+    } finally {
+      callbackLocals = initial;
+    }
+  }
+
   // Lower an inline pure arrow over a readonly dense array. The body is a
   // single expression evaluated for every index, so its obligations are
   // checked for all elements, including ones after a short-circuit.
@@ -1049,13 +1224,7 @@ function lowerBody(
         node,
         'Expected ' + method + '((x) => e) or ' + method + '((x, i) => e) with one inline arrow and no thisArg',
       );
-    let body = arrow.body;
-    if (ts.isBlock(body)) {
-      const [only] = body.statements;
-      if (body.statements.length !== 1 || !only || !ts.isReturnStatement(only) || !only.expression)
-        return fail(body, 'Expected an arrow callback with an expression body or { return e; }');
-      body = only.expression;
-    }
+    const body = arrow.body;
     const [element, position] = arrow.parameters.map((p) => {
       const id = parameterName(p).text;
       if (scope.has(id) || objects.has(id)) fail(p, 'Callback parameters cannot shadow a binding');
@@ -1068,7 +1237,7 @@ function lowerBody(
     let value: Typed;
     try {
       const wanted = method === 'map' ? target : 'boolean';
-      value = expression(body, inner);
+      value = callbackBody(body, inner);
       if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
     } finally {
       [quantified, inCallback] = saved;
@@ -1114,17 +1283,17 @@ function lowerBody(
     const state = new Map(scope).set(acc!, init.sort);
     if (position) state.set(position, 'number');
     const invariants: Expr[] = [];
-    let body: ts.Expression;
+    let statements: readonly ts.Statement[] | undefined;
     if (ts.isBlock(arrow.body)) {
-      const statements = arrow.body.statements;
-      const last = statements.at(-1);
-      for (const annotation of statements.slice(0, -1)) {
+      let count = 0;
+      for (const annotation of arrow.body.statements) {
         const call =
           ts.isExpressionStatement(annotation) && ts.isCallExpression(annotation.expression)
             ? annotation.expression
             : undefined;
-        if (!call || marker(checker, call) !== 'invariant' || call.questionDotToken || call.arguments.length !== 1)
-          return fail(annotation, 'Expected invariant clauses followed by a single return');
+        if (!call || marker(checker, call) !== 'invariant') break;
+        if (call.questionDotToken || call.arguments.length !== 1)
+          return fail(annotation, 'Expected invariant with one argument');
         const saved = [inContract, quantified, inCallback];
         inContract = quantified = inCallback = true;
         try {
@@ -1132,16 +1301,19 @@ function lowerBody(
         } finally {
           [inContract, quantified, inCallback] = saved;
         }
+        count++;
       }
-      if (!last || !ts.isReturnStatement(last) || !last.expression)
-        return fail(arrow.body, 'Expected invariant clauses followed by a single return');
-      body = last.expression;
-    } else body = arrow.body;
+      statements = arrow.body.statements.slice(count);
+    }
     const saved = [quantified, inCallback];
     quantified = inCallback = true;
     let next: Expr;
     try {
-      next = expected(body, new Map(state).set(element!, elementSort(sort)), init.sort);
+      next = convert(
+        callbackBody(arrow.body, new Map(state).set(element!, elementSort(sort)), statements),
+        init.sort,
+        arrow.body,
+      );
     } finally {
       [quantified, inCallback] = saved;
     }
@@ -1269,6 +1441,8 @@ function lowerBody(
       const binding = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
         : checker.getSymbolAtLocation(node);
+      const callbackLocal = binding && callbackLocals.get(binding);
+      if (callbackLocal) return callbackLocal;
       if (binding && ghosts.has(binding) && !proofContext()) fail(node, 'Ghost values cannot affect executable code');
       const value = binding?.valueDeclaration;
       if (value && constants.has(value)) return expression((value as ts.VariableDeclaration).initializer!, new Map());
@@ -2246,6 +2420,23 @@ function lowerBody(
       );
       expr = convert(value, sort, update);
     }
+    if (
+      expr.kind === 'convert' &&
+      expr.target === 'number' &&
+      ts.isVariableDeclaration(binding) &&
+      !binding.type &&
+      !ts.getJSDocType(binding) &&
+      binding.initializer &&
+      ts.isNumericLiteral(binding.initializer)
+    ) {
+      const suggestion = /\.[cm]?jsx?$/.test(binding.getSourceFile().fileName)
+        ? `annotate ${left.text} as float64`
+        : `use let ${left.text}: float64 = ${binding.initializer.getText()}`;
+      expr = {
+        ...expr,
+        message: `Conversion to int requires a safe integer. ${left.text} was inferred as int from its initializer; ${suggestion} if it should hold floating-point values`,
+      };
+    }
     return write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
   }
 
@@ -2423,7 +2614,7 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
     const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
     if (
       !declaration ||
-      (!ts.isFunctionDeclaration(declaration) && !arrowBinding(declaration)) ||
+      (!ts.isFunctionDeclaration(declaration) && !inertArrowBinding(declaration)) ||
       !sources.includes(declaration.getSourceFile())
     )
       fail(specifier, 'Import must resolve to a supplied function declaration');
@@ -2478,6 +2669,10 @@ export function lower(
     for (const item of declarations(file))
       attempt(() => {
         const node = ts.isVariableDeclaration(item) ? item.initializer : item;
+        if (inertArrowBinding(item)) {
+          owner = item.name.text;
+          if (!arrowBinding(item)) fail(item, 'Unsupported top-level arrow declaration');
+        } else if (ts.isFunctionDeclaration(node) && node.name) owner = node.name.text;
         if (ts.isTypeAliasDeclaration(node) && refinement(file, node.name.text)) {
           aliases.push(node);
           return;

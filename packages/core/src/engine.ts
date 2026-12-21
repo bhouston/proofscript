@@ -1028,6 +1028,18 @@ class Execution {
                     .and(signed(a).xor(signed(b)))
                 : undefined,
             );
+          case '&': {
+            // ToInt32 preserves the low 32 bits; the allowed mask excludes the sign bit.
+            const mask = Number((e.right as { value: number }).value);
+            const word = a.z.mod(2 ** 32);
+            if (Number.isInteger(Math.log2(mask + 1))) return { sort: 'number', z: word.mod(mask + 1) };
+            let z: Arith = this.ctx.Int.val(0);
+            for (let bit = 0; bit < 31; bit++) {
+              const power = 2 ** bit;
+              if (Math.floor(mask / power) % 2 === 1) z = z.add(word.div(power).mod(2).mul(power));
+            }
+            return { sort: 'number', z };
+          }
           case '>>':
           case '>>>': {
             // The frontend requires a literal count; JavaScript uses its low five bits.
@@ -1049,6 +1061,13 @@ class Execution {
               const z = this.ctx.If(a.z.lt(0), a.z.neg().mod(divisor).neg(), a.z.mod(divisor));
               return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
             }
+            if (a.sort === 'number' && e.op === '%') {
+              this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+              const abs = (x: Arith) => this.ctx.If(x.lt(0), x.neg(), x);
+              const magnitude = abs(a.z).mod(abs(b.z));
+              const z = this.ctx.If(a.z.lt(0), magnitude.neg(), magnitude);
+              return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
+            }
             if (a.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint division');
             this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
             // SMT integer division rounds differently from JS for negatives.
@@ -1064,6 +1083,18 @@ class Execution {
       case 'conditional': {
         const test = predicate(evaluate(e.test), loc);
         return select(this.ctx, test, evaluate(e.yes, path.and(test)), evaluate(e.else, path.and(test.not())), loc);
+      }
+      case 'binding': {
+        const value = evaluate(e.value);
+        const scope = new Map(env).set(e.name, value);
+        if (!e.check) return this.expr(e.body, scope, path);
+        const test = predicate(this.expr(e.check.expr, scope, path), e.loc);
+        this.queries.push({
+          loc,
+          message: 'Type invariant failed: ' + e.check.refinement,
+          formula: path.and(test.not()),
+        });
+        return this.expr(e.body, scope, path.and(test));
       }
       case 'math': {
         // Classification never coerces its argument. Evaluate it even when
@@ -2109,6 +2140,11 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
         expr(e.yes);
         expr(e.else);
         break;
+      case 'binding':
+        expr(e.value);
+        if (e.check) expr(e.check.expr);
+        expr(e.body);
+        break;
       case 'index':
         expr(e.index);
         break;
@@ -2190,7 +2226,8 @@ export async function solve(
       clean = true;
       if (certify) break;
       if (goals) items!.push(...goals);
-      if (!diagnostic || !lines.size) return diagnostic;
+      if (!diagnostic || !lines.size || diagnostic.message.includes('was inferred as int from its initializer'))
+        return diagnostic;
       return {
         ...diagnostic,
         message:

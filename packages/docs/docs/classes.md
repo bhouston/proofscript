@@ -110,7 +110,7 @@ Each entry groups the named data fields a method body may read or write across b
 
 ## Copy and compare string fields
 
-An isolated method can copy and compare opaque strings. Declare a parameter with `@param {string} order` or a field with `/** @type {string} */ this.order = order` in the constructor. For example, `@ensures this.order === old(other.order)` checks a copy even when the two receivers alias. A default such as `order = this.order` refers to a declared string field. Contracts see parameter values after defaults are applied. Isolated methods support only strict equality and inequality between strings. String literals, indexing, concatenation and ordering in isolated methods remain unsupported. Plain functions support [more string operations](strings.md).
+An isolated method can copy and compare opaque strings. Declare a parameter with `@param {string} order` or a field with `/** @type {string} */ this.order = order` in the constructor. For example, `@ensures this.order === old(other.order)` checks a copy even when the two receivers alias. A default such as `order = this.order` refers to a declared string field. Contracts see parameter values after defaults are applied. A numeric default may be arithmetic (`+`, `-`, `*`, `/`) over literals and numeric parameters to its left, such as `headLength = length * 0.2`. A call that omits the argument or passes `undefined` evaluates the default. Any other value, including `0`, is used as given. Isolated methods support only strict equality and inequality between strings. String literals, indexing, concatenation and ordering in isolated methods remain unsupported. Plain functions support [more string operations](strings.md).
 
 ## Name an entry value
 
@@ -244,9 +244,11 @@ A void method with one `@param {Float64Array} buffer` can write in place. Use a 
 
 Use `@requires float64View(this.array)` for one writable receiver view. Supply a fixed length, item size and index. A precondition such as `@requires this.normalized === false` can exclude a normalization branch. A postcondition such as `@ensures Object.is(this.array[0], old(this.array[0]))` checks that a write to a different vertex leaves the first component untouched.
 
-## Check numeric getters and setters
+## Check numeric and boolean getters and setters
 
-Annotate the accessor itself. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field directly, for example `@ensures Object.is(this.intensity, power / Math.PI)`. Setters expose no `result`. RattleScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`. The supported bodies use numeric constants and a final return or field assignment. Other fields must be ordinary data properties. This does not model arbitrary property dispatch, proxies or chained accessors.
+Annotate the accessor itself. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field directly, for example `@ensures Object.is(this.intensity, power / Math.PI)`. Setters expose no `result`. RattleScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`. The supported bodies use numeric constants and a final return or field assignment. Other fields must be ordinary data properties.
+
+A field is a number unless its declaration says otherwise. Declare a flag with `/** @type {boolean} */` on the class field or on its constructor assignment. A getter can then use `@ensures result === this._reversedDepth`, and a setter can take `@param {boolean} value`. The assumption report lists such a field with the `boolean` sort. Booleans and numbers never mix: a getter documented as boolean that returns an undeclared field is rejected, as is storing a boolean in an undeclared field. Flags support `!`, `&&`, `||`, `===` and `!==`. A setter can guard its single write, as in `if (value === true) this.version++;`. Specify both outcomes with `@ensures Object.is(this.version, value === true ? old(this.version) + 1 : old(this.version))`. Methods read and write declared boolean fields under the same rule. This does not model arbitrary property dispatch, proxies or chained accessors.
 
 ## Verify layer masks and camera constants
 

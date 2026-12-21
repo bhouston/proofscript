@@ -23,6 +23,16 @@ function checked(text: string, lib = false) {
   return [source, program.getTypeChecker()] as const;
 }
 
+test('rejects malformed reducer invariants even without TypeScript diagnostics', () => {
+  const text = `import { invariant } from '@rattlescript/core';
+    function f(xs: readonly bigint[]): bigint {
+      return xs.reduce((a, x) => { invariant(); return a + x; }, 0n);
+    }`;
+  expect(lower(...checked(text, true)).diagnostics).toEqual([
+    expect.objectContaining({ message: 'Expected invariant with one argument' }),
+  ]);
+});
+
 test.each([
   ["import main from './m';", 'Only named contract imports can be erased'],
   ["import { run } from './m';", 'Unrecognized contract import'],

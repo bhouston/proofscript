@@ -14,7 +14,7 @@ import {
 import { ProofTape, type LinearProof } from './certificates.js';
 export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
 import { ProofPass } from './incremental.js';
-import { basename, resolve } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { contractPath, loadLibraries, packForChecker } from './library.js';
@@ -57,12 +57,27 @@ function diagnostic(error: ts.Diagnostic): Diagnostic {
   };
 }
 
+// Count declarations in a rejected group, including arrows that lowering does
+// not support. Nested functions and class methods have their own check paths.
+function topLevelFunctions(source: ts.SourceFile): number {
+  let count = 0;
+  for (const node of source.statements) {
+    if (ts.isFunctionDeclaration(node) && node.body) count++;
+    else if (ts.isVariableStatement(node))
+      count += node.declarationList.declarations.filter(
+        (d) => d.initializer && ts.isArrowFunction(d.initializer),
+      ).length;
+  }
+  return count;
+}
+
 // Group roots sharing a relative dependency. Every implementation in the
 // group is checked exactly once, including imports omitted from the CLI.
 function groups(program: ts.Program, files: string[]): string[][] {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
   function visit(file: string) {
+    file = resolve(file);
     if (edges.has(file)) return;
     const links = new Set<string>();
     edges.set(file, links);
@@ -71,9 +86,10 @@ function groups(program: ts.Program, files: string[]): string[][] {
       if (!/^\.\.?\//.test(node.moduleSpecifier.text)) continue;
       const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
       if (!target) continue;
-      links.add(target.fileName);
-      visit(target.fileName);
-      edges.get(target.fileName)!.add(file);
+      const dependency = resolve(target.fileName);
+      links.add(dependency);
+      visit(dependency);
+      edges.get(dependency)!.add(file);
     }
   }
   for (const file of files) visit(file);
@@ -200,8 +216,8 @@ export interface Options {
  * ```
  */
 export async function verify(paths: string[], config: Options = {}): Promise<Report> {
-  const { verified, diagnostics } = await analyze(paths, false, config);
-  return { verified, diagnostics };
+  const { verified, diagnostics, unchecked } = await analyze(paths, false, config);
+  return { verified, diagnostics, ...(unchecked && { unchecked }) };
 }
 
 /** Result of {@link verifyWithAssumptions}. */
@@ -220,8 +236,8 @@ export interface AssumptionReport extends Report {
  */
 export async function verifyWithAssumptions(paths: string[], config: Options = {}): Promise<AssumptionReport> {
   const assumptions: Assumptions[] = [];
-  const { verified, diagnostics } = await analyze(paths, false, config, { assumptions });
-  return { verified, diagnostics, assumptions };
+  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, { assumptions });
+  return { verified, diagnostics, ...(unchecked && { unchecked }), assumptions };
 }
 
 /** Result of {@link verifyWithEvidence}. */
@@ -249,8 +265,8 @@ export interface EvidenceReport extends Report {
  */
 export async function verifyWithEvidence(paths: string[], config: Options = {}): Promise<EvidenceReport> {
   const evidence: Evidence[] = [];
-  const { verified, diagnostics } = await analyze(paths, false, config, { evidence });
-  return { verified, diagnostics, evidence };
+  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, { evidence });
+  return { verified, diagnostics, ...(unchecked && { unchecked }), evidence };
 }
 
 /** Verification results with optional replay evidence. */
@@ -262,8 +278,18 @@ export interface LinearProofReport extends Report {
 /** Record exact integer weights for each branch. Publish only complete proofs. */
 export async function generateLinearProof(paths: string[], config: Options = {}): Promise<LinearProofReport> {
   const tape = new ProofTape();
-  const { verified, diagnostics } = await analyze(paths, false, { ...config, requireCertificates: true }, { tape });
-  return { verified, diagnostics, proof: diagnostics.length ? undefined : tape.recording };
+  const { verified, diagnostics, unchecked } = await analyze(
+    paths,
+    false,
+    { ...config, requireCertificates: true },
+    { tape },
+  );
+  return {
+    verified,
+    diagnostics,
+    ...(unchecked && { unchecked }),
+    proof: diagnostics.length ? undefined : tape.recording,
+  };
 }
 
 /** Rebuild the current obligations and validate each serialized step in order. */
@@ -282,10 +308,15 @@ export async function replayLinearProof(paths: string[], input: unknown, config:
   )
     return invalid('Unsupported linear proof format');
   const tape = new ProofTape({ format: input.format, steps: input.steps });
-  const { verified, diagnostics } = await analyze(paths, false, { ...config, requireCertificates: true }, { tape });
-  if (diagnostics.length) return { verified: [], diagnostics };
+  const { verified, diagnostics, unchecked } = await analyze(
+    paths,
+    false,
+    { ...config, requireCertificates: true },
+    { tape },
+  );
+  if (diagnostics.length) return { verified: [], diagnostics, ...(unchecked && { unchecked }) };
   if (tape.remaining) return invalid('Stale proof contains unused steps');
-  return { verified, diagnostics };
+  return { verified, diagnostics, ...(unchecked && { unchecked }) };
 }
 
 /** Result of checking a project with {@link createVerificationSession}. */
@@ -336,14 +367,14 @@ export function createVerificationSession() {
       const pass = new ProofPass(
         previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
       );
-      const { verified, diagnostics } = await analyze(
+      const { verified, diagnostics, unchecked } = await analyze(
         paths,
         false,
         { ...options, onQuery: config.onQuery, onSummary: config.onSummary },
         { pass },
       );
       previous = { options, proofs: pass.next };
-      return { verified, diagnostics, reused: pass.reused, checked: pass.checked };
+      return { verified, diagnostics, ...(unchecked && { unchecked }), reused: pass.reused, checked: pass.checked };
     },
   };
 }
@@ -364,8 +395,8 @@ export interface ReviewReport extends Report {
  */
 export async function reviewContracts(paths: string[], config: Options = {}): Promise<ReviewReport> {
   const review: ReviewCase[] = [];
-  const { verified, diagnostics } = await analyze(paths, false, config, { review });
-  return { verified, diagnostics, review };
+  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, { review });
+  return { verified, diagnostics, ...(unchecked && { unchecked }), review };
 }
 
 /** Result of {@link verifyWithTests}. */
@@ -405,11 +436,19 @@ export async function verifyWithTests(
 ): Promise<TestGenerationReport> {
   const cases: string[] = [];
   const reasons: { diagnostic: number; reason: string }[] = [];
-  const { verified, diagnostics } = await analyze(paths, false, config, { tests: { file: testFile, cases, reasons } });
+  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, {
+    tests: { file: testFile, cases, reasons },
+  });
   const tests = cases.length
     ? "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" + cases.join('\n')
     : undefined;
-  return { verified, diagnostics, tests, generation: { generated: cases.length, skipped: reasons.length, reasons } };
+  return {
+    verified,
+    diagnostics,
+    ...(unchecked && { unchecked }),
+    tests,
+    generation: { generated: cases.length, skipped: reasons.length, reasons },
+  };
 }
 
 /** One native module emitted by {@link compile}. */
@@ -550,7 +589,10 @@ async function analyze(
   const packs = config.contracts ?? [];
   const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
   const host = ts.createCompilerHost(options, true);
-  host.fileExists = (path) => native.has(path) || !!classes?.has(path) || ts.sys.fileExists(path);
+  host.fileExists = (path) => {
+    const file = resolve(path);
+    return native.has(file) || !!classes?.has(file) || ts.sys.fileExists(file);
+  };
   const read = host.getSourceFile.bind(host);
   const originals = new Map<string, string>();
   const targets = new Map<Diagnostic, Fn[]>();
@@ -560,7 +602,11 @@ async function analyze(
   const classFiles = new Map<string, ts.SourceFile>();
   const annotations = new Map<string, Parsed>();
   const annotationErrors = new Map<string, Diagnostic>();
+  const parsedSource = (file: string) => native.get(resolve(file)) ?? annotations.get(resolve(file));
   host.getSourceFile = (path, ...args) => {
+    // TypeScript normalizes Windows paths to forward slashes. The roots and
+    // virtual-source maps use node:path, so use one spelling at this boundary.
+    path = resolve(path);
     let parsed = native.get(path);
     if (!parsed) {
       const generated = classes?.get(path)?.text;
@@ -622,6 +668,13 @@ async function analyze(
   const trustedIndex = (assumptions || evidence) && declarationIndex(declarations);
   const guarded = new Map<string, Fn[]>();
   for (const group of groups(program, files)) {
+    const skipped = () => {
+      const count = group.reduce((sum, file) => {
+        const source = program.getSourceFile(file);
+        return sum + (source ? topLevelFunctions(source) : 0);
+      }, 0);
+      if (count) report.unchecked = (report.unchecked ?? 0) + count;
+    };
     const sources: ts.SourceFile[] = [];
     for (const file of group) {
       const source = program.getSourceFile(file);
@@ -667,7 +720,10 @@ async function analyze(
       }
       sources.push(source);
     }
-    if (sources.length !== group.length) continue;
+    if (sources.length !== group.length) {
+      skipped();
+      continue;
+    }
     const { functions, diagnostics, signatures, unsupported } = lower(
       sources,
       checker,
@@ -676,10 +732,13 @@ async function analyze(
       mode === 'mixed',
     );
     report.diagnostics.push(...diagnostics);
-    if (diagnostics.length && (config.failFast || !functions.length)) continue;
+    if (diagnostics.length && (config.failFast || !functions.length)) {
+      skipped();
+      continue;
+    }
     if (pass && usage)
       for (const fn of functions) {
-        const effects = usage.get(fn.loc.file);
+        const effects = usage.get(resolve(fn.loc.file));
         if (effects)
           fn.effectKey = JSON.stringify([
             effects.get(fn.name),
@@ -691,11 +750,7 @@ async function analyze(
     const display = (name: string) =>
       config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
     const summarize = (fn: Fn) =>
-      contractSummary(
-        signatures.get(fn.name)!,
-        native.get(fn.loc.file) ?? annotations.get(fn.loc.file),
-        display(fn.name),
-      );
+      contractSummary(signatures.get(fn.name)!, parsedSource(fn.loc.file), display(fn.name));
     const policy = (fn: Fn) => {
       const summary = summarize(fn);
       if (summary.requiresPostcondition && summary.postconditions === summary.trivialPostconditions)
@@ -721,7 +776,7 @@ async function analyze(
         !!config.isolated,
         usage,
       )) {
-        const parsed = native.get(item.file) ?? annotations.get(item.file);
+        const parsed = parsedSource(item.file);
         const loc = parsed?.original({ ...item, message: '' }) ?? item;
         const inputs = {
           ...item,
@@ -735,7 +790,7 @@ async function analyze(
         evidence?.push({
           ...inputs,
           goals: goals!.get(item.name)!.map((goal) => {
-            const source = native.get(goal.file) ?? annotations.get(goal.file);
+            const source = parsedSource(goal.file);
             if (!source) return goal;
             const { file, line, column, clause } = source.original({ ...goal, message: goal.violation });
             return { ...goal, file, line, column, ...(clause && { clause }) };
@@ -747,11 +802,12 @@ async function analyze(
     if (tests) for (const d of checked.diagnostics) targets.set(d, functions);
   }
   report.diagnostics = report.diagnostics.map((d, index) => {
-    const mapped = (native.get(d.file) ?? annotations.get(d.file))?.original(d) ?? d;
+    const file = isAbsolute(d.file) ? resolve(d.file) : d.file;
+    const mapped = parsedSource(file)?.original({ ...d, file }) ?? { ...d, file };
     if (!tests) return mapped;
     const skip = (reason: string) => tests.reasons.push({ diagnostic: index, reason });
     const functions = targets.get(d);
-    if (native.has(d.file)) skip('native-module');
+    if (native.has(file)) skip('native-module');
     else if (!functions || mapped.message !== 'Postcondition failed') skip('not-postcondition');
     else if (mapped.abstract) skip('abstract-model');
     else if (!mapped.counterexample) skip('missing-model');
@@ -759,7 +815,7 @@ async function analyze(
       // Mutation checks are assertions in the projection. Replay needs the
       // original method, mapped property names and the failing JSDoc tag.
       const specifier = replayPath(tests.file, d.file);
-      const code = specifier && methodReplay(originals.get(d.file)!, mapped, specifier, tests.cases.length);
+      const code = specifier && methodReplay(originals.get(file)!, mapped, specifier, tests.cases.length);
       if (code) tests.cases.push(code);
       else skip('unsupported-isolated-method');
     } else {
@@ -771,7 +827,7 @@ async function analyze(
   });
   if (review) {
     for (const item of review) {
-      if (native.has(item.file)) item.file = item.file.slice(0, -3);
+      if (native.has(resolve(item.file))) item.file = resolve(item.file).slice(0, -3);
     }
   }
   // Classes with contracts run through the isolated method checker. The
@@ -806,7 +862,7 @@ async function analyze(
     // Report positions in the TypeScript source, not the generated JavaScript.
     const lines = new Map<string, ts.SourceFile>();
     const locate = <T extends Location>(loc: T): T => {
-      const entry = generated.get(loc.file);
+      const entry = generated.get(resolve(loc.file));
       if (!entry) return loc;
       let text = lines.get(loc.file);
       if (!text) lines.set(loc.file, (text = ts.createSourceFile(loc.file, entry.text, ts.ScriptTarget.ES2022)));
@@ -827,6 +883,7 @@ async function analyze(
       tests!.reasons.push({ diagnostic: index + report.diagnostics.length, reason });
     report.verified.push(...methods.verified);
     report.diagnostics.push(...methods.diagnostics);
+    if (methods.unchecked) report.unchecked = (report.unchecked ?? 0) + methods.unchecked;
   }
   const outputs: Output[] = [];
   if (build && !report.diagnostics.length) {

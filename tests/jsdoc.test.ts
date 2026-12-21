@@ -352,6 +352,7 @@ export function negate(x) { return -x; }`;
   const path = fixture(source);
   expect(await verify([path])).toEqual({
     verified: [],
+    unchecked: 1,
     diagnostics: [{ file: path, line: 5, column: 4, message: 'Unknown contract tag @ensure. Did you mean @ensures?' }],
   });
   const cli = spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', path], {
@@ -359,8 +360,11 @@ export function negate(x) { return -x; }`;
   });
   expect(cli.status).toBe(1);
   expect(cli.stderr).toContain('Did you mean @ensures?');
+  expect(cli.stdout).toContain('1 not checked');
   writeFileSync(path, source.replace('@ensure', '@ensures'));
-  expect((await verify([path])).diagnostics[0]?.message).toBe('Postcondition failed');
+  const corrected = await verify([path]);
+  expect(corrected.diagnostics[0]?.message).toBe('Postcondition failed');
+  expect(corrected.unchecked).toBeUndefined();
 });
 
 test.each([

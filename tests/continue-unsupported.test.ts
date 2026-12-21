@@ -50,10 +50,57 @@ test('checks supported functions next to an unsupported one and still fails', as
   expect(cli.stdout).toContain('✓ inc');
 });
 
+test('skips inert unsupported arrows without trusting their callers', async () => {
+  const file = write(
+    'arrows.ts',
+    `export const unsupported: (x: bigint) => bigint = (x) => x + 1n;
+     export const asyncArrow = async (x: bigint): Promise<bigint> => x;
+     export function caller(x: bigint): bigint { return unsupported(x); }
+     export function independent(x: bigint): bigint { return x; }`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['independent']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Unsupported top-level arrow declaration',
+    expect.stringContaining('Unsupported top-level statement'),
+    'Only direct calls to verified functions are supported',
+  ]);
+});
+
+test('an effectful initializer next to an unsupported arrow still rejects the module', async () => {
+  const file = write(
+    'effectful-arrow.ts',
+    `const unsupported: (x: bigint) => bigint = (x) => x, effect = Date.now();
+     export function independent(x: bigint): bigint { return x; }`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.some((d) => d.message.includes('Top-level constants need a closed initializer'))).toBe(
+    true,
+  );
+});
+
+test('an imported unsupported arrow cannot be trusted by its caller', async () => {
+  write('unsupported-arrow.ts', 'export const unchecked: (x: bigint) => bigint = (x) => x + 1n;');
+  const file = write(
+    'arrow-caller.ts',
+    `import { unchecked } from './unsupported-arrow.js';
+     export function caller(x: bigint): bigint { return unchecked(x); }
+     export function independent(x: bigint): bigint { return x; }`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['independent']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Unsupported top-level arrow declaration',
+    'Only direct calls to verified functions are supported',
+  ]);
+});
+
 test('failFast restores the whole-module rejection', async () => {
   const file = write('fast.js', mixed);
   expect(await verify([file], { failFast: true })).toEqual({
     verified: [],
+    unchecked: 2,
     diagnostics: [
       expect.objectContaining({
         line: 16,
@@ -68,6 +115,37 @@ test('failFast restores the whole-module rejection', async () => {
   );
   expect(cli.status).toBe(1);
   expect(JSON.parse(cli.stdout).verified).toEqual([]);
+});
+
+test('reports how many functions were skipped when the module is rejected', async () => {
+  const file = write(
+    'module-errors.ts',
+    `const bad = Math.random();
+     const alsoBad = Date.now();
+     export function first(x: number): number { return x; }
+     export const second = (x: number): number => x;`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.unchecked).toBe(2);
+  expect(report.diagnostics).toHaveLength(2);
+  const cli = spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', file], {
+    encoding: 'utf8',
+  });
+  expect(cli.status).toBe(1);
+  expect(cli.stdout).toContain('2 not checked');
+});
+
+test('counts skipped functions when a TypeScript error blocks the module', async () => {
+  const file = write(
+    'type-error.ts',
+    `export function good(x: number): number { return x; }
+     export function bad(): number { return 'wrong'; }`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.unchecked).toBe(2);
+  expect(report.diagnostics.some((d) => d.message.includes('TS2322'))).toBe(true);
 });
 
 // If the callee were trusted, its postcondition would prove the caller.
@@ -140,7 +218,7 @@ test('reports and skips declarations that run no code, but rejects the rest', as
     'class Base {}\nclass Child extends Base {}',
     'class Counter { static count = 1; }',
     "class Keyed { ['k']() { return 1; } }",
-    'let x = 1;',
+    'let x = Date.now();',
     'const x = Date.now();',
   ]) {
     const report = await verify([write('effect.ts', fn + statement + '\n')]);

@@ -98,9 +98,16 @@ function proposals(node: Declaration, owner: string, suggesters: readonly Proper
     owner,
     name: node.name.text,
     params: node.parameters.map((p) => p.name.getText()),
-    numeric: node.parameters.every(
-      (p) => ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(p)),
-    ),
+    numeric: node.parameters.every((p) => {
+      const type = ts.getJSDocType(p);
+      if (type?.kind === ts.SyntaxKind.NumberKeyword) return true;
+      try {
+        return !!jsdocNumericName(type);
+      } catch {
+        // A shadowed numeric name is a user-defined type.
+        return false;
+      }
+    }),
     identifiers,
     writes,
   };

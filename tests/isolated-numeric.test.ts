@@ -106,6 +106,31 @@ test('specialized projections reject numeric annotations they cannot enforce', a
   );
 });
 
+test('only numeric names that reach a selected declaration count as shadowed', async () => {
+  const head = `import { int } from './tsl.js';
+ class Model {
+  /** @type {int} */
+  samples = int(4);
+  `;
+  const policy = head + '/** @returns {boolean}\n * @ensures result === true\n */\n isRequired() { return true; }\n}';
+  expect(await check(policy)).toEqual({ verified: ['Model.isRequired'], diagnostics: [] });
+  expect((await check(policy.replace('return true', 'return false'))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: { $result: 'false' },
+  });
+  const same = `/** @param {int} x
+   * @ensures result === x
+   */`;
+  for (const source of [
+    head + '/** @returns {int}\n * @ensures result === this.samples\n */\n count() { return this.samples; }\n}',
+    head + same + '\n same(x) { return x; }\n}',
+    head + same.replace('{int}', '{readonly int[]}') + '\n same(x) { return x; }\n}',
+    head + same.replace('{int}', '{number}') + '\n same(x) { /** @type {int} */ const y = x; return y; }\n}',
+    "import { int } from './tsl.js';\n" + same + '\nfunction same(x) { return x; }',
+  ])
+    expect((await check(source)).diagnostics[0]?.message).toMatch(/^Shadowed numeric type int /);
+});
+
 test('getter, setter, and field annotations agree at a byte boundary', async () => {
   const source = `class Channel {
     /** @type {uint8} */
@@ -159,6 +184,56 @@ test('a typed field supplies a missing numeric argument to a guarded setter', as
   }`;
   expect((await check(source)).verified).toEqual(['Pixel.reset']);
   expect((await check(source.replace('@type {uint8}', '@type {uint32}'))).diagnostics[0].message).toMatch(/uint8/);
+});
+
+// Reduced from ArrowHelper.setLength in three.js.
+const arrow = (caller: string, later = '0') => `class Arrow {
+    /** @type {number} */ length = 0;
+    /** @type {number} */ headLength = 0;
+    /** @type {number} */ headWidth = 0;
+    /** @param {number} length
+     * @param {number} headLength
+     * @param {number} headWidth
+     * @ensures Object.is(this.headLength, headLength) && Object.is(this.headWidth, headWidth)
+     */
+    setLength(length, headLength = length * 0.2, headWidth = headLength * 0.2) {
+      this.length = length; this.headLength = headLength; this.headWidth = headWidth; return this;
+    }
+    /** @param {number} n
+     * @param {number} first
+     * @param {number} second
+     */
+    swapped(n, first = ${later}, second = n) { this.length = first + second; return this; }
+    /** @param {number} n
+     * @ensures ${caller}
+  }`;
+const head = 'Object.is(this.headLength, n * 0.2)';
+
+test.each([
+  [head + ' && Object.is(this.headWidth, n * 0.2 * 0.2)', 'resize(n) {return this.setLength(n);}'],
+  [head + ' && Object.is(this.headWidth, 1)', 'resize(n) {return this.setLength(n, undefined, 1);}'],
+  ['this.headLength === 0 && this.headWidth === 0', 'resize(n) {return this.setLength(n, 0);}'],
+  ['Object.is(this.headWidth, 0.5 * 0.2)', 'resize(n) {return this.setLength(n, 0.5, undefined);}'],
+])('a callee default reads the parameters to its left: %s', async (post, method) => {
+  expect((await check(arrow(post + ' */\n' + method))).verified).toEqual(['Arrow.setLength', 'Arrow.resize']);
+});
+
+test.each([
+  ['Object.is(this.headLength, n * 0.3)', 'resize(n) {return this.setLength(n);}'],
+  ['Object.is(this.headWidth, n * 0.2)', 'resize(n) {return this.setLength(n);}'],
+  // An explicit zero is an argument, so neither default may replace it.
+  [head, 'resize(n) {return this.setLength(n, 0);}'],
+  ['Object.is(this.headWidth, n * 0.2 * 0.2)', 'resize(n) {return this.setLength(n, undefined, 0);}'],
+])('a dependent default is evaluated, not assumed: %s', async (post, method) => {
+  const report = await check(arrow(post + ' */\n' + method));
+  expect(report.verified).toEqual(['Arrow.setLength']);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+test('a callee default cannot read a later parameter', async () => {
+  const report = await check(arrow('true */\nresize(n) {return this.swapped(n);}', 'second'));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0].message).toBe('Unsupported method parameter default');
 });
 
 test('mixed promotion keeps signed zero and preserves intrinsic evidence', async () => {

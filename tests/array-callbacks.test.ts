@@ -16,6 +16,7 @@ function write(source: string, extension = 'rts') {
 const check = (source: string, extension = 'rts') =>
   verify([write(source, extension)], { numericMode: 'safe-integer' });
 const messages = async (source: string) => (await check(source)).diagnostics.map((d) => d.message);
+const messagesTs = async (source: string) => (await check(source, 'ts')).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
 
 // A small deterministic generator for differential runs.
@@ -242,6 +243,209 @@ test('checks callback obligations at every index', async () => {
   expect((await refined('xs.map((x) => (x + 1) % 256)')).diagnostics).toEqual([]);
 }, 30_000);
 
+test('pure callback blocks preserve control flow and initializer checks', async () => {
+  expect(
+    await messagesTs(`
+    export function f(xs: readonly bigint[]): boolean {
+      return xs.every(x => { const y = x + 1n; if (y > 0n) return true; return y <= 0n; });
+    }`),
+  ).toEqual([]);
+  expect(
+    await messagesTs(`
+    export function f(xs: readonly bigint[]): boolean {
+      return xs.some(x => { const unused = 1n / x; return true; });
+    }`),
+  ).toEqual(['Division by zero']);
+  expect(
+    await messagesTs(`
+    export function f(xs: readonly bigint[]): boolean {
+      return xs.every(x => { if (x === 0n) return true; const y = 1n / x; return y === y; });
+    }`),
+  ).toEqual([]);
+  expect(
+    await messagesTs(`
+    export function f(xs: readonly bigint[]): bigint {
+      return xs.reduce((acc, x) => { const y = x + 1n; if (x > 0n) return acc + y; return acc; }, 0n);
+    }`),
+  ).toEqual([]);
+  for (const method of ['every', 'some', 'findIndex', 'filter', 'map']) {
+    const sort =
+      method === 'map' || method === 'filter' ? 'readonly bigint[]' : method === 'findIndex' ? 'number' : 'boolean';
+    const result = method === 'map' ? 'y' : 'y > 0n';
+    expect(
+      await messagesTs(`export function f(xs: readonly bigint[]): ${sort} {
+      return xs.${method}(x => { const y = x + 1n; if (x > 0n) return ${result}; return ${result}; });
+    }`),
+      method,
+    ).toEqual([]);
+  }
+  expect(
+    await messagesTs(`
+    import { ensures } from '@rattlescript/core';
+    export function f(xs: readonly bigint[]): boolean {
+      ensures((r: boolean) => r); return xs.some(x => { const y = x; return y > 0n; });
+    }`),
+  ).toEqual(['Postcondition failed']);
+  expect(
+    await messagesTs(`
+    export function f(xs: readonly bigint[]): boolean {
+      let n = 0n; return xs.every(x => { n = x; return true; });
+    }`),
+  ).toEqual(['Unsupported statement or write in array callback: n = x']);
+}, 30_000);
+
+test('callback locals evaluate once and do not duplicate the continuation', async () => {
+  const source = `
+    import { ensures, forall } from '@rattlescript/core';
+    export function f(xs: readonly bigint[]): boolean {
+      ensures((r: boolean) => r === forall(0, xs.length, i => xs[i] >= 0n));
+      return xs.every(x => {
+        const a: bigint = x, b = a, c = b, d = c, e = d, f = e, g = f;
+        return g >= 0n;
+      });
+    }`;
+  expect(await messagesTs(source)).toEqual([]);
+  expect(
+    await messagesTs(`export function f(xs: readonly bigint[]): boolean {
+    return xs.every(x => { const a = x, b = a, c = b, d = c, e = d, f = e, g = f, h = 1n / g; return true; });
+  }`),
+  ).toEqual(['Division by zero']);
+  expect(
+    await messagesTs(`export function f(xs: readonly bigint[], __rts_callback_1: bigint): boolean {
+      return xs.every(x => { const a: bigint = x; return a >= __rts_callback_1; });
+    }`),
+  ).toEqual([]);
+}, 30_000);
+
+test('callback local refinements are checked on every reachable element', async () => {
+  const prefix = `import { type uint8, type int, type NormalizedFloat } from '@rattlescript/core';`;
+  expect(
+    await messagesTs(`${prefix}
+    export function f(xs: readonly int[]): boolean {
+      return xs.every(x => { if (x < 0 || x > 255) return true; const y: uint8 = x; return y >= 0; });
+    }`),
+  ).toEqual([]);
+  expect(
+    await messagesTs(`${prefix}
+    export function f(xs: readonly int[]): boolean {
+      return xs.every(x => { const y: uint8 = x; return true; });
+    }`),
+  ).toEqual(['Type invariant failed: uint8']);
+  const unsafeInt = await verify(
+    [
+      write(
+        `${prefix}
+    export function f(xs: readonly number[]): boolean {
+      return xs.every(x => { const y: int = x; return true; });
+    }`,
+        'ts',
+      ),
+    ],
+    { numericMode: 'mixed' },
+  );
+  expect(unsafeInt.diagnostics.map((d) => d.message)).toContain('Conversion to int requires a safe integer');
+  const normalized = await verify(
+    [
+      write(
+        `${prefix}
+    export function f(xs: readonly number[]): boolean {
+      return xs.every(x => { const y: NormalizedFloat = x; return true; });
+    }`,
+        'ts',
+      ),
+    ],
+    { numericMode: 'mixed' },
+  );
+  expect(normalized.diagnostics.map((d) => d.message)).toContain('Type invariant failed: NormalizedFloat');
+  const guardedFloat = await verify(
+    [
+      write(
+        `${prefix}
+      export function f(xs: readonly number[]): boolean {
+        return xs.every(x => { if (!(x >= 0 && x <= 1)) return true; const y: NormalizedFloat = x; return y <= 1; });
+      }`,
+        'ts',
+      ),
+    ],
+    { numericMode: 'mixed' },
+  );
+  expect(guardedFloat.diagnostics).toEqual([]);
+  for (const method of ['some', 'findIndex', 'filter', 'map', 'reduce']) {
+    const sort =
+      method === 'map' || method === 'filter'
+        ? 'readonly int[]'
+        : method === 'findIndex' || method === 'reduce'
+          ? 'int'
+          : 'boolean';
+    const call =
+      method === 'reduce'
+        ? 'xs.reduce((a, x) => { const y: uint8 = x; return a; }, 0)'
+        : `xs.${method}(x => { const y: uint8 = x; return ${method === 'map' ? 'y' : 'true'}; })`;
+    expect(
+      await messagesTs(`${prefix} export function f(xs: readonly int[]): ${sort} { return ${call}; }`),
+      method,
+    ).toContain('Type invariant failed: uint8');
+  }
+}, 30_000);
+
+test('callback blocks reject unsupported control flow and bindings', async () => {
+  const cases: [string, string][] = [
+    ['if (x > 0n) return true;', 'Array callback must return a value on every path'],
+    ['const { length } = xs; return true;', 'Array callback locals need a simple const initializer'],
+    [
+      'const n: string = "x"; return true;',
+      'Array callback locals support only primitive or built-in numeric annotations',
+    ],
+    ['const n = "x"; return true;', 'Array callback locals must be numeric or boolean'],
+    ['const xs = 1n; return true;', 'Array callback locals cannot shadow an outer binding'],
+    ['let y = x; return true;', 'Array callbacks support only const declarations, if statements and returns'],
+    ['while (x > 0n) {} return true;', 'Array callbacks support only const declarations, if statements and returns'],
+    ['if (x > 0n) return true; else return 1n;', 'Expected boolean, got bigint'],
+    [Array(9).fill('if (x > 0n) return true;').join(' ') + ' return false;', 'Array callback has too many branches'],
+  ];
+  for (const [body, message] of cases) {
+    expect(
+      await messagesTs(`export function f(xs: readonly bigint[]): boolean {
+      return xs.every(x => { ${body} });
+    }`),
+      body,
+    ).toEqual([message]);
+  }
+}, 30_000);
+
+test('callback branches combine integer and floating results', async () => {
+  const file = write(
+    `
+    import { type float64 } from '@rattlescript/core';
+    export function f(xs: readonly float64[]): readonly float64[] {
+      return xs.map(x => { if (x > 0) return 1; else return x; });
+    }`,
+    'ts',
+  );
+  const report = await verify([file], { numericMode: 'mixed' });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['f']);
+});
+
+test('callback locals preserve typed boolean conditions and branch scope', async () => {
+  const file = write(
+    `
+    import { ensures } from '@rattlescript/core';
+    export function f(xs: readonly number[]): boolean {
+      ensures((r: boolean) => r === xs.every(x => x >= 0));
+      return xs.every(x => {
+        const ok: boolean = x >= 0;
+        if (ok) { const value: number = x; return value >= 0; }
+        else { const value: number = x; return value >= 0; }
+      });
+    }`,
+    'ts',
+  );
+  const report = await verify([file], { numericMode: 'safe-integer' });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['f']);
+});
+
 test('rejects callbacks outside the pure inline subset', async () => {
   const cases: [string, string][] = [
     ['xs.every(pos)', 'Expected every((x) => e) or every((x, i) => e) with one inline arrow and no thisArg'],
@@ -257,10 +461,7 @@ test('rejects callbacks outside the pure inline subset', async () => {
       'xs.some(function (x) { return x > 0; })',
       'Expected some((x) => e) or some((x, i) => e) with one inline arrow and no thisArg',
     ],
-    [
-      'xs.every(x => { const y = x; return y > 0; })',
-      'Expected an arrow callback with an expression body or { return e; }',
-    ],
+    ['xs.every(x => { const y = x; return y > 0; })', ''],
     ['xs.every(x => pos(x))', 'Array callbacks can only call specification functions in contracts'],
     ['xs.every(xs => xs > 0)', 'Callback parameters cannot shadow a binding'],
     [
