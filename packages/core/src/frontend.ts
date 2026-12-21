@@ -2246,6 +2246,23 @@ function lowerBody(
       );
       expr = convert(value, sort, update);
     }
+    if (
+      expr.kind === 'convert' &&
+      expr.target === 'number' &&
+      ts.isVariableDeclaration(binding) &&
+      !binding.type &&
+      !ts.getJSDocType(binding) &&
+      binding.initializer &&
+      ts.isNumericLiteral(binding.initializer)
+    ) {
+      const suggestion = /\.[cm]?jsx?$/.test(binding.getSourceFile().fileName)
+        ? `annotate ${left.text} as float64`
+        : `use let ${left.text}: float64 = ${binding.initializer.getText()}`;
+      expr = {
+        ...expr,
+        message: `Conversion to int requires a safe integer. ${left.text} was inferred as int from its initializer; ${suggestion} if it should hold floating-point values`,
+      };
+    }
     return write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
   }
 
