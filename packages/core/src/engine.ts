@@ -764,15 +764,38 @@ class Execution {
           source.sort === 'float64' ? source.z : (source.original ?? fp.promote(source.z, source.negativeZero));
         if (e.target === 'number') {
           if (source.sort === 'float64' && source.integer) return source.integer;
+          const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
+          const guard =
+            product &&
+            product.factor.z.ge(0).and(product.factor.z.le(1)).and(safe(product.bound.z)).and(product.bound.z.ge(0));
+          let projected = this.project(value);
+          if (product && guard) {
+            // RNE multiplication is monotone: 0 <= t <= 1 and a safe
+            // nonnegative integer n imply 0 <= floor(t*n) <= n. The fresh
+            // integer over-approximates that result; all other inputs retain
+            // the exact floating-point projection and conversion check.
+            const abstract = this.ctx.Int.const('#floorProduct' + this.fresh++);
+            this.queries.push({
+              assume: path.and(guard).implies(
+                abstract
+                  .ge(0)
+                  .and(abstract.le(product.bound.z))
+                  .and(product.factor.z.isZero().or(product.bound.z.eq(0)).implies(abstract.eq(0))),
+              ),
+            });
+            projected = this.ctx.If(guard, abstract, projected);
+          }
           this.queries.push({
             loc,
             message: e.message ?? 'Conversion to int requires a safe integer',
-            formula: path.and(fp.classify('isSafeInteger', fp.floating(value)).not()),
+            formula: path
+              .and(guard ? guard.not() : this.ctx.Bool.val(true))
+              .and(fp.classify('isSafeInteger', fp.floating(value)).not()),
           });
           return {
             sort: 'number',
             original: value,
-            z: this.project(value),
+            z: projected,
             negativeZero: value.isZero().and(value.isNegative()),
           };
         }
@@ -973,6 +996,10 @@ class Execution {
             result.finiteCondition = b.integer.z.neq(0);
             result.nanCondition = a.integer.z.eq(0).and(b.integer.z.eq(0));
           }
+          if (result && e.op === '*') {
+            if (b.integer) result.product = { factor: a, bound: b.integer };
+            else if (a.integer) result.product = { factor: b, bound: a.integer };
+          }
           if (result) return result;
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
@@ -1136,7 +1163,9 @@ class Execution {
               atMostOneOrNaN: terms[0].atLeastMinusOneOrNaN && terms[0].atMostOneOrNaN,
               nanCondition: fp.classify('isNaN', terms[0]),
             };
-          return fp.floating(value);
+          const result = fp.floating(value);
+          if (e.method === 'floor' && terms[0].product) result.floorProduct = terms[0].product;
+          return result;
         }
         const integers = terms.map((term) => {
           if (term.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');

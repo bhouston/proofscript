@@ -1,0 +1,153 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattle-float-product-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+async function check(body: string) {
+  const file = join(dir, `input${count++}.ts`);
+  writeFileSync(
+    file,
+    `import { ensures, requires, invariant, type int, type float64 } from '@rattlescript/core';\n${body}`,
+  );
+  return verify([file], { numericMode: 'mixed' });
+}
+
+test('floor of a normalized floating product stays in the integer range', async () => {
+  const report = await check(`
+    export function index(t: number, n: int): int {
+      requires(0 <= t && t <= 1 && n >= 0 && n < 1000);
+      ensures((r: int) => r >= 0 && r <= n);
+      return Math.floor(t * n);
+    }`);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['index']);
+  const bad = await check(`export function wrong(t: number, n: int): float64 {
+    requires(t === 1 && n === 10);
+    ensures((r: float64) => r === 0);
+    const index: int = Math.floor(t * n);
+    const widened: float64 = index;
+    return widened;
+  }`);
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+}, 30_000);
+
+test.each([
+  ['2', '10', 'r <= 10'],
+  ['-0.5', '10', 'r >= 0'],
+  ['0.5', '-10', 'r >= 0'],
+])(
+  'does not extend the bound to t=%s, n=%s',
+  async (t, n, claim) => {
+    const report = await check(`export function invalid(n: int): int {
+    requires(n === ${n}); ensures((r: int) => ${claim}); return Math.floor(${t} * n);
+  }`);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+  },
+  30_000,
+);
+
+test.each(['NaN', 'Infinity', '-Infinity'])(
+  'rejects narrowing the product of %s',
+  async (value) => {
+    const report = await check(
+      `export function invalid(n: int): int { requires(n === 1); return Math.floor(${value} * n); }`,
+    );
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toContain('Conversion to int requires a safe integer');
+  },
+  30_000,
+);
+
+test.each([
+  ['-0', '1', '-0'],
+  ['0', '1', '0'],
+  ['0', '-0', '-0'],
+  ['-0', '-0', '0'],
+])(
+  'preserves the zero sign for t=%s and n=%s',
+  async (t, n, result) => {
+    const report = await check(`export function signedZero(t: number, n: int): int {
+    requires(Object.is(t, ${t}) && Object.is(n, ${n}));
+    ensures((r: int) => Object.is(r, ${result})); return Math.floor(t * n);
+  }`);
+    expect(report.diagnostics).toEqual([]);
+    expect(report.verified).toEqual(['signedZero']);
+  },
+  30_000,
+);
+
+test('does not prove stronger claims from the bounded abstraction', async () => {
+  const report = await check(`export function invalid(t: number, n: int): int {
+    requires(t === 1 && n === 10);
+    ensures((r: int) => r === 0);
+    return Math.floor(t * n);
+  }`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+}, 30_000);
+
+test('supports the complete nonnegative safe-integer interval and either factor order', async () => {
+  const report = await check(`export function index(t: number, n: int): int {
+    requires(0 <= t && t <= 1 && n >= 0);
+    ensures((r: int) => 0 <= r && r <= n);
+    return Math.floor(n * t);
+  }`);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['index']);
+}, 30_000);
+
+test('the guarded bound handles positive subnormals and both zero signs', async () => {
+  const report = await check(`export function index(n: int): int {
+    requires(n >= 0); ensures((r: int) => r >= 0 && r <= n);
+    return Math.floor(5e-324 * n);
+  }`);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['index']);
+}, 30_000);
+
+test('an integer result can be promoted back to float without changing its bounds', async () => {
+  const report = await check(`export function index(t: number, n: int): float64 {
+    requires(0 <= t && t <= 1 && n >= 0);
+    ensures((r: float64) => 0 <= r && r <= n);
+    const index: int = Math.floor(t * n);
+    const widened: float64 = index;
+    return widened;
+  }`);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['index']);
+}, 30_000);
+
+test('a repeated bounded product preserves a loop invariant', async () => {
+  const report = await check(`export function index(t: number, n: int): int {
+    requires(0 <= t && t <= 1 && n >= 0);
+    ensures((r: int) => 0 <= r && r <= n);
+    let result: int = 0;
+    for (let i: int = 0; i < 2; i++) {
+      invariant(i >= 0 && i <= 2 && result >= 0 && result <= n);
+      result = Math.floor(t * n);
+    }
+    return result;
+  }`);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['index']);
+}, 30_000);
+
+test('quantified callbacks do not prove a false bound outside the guarded domain', async () => {
+  const report = await check(`export function invalid(xs: readonly number[], n: int): boolean {
+    requires(xs.length > 0 && xs[0] === 2 && n === 1);
+    ensures((r: boolean) => r);
+    return xs.every(x => { const k: int = Math.floor(x * n); return k <= 1; });
+  }`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringMatching(
+      /^((Inconclusive solver result for )?Conversion to int requires a safe integer|Postcondition failed)$/,
+    ),
+  ]);
+}, 30_000);
