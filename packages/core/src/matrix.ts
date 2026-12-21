@@ -1,41 +1,36 @@
 import { validArrayLength, validMatrixIndex, validLoopCount } from './verified-es.js';
 import ts from 'typescript';
 import type { Aliases } from './alias.js';
+import { isNumberArray } from './methods.js';
 
 // A top-level width precondition describes a stable, dense, writable ordinary
-// number array. Represent its cells as fields of the array, not of its owner:
+// number array: an `Array<number>` parameter, or an owner's field not declared
+// as anything but `Array<number>` (the caller decides via `isStorage`). The
+// field name itself carries no meaning. Represent its cells as fields of the array, not of its owner:
 // distinct input objects can share the very same array.
 export class MatrixStorage {
   private widths = new Map<string, number>();
   private arrayParams = new Set<string>();
   private offsets = new Map<string, number>();
+  private fields = new Map<string, string>();
 
   constructor(params: ts.NodeArray<ts.ParameterDeclaration>) {
-    for (const param of params) {
-      const type = ts.getJSDocType(param);
-      if (
-        type &&
-        ts.isTypeReferenceNode(type) &&
-        type.typeName.getText() === 'Array' &&
-        type.typeArguments?.length === 1 &&
-        type.typeArguments[0]?.kind === ts.SyntaxKind.NumberKeyword
-      )
-        this.arrayParams.add(param.name.getText());
-    }
+    for (const param of params) if (isNumberArray(ts.getJSDocType(param))) this.arrayParams.add(param.name.getText());
   }
 
   isArray(root: string) {
     return this.arrayParams.has(root);
   }
 
-  declare(predicate: ts.Expression, objects: Set<string>) {
+  // Returns whether the predicate declared matrix storage.
+  declare(predicate: ts.Expression, objects: Set<string>, isStorage: (owner: string, field: string) => boolean) {
     while (ts.isParenthesizedExpression(predicate)) predicate = predicate.expression;
     if (!ts.isBinaryExpression(predicate) || predicate.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken)
-      return;
+      return false;
     const { left, right } = predicate;
     if (ts.isIdentifier(left) && ts.isNumericLiteral(right) && Number.isSafeInteger(Number(right.text))) {
       this.offsets.set(left.text, Number(right.text));
-      return;
+      return false;
     }
     if (
       !ts.isPropertyAccessExpression(left) ||
@@ -43,24 +38,39 @@ export class MatrixStorage {
       left.name.text !== 'length' ||
       !ts.isNumericLiteral(right)
     )
-      return;
+      return false;
     const base = left.expression;
     let owner: string;
     if (ts.isIdentifier(base) && this.arrayParams.has(base.text)) owner = base.text;
-    else if (ts.isPropertyAccessExpression(base) && !base.questionDotToken && base.name.text === 'elements')
+    else if (
+      ts.isPropertyAccessExpression(base) &&
+      !base.questionDotToken &&
+      objects.has(base.expression.getText()) &&
+      isStorage(base.expression.getText(), base.name.text)
+    ) {
       owner = base.expression.getText();
-    else return;
-    if (!objects.has(owner)) return;
+      if (this.fields.has(owner) && this.fields.get(owner) !== base.name.text)
+        throw new Error('Conflicting matrix storage fields');
+      this.fields.set(owner, base.name.text);
+    } else return false;
+    if (!objects.has(owner)) return false;
     const width = Number(right.text);
     if (!validArrayLength(width, false)) throw new Error('Expected a positive JavaScript array length');
     if (this.widths.has(owner) && this.widths.get(owner) !== width) throw new Error('Conflicting elements lengths');
     this.widths.set(owner, width);
+    return true;
   }
 
-  storage(owner: string) {
+  // The declared storage field of an owner, if any.
+  field(owner: string) {
+    return this.fields.get(owner);
+  }
+
+  storage(owner: string, field = this.fields.get(owner)) {
     const width = this.widths.get(owner);
-    const root = this.arrayParams.has(owner) ? owner : owner + '$elements';
-    if (!width) throw new Error('Expected @requires ' + root.replaceAll('$', '.') + '.length === N');
+    const root = this.arrayParams.has(owner) ? owner : owner + '$' + field;
+    if (!width || (!this.arrayParams.has(owner) && field !== this.fields.get(owner)))
+      throw new Error('Expected @requires ' + root.replaceAll('$', '.') + '.length === N');
     return { root, width };
   }
 

@@ -13,7 +13,15 @@ import { MatrixStorage, unrollLoop } from './matrix.js';
 import { ObjectArrays } from './object-arrays.js';
 import { Scratch } from './scratch.js';
 import { Aliases } from './alias.js';
-import { hasMethodCall, Methods, scalarDefault, overloadDefault, namedType, type ClassRef } from './methods.js';
+import {
+  hasMethodCall,
+  isNumberArray,
+  Methods,
+  scalarDefault,
+  overloadDefault,
+  namedType,
+  type ClassRef,
+} from './methods.js';
 import type { Diagnostic } from './ir.js';
 
 export type Piece = {
@@ -264,7 +272,8 @@ export function mutationSource(
     if (ref.width && key === 'length') return String(ref.width);
     if (ref.width && !/^\d+$/.test(key)) throw new Error('Unsupported matrix storage property');
     if (ref.type?.record && !ref.type.record.has(key)) throw new Error('Undeclared numeric record field ' + key);
-    if (key === 'elements') return matrix.storage(ref.root);
+    if (matrix.field(ref.root) === key || (ref.type && methods.numberArray(ref.type, key)))
+      return matrix.storage(ref.root, key);
     // Resolve declared object members of the enclosing class lazily. This
     // keeps nested vectors distinct from their numeric coordinates.
     if (ref.type) {
@@ -519,10 +528,15 @@ export function mutationSource(
 
   function cell(left: ts.ElementAccessExpression, env: Scope) {
     const receiver = env.get('this') as Reference;
-    const self = reference(left.expression, env);
+    const self = expression(left.expression, env, 'body');
+    // An undeclared field without a width precondition reads as a plain number.
+    if (typeof self === 'string' && ts.isPropertyAccessExpression(left.expression))
+      throw new Error('Expected @requires ' + left.expression.getText() + '.length === N');
+    if (typeof self === 'string' || self instanceof StringToken) throw new Error('Expected a named object receiver');
     accesses?.unsupported();
     const key = matrix.index(left, self.width, env);
-    if (!matrix.isArray(self.root) && self.root !== matrix.storage(receiver.root).root)
+    const storage = matrix.field(receiver.root) && matrix.storage(receiver.root).root;
+    if (!matrix.isArray(self.root) && self.root !== storage)
       throw new Error('Only receiver matrix and numeric output array writes are supported');
     return { self, key };
   }
@@ -976,6 +990,13 @@ export function mutationSource(
 
   try {
     for (const obj of scope.values()) if (typeof obj !== 'string' && !(obj instanceof StringToken)) remember(obj);
+    const isStorage = (owner: string, field: string) => {
+      const ref = scope.get(owner);
+      if (typeof ref !== 'object' || ref instanceof StringToken) return false;
+      // Storage is any field not declared as something other than Array<number>.
+      const type = ref.type && methods.fieldTypeNode(ref.type, field);
+      return !type || isNumberArray(type);
+    };
     // Resolve widths first so that cell constraints can precede shape declarations.
     const predicates = new Map<ts.JSDocTag, ts.Expression>();
     for (const tag of tags) {
@@ -999,8 +1020,7 @@ export function mutationSource(
           absent.add(field);
           continue;
         }
-        matrix.declare(predicate, objects);
-        arrays.declare(predicate, objects);
+        if (!matrix.declare(predicate, objects, isStorage)) arrays.declare(predicate, objects);
         predicates.set(tag, predicate);
       } else if (tag.tagName.text !== 'ensures' && tag.tagName.text !== 'snapshot')
         throw new Error('Unsupported method contract');

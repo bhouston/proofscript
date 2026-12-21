@@ -34,7 +34,7 @@ function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined
       field.modifiers?.length ||
       field.type?.kind !== ts.SyntaxKind.NumberKeyword ||
       record.has(field.name.text) ||
-      ['elements', '__proto__'].includes(field.name.text)
+      field.name.text === '__proto__'
     )
       return;
     record.add(field.name.text);
@@ -71,6 +71,16 @@ export function inert(node: ts.Node) {
         !(m.name && ts.isComputedPropertyName(m.name)) &&
         !(ts.canHaveDecorators(m) && ts.getDecorators(m)),
     )
+  );
+}
+
+export function isNumberArray(type: ts.TypeNode | undefined) {
+  return (
+    !!type &&
+    ts.isTypeReferenceNode(type) &&
+    type.typeName.getText() === 'Array' &&
+    type.typeArguments?.length === 1 &&
+    type.typeArguments[0]?.kind === ts.SyntaxKind.NumberKeyword
   );
 }
 
@@ -274,6 +284,15 @@ export class Methods {
   // Only explicitly typed object fields can be receivers. Bare numeric
   // coordinates continue to use the ordinary stable-field model.
   field(type: ClassRef, key: string) {
+    return fieldType(this.fieldTypeNode(type, key));
+  }
+
+  // A field declared `@type {Array<number>}` is dense numeric storage.
+  numberArray(type: ClassRef, key: string) {
+    return isNumberArray(this.fieldTypeNode(type, key));
+  }
+
+  fieldTypeNode(type: ClassRef, key: string): ts.TypeNode | undefined {
     const cls = this.classDeclaration(type);
     if (!cls) return;
     for (const m of cls.members) {
@@ -282,7 +301,7 @@ export class Methods {
         !m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.StaticKeyword) &&
         m.name.getText() === key
       )
-        return fieldType(ts.getJSDocType(m));
+        return ts.getJSDocType(m);
       if (!ts.isConstructorDeclaration(m)) continue;
       for (const s of m.body?.statements ?? []) {
         if (
@@ -312,7 +331,7 @@ export class Methods {
             entry.initializer.properties.filter((p) => p.name?.getText() === 'value').length !== 1
           )
             throw new Error('Expected an unambiguous data descriptor for ' + key);
-          return fieldType(ts.getJSDocType(entry));
+          return ts.getJSDocType(entry);
         }
         if (
           !ts.isExpressionStatement(s) ||
@@ -320,7 +339,7 @@ export class Methods {
           s.expression.left.getText() !== 'this.' + key
         )
           continue;
-        return fieldType(ts.getJSDocType(s) ?? ts.getJSDocType(s.expression));
+        return ts.getJSDocType(s) ?? ts.getJSDocType(s.expression);
       }
     }
   }
