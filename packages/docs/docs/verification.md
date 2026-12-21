@@ -10,7 +10,7 @@ The [parser](https://github.com/bhouston/rattlescript/blob/main/packages/core/sr
 - Readonly arrays support `.length`, indexed reads and [inline array callbacks](rts.md#check-array-callbacks): `every`, `some`, `findIndex`, `map` and `filter` with a pure arrow `(x) => e` or `(x, i) => e`, and [`reduce`](rts.md#fold-an-array-with-reduce) with an explicit initial value and optional fold invariants. Each callback obligation, such as overflow, division or an index bound, is checked for every element, even after the point where `some` or `findIndex` would stop. A reducer's obligations are checked from every accumulator its invariants allow. Functions can return a `readonly` array built by `map`, `filter`, a dense literal or another array result. `find`, `reduceRight`, `reduce` without an initial value, function references, `thisArg` and extra callback parameters are rejected.
 - Arrays must be dense and stable, with elements of the declared type. External callers must validate inputs and honor preconditions. A plain `.d.ts` signature does not enforce these obligations.
 - A successful check establishes only the stated properties and built-in obligations under these assumptions. Some diagnostics describe possible states allowed by a weak invariant or library contract. Such states may be unreachable at runtime.
-- Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. The default main solver budget is three seconds per query or ten seconds in isolated mode. The Node API accepts a positive integer `queryTimeoutMs` up to 2147483647. Self-verification allows 60 seconds per main query for expensive floating-point proofs. The engine limits each function to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
+- Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. Unsupported syntax inside one function is reported at that function, and the other functions in the module are still checked. The unsupported function is never verified, and a caller that relies on it, including any member of its mutual recursion group, fails with `Unverified callee`. Interfaces, plain type aliases and classes without static initializers, static blocks, `extends`, decorators or computed member names are reported and skipped in the same way. Other unsupported top-level statements, imports, refinement aliases, duplicate functions, TypeScript errors, parse and JSDoc projection errors still reject the whole module and every module connected to it by relative imports. Pass `--fail-fast` to `check` or `build`, or set `{ failFast: true }` in the API, to reject the whole module at the first unsupported function instead. `build` never writes output while any diagnostic remains. The default main solver budget is three seconds per query or ten seconds in isolated mode. The Node API accepts a positive integer `queryTimeoutMs` up to 2147483647. Self-verification allows 60 seconds per main query for expensive floating-point proofs. The engine limits each function to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers. Actual stack, time and memory limits are outside the model.
 
 ## What you still have to trust
 
@@ -48,11 +48,33 @@ The check also covers safe integer limits, the lower bound used for signed remai
 
 ## Check an async task
 
-`verifyAsync` enumerates interleavings for one plain async JavaScript function. This separate API checks a restricted protocol without executing source. The regular file checker still requires synchronous functions.
+`verifyAsync` checks one async function against a fixed protocol of recognized helper calls (`acquire`, `release`, `read`, `write`, `assert`, `await pause()` and buffer `transfer`, `detach` and `slice(0)`) and returns `unsupported` for anything else. It is not a general async verifier. Within the protocol it enumerates every interleaving at each suspension without executing source. The regular file checker still requires synchronous functions.
 
 ```js
 import { verifyAsync } from '@rattlescript/core';
 
+// Covered: recognized helpers only. Reports verified.
+verifyAsync(`async function save(signal) {
+  acquire();
+  try {
+    await pause();
+    if (signal.aborted) return;
+    write();
+  } finally {
+    release();
+  }
+}`);
+
+// Not covered: any other awaited call. Reports unsupported ("Expected await pause()").
+verifyAsync(`async function save(signal) {
+  await fetch('/api');
+  write();
+}`);
+```
+
+A larger example:
+
+```js
 const report = verifyAsync(`async function publish(signal, state, buffer) {
   if (signal.aborted) return;
   const ready = state.ready;
@@ -104,7 +126,7 @@ This comparison draws on the [Rattle guide](https://github.com/anthropics/rattle
 | Handwritten proofs and independent checking | AnTT proofs and kernel checking                        | **Partial**. [Lemmas](rts.md#reuse-a-proof-in-a-native-module) and [linear proof replay](api.md#save-and-replay-a-linear-proof) cover selected obligations. Replay checks premises and weights independently. Z3 still checks feasibility.                        |
 | Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler         | **No**. RattleScript trusts the frontend, emitter and runtime. Rattle's backend theorem also has assumptions, including restrictions on foreign code.                                                                                                             |
 
-Two dedicated APIs check control flow beyond ordinary synchronous contracts. [`verifyCleanup`](https://github.com/bhouston/rattlescript/blob/main/tests/cleanup.test.ts) checks a single resource across normal exits, throws and finalizers. [`verifyAsync`](#check-an-async-task) considers interference at explicit suspension points. Neither establishes an ownership guarantee for arbitrary callbacks.
+Two dedicated APIs check control flow beyond ordinary synchronous contracts. [`verifyCleanup`](https://github.com/bhouston/rattlescript/blob/main/tests/cleanup.test.ts) checks a synchronous body that calls only `acquire()`, `use()` and `release()` for a single resource across normal exits, throws and finalizers; any other statement is unsupported. [`verifyAsync`](#check-an-async-task) considers interference at explicit suspension points. Neither establishes an ownership guarantee for arbitrary callbacks.
 
 ### An example from Three.js
 

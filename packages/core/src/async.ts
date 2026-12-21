@@ -40,7 +40,16 @@ const names = ['signal', 'state', 'buffer'];
 const actions = ['acquire', 'release', 'read', 'transfer', 'detach', 'write', 'assert', 'pause'];
 const describe = (s: State) => `aborted=${s.aborted}, ready=${s.ready}, detached=${s.detached}`;
 
-/** Exhaustive, bounded run-to-completion model for one async JavaScript function. */
+/**
+ * Check one async function against a fixed cancellation and ownership protocol.
+ *
+ * This is not a general async verifier. The function may only take `signal`,
+ * `state` and `buffer` parameters and call the recognized helpers `acquire`,
+ * `release`, `read`, `write`, `assert`, `await pause()` and the buffer
+ * operations `transfer`, `detach` and `slice(0)`. Any other call, loop or
+ * catch returns `unsupported`. Within that protocol it explores every
+ * interleaving at each `await pause()`, within a bounded budget.
+ */
 export function verifyAsync(source: string, options: AsyncOptions = {}): AsyncReport {
   const file = ts.createSourceFile('task.js', source, ts.ScriptTarget.ES2022, true);
   const diagnostics: AsyncReport['diagnostics'] = [];
