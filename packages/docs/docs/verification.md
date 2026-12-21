@@ -106,7 +106,7 @@ For the detailed comparison and executable examples, see the [Rattle capability 
 
 ## Explore aliases at runtime
 
-Run `rattlescript explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs` only on **trusted code**. The command imports and executes the fixture in Node. See `packages/three/scripts/box3-aliases.mjs` for a complete example. The JSON report records concrete runtime checks, independently of abstract witnesses from `check`. Exit 1 indicates a failed predicate. Replay with `node --test regression.mjs`. Keep the fixture alongside its generated tests.
+Run `rts explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs` only on **trusted code**. The command imports and executes the fixture in Node. See `packages/three/scripts/box3-aliases.mjs` for a complete example. The JSON report records concrete runtime checks, independently of abstract witnesses from `check`. Exit 1 indicates a failed predicate. Replay with `node --test regression.mjs`. Keep the fixture alongside its generated tests.
 
 Export synchronous functions from the fixture. Return a new deterministic graph of named receiver and argument roots from `create()`. Put inputs before output targets. Supply a pure boolean `requires(roots)` for disjointness, input ranges and other preconditions, including any JSDoc restrictions. Use `snapshot(roots)` to copy relevant entry values, `invoke(roots)` to call the implementation and `check(before, roots, result)` to return one boolean property. Exceptions abort the run.
 

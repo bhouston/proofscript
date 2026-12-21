@@ -15,7 +15,7 @@ extendMatchers();
 
 // Exercise the same parser and handlers without starting a solver process per invocation.
 const cli = commandLine({
-  command: ['rattlescript'],
+  command: ['rts'],
   async run({ command, io }) {
     const exitCode = process.exitCode;
     const log = vi.spyOn(console, 'log').mockImplementation((...args) => io.stdout.write(format(...args) + '\n'));
@@ -130,7 +130,7 @@ test('writes an OpenCLI document for the registered commands', async () => {
   await dir.create();
   const file = join(dir.path, 'spec.json');
   expect(await cli.run(['__opencli', '--out', file])).toSucceed();
-  expect(JSON.parse(readFileSync(file, 'utf8')).commands).toHaveProperty('rattlescript check');
+  expect(JSON.parse(readFileSync(file, 'utf8')).commands).toHaveProperty('rts check');
 });
 
 test.each(['explore-aliases', 'explore-numerics'])('%s writes portable tests only on failure', async (name) => {

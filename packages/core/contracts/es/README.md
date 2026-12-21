@@ -3,7 +3,7 @@
 Load the [ES pack](index.d.ts) when checking code that uses the supported JavaScript built-ins.
 
 ```sh
-pnpm check --contracts es examples/platform/es.rts examples/platform/pixel.rts
+pnpm rts check --contracts es examples/platform/es.rts examples/platform/pixel.rts
 ```
 
 The [audio example](../../../../examples/platform/es.rts) reads the last two bytes of a view. Its precondition establishes that both bytes exist. The signed read produces a value between −32,768 and 32,767, then the function limits the sample to the requested peak.
