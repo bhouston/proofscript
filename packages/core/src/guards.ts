@@ -1,7 +1,7 @@
 import { errorChecks } from './error-budget.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { isArray, type Diagnostic, type Expr, type Fn, type Location, type Shape } from './ir.js';
+import { isArray, isCollection, type Diagnostic, type Expr, type Fn, type Location, type Shape } from './ir.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
@@ -115,7 +115,10 @@ export function guardExports(javascript: string, functions: Fn[], parsed: Parsed
     const inputs = [...new Set(fn.params.map((p) => p.name.split('.')[0]!))];
     if (
       fn.params.some(
-        (p) => p.range || (p.name.includes('.') && !fn.records?.some((r) => p.name.startsWith(r.name + '.'))),
+        (p) =>
+          p.range ||
+          isCollection(p.sort) ||
+          (p.name.includes('.') && !fn.records?.some((r) => p.name.startsWith(r.name + '.'))),
       ) ||
       node.parameters.length !== inputs.length ||
       inputs.some((name, i) => name !== node.parameters[i].name.getText())

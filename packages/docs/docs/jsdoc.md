@@ -98,6 +98,20 @@ for (const [i, x] of xs.entries()) {
 return kept;
 ```
 
+A `ReadonlyMap` or `ReadonlySet` parameter supports [the Map and Set subset](rts.md#use-map-and-set). Since JavaScript has no non-null assertion, read values with a fallback, as in [stock.js](https://github.com/bhouston/rattlescript/blob/main/examples/stock.js):
+
+```js
+/**
+ * @param {ReadonlyMap<string, int>} counts
+ * @param {string} item
+ * @returns {int}
+ * @ensures counts.has(item) || result === 0
+ */
+export function stockOrZero(counts, item) {
+  return counts.get(item) ?? 0;
+}
+```
+
 ## Check array callbacks
 
 JSDoc contracts and function bodies can use `every`, `some`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks). Write fold invariants with the imported `invariant(...)` helper at the start of a block-bodied reducer. Declare an array result with `@returns {readonly int[]}`. In [curve.js](https://github.com/bhouston/rattlescript/blob/main/examples/curve.js),

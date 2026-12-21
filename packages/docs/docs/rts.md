@@ -337,6 +337,38 @@ The checker treats the local as a fresh array with its own length. `push(a, b)` 
 - The array cannot escape while it can still change. Read it with `.length`, indexing, array callbacks, `for...of` and specification or lemma calls, and return it. Assigning it to another binding, passing it to an executable function, reassigning it and using the result of `push` are rejected.
 - Only `push` and `r[i] = e` change the array. Other methods such as `pop`, compound assignment to an element and spread arguments are rejected. Array parameters stay readonly because the caller could hold another reference.
 
+### Use Map and Set
+
+Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`. In [inventory.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/inventory.rts), `stock` requires the item to be present and `distinct` counts different values.
+
+```text
+export function stock(counts: ReadonlyMap<string, int>, item: string): int
+  requires counts.has(item);
+  ensures result === counts.get(item)!;
+{
+  return counts.get(item)!;
+}
+
+export function distinct(xs: readonly number[]): int
+  ensures 0 <= result && result <= xs.length;
+{
+  const seen = new Set<number>();
+  for (const [i, x] of xs.entries())
+    invariant seen.size <= i;
+  {
+    seen.add(x);
+  }
+  return seen.size;
+}
+```
+
+The checker models a collection as the set of keys present, a value for each key and the size. Keys compare by SameValueZero like JavaScript: `NaN` matches `NaN`, and `0` matches `-0`. Setting a key that is already present keeps the size, and deleting a missing key does nothing. The size is zero exactly when no key is present. Other counting facts, such as two different present keys implying a size of at least two, are not known.
+
+- `get` returns `undefined` for a missing key. Write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`), or `m.get(k) ?? fallback`. A bare `m.get(k)` is rejected. JavaScript has no `!`, so use `??` there.
+- Iteration is rejected because insertion order is not modeled. This includes `for...of`, `forEach`, `keys`, `values` and `entries`.
+- Parameters must be `ReadonlyMap` or `ReadonlySet`, because the caller may hold another reference. A local cannot be aliased, reassigned, created from an iterable or returned. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
+- Object keys are rejected because they compare by identity. Engine limits on the number of entries are outside the model.
+
 ### Leave or skip an iteration with break and continue
 
 An unlabeled `break` or `continue` applies to the innermost `while`, counted `for` or `for...of` loop.
