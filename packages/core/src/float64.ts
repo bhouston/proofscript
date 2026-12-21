@@ -14,6 +14,10 @@ export interface FloatTerm {
   scaled?: { base: IntegerTerm; exponent: number };
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
   binary32?: boolean;
+  /** A product of a floating factor and a safe-integer term. */
+  product?: { factor: FloatTerm; bound: IntegerTerm };
+  /** Math.floor applied to such a product. */
+  floorProduct?: { factor: FloatTerm; bound: IntegerTerm };
 }
 
 export function floating(z: FP): FloatTerm {

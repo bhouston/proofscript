@@ -21,8 +21,8 @@ test.each([
     'Expected bigint, number, boolean or string, found a mutable array. Use readonly number[] or readonly bigint[]',
   ],
   [
-    fn('readonly string[]', 'number', 'result >= 0', 'return 0;'),
-    'Expected bigint, number, boolean or string, found an array. Array parameters need bigint or number elements',
+    fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
+    'Expected bigint, number, boolean or string, found an array. Array parameters need numeric, boolean or string elements',
   ],
   [fn('string', 'string', 'result.length >= 0', 'return x.toUpperCase();'), 'String method toUpperCase is unsupported'],
   [

@@ -18,9 +18,16 @@ export type StringMethod =
   | 'test'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
-export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]';
+export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]' | 'string[]' | 'boolean[]';
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
-  return sort === 'bigint[]' || sort === 'number[]' || sort === 'float64[]' || sort === 'float32[]';
+  return (
+    sort === 'bigint[]' ||
+    sort === 'number[]' ||
+    sort === 'float64[]' ||
+    sort === 'float32[]' ||
+    sort === 'string[]' ||
+    sort === 'boolean[]'
+  );
 }
 
 // A JS Map or Set with scalar keys compared by SameValueZero. Parameters are
@@ -75,6 +82,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'unary'; op: string; operand: Expr }
   | { kind: 'conditional'; test: Expr; yes: Expr; else: Expr }
+  // Evaluate the initializer once, then evaluate the body in its extended scope.
+  | { kind: 'binding'; name: string; value: Expr; body: Expr; check?: { expr: Expr; refinement: string } }
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
   | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod }

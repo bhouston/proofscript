@@ -2,7 +2,7 @@ import { jsdocNumericName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { expandLimits } from './numeric-limits.js';
-import { nullField, absentGuard } from './null-guard.js';
+import { nullField, absentGuard, Nullable, nullLiteral, nullableEquals } from './null-guard.js';
 import type { Accessor } from './accessors.js';
 import { StringToken, stringDefault, literalUnion, isStringType } from './string-tokens.js';
 import { notification, notificationTag, isNotification } from './notifications.js';
@@ -37,11 +37,18 @@ export type Piece = {
   // The string literals of the method. A token equal to an index is that literal.
   literals?: string[];
 };
-type Reference = { root: string; type?: ClassRef; width?: number };
-type Value = string | Reference | StringToken;
-type Scope = Map<string, Value>;
+// `array` marks an ordinary array of unknown length: only its length is modeled.
+type Reference = { root: string; type?: ClassRef; width?: number; array?: true };
+// A nullable field value is compared or stored where it is read. It is never
+// bound to a local, passed as an argument or returned.
+type Bound = string | Reference | StringToken;
+type Value = Bound | Nullable;
+type Scope = Map<string, Bound>;
+
+const notNumber = 'A nullable field is not a number: compare it with === null or === undefined';
 
 function scalar(value: Value) {
+  if (value instanceof Nullable) throw new Error(notNumber);
   if (typeof value !== 'string') throw new Error('Expected a scalar expression');
   return value;
 }
@@ -90,6 +97,7 @@ export function mutationSource(
   const scanBounds = new Map<string, number>();
   const fields = new Set<string>();
   const tokens = new Set<string>();
+  const kinds = new Set<string>();
   const absent = new Set<string>();
   const absentLocal: Reference = { root: '$$absent' };
   const stringInputs = new Set<string>();
@@ -136,7 +144,8 @@ export function mutationSource(
   }
 
   const numericFields = new Map<string, string>();
-  function capture(value: Value, numeric?: string): Value {
+  function capture(value: Value, numeric?: string): Bound {
+    if (value instanceof Nullable) throw new Error(notNumber);
     if (numeric && typeof value !== 'string') throw new Error('Expected a numeric value');
     if (typeof value !== 'string') return value;
     const id = 'local$$' + next++;
@@ -154,7 +163,8 @@ export function mutationSource(
 
   function reference(n: ts.Expression, env: Scope): Reference {
     const value = expression(n, env, 'body');
-    if (typeof value === 'string' || value instanceof StringToken) throw new Error('Expected a named object receiver');
+    if (typeof value === 'string' || value instanceof StringToken || value instanceof Nullable)
+      throw new Error('Expected a named object receiver');
     return value;
   }
 
@@ -169,6 +179,8 @@ export function mutationSource(
     const actuals = args.map((arg) =>
       arg.getText() === 'undefined' ? undefined : capture(expression(arg, env, 'body')),
     );
+    // The syntactic constant is the value the callee observes at run time.
+    const constants = args.map((arg) => matrix.constant(arg, env, true));
     const frame: Scope = new Map([['this', receiver]]);
     for (const [i, p] of target.parameters.entries()) {
       const id = p.name.getText(),
@@ -182,6 +194,7 @@ export function mutationSource(
       )
         throw new Error('Unsupported method parameter default');
       let arg = actuals[i];
+      let constant = constants[i];
       if (arg === undefined) {
         const init =
           p.initializer ??
@@ -190,10 +203,13 @@ export function mutationSource(
             : undefined);
         if (!init) throw new Error('Missing required method argument ' + id);
         arg = capture(expression(init, frame, 'body'));
+        constant = matrix.constant(init, frame, true);
       }
       const numeric = jsdocNumericName(type);
+      if (numeric) arg = capture(arg, numeric);
+      if (typeof arg === 'string') matrix.fix(arg, constant);
       if (numeric) {
-        frame.set(id, capture(arg, numeric));
+        frame.set(id, arg);
         continue;
       }
       const types = ts.isUnionTypeNode(type) ? type.types : [type];
@@ -274,18 +290,84 @@ export function mutationSource(
 
   const domains = new Set<string>();
   const fieldDomain = (ref: Reference, key: string) => ref.type && literalUnion(methods.fieldTypeNode(ref.type, key));
-  function readField(ref: Reference, key: string, before: boolean): Value {
+  // Reference fields hold the object last stored, in program order. Stores are
+  // unconditional, so a read needs no merge. A store through another name that
+  // may be the same object leaves the field ambiguous.
+  const stored: { root: string; key: string; value: Reference }[] = [];
+  function storedReference(root: string, key: string) {
+    for (const write of stored.toReversed()) {
+      if (write.key !== key) continue;
+      if (write.root === root) return write.value;
+      roots.add(root);
+      if (!fresh.has(root) && !fresh.has(write.root) && !aliases.separate(root, write.root))
+        throw new Error('Ambiguous reference field ' + key + ' through a possible alias');
+    }
+  }
+  function storeReference(self: Reference, key: string, value: Value, op: string) {
+    const declared = self.type && methods.referenceField(self.type, key);
+    if (!declared) throw new Error('Expected a field declared with an object @type to store a reference: ' + key);
     if (
-      !ts.isMethodDeclaration(method) &&
-      ts.isClassDeclaration(method.parent) &&
-      method.parent.members.some(
-        (m) =>
-          (ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) &&
-          (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) &&
-          m.name.text === key,
-      )
+      op !== '=' ||
+      typeof value === 'string' ||
+      value instanceof StringToken ||
+      value instanceof Nullable ||
+      value.width ||
+      !value.type ||
+      value.type.element ||
+      scratch.owns(value.root) ||
+      !methods.sameType(declared, value.type)
     )
-      throw new Error('Nested accessor reads and writes are unsupported');
+      throw new Error('Expected a reference of the declared type ' + declared.name + ' for ' + key);
+    if (guard) throw new Error('Conditional reference writes are unsupported');
+    roots.add(self.root);
+    stored.push({ root: self.root, key, value });
+  }
+
+  function readField(ref: Reference, key: string, before: boolean): Value {
+    // An accessor is an entry point without verified callees, so every step
+    // of a path it reads must be plain data.
+    if (!ts.isMethodDeclaration(method)) {
+      const path = ref.root.replaceAll('$', '.') + '.' + key;
+      if (ref.array) {
+        if (key !== 'length') throw new Error('Expected only the length of array ' + ref.root.replaceAll('$', '.'));
+        // The length of an ordinary array is a data property holding a uint32.
+        numericFields.set(ref.root + '$length', 'uint32');
+      } else if (ref.root === 'this') {
+        if (
+          ts.isClassDeclaration(method.parent) &&
+          method.parent.members.some(
+            (m) =>
+              (ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) &&
+              (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) &&
+              m.name.text === key,
+          )
+        )
+          throw new Error('Nested accessor reads and writes are unsupported');
+      } else if (ref.type && !ref.type.element && !ref.type.record) {
+        // Another object may answer a read with its own accessor. Its class
+        // must be known and must declare the field as data.
+        if (!methods.dataField(ref.type, key))
+          throw new Error(
+            'Delegated read ' +
+              path +
+              ' needs ' +
+              ref.type.name +
+              ' to resolve to a class without a base class that declares ' +
+              key +
+              ' as a data field',
+          );
+        if (methods.field(ref.type, key) === 'boolean') throw new Error('Expected a numeric field ' + path);
+      }
+      // Without a fixed width only the length of an array field is known.
+      if (
+        ref.type &&
+        !ref.type.element &&
+        matrix.field(ref.root) !== key &&
+        !arrays.has(ref.root + '$' + key) &&
+        methods.arrayField(ref.type, key)
+      )
+        return { root: ref.root + '$' + key, array: true };
+    }
     if (fresh.has(ref.root) && (!fresh.get(ref.root)!.has(key) || before))
       throw new Error('Expected an initialized fresh field');
     if (absent.has(key)) throw new Error('Cannot read an absent field as data');
@@ -305,6 +387,8 @@ export function mutationSource(
       const type = methods.field(ref.type, key);
       if (typeof type === 'string') numericFields.set(ref.root + '$' + key, type);
       else if (type) {
+        const current = before ? undefined : storedReference(ref.root, key);
+        if (current) return current;
         const root = ref.root + '$' + key;
 
         const member = { root, type };
@@ -313,19 +397,30 @@ export function mutationSource(
       }
     }
     const token = !!(ref.type && methods.stringFields(ref.type)?.has(key));
-    if (fields.has(key) && token !== tokens.has(key)) throw new Error('Conflicting field types for ' + key);
+    // A declared nullable field is a tag, plus a number if it can hold one.
+    const domain = ref.type && methods.nullable(ref.type, key);
+    const kind = key + '$kind';
+    if (
+      (fields.has(key) && token !== tokens.has(key)) ||
+      ((fields.has(key) || kinds.has(kind)) && !!domain !== kinds.has(kind))
+    )
+      throw new Error('Conflicting field types for ' + key);
     if (token) tokens.add(key);
     // A declared literal union holds on entry. Every write must preserve it.
-    const domain = token ? fieldDomain(ref, key) : undefined;
+    const union = token ? fieldDomain(ref, key) : undefined;
     const entry = ref.root + '$' + key;
-    if (domain && !domains.has(entry)) {
+    if (union && !domains.has(entry)) {
       domains.add(entry);
-      requires.push({ origin: start, text: ' * @requires ' + oneOf(entry, domain) + '\n' });
+      requires.push({ origin: start, text: ' * @requires ' + oneOf(entry, union) + '\n' });
     }
-    fields.add(key);
+    if (domain) kinds.add(kind);
+    if (domain?.numeric) numericFields.set(ref.root + '$' + key, domain.numeric);
+    if (!domain || domain.numeric) fields.add(key);
     roots.add(ref.root);
     for (const root of fresh.keys()) if (ref.root !== root) aliases.exclude(aliases.identity(root, ref.root));
-    const value = before ? ref.root + '$' + key : aliases.read(ref.root, key);
+    const read = (field: string) => (before ? ref.root + '$' + field : aliases.read(ref.root, field));
+    if (domain) return new Nullable(read(kind), domain.numeric && read(key), domain);
+    const value = read(key);
     return token ? new StringToken(value) : value;
   }
 
@@ -335,7 +430,8 @@ export function mutationSource(
     if (ts.isElementAccessExpression(n)) {
       accesses?.unsupported();
       const ref = expr(n.expression);
-      if (typeof ref === 'string' || ref instanceof StringToken) throw new Error('Expected matrix storage');
+      if (typeof ref === 'string' || ref instanceof StringToken || ref instanceof Nullable)
+        throw new Error('Expected matrix storage');
       if (ref.type?.element) {
         const arg = n.argumentExpression;
         const index = ts.isIdentifier(arg) ? env.get(arg.text) : ts.isNumericLiteral(arg) ? arg.text : undefined;
@@ -370,7 +466,8 @@ export function mutationSource(
     if (ts.isPropertyAccessExpression(n) && !n.questionDotToken && ts.isIdentifier(n.name)) {
       if (n.expression.getText() === 'Math' && n.name.text === 'PI') return String(Math.PI);
       const base = expr(n.expression);
-      if (typeof base === 'string' || base instanceof StringToken) throw new Error('Expected an object field');
+      if (typeof base === 'string' || base instanceof StringToken || base instanceof Nullable)
+        throw new Error('Expected an object field');
       if (phase === 'body') accesses?.add(base.root, n.name.text, 'read');
       return readField(base, n.name.text, phase === 'requires');
     }
@@ -396,20 +493,27 @@ export function mutationSource(
         n.right.getText() === 'undefined' &&
         ts.isPropertyAccessExpression(n.left) &&
         ts.isIdentifier(n.left.expression) &&
-        typeof env.get(n.left.expression.text) === 'object'
+        typeof env.get(n.left.expression.text) === 'object' &&
+        !(expr(n.left) instanceof Nullable)
       ) {
         num(n.left);
         return op === '!==' ? 'true' : 'false';
       }
       const call = hasMethodCall(n.right);
-      const a = call ? capture(expr(n.left)) : expr(n.left);
+      const strict = op === '===' || op === '!==';
+      const literal = (x: ts.Expression) => (strict ? nullLiteral(x, (id) => env.has(id)) : undefined);
+      const a = literal(n.left) ?? (call ? capture(expr(n.left)) : expr(n.left));
       const previous = guard;
       const count = writes;
       const conditional = call && (op === '&&' || op === '||');
       if (conditional) guard = (previous ? previous + ' && ' : '') + (op === '||' ? '!' : '') + scalar(a);
-      const b = expr(n.right);
+      const b = literal(n.right) ?? expr(n.right);
       guard = previous;
       if (conditional && count !== writes) throw new Error('Conditional method writes are unsupported');
+      if (a instanceof Nullable || b instanceof Nullable) {
+        if (!strict) throw new Error(notNumber);
+        return (op === '!==' ? '!' : '') + nullableEquals(a, b, n.getText());
+      }
       if (a instanceof StringToken || b instanceof StringToken) {
         if (!(a instanceof StringToken && b instanceof StringToken && (op === '===' || op === '!==')))
           throw new Error('Strings support only strict equality with another string');
@@ -517,7 +621,15 @@ export function mutationSource(
         (ts.isPropertyAccessExpression(n.arguments[0]!) || ts.isElementAccessExpression(n.arguments[0]!))
       ) {
         const entry = expression(n.arguments[0]!, env, 'requires');
-        return entry instanceof StringToken ? entry : scalar(entry);
+        if (entry instanceof StringToken || entry instanceof Nullable) return entry;
+        // The entry value of a reference field is an object, compared by identity.
+        if (typeof entry === 'object' && !entry.width && !entry.type?.element) return entry;
+        return scalar(entry);
+      }
+      if (fn.getText() === 'Object.is' && n.arguments.length === 2 && !n.arguments.some(hasMethodCall)) {
+        const [a, b] = n.arguments.map((x) => nullLiteral(x, (id) => env.has(id)) ?? expr(x));
+        if (a instanceof Nullable || b instanceof Nullable) return nullableEquals(a, b, n.getText(), true);
+        return 'Object.is(' + scalar(a!) + ',' + scalar(b!) + ')';
       }
       if (ts.isPropertyAccessExpression(fn) && !fn.questionDotToken && ts.isIdentifier(fn.name)) {
         if (['Math', 'Number', 'Object'].includes(fn.expression.getText())) {
@@ -565,7 +677,8 @@ export function mutationSource(
     // An undeclared field without a width precondition reads as a plain number.
     if (typeof self === 'string' && ts.isPropertyAccessExpression(left.expression))
       throw new Error('Expected @requires ' + left.expression.getText() + '.length === N');
-    if (typeof self === 'string' || self instanceof StringToken) throw new Error('Expected a named object receiver');
+    if (typeof self === 'string' || self instanceof StringToken || self instanceof Nullable)
+      throw new Error('Expected a named object receiver');
     accesses?.unsupported();
     const key = matrix.index(left, self.width, env);
     const storage = matrix.field(receiver.root) && matrix.storage(receiver.root).root;
@@ -591,14 +704,14 @@ export function mutationSource(
         const path = entry.trim();
         if (!/^\w+(?:\.\w+)+$/.test(path)) throw new Error('Expected a permission path');
         const [base, ...parts] = path.split('.');
-        let obj = args.get(base);
+        let obj: Value | undefined = args.get(base);
         const key = parts.pop()!;
         for (const part of parts) {
-          if (!obj || typeof obj === 'string' || obj instanceof StringToken)
+          if (!obj || typeof obj === 'string' || obj instanceof StringToken || obj instanceof Nullable)
             throw new Error('Expected a typed permission path');
           obj = readField(obj, part, false);
         }
-        if (!obj || typeof obj === 'string' || obj instanceof StringToken)
+        if (!obj || typeof obj === 'string' || obj instanceof StringToken || obj instanceof Nullable)
           throw new Error('Expected an object permission root');
         paths.add(obj.root + '$' + key);
         if (kind === 'preserves') {
@@ -887,6 +1000,7 @@ export function mutationSource(
           if (a instanceof StringToken && b instanceof StringToken) return new StringToken(select(a.id, b.id));
           if (a instanceof StringToken || b instanceof StringToken)
             throw new Error('Expected a string on every return');
+          if (a instanceof Nullable || b instanceof Nullable) throw new Error(notNumber);
           if (typeof a !== 'string' && typeof b !== 'string' && a.root === b.root) return a;
           throw new Error('Expected the same object identity on every return');
         }
@@ -1006,6 +1120,29 @@ export function mutationSource(
       if (op !== '=') accesses?.add(self.root, key, 'read');
       const temporary = scratch.owns(self.root);
       const field = temporary && op === '=' ? '' : readField(self, key, false);
+      const cleared = right && nullLiteral(right, (id) => env.has(id));
+      if (field instanceof Nullable) {
+        // The tag and the number are separate locations of one field.
+        const domain = field.domain!;
+        if (op !== '=') scalar(field);
+        if (cleared) {
+          if (!(cleared.kind === '0n' ? domain.null : domain.undefined))
+            throw new Error(left.getText() + ' is not declared to hold ' + right.getText() + ': add it to the @type');
+        } else if (!domain.numeric)
+          throw new Error('Expected null or undefined for the nullable object field ' + left.getText());
+        else aliases.write(self.root, key, scalar(capture(scalar(expression(right!, env, 'body')), domain.numeric)));
+        aliases.write(self.root, key + '$kind', cleared?.kind ?? '2n');
+        writes++;
+        continue;
+      }
+      if (cleared)
+        throw new Error(
+          'Cannot assign ' +
+            right.getText() +
+            ' to ' +
+            left.getText() +
+            ': undeclared fields are numbers. Declare a nullable field with a type such as @type {number|null}',
+        );
       const nextValue = right ? expression(right, env, 'body') : '1';
       if (field instanceof StringToken) {
         if (op !== '=' || !(nextValue instanceof StringToken)) throw new Error('Expected a string assignment');
@@ -1014,6 +1151,11 @@ export function mutationSource(
         if (domain)
           obligation('the declared values of ' + self.root.replaceAll('$', '.') + '.' + key, oneOf(stored, domain));
         aliases.write(self.root, key, stored);
+        writes++;
+        continue;
+      }
+      if (!temporary && [field, nextValue].some((v) => typeof v !== 'string' && !(v instanceof StringToken))) {
+        storeReference(self, key, nextValue, op);
         writes++;
         continue;
       }
@@ -1150,7 +1292,13 @@ export function mutationSource(
       if (domain) obligation('the declared result type', oneOf(result.id, domain));
     } else {
       if (typeof result !== 'string' && scratch.owns(result.root)) throw new Error('Cannot return a scratch object');
-      if (!writes && typeof result !== 'string') throw new Error('Read-only methods must return a scalar');
+      // A read-only method may return an object held in a field, never an input.
+      if (
+        !writes &&
+        typeof result !== 'string' &&
+        (objects.has(result.root) || result.width || result.array || result.type?.element)
+      )
+        throw new Error('Read-only methods must return a scalar or a field reference');
     }
     if (!voidEntry && !ts.isSetAccessorDeclaration(method)) postScope.set('result', result);
     for (const tag of tags) {
@@ -1177,6 +1325,7 @@ export function mutationSource(
       if (tokens.has(field)) stringInputs.add(id);
       params.set(id, tokens.has(field) ? 'bigint' : (numericFields.get(id) ?? 'number'));
     }
+  for (const obj of roots) for (const kind of kinds) params.set(obj + '$' + kind, 'bigint');
   if (usage) accesses?.save(usage, name);
   if (stringInputs.size)
     for (const piece of statements) {
@@ -1193,7 +1342,8 @@ export function mutationSource(
     // Like string tokens, aliased booleans agree by strict equality.
     const exact = new Set(tokens);
     for (const [id, type] of numericFields) if (type === 'boolean') exact.add(id.slice(id.lastIndexOf('$') + 1));
-    assumptions.push(...aliases.constraints([...fields], exact), ...matrix.constraints(roots, aliases));
+    for (const kind of kinds) exact.add(kind);
+    assumptions.push(...aliases.constraints([...fields, ...kinds], exact), ...matrix.constraints(roots, aliases));
   }
   const header = [
     '/**',

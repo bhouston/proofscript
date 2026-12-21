@@ -16,6 +16,7 @@ const binaryOperators = {
   // Loose equality is strict equality once both operands share a primitive sort (common() rejects mixed sorts).
   [ts.SyntaxKind.EqualsEqualsToken]: '===',
   [ts.SyntaxKind.ExclamationEqualsToken]: '!==',
+  [ts.SyntaxKind.AmpersandToken]: '&',
   [ts.SyntaxKind.AmpersandAmpersandToken]: '&&',
   [ts.SyntaxKind.BarBarToken]: '||',
   [ts.SyntaxKind.GreaterThanGreaterThanToken]: '>>',
@@ -171,6 +172,19 @@ export function binary(
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
 ): Typed {
+  if (op === '&') {
+    if (
+      a.sort !== 'number' ||
+      b.expr.kind !== 'literal' ||
+      typeof b.expr.value !== 'number' ||
+      b.expr.floating ||
+      !Number.isInteger(b.expr.value) ||
+      b.expr.value < 0 ||
+      b.expr.value > 0x7fffffff
+    )
+      fail(node, 'Bitwise AND requires a safe integer operand and a nonnegative literal mask at most 2147483647');
+    return { sort: 'number', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
+  }
   if (op === '>>' || op === '>>>') {
     // ToInt32 and ToUint32 are exact on safe integers. Shift counts stay literal.
     if (a.sort !== 'number' || b.expr.kind !== 'literal' || typeof b.expr.value !== 'number' || b.expr.floating)
@@ -192,17 +206,8 @@ export function binary(
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
     fail(node, `Invalid operands for ${op}`);
   }
-  if (
-    op === '%' &&
-    numeric(sort) &&
-    !(sort === 'number' && b.expr.kind === 'literal' && typeof b.expr.value === 'number' && b.expr.value > 0)
-  )
-    fail(
-      node,
-      sort === 'number'
-        ? 'Remainder on numbers requires a positive literal divisor. Use bigint for a variable divisor'
-        : `Unsupported ${a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32'} remainder`,
-    );
+  if (op === '%' && numeric(sort) && sort !== 'number')
+    fail(node, `Unsupported ${a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32'} remainder`);
   if (op === '/' && sort === 'number' && !mixed) fail(node, 'Unsupported division or remainder on numbers. Use bigint');
   if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
   const left = convert(a, sort, leftNode, fail),

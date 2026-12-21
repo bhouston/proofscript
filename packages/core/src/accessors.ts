@@ -13,13 +13,37 @@ function field(node: ts.Expression): node is ts.PropertyAccessExpression {
   );
 }
 
+// A longer path such as `this.data.count` reads through other objects. The
+// projection checks that every step is declared plain data or an array length.
+function path(node: ts.Expression): boolean {
+  return (
+    node.kind === ts.SyntaxKind.ThisKeyword ||
+    (ts.isPropertyAccessExpression(node) &&
+      !node.questionDotToken &&
+      ts.isIdentifier(node.name) &&
+      path(node.expression))
+  );
+}
+
+function unmodelled(node: ts.Node): boolean {
+  return (
+    ts.isCallExpression(node) ||
+    ts.isElementAccessExpression(node) ||
+    (ts.isPropertyAccessExpression(node) && !!node.questionDotToken) ||
+    !!ts.forEachChild(node, unmodelled)
+  );
+}
+
 // Accessors are verified as separate entry points. Calls through another
 // accessor could run arbitrary code, so only plain numeric or boolean data may
 // be used. A field is boolean only if its declaration says so: every other
 // field is a number, and the two sorts never mix.
 export function accessorParameters(member: Accessor, methods: Methods, booleanField: (key: string) => boolean) {
   const setter = ts.isSetAccessorDeclaration(member);
-  const line = member.body?.statements.at(-1);
+  const statements = member.body?.statements ?? [];
+  const line = statements.at(-1);
+  // A setter is constants followed by writes. A getter is constants followed by one return.
+  const split = setter ? statements.findIndex((s) => !ts.isVariableStatement(s)) : statements.length - 1;
   if (
     !line ||
     member.modifiers?.length ||
@@ -63,7 +87,7 @@ export function accessorParameters(member: Accessor, methods: Methods, booleanFi
     if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
     if (ts.isIdentifier(node))
       return locals.has(node.text) ? !flags.has(node.text) : methods.numericImport(node) !== undefined;
-    if (ts.isPropertyAccessExpression(node)) return field(node) && !booleanField(node.name.text);
+    if (ts.isPropertyAccessExpression(node)) return field(node) ? !booleanField(node.name.text) : path(node);
     if (ts.isConditionalExpression(node))
       return condition(node.condition) && arithmetic(node.whenTrue) && arithmetic(node.whenFalse);
     if (ts.isParenthesizedExpression(node)) return arithmetic(node.expression);
@@ -80,8 +104,14 @@ export function accessorParameters(member: Accessor, methods: Methods, booleanFi
     if (ts.isIdentifier(node)) return flags.has(node.text);
     if (ts.isPropertyAccessExpression(node)) return field(node) && booleanField(node.name.text);
     if (ts.isParenthesizedExpression(node)) return condition(node.expression);
-    if (ts.isBinaryExpression(node) && ['&&', '||', '===', '!=='].includes(node.operatorToken.getText()))
-      return condition(node.left) && condition(node.right);
+    if (ts.isBinaryExpression(node)) {
+      // Booleans combine with booleans and numbers compare with numbers.
+      const op = node.operatorToken.getText();
+      return (
+        (['&&', '||', '===', '!=='].includes(op) && condition(node.left) && condition(node.right)) ||
+        (['<', '>', '<=', '>=', '===', '!=='].includes(op) && arithmetic(node.left) && arithmetic(node.right))
+      );
+    }
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
       return condition(node.operand);
     return (
@@ -92,7 +122,7 @@ export function accessorParameters(member: Accessor, methods: Methods, booleanFi
       arithmetic(node.arguments[0]!)
     );
   }
-  for (const stmt of member.body!.statements.slice(0, -1)) {
+  for (const stmt of statements.slice(0, split)) {
     if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const))
       throw new Error('Expected a numeric or boolean accessor constant');
     for (const d of stmt.declarationList.declarations) {
@@ -107,30 +137,38 @@ export function accessorParameters(member: Accessor, methods: Methods, booleanFi
   const hint = '. Undeclared fields are numbers: declare a boolean field with @type {boolean}';
   // `this.field = value` keeps the declared sort of the field. A statement-form
   // `this.count++` is a numeric update.
+  // Returns the written field.
   function write(node: ts.Statement) {
-    if (!ts.isExpressionStatement(node)) return false;
+    if (!ts.isExpressionStatement(node)) return undefined;
     const step = node.expression;
     if (
       (ts.isPostfixUnaryExpression(step) || ts.isPrefixUnaryExpression(step)) &&
       (step.operator === ts.SyntaxKind.PlusPlusToken || step.operator === ts.SyntaxKind.MinusMinusToken)
     )
-      return arithmetic(step.operand) && field(step.operand);
+      return arithmetic(step.operand) && field(step.operand) ? step.operand.name.text : undefined;
     if (!ts.isBinaryExpression(step) || step.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !field(step.left))
-      return false;
+      return undefined;
     const boolean = booleanField(step.left.name.text);
-    if (boolean ? condition(step.right) : arithmetic(step.right)) return true;
+    if (boolean ? condition(step.right) : arithmetic(step.right)) return step.left.name.text;
     if (boolean ? arithmetic(step.right) : condition(step.right))
       throw new Error(
         'Expected a ' + (boolean ? 'boolean' : 'numeric') + ' value for ' + step.left.getText() + (boolean ? '' : hint),
       );
-    return false;
+    return undefined;
   }
   if (setter) {
-    // A guard without an else leaves every field unchanged on the other path.
-    const guarded = ts.isIfStatement(line) && !line.elseStatement && condition(line.expression);
-    const body = guarded ? line.thenStatement : line;
-    const target = guarded && ts.isBlock(body) && body.statements.length === 1 ? body.statements[0]! : body;
-    if (!write(target)) throw new Error('Expected a single numeric or boolean setter assignment');
+    // Each step writes one field, and no field twice. Later steps read the
+    // values stored by earlier ones.
+    const written = new Set<string>();
+    for (const step of split < 0 ? [line] : statements.slice(split)) {
+      // A guard without an else leaves every field unchanged on the other path.
+      const guarded = ts.isIfStatement(step) && !step.elseStatement && condition(step.expression);
+      const body = guarded ? step.thenStatement : step;
+      const key = write(guarded && ts.isBlock(body) && body.statements.length === 1 ? body.statements[0]! : body);
+      if (key === undefined) throw new Error('Expected a numeric or boolean setter assignment, optionally guarded');
+      if (written.has(key)) throw new Error('Expected at most one write to this.' + key + ' in a setter');
+      written.add(key);
+    }
   } else {
     const declared = ts.getJSDocReturnType(member) ?? ts.getJSDocType(member);
     const want =
@@ -145,7 +183,11 @@ export function accessorParameters(member: Accessor, methods: Methods, booleanFi
         'Expected a single ' +
           (want ?? 'numeric or boolean') +
           ' getter return' +
-          (want === 'boolean' && value && arithmetic(value) ? hint : ''),
+          (want === 'boolean' && value && arithmetic(value)
+            ? hint
+            : value && unmodelled(value)
+              ? ': calls, optional chaining and computed access are not modeled'
+              : ''),
       );
   }
   return params;

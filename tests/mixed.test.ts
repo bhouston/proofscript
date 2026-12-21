@@ -336,8 +336,7 @@ test.each(['uint8 | number', 'Alias'])('rejects unsupported nested numeric annot
   expect((await verify([file])).diagnostics[0]?.message).toContain('numeric annotation directly');
 });
 
-test('remainder diagnostics distinguish integer and floating operands', async () => {
-  const integerMessage = 'Remainder on numbers requires a positive literal divisor. Use bigint for a variable divisor';
+test('integer remainder checks zero divisors and floating diagnostics name the operand type', async () => {
   const source = (left: string, right: string, divisor: string, marker = '') =>
     `/** ${marker}@param {${left}} a
  * @param {${right}} b
@@ -345,13 +344,13 @@ test('remainder diagnostics distinguish integer and floating operands', async ()
 export function mod(a, b) { return a % ${divisor}; }`;
   for (const input of [source('int', 'int', 'b'), source('number', 'number', 'b', '@numeric int\n * ')]) {
     const report = await verify([fixture(input, 'js')]);
-    expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(integerMessage);
+    expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain('Division by zero');
   }
-  for (const divisor of ['0', '-1', 'b']) {
-    const report = await verify([fixture(source('int', 'int', divisor), 'js')]);
-    expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(integerMessage);
-  }
-  expect((await verify([fixture(source('int', 'int', '4'), 'js')])).diagnostics).toEqual([]);
+  expect((await verify([fixture(source('int', 'int', '0'), 'js')])).diagnostics.map((d) => d.message)).toContain(
+    'Division by zero',
+  );
+  for (const divisor of ['-1', '4'])
+    expect((await verify([fixture(source('int', 'int', divisor), 'js')])).diagnostics).toEqual([]);
   for (const [left, right, expected] of [
     ['float64', 'int', 'float64'],
     ['int', 'float64', 'float64'],

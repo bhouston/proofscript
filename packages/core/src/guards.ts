@@ -53,6 +53,11 @@ function predicate(e: Expr): string | undefined {
       const c = predicate(e.else);
       return a && b && c && `(${a} ? ${b} : ${c})`;
     }
+    case 'binding': {
+      const value = predicate(e.value);
+      const body = predicate(e.body);
+      return value && body && `((${e.name}) => ${body})(${value})`;
+    }
     case 'string': {
       const [receiver, ...args] = e.args.map(predicate);
       if (!receiver || args.includes(undefined)) return;
