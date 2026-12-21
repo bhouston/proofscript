@@ -10,7 +10,7 @@
     "directory": "packages/cli"
   },
   "bin": {
-    "rattlescript": "./dist/cli.js"
+    "rts": "./dist/cli.js"
   },
   "files": [
     "dist"

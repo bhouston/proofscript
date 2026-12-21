@@ -13,7 +13,7 @@ export function sample(values: readonly float64[], index: int, gain: float32): f
 }
 ```
 
-Run `pnpm rattlescript build examples/native/samples.rts`. The [same module](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
+Run `pnpm rts build examples/native/samples.rts`. The [same module](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
 
 | Declaration | What RattleScript checks                                                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ Native modules have the three type names in scope. In TypeScript, import them wi
 
 ## Numeric types in JavaScript
 
-Use the short names directly in JSDoc. Run `pnpm check examples/sample.js` to verify this [JavaScript example](https://github.com/bhouston/rattlescript/blob/main/examples/sample.js).
+Use the short names directly in JSDoc. Run `pnpm rts check examples/sample.js` to verify this [JavaScript example](https://github.com/bhouston/rattlescript/blob/main/examples/sample.js).
 
 ```js
 /**
@@ -112,9 +112,9 @@ JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-type
 The selected default applies to imported functions too. All modes emit ordinary JavaScript. Use `bigint` for arbitrary-precision integer arithmetic.
 
 ```sh
-pnpm check --float64 examples/float64/clamp.rts examples/float64/reciprocal.js
-pnpm rattlescript build --float64 examples/float64/clamp.rts
-pnpm check --float64 examples/failing/rounding.rts
+pnpm rts check --float64 examples/float64/clamp.rts examples/float64/reciprocal.js
+pnpm rts build --float64 examples/float64/clamp.rts
+pnpm rts check --float64 examples/failing/rounding.rts
 ```
 
 The last command intentionally fails. Adding `0.1` and `0.2` produces `0.30000000000000004`, so the postcondition `result === 0.3` is false.
