@@ -192,9 +192,9 @@ function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constan
 
 type CheckedFunction = ts.FunctionDeclaration | ts.ArrowFunction;
 
-// Keep native proof declarations and JavaScript JSDoc contracts on their
-// existing paths. The TypeScript arrow itself supplies the signature.
-function arrowBinding(
+// Creating a named const arrow does not execute its body or default parameters.
+// Even arrows outside the checked subset can therefore be skipped individually.
+function inertArrowBinding(
   d: ts.Node,
 ): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
   return (
@@ -202,12 +202,17 @@ function arrowBinding(
     ts.isVariableDeclarationList(d.parent) &&
     (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
     ts.isIdentifier(d.name) &&
-    !d.type &&
     !!d.initializer &&
-    ts.isArrowFunction(d.initializer) &&
-    !isNative(d.getSourceFile()) &&
-    d.getSourceFile().fileName.endsWith('.ts')
+    ts.isArrowFunction(d.initializer)
   );
+}
+
+// Keep native proof declarations and JavaScript JSDoc contracts on their
+// existing paths. The TypeScript arrow itself supplies the signature.
+function arrowBinding(
+  d: ts.Node,
+): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
+  return inertArrowBinding(d) && !d.type && !isNative(d.getSourceFile()) && d.getSourceFile().fileName.endsWith('.ts');
 }
 
 function functionBinding(fn: CheckedFunction) {
@@ -217,7 +222,7 @@ function functionBinding(fn: CheckedFunction) {
 function* declarations(file: ts.SourceFile) {
   for (const node of file.statements) {
     if (!ts.isVariableStatement(node)) yield node;
-    else for (const d of node.declarationList.declarations) if (arrowBinding(d)) yield d;
+    else for (const d of node.declarationList.declarations) if (inertArrowBinding(d)) yield d;
   }
 }
 
@@ -238,7 +243,7 @@ function constant(node: ts.VariableStatement, checker: ts.TypeChecker, constants
   )
     fail(node, 'Only top-level const declarations are supported');
   for (const d of node.declarationList.declarations) {
-    if (arrowBinding(d)) continue;
+    if (inertArrowBinding(d)) continue;
     const type = d.type ?? ts.getJSDocType(d);
     if (
       !ts.isIdentifier(d.name) ||
@@ -2491,7 +2496,7 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
     const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
     if (
       !declaration ||
-      (!ts.isFunctionDeclaration(declaration) && !arrowBinding(declaration)) ||
+      (!ts.isFunctionDeclaration(declaration) && !inertArrowBinding(declaration)) ||
       !sources.includes(declaration.getSourceFile())
     )
       fail(specifier, 'Import must resolve to a supplied function declaration');
@@ -2546,6 +2551,10 @@ export function lower(
     for (const item of declarations(file))
       attempt(() => {
         const node = ts.isVariableDeclaration(item) ? item.initializer : item;
+        if (inertArrowBinding(item)) {
+          owner = item.name.text;
+          if (!arrowBinding(item)) fail(item, 'Unsupported top-level arrow declaration');
+        } else if (ts.isFunctionDeclaration(node) && node.name) owner = node.name.text;
         if (ts.isTypeAliasDeclaration(node) && refinement(file, node.name.text)) {
           aliases.push(node);
           return;
