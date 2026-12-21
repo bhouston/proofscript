@@ -1571,9 +1571,9 @@ function lowerBody(signature: Signature, signatures: Map<string, Signature>, che
   function newCollection(d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
     const init = d.initializer!;
     if (!ts.isNewExpression(init) || !ts.isIdentifier(init.expression)) return;
-    const { text } = init.expression;
+    const kind = init.expression.text;
     const global = checker.getSymbolAtLocation(init.expression)?.declarations?.[0]?.getSourceFile().hasNoDefaultLib;
-    if ((text !== 'Map' && text !== 'Set') || !global) return;
+    if ((kind !== 'Map' && kind !== 'Set') || !global) return;
     const declaredType = annotatedCollection(d.type ?? ts.getJSDocType(d), checker, policy);
     const collection =
       init.typeArguments || !declaredType

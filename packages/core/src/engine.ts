@@ -356,9 +356,11 @@ class Execution {
     const { key, value } = collectionParts(type);
     const domain = this.smtSort(key);
     const size = this.ctx.Int.const('size' + name);
-    const present = this.ctx.Array.const('present' + name, domain, this.ctx.Bool.sort());
+    // oxlint-disable-next-line unicorn/no-array-sort
+    const boolean = this.ctx.Bool.sort();
+    const present = this.ctx.Array.const('present' + name, domain, boolean);
     const values = value && this.ctx.Array.const('values' + name, domain, this.smtSort(value));
-    const signs = value === 'number' ? this.ctx.Array.const('zeros' + name, domain, this.ctx.Bool.sort()) : undefined;
+    const signs = value === 'number' ? this.ctx.Array.const('zeros' + name, domain, boolean) : undefined;
     const coll: Coll = { sort: 'collection', z: size, type, present, values, signs };
     const k = this.ctx.Const('key' + this.fresh++, domain);
     let facts = size
