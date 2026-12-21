@@ -172,11 +172,14 @@ test('uses binary64 throughout spec functions, branches and proven call summarie
   expect(report.diagnostics).toEqual([]);
 });
 
-test('safe-integer mode remains the default and float mode checks all inputs', async () => {
+test('safe-integer mode is explicit and the default includes NaN', async () => {
   const path = fixture('function reflexive(x:number):boolean ensures result; {return x===x;}');
-  expect((await verify([path])).diagnostics).toEqual([]);
+  expect((await verify([path], { numericMode: 'safe-integer' })).diagnostics).toEqual([]);
+  expect((await verify([path])).diagnostics[0].counterexample?.x).toBe('NaN');
   expect((await verify([path], options)).diagnostics[0].counterexample?.x).toBe('NaN');
-  expect((await verify(['examples/failing/rounding.rts'])).diagnostics[0].message).toMatch(/safe integer/);
+  expect(
+    (await verify(['examples/failing/rounding.rts'], { numericMode: 'safe-integer' })).diagnostics[0].message,
+  ).toMatch(/safe integer/);
 });
 
 test.each([
@@ -417,7 +420,9 @@ test('propagates bounds through clamping and alternative returns without droppin
 });
 
 test('square root guards can discharge repeated predicates but still expose real counterexamples', async () => {
-  const report = await check(`
+  const report = await verify(
+    [
+      fixture(`
     function guarded(x: number, y: number): number
       requires Number.isFinite(x) && Number.isFinite(y);
       ensures result >= 0;
@@ -430,7 +435,10 @@ test('square root guards can discharge repeated predicates but still expose real
       requires x === 0;
       ensures result > 0;
     { return Math.sqrt(x); }
-  `);
+  `),
+    ],
+    { ...options, queryTimeoutMs: 15000 },
+  );
   expect(report.verified).toEqual(['guarded']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });

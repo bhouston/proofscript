@@ -13,7 +13,7 @@ pnpm rts check examples/clamp.ts examples/refund.js examples/blend.ts
   zero would satisfy the first three postconditions. The last one requires
   the refund to equal either the requested amount or the balance.
 - [blend.ts](blend.ts) multiplies two 8-bit color channels. The verifier
-  assumes each `number` parameter is a safe integer. A JavaScript caller
+  assumes each `int` parameter is a safe integer. A JavaScript caller
   must enforce this assumption before calling the function.
 
 ## Explore loops, arrays and division

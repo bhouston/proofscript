@@ -167,7 +167,7 @@ test('numeric defaults are local and overridden by explicit types', async () => 
     function bounded(x:number,y:float64):boolean ensures result; {return Number.isSafeInteger(x);}
     function legacy(x:number):boolean ensures result; {return x===x;}
   `);
-  const report = await verify([file]);
+  const report = await verify([file], { numericMode: 'safe-integer' });
   expect(report.verified).toEqual(['bounded', 'legacy']);
   expect(report.diagnostics[0].counterexample?.x).toBe('NaN');
   expect((await verify([file], { numericMode: 'mixed' })).verified).toEqual(['bounded']);

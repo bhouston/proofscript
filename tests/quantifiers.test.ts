@@ -11,7 +11,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(source: string) {
   const file = join(dir, 'quantified.rts');
   writeFileSync(file, source);
-  return verify([file]);
+  return verify([file], { numericMode: 'safe-integer' });
 }
 
 test('uses half-open intervals including empty and reversed ranges', async () => {
@@ -146,7 +146,7 @@ test('a negative-zero lower bound cannot strengthen the runtime precondition', a
   );
   const x = -5;
   expect(forall(-0, 1, (i) => !Object.is(i, 0) || x > 0)).toBe(true);
-  const report = await verify([file]);
+  const report = await verify([file], { numericMode: 'safe-integer' });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });
