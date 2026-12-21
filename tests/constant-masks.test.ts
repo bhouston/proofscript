@@ -119,3 +119,22 @@ export function bad(s) { return s.read(5); }`,
   expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['good']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Precondition failed calling Sensor.read']);
 });
+
+test('checks masked preconditions across a string-returning callee summary', async () => {
+  const report = await check(`
+/** @param {int} a
+ * @requires (a & 5) === 0
+ * @ensures result === 'ok'
+ * @returns {string}
+ */
+function label(a) { return 'ok'; }
+/** @returns {string}
+ * @ensures result === 'ok'
+ */
+export function good() { return label(8); }
+/** @returns {string} */
+export function bad() { return label(5); }
+`);
+  expect(report.verified).toContain('good');
+  expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain('Precondition failed calling label');
+});
