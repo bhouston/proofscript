@@ -55,6 +55,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   // Track template substitutions so a `}` resumes the template text instead
   // of being read as a brace. Template text is one token, like a string.
   const braces: boolean[] = [];
+  let previous: ts.SyntaxKind | undefined;
   for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
     if (kind === ts.SyntaxKind.OpenBraceToken) braces.push(false);
     if (kind === ts.SyntaxKind.TemplateHead) braces.push(true);
@@ -62,9 +63,24 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       kind = scanner.reScanTemplateToken(false);
       if (kind === ts.SyntaxKind.TemplateMiddle) braces.push(true);
     }
+    // A slash where an expression starts begins a regular-expression literal.
+    if (
+      (kind === ts.SyntaxKind.SlashToken || kind === ts.SyntaxKind.SlashEqualsToken) &&
+      (previous === undefined ||
+        previous === ts.SyntaxKind.ReturnKeyword ||
+        (previous === ts.SyntaxKind.Identifier && clauses.has(tokens.at(-1)!.text)) ||
+        (previous >= ts.SyntaxKind.FirstPunctuation &&
+          previous <= ts.SyntaxKind.LastPunctuation &&
+          ![ts.SyntaxKind.CloseParenToken, ts.SyntaxKind.CloseBracketToken, ts.SyntaxKind.CloseBraceToken].includes(
+            previous,
+          )))
+    )
+      kind = scanner.reScanSlashToken();
+    previous = kind;
     const text = scanner.getTokenText();
     const start = scanner.getTokenPos();
     const literal =
+      kind === ts.SyntaxKind.RegularExpressionLiteral ||
       kind === ts.SyntaxKind.StringLiteral ||
       (kind >= ts.SyntaxKind.FirstTemplateToken && kind <= ts.SyntaxKind.LastTemplateToken);
     if ((!literal && text.includes('\\')) || text.startsWith(prefix))
