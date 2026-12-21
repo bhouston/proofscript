@@ -39,3 +39,16 @@ Document public exports in [core](packages/core/src/index.ts) with JSDoc. The si
 Edit the guides in `packages/docs/docs/`. Run `pnpm docs:dev` for a local preview or `pnpm docs:build` to check links and build the production site. Both commands compile the CLI, export its OpenCLI document and generate the reference with clidoc. Restart the preview after editing command definitions in `packages/cli/src/commands/`.
 
 The Pages workflow publishes the site from each published GitHub release tag. Set the repository’s Pages source to GitHub Actions and allow release tags in the `github-pages` environment. Run the workflow manually on a release tag to retry a deployment or on `main` to publish the current docs.
+
+## Differential checks against Node
+
+The default Vitest run generates four deterministic pairs of native and TypeScript programs in `tests/generated-differential.test.ts`. Each pair exercises guarded array reads and conversions in emitted JavaScript, then runtime contract helpers and bounded quantifiers in transpiled TypeScript. Add a new `Program` to `generate` with an exported `probe`, small inputs in increasing complexity order, an independent precondition and an independent expected result. Keep all execution bounded.
+
+After `pnpm build`, run a larger sample locally or replay a single reported seed.
+
+```sh
+RATTLE_ROUNDS=50 pnpm exec vitest run tests/generated-differential.test.ts
+RATTLE_SEED=191 RATTLE_ROUNDS=1 pnpm exec vitest run tests/generated-differential.test.ts
+```
+
+Unsupported, inconclusive and rejected programs fail the test separately from runtime mismatches. For a verified program that throws or returns an unexpected value, the harness keeps the first failing input in corpus order, the original source and executable module in `build/differential-*/`. CI uploads these directories as `differential-repros` on failure. Restore the directory under the checkout and run `node build/differential-<id>/replay.mjs` after building. The replay records the seed, expected and observed values and preserves aliases and signed zeros. This finite input search can expose false proofs but cannot establish soundness.
