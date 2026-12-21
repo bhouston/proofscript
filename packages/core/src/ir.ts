@@ -15,7 +15,9 @@ export type StringMethod =
   | 'slice'
   | 'substring'
   | 'replace'
-  | 'test';
+  | 'test'
+  // String(x) of a safe integer or bigint; args[0] is the number.
+  | 'String';
 export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]';
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return sort === 'bigint[]' || sort === 'number[]' || sort === 'float64[]' || sort === 'float32[]';
@@ -57,7 +59,7 @@ export interface ExternalCall {
 export type Expr = { loc: Location } & (
   | ExternalCall
   | { kind: 'literal'; value: bigint | boolean | number | string; floating?: boolean; intrinsic?: string }
-  | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr }
+  | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr; message?: string }
   | { kind: 'var'; name: string; guard?: string }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'unary'; op: string; operand: Expr }
@@ -119,6 +121,8 @@ export type Stmt = { loc: Location } & (
       decreases: Expr;
       inferred: { invariant?: string; decreases?: string };
       body: Stmt[];
+      // Inferred guesses. Verification keeps only those it proves inductive.
+      candidates?: Expr[];
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
