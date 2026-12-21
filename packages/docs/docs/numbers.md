@@ -30,11 +30,13 @@ The first three types emit as `number` in declarations. They introduce no runtim
 - Integer division with `/` produces binary64, except directly inside rounding (see [below](#integer-division-and-shifts)). Mixing `int` and a float promotes the integer exactly. JavaScript evaluates arithmetic on two `float32` values in binary64 too. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
 - An `int` destination requires proof that the value is a safe integer. A guard or precondition such as `Number.isSafeInteger(x)` can establish this. Neither widening nor narrowing changes the sign of zero.
 - An integer overflow fails even when a later operation would bring the value back into range. For instance, `(9007199254740991 + 2) - 9007199254740991` fails at the addition.
-- Readonly arrays support these scalar element types. Indices, bounded quantifier limits and loop measures can stay integer-valued while the data uses floats. Number remainder is unsupported. Complex conversions can reach the solver timeout.
+- Readonly arrays support these scalar element types. Indices, bounded quantifier limits and loop measures can stay integer-valued while the data uses floats. Floating-point remainder is unsupported. Complex conversions can reach the solver timeout.
 
-### Integer division and shifts
+### Integer division, remainder and shifts
 
 Every numeric mode checks `Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers as exact integer division. The divisor must be nonzero. `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor. Other rounding falls back to binary64 in mixed functions and is rejected otherwise. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
+
+For two safe integers, `a % b` follows JavaScript's truncated remainder: the result has the sign of `a`, including `-0` for a negative dividend with zero remainder. The checker requires proof that `b !== 0`, including in mixed mode; it does not model the NaN produced by a zero divisor. Floating-point remainder remains unsupported.
 
 The rounded binary64 quotient always equals the rounded real quotient here. An integer quotient is representable. A non-integer quotient lies at least 1/|b| from every integer, while rounding moves it by less than |a|/|b| × 2⁻⁵³ < 1/|b|. For `Math.round`, a non-power-of-two divisor can move a quotient across a half integer once |a| ≥ 2⁵².
 
