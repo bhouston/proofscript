@@ -16,6 +16,21 @@ examples/failing/broken.rts:3:11  Postcondition failed
 
 Only `-1n` exposes this mistake. Change the condition to `x < 0n` in a copy and rerun the check.
 
+## Read a model
+
+The second line of a failure is either a `Counterexample` or a `Solver model (may be abstract)`. A counterexample lists concrete inputs, and `--gen-tests` can replay a failed postcondition in Node. An abstract model may involve an arbitrary loop iteration, a library or callee contract, or a quantifier. These states might be unreachable from any real input. `Inconclusive solver result for …` means the solver timed out or gave up without a model. It is neither a proof nor a bug.
+
+Strings print as JavaScript literals. An array of up to eight elements prints in full, as in `xs.length = 1, xs = [-1]`. A longer array lists only the cells read on the failing path, such as `xs[50] = 5`, and is always abstract. A failure inside a loop body also shows the loop variables at the start of that iteration. For a loop invariant or measure that fails, the model also shows the values at the end of the iteration.
+
+```text
+sum.rts:8:13  Unsafe integer arithmetic
+  Solver model (may be abstract)  xs.length = 1, xs = [-1], total (iteration start) = -9007199254740991, i (iteration start) = 0
+count.rts:7:15  Loop invariant not preserved
+  Solver model (may be abstract)  n = 1, i (iteration start) = 0, k (iteration start) = 0, i (iteration end) = 1, k (iteration end) = 2
+```
+
+The iteration-start state satisfies the loop test and the invariants. It need not be reachable from the inputs shown. In this example the invariant `k === i` holds at the start, but `k` grows by two per iteration, so it fails at the end. JSON and API diagnostics carry the same entries in `counterexample` and set `abstract: true` for abstract models.
+
 ## Name individual guarantees
 
 A function with several guarantees can give each one a name. For example, the first two postconditions of `clamp` can read
@@ -54,7 +69,7 @@ node --test clamp.test.mjs
 
 The first command exits with 1 because verification failed. The generated test fails too. Change the high branch to `return high;` and rerun the same test to confirm the fix. Use the project's TypeScript loader (for example, `node --import tsx --test clamp.test.mjs`) if Node cannot import the source directly.
 
-Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
+Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar and short array inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
 
 Both the API and `--gen-tests --json` include a `generation` object with `generated` and `skipped` counts. Each entry in `generation.reasons` pairs the zero-based `diagnostic` index with a reason such as `abstract-model`, `not-named-export` or `unsupported-predicate`. A skipped case still counts as a verification failure.
 

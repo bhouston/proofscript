@@ -136,6 +136,28 @@ export function compoundOperator(kind: ts.SyntaxKind): '+' | '-' | '*' | '/' | '
   return compoundOperators[kind as keyof typeof compoundOperators];
 }
 
+/**
+ * ToString of a string, safe integer or bigint. Integers print as exact
+ * decimal, so binary64 values must be proved safe integers. Fractions,
+ * exponents, NaN and infinities are not modeled.
+ */
+export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
+  if (value.sort === 'string') return value.expr;
+  if (value.sort === 'boolean') fail(node, 'Boolean to string conversion is unsupported');
+  const { loc } = value.expr;
+  const operand: Expr =
+    value.sort === 'number' || value.sort === 'bigint'
+      ? value.expr
+      : {
+          loc,
+          kind: 'convert',
+          target: 'number',
+          operand: value.expr,
+          message: 'Number to string conversion requires a safe integer',
+        };
+  return { loc, kind: 'string', method: 'String', args: [operand] };
+}
+
 /** Type and lower `a op b`; shared by binary expressions and desugared compound assignments. */
 export function binary(
   node: ts.Node,
@@ -155,8 +177,10 @@ export function binary(
       fail(node, 'Shifts require a safe integer operand and an integer literal count');
     return { sort: 'number', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
   }
-  if (op === '+' && (a.sort === 'string') !== (b.sort === 'string'))
-    fail(node, 'String concatenation needs two strings. Number to string conversion is not modeled');
+  if (op === '+' && (a.sort === 'string') !== (b.sort === 'string')) {
+    const left = toText(a, leftNode, fail);
+    return { sort: 'string', expr: { loc, kind: 'binary', op, left, right: toText(b, rightNode, fail) } };
+  }
   let sort = common(a.sort, b.sort, node, fail);
   if (sort === 'string' && !['+', '===', '!==', '<', '<=', '>', '>='].includes(op))
     fail(node, `Unsupported string operator ${op}`);
