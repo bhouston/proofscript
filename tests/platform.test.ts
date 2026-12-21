@@ -50,7 +50,7 @@ test.each([
   const source = fixture(
     'boundary.rts',
     `
-    export function last(bytes: Buffer): number
+    export function last(bytes: Buffer): int
       requires bytes.length >= ${width};
       ensures 0 <= result && result <= ${max};
     {
@@ -86,7 +86,7 @@ test('accepts an explicit local declaration file and uses both endpoints', async
   const source = fixture(
     'sensor.rts',
     `
-    export function deficit(sensor: Sensor): number
+    export function deficit(sensor: Sensor): int
       ensures 0 <= result && result <= 100;
     {
       return 100 - sensor.humidity;
@@ -125,8 +125,8 @@ test('uses exact integer semantics for Math in contracts', async () => {
       return x * Math.sign(x);
     }`,
   );
-  expect((await verify([source], { contracts: ['es'] })).diagnostics).toEqual([]);
-  expect((await verify([source])).verified).toEqual([]);
+  expect((await verify([source], { numericMode: 'safe-integer', contracts: ['es'] })).diagnostics).toEqual([]);
+  expect((await verify([source], { numericMode: 'safe-integer' })).verified).toEqual([]);
 });
 
 test('never applies global Math semantics to a shadowing parameter', async () => {
@@ -144,11 +144,11 @@ test('checks typed array indices and signed element ranges', async () => {
   const source = fixture(
     'samples.rts',
     `
-    export function signed(samples: Int16Array): number
+    export function signed(samples: Int16Array): int
       requires samples.length > 0;
       ensures -32768 <= result && result <= 32767;
     { return samples[0]; }
-    export function bad(samples: Int16Array): number { return samples[samples.length]; }`,
+    export function bad(samples: Int16Array): int { return samples[samples.length]; }`,
   );
   const report = await verify([source], { contracts: ['es'] });
   expect(report.verified).toEqual(['signed']);

@@ -12,10 +12,10 @@ function save(name: string, source: string) {
   return path;
 }
 
-const step = `export spec function zeroPrefix(a:readonly bigint[],end:number): boolean {
+const step = `export spec function zeroPrefix(a:readonly bigint[],end:int): boolean {
   return end <= a.length && forall(0,end,i => a[i] === 0n);
 }
-export lemma function extend(a:readonly bigint[],i:number):void
+export lemma function extend(a:readonly bigint[],i:int):void
   requires 0 <= i && i < a.length;
   requires zeroPrefix(a,i) && a[i] === 0n;
   ensures zeroPrefix(a,i+1);
@@ -27,7 +27,7 @@ test('an imported specification and prefix lemma are verified once and erased ac
     save(
       name,
       `import {extend, zeroPrefix} from './prefix.rts';
-    export function ${name}(a: readonly bigint[], i:number):number
+    export function ${name}(a: readonly bigint[], i:int):int
     requires 0 <= i && i < a.length;
     requires zeroPrefix(a,i) && a[i] === 0n;
     ensures zeroPrefix(a,result);

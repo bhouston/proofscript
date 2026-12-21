@@ -1,5 +1,5 @@
 // Blend an integer adjustment into a byte without wrapping.
-export function adjustChannel(rgb: Uint8Array, channel: number, amount: number): number
+export function adjustChannel(rgb: Uint8Array, channel: int, amount: int): int
   requires 0 <= channel && channel < rgb.length;
   requires Math.abs(amount) <= 255;
   ensures result >= 0 && result <= 255;

@@ -1,5 +1,5 @@
 // Return the largest square crop that fits inside a decoded video frame.
-export function squareCrop(video: HTMLVideoElement): number
+export function squareCrop(video: HTMLVideoElement): int
   ensures 0 <= result && result <= video.videoWidth && result <= video.videoHeight;
   ensures result === video.videoWidth || result === video.videoHeight;
 {

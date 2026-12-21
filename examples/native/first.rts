@@ -1,9 +1,9 @@
 // The prefix before the result contains no matches.
-spec function allZero(items: readonly bigint[], end: number): boolean {
+spec function allZero(items: readonly bigint[], end: int): boolean {
   return end <= items.length && forall(0, end, i => items[i] === 0n);
 }
 
-export function firstNonzero(items: readonly bigint[]): number
+export function firstNonzero(items: readonly bigint[]): int
   ensures 0 <= result && result <= items.length;
   ensures allZero(items, result);
   ensures result === items.length || items[result] !== 0n;

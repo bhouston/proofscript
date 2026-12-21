@@ -64,7 +64,7 @@ test('keeps TypeScript evidence at the original contract location', async () => 
     path,
     `import {ensures} from '@rattlescript/core';
   export function identity(x:number):number {
-    ensures((result:number)=>result===x);
+    ensures((result:number)=>Object.is(result,x));
     return x;
   }`,
   );
@@ -89,7 +89,7 @@ test('records why frontend diagnostics cannot generate regression tests', async 
 
 test('skips contract review on synthetic isolated method results', async () => {
   const path = join(dir, 'method.js');
-  writeFileSync(path, 'class A {\n/** @ensures result === this.x */ get(){return this.x} }');
+  writeFileSync(path, 'class A {\n/** @ensures Object.is(result, this.x) */ get(){return this.x} }');
   expect(await reviewContracts([path], { isolated: true })).toEqual({
     verified: ['A.get'],
     diagnostics: [],
@@ -101,8 +101,8 @@ test('replays a modular certificate that depends on a callee guarantee', async (
   const path = join(dir, 'modular.rts');
   writeFileSync(
     path,
-    `function identity(x:number):number ensures result === x; { return x; }
-    function caller(x:number):number ensures result === x; { return identity(x); }`,
+    `function identity(x:int):int ensures result === x; { return x; }
+    function caller(x:int):int ensures result === x; { return identity(x); }`,
   );
   const result = await generateLinearProof([path]);
   expect(result.diagnostics).toEqual([]);

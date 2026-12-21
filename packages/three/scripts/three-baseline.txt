@@ -1,5 +1,5 @@
-9c801cc7f6f7cda2d90d89a82c51bb6212ebe8da
-02918fe9252fe3af7a71bf854a4592ed6ec8ed43c9192b7fce5643ede7417bd0
+c414b7cb8698d66576414297b0922c72cc462346
+09d8990d4450d8bacf40715a54580935565242d921e071faf1eb5a1f394f53d1
 animation/AnimationAction.js#AnimationAction.getEffectiveTimeScale
 animation/AnimationAction.js#AnimationAction.getEffectiveWeight
 animation/AnimationAction.js#AnimationAction.setDuration
@@ -66,6 +66,7 @@ core/Layers.js#Layers.isEnabled
 core/Layers.js#Layers.set
 core/Layers.js#Layers.test
 core/Layers.js#Layers.toggle
+core/Object3D.js#Object3D.intersectsFrustum
 core/Object3D.js#Object3D.translateOnAxis
 core/Object3D.js#Object3D.translateX
 core/Object3D.js#Object3D.translateY
@@ -158,6 +159,7 @@ math/Color.js#Color.setFromVector3
 math/Color.js#Color.setScalar
 math/Color.js#Color.sub
 math/Color.js#Color.toArray
+math/Color.js#hue2rgb
 math/Cylindrical.js#Cylindrical.clone
 math/Cylindrical.js#Cylindrical.copy
 math/Cylindrical.js#Cylindrical.set
@@ -177,6 +179,8 @@ math/FrustumArray.js#FrustumArray.intersectsSphere
 math/Interpolant.js#Interpolant.copySampleValue_
 math/Line3.js#Line3.applyMatrix4
 math/Line3.js#Line3.at
+math/Line3.js#Line3.closestPointToPoint
+math/Line3.js#Line3.closestPointToPointParameter
 math/Line3.js#Line3.copy
 math/Line3.js#Line3.delta
 math/Line3.js#Line3.distance
@@ -226,6 +230,7 @@ math/Matrix4.js#Matrix4.identity
 math/Matrix4.js#Matrix4.invert
 math/Matrix4.js#Matrix4.makeBasis
 math/Matrix4.js#Matrix4.makeRotationAxis
+math/Matrix4.js#Matrix4.makeRotationFromQuaternion
 math/Matrix4.js#Matrix4.makeRotationX
 math/Matrix4.js#Matrix4.makeRotationY
 math/Matrix4.js#Matrix4.makeRotationZ
@@ -252,6 +257,7 @@ math/Plane.js#Plane.normalize
 math/Plane.js#Plane.projectPoint
 math/Plane.js#Plane.set
 math/Plane.js#Plane.setComponents
+math/Plane.js#Plane.setFromCoplanarPoints
 math/Plane.js#Plane.setFromNormalAndCoplanarPoint
 math/Plane.js#Plane.translate
 math/Quaternion.js#Quaternion.angleTo
@@ -481,12 +487,22 @@ math/interpolants/LinearInterpolant.js#LinearInterpolant.interpolate_
 nodes/accessors/ReferenceAttributeNode.js#ReferenceBufferAttributeNode.getHash
 nodes/accessors/StorageTextureNode.js#StorageTextureNode.setMipLevel
 nodes/core/ArrayNode.js#ArrayNode.getArrayCount
+nodes/core/AssignNode.js#AssignNode.isCacheable
+nodes/core/Node.js#Node._declaresAssignable
+nodes/core/Node.js#Node._isFunctionScope
 nodes/core/Node.js#Node.customCacheKey
+nodes/core/Node.js#Node.isCacheable
+nodes/core/Node.js#Node.isDeadCode
+nodes/core/ParameterNode.js#ParameterNode.getHash
+nodes/core/ParameterNode.js#ParameterNode.isDeadCode
+nodes/core/VarNode.js#VarNode._declaresAssignable
 nodes/display/PassNode.js#PassNode.getResolutionScale
 nodes/display/PassNode.js#PassNode.setResolutionScale
 nodes/display/RenderOutputNode.js#RenderOutputNode.setToneMapping
 nodes/display/ToneMappingNode.js#ToneMappingNode.getToneMapping
 nodes/display/ToneMappingNode.js#ToneMappingNode.setToneMapping
+nodes/gpgpu/AtomicFunctionNode.js#AtomicFunctionNode.isCacheable
+nodes/gpgpu/BarrierNode.js#BarrierNode.isCacheable
 nodes/utils/RTTNode.js#RTTNode.getResolutionScale
 objects/BatchedMesh.js#BatchedMesh.get.maxInstanceCount
 objects/BatchedMesh.js#BatchedMesh.get.unusedIndexCount
@@ -510,6 +526,9 @@ renderers/common/Renderer.js#Renderer.setClearStencil
 renderers/common/XRManager.js#XRManager.getFramebufferScaleFactor
 renderers/common/nodes/NodeManager.js#NodeManager.getForRenderCacheKey
 renderers/common/nodes/NodeUniform.js#NumberNodeUniform.getValue
+renderers/webgl-fallback/WebGLBackend.js#WebGLBackend.needsRenderUpdate
+renderers/webgl-fallback/nodes/GLSLNodeBuilder.js#GLSLNodeBuilder.isFlipY
+renderers/webgpu/nodes/WGSLNodeBuilder.js#WGSLNodeBuilder.isFlipY
 renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getMaxAnisotropy
 renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getUniformBufferLimit
 renderers/webgpu/utils/WebGPUUtils.js#WebGPUUtils.getSampleCount

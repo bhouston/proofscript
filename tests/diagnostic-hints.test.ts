@@ -54,7 +54,7 @@ test.each([
     'Class contracts require --isolated',
   ],
 ])('explains unsupported input %#', async (code, message) => {
-  const report = await verify([fixture(code)]);
+  const report = await verify([fixture(code)], { numericMode: 'safe-integer' });
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
 });
 
@@ -63,7 +63,7 @@ test('suggests --isolated for a class in a .rts file', async () => {
     'class Box { id(x: number) { return x; } }\nfunction f(x: bigint): bigint\n  ensures result === x;\n{ return x; }\n',
     '.rts',
   );
-  expect((await verify([path])).diagnostics.map((d) => d.message)).toEqual([
+  expect((await verify([path], { numericMode: 'safe-integer' })).diagnostics.map((d) => d.message)).toEqual([
     'Unsupported top-level class. Use --isolated on a .js file',
   ]);
 });
@@ -73,5 +73,5 @@ test('the suggested flags accept the same input', async () => {
   const safe = fixture(
     fn('number', 'boolean', 'result === (x < Number.MAX_SAFE_INTEGER)', 'return x < Number.MAX_SAFE_INTEGER;'),
   );
-  expect((await verify([math, safe], { contracts: ['es'] })).diagnostics).toEqual([]);
+  expect((await verify([math, safe], { numericMode: 'safe-integer', contracts: ['es'] })).diagnostics).toEqual([]);
 });
