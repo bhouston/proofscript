@@ -43,17 +43,7 @@ test('generated tests exercise the original JS implementation before and after a
 
 test('skip non-exports, abstract inputs, native modules and unsupported predicates', async () => {
   using files = fixture();
-  writeFileSync(
-    files.source,
-    broken.replace('export ', '') +
-      `
-/**
- * @param {readonly number[]} a
- * @ensures result > 0
- */
-export function lengthOf(a) { return a.length; }
-`,
-  );
+  writeFileSync(files.source, broken.replace('export ', '') + '');
   const other = files.source + '.ts';
   writeFileSync(
     other,
@@ -67,15 +57,30 @@ export function bad(x: number): number {
     [files.source, other, 'examples/failing/broken.rts'],
     files.output,
   );
-  expect(diagnostics.map((d) => d.message)).toEqual(Array(4).fill('Postcondition failed'));
+  expect(diagnostics.map((d) => d.message)).toEqual(Array(3).fill('Postcondition failed'));
   expect(tests).toBeUndefined();
-  expect(generation.skipped).toBe(4);
-  expect(generation.reasons.map((x) => x.reason)).toEqual([
-    'not-named-export',
-    'abstract-model',
-    'abstract-model',
-    'native-module',
-  ]);
+  expect(generation.skipped).toBe(3);
+  expect(generation.reasons.map((x) => x.reason)).toEqual(['not-named-export', 'abstract-model', 'native-module']);
+});
+
+test('a concrete array model replays in Node and fails the postcondition', async () => {
+  using files = fixture();
+  const source = `/**
+ * @param {readonly number[]} a
+ * @ensures result > 0
+ */
+export function lengthOf(a) { return a.length; }
+`;
+  writeFileSync(files.source, source);
+  const { tests, diagnostics } = await verifyWithTests([files.source], files.output);
+  expect(diagnostics[0]).toMatchObject({ counterexample: { 'a.length': '0', a: '[]' } });
+  expect(diagnostics[0]?.abstract).toBeUndefined();
+  expect(tests).toContain('lengthOf([])');
+  writeFileSync(files.output, tests!);
+  const run = () => spawnSync(process.execPath, ['--test', files.output], { encoding: 'utf8' });
+  expect(run().stdout).toContain('AssertionError');
+  writeFileSync(files.source, source.replace('a.length;', 'a.length + 1;'));
+  expect(run().status).toBe(0);
 });
 
 test('CLI emits a TypeScript replay, keeps the JSON report and refuses to overwrite', () => {
