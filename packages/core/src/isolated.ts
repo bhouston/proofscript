@@ -1,4 +1,4 @@
-import { jsdocNumericName } from './jsdoc-numeric.js';
+import { checkNumericBindings, jsdocNumericName } from './jsdoc-numeric.js';
 import { sequenceClass, sequenceMethod } from './sequence.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
@@ -398,6 +398,8 @@ function reserved(fn: ts.FunctionDeclaration): boolean {
   return /[$\\]/.test(chars.join(''));
 }
 
+// A shadowed numeric type is reported where a projection reads it, which
+// includes paths without a handler of their own.
 export function isolate(
   source: ts.SourceFile,
   unbound: Set<number>,
@@ -406,6 +408,22 @@ export function isolate(
   float64 = false,
   usage?: MethodFields,
   classesOnly = false,
+): Parsed | Diagnostic {
+  try {
+    return project(source, unbound, error, annotate, float64, usage, classesOnly);
+  } catch (e) {
+    return error(0, (e as Error).message);
+  }
+}
+
+function project(
+  source: ts.SourceFile,
+  unbound: Set<number>,
+  error: ErrorAt,
+  annotate: (input: string) => Parsed | Diagnostic | undefined,
+  float64: boolean,
+  usage: MethodFields | undefined,
+  classesOnly: boolean,
 ): Parsed | Diagnostic {
   const methods = new Methods();
   try {
@@ -585,6 +603,9 @@ export function isolate(
         " } from '@rattlescript/core';\n",
     });
   const input = pieces.map((p) => p.text).join('');
+  // ponytail: a textual match also rejects a shadowed name that the projection
+  // only mentions in a comment or as a value. Resolve identifiers if that bites.
+  checkNumericBindings(input, [source, ...methods.sources()]);
   const parsed = annotate(input);
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
