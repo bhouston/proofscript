@@ -294,6 +294,35 @@ test('pure callback blocks preserve control flow and initializer checks', async 
   ).toEqual(['Unsupported statement or write in array callback: n = x']);
 }, 30_000);
 
+test('callback locals evaluate once and do not duplicate the continuation', async () => {
+  const source = `
+    import { ensures, forall } from '@rattlescript/core';
+    export function f(xs: readonly bigint[]): boolean {
+      ensures((r: boolean) => r === forall(0, xs.length, i => xs[i] >= 0n));
+      return xs.every(x => {
+        const a: bigint = x, b = a, c = b, d = c, e = d, f = e, g = f;
+        return g >= 0n;
+      });
+    }`;
+  expect(await messagesTs(source)).toEqual([]);
+  expect(
+    await messagesTs(`export function f(xs: readonly bigint[]): boolean {
+    return xs.every(x => { const a = x, b = a, c = b, d = c, e = d, f = e, g = f, h = 1n / g; return true; });
+  }`),
+  ).toEqual(['Division by zero']);
+  expect(
+    await messagesTs(`export function f(xs: readonly bigint[], __rts_callback_1: bigint): boolean {
+      return xs.every(x => { const a: bigint = x; return a >= __rts_callback_1; });
+    }`),
+  ).toEqual([]);
+  expect(
+    await messagesTs(`import { type int } from '@rattlescript/core';
+      export function f(xs: readonly number[]): boolean {
+        return xs.every(x => { const a: int = x; return a >= 0; });
+      }`),
+  ).toEqual(['Array callback locals support only primitive number, bigint or boolean annotations']);
+}, 30_000);
+
 test('rejects callbacks outside the pure inline subset', async () => {
   const cases: [string, string][] = [
     ['xs.every(pos)', 'Expected every((x) => e) or every((x, i) => e) with one inline arrow and no thisArg'],

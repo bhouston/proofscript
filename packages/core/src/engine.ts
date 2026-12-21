@@ -1038,6 +1038,10 @@ class Execution {
         const test = predicate(evaluate(e.test), loc);
         return select(this.ctx, test, evaluate(e.yes, path.and(test)), evaluate(e.else, path.and(test.not())), loc);
       }
+      case 'binding': {
+        const value = evaluate(e.value);
+        return this.expr(e.body, new Map(env).set(e.name, value), path);
+      }
       case 'math': {
         // Classification never coerces its argument. Evaluate it even when
         // its static sort determines the answer, to check intermediate safety.
@@ -2079,6 +2083,10 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
         expr(e.test);
         expr(e.yes);
         expr(e.else);
+        break;
+      case 'binding':
+        expr(e.value);
+        expr(e.body);
         break;
       case 'index':
         expr(e.index);

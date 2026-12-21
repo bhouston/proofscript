@@ -38,6 +38,11 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       const no = print(expr.else);
       return test && yes && no && `(${test} ? ${yes} : ${no})`;
     }
+    case 'binding': {
+      const value = print(expr.value);
+      const body = render(expr.body, new Map(bindings).set(expr.name, expr.name));
+      return value && body && `((${expr.name}) => ${body})(${value})`;
+    }
   }
 }
 

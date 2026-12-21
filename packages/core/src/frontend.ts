@@ -776,6 +776,19 @@ function lowerBody(
   // Inside an inline array callback. Only pure expressions are admitted.
   let inCallback = false;
   let callbackLocals = new Map<ts.Symbol, Typed>();
+  const identifiers = new Set<string>();
+  (function collectIdentifiers(node: ts.Node) {
+    if (ts.isIdentifier(node)) identifiers.add(node.text);
+    ts.forEachChild(node, collectIdentifiers);
+  })(declaration);
+  let callbackBinding = 0;
+  function freshCallbackBinding() {
+    let name: string;
+    do name = '__rts_callback_' + ++callbackBinding;
+    while (identifiers.has(name));
+    identifiers.add(name);
+    return name;
+  }
   // Set by arrayValue for the one call that may produce an array result.
   let arrayCall = false;
   const ghosts = new Set<ts.Symbol>();
@@ -1020,15 +1033,14 @@ function lowerBody(
   // initializer separately retains its checks even if the binding is unused.
   function callbackBody(body: ts.ConciseBody, scope: Scope, callbackStatements?: readonly ts.Statement[]): Typed {
     if (!ts.isBlock(body)) return expression(body, scope);
-    // Lowering duplicates continuations and local expressions. Bound the
-    // resulting expression tree until the IR has explicit local bindings.
+    // Branch lowering duplicates continuations, so bound the expression tree.
     let complexity = 0;
     function count(node: ts.Node) {
-      if (ts.isIfStatement(node) || ts.isVariableDeclaration(node)) complexity++;
+      if (ts.isIfStatement(node)) complexity++;
       ts.forEachChild(node, count);
     }
     for (const callbackStatement of callbackStatements ?? body.statements) count(callbackStatement);
-    if (complexity > 8) fail(body, 'Array callback has too many local declarations and branches');
+    if (complexity > 8) fail(body, 'Array callback has too many branches');
     const initial = callbackLocals;
     function lowerCallback(items: readonly ts.Statement[], locals: Map<ts.Symbol, Typed>): Typed {
       const [first, ...rest] = items;
@@ -1061,28 +1073,37 @@ function lowerBody(
         function bind(index: number, env: Map<ts.Symbol, Typed>): Typed {
           if (index === bindings.length) return lowerCallback(rest, env);
           const d = bindings[index]!;
-          if (!ts.isIdentifier(d.name) || !d.initializer || d.type)
-            return fail(d, 'Array callback locals need a simple unannotated const initializer');
+          if (!ts.isIdentifier(d.name) || !d.initializer)
+            return fail(d, 'Array callback locals need a simple const initializer');
           if (scope.has(d.name.text) || objects.has(d.name.text))
             return fail(d, 'Array callback locals cannot shadow an outer binding');
           callbackLocals = env;
-          const value = expression(d.initializer, scope);
+          let value = expression(d.initializer, scope);
+          const annotation = d.type ?? ts.getJSDocType(d);
+          if (annotation) {
+            if (
+              ![ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.BigIntKeyword, ts.SyntaxKind.BooleanKeyword].includes(
+                annotation.kind,
+              )
+            )
+              return fail(
+                annotation,
+                'Array callback locals support only primitive number, bigint or boolean annotations',
+              );
+            const sort = declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy);
+            value = { sort, expr: convert(value, sort, d) };
+          }
           if (!numeric(value.sort) && value.sort !== 'bigint' && value.sort !== 'boolean')
             return fail(d, 'Array callback locals must be numeric or boolean');
           const symbol = checker.getSymbolAtLocation(d.name);
           if (!symbol) return fail(d, 'Unbound array callback local');
-          const next = new Map(env).set(symbol, value);
+          const name = freshCallbackBinding();
+          const next = new Map(env).set(symbol, { sort: value.sort, expr: { kind: 'var', loc: location(d), name } });
           const result = bind(index + 1, next);
           const loc = location(d);
           return {
             sort: result.sort,
-            expr: {
-              kind: 'conditional',
-              loc,
-              test: { kind: 'math', loc, method: 'isFinite', args: [value.expr] },
-              yes: result.expr,
-              else: result.expr,
-            },
+            expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr },
           };
         }
         return bind(0, locals);
