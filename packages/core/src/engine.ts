@@ -1679,11 +1679,14 @@ class Execution {
         ) {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const sample = new this.ctx.Solver();
+          // About 50 ms locally, but over 250 ms on a loaded CI runner, and
+          // the unrestricted fallback can then take over a minute (#214).
+          const budget = 2000;
           try {
-            sample.set('timeout', 250);
+            sample.set('timeout', budget);
             sample.add(solver.assertions());
             for (const arg of args) if (arg.sort === 'float64') sample.add(arg.z.eq(one));
-            if ((await attempt('sample', 250, () => sample.check())) === 'sat') {
+            if ((await attempt('sample', budget, () => sample.check())) === 'sat') {
               witness?.release();
               witness = sample.model();
               if (goals) await record(q);
