@@ -109,3 +109,7 @@ The supported body adjusts the row index at most once, stores numeric parameters
 ## Typed views
 
 For executable comparisons, `new TypedStore('Float32', 64).view(4, 8)` creates an eight-element view at byte offset four. Use the same store object for shared storage. `subarray(begin, end)` shares storage and `slice(begin, end)` copies. `set(source, offset)` snapshots the source. Indices and element ranges must be nonnegative, integral and in bounds. Use `get(index)` and `put(index, value, normalized?)` for scalar access. Supported homogeneous formats include Float32/64 and signed or unsigned 8/16/32-bit integers. Integer normalization accepts the Three.js unit range, signed for signed formats. Mixed formats, resizing, shared-memory races and NaN payload identity are outside the model.
+
+## Protocol checkers
+
+`verifyAsync(source, options)` and `verifyCleanup(body, options)` check a source string against one fixed protocol and do not verify general code. `verifyAsync` accepts one async function that calls only recognized helpers (`acquire`, `release`, `read`, `write`, `assert`, `await pause()` and buffer `transfer`, `detach` and `slice(0)`), and reports `unsupported` for anything else. `verifyCleanup` accepts a synchronous body that calls only `acquire()`, `use()` and `release()`. See [Check an async task](verification.md#check-an-async-task) for what each step models.
