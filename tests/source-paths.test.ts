@@ -36,6 +36,23 @@ test('checks a native source using the host platform path', async () => {
   expect(report.verified).toEqual(['identity']);
 });
 
+test('strict postcondition policy applies after resolving a native source path', async () => {
+  const path = join(dir, 'strict.rts');
+  writeFileSync(
+    path,
+    `export function missing(x: bigint): bigint { return x; }
+     export function trivial(x: bigint): bigint ensures true; { return x; }
+     export function specified(x: bigint): bigint ensures result === x; { return x; }`,
+  );
+  const report = await verify([path], { requirePostconditions: true });
+  expect(report.verified).toEqual(['specified']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Expected an explicit postcondition other than true for missing',
+    'Expected an explicit postcondition other than true for trivial',
+  ]);
+  expect(report.diagnostics.every((d) => d.file === path)).toBe(true);
+});
+
 test('checks a root and its imported root only once', async () => {
   const dependency = join(dir, 'dependency.ts');
   const root = join(dir, 'root.ts');
