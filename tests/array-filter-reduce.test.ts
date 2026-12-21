@@ -147,7 +147,7 @@ test('finds filter counterexamples at small lengths after the main query times o
   for (const claim of ['result.every(x => x > 1)', 'result.length === 0']) {
     const report = await verify(
       [
-        write(`export function f(xs: readonly number[]): readonly number[]
+        write(`export function f(xs: readonly int[]): readonly int[]
           ensures ${claim};
         { return xs.filter(x => x > 0); }`),
       ],
