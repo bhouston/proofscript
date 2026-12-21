@@ -1,7 +1,7 @@
 import { numericSort, numericRefinement } from './numeric-refinement.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
-import { recordFields, recordValues } from './records.js';
+import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
 import { trigArity } from './float64.js';
 import {
@@ -25,6 +25,7 @@ import type {
   Fn,
   Location,
   Param,
+  Shape,
   Sort,
   Stmt,
   StringMethod,
@@ -563,6 +564,28 @@ function lowerBody(
     if (!binding) fail(id, 'Unbound record');
     records.set(binding, fields);
   }
+  // Record parameters are never values. A field path names one scalar input.
+  const recordParams = new Map<ts.Symbol, Shape[number]>();
+  for (const entry of fn.records ?? []) {
+    const param = declaration.parameters.find((p) => p.name.getText() === entry.name)!;
+    recordParams.set(checker.getSymbolAtLocation(param.name)!, entry);
+  }
+  function recordPath(node: ts.Expression): Shape[number] | undefined {
+    if (ts.isIdentifier(node)) {
+      const binding = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node);
+      return binding && recordParams.get(binding);
+    }
+    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+    const parent = recordPath(node.expression);
+    if (!parent) return;
+    // TypeScript has already checked the field names. A string leaf is read by text().
+    if (node.questionDotToken || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
+      return fail(node, 'Read record fields by name, as in p.x');
+    const field = parent.sort.find((f) => f.name === node.name.text)!;
+    return { name: parent.name + '.' + field.name, sort: field.sort };
+  }
   function proofContext() {
     return !loopTest && (inContract || inAssertion || fn.spec || fn.lemma);
   }
@@ -974,6 +997,12 @@ function lowerBody(
         fail(node, 'Expected the global Math object');
       return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
     }
+    const path = recordPath(node);
+    if (path) {
+      if (typeof path.sort !== 'string')
+        fail(node, 'Pass a record directly to a verified function or read its fields by name');
+      return { sort: path.sort, expr: { loc, kind: 'var', name: path.name } };
+    }
     if (ts.isIdentifier(node)) {
       if (objects.has(node.text)) fail(node, 'Whole library objects cannot be used as values');
       const binding = ts.isShorthandPropertyAssignment(node.parent)
@@ -1012,13 +1041,6 @@ function lowerBody(
           expr: { kind: 'var', name: name + '.' + field.name, loc, ...(field.payload && { guard: name + '.ok' }) },
         };
       }
-      if (
-        ts.isPropertyAccessExpression(node) &&
-        contextField(declaration.parameters[1]?.type) === node.name.text &&
-        checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[1] &&
-        scope.has(name + '.' + node.name.text)
-      )
-        return { sort: 'bigint', expr: { kind: 'var', loc, name: name + '.' + node.name.text } };
       if (name === 'Number' && ts.isPropertyAccessExpression(node)) {
         const key = node.name.text;
         const hasIntrinsic = libs.get('NumberConstructor')?.intrinsics?.has(key);
@@ -1294,15 +1316,18 @@ function lowerBody(
       else if (inContract || quantified || fn.spec || fn.lemma) fail(node, 'Calls inside contracts are unsupported');
       if (target.fn.arrayResult && !wantArray) fail(node, 'Bind an array result directly to a const or return it');
       if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
-      if (contextField(target.declaration.parameters[1]?.type)) fail(node, 'Record contexts require a generic step');
       const generic = !!target.fn.callbackContext;
       const offset = target.fn.callback ? 1 : 0;
+      // Record parameters are flattened into one input per field.
+      const inputs = [...new Set(target.fn.params.map((p) => p.name.split('.')[0]!))];
       // Omitted trailing arguments take their constant defaults.
-      const defaults = target.declaration.parameters.map((p) => p.initializer);
+      const defaults = inputs.map(
+        (input) => target.declaration.parameters.find((p) => p.name.getText() === input)?.initializer,
+      );
       const given = node.arguments.length - offset - Number(generic);
       if (
-        given > target.fn.params.length ||
-        (given < target.fn.params.length && (offset || generic || defaults.slice(given).some((d) => !d)))
+        given > inputs.length ||
+        (given < inputs.length && (offset || generic || defaults.slice(given).some((d) => !d)))
       )
         fail(node, 'Wrong argument count');
       const callback = target.fn.callback ? checkCallback(node.arguments[0], signatures, checker, generic) : undefined;
@@ -1316,19 +1341,22 @@ function lowerBody(
           fail(value, 'Expected a bigint literal or binding for the callback context');
         expected(value, scope, 'bigint');
       }
-      const args = target.fn.params.map((_, i): Expr => {
+      const args = inputs.flatMap((input, i): Expr[] => {
         const arg = node.arguments[offset + i];
-        if (!arg) return expected(defaults[i]!, new Map(), target.fn.params[i]!.sort as Sort);
-        const sort = target.fn.params[i]!.sort;
+        const shape = target.fn.records?.find((r) => r.name === input);
+        if (shape) return recordArgument(arg!, shape.sort as Shape, scope);
+        // Defaults are closed scalars, so a record input is never omitted.
+        const sort = target.fn.params.find((p) => p.name === input)!.sort;
+        if (!arg) return [expected(defaults[i]!, new Map(), sort as Sort)];
         if (isArray(sort)) {
           if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort)
             fail(arg, `Expected a readonly ${sort} parameter identifier`);
           // A specification or lemma reads the current state and keeps no reference.
           if (mutable.has(arg.text) && !target.fn.spec && !target.fn.lemma)
             fail(arg, 'A mutable local array cannot be passed to a function. Pass a copy made with map');
-          return { loc: location(arg), kind: 'var', name: arg.text };
+          return [{ loc: location(arg), kind: 'var', name: arg.text }];
         }
-        return expected(arg, scope, sort);
+        return [expected(arg, scope, sort)];
       });
       if (target.fn.fields && !bind) fail(node, 'Bind a record call directly to a const');
       return {
@@ -1337,6 +1365,40 @@ function lowerBody(
       };
     }
     return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
+  }
+
+  // A record argument is a record parameter (or nested field) with at least the
+  // expected fields, or a fresh literal with exactly those fields. Literal
+  // values are lowered in source order, then arranged in parameter order.
+  function recordArgument(arg: ts.Expression, shape: Shape, scope: Scope): Expr[] {
+    const loc = location(arg);
+    // TypeScript has checked the shape, but int, float64 and float32 are all number there.
+    const project = (source: Shape[number], want: Shape): Expr[] =>
+      want.flatMap(({ name, sort }) => {
+        const field = (source.sort as Shape).find((f) => f.name === name)!;
+        const path = { name: source.name + '.' + name, sort: field.sort };
+        if (typeof sort !== 'string') return project(path, sort);
+        if (field.sort !== sort) fail(arg, 'Record argument needs field ' + name + ' of type ' + sort);
+        return [{ loc, kind: 'var', name: path.name } as Expr];
+      });
+    const source = recordPath(arg);
+    if (source) return project(source, shape);
+    if (!ts.isObjectLiteralExpression(arg)) return fail(arg, 'Expected a record parameter or a fresh record literal');
+    const values = new Map<string, Expr[]>();
+    for (const p of arg.properties) {
+      if ((!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name))
+        fail(p, 'Expected a named data field');
+      const name = p.name.text;
+      const field = shape.find((f) => f.name === name)!;
+      const value = ts.isPropertyAssignment(p) ? p.initializer : p.name;
+      values.set(
+        name,
+        typeof field.sort === 'string'
+          ? [expected(value, scope, field.sort)]
+          : recordArgument(value, field.sort, scope),
+      );
+    }
+    return shape.flatMap(({ name }) => values.get(name)!);
   }
 
   function branch(node: ts.Statement, scope: Scope): Stmt[] {
@@ -1425,7 +1487,8 @@ function lowerBody(
       scope.has(name.text) ||
       scope.has('#shadowed:' + name.text) ||
       scope.has('#record:' + name.text) ||
-      objects.has(name.text)
+      objects.has(name.text) ||
+      fn.records?.some((r) => r.name === name.text)
     )
       fail(name, 'Shadowing is unsupported');
   }
@@ -1843,7 +1906,11 @@ function lowerBody(
         loc: location(parameter.initializer),
         kind: 'const',
         name: '#default:' + i,
-        expr: expected(parameter.initializer, new Map(), fn.params[i]!.sort as Sort),
+        expr: expected(
+          parameter.initializer,
+          new Map(),
+          fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort,
+        ),
       });
   const locals = new Map(params);
   for (const node of declaration.body!.statements) {
@@ -1916,7 +1983,6 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
     !ts.isStringLiteral(node.moduleSpecifier) ||
     !clause ||
     clause.name ||
-    (clause.isTypeOnly && node.moduleSpecifier.text !== '@rattlescript/core') ||
     !clause.namedBindings ||
     !ts.isNamedImports(clause.namedBindings)
   )
@@ -1948,7 +2014,16 @@ function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], check
       const imported = (specifier.propertyName ?? specifier.name).text;
       if (contracts && (knownNumericType(imported) || imported === 'IncreasingBigInt' || imported === 'GrowingStep'))
         continue;
-      fail(specifier, 'Type imports are unsupported');
+      // A record type declared in a supplied module carries no runtime code.
+      const declaration = resolveSymbol(specifier.name, checker)?.declarations?.[0];
+      if (
+        !contracts &&
+        declaration &&
+        sources.includes(declaration.getSourceFile()) &&
+        recordDeclaration(declaration, checker)
+      )
+        continue;
+      fail(specifier, 'Type imports are unsupported, except readonly record types from a supplied module');
     }
     if (contracts) continue;
     if (specifier.propertyName) fail(specifier, 'Relative imports cannot use aliases');
@@ -2010,6 +2085,7 @@ export function lower(
           return;
         }
         if (ts.isImportDeclaration(node)) return checkImport(node, sources, checker);
+        if (recordDeclaration(node, checker)) return;
         if (inert(node)) owner = '';
         if (
           !ts.isFunctionDeclaration(node) ||
@@ -2029,6 +2105,7 @@ export function lower(
         if (signatures.has(name)) fail(node, 'Duplicate function');
         owner = name;
         const objects: Libraries = new Map();
+        const records: Shape = [];
         const params: Param[] = [];
         let callback: string | undefined;
         const callbackContext = genericStep(node, checker);
@@ -2054,19 +2131,6 @@ export function lower(
           names.add(id);
           const type = param.type ?? ts.getJSDocType(param);
           if (callbackContext && param === node.parameters[2]) continue;
-          const contextKey = contextField(type);
-          if (
-            contextKey &&
-            node.parameters.length === 2 &&
-            param === node.parameters[1] &&
-            !node.modifiers?.length &&
-            !proofOnly(node)
-          ) {
-            params.push({ name: id + '.' + contextKey, sort: 'bigint' });
-            continue;
-          }
-          if (type && ts.isTypeLiteralNode(type) && node.parameters.length === 2 && param === node.parameters[1])
-            fail(type, 'Expected one readonly bigint property for a record context');
           if (increasingCallback(param.type, checker, !!callbackContext)) {
             if (node.modifiers?.length || proofOnly(node) || param !== node.parameters[0])
               fail(
@@ -2084,7 +2148,11 @@ export function lower(
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
-          if (library) {
+          const shape = library ? undefined : recordShape(type, checker, numericPolicy.defaultSort, fail);
+          if (shape) {
+            records.push({ name: id, sort: shape });
+            params.push(...leaves(id, shape));
+          } else if (library) {
             objects.set(id, library);
             for (const [field, info] of library.fields) {
               if (info.sort !== 'number' && !numericPolicy.mixed)
@@ -2131,6 +2199,7 @@ export function lower(
           objects,
           fn: {
             ...(fields && { fields }),
+            ...(records.length && { records }),
             ...(arrayResult && { arrayResult }),
             ...(callback && { callback }),
             ...(callbackContext && { callbackContext }),
