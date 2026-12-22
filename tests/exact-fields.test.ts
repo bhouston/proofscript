@@ -28,8 +28,8 @@ test('a field with one possible value has exactly that value', async () => {
 
 test('constants keep their value across a call', async () => {
   const caller = (claim: string) => `/** @requires mode === 4 */
-function draw(gl: WebGLRenderingContext, mode: number): number { return mode; }
-export function run(gl: WebGLRenderingContext): number { return draw(gl, ${claim}); }`;
+function draw(mode: number): number { return mode; }
+export function run(gl: WebGLRenderingContext): number { return draw(${claim}); }`;
   expect((await verify([source('call', caller('gl.TRIANGLES'))], options)).verified).toContain('run');
   expect((await verify([source('miscall', caller('gl.LINES'))], options)).verified).not.toContain('run');
 });

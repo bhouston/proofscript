@@ -18,7 +18,7 @@ function check(source: string) {
 }
 
 const sources = contractFiles(pack)
-  .filter((file) => !['webgl.d.ts', 'webgpu.d.ts'].includes(basename(file)))
+  .filter((file) => !basename(file).startsWith('webg'))
   .map((file) => ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true));
 const libraries = loadLibraries(sources);
 const fields = [...libraries].flatMap(([type, lib]) =>
