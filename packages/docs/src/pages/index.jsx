@@ -90,6 +90,8 @@ export default function Home() {
             </CodeBlock>
             <Terminal label="Failing check" command="npx rts check checkout.js">
               <span className={styles.fail}>checkout.js:8:13{'  '}Postcondition failed</span>
+              {'\n  8 |  * @ensures result >= 0n\n    |             '}
+              <span className={styles.fail}>^</span>
               {'\n  Counterexample  '}
               <strong>price = 1, coupon = 1, credit = 1, $result = -1</strong>
               {'\n0 verified, 1 diagnostics'}
