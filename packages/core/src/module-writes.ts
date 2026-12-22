@@ -11,6 +11,8 @@ export type ModuleWrites = {
   bindings: Set<string>;
   /** Property names assigned, deleted or redefined. `*` is a key known only at run time. */
   properties: Set<string>;
+  /** The part of `properties` that may reach an instance of a class from another file. */
+  foreign: Set<string>;
   /** Property names that may be defined as accessors. `*` is a key known only at run time. */
   accessors: Set<string>;
 };
@@ -96,6 +98,18 @@ function literalKey(node: ts.Expression) {
 /** The name of a member, or undefined for a key known only at run time. */
 export function memberKey(name: ts.PropertyName) {
   return ts.isComputedPropertyName(name) ? literalKey(name.expression) : name.text;
+}
+
+// Whether an object is the instance of a class without a base class, which
+// cannot be an instance of a class from another file.
+function ownInstance(node: ts.Expression) {
+  if (unwrap(node).kind !== ts.SyntaxKind.ThisKeyword) return false;
+  let member: ts.Node = node;
+  while (ts.isArrowFunction(member) || !(ts.isFunctionLike(member) || ts.isClassElement(member))) {
+    if (ts.isSourceFile(member)) return false;
+    member = member.parent;
+  }
+  return ts.isClassElement(member) && ts.isClassLike(member.parent) && !member.parent.heritageClauses;
 }
 
 // `this.a = this.a.bind(this)` keeps the method that the class declares.
@@ -330,7 +344,12 @@ const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
 export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   const cached = cache.get(file);
   if (cached) return cached;
-  const writes: ModuleWrites = { bindings: new Set(), properties: new Set(), accessors: new Set() };
+  const writes: ModuleWrites = {
+    bindings: new Set(),
+    properties: new Set(),
+    foreign: new Set(),
+    accessors: new Set(),
+  };
   const declared = new Set<string>();
   const { numericKey, separate } = origins(file);
 
@@ -338,6 +357,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     let root = unwrap(node);
     while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
     if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text)) throw new Error(shadowed);
+  }
+  function property(key: string, object?: ts.Expression) {
+    writes.properties.add(key);
+    if (!object || !ownInstance(object)) writes.foreign.add(key);
   }
   function target(node: ts.Expression): void {
     node = unwrap(node);
@@ -347,14 +370,14 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     } else if (ts.isPropertyAccessExpression(node)) {
       builtin(node.expression);
       if (node.expression.getText() === 'globalThis' && intrinsics.has(node.name.text)) throw new Error(shadowed);
-      writes.properties.add(node.name.text);
+      property(node.name.text, node.expression);
       if (node.name.text === '__proto__') define(undefined, undefined);
     } else if (ts.isElementAccessExpression(node)) {
       builtin(node.expression);
       const key = literalKey(node.argumentExpression);
       if (key === '__proto__') define(undefined, undefined);
-      else if (key !== undefined) writes.properties.add(key);
-      else if (!numericKey(node.argumentExpression) && !separate(node.expression)) writes.properties.add('*');
+      else if (key !== undefined) property(key, node.expression);
+      else if (!numericKey(node.argumentExpression) && !separate(node.expression)) property('*', node.expression);
     } else if (ts.isArrayLiteralExpression(node)) node.elements.forEach(target);
     else if (ts.isSpreadElement(node)) target(node.expression);
     else if (ts.isBinaryExpression(node)) target(node.left);
@@ -366,7 +389,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       }
   }
   function define(key: string | undefined, descriptor: ts.Expression | undefined) {
-    writes.properties.add(key ?? '*');
+    property(key ?? '*');
     if (!dataDescriptor(descriptor)) writes.accessors.add(key ?? '*');
   }
   // Object.defineProperty and its relatives, whichever object they receive.
@@ -382,7 +405,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       builtin(object);
     if (name === 'defineProperty') define(key && literalKey(key), value);
     else if (name === 'setPrototypeOf') define(undefined, undefined);
-    else if (name === 'set' || name === 'deleteProperty') writes.properties.add((key && literalKey(key)) ?? '*');
+    else if (name === 'set' || name === 'deleteProperty') property((key && literalKey(key)) ?? '*');
     else if (name === 'defineProperties') {
       if (!key || !ts.isObjectLiteralExpression(key)) return define(undefined, undefined);
       for (const p of key.properties)
@@ -391,8 +414,8 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       for (const source of call.arguments.slice(1)) {
         // A clone receives the fields that its original already has.
         if (source.kind === ts.SyntaxKind.ThisKeyword && /^new this\.constructor\b/.test(object.getText())) continue;
-        if (!ts.isObjectLiteralExpression(source)) writes.properties.add('*');
-        else for (const p of source.properties) writes.properties.add((p.name && memberKey(p.name)) ?? '*');
+        if (!ts.isObjectLiteralExpression(source)) property('*', object);
+        else for (const p of source.properties) property((p.name && memberKey(p.name)) ?? '*', object);
       }
   }
   function variable(name: ts.BindingName): void {

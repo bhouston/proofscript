@@ -79,13 +79,7 @@ export class Scratch {
         )
           throw new Error('Cannot export a scratch object');
       }
-      const escapes = (n: ts.Node): boolean => {
-        if (ts.isReturnStatement(n) && n.expression?.getText() === name) return true;
-        if (ts.isVariableDeclaration(n) && n.initializer?.getText() === name && ts.isSourceFile(n.parent.parent.parent))
-          return true;
-        return !!ts.forEachChild(n, escapes);
-      };
-      if (escapes(file)) throw new Error('Scratch objects cannot escape through a return or module alias');
+      if (!fixed && escapes(file, name)) throw new Error('Scratch objects cannot escape through a return or module alias');
       const type = { file, name: value.expression.text };
       const cls = methods.resolve(type);
       if (fixed) checkFixed(cls, fixed, decl);
@@ -119,6 +113,42 @@ export class Scratch {
     if (guard) throw new Error('Conditional scratch writes are unsupported');
     this.values.get(root)!.set(key, value);
   }
+}
+
+// Whether code gives the object `name` to something that outlives a call: a
+// result, a property, a literal or a module variable. A local alias is followed.
+// Arguments may be kept by the callee, which remains an assumption.
+function escapes(node: ts.Node, name: string): boolean {
+  if (ts.isIdentifier(node) && node.text === name) {
+    let value: ts.Node = node;
+    for (;;) {
+      const { parent } = value;
+      const arm =
+        ts.isParenthesizedExpression(parent) ||
+        (ts.isConditionalExpression(parent) && parent.condition !== value) ||
+        (ts.isBinaryExpression(parent) &&
+          (['&&', '||', '??'].includes(parent.operatorToken.getText()) ||
+            (parent.right === value && [',', '='].includes(parent.operatorToken.getText()))));
+      if (!arm) break;
+      if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) return true;
+      value = parent;
+    }
+    const { parent } = value;
+    if (ts.isVariableDeclaration(parent) && parent.initializer === value) {
+      const block = parent.parent.parent.parent;
+      if (ts.isSourceFile(block) || !ts.isIdentifier(parent.name)) return true;
+      return parent.name.text !== name && escapes(block, parent.name.text);
+    }
+    return (
+      ts.isReturnStatement(parent) ||
+      ts.isYieldExpression(parent) ||
+      (ts.isArrowFunction(parent) && parent.body === value) ||
+      ts.isArrayLiteralExpression(parent) ||
+      ts.isShorthandPropertyAssignment(parent) ||
+      ((ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) && parent.initializer === value)
+    );
+  }
+  return !!ts.forEachChild(node, (child) => escapes(child, name));
 }
 
 const isThis = (n: ts.Node) => n.kind === ts.SyntaxKind.ThisKeyword;

@@ -55,6 +55,18 @@ function isStridedLayout(tag: ts.JSDocTag) {
   );
 }
 
+// The container that each argument of a layout contract must be.
+const layouts = new Map<string, readonly ('Array' | 'Float64Array' | 'typed')[]>([
+  ['float64View', ['Float64Array']],
+  ['disjointFloat64', ['Float64Array', 'Float64Array']],
+  ['stridedFloat64', ['Float64Array']],
+  ['sharedFloat64', ['Float64Array', 'Float64Array']],
+  ['unchangedRange', ['Float64Array']],
+  ['typedView', ['typed']],
+  ['denseArray', ['Array']],
+  ['writableRanges', ['Array']],
+]);
+
 // Specialised projections read fields by their spelling. Every path in the
 // contracts and the body must therefore name plain data. Buffer methods may
 // also read a getter in the body, which they resolve to a declared view.
@@ -75,6 +87,12 @@ function checkPaths(
     return base && { type: base.type, keys: [...base.keys, node.name.text] };
   }
   function visit(node: ts.Node, strict: boolean): void {
+    if (strict && ts.isCallExpression(node))
+      for (const [i, expected] of (layouts.get(node.expression.getText()) ?? []).entries()) {
+        const path = node.arguments[i] && resolve(node.arguments[i]);
+        const key = path?.keys.at(-1);
+        if (path && key) methods.checkContainer(methods.holder(path.type, path.keys.slice(0, -1)), key, expected);
+      }
     if (ts.isVariableDeclaration(node) && node.initializer) {
       const path = resolve(node.initializer);
       if (path && ts.isIdentifier(node.name)) paths.set(node.name.text, path);
@@ -296,11 +314,15 @@ function methodSource(
         let union = type && ts.isUnionTypeNode(type) ? type.types.map(namedType) : [];
         let holder: ClassRef | undefined;
         let numeric: string | undefined;
-        for (const key of keys) {
+        for (const [i, key] of keys.entries()) {
           if (numeric) throw new Error('Cannot read a field on a scalar');
           // The typed model expands a getter, or explains why it cannot.
           if (methods.accessor(ref, key) || union.some((member) => methods.accessor(member, key))) nullable = true;
-          union = [];
+          if (i === keys.length - 1) for (const member of union) methods.checkNumber(member, key);
+          union = union.map((member) => {
+            const next = member && methods.field(member, key);
+            return typeof next === 'string' ? undefined : next;
+          });
           holder = ref;
           if (ref && methods.nullable(ref, key)) nullable = true;
           const member = ref && methods.field(ref, key);
