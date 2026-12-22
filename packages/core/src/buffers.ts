@@ -361,6 +361,7 @@ export function bufferSource(
       const base = owner.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
       if (!base || !ts.isIdentifier(base)) return fail('Expected a named base class');
       const target = methods.method({ file: m.getSourceFile(), name: base.text }, key);
+      methods.checkMember(target.parent as ts.ClassDeclaration, target, owner);
       rejectNumericProjection(target, { allowParams: true, allowFloat64: true });
       if (jsdocNumericName(ts.getJSDocReturnType(target))) return fail('Expected a buffer helper returning a view');
       if (target.parameters.length !== out.arguments.length) return fail('Wrong buffer helper arity');

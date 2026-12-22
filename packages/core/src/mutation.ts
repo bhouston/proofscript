@@ -448,10 +448,10 @@ export function mutationSource(
     // A declared nullable field is a tag, plus a number if it can hold one.
     const domain = ref.type && methods.nullable(ref.type, key);
     if (!token && !domain && !numericFields.has(ref.root + '$' + key)) {
-      const [type, at] = [ref.type, origin];
+      const [types, at] = [ref.union ?? [ref.type], origin];
       numbers.push(() => {
         origin = at;
-        methods.checkNumber(type, key);
+        for (const type of types) methods.checkNumber(type, key);
       });
     }
     const kind = key + '$kind';
@@ -1251,7 +1251,9 @@ export function mutationSource(
       if (typeof ref !== 'object' || ref instanceof StringToken) return false;
       // Storage is any field not declared as something other than Array<number>.
       const type = ref.type && methods.fieldTypeNode(ref.type, field);
-      return !type || isNumberArray(type);
+      if (type && !isNumberArray(type)) return false;
+      methods.checkContainer(ref.type, field, 'Array');
+      return true;
     };
     // Resolve widths first so that cell constraints can precede shape declarations.
     const predicates = new Map<ts.JSDocTag, ts.Expression>();
