@@ -22,6 +22,9 @@ export function getContext() {
     // indexing and lexicographic order agree with JavaScript, lone surrogates
     // included. Every string term, fresh or derived, has this invariant.
     setParam('encoding', 'bmp');
+    // The WASM heap stops at 2 GB, and hitting that aborts the whole process.
+    // Below it, Z3 gives up on the query, which is reported as inconclusive.
+    setParam('memory_max_size', 1500);
     return new Context('main');
   }));
 }

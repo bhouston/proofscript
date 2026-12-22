@@ -1,0 +1,172 @@
+# Will it work on my code?
+
+RattleScript works best on small synchronous functions that compute a value, such as prices, ranges, indices, paging and geometry. Most application code is outside the subset. The usual approach is to put the logic you care about in its own function and check that.
+
+Unsupported code in a checked function is reported as an error. It never counts as verified.
+
+For a sense of scale, an [early study](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. That older revision verified 4. Seven used something unsupported.
+
+## Default and isolated mode
+
+- **For an existing JavaScript file,** start with `npx rts check --isolated file.js`. It ignores functions without contracts.
+- **For a new module, or TypeScript,** use `npx rts check file.ts`. Every function in the file should be typed and supported.
+
+The difference matters. One `async` function that calls `fetch` can stop a default check from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
+
+|                                       | Default                                 | `--isolated`                                                               |
+| ------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------- |
+| Files                                 | `.js`, `.ts`, `.rts`                    | `.js`                                                                      |
+| What is checked                       | Every function in the file              | Only functions and methods with contracts                                  |
+| Unsupported or untyped code elsewhere | Reported, and can reject the whole file | Ignored                                                                    |
+| Calling helpers in the same file      | Yes                                     | From a function, only if the helper has a contract                         |
+| Calling imported helpers              | Yes, by named relative import           | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
+| `invariant(...)` for loops            | Yes                                     | No. Simple loops work without one                                          |
+| `--gen-tests`                         | Exported functions                      | Exported class methods                                                     |
+| Solver time per query                 | 3 seconds                               | 10 seconds                                                                 |
+
+`.mjs`, `.cjs` and `.jsx` files are not accepted in either mode.
+
+## Values and types
+
+| Feature                               | Status      | Notes                                                                                                                                                                      |
+| ------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `number`                              | Supported   | Real JavaScript numbers, including fractions, NaN and infinities. A contract claiming `0.1 + 0.2 === 0.3` fails, as it should.                                             |
+| `int` (safe integers)                 | Supported   | A [type name](numbers.md) for contracts. Reports `Unsafe integer arithmetic` if a result can leave the safe range.                                                         |
+| `bigint`                              | Supported   | Exact. Division needs proof that the divisor is not zero, or reports `Division by zero`.                                                                                   |
+| `boolean`                             | Supported   |                                                                                                                                                                            |
+| `string`                              | Partial     | `length`, indexing, `slice`, `indexOf`, `startsWith`, templates and [a few more](strings.md#supported-operations). `trim`, `split`, `toLowerCase` and others are rejected. |
+| Regular expressions                   | Partial     | `/pattern/.test(s)` with a [subset of patterns](strings.md#regular-expressions).                                                                                           |
+| `null` and `undefined`                | Unsupported | A `T \| null` type reports `Expected bigint, number, boolean or string`. Tracked in [#271](https://github.com/bhouston/rattlescript/issues/271).                           |
+| Optional parameters                   | Partial     | Only with a constant default, such as `b = 1`.                                                                                                                             |
+| Readonly records                      | Partial     | As parameters, with `readonly` fields that can nest. TypeScript and `.rts` functions can also [return one](rts.md#verify-a-record-result). JSDoc functions cannot.         |
+| Mutable object parameters             | Unsupported | `Expected a required readonly data field`. [Class methods](classes.md) can change fields.                                                                                  |
+| Literal unions                        | Partial     | Accepted, but `'a' \| 'b'` is checked as any string and `0 \| 1` as any number. Add a `@requires` for the allowed values.                                                  |
+| Generics, `any`, enums and `as` casts | Unsupported | `.rts` has one narrow [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.                                                                |
+
+## Arrays and collections
+
+| Feature                                       | Status      | Notes                                                                                                                                |
+| --------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Reading `xs[i]`                               | Supported   | The index must be provably valid, or the check reports `Array index out of bounds`.                                                  |
+| `map`, `filter`, `every`, `some`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks).                                                                         |
+| `reduce`                                      | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                              |
+| Building a local array with `push`            | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                    |
+| Arrays of objects                             | Unsupported | `Array parameters need numeric, boolean or string elements`. Tracked in [#270](https://github.com/bhouston/rattlescript/issues/270). |
+| Changing an array parameter                   | Unsupported | `found a mutable array. Use readonly number[] or readonly bigint[]`.                                                                 |
+| `find`, `includes`, `sort` and array spread   | Unsupported | Use `findIndex` instead of `find`, and `some` instead of `includes`.                                                                 |
+| `Map` and `Set`                               | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                         |
+| Typed arrays                                  | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.           |
+
+## Statements and functions
+
+| Feature                             | Status      | Notes                                                                                                                                 |
+| ----------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `if`, `else`, ternary, early return | Supported   | Conditions must be booleans. `if (n)` on a number reports `Expected boolean, got number`.                                             |
+| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](rts.md#loop-with-for-and-forof) from you.                                    |
+| `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                  |
+| `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                              |
+| `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                               |
+| Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                           |
+| Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises.                                                                            |
+| `throw`, `try`, `catch`             | Unsupported | `Unsupported statement: ThrowStatement`. Tracked in [#268](https://github.com/bhouston/rattlescript/issues/268).                      |
+| `async`, `await` and generators     | Unsupported | A separate API, [`verifyAsync`](verification.md#check-an-async-task), checks a small fixed protocol.                                  |
+| Arrow functions                     | Partial     | TypeScript only, with [imported helpers](jsdoc.md#use-helpers-in-typescript-or-javascript). JSDoc tags need a `function` declaration. |
+| Destructured or rest parameters     | Unsupported | Name the parameter and read its fields.                                                                                               |
+| Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
+| Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |
+| `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Add `--contracts es` for `sqrt` and `sin`. Not `pow` or `random`.  |
+| Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
+| `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
+| Bitwise operators                   | Partial     | `&` with a literal mask, `>>` and `>>>` by a literal count. Others work only in some [class methods](classes.md) in isolated mode.    |
+
+## Classes
+
+| Feature                                    | Status      | Notes                                                                                                                    |
+| ------------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                 |
+| Getters                                    | Partial     | Simple read-only getters.                                                                                                |
+| Class invariants                           | Partial     | `@invariant` holds between method calls. [Constructors are not checked](classes.md#check-a-class-in-an-ordinary-module). |
+| `extends`                                  | Partial     | Rejected by default. `--isolated` can check methods of a subclass.                                                       |
+| Private `#fields` and static methods       | Unsupported | `Unsupported method expression: this.#balance`.                                                                          |
+| `throw` in a method                        | Unsupported | `Expected a straight-line method body`. A throwing `default` in a supported `switch` is the exception.                   |
+
+## Common rejections and what to do
+
+### `Unsupported statement: ThrowStatement`
+
+Move the guard to a caller and state it as a precondition. The checker assumes `@requires`, and the caller enforces it at runtime.
+
+```js
+/**
+ * @param {bigint} cents
+ * @param {bigint} people
+ * @returns {bigint}
+ * @requires cents >= 0n && people > 0n
+ * @ensures result * people <= cents
+ * @ensures cents < (result + 1n) * people
+ */
+export function share(cents, people) {
+  return cents / people;
+}
+
+/** Validates, then calls the checked function. */
+export function shareOrThrow(cents, people) {
+  if (cents < 0n || people <= 0n) throw new RangeError('Invalid split');
+  return share(cents, people);
+}
+```
+
+`npx rts check --isolated share.js` verifies `share` and leaves `shareOrThrow` unchecked. The same split works for `async` code: await the data in one function and compute in another.
+
+### `Expected bigint, number, boolean or string`
+
+A parameter or result has a type outside the subset, often `T | null`. Handle the missing value in the caller, or return a sentinel such as `-1` with a contract that explains it. In TypeScript you can return a tagged record:
+
+```ts
+/** @ensures !result.ok || result.value >= 0n */
+export function parseBalance(raw: bigint): { readonly ok: true; readonly value: bigint } | { readonly ok: false } {
+  if (raw >= 0n) return { ok: true, value: raw };
+  return { ok: false };
+}
+```
+
+### A counterexample with `NaN`
+
+Plain `number` includes NaN. If callers never pass it, say so with `@requires Number.isFinite(x)`, or use `int` when you mean whole numbers.
+
+### `Unsafe integer arithmetic`
+
+`a + 1` can exceed `Number.MAX_SAFE_INTEGER` when `a` is any `int`. Add a realistic bound such as `@requires a <= 1000000`, or use `bigint`.
+
+### `Unsupported loop`
+
+The checker could not work out why the loop stops or what it preserves. In the default mode, say what stays true and what shrinks.
+
+```js
+import { decreases, invariant } from '@rattlescript/core';
+
+/**
+ * @param {int} n
+ * @returns {int}
+ * @requires n >= 1
+ * @ensures result === 1
+ */
+export function halveToOne(n) {
+  while (n > 1) {
+    invariant(n >= 1);
+    decreases(n);
+    n = Math.floor(n / 2);
+  }
+  return n;
+}
+```
+
+These are real imports, so add `@rattlescript/core` to your `dependencies`. `invariant` also runs in your program and throws if the condition is false. Writing both in comments is tracked in [#230](https://github.com/bhouston/rattlescript/issues/230).
+
+### `Inconclusive solver result`
+
+The solver ran out of time or gave up. This is neither a proof nor a bug, and it fails the check. Try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions.
+
+## Something missing?
+
+Search the [open issues](https://github.com/bhouston/rattlescript/issues) and [open a new one](https://github.com/bhouston/rattlescript/issues/new/choose) with the smallest function that shows the problem.

@@ -1,12 +1,68 @@
 # Contributing
 
-For tracked changes, start with a GitHub issue describing the behavior and a testable acceptance criterion. Branch from current `main` using a name like `feat/42-array-contracts`. Use Conventional Commits and include a link to the issue and the checks you ran in your pull request. Wait for green CI before merging.
+Bug reports, small programs that RattleScript handles badly, documentation fixes and code are all welcome. A wrong "verified" is the most serious kind of bug. If you find one, include the program and an input that breaks its contract.
+
+## Set up
 
 Use the Node version in `.nvmrc` and the pnpm version in `package.json`.
 
 ```sh
+git clone https://github.com/bhouston/rattlescript.git
+cd rattlescript
+git submodule update --init --depth 1
 pnpm install --frozen-lockfile
 pnpm build
+```
+
+The submodule is a fork of Three.js that some tests read. You can skip it if you only change documentation.
+
+Check that the verifier runs, first on a correct program and then on one with a bug:
+
+```sh
+pnpm rts check examples/discount.js
+pnpm rts check examples/failing/clamp.ts
+```
+
+The second command reports `Postcondition failed` with a counterexample and exits with an error.
+
+`pnpm rts` runs the CLI from source but uses the built core package, so run `pnpm build` again after editing `packages/core`. Most tests import core from source. Run one file while you work:
+
+```sh
+pnpm exec vitest run tests/diagnostic-hints.test.ts
+```
+
+## Make a small first change
+
+Improving the message for unsupported syntax is a good way in. It touches one line of the frontend and one test. Here is a complete example that gives `switch` its own message.
+
+1. In [tests/diagnostic-hints.test.ts](tests/diagnostic-hints.test.ts), add a row to the first `test.each` table and run the file. It fails, because the message is still the general one.
+
+   ```ts
+   [
+     fn('number', 'number', 'result >= 0', 'switch (x) { default: return 0; }'),
+     'switch is unsupported. Use if and else',
+   ],
+   ```
+
+2. In [packages/core/src/frontend.ts](packages/core/src/frontend.ts), find `function statement` and add a line above the `ts.isIfStatement` case.
+
+   ```ts
+   if (ts.isSwitchStatement(node)) fail(node, 'switch is unsupported. Use if and else');
+   ```
+
+3. Run the test again. It passes.
+
+To choose your own, write a function you would like to check, run `pnpm rts check` on it and look for a message that does not tell you what to do next.
+
+Read [ARCHITECTURE.md](ARCHITECTURE.md) before a larger change. It follows one function from source text to diagnostic and lists the places to edit for a new syntax form, contract pack or diagnostic. [PLAN.md](PLAN.md) lists what is planned.
+
+## Open a pull request
+
+For tracked changes, start with a GitHub issue describing the behavior and a testable acceptance criterion. Branch from current `main` using a name like `feat/42-array-contracts`. Use Conventional Commits and include a link to the issue and the checks you ran in your pull request. Wait for green CI before merging.
+
+Run these checks first:
+
+```sh
 pnpm tsc
 pnpm lint
 pnpm exec oxfmt --check .
@@ -16,9 +72,27 @@ pnpm check:core
 
 Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
-For verifier changes, add a positive case and a counterexample that would pass if the new check were missing. Exercise unsupported input as well. For compiler changes, run the emitted JavaScript. For new [contract packs](packages/core/contracts/README.md), link to the upstream specification and cover boundary values and failure cases.
+Solver budgets are wall-clock time, so a busy machine can turn a passing test into `Inconclusive solver result`. Rerun that file alone before looking for a bug.
+
+What to test depends on the change:
+
+- **Verifier.** Add a positive case and a counterexample that would pass if the new check were missing. Exercise unsupported input as well.
+- **Compiler.** Run the emitted JavaScript.
+- **[Contract packs](packages/core/contracts/README.md).** Link to the upstream specification and cover boundary values and failure cases.
 
 CI runs `pnpm package:check` to test the packed library and CLI together. See [Releasing](RELEASING.md) for the manual release workflow.
+
+## Documentation
+
+Document public exports in [core](packages/core/src/index.ts) with JSDoc. The site builds the API reference directly from these declarations. Run `pnpm --filter @rattlescript/docs check:api` to check for missing API comments and invalid links.
+
+Edit the guides in `packages/docs/docs/`. Run `pnpm docs:dev` for a local preview or `pnpm docs:build` to check links and build the production site. Both commands compile the CLI, export its OpenCLI document and generate the reference with clidoc. Restart the preview after editing command definitions in `packages/cli/src/commands/`.
+
+The Pages workflow publishes the site from each published GitHub release tag. Set the repository’s Pages source to GitHub Actions and allow release tags in the `github-pages` environment. Run the workflow manually on a release tag to retry a deployment or on `main` to publish the current docs.
+
+## Self-verification
+
+You need this section when you change a `verified-*.js` file or when `pnpm check:core` fails.
 
 Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and load no trusted packs. The [report](https://github.com/bhouston/rattlescript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
 
@@ -32,15 +106,9 @@ CLI exploration uses the ES pack to check budgets, seed validation, the unsigned
 
 CI checks the names of verified functions, guarantees, explicit preconditions, numeric mode, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
 
-## Documentation
-
-Document public exports in [core](packages/core/src/index.ts) with JSDoc. The site builds the API reference directly from these declarations. Run `pnpm --filter @rattlescript/docs check:api` to check for missing API comments and invalid links.
-
-Edit the guides in `packages/docs/docs/`. Run `pnpm docs:dev` for a local preview or `pnpm docs:build` to check links and build the production site. Both commands compile the CLI, export its OpenCLI document and generate the reference with clidoc. Restart the preview after editing command definitions in `packages/cli/src/commands/`.
-
-The Pages workflow publishes the site from each published GitHub release tag. Set the repository’s Pages source to GitHub Actions and allow release tags in the `github-pages` environment. Run the workflow manually on a release tag to retry a deployment or on `main` to publish the current docs.
-
 ## Differential checks against Node
+
+You need this section when a `generated-differential` test fails or when you add a construct that should be compared with Node.
 
 The default Vitest run generates four deterministic pairs of native and TypeScript programs in `tests/generated-differential.test.ts`. Each pair exercises guarded array reads and conversions in emitted JavaScript, then runtime contract helpers and bounded quantifiers in transpiled TypeScript. Add a new `Program` to `generate` with an exported `probe`, small inputs in increasing complexity order, an independent precondition and an independent expected result. Keep all execution bounded.
 
