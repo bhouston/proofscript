@@ -58,7 +58,8 @@ export const command = defineCommand({
     const { files, genTests, json } = args;
     const github = args.format === 'github';
     if (args.watch) {
-      process.once('SIGINT', () => process.exit(0));
+      // Ctrl-C reports the last run, so a watch that ends on a failure does not look like a pass.
+      process.once('SIGINT', () => process.exit());
       await watch(files, options, summaries);
     }
     if (genTests !== undefined) {
