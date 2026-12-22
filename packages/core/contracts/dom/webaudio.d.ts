@@ -1,0 +1,83 @@
+// currentTime, outputLatency, AudioParam.value and DynamicsCompressorNode.reduction are left out. The
+// rendering thread can change them between two reads in the same task.
+interface BaseAudioContext {
+  readonly sampleRate: FiniteNumber;
+}
+
+interface AudioContext {
+  readonly sampleRate: FiniteNumber;
+  readonly baseLatency: FiniteNumber;
+}
+
+interface OfflineAudioContext {
+  readonly sampleRate: FiniteNumber;
+}
+
+interface AudioBuffer {
+  readonly sampleRate: FiniteNumber;
+  readonly duration: FiniteNumber;
+  readonly length: uint32;
+  readonly numberOfChannels: uint32;
+}
+
+interface AudioNode {
+  readonly channelCount: uint32;
+  readonly numberOfInputs: uint32;
+  readonly numberOfOutputs: uint32;
+  /** @requires true */
+  disconnect(): void;
+}
+
+interface AudioDestinationNode {
+  readonly maxChannelCount: uint32;
+  readonly channelCount: uint32;
+  readonly numberOfInputs: uint32;
+  readonly numberOfOutputs: uint32;
+  /** @requires true */
+  disconnect(): void;
+}
+
+interface AudioParam {
+  readonly defaultValue: FiniteNumber;
+  readonly minValue: FiniteNumber;
+  readonly maxValue: FiniteNumber;
+}
+
+interface AnalyserNode {
+  /** @range 32 32768 */
+  readonly fftSize: uint32;
+  /** @range 16 16384 */
+  readonly frequencyBinCount: uint32;
+  readonly smoothingTimeConstant: NormalizedFloat;
+  readonly minDecibels: FiniteNumber;
+  readonly maxDecibels: FiniteNumber;
+  readonly channelCount: uint32;
+  readonly numberOfInputs: uint32;
+  readonly numberOfOutputs: uint32;
+  /** @requires true */
+  disconnect(): void;
+}
+
+interface PannerNode {
+  readonly coneOuterGain: NormalizedFloat;
+  readonly coneInnerAngle: FiniteNumber;
+  readonly coneOuterAngle: FiniteNumber;
+  readonly maxDistance: FiniteNumber;
+  readonly refDistance: FiniteNumber;
+  readonly rolloffFactor: FiniteNumber;
+  readonly channelCount: uint32;
+  readonly numberOfInputs: uint32;
+  readonly numberOfOutputs: uint32;
+  /** @requires true */
+  disconnect(): void;
+}
+
+interface AudioBufferSourceNode {
+  readonly loopStart: FiniteNumber;
+  readonly loopEnd: FiniteNumber;
+  readonly channelCount: uint32;
+  readonly numberOfInputs: uint32;
+  readonly numberOfOutputs: uint32;
+  /** @requires true */
+  disconnect(): void;
+}
