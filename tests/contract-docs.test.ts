@@ -336,6 +336,21 @@ export function f(r: R): number\n  requires r.n < 9;\n  ensures result === r.n +
     const report = await compile([file]);
     expect(report.diagnostics).toMatchObject([{ file, line: 3, message: 'A conversion to int has no JSDoc form' }]);
     expect(report.outputs).toEqual([]);
+    writeFileSync(file, 'export function f(x: string): string\n  requires x !== `a\nb`;\n{ return x; }');
+    expect((await compile([file])).diagnostics).toMatchObject([
+      { file, line: 2, message: 'This requires clause has no JSDoc form' },
+    ]);
+  });
+
+  test('a regular expression that ends with an asterisk', async () => {
+    const { declarations } = await native(
+      String.raw`export function f(x: string): string
+  requires /^ab*/.test(x) && /[*]/.test(x) && /a\*/.test(x) && /@/.test(x);
+{ return x; }`,
+    );
+    expect(declarations).toContain(
+      String.raw`@requires /^ab{0,}/.test(x) && /[*]/.test(x) && /a[*]/.test(x) && /\x40/.test(x)`,
+    );
   });
 });
 
