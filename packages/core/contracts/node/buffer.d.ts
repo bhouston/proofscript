@@ -210,6 +210,20 @@ interface Buffer {
    */
   readBigUint64BE(offset: NonNegativeInteger): bigint;
 
+  // Floating reads can return NaN and infinities.
+
+  /** @requires offset <= this.length - 4 */
+  readFloatLE(offset: NonNegativeInteger): float32;
+
+  /** @requires offset <= this.length - 4 */
+  readFloatBE(offset: NonNegativeInteger): float32;
+
+  /** @requires offset <= this.length - 8 */
+  readDoubleLE(offset: NonNegativeInteger): float64;
+
+  /** @requires offset <= this.length - 8 */
+  readDoubleBE(offset: NonNegativeInteger): float64;
+
   /**
    * @requires -this.length <= index && index < this.length
    */
