@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -146,4 +146,20 @@ export function f(x) { return x; }
   // Other declarations and unrelated imports leave the contract function alone.
   const file = fixture('let count = 0;\n' + contract, '.js');
   expect((await verify([file], { isolated: true })).verified).toEqual(['f']);
+});
+
+test('a native file never gives its own implies the built-in meaning', async () => {
+  const other = fixture('export spec function implies(a: boolean, b: boolean): boolean { return a && b; }');
+  const clause = 'ensures implies(x === 1, x === 1); { return x; }';
+  // Each of these claims is false or meaningless at x = 0.
+  for (const source of [
+    `import { implies } from './${basename(other)}';\nexport function f(x: int): int ${clause}`,
+    `export function f(x: int, implies: boolean): int ${clause}`,
+    `const implies = (a: boolean, b: boolean): boolean => a && b;\nexport function f(x: int): int ${clause}`,
+  ]) {
+    const report = await verify([fixture(source)]);
+    expect(report.verified).not.toContain('f');
+    expect(report.diagnostics.length).toBeGreaterThan(0);
+  }
+  expect((await verify([fixture(`export function f(x: int): int ${clause}`)])).verified).toEqual(['f']);
 });

@@ -87,8 +87,11 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       return error(start, 'Reserved or escaped identifier');
     tokens.push({ start, end: scanner.getTextPos(), text });
   }
-  // A pre-existing specification or helper named implies keeps its own semantics.
-  const declaresImplies = tokens.some((token, i) => token.text === 'function' && tokens[i + 1]?.text === 'implies');
+  // A binding named implies, such as a function, import, const or parameter, keeps
+  // its own semantics. Every mention other than a plain call counts as a binding.
+  const declaresImplies = tokens.some(
+    (token, i) => token.text === 'implies' && (tokens[i + 1]?.text !== '(' || tokens[i - 1]?.text === 'function'),
+  );
   for (let i = 0; i < tokens.length; i++) {
     const first = tokens[i]!;
     if (
