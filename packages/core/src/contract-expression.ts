@@ -32,7 +32,7 @@ function blankLiterals(text: string): string {
   let output = text;
   (function visit(node: ts.Node) {
     if (
-      (ts.isStringLiteral(node) || ts.isRegularExpressionLiteral(node)) &&
+      (ts.isStringLiteral(node) || ts.isRegularExpressionLiteral(node) || ts.isTemplateLiteralToken(node)) &&
       !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText())
     )
       output =

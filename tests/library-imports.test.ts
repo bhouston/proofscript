@@ -114,6 +114,7 @@ export declare function restock(stock: Stock, more: number): number;
 /** @requires n > 0 */
 export declare function log(n: number): void;
 /**
+ * @param {string} old No longer a parameter.
  * @requires forall(0, xs.length, (i) => xs[i] >= 0n)
  * @ensures result.length === xs.length && result.every((r) => r >= 1n)
  */

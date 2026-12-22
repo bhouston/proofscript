@@ -47,8 +47,8 @@ const written: Replace = (node) => (ts.isArrowFunction(node) ? arrow(node, writt
 
 // An @ would start a tag and */ would end the comment. Both have an equivalent spelling inside a literal.
 const literal: Replace = (node) => {
-  if (!ts.isStringLiteral(node) && !ts.isRegularExpressionLiteral(node)) return;
-  let text = node.getText().replaceAll('@', '\\x40');
+  if (!ts.isStringLiteral(node) && !ts.isRegularExpressionLiteral(node) && !ts.isTemplateLiteralToken(node)) return;
+  let text = node.getText().replace(/(\\*)@/g, (_, slashes: string) => slashes.slice(slashes.length % 2) + '\\x40');
   if (ts.isRegularExpressionLiteral(node))
     text = text.replace(/(\\*)\*(?=\/\w*$)/, (_, slashes: string) =>
       slashes.length % 2 ? slashes.slice(1) + '[*]' : slashes + '{0,}',

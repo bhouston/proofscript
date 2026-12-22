@@ -231,7 +231,7 @@ describe('clauses keep their meaning', () => {
   test('text that could end the comment or start a tag', async () => {
     const { declarations, report } = await same(
       f(
-        `  requires x.length > 0 && x !== '*/ @requires false' && x !== "@ensures"; // not */ this
+        `  requires x.length > 0 && x !== '*/ @requires false' && x !== "@ensures" && x !== '\\@' && x !== \`@\${x}\` && \`*/\${x}\` !== x; // not */ this
   requires /^[a-z*/]*$/.test(x);
   ensures quoted: result /* a comment */ ===
     x;`,
