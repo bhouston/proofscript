@@ -10,7 +10,18 @@ export default {
   repositoryUrl: 'https://github.com/bhouston/rattlescript.git',
   tagFormat: 'v${version}',
   plugins: [
-    ['@semantic-release/commit-analyzer', { preset: 'conventionalcommits' }],
+    [
+      '@semantic-release/commit-analyzer',
+      {
+        preset: 'conventionalcommits',
+        // While experimental, every release is a patch: 0.0.10, 0.0.11 and so on.
+        // Remove these rules to let features and breaking changes raise the version.
+        releaseRules: [
+          { breaking: true, release: 'patch' },
+          { type: 'feat', release: 'patch' },
+        ],
+      },
+    ],
     ['@semantic-release/release-notes-generator', { preset: 'conventionalcommits' }],
     ...packages.map((path) => ['@anolilab/semantic-release-pnpm', { pkgRoot: path }]),
     {
