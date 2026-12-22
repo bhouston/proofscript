@@ -18,13 +18,13 @@ import { replay, type Checked, type Replay } from './soundness/replay.js';
 
 const { values } = parseArgs({
   options: {
-    seed: { type: 'string', default: '1' },
-    count: { type: 'string', default: '250' },
+    seed: { type: 'string' },
+    count: { type: 'string' },
     corpus: { type: 'string' },
   },
 });
-const first = Number(values.seed);
-const count = Number(values.count);
+const first = Number(values.seed ?? 1);
+const count = Number(values.count ?? 250);
 if (!Number.isSafeInteger(first) || !Number.isSafeInteger(count) || first < 0 || count < 0)
   throw Error('Expected a nonnegative integer seed and count');
 
@@ -97,11 +97,13 @@ function* recorded(folder: string): Generator<Checked> {
 await execute('Examples', examples());
 if (values.corpus) await execute('Test fixtures', recorded(values.corpus));
 
+const seeds = Array.from({ length: count }, (_, k) => first + k);
+// Each of these programs caught a different check when it was removed from the
+// checker. Choose them again after a change to the generator.
+if (values.seed === undefined && values.count === undefined)
+  seeds.push(413, 592, 613, 807, 955, 1151, 1439, 1722, 1966, 2188, 2391, 2858);
 const tally = empty();
-for (let i = 0; i < count; i += 40) {
-  const seeds = Array.from({ length: Math.min(40, count - i) }, (_, k) => first + i + k);
-  await run(seeds.map(generate), tally);
-}
+for (let i = 0; i < seeds.length; i += 40) await run(seeds.slice(i, i + 40).map(generate), tally);
 for (const { seed, extension, options, detail, source } of tally.findings)
   save(
     `seed-${seed}.${extension}`,

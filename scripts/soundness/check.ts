@@ -261,7 +261,8 @@ async function shrink(start: Decided, directory: string, claim: 'right' | 'wrong
         smaller.push({ ...program, [key]: text.slice(0, from - offset) + by + text.slice(to - offset) });
       const visit = (node: ts.Node) => {
         if (node.pos >= offset && (ts.isStatement(node) || ts.isClassElement(node))) {
-          cut(node.getFullStart(), node.end);
+          // A loop or branch needs its body.
+          if (ts.isBlock(node.parent) || ts.isClassElement(node)) cut(node.getFullStart(), node.end);
           const inner = ts.isIfStatement(node)
             ? node.thenStatement
             : ts.isIterationStatement(node, false)
@@ -369,7 +370,8 @@ export async function run(programs: Program[], tally = empty()): Promise<Tally> 
           tally.findings.push({
             seed: program.seed,
             kind: 'contradiction',
-            source: await shrink(decided, directory, lie),
+            // Shrinking takes many checks, so a badly broken checker gets three small repros.
+            source: tally.findings.length < 3 ? await shrink(decided, directory, lie) : source,
             extension: program.extension,
             options,
             detail: decided.outcome.broken
