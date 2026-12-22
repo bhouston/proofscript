@@ -41,7 +41,7 @@ test('reports contract tags in ordinary comments', async () => {
 });
 
 test('keeps prose, strings and commented-out JSDoc', async () => {
-  const source = `// /**\n//  * @ensures result > 0\n//  */\n// See @ensures below.\n/**\n * @required\n${types} * @ensures result < 0\n */\n`;
+  const source = `// @require https://example.com/lib.js\n// /**\n//  * @ensures result > 0\n//  */\n// See @ensures below.\n/**\n * @required\n${types} * @ensures result < 0\n */\n`;
   expect(await messages(fixture(source + body))).toEqual([]);
   expect(await messages(fixture(source + body), true)).toEqual([]);
   const native = 'export function f(): string ensures result === "// @ensures no"; { return "// @ensures no"; }';
