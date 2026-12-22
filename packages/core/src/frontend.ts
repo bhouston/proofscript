@@ -1065,7 +1065,7 @@ function lowerBody(
           if (
             left.sort === 'number' &&
             right.sort === 'number' &&
-            (method !== 'round' || (Number.isSafeInteger(divisor) && divisor > 0 && (divisor & (divisor - 1)) === 0))
+            (method !== 'round' || (divisor >= 1 && 2 ** Math.round(Math.log2(divisor)) === divisor))
           ) {
             const args: Expr[] = [
               { kind: 'binary', loc: location(division), op: '/', left: left.expr, right: right.expr },
@@ -2017,6 +2017,12 @@ function lowerBody(
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
+// A declaration that is neither in a contract pack nor in the standard library.
+function foreign(node: ts.Declaration, libs: Libraries) {
+  const source = node.getSourceFile();
+  return !source.hasNoDefaultLib && ![...libs.values()].some((lib) => lib.file === source.fileName);
+}
+
 export function lower(
   source: ts.SourceFile | ts.SourceFile[],
   checker: ts.TypeChecker,
@@ -2151,13 +2157,14 @@ export function lower(
             callback = id;
             continue;
           }
-          // A pack describes the global type, not one this module declares or imports.
+          // A pack describes its own type and the standard library's, not one of
+          // the same name that the project declares, even in a `.d.ts` file.
           const library =
             type &&
             ts.isTypeReferenceNode(type) &&
             ts.isIdentifier(type.typeName) &&
             !type.typeArguments &&
-            !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => !d.getSourceFile().isDeclarationFile)
+            !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
               ? libs.get(type.typeName.text)
               : undefined;
           if (float64 && !numericPolicy.mixed && library)

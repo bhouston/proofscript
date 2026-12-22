@@ -30,7 +30,7 @@
   "files": [
     "dist",
     "jsdoc.d.ts",
-    "contracts/*/index.d.ts"
+    "contracts/*/*.d.ts"
   ],
   "type": "module",
   "types": "./dist/index.d.ts",

@@ -17,7 +17,7 @@ import { ProofPass } from './incremental.js';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { contractPath, loadLibraries, packForChecker } from './library.js';
+import { contractFiles, contractPath, loadLibraries, packForChecker } from './library.js';
 import { lower, type Signature } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
@@ -590,7 +590,8 @@ async function analyze(
     moduleDetection: ts.ModuleDetectionKind.Force,
   };
   const packs = config.contracts ?? [];
-  const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
+  const requested = float64 ? ['es', ...packs] : packs;
+  const definitions = [...new Set(requested.flatMap(contractFiles))];
   // Types described by a pack, which an isolated projection must not confuse
   // with a type of the same name in the checked file.
   let packNames: Set<string> | undefined;
@@ -668,7 +669,8 @@ async function analyze(
   };
   if (config.approvedContracts !== undefined) {
     const approved = new Set(config.approvedContracts.map(contractPath));
-    for (const file of definitions) {
+    // Approving a pack approves the files it references.
+    for (const file of new Set(requested.map(contractPath))) {
       if (!approved.has(file))
         report.diagnostics.push({ file, line: 1, column: 1, message: 'Unapproved contract pack' });
     }

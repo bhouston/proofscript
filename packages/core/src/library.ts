@@ -5,7 +5,7 @@ import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
 import { externalMethod, type ExternalMethod } from './external.js';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
@@ -20,6 +20,8 @@ export interface ReadMethod extends Range {
   littleEndian?: boolean;
 }
 export interface Library {
+  /** The pack that declares the type. */
+  file: string;
   elements?: Range;
   intrinsics?: Set<string>;
   fields: Map<string, { sort: 'number' | 'float64' | 'float32'; range?: Range; refinement?: string }>;
@@ -35,10 +37,26 @@ export function contractPath(name: string) {
   return resolve(name);
 }
 
+/** List a pack's files, following `/// <reference path="..." />` as TypeScript does. */
+export function contractFiles(name: string) {
+  const files = new Set([contractPath(name)]);
+  // Files added during the loop are visited too.
+  for (const file of files)
+    for (const { fileName } of ts.preProcessFile(ts.sys.readFile(file) ?? '', false).referencedFiles) {
+      const path = resolve(dirname(file), fileName);
+      if (!path.endsWith('.d.ts')) throw new Error('A contract pack can only reference .d.ts files: ' + path);
+      if (!ts.sys.fileExists(path)) throw new Error('Contract pack file not found: ' + path);
+      files.add(path);
+    }
+  return [...files];
+}
+
 /** Name a bundled pack that declares `type.method`, for diagnostics. */
 export function contractPack(type: string, method: string) {
   for (const pack of ['es', 'dom', 'node']) {
-    const text = readFileSync(contractPath(pack), 'utf8');
+    const text = contractFiles(pack)
+      .map((file) => readFileSync(file, 'utf8'))
+      .join('\n');
     for (const [, body] of text.matchAll(new RegExp(`^interface ${type} \\{([^]*?)^\\}`, 'gm')))
       if (new RegExp(`^\\s*(?:readonly )?${method}\\b`, 'm').test(body!)) return pack;
   }
@@ -141,7 +159,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       const name = node.name.text;
       if (knownNumericType(name)) reject(node, 'Reserved numeric type ' + name);
       if (libs.has(name)) reject(node, 'Duplicate interface ' + name);
-      const lib: Library = { fields: new Map(), methods: new Map(), external: new Map() };
+      const lib: Library = { file: source.fileName, fields: new Map(), methods: new Map(), external: new Map() };
       if (name === 'Math' || name === 'NumberConstructor') lib.intrinsics = new Set();
       const pending = new Map<string, ts.MethodSignature>();
       libs.set(name, lib);
@@ -300,7 +318,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       const line = source.getLineAndCharacterOfPosition(offset).line + 1;
       throw new Error(source.fileName + ':' + line + ' Expected a contract tag on its declaration');
     }
-    if (!source.statements.length) reject(source, 'Empty contract pack');
+    if (!source.statements.length && !source.referencedFiles.length) reject(source, 'Empty contract pack');
   }
   return libs;
 }
