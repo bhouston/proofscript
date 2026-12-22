@@ -4,13 +4,24 @@ Browse the [generated API reference](api/core/index.md) for function signatures,
 
 `check` accepts mixed sources and optional `--json`. `build` accepts native files and writes to `build/` by default. Any failed verification blocks all emission for that invocation. Old files from earlier builds remain on disk. The CLI exits with 0 for success, 1 for diagnostics, and 2 for usage or configuration errors.
 
+Without files, both commands use the [nearest `tsconfig.json`](tsconfig.md) to choose them.
+
 Use `@rattlescript/core` directly from Node.js without installing the CLI.
 
 ```ts
 import { compile, verify } from '@rattlescript/core';
 
 const report = await verify(['examples/transfer.ts', 'examples/refund.js']);
-const { outputs, diagnostics } = await compile(['examples/platform/pixel.rts'], { contracts: ['es'] });
+const { outputs, diagnostics } = await compile(['examples/platform/pixel.rts']);
+```
+
+`verify` and `compile` do not search for a `tsconfig.json`. Use `loadProject` to read one as the CLI does:
+
+```ts
+import { loadProject, verify } from '@rattlescript/core';
+
+const { files, compilerOptions } = loadProject([], { project: 'packages/a' });
+const report = await verify(files, { compilerOptions });
 ```
 
 The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm --dir packages/core pack` to try the package locally in another project.
@@ -58,7 +69,7 @@ The report includes the usual `verified` names and `diagnostics`. The `checked` 
 
 ```sh
 pnpm rts check --evidence --require-certificates examples/native/clamp.rts
-pnpm rts build --contracts node --approved-contracts node examples/platform/buffer.rts
+pnpm rts build --types node --approved-contracts es,node examples/platform/buffer.rts
 ```
 
 Use `verifyWithEvidence(paths, options)` from `@rattlescript/core` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
@@ -67,7 +78,7 @@ For an `unsat` goal, inspect `support.used` to see which groups of assumptions s
 
 This audit uses the solver even for certified proofs. The certificate covers the original query. Entry requirements, path conditions and the semantics of primitives such as byte decoding remain fixed. An empty list therefore does not imply freedom from trusted code. The enclosing function's `trusted` declarations and `callees` still enumerate conservative transitive dependencies. A method's preconditions generate caller obligations. Its declared guarantees remain trusted even when the caller's goals have certificates.
 
-By default all requested packs are allowed. Set `approvedContracts` to a list of allowed names or paths, or use `--approved-contracts es,node`. To reject all packs use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. The policy checks every requested pack, even unused ones, and the implicit `es` pack in float64 mode. An unapproved pack prevents verification and emission. Approval compares resolved paths only. Review pack contents and any changes separately.
+By default all [packs that `lib` and `types` select](contracts.md) are allowed, and so are contracts in the `.d.ts` files of the project. Set `approvedContracts` to a list of allowed names or paths, or use `--approved-contracts es,node`. To reject all packs use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. An unapproved bundled pack is not loaded, so code that needs it fails. An unapproved contract declaration in the project always fails the check. Approving a pack also approves the files it references. Approval compares resolved paths only. Review pack contents and any changes separately.
 
 ## Save and replay a linear proof
 
