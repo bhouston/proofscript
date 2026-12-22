@@ -396,7 +396,7 @@ export function wrap(s) {
     'js',
   );
   expect((await verify([tag], budget)).diagnostics.map((d) => d.message)).toEqual([
-    'Expected a single-line expression after @ensures',
+    'Expected one expression on one line after @ensures. Put notes above the tags, and split a long condition into several @ensures tags',
   ]);
 });
 

@@ -3,7 +3,7 @@ import type { ArraySort, CollectionSort, Param, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { CheckedFunction } from './module-scope.js';
 import { numericSort } from './numeric-refinement.js';
-import { fail } from './unsupported.js';
+import { dateHint, fail } from './unsupported.js';
 
 export function primitive(type: ts.Type, node: ts.Node): Sort {
   if (type.isUnion()) {
@@ -15,6 +15,7 @@ export function primitive(type: ts.Type, node: ts.Node): Sort {
   if (type.flags & ts.TypeFlags.BooleanLike) return 'boolean';
   if (type.flags & ts.TypeFlags.StringLike) return 'string';
   const name = type.aliasSymbol?.name ?? type.getSymbol()?.name;
+  if (name === 'Date') fail(node, dateHint);
   let found = name && !name.startsWith('__') ? ', found ' + name : '';
   if (name === 'Map' || name === 'Set' || name === 'ReadonlyMap' || name === 'ReadonlySet')
     found = ts.isParameter(node)

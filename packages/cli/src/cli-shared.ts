@@ -147,7 +147,7 @@ export function printReport(
     }
     for (const d of report.diagnostics) {
       console.error(
-        `${relative(process.cwd(), d.file)}:${d.line}:${d.column}  ${d.message}${d.clause ? ' [' + d.clause + ']' : ''}`,
+        `${relative(process.cwd(), d.file) || '.'}:${d.line}:${d.column}  ${d.message}${d.clause ? ' [' + d.clause + ']' : ''}`,
       );
       const frame = codeFrame(d);
       if (frame) console.error(frame);

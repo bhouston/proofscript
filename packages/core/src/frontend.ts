@@ -15,7 +15,7 @@ import {
   type Typed,
 } from './scalar.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
-import { fail, location, Unsupported } from './unsupported.js';
+import { fail, inferredInteger, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
   checkImport,
@@ -670,6 +670,15 @@ function lowerBody(
     return { sort: result, expr };
   }
 
+  // A declaration that makes an integer literal an ordinary number. Under
+  // `@numeric int`, only float64 has that meaning.
+  function numericDeclaration(keyword: 'let' | 'const', name: string, value: ts.Expression) {
+    const type = policy.defaultSort === 'float64' ? 'number' : 'float64';
+    return /\.[cm]?jsx?$/.test(value.getSourceFile().fileName)
+      ? `/** @type {${type}} */ ${keyword} ${name} = ${value.getText()}; on its own line`
+      : `${keyword} ${name}: ${type} = ${value.getText()}`;
+  }
+
   // A left fold with an explicit initial value. The callback may start with
   // invariant(...) clauses over the accumulator, the index and captured values.
   // They describe the state before visiting each index, and at the end.
@@ -728,6 +737,11 @@ function lowerBody(
         init.sort,
         arrow.body,
       );
+      if (next.kind === 'convert' && next.target === 'number' && ts.isNumericLiteral(initial))
+        next = {
+          ...next,
+          message: `Conversion to int requires a safe integer. ${acc} ${inferredInteger} because reduce starts at ${initial.getText()}. To let it hold any number, write ${numericDeclaration('const', 'start', initial)} and pass start to reduce`,
+        };
     } finally {
       [quantified, inCallback] = saved;
     }
@@ -1844,12 +1858,10 @@ function lowerBody(
       binding.initializer &&
       ts.isNumericLiteral(binding.initializer)
     ) {
-      const suggestion = /\.[cm]?jsx?$/.test(binding.getSourceFile().fileName)
-        ? `annotate ${left.text} as float64`
-        : `use let ${left.text}: float64 = ${binding.initializer.getText()}`;
+      const line = numericDeclaration('let', left.text, binding.initializer);
       expr = {
         ...expr,
-        message: `Conversion to int requires a safe integer. ${left.text} was inferred as int from its initializer; ${suggestion} if it should hold floating-point values`,
+        message: `Conversion to int requires a safe integer. ${left.text} ${inferredInteger} because it starts at ${binding.initializer.getText()}. To let it hold any number, write ${line}`,
       };
     }
     return write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
@@ -2134,6 +2146,13 @@ export function lower(
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
+        // TypeScript accepts any object here, but only inline type syntax declares record fields.
+        const returnTag = !node.type && !arrayResult && ts.getJSDocReturnTag(node);
+        if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)
+          fail(
+            returnTag,
+            'JSDoc functions cannot return an object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields',
+          );
         const sort = arrayResult
           ? 'number'
           : returnsVoid || fields

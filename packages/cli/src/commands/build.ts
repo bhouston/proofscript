@@ -21,8 +21,10 @@ export const command = defineCommand({
       mkdirSync(outDir, { recursive: true });
       for (const output of report.outputs) {
         for (const scan of output.arrayScans ?? []) console.log('Checked export scans ' + scan);
-        writeFileSync(join(outDir, output.name + '.js'), output.javascript);
-        writeFileSync(join(outDir, output.name + '.d.ts'), output.declarations);
+        const base = join(outDir, output.name);
+        writeFileSync(base + '.js', output.javascript);
+        writeFileSync(base + '.d.ts', output.declarations);
+        console.log(`Wrote ${base}.js and ${base}.d.ts`);
       }
     }
     printReport({ ...report, summaries });

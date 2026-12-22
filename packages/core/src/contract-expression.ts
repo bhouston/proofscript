@@ -15,6 +15,20 @@ export function singleExpression(text: string): boolean {
   return !stack.length;
 }
 
+export const expressionExpected = (tag: string) =>
+  `Expected one expression on one line after @${tag}. Put notes above the tags` +
+  (tag === 'decreases' ? '' : `, and split a long condition into several @${tag} tags`);
+
+// Prose after an expression, such as `x > 0 must be positive` or `x > 0, always`,
+// would otherwise surface as several TypeScript errors in the generated call.
+export function parsesAsExpression(text: string): boolean {
+  const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022);
+  if ((source as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length) return false;
+  // singleExpression has balanced the delimiters, so the outer parentheses match.
+  const { expression } = (source.statements[0] as ts.ExpressionStatement).expression as ts.ParenthesizedExpression;
+  return !ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.CommaToken;
+}
+
 // Implication is syntax inside a proof clause. Lower it before type checking so
 // a guard narrows the consequent just as it does in an ordinary disjunction.
 // Process call nodes, not text matches, to handle nested calls and commas.

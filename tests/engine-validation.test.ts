@@ -200,8 +200,35 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
       ]);
     } else {
       expect(retries).toEqual(['unsat', 'unknown']);
-      expect(report.diagnostics).toEqual([{ ...loc, message: 'Inconclusive solver result for Postcondition failed' }]);
+      expect(report.diagnostics).toEqual([
+        {
+          ...loc,
+          message:
+            'Inconclusive solver result for Postcondition failed. The solver gave up or ran out of time. A rerun or tighter bounds may help',
+        },
+      ]);
     }
+  } finally {
+    check.mockRestore();
+  }
+});
+
+test('an unanswered feasibility check does not claim that the preconditions conflict', async () => {
+  const ctx = await getContext();
+  const check = vi.spyOn(ctx.Solver.prototype, 'check').mockResolvedValueOnce('unknown');
+  try {
+    const candidate = fn(variable, {
+      params: [{ name: 'x', sort: 'float64' }],
+      sort: 'float64',
+      requires: [{ kind: 'binary', op: '===', left: variable, right: float, loc }],
+    });
+    expect((await solve([candidate])).diagnostics).toEqual([
+      {
+        ...loc,
+        message:
+          'Inconclusive solver result: could not confirm that any input satisfies the preconditions. The solver gave up or ran out of time. A rerun or tighter bounds may help',
+      },
+    ]);
   } finally {
     check.mockRestore();
   }

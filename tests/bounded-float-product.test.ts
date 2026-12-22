@@ -147,7 +147,7 @@ test('quantified callbacks do not prove a false bound outside the guarded domain
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     expect.stringMatching(
-      /^((Inconclusive solver result for )?Conversion to int requires a safe integer|Postcondition failed)$/,
+      /^((Inconclusive solver result for )?Conversion to int requires a safe integer(\. The solver gave up.*)?|Postcondition failed)$/,
     ),
   ]);
 }, 30_000);

@@ -16,6 +16,10 @@ export class Unsupported extends Error {
   }
 }
 
+export const dateHint = 'Date is unsupported. Use a timestamp number instead, such as date.getTime()';
+// The engine recognizes this phrase and adds no invariant hint to it.
+export const inferredInteger = 'was inferred as an integer';
+
 export function fail(node: ts.Node, message: string): never {
   throw new Unsupported(node, message);
 }

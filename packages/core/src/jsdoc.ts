@@ -1,5 +1,5 @@
 import type { MethodFields } from './field-access.js';
-import { contractEdits, singleExpression } from './contract-expression.js';
+import { contractEdits, expressionExpected, parsesAsExpression, singleExpression } from './contract-expression.js';
 import ts from 'typescript';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
@@ -154,8 +154,13 @@ export function annotate(
       const literals = expr.replaceAll(/"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'/g, (m) =>
         /[@\r\n\u2028\u2029]|\*\//u.test(m) ? m : '0',
       );
-      if (!leading || !raw.startsWith(value, leading.length) || !singleExpression(literals))
-        return diagnostic(tag.getStart(), 'Expected a single-line expression after @' + kind);
+      if (
+        !leading ||
+        !raw.startsWith(value, leading.length) ||
+        !singleExpression(literals) ||
+        !parsesAsExpression(expr)
+      )
+        return diagnostic(tag.getStart(), expressionExpected(kind));
 
       const brace = fn.body.getStart() + 1;
       text += input.slice(cursor, brace);

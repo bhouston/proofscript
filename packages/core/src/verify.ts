@@ -14,7 +14,7 @@ import {
 import { ProofTape, type LinearProof } from './certificates.js';
 export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
 import { ProofPass } from './incremental.js';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { contractPath, loadLibraries, packForChecker } from './library.js';
@@ -684,7 +684,11 @@ async function analyze(
       const source = program.getSourceFile(file);
       const reject = (message: string) => report.diagnostics.push({ file, line: 1, column: 1, message });
       if (!source || (!native.has(file) && !classes?.has(file) && !ts.sys.fileExists(file))) {
-        reject('Cannot read input file');
+        reject(
+          ts.sys.directoryExists(file)
+            ? `This is a directory. Pass files instead, for example ${join(relative(process.cwd(), file), '*.js')}`
+            : 'Cannot read input file',
+        );
         continue;
       }
       if (!/\.[jt]s$/.test(file) || source.isDeclarationFile) {
@@ -807,7 +811,7 @@ async function analyze(
     const skip = (reason: string) => tests.reasons.push({ diagnostic: index, reason });
     const functions = targets.get(d);
     if (native.has(file)) skip('native-module');
-    else if (!functions || mapped.message !== 'Postcondition failed') skip('not-postcondition');
+    else if (!functions || !mapped.message.startsWith('Postcondition failed')) skip('not-postcondition');
     else if (mapped.abstract) skip('abstract-model');
     else if (!mapped.counterexample) skip('missing-model');
     else if (config.isolated) {
