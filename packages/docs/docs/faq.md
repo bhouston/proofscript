@@ -27,7 +27,7 @@ Yes, and it has been, more than once.
 
 - [Issue #191](https://github.com/bhouston/rattlescript/issues/191) was a false postcondition that verified because of how negative zero was handled. It is fixed.
 - [Issue #209](https://github.com/bhouston/rattlescript/issues/209) was an annotation, `@fixed`, that the checker trusted without checking, so code that broke it was accepted. The requirement was documented, and it is now checked.
-- Reviews before launch found more false results. A getter was treated as a stored field. A constructor could replace a method without the checker noticing. A module could redefine `String`, a checked function or the contract function `implies`, and the checker kept the original meaning. These are fixed, and the fixes lowered our own [Three.js count](case-studies/threejs.md#how-much-of-threejs-was-checked) from 635 to 515.
+- Reviews before launch found more false results. A getter was treated as a stored field. A constructor could replace a method without the checker noticing. A module could redefine `String`, a checked function or the contract function `implies`, and the checker kept the original meaning. A `Map` or `Set` in a nested block could overwrite an outer one with the same name. A parameter's default was not checked against its type. These are fixed, and the fixes lowered our own [Three.js count](case-studies/threejs.md#how-much-of-threejs-was-checked) from 635 to 515.
 
 The test suite compares results with Node and includes adversarial cases, but the checker as a whole is not verified. If you find a wrong "verified" result, please [report it](https://github.com/bhouston/rattlescript/blob/main/SECURITY.md).
 

@@ -1584,6 +1584,7 @@ function lowerBody(
           scope.has('#record:' + name) ||
           objects.has(name) ||
           isArray(scope.get(name)) ||
+          isCollection(scope.get(name)) ||
           (symbol && mutated.has(symbol))
         )
           fail(d.name, 'Shadowing is supported only for scalar locals');
@@ -1594,7 +1595,10 @@ function lowerBody(
       } else declare(d.name, scope);
       if (symbol && mutated.has(symbol)) return local(d, scope);
       const collection = !ghost && newCollection(d, scope);
-      if (collection) return collection;
+      if (collection) {
+        if (shadows) fail(d.name, 'Shadowing is supported only for scalar locals');
+        return collection;
+      }
       const array =
         !ghost && arrayValue(d.initializer, scope, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
       if (array) {
@@ -1911,16 +1915,23 @@ function lowerBody(
   // entry so its checks hold even when no verified caller omits it.
   for (const [i, parameter] of declaration.parameters.entries())
     if (parameter.initializer)
-      fn.body.push({
-        loc: location(parameter.initializer),
-        kind: 'const',
-        name: '#default:' + i,
-        expr: expected(
+      fn.body.push(
+        ...write(
+          {
+            loc: location(parameter.initializer),
+            kind: 'const',
+            name: '#default:' + i,
+            expr: expected(
+              parameter.initializer,
+              new Map(),
+              fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort,
+            ),
+          },
+          parameter.type ?? ts.getJSDocType(parameter),
+          '#default:' + i,
           parameter.initializer,
-          new Map(),
-          fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort,
         ),
-      });
+      );
   const locals = new Map(params);
   if (!ts.isBlock(implementation)) {
     inContract = false;

@@ -46,6 +46,39 @@ function bindingName(node: ts.Identifier) {
   );
 }
 
+// Objects whose members have a fixed meaning. A module that holds one under
+// another name could replace a member, or a method of a class, unseen.
+const namespaces = new Set(['Object', 'Reflect', 'Math', 'Number', 'globalThis']);
+
+/** Whether a use of a namespace is anything but a direct `Object.member(...)` or a read of a constant. */
+function indirect(node: ts.Identifier) {
+  const { parent } = node;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node)
+    // `window.Math` and `globalThis.Object` are other names for the same objects.
+    return namespaces.has(node.text) && node.text !== 'Number';
+  if (!namespaces.has(node.text)) return false;
+  if (ts.isPropertyAccessExpression(parent)) {
+    const called = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+    return ['Object', 'Reflect'].includes(node.text) && !called && parent.name.text !== 'prototype';
+  }
+  if (ts.isElementAccessExpression(parent)) return parent.expression !== node || node.text !== 'Math';
+  if (ts.isBinaryExpression(parent)) return !comparisons.has(parent.operatorToken.kind);
+  return !(
+    ts.isTypeNode(parent) ||
+    ts.isQualifiedName(parent) ||
+    ts.isTypeOfExpression(parent) ||
+    ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) ||
+    ((ts.isPropertyAssignment(parent) || ts.isClassElement(parent) || ts.isTypeElement(parent)) && parent.name === node)
+  );
+}
+const comparisons = new Set([
+  ts.SyntaxKind.InstanceOfKeyword,
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+]);
+
 function unwrap(node: ts.Expression): ts.Expression {
   while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node))
     node = node.expression;
@@ -364,6 +397,14 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   function visit(node: ts.Node): void {
     if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) throw new Error(shadowed);
+    if (ts.isIdentifier(node) && indirect(node))
+      throw new Error(`Using ${node.text} indirectly is unsupported in isolated mode. Call its members directly`);
+    if (
+      (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+      /^__define[GS]etter__$/.test(node.text) &&
+      !(ts.isPropertyAccessExpression(node.parent) && ts.isCallExpression(node.parent.parent))
+    )
+      define(undefined, undefined);
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment && !bindsItself(node))

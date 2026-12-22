@@ -1,0 +1,103 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+// False contracts that once verified, found by the second review before launch.
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-false-proofs-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let index = 0;
+function check(code: string, isolated: boolean) {
+  const path = join(dir, ++index + '.js');
+  writeFileSync(path, code);
+  return verify([path], { isolated });
+}
+
+test.each([false, true])('rejects a Map or Set that shadows or is shadowed (isolated %s)', async (isolated) => {
+  const nested = (outer: string, inner: string) => `/** @param {string} code
+ * @param {boolean} vip
+ * @returns {boolean}
+ * @ensures result === !vip */
+export function used(code, vip) {
+  ${outer}
+  if (vip) { ${inner} }
+  return m.has(code);
+}
+`;
+  const set = '/** @type {Set<string>} */ const m = new Set(); m.add(code);';
+  const map = '/** @type {Map<string, string>} */ const m = new Map(); m.set(code, code);';
+  for (const [outer, inner] of [
+    [set, set.replace('add(code)', "add(code + '-vip')")],
+    [map, map.replace('set(code', "set(code + '-vip'")],
+    [set, 'const m = 1;'],
+  ]) {
+    const report = await check(nested(outer!, inner!), isolated);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]!.message).toBe('Shadowing is supported only for scalar locals');
+  }
+  const scalar = await check(nested('const m = 1;', set).replace('m.has(code)', 'm === 1'), isolated);
+  expect(scalar.verified).toEqual([]);
+});
+
+test.each([false, true])('checks a default against its parameter type (isolated %s)', async (isolated) => {
+  const source = (type: string, value: string, ensures: string) => `/** @param {${type}} [x]
+ * @returns {number}
+ * @ensures ${ensures} */
+export function level(x = ${value}) { return x; }
+`;
+  expect((await check(source('uint8', '255', 'result <= 255'), isolated)).verified).toEqual(['level']);
+  expect((await check(source('uint8', '300', 'result <= 255'), isolated)).verified).toEqual([]);
+  expect((await check(source('FiniteNumber', '0.5', 'Number.isFinite(result)'), isolated)).verified).toEqual(['level']);
+  expect((await check(source('FiniteNumber', '1 / 0', 'Number.isFinite(result)'), isolated)).verified).toEqual([]);
+});
+
+const patched = (code: string) => `export class A {
+  constructor() { /** @type {number} */ this.n = 1; }
+  get twice() { return this.n * 2; }
+  /** @returns {number}
+   * @requires this.n === 1
+   * @ensures result === 2 */
+  f() { return this.twice; }
+}
+/** @param {number} a
+ * @returns {number}
+ * @requires a > 1
+ * @ensures result === a */
+export function max(a) { return Math.max(a, 1); }
+${code}
+`;
+
+test.each([
+  'const extend = Object.assign; extend(A.prototype, {});',
+  'const { defineProperty } = Object;',
+  'const P = Object;',
+  "Object['defineProperty'](A.prototype, 'twice', { value: 7 });",
+  "Object.defineProperty.call(Object, A.prototype, 'twice', { value: 7 });",
+  "(Object).defineProperty(A.prototype, 'twice', { value: 7 });",
+  "globalThis.Object.defineProperty(A.prototype, 'twice', { value: 7 });",
+  "Reflect.apply(Object.defineProperty, Object, [A.prototype, 'twice', { value: 7 }]);",
+  'const M = Math; M.max = () => 0;',
+  'const { Math: M } = globalThis; M.max = () => 0;',
+  'function patch(lib) { lib.max = () => 0; } patch(Math);',
+  'window.Math.max = () => 0;',
+])('rejects a module that may replace members indirectly: %s', async (code) => {
+  const report = await check(patched(code), true);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]!.message).toMatch(/^Using \w+ indirectly is unsupported in isolated mode/);
+});
+
+test('treats an indirect __defineGetter__ as a write to any member', async () => {
+  for (const code of [
+    "A.prototype.__defineGetter__.call(A.prototype, 'twice', () => 7);",
+    "A.prototype['__defineGetter__']('twice', () => 7);",
+  ])
+    expect((await check(patched(code), true)).verified).not.toContain('A.f');
+});
+
+test('keeps ordinary uses of the same objects', async () => {
+  const code = `const has = Object.prototype.hasOwnProperty;
+const keys = Object.keys({}).map(Math.abs);
+const plain = (x) => x.constructor === Object || x instanceof Object || Number(x) === Math.PI;`;
+  expect((await check(patched(code), true)).verified.toSorted()).toEqual(['A.f', 'max']);
+});
