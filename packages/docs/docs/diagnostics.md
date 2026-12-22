@@ -2,31 +2,47 @@
 
 ## Find a bug
 
-[broken.rts](https://github.com/bhouston/rattlescript/blob/main/examples/failing/broken.rts) computes an absolute value using `x < -1n`. Ask RattleScript for a counterexample.
+This function should return an absolute value, but tests `x < -1n`. Save it as `broken.rts`.
+
+```ts
+// An off-by-one threshold leaves -1n unchanged.
+export function brokenAbs(x: bigint): bigint
+  ensures result >= 0n;
+{
+  if (x < -1n) return -x;
+  return x;
+}
+```
 
 ```sh
-pnpm rts check examples/failing/broken.rts
+npx rts check broken.rts
 ```
 
 ```text
-examples/failing/broken.rts:3:11  Postcondition failed
+broken.rts:3:11  Postcondition failed
+  3 |   ensures result >= 0n;
+    |           ^
   Counterexample  x = -1, $result = -1
 0 verified, 1 diagnostics
 ```
 
-Only `-1n` exposes this mistake. Change the condition to `x < 0n` in a copy and rerun the check.
+Only `-1n` exposes this mistake. Change the condition to `x < 0n` and rerun the check.
 
 ## Read a model
 
-The second line of a failure is either a `Counterexample` or a `Solver model (may be abstract)`. A counterexample lists concrete inputs, and `--gen-tests` can replay a failed postcondition in Node. An abstract model may involve an arbitrary loop iteration, a library or callee contract, or a quantifier. These states might be unreachable from any real input. `Inconclusive solver result for …` means the solver timed out or gave up without a model. It is neither a proof nor a bug.
+A failure prints its location and message, then the source line with a caret. If the solver found a model, the last line is either a `Counterexample` or a `Solver model (may be abstract)`. The values can differ between runs. A counterexample lists concrete inputs, and `--gen-tests` can replay a failed postcondition in Node. An abstract model may involve an arbitrary loop iteration, a library or callee contract, or a quantifier. These states might be unreachable from any real input. `Inconclusive solver result for …` means the solver timed out or gave up without a model. It is neither a proof nor a bug.
 
 Strings print as JavaScript literals. An array of up to eight elements prints in full, as in `xs.length = 1, xs = [-1]`. A longer array lists only the cells read on the failing path, such as `xs[50] = 5`, and is always abstract. A failure inside a loop body also shows the loop variables at the start of that iteration. For a loop invariant or measure that fails, the model also shows the values at the end of the iteration.
 
 ```text
-sum.rts:8:13  Unsafe integer arithmetic
+sum.rts:8:5  Unsafe integer arithmetic
+  8 |     total += xs[i];
+    |     ^
   Solver model (may be abstract)  xs.length = 1, xs = [-1], total (iteration start) = -9007199254740991, i (iteration start) = 0
 count.rts:7:15  Loop invariant not preserved
-  Solver model (may be abstract)  n = 1, i (iteration start) = 0, k (iteration start) = 0, i (iteration end) = 1, k (iteration end) = 2
+  7 |     invariant 0 <= i && i <= n && k === i;
+    |               ^
+  Solver model (may be abstract)  n = 1, k (iteration start) = 0, i (iteration start) = 0, k (iteration end) = 2, i (iteration end) = 1
 ```
 
 The iteration-start state satisfies the loop test and the invariants. It need not be reachable from the inputs shown. In this example the invariant `k === i` holds at the start, but `k` grows by two per iteration, so it fails at the end. JSON and API diagnostics carry the same entries in `counterexample` and set `abstract: true` for abstract models.
@@ -47,12 +63,12 @@ On failure the CLI prints `Postcondition failed [inRange]`. JSON and API diagnos
 ## Check whether a contract permits a simpler implementation
 
 ```sh
-pnpm rts check --review examples/native/scan.rts examples/native/first.rts
+npx rts check --review scan.rts first.rts
 ```
 
-Both searches verify. The review finds that [findNonzero](https://github.com/bhouston/rattlescript/blob/main/examples/native/scan.rts) could always return `items.length`, even when a match exists. [firstNonzero](https://github.com/bhouston/rattlescript/blob/main/examples/native/first.rts) rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
+Download [scan.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/scan.rts) and [first.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/first.rts) to try this. Both searches verify. The review finds that `findNonzero` could always return `items.length`, even when a match exists. `firstNonzero` rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
 
-After a group verifies, the checker independently tries replacing each eligible function body with a constant (zero or one, false or true), a parameter of the result type or an array length for an integer result. It checks every original guarantee, then checks whether the original result always equals a surviving replacement. Floating-point comparisons use `Object.is` and other results use `===`. The review checks return values only. It never executes application code.
+After a group verifies, the checker independently tries replacing each eligible function body with a constant (zero or one, false or true, `""` or `"a"`), a parameter of the result type or an array length for an integer result. It checks every original guarantee, then checks whether the original result always equals a surviving replacement. Floating-point comparisons use `Object.is` and other results use `===`. The review checks return values only. It never executes application code.
 
 Use `--json` or `reviewContracts(paths, options)` from `@rattlescript/core` to see every case in `review`. An `allowed` case includes a model where results differ, which may be abstract. An `equivalent` case proved equality. A `rejected` candidate failed verification. An `inconclusive` case could not be decided. The CLI highlights allowed and inconclusive cases without changing the normal verification exit code.
 
@@ -62,8 +78,23 @@ Review skips specifications, lemmas, functions without guarantees, functions wit
 
 Inspired by [TheoremTS](https://github.com/theoremts/theorem), `check --gen-tests` writes a Node test that calls the original export with the solver’s inputs and checks the failed postcondition. Generation never executes your module. Running the test does.
 
+Save this as `clamp.ts`. It imports the helpers, so install `@rattlescript/core` as well.
+
+```ts
+import { ensures, requires } from '@rattlescript/core';
+
+export function brokenClamp(x: bigint, low: bigint, high: bigint): bigint {
+  requires(low <= high);
+  ensures((result: bigint) => low <= result && result <= high);
+
+  if (x < low) return low;
+  if (x > high) return x; // Bug: this branch should return high.
+  return x;
+}
+```
+
 ```sh
-pnpm rts check --gen-tests clamp.test.mjs examples/failing/clamp.ts
+npx rts check --gen-tests clamp.test.mjs clamp.ts
 node --test clamp.test.mjs
 ```
 

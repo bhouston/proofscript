@@ -1,13 +1,25 @@
 import ts from 'typescript';
 import type { Expr, Field, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
+import { dateHint } from './unsupported.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
 
+// A type such as uint8 restricts its sort. Lowering turns this into a premise
+// for a parameter field and an obligation for a result field.
+function refined(type: string | undefined) {
+  return type && numericRefinement(type, '', { file: '', line: 0, column: 0 }, false) ? { refinement: type } : {};
+}
+
 // Inline records have no aliases, index signatures, getters or inherited fields.
 // A two-arm union uses a literal ok flag. Only the success arm carries data.
-export function recordFields(type: ts.TypeNode | undefined, numeric: Sort, fail: Fail): Field[] | undefined {
+export function recordFields(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  numeric: Sort,
+  fail: Fail,
+): Field[] | undefined {
   if (!type) return;
   const tagged = ts.isUnionTypeNode(type);
   const arms = tagged ? type.types : [type];
@@ -37,6 +49,7 @@ export function recordFields(type: ts.TypeNode | undefined, numeric: Sort, fail:
         tags.add(tag);
         continue;
       }
+      const numericType = numericAnnotationName(prop.type, checker);
       const sort =
         prop.type.kind === ts.SyntaxKind.BigIntKeyword
           ? 'bigint'
@@ -44,9 +57,9 @@ export function recordFields(type: ts.TypeNode | undefined, numeric: Sort, fail:
             ? numeric
             : prop.type.kind === ts.SyntaxKind.BooleanKeyword
               ? 'boolean'
-              : fail(prop, 'Expected a scalar field type');
+              : (numericSort(numericType) ?? fail(prop, 'Expected a scalar field type'));
       if (fields.some((f) => f.name === name)) fail(prop, 'Duplicate record field');
-      fields.push({ name, sort, ...(tagged && { payload: true }) });
+      fields.push({ name, sort, ...refined(numericType), ...(tagged && { payload: true }) });
     }
     if (tagged && (tag === undefined || (!tag && arm.members.length !== 1)))
       fail(arm, 'Expected a success record and a bare false ok tag');
@@ -62,6 +75,8 @@ export function recordValues(
   expected: (e: ts.Expression, sort: Sort) => Expr,
   fail: Fail,
 ): Expr[] {
+  // A concise arrow must put its literal in parentheses.
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
   if (!ts.isObjectLiteralExpression(node)) return fail(node, 'Return a fresh object literal');
   const props = new Map<string, ts.Expression>();
   for (const p of node.properties) {
@@ -83,11 +98,12 @@ export function recordValues(
     if (payload && !ok) {
       if (value) fail(value, 'No payload on failure');
       // Padding for merging paths. A separate obligation guards every read.
+      // Zero lies in every refined numeric type.
       return {
         kind: 'literal',
         loc: expected(tag!, 'boolean').loc,
         value: sort === 'bigint' ? 0n : sort === 'boolean' ? false : 0,
-        floating: sort === 'float64',
+        floating: sort === 'float64' || sort === 'float32',
       };
     }
     if (!value) return fail(node, 'Missing field ' + name);
@@ -110,7 +126,10 @@ function members(type: ts.TypeNode, checker: ts.TypeChecker, fail: Fail): ts.Nod
   if (ts.isInterfaceDeclaration(declaration)) {
     // A generic interface needs type arguments, which were rejected above.
     if (declarations.length !== 1 || declaration.heritageClauses)
-      fail(type, 'Expected a record interface without extends or merged declarations');
+      fail(
+        type,
+        symbol!.name === 'Date' ? dateHint : 'Expected a record interface without extends or merged declarations',
+      );
     return declaration.members;
   }
   // A generic alias needs type arguments, which were rejected above.
@@ -172,6 +191,7 @@ function fieldsOf(
       fail(prop, 'Expected a required readonly data field');
     const name = prop.name.text;
     const kind = prop.type.kind;
+    const numericType = numericAnnotationName(prop.type, checker);
     const sort =
       kind === ts.SyntaxKind.BigIntKeyword
         ? 'bigint'
@@ -181,29 +201,21 @@ function fieldsOf(
             ? 'boolean'
             : kind === ts.SyntaxKind.StringKeyword
               ? 'string'
-              : (annotated(prop.type, checker, fail) ??
+              : (numericSort(numericType) ??
                 recordShape(prop.type, checker, numeric, fail, [...open, list]) ??
                 fail(
                   prop.type,
                   'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested readonly record',
                 ));
-    shape.push({ name, sort });
+    shape.push({ name, sort, ...refined(numericType) });
   }
   return shape;
 }
 
-// A numeric annotation such as int or float64. Range refinements would need
-// their own obligations at every call, so they are rejected.
-function annotated(type: ts.TypeNode, checker: ts.TypeChecker, fail: Fail): Sort | undefined {
-  const name = numericAnnotationName(type, checker);
-  if (!name) return;
-  if (numericRefinement(name, '', { file: '', line: 0, column: 0 }, false))
-    fail(type, 'Refined numeric types are unsupported in record fields');
-  return numericSort(name);
-}
-
-export function leaves(prefix: string, shape: Shape): { name: string; sort: Sort }[] {
-  return shape.flatMap(({ name, sort }) =>
-    typeof sort === 'string' ? [{ name: prefix + '.' + name, sort }] : leaves(prefix + '.' + name, sort),
+export function leaves(prefix: string, shape: Shape): { name: string; sort: Sort; refinement?: string }[] {
+  return shape.flatMap(({ name, sort, refinement }) =>
+    typeof sort === 'string'
+      ? [{ name: prefix + '.' + name, sort, ...(refinement && { refinement }) }]
+      : leaves(prefix + '.' + name, sort),
   );
 }

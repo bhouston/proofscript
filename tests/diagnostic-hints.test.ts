@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { reviewContracts, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-hints-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -17,12 +17,12 @@ const fn = (param: string, ret: string, ensures: string, body: string) =>
 
 test.each([
   [
-    fn('number[]', 'number', 'result >= 0', 'return 0;'),
-    'Expected bigint, number, boolean or string, found a mutable array. Use readonly number[] or readonly bigint[]',
+    fn('number[]', 'number', 'result >= 0', 'x.push(1); return 0;'),
+    'Array parameter x is changed here, but a checked function can only read it. Build a new array with map or push instead',
   ],
   [
     fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
-    'Expected bigint, number, boolean or string, found an array. Array parameters need numeric, boolean or string elements',
+    'Expected bigint, number, boolean or string, found an array. Array parameters need numeric, boolean or string elements, in a type such as number[]',
   ],
   [fn('string', 'string', 'result.length >= 0', 'return x.toUpperCase();'), 'String method toUpperCase is unsupported'],
   [
@@ -39,7 +39,7 @@ test.each([
   ],
   [
     fn('number', 'number', 'result >= 0', 'return x << 1;'),
-    'Unsupported binary operator <<. Bitwise operators require --isolated',
+    'Unsupported binary operator <<. This operator is only supported in some class methods checked with --isolated',
   ],
   [
     fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'),
@@ -66,4 +66,145 @@ test('the suggested flags accept the same input', async () => {
   const epsilon = fixture(fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'));
   expect((await verify([math], { numericMode: 'safe-integer', contracts: ['es'] })).diagnostics).toEqual([]);
   expect((await verify([epsilon], { numericMode: 'float64' })).diagnostics).toEqual([]);
+});
+
+const header = (returns: string, ...tags: string[]) =>
+  [
+    '/**',
+    ' * @param {readonly number[]} prices',
+    ` * @returns {${returns}}`,
+    ...tags.map((t) => ' * ' + t),
+    ' */',
+  ].join('\n');
+const messages = async (path: string, options = {}) =>
+  (await verify([path], options)).diagnostics.map((d) => d.message);
+const sum = (declaration: string, js = true) =>
+  js
+    ? `${header('number')}\nexport function total(prices) {\n  ${declaration}\n  for (const p of prices) sum += p;\n  return sum;\n}\n`.replace(
+        ' */',
+        ' * @requires prices.every((p) => p >= 0)\n * @ensures result >= 0\n */',
+      )
+    : `export function total(prices: readonly number[]): number {\n  ${declaration}\n  for (const p of prices) sum += p;\n  return sum;\n}\n`;
+
+test.each([
+  ['.js', '/** @type {number} */ let sum = 0;', ' on its own line'],
+  ['.ts', 'let sum: number = 0', ''],
+])('an array sum in a %s file names a declaration that verifies', async (ext, line, where) => {
+  const [message] = await messages(fixture(sum('let sum = 0;', ext === '.js'), ext));
+  // A busy machine can leave this query without a model.
+  expect(message.replace('Inconclusive solver result for ', '')).toBe(
+    'Conversion to int requires a safe integer. sum was inferred as an integer because it starts at 0. ' +
+      `To let it hold any number, write ${line}${where}`,
+  );
+  expect(await verify([fixture(sum(line, ext === '.js'), ext)])).toMatchObject({
+    verified: ['total'],
+    diagnostics: [],
+  });
+});
+
+test('the same hint under @numeric int names float64', async () => {
+  const code = (declaration: string) =>
+    `/**\n * @numeric int\n * @param {readonly float64[]} prices\n * @returns {float64}\n */\nexport function total(prices) {\n  ${declaration}\n  for (const p of prices) sum += p;\n  return sum;\n}\n/** @ensures result === 1 */\nexport function one() { return 1; }\n`;
+  const [message] = await messages(fixture(code('let sum = 0;')));
+  expect(message).toContain('write /** @type {float64} */ let sum = 0; on its own line');
+  expect(await messages(fixture(code('/** @type {float64} */ let sum = 0;')))).toEqual([]);
+});
+
+test('a reduce that starts at an integer literal names a declaration that verifies', async () => {
+  const code = (before: string, start: string) =>
+    `import { invariant } from '@rattlescript/core';\n` +
+    `${header('number', '@requires prices.every((p) => p >= 0)', '@ensures result >= 0')}\n` +
+    `export function total(prices) {\n  ${before}\n  return prices.reduce((sum, p) => {\n    invariant(sum >= 0);\n    return sum + p;\n  }, ${start});\n}\n`;
+  const [message] = await messages(fixture(code('', '0')));
+  expect(message.replace('Inconclusive solver result for ', '')).toBe(
+    'Conversion to int requires a safe integer. sum was inferred as an integer because reduce starts at 0. ' +
+      'To let it hold any number, write /** @type {number} */ const start = 0; on its own line and pass start to reduce',
+  );
+  expect(await messages(fixture(code('/** @type {number} */ const start = 0;', 'start')))).toEqual([]);
+});
+
+test('a reduce without an invariant explains its model and labels it abstract', async () => {
+  const code = (body: string) =>
+    `/**\n * @param {readonly bigint[]} cents\n * @returns {bigint}\n * @requires cents.every((c) => c >= 0n)\n * @ensures result >= 0n\n */\nexport function total(cents) {\n  ${body}\n}\n`;
+  const report = await verify([fixture(code('return cents.reduce((sum, c) => sum + c, 0n);'))]);
+  expect(report.diagnostics).toEqual([
+    expect.objectContaining({
+      message: 'Postcondition failed. Nothing is known about sum until the reduce callback starts with invariant(...)',
+      abstract: true,
+    }),
+  ]);
+  // A failure that does not depend on the accumulator gets no hint.
+  const other = code('const sum = cents.reduce((s, c) => s + c, 0n);\n  return cents.length > 0 ? -1n : 0n;');
+  expect(await messages(fixture(other))).toEqual(['Postcondition failed']);
+  // Isolated functions cannot import invariant, so the hint does not suggest it.
+  const isolated = fixture(
+    '/**\n * @returns {number}\n * @ensures result === 4\n */\nexport function f() { const xs = [1, 2]; return xs.reduce((a, b) => a + b, 0); }\n',
+  );
+  expect(await messages(isolated, { isolated: true })).toEqual([
+    'Postcondition failed. Nothing is known about a between reduce steps',
+  ]);
+});
+
+test('reviews a reduce whose alternatives differ only in the abstract accumulator', async () => {
+  const file = fixture(
+    '/**\n * @param {readonly bigint[]} xs\n * @param {bigint} n\n * @returns {bigint}\n * @ensures true\n */\nexport function f(xs, n) { return xs.reduce((a, x) => a + x, 0n); }\n',
+  );
+  const { review } = await reviewContracts([file]);
+  expect(review).toContainEqual(expect.objectContaining({ replacement: 'n', status: 'allowed', abstract: true }));
+});
+
+test('points at an object result in JSDoc and says TypeScript supports it', async () => {
+  const message =
+    'JSDoc functions cannot return an object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields';
+  const inline = fixture(
+    fn('number', '{ start: number, end: number }', 'result.start <= result.end', 'return { start: 1, end: 2 };'),
+  );
+  expect((await verify([inline])).diagnostics).toEqual([expect.objectContaining({ message, line: 3, column: 4 })]);
+  const typed = `/** @ensures result.start <= result.end */
+export function f(x: number): { readonly start: number; readonly end: number } { return { start: 1, end: 2 }; }
+`;
+  expect(await messages(fixture(typed, '.ts'))).toEqual([]);
+  // A function result is not a record.
+  const callable = fixture(fn('number', '() => number', 'true', 'return () => 1;'));
+  expect((await messages(callable))[0]).toMatch(/^Expected bigint, number, boolean or string/);
+});
+
+test('suggests a timestamp for Date', async () => {
+  const message = 'Date is unsupported. Use a timestamp number instead, such as date.getTime()';
+  expect(await messages(fixture(fn('Date', 'boolean', 'result', 'return true;')))).toEqual([message]);
+  expect(await messages(fixture(fn('number', 'Date', 'true', 'return new Date(x);')))).toEqual([message]);
+});
+
+test('explains imports in isolated functions', async () => {
+  const path = fixture(
+    `import './setup.js';\nimport { invariant } from '@rattlescript/core';\n${fn('number', 'number', 'result === x', 'invariant(true); return x;')}`,
+  );
+  expect(await messages(path, { isolated: true })).toEqual([
+    'invariant is imported, and isolated functions cannot use imports. Try checking this file without --isolated',
+  ]);
+  const local = fixture(fn('number', 'number', 'result === x', 'return missing(x);'));
+  expect(await messages(local, { isolated: true })).toEqual([expect.stringMatching(/^TS2304 .*'missing'/)]);
+});
+
+test.each([
+  ['requires', 'x >= 0 - must be small'],
+  ['requires', 'x >= 0, always'],
+  ['requires', 'x >= 0 &&\n *   x < 5'],
+  ['ensures', 'result === x the same value'],
+  ['decreases', 'x the count'],
+])('reports one message for extra text in @%s %j', async (tag, text) => {
+  const source = fixture(
+    `/**\n * @param {number} x\n * @returns {number}\n * @${tag} ${text}\n */\nexport function f(x) { return x; }\n`,
+  );
+  const split = tag === 'decreases' ? '' : `, and split a long condition into several @${tag} tags`;
+  const message = `Expected one expression on one line after @${tag}. Put notes above the tags${split}`;
+  for (const isolated of [false, true])
+    expect((await verify([source], { isolated })).diagnostics).toEqual([
+      expect.objectContaining({ message, line: 4, column: 4 }),
+    ]);
+});
+
+test('says that an input is a directory', async () => {
+  const [message] = await messages(dir);
+  expect(message).toMatch(/^This is a directory\. Pass files instead, for example .*rattlescript-hints-.*\*\.js$/);
 });

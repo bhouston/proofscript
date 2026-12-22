@@ -1,6 +1,6 @@
 # RattleScript modules (.rts)
 
-A `.rts` module uses TypeScript-style types and puts proof clauses directly before the body. In [clamp.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/clamp.rts), callers must prove that the interval is valid. The implementation must establish all four guarantees and the assertion inside the function.
+A `.rts` module uses TypeScript-style types and puts proof clauses directly before the body. Save this as `clamp.rts`. Callers must prove that the interval is valid. The implementation must establish all four guarantees and the assertion inside the function.
 
 ```text
 export function clamp(x: bigint, low: bigint, high: bigint): bigint
@@ -18,12 +18,12 @@ export function clamp(x: bigint, low: bigint, high: bigint): bigint
 ```
 
 ```sh
-pnpm rts check examples/native/clamp.rts
-pnpm rts build examples/native/clamp.rts
+npx rts check clamp.rts
+npx rts build clamp.rts
 node --input-type=module -e "import { clamp } from './build/clamp.js'; console.log(clamp(12n, 0n, 10n))"
 ```
 
-The last command prints `10n`. Open `build/clamp.js` to see what ships. Proof clauses have been erased.
+`rts build` writes to a `build` folder in the current directory, or to the folder given with `--outDir`. The last command prints `10n`. Open `build/clamp.js` to see what ships. Proof clauses have been erased.
 
 ```js
 export function clamp(x, low, high) {
@@ -58,7 +58,7 @@ export function largerHalf(n: bigint): bigint
 }
 ```
 
-Use a fresh object literal with inline `readonly` fields of type `bigint`, `number` or `boolean`. A tagged result can have the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, for example with `!result.ok || result.value >= 0n`.
+Use a fresh object literal with inline `readonly` fields of type `bigint`, `boolean`, `number`, `int`, `float64` or `float32`. TypeScript can also use types such as [`uint8`](numbers.md), whose range is checked when the record is returned. A tagged result can have the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, for example with `!result.ok || result.value >= 0n`.
 
 Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
 
@@ -91,7 +91,7 @@ export function span(n: int): int
 }
 ```
 
-Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. Every field must be `readonly` and required, with type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. Range-refined types such as `uint8` are rejected. Recursive types, interfaces with `extends` or type parameters, optional fields, index signatures, `Record<string, T>`, methods, array fields and a `__proto__` key are rejected.
+Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. Every field must be `readonly` and required, with type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. In JavaScript and TypeScript, a type such as [`uint8`](numbers.md) adds its range as a precondition. Recursive types, interfaces with `extends` or type parameters, optional fields, index signatures, `Record<string, T>`, methods, array fields and a `__proto__` key are rejected.
 
 Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with exactly the declared fields to another verified function or a specification. The record itself cannot be stored in a local, returned or read with a computed key.
 
@@ -99,7 +99,7 @@ The proof assumes every field is an own data property whose value does not chang
 
 ## Check array callbacks
 
-Readonly array parameters may contain numeric, bigint, boolean or string elements. Record elements remain unsupported. String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
+Array parameters may contain numeric, bigint, boolean or string elements. The type can be `readonly number[]` or `number[]`. With `number[]`, the function can only read the array or pass it directly to another checked function. Record elements remain unsupported. String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
 
 In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 
@@ -336,7 +336,7 @@ export function range(n: int): readonly int[]
 The checker treats the local as a fresh array with its own length. `push(a, b)` writes at the current length and grows it, and must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported. `r[i] = e` must write within the current length. In JavaScript, writing at or past the length grows the array or leaves holes. Like any other local, a loop forgets the array, so write its length and contents as invariants. Pushing to the array that a `for...of` loop is visiting makes the measure fail.
 
 - Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it.
-- The array cannot escape while it can still change. Read it with `.length`, indexing, array callbacks, `for...of` and specification or lemma calls, and return it. Assigning it to another binding, passing it to an executable function, reassigning it and using the result of `push` are rejected.
+- The array cannot escape while it can still change. Read it with `.length`, indexing, array callbacks, `for...of` and specification or lemma calls, and return it. It can also be passed to a checked function that does not return an array, which reads its current state. Assigning it to another binding, passing it to a function that returns an array, reassigning it and using the result of `push` are rejected.
 - Only `push` and `r[i] = e` change the array. Other methods such as `pop`, compound assignment to an element and spread arguments are rejected. Array parameters stay readonly because the caller could hold another reference.
 
 ### Use Map and Set
@@ -450,7 +450,7 @@ Inspired by [esverify](https://github.com/levjj/esverify#supported-features), th
 
 ### Validate callers of a native module
 
-Use `pnpm rts build --checked-exports examples/native/clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds still erase all contracts. Checked builds keep the same declaration files and need no runtime package.
+Use `npx rts build --checked-exports clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds still erase all contracts. Checked builds keep the same declaration files and need no runtime package.
 
 Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](#pass-a-readonly-record) must have their fields as own data properties. Readonly array guards inspect every index for an own data property of the expected type. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
 

@@ -1,5 +1,6 @@
-import { numericSort, numericRefinement } from './numeric-refinement.js';
-import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
+import { checkArrayReads } from './array-reads.js';
+import { numericRefinement } from './numeric-refinement.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
@@ -14,10 +15,33 @@ import {
   toText,
   type Typed,
 } from './scalar.js';
-import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
+import { guess, inferLoop, type Scope } from './loop-inference.js';
+import { fail, inferredInteger, location, Unsupported } from './unsupported.js';
+import {
+  arrowBinding,
+  checkImport,
+  closed,
+  constant,
+  declarations,
+  functionBinding,
+  inertArrowBinding,
+  resolveSymbol,
+  type CheckedFunction,
+  type Constants,
+} from './module-scope.js';
+import {
+  annotatedCollection,
+  arraySort,
+  collectionSort,
+  declared,
+  numericDefaults,
+  parameterSort,
+  primitive,
+  type Policy,
+} from './declared-sorts.js';
+import { isLemma, proofOnly, refinement } from './syntax.js';
 import { parseRegex } from './regex.js';
-import { dirname, resolve } from 'node:path';
-import { collectionParts, isArray, isCollection, type CollectionSort } from './ir.js';
+import { collectionParts, isArray, isCollection } from './ir.js';
 import type {
   ArrayMethod,
   ArraySort,
@@ -45,51 +69,6 @@ function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   const source = clause.parent.moduleSpecifier;
   if (clause.isTypeOnly || !ts.isStringLiteral(source) || source.text !== '@rattlescript/core') return;
   return (binding.propertyName ?? binding.name).text;
-}
-
-function location(node: ts.Node): Location {
-  const source = node.getSourceFile();
-  const { line, character } = source.getLineAndCharacterOfPosition(node.getStart());
-  return { file: source.fileName, line: line + 1, column: character + 1 };
-}
-
-class Unsupported extends Error {
-  constructor(
-    readonly node: ts.Node,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-function fail(node: ts.Node, message: string): never {
-  throw new Unsupported(node, message);
-}
-
-function primitive(type: ts.Type, node: ts.Node): Sort {
-  if (type.isUnion()) {
-    const sorts = new Set(type.types.map((t) => primitive(t, node)));
-    if (sorts.size === 1) return [...sorts][0]!;
-  }
-  if (type.flags & ts.TypeFlags.BigIntLike) return 'bigint';
-  if (type.flags & ts.TypeFlags.NumberLike) return 'number';
-  if (type.flags & ts.TypeFlags.BooleanLike) return 'boolean';
-  if (type.flags & ts.TypeFlags.StringLike) return 'string';
-  const name = type.aliasSymbol?.name ?? type.getSymbol()?.name;
-  let found = name && !name.startsWith('__') ? ', found ' + name : '';
-  if (name === 'Map' || name === 'Set' || name === 'ReadonlyMap' || name === 'ReadonlySet')
-    found = ts.isParameter(node)
-      ? ', found ' + name + '. Write ReadonlyMap<K, V> or ReadonlySet<K> directly, without an alias'
-      : ', found ' + name + '. Map and Set results are unsupported';
-  else if (name === 'Array' || name === 'ReadonlyArray')
-    found = ts.isFunctionDeclaration(node)
-      ? ', found an array. Declare array results as readonly number[]'
-      : ts.isParameter(node)
-        ? name === 'Array'
-          ? ', found a mutable array. Use readonly number[] or readonly bigint[]'
-          : ', found an array. Array parameters need numeric, boolean or string elements'
-        : ', found an array';
-  return fail(node, 'Expected bigint, number, boolean or string' + found);
 }
 
 function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeChecker, generic: boolean) {
@@ -122,312 +101,6 @@ function parameterName(param: ts.ParameterDeclaration, defaults = false) {
   return param.name;
 }
 
-// Top-level constants and parameter defaults. Every operand is a literal,
-// an earlier constant or a global Math or Number member, so evaluation is
-// closed, has no effects and cannot throw. Uses inline the initializer, so
-// each function interprets it in its own numeric mode with the usual checks.
-type Constants = Set<ts.Declaration>;
-function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): boolean {
-  const global = (id: ts.Expression) =>
-    ts.isIdentifier(id) && !!checker.getSymbolAtLocation(id)?.valueDeclaration?.getSourceFile().hasNoDefaultLib;
-  const recurse = (child: ts.Expression) => closed(child, checker, constants);
-  if (
-    ts.isNumericLiteral(node) ||
-    ts.isBigIntLiteral(node) ||
-    ts.isStringLiteral(node) ||
-    ts.isNoSubstitutionTemplateLiteral(node) ||
-    node.kind === ts.SyntaxKind.TrueKeyword ||
-    node.kind === ts.SyntaxKind.FalseKeyword
-  )
-    return true;
-  if (ts.isParenthesizedExpression(node)) return recurse(node.expression);
-  if (ts.isPrefixUnaryExpression(node))
-    return (
-      (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.ExclamationToken) &&
-      recurse(node.operand)
-    );
-  if (ts.isConditionalExpression(node))
-    return recurse(node.condition) && recurse(node.whenTrue) && recurse(node.whenFalse);
-  if (ts.isBinaryExpression(node)) {
-    const op = node.operatorToken.kind;
-    // bigint division and remainder by zero throw.
-    if (
-      (op === ts.SyntaxKind.SlashToken || op === ts.SyntaxKind.PercentToken) &&
-      checker.getTypeAtLocation(node.left).flags & ts.TypeFlags.BigIntLike
-    )
-      return false;
-    return (
-      op !== ts.SyntaxKind.CommaToken &&
-      (op < ts.SyntaxKind.FirstAssignment || op > ts.SyntaxKind.LastAssignment) &&
-      op !== ts.SyntaxKind.InKeyword &&
-      op !== ts.SyntaxKind.InstanceOfKeyword &&
-      recurse(node.left) &&
-      recurse(node.right)
-    );
-  }
-  if (ts.isIdentifier(node)) {
-    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
-    return (
-      !!declaration &&
-      (constants.has(declaration) || ((node.text === 'NaN' || node.text === 'Infinity') && global(node)))
-    );
-  }
-  if (ts.isPropertyAccessExpression(node))
-    return !node.questionDotToken && ['Math', 'Number'].includes(node.expression.getText()) && global(node.expression);
-  if (ts.isCallExpression(node))
-    return (
-      !node.questionDotToken &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      !node.expression.questionDotToken &&
-      node.expression.expression.getText() === 'Math' &&
-      global(node.expression.expression) &&
-      // Deterministic functions only: inlining repeats the call at every use.
-      ['abs', 'sign', 'min', 'max', 'floor', 'ceil', 'round', 'trunc', 'fround', 'imul', 'clz32', 'sqrt'].includes(
-        node.expression.name.text,
-      ) &&
-      node.arguments.every(recurse)
-    );
-  return false;
-}
-
-type CheckedFunction = ts.FunctionDeclaration | ts.ArrowFunction;
-
-// Creating a named const arrow does not execute its body or default parameters.
-// Even arrows outside the checked subset can therefore be skipped individually.
-function inertArrowBinding(
-  d: ts.Node,
-): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
-  return (
-    ts.isVariableDeclaration(d) &&
-    ts.isVariableDeclarationList(d.parent) &&
-    (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
-    ts.isIdentifier(d.name) &&
-    !!d.initializer &&
-    ts.isArrowFunction(d.initializer)
-  );
-}
-
-// Keep native proof declarations and JavaScript JSDoc contracts on their
-// existing paths. The TypeScript arrow itself supplies the signature.
-function arrowBinding(
-  d: ts.Node,
-): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
-  return inertArrowBinding(d) && !d.type && !isNative(d.getSourceFile()) && d.getSourceFile().fileName.endsWith('.ts');
-}
-
-function functionBinding(fn: CheckedFunction) {
-  return ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;
-}
-
-function* declarations(file: ts.SourceFile) {
-  for (const node of file.statements) {
-    if (!ts.isVariableStatement(node)) yield node;
-    else for (const d of node.declarationList.declarations) if (inertArrowBinding(d)) yield d;
-  }
-}
-
-function constant(
-  node: ts.VariableStatement,
-  checker: ts.TypeChecker,
-  constants: Constants,
-  attempt: (action: () => void) => void,
-) {
-  // Mutable bindings are not modeled, but their initializers still run at
-  // module load. Admit only inert initializers; reads and writes in functions
-  // remain unsupported and the bindings must not enter the constants set.
-  if ((node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Let) {
-    for (const d of node.declarationList.declarations)
-      attempt(() => {
-        if (!ts.isIdentifier(d.name) || (d.initializer && !closed(d.initializer, checker, constants)))
-          fail(d, 'Top-level let bindings need an initializer without effects or exceptions');
-      });
-    return;
-  }
-  if (
-    (node.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
-    node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword)
-  )
-    fail(node, 'Only top-level const declarations are supported');
-  for (const d of node.declarationList.declarations)
-    attempt(() => {
-      if (inertArrowBinding(d)) return;
-      const type = d.type ?? ts.getJSDocType(d);
-      if (
-        !ts.isIdentifier(d.name) ||
-        !d.initializer ||
-        (type &&
-          ![
-            ts.SyntaxKind.NumberKeyword,
-            ts.SyntaxKind.BigIntKeyword,
-            ts.SyntaxKind.BooleanKeyword,
-            ts.SyntaxKind.StringKeyword,
-          ].includes(type.kind)) ||
-        !closed(d.initializer, checker, constants)
-      )
-        fail(
-          d,
-          'Top-level constants need a closed initializer of literals, operators, earlier constants and Math or Number members',
-        );
-      constants.add(d);
-    });
-}
-
-type Numeric = 'number' | 'float64' | 'float32';
-interface Policy {
-  mixed: boolean;
-  floating: boolean;
-  defaultSort: Numeric;
-}
-function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker): Numeric | undefined {
-  return numericSort(numericAnnotationName(type, checker));
-}
-
-function numericDefaults(
-  node: CheckedFunction,
-  checker: ts.TypeChecker,
-  legacyFloat: boolean,
-  forceMixed: boolean,
-): Policy {
-  const tags = ts.getJSDocTags(node).filter((t) => t.tagName.text === 'numeric');
-  const mode = tags[0]?.comment;
-  if (tags.length && (tags.length !== 1 || (mode !== 'int' && mode !== 'float64')))
-    fail(tags[0], 'Expected @numeric int or @numeric float64');
-  function annotated(n: ts.Node): boolean {
-    return (
-      ((ts.isTypeReferenceNode(n) || ts.isImportTypeNode(n)) && !!annotationSort(n, checker)) ||
-      (ts.isVariableDeclaration(n) && !!annotationSort(ts.getJSDocType(n), checker)) ||
-      !!ts.forEachChild(n, annotated)
-    );
-  }
-  const mixed =
-    forceMixed ||
-    !!tags.length ||
-    annotated(node) ||
-    node.parameters.some((param) => {
-      const t = ts.getJSDocType(param);
-      return t && annotated(t);
-    }) ||
-    !!annotationSort(ts.getJSDocReturnType(node), checker);
-  const floating = mixed || legacyFloat;
-  return { mixed, floating, defaultSort: floating && mode !== 'int' ? 'float64' : 'number' };
-}
-
-function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Sort {
-  if (base !== 'number') return base;
-  if (!type) return policy.defaultSort;
-  const sort = annotationSort(type, checker);
-  if (sort) return sort;
-  // TS erases aliases and can collapse unions of numeric types to number.
-  // Do not silently drop a proof obligation in these unsupported forms.
-  const visited = new Set<ts.Node>();
-  function checkNested(node: ts.Node): void {
-    if (visited.has(node)) return;
-    visited.add(node);
-    if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) {
-      if (annotationSort(node, checker)) fail(node, 'Use a numeric annotation directly, without aliases or unions');
-      if (ts.isTypeReferenceNode(node)) {
-        const binding = checker.getSymbolAtLocation(node.typeName)?.declarations?.[0];
-        if (binding && ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
-      }
-    }
-    ts.forEachChild(node, checkNested);
-  }
-  checkNested(type);
-  return policy.defaultSort;
-}
-
-function arraySort(
-  annotation: ts.TypeNode | undefined,
-  checker: ts.TypeChecker,
-  policy: Policy,
-  mutable = false,
-): ArraySort | undefined {
-  const array =
-    annotation &&
-    (ts.isTypeOperatorNode(annotation) && annotation.operator === ts.SyntaxKind.ReadonlyKeyword
-      ? annotation.type
-      : mutable
-        ? annotation
-        : undefined);
-  if (array && ts.isArrayTypeNode(array)) {
-    const element = array.elementType;
-    if (element.kind === ts.SyntaxKind.BigIntKeyword) return 'bigint[]';
-    if (!mutable && element.kind === ts.SyntaxKind.StringKeyword) return 'string[]';
-    if (!mutable && element.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean[]';
-    if (element.kind === ts.SyntaxKind.NumberKeyword || annotationSort(element, checker)) {
-      const sort = declared('number', element, checker, policy);
-      if (sort === 'float32') return 'float32[]';
-      return sort === 'number' ? 'number[]' : 'float64[]';
-    }
-  }
-}
-
-// `Map<K, V>`, `Set<K>` and their readonly forms with scalar type arguments.
-// Keys compare by SameValueZero, so object keys (compared by identity) are rejected.
-function collectionSort(
-  name: ts.Node,
-  args: readonly ts.TypeNode[] | undefined,
-  checker: ts.TypeChecker,
-  policy: Policy,
-): { sort: CollectionSort; readonly: boolean } | undefined {
-  const text = ts.isIdentifier(name) ? name.text : '';
-  const map = text === 'Map' || text === 'ReadonlyMap';
-  const binding = checker.getSymbolAtLocation(name)?.declarations?.[0];
-  if ((!map && text !== 'Set' && text !== 'ReadonlySet') || !binding?.getSourceFile().hasNoDefaultLib) return;
-  if (args?.length !== (map ? 2 : 1))
-    fail(
-      name,
-      `Annotate the ${map ? 'key and value types' : 'element type'}, for example ${map ? 'Map<string, number>' : 'Set<string>'}`,
-    );
-  const [key, value] = args.map((a) => {
-    let base: Sort;
-    try {
-      base = primitive(checker.getTypeFromTypeNode(a), a);
-    } catch {
-      return fail(
-        a,
-        'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',
-      );
-    }
-    return declared(base, a, checker, policy);
-  });
-  return { sort: map ? `Map<${key!},${value!}>` : `Set<${key!}>`, readonly: text.startsWith('Readonly') };
-}
-
-function annotatedCollection(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) {
-  return type && ts.isTypeReferenceNode(type)
-    ? collectionSort(type.typeName, type.typeArguments, checker, policy)
-    : undefined;
-}
-
-function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, policy: Policy): Param['sort'] {
-  const annotation = param.type ?? ts.getJSDocType(param);
-  const collection = annotatedCollection(annotation, checker, policy);
-  if (collection) {
-    if (!collection.readonly)
-      fail(
-        param,
-        'Declare Map and Set parameters as ReadonlyMap or ReadonlySet. The caller may hold another reference',
-      );
-    return collection.sort;
-  }
-  return (
-    arraySort(annotation, checker, policy) ??
-    declared(
-      primitive(
-        // A JSDoc optional parameter with a default is never undefined in the body.
-        param.initializer
-          ? checker.getNonNullableType(checker.getTypeAtLocation(param))
-          : checker.getTypeAtLocation(param),
-        param,
-      ),
-      annotation,
-      checker,
-      policy,
-    )
-  );
-}
-
 function aliasing(operation: string) {
   return (
     operation +
@@ -438,8 +111,6 @@ function aliasing(operation: string) {
 function elementSort(sort: ArraySort): Sort {
   return sort.slice(0, -2) as Sort;
 }
-
-type Scope = Map<string, Param['sort']>;
 
 // Supported String.prototype methods and the sorts of their arguments. The
 // trailing argument of the two-argument search and slice methods is optional.
@@ -457,292 +128,6 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
 
 function stringType(type: ts.Type): boolean {
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
-}
-
-// Only propose facts about simple integer guards. The engine checks them
-// exactly like user clauses, even if the body changes the bound or counter.
-function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
-  let guard = test;
-  while (guard.kind === 'binary' && guard.op === '&&') guard = guard.left;
-  if (guard.kind !== 'binary' || guard.op !== '<') return;
-  const { right, loc } = guard;
-  const offset =
-    guard.left.kind === 'binary' &&
-    guard.left.op === '+' &&
-    guard.left.right.kind === 'literal' &&
-    (typeof guard.left.right.value === 'number' || typeof guard.left.right.value === 'bigint') &&
-    guard.left.right.value >= 0
-      ? guard.left
-      : undefined;
-  const left = offset ? offset.left : guard.left;
-  if (left.kind !== 'var') return;
-  const sort = scope.get(left.name);
-  if (sort !== 'number' && sort !== 'bigint') return;
-  const text =
-    right.kind === 'string' && right.method === 'length' && right.args[0]?.kind === 'var'
-      ? right.args[0].name
-      : undefined;
-  if (right.kind !== 'length' && right.kind !== 'var' && right.kind !== 'literal' && !text) return;
-  const bound =
-    right.kind === 'literal'
-      ? String(right.value) + (sort === 'bigint' ? 'n' : '')
-      : right.kind === 'length'
-        ? right.name + '.length'
-        : text
-          ? text + '.length'
-          : right.kind === 'var'
-            ? right.name
-            : '';
-  const zero: Expr = { kind: 'literal', value: sort === 'bigint' ? 0n : 0, loc };
-  function binary(op: string, a: Expr, b: Expr): Expr {
-    return { kind: 'binary', op, left: a, right: b, loc };
-  }
-  const literal = (x: bigint): Expr => ({ kind: 'literal', value: sort === 'bigint' ? x : Number(x), loc });
-  const show = (x: bigint) => String(x) + (sort === 'bigint' ? 'n' : '');
-  // A final increment is a candidate, never an assumption. All writes,
-  // including those hidden in nested control flow, still need induction.
-  const last = body.at(-1);
-  const update = last?.kind === 'assign' && last.name === left.name ? last.expr : undefined;
-  const step =
-    update?.kind === 'binary' &&
-    update.op === '+' &&
-    update.left.kind === 'var' &&
-    update.left.name === left.name &&
-    update.right.kind === 'literal' &&
-    (typeof update.right.value === 'number' || typeof update.right.value === 'bigint') &&
-    update.right.value > 0
-      ? BigInt(update.right.value)
-      : 1n;
-  const lookahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value) : 0n;
-  const slack = step - 1n - lookahead;
-  // Subtract from the index to avoid overflowing a large bound.
-  const upper = slack > 0n ? binary('-', left, literal(slack)) : left;
-  let invariant = binary('&&', binary('<=', zero, left), binary('<=', upper, right));
-  let bounds =
-    show(0n) + ' <= ' + left.name + ' && ' + left.name + (slack > 0n ? ' - ' + show(slack) : '') + ' <= ' + bound;
-  if (step > 1n) {
-    invariant = binary('&&', invariant, binary('===', binary('%', left, literal(step)), zero));
-    bounds += ' && ' + left.name + ' % ' + show(step) + ' === ' + show(0n);
-  }
-  return {
-    index: left.name,
-    sort,
-    limit: right,
-    invariant,
-    bounds,
-    decreases: binary('-', right, left),
-    distance: bound + ' - ' + left.name,
-  };
-}
-
-// Houdini-style candidate invariants for a loop without explicit ones. These
-// are guesses: the engine drops each candidate it cannot prove inductive
-// (refuted or inconclusive) and rechecks the survivors like user clauses.
-const maxCandidates = 24;
-function guess(index: string, sort: 'number' | 'bigint', limit: Expr, scope: Scope, body: Stmt[], fn: Fn): Expr[] {
-  const { loc } = limit;
-  const num = (value: number, s: Sort | undefined = sort): Expr => ({
-    kind: 'literal',
-    value: s === 'bigint' ? BigInt(value) : value,
-    loc,
-  });
-  const bin = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
-  const ref = (name: string): Expr => ({ kind: 'var', name, loc });
-  const i = ref(index);
-  const modified = new Set<string>();
-  const unsigned = new Set<string>();
-  const masks = new Map<string, Set<number>>();
-  const bounded: { name: string; lower?: number; upper?: number }[] = [];
-  const visit = (items: Stmt[]) => {
-    for (const item of items) {
-      if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
-      if (
-        item.kind === 'assign' &&
-        item.expr.kind === 'binary' &&
-        item.expr.op === '>>>' &&
-        item.expr.right.kind === 'literal' &&
-        item.expr.right.value === 0
-      )
-        unsigned.add(item.name);
-      if (
-        item.kind === 'assign' &&
-        scope.get(item.name) === 'number' &&
-        item.expr.kind === 'binary' &&
-        item.expr.op === '&' &&
-        item.expr.right.kind === 'literal' &&
-        typeof item.expr.right.value === 'number'
-      ) {
-        const found = masks.get(item.name) ?? new Set<number>();
-        found.add(item.expr.right.value);
-        masks.set(item.name, found);
-      }
-      if (item.kind === 'assign' && scope.get(item.name) === 'number') {
-        const value = item.expr;
-        if (
-          value.kind === 'binary' &&
-          value.op === '%' &&
-          value.right.kind === 'literal' &&
-          typeof value.right.value === 'number' &&
-          Number.isSafeInteger(value.right.value) &&
-          value.right.value > 0
-        ) {
-          bounded.push({ name: item.name, lower: 1 - value.right.value, upper: value.right.value - 1 });
-        }
-        if (value.kind === 'math' && (value.method === 'min' || value.method === 'max')) {
-          for (const arg of value.args) {
-            const literal = arg.kind === 'unary' && arg.op === '-' ? arg.operand : arg;
-            if (literal.kind !== 'literal' || typeof literal.value !== 'number' || !Number.isSafeInteger(literal.value))
-              continue;
-            const bound = literal === arg ? literal.value : -literal.value;
-            bounded.push(
-              value.method === 'min' ? { name: item.name, upper: bound } : { name: item.name, lower: bound },
-            );
-          }
-        }
-      }
-      if (item.kind === 'while') visit(item.body);
-      if (item.kind === 'if') {
-        visit(item.yes);
-        visit(item.else);
-      }
-    }
-  };
-  visit(body);
-  const out: Expr[] = [];
-  const seen = new Set<string>();
-  const add = (e: Expr) => {
-    const k = key(e);
-    if (out.length >= maxCandidates || seen.has(k)) return;
-    seen.add(k);
-    out.push(e);
-  };
-  // Weaken each postcondition conjunct and its quantified parts: the visited
-  // prefix replaces the whole array and a modified local replaces the result.
-  const parts: { result: string; expr: Expr }[] = [];
-  const quantified = (e: Expr): Expr[] =>
-    e.kind === 'quantifier' || e.kind === 'iterate' ? [e] : children(e).flatMap(quantified);
-  for (const post of fn.ensures) {
-    const conjuncts = (e: Expr): Expr[] =>
-      e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
-    for (const c of conjuncts(post.expr))
-      for (const e of [c, ...quantified(c)]) parts.push({ result: post.result, expr: e });
-  }
-  // The index itself is a common result, as in a search that returns it.
-  const results = [...modified, index].filter((v) => scope.get(v) === fn.sort);
-  let fresh = 0;
-  for (const { result, expr } of parts) {
-    for (const v of [undefined, ...results]) {
-      let changed = false;
-      const weak = rewrite(expr, (e) => {
-        if (e.kind === 'var' && e.name === result && v) return ((changed = true), ref(v));
-        if (key(e) === key(limit) || (limit.kind === 'length' && e.kind === 'length' && e.name === limit.name))
-          return ((changed = true), i);
-        // xs.every/some over the scanned array becomes forall/exists over the prefix.
-        if (
-          e.kind === 'iterate' &&
-          (e.method === 'every' || e.method === 'some') &&
-          limit.kind === 'length' &&
-          e.name === limit.name
-        ) {
-          const j = '#candidate' + fresh++;
-          const at = (name: string) => (x: Expr) =>
-            x.kind === 'var' && x.name === name
-              ? ({ kind: 'index', name: e.name, index: ref(j), loc } as Expr)
-              : undefined;
-          let inner = rewrite(e.body, at(e.element));
-          if (e.position)
-            inner = rewrite(inner, (x) => (x.kind === 'var' && x.name === e.position ? ref(j) : undefined));
-          changed = true;
-          return {
-            kind: 'quantifier',
-            op: e.method === 'every' ? 'forall' : 'exists',
-            name: j,
-            lower: num(0, 'number'),
-            upper: i,
-            body: inner,
-            loc,
-          };
-        }
-        return undefined;
-      });
-      if (!changed || mentions(weak, result)) continue;
-      add(weak);
-      // An early return can leave the opposite fact about the visited prefix.
-      if (weak.kind === 'quantifier') add({ kind: 'unary', op: '!', operand: weak, loc });
-    }
-  }
-  // Bounds on counters and accumulators, scaled by constants from the contract.
-  const constants = new Set<number>([1]);
-  const collect = (e: Expr) => {
-    if (e.kind === 'literal' && (typeof e.value === 'number' || typeof e.value === 'bigint')) {
-      const value = Math.abs(Number(e.value));
-      if (Number.isInteger(value) && value > 1 && value <= 2 ** 20 && constants.size < 4) constants.add(value);
-    }
-    children(e).forEach(collect);
-  };
-  fn.requires.forEach(collect);
-  fn.ensures.forEach((post) => collect(post.expr));
-  // One template at a time across all locals, so a cap still covers each local.
-  const integers = [...modified].filter((v) => scope.get(v) === 'number' || scope.get(v) === 'bigint');
-  // A zero-fill shift by zero yields a uint32. These are only candidates:
-  // Houdini must prove them at entry and after every possible write.
-  for (const v of integers) if (unsigned.has(v)) add(bin('<=', ref(v), num(2 ** 32 - 1, 'number')));
-  for (const v of integers) for (const mask of masks.get(v) ?? []) add(bin('<=', ref(v), num(mask, 'number')));
-  for (const { name, lower, upper } of bounded) {
-    if (lower !== undefined) add(bin('<=', num(lower, 'number'), ref(name)));
-    if (upper !== undefined) add(bin('<=', ref(name), num(upper, 'number')));
-  }
-  const booleans = [...modified].filter((v) => scope.get(v) === 'boolean');
-  const templates: ((v: string, s: Sort) => Expr | undefined)[] = [
-    (v, s) => bin('<=', num(0, s), ref(v)),
-    ...[...constants].map((k) => (v: string, s: Sort) => {
-      if (s !== sort) return undefined;
-      return bin('<=', ref(v), k === 1 ? i : bin('*', num(k), i));
-    }),
-    ...[...constants].map((k) => (v: string, s: Sort) => {
-      if (s !== sort) return undefined;
-      return bin('<=', { kind: 'unary', op: '-', operand: k === 1 ? i : bin('*', num(k), i), loc }, ref(v));
-    }),
-    (v, s) => bin('===', ref(v), num(-1, s)),
-  ];
-  for (const v of booleans) add(ref(v));
-  for (const v of booleans) add({ kind: 'unary', op: '!', operand: ref(v), loc });
-  for (const template of templates)
-    for (const v of integers) {
-      const e = template(v, scope.get(v) as Sort);
-      if (e) add(e);
-    }
-  return out;
-}
-
-function key(e: Expr) {
-  return JSON.stringify(e, (k, v) => (k === 'loc' ? undefined : typeof v === 'bigint' ? v + 'n' : v));
-}
-
-function isExpr(value: unknown): value is Expr {
-  return !!value && typeof value === 'object' && 'kind' in value && 'loc' in value;
-}
-
-export function children(e: Expr): Expr[] {
-  const direct = Object.values(e).flatMap((v) => (Array.isArray(v) ? v.filter(isExpr) : isExpr(v) ? [v] : []));
-  return e.kind === 'binding' && e.check ? [...direct, e.check.expr] : direct;
-}
-
-// Rebuild an expression bottom-up, replacing each node for which `f` returns a value.
-export function rewrite(e: Expr, f: (e: Expr) => Expr | undefined): Expr {
-  const copy: Record<string, unknown> = { ...e };
-  for (const [k, v] of Object.entries(e)) {
-    if (Array.isArray(v)) copy[k] = v.map((x) => (isExpr(x) ? rewrite(x, f) : x));
-    else if (isExpr(v)) copy[k] = rewrite(v, f);
-  }
-  if (e.kind === 'binding' && e.check) copy.check = { ...e.check, expr: rewrite(e.check.expr, f) };
-  // Substitute the result in a callback before turning every/some into a prefix quantifier.
-  const rebuilt = copy as Expr;
-  return f(rebuilt) ?? rebuilt;
-}
-
-function mentions(e: Expr, name: string): boolean {
-  return (e.kind === 'var' && e.name === name) || children(e).some((c) => mentions(c, name));
 }
 
 export interface Signature {
@@ -847,6 +232,7 @@ function lowerBody(
 ) {
   const { declaration, fn, objects, returnsVoid, policy } = signature;
   const { mixed, floating: float64 } = policy;
+  checkArrayReads(declaration, checker);
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   let inContract = true;
   let inAssertion = false;
@@ -940,13 +326,9 @@ function lowerBody(
   // A scalar refinement is a named predicate. Translate it into ordinary
   // obligations so calls, local writes and returns all use the same solver.
   function obligation(type: ts.TypeNode | undefined, name: string, at: ts.Node) {
-    const array =
-      type &&
-      ts.isTypeOperatorNode(type) &&
-      type.operator === ts.SyntaxKind.ReadonlyKeyword &&
-      ts.isArrayTypeNode(type.type)
-        ? type.type
-        : undefined;
+    const inner =
+      type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
+    const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
     const numericType = numericAnnotationName(array ? array.elementType : type, checker);
     if (numericType) {
       const expr = numericRefinement(numericType, name, location(at), !!array);
@@ -1286,6 +668,15 @@ function lowerBody(
     return { sort: result, expr };
   }
 
+  // A declaration that makes an integer literal an ordinary number. Under
+  // `@numeric int`, only float64 has that meaning.
+  function numericDeclaration(keyword: 'let' | 'const', name: string, value: ts.Expression) {
+    const type = policy.defaultSort === 'float64' ? 'number' : 'float64';
+    return /\.[cm]?jsx?$/.test(value.getSourceFile().fileName)
+      ? `/** @type {${type}} */ ${keyword} ${name} = ${value.getText()}; on its own line`
+      : `${keyword} ${name}: ${type} = ${value.getText()}`;
+  }
+
   // A left fold with an explicit initial value. The callback may start with
   // invariant(...) clauses over the accumulator, the index and captured values.
   // They describe the state before visiting each index, and at the end.
@@ -1344,6 +735,11 @@ function lowerBody(
         init.sort,
         arrow.body,
       );
+      if (next.kind === 'convert' && next.target === 'number' && ts.isNumericLiteral(initial))
+        next = {
+          ...next,
+          message: `Conversion to int requires a safe integer. ${acc} ${inferredInteger} because reduce starts at ${initial.getText()}. To let it hold any number, write ${numericDeclaration('const', 'start', initial)} and pass start to reduce`,
+        };
     } finally {
       [quantified, inCallback] = saved;
     }
@@ -1830,11 +1226,13 @@ function lowerBody(
           return [{ loc: location(arg), kind: 'var', name: arg.text }];
         }
         if (isArray(sort)) {
-          if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort)
-            fail(arg, `Expected a readonly ${sort} parameter identifier`);
-          // A specification or lemma reads the current state and keeps no reference.
-          if (mutable.has(arg.text) && !target.fn.spec && !target.fn.lemma)
-            fail(arg, 'A mutable local array cannot be passed to a function. Pass a copy made with map');
+          if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort) fail(arg, `Expected the name of a ${sort} array`);
+          // The callee reads the current state. Only an array result could keep a reference to it.
+          if (mutable.has(arg.text) && target.fn.arrayResult)
+            fail(
+              arg,
+              'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',
+            );
           return [{ loc: location(arg), kind: 'var', name: arg.text }];
         }
         return [expected(arg, scope, sort)];
@@ -2186,6 +1584,7 @@ function lowerBody(
           scope.has('#record:' + name) ||
           objects.has(name) ||
           isArray(scope.get(name)) ||
+          isCollection(scope.get(name)) ||
           (symbol && mutated.has(symbol))
         )
           fail(d.name, 'Shadowing is supported only for scalar locals');
@@ -2196,7 +1595,10 @@ function lowerBody(
       } else declare(d.name, scope);
       if (symbol && mutated.has(symbol)) return local(d, scope);
       const collection = !ghost && newCollection(d, scope);
-      if (collection) return collection;
+      if (collection) {
+        if (shadows) fail(d.name, 'Shadowing is supported only for scalar locals');
+        return collection;
+      }
       const array =
         !ghost && arrayValue(d.initializer, scope, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
       if (array) {
@@ -2340,7 +1742,7 @@ function lowerBody(
     });
     const annotation = d.type ?? ts.getJSDocType(d);
     const sort =
-      (annotation && arraySort(annotation, checker, policy, true)) ??
+      (annotation && arraySort(annotation, checker, policy, 'local')) ??
       (values[0] ? arrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
     if (!sort) return fail(d, 'Annotate the element type of a mutable array local, for example number[]');
     const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
@@ -2460,12 +1862,10 @@ function lowerBody(
       binding.initializer &&
       ts.isNumericLiteral(binding.initializer)
     ) {
-      const suggestion = /\.[cm]?jsx?$/.test(binding.getSourceFile().fileName)
-        ? `annotate ${left.text} as float64`
-        : `use let ${left.text}: float64 = ${binding.initializer.getText()}`;
+      const line = numericDeclaration('let', left.text, binding.initializer);
       expr = {
         ...expr,
-        message: `Conversion to int requires a safe integer. ${left.text} was inferred as int from its initializer; ${suggestion} if it should hold floating-point values`,
+        message: `Conversion to int requires a safe integer. ${left.text} ${inferredInteger} because it starts at ${binding.initializer.getText()}. To let it hold any number, write ${line}`,
       };
     }
     return write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
@@ -2492,6 +1892,10 @@ function lowerBody(
     declaration.type ?? declaration,
   );
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
+  for (const { name, refinement: type } of fn.fields ?? []) {
+    const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false);
+    if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
+  }
   const implementation = declaration.body!;
   if (fn.spec) {
     if (!ts.isBlock(implementation)) fail(implementation, 'Expected a specification block');
@@ -2511,16 +1915,23 @@ function lowerBody(
   // entry so its checks hold even when no verified caller omits it.
   for (const [i, parameter] of declaration.parameters.entries())
     if (parameter.initializer)
-      fn.body.push({
-        loc: location(parameter.initializer),
-        kind: 'const',
-        name: '#default:' + i,
-        expr: expected(
+      fn.body.push(
+        ...write(
+          {
+            loc: location(parameter.initializer),
+            kind: 'const',
+            name: '#default:' + i,
+            expr: expected(
+              parameter.initializer,
+              new Map(),
+              fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort,
+            ),
+          },
+          parameter.type ?? ts.getJSDocType(parameter),
+          '#default:' + i,
           parameter.initializer,
-          new Map(),
-          fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort,
         ),
-      });
+      );
   const locals = new Map(params);
   if (!ts.isBlock(implementation)) {
     inContract = false;
@@ -2587,72 +1998,7 @@ function lowerBody(
   if (returnsVoid) fn.body.push(complete(fn.loc));
 }
 
-function resolveSymbol(name: ts.Identifier, checker: ts.TypeChecker) {
-  const symbol = checker.getSymbolAtLocation(name);
-  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-}
-
-function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], checker: ts.TypeChecker) {
-  const clause = node.importClause;
-  if (
-    !ts.isStringLiteral(node.moduleSpecifier) ||
-    !clause ||
-    clause.name ||
-    !clause.namedBindings ||
-    !ts.isNamedImports(clause.namedBindings)
-  )
-    fail(node, 'Only named value imports are supported');
-  const path = node.moduleSpecifier.text;
-  const contracts = path === '@rattlescript/core';
-  if (!contracts && !path.startsWith('./') && !path.startsWith('../'))
-    fail(node, 'Only @rattlescript/core and relative imports are supported');
-  if (!contracts) {
-    const source = node.getSourceFile();
-    const requested = resolve(dirname(source.fileName), path);
-    const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
-    // TypeScript can prefer foo.ts even when an explicit ./foo.js exists.
-    // Only accept extension substitution when the JS is still to be built.
-    const resolved = target && resolve(target.fileName);
-    const tsBuild =
-      source.fileName.endsWith('.ts') &&
-      requested.endsWith('.js') &&
-      !ts.sys.fileExists(requested) &&
-      resolved === requested.slice(0, -3) + '.ts';
-    if (isNative(source)) {
-      if (!target || !isNative(target) || resolved !== requested + '.ts' || !clause.namedBindings.elements.length)
-        fail(node, 'Expected a named native proof import');
-    } else if ((target && isNative(target)) || !resolved || (!tsBuild && resolved !== requested))
-      fail(node, 'Ambiguous relative import. Use the exact implementation path');
-  }
-  for (const specifier of clause.namedBindings.elements) {
-    if (clause.isTypeOnly || specifier.isTypeOnly) {
-      const imported = (specifier.propertyName ?? specifier.name).text;
-      if (contracts && (knownNumericType(imported) || imported === 'IncreasingBigInt' || imported === 'GrowingStep'))
-        continue;
-      // A record type declared in a supplied module carries no runtime code.
-      const declaration = resolveSymbol(specifier.name, checker)?.declarations?.[0];
-      if (
-        !contracts &&
-        declaration &&
-        sources.includes(declaration.getSourceFile()) &&
-        recordDeclaration(declaration, checker)
-      )
-        continue;
-      fail(specifier, 'Type imports are unsupported, except readonly record types from a supplied module');
-    }
-    if (contracts) continue;
-    if (specifier.propertyName) fail(specifier, 'Relative imports cannot use aliases');
-    const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
-    if (
-      !declaration ||
-      (!ts.isFunctionDeclaration(declaration) && !inertArrowBinding(declaration)) ||
-      !sources.includes(declaration.getSourceFile())
-    )
-      fail(specifier, 'Import must resolve to a supplied function declaration');
-    if (isNative(node.getSourceFile()) && !proofOnly(declaration))
-      fail(specifier, 'Native imports require a specification or lemma');
-  }
-}
+const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
 export function lower(
@@ -2660,7 +2006,10 @@ export function lower(
   checker: ts.TypeChecker,
   libs: Libraries = new Map(),
   float64 = false,
-  forceMixed = false,
+  // 'arrays' is the isolated default. Array indices and lengths are integers,
+  // so a top-level function with a readonly array needs mixed mode. Projected
+  // methods, whose names contain $, keep float64 mode.
+  forceMixed: boolean | 'arrays' = false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -2741,7 +2090,18 @@ export function lower(
         let callback: string | undefined;
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
         if (node.typeParameters && !callbackContext) fail(node, 'Expected a generic step with one opaque context');
-        const numericPolicy = numericDefaults(node, checker, float64, forceMixed);
+        const array = (type: ts.TypeNode | undefined, plain?: 'parameter') =>
+          !!arraySort(type, checker, float64Policy, plain);
+        const numericPolicy = numericDefaults(
+          node,
+          checker,
+          float64,
+          forceMixed === 'arrays'
+            ? !name.includes('$') &&
+                (node.parameters.some((p) => array(p.type ?? ts.getJSDocType(p), 'parameter')) ||
+                  array(node.type ?? ts.getJSDocReturnType(node)))
+            : forceMixed,
+        );
         const names = new Set<string>();
         for (const param of node.parameters) {
           const id = parameterName(param, true).text;
@@ -2811,12 +2171,19 @@ export function lower(
         )
           fail(node, 'Expected a lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
-        const fields = recordFields(node.type, numericPolicy.defaultSort, fail);
+        const fields = recordFields(node.type, checker, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         const arrayResult = arraySort(node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
+        // TypeScript accepts any object here, but only inline type syntax declares record fields.
+        const returnTag = !node.type && !arrayResult && ts.getJSDocReturnTag(node);
+        if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)
+          fail(
+            returnTag,
+            'JSDoc functions cannot return an object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields',
+          );
         const sort = arrayResult
           ? 'number'
           : returnsVoid || fields

@@ -1,0 +1,216 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, expect, test, vi } from 'vitest';
+import { printReport } from '../packages/cli/src/cli-shared.js';
+import { watch } from '../packages/cli/src/watch.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-output-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const cli = ['--import', import.meta.resolve('tsx'), resolve('packages/cli/src/cli.ts')];
+
+function print(diagnostic: object, github = false) {
+  const exitCode = process.exitCode;
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    printReport(
+      { verified: [], diagnostics: [{ file: 'x.js', line: 1, column: 1, message: 'failed', ...diagnostic }] },
+      false,
+      github,
+    );
+    return { out: log.mock.calls.map(([line]) => line), err: error.mock.calls.map(([line]) => line) };
+  } finally {
+    process.exitCode = exitCode;
+  }
+}
+
+test('quotes the source line under a diagnostic', () => {
+  const file = join(dir, 'frame.js');
+  writeFileSync(file, `first\r\n\tlet \u001b[31mx;\r\n\r\n${'a'.repeat(300)}!${'b'.repeat(300)}`);
+  // The caret keeps tabs, and control characters never reach the terminal.
+  expect(print({ file, line: 2, column: 6, counterexample: { x: '1' } }).err.slice(1)).toEqual([
+    '  2 | \tlet  [31mx;\n    | \t    ^',
+    '  Counterexample  x = 1',
+  ]);
+  const [quoted, caret] = print({ file, line: 4, column: 301 }).err[1].split('\n');
+  expect(quoted.length).toBe(166);
+  expect(quoted[caret.indexOf('^')]).toBe('!');
+  for (const missing of [{ file, line: 3 }, { file, line: 99 }, { file: join(dir, 'absent.js') }])
+    expect(print(missing).err).toHaveLength(1);
+});
+
+test('escapes GitHub annotations and resolves them from the repository root', () => {
+  vi.stubEnv('GITHUB_WORKSPACE', dir);
+  try {
+    const file = join(dir, 'a,b:c%.js');
+    const { out } = print(
+      { file, message: '100%\r\nbad: a,b', clause: 'low', counterexample: { x: '1', y: '2' } },
+      true,
+    );
+    expect(out[0]).toBe(
+      '::error file=a%2Cb%3Ac%25.js,line=1,col=1::100%25%0D%0Abad: a,b [low]%0ACounterexample  x = 1, y = 2',
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+const status = (...args: string[]) => spawnSync(process.execPath, [...cli, 'check', ...args]).status;
+
+test('exit codes separate verified, failed and misused checks', () => {
+  for (const mode of [[], ['--format', 'github'], ['--json'], ['--review'], ['--assumptions'], ['--evidence']]) {
+    expect(status('examples/refund.js', ...mode), mode.join()).toBe(0);
+    expect(status('examples/failing/broken.rts', ...mode), mode.join()).toBe(1);
+  }
+  for (const flags of ['--json', '--evidence', '--assumptions', '--review', '--gen-tests=x.mjs', '--format=github'])
+    expect(status('examples/refund.js', '--watch', flags), flags).toBe(2);
+  expect(status('examples/refund.js', '--format', 'github', '--json')).toBe(2);
+  expect(status('examples/clamp.ts', '--watch', '--isolated')).toBe(2);
+}, 90000);
+
+const source = (n: string) => `/** @ensures result === 1n */\nexport function one(){return ${n};}\n`;
+
+test('watch rechecks after a save, a replaced file and an edited import', async () => {
+  const file = join(dir, 'watched.js');
+  const leaf = join(dir, 'leaf.js');
+  writeFileSync(file, source('1n'));
+  const child = spawn(process.execPath, [...cli, 'check', '--watch', file]);
+  let output = '';
+  child.stdout.on('data', (data) => (output += data));
+  child.stderr.on('data', (data) => (output += data));
+  const next = async (pattern: RegExp) => {
+    await vi.waitFor(() => expect(output).toMatch(/Watching for changes/), { timeout: 30000, interval: 50 });
+    expect(output).toMatch(pattern);
+    output = '';
+  };
+  try {
+    await next(/1 verified, 0 diagnostics/);
+    writeFileSync(file, source('2n'));
+    await next(/Postcondition failed[^]*Counterexample[^]*0 verified, 1 diagnostics/);
+    // Many editors save by renaming a temporary file over the original.
+    writeFileSync(file + '.tmp', `import { leaf } from './leaf.js';\n` + source('leaf()'));
+    renameSync(file + '.tmp', file);
+    await next(/0 verified, \d+ diagnostics/);
+    writeFileSync(leaf, source('1n').replace('one', 'leaf'));
+    await next(/2 verified, 0 diagnostics/);
+    rmSync(file);
+    await next(/Cannot read input file/);
+    writeFileSync(file, source('1n'));
+    await next(/1 verified, 0 diagnostics/);
+    const exit = once(child, 'exit');
+    child.kill('SIGINT');
+    expect(await exit).toEqual([0, null]);
+  } finally {
+    child.kill('SIGKILL');
+  }
+}, 120000);
+
+const native = (n: string) => `function one(): bigint ensures result === 1n; { return ${n}; }`;
+
+test('watch reports an error during a later run and continues', async () => {
+  const file = join(dir, 'reserved.rts');
+  writeFileSync(file, native('1n'));
+  const exitCode = process.exitCode;
+  const stop = new AbortController();
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const count = (n: number) =>
+    vi.waitFor(() => expect(log.mock.calls.filter(([line]) => line.startsWith('Watching'))).toHaveLength(n), 20000);
+  const done = expect(watch([file], { contracts: ['es'] }, [], stop.signal)).rejects.toThrow('aborted');
+  try {
+    await count(1);
+    writeFileSync(file + '.ts', '');
+    writeFileSync(file, native('2n'));
+    await count(2);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Reserved compiler path'));
+    rmSync(file + '.ts');
+    writeFileSync(file, native(' 1n'));
+    await count(3);
+    expect(log).toHaveBeenLastCalledWith(expect.stringMatching(/^Watching/));
+    expect(log.mock.calls.filter(([line]) => line === '1 verified, 0 diagnostics')).toHaveLength(2);
+  } finally {
+    stop.abort();
+    await done;
+    process.exitCode = exitCode;
+  }
+}, 60000);
+
+test('watch follows relative imports and skips one it cannot read', async () => {
+  const [entry, helper, locked] = ['entry.js', 'helper.js', 'locked.js'].map((name) => join(dir, name)) as [
+    string,
+    string,
+    string,
+  ];
+  writeFileSync(entry, `import { helper } from './helper.js';\n` + source('helper()'));
+  // A comment is enough for the import scan, and the checker ignores it.
+  writeFileSync(helper, `// from './locked.js'\n` + source('1n').replace('one', 'helper'));
+  writeFileSync(locked, '');
+  chmodSync(locked, 0);
+  const exitCode = process.exitCode;
+  const stop = new AbortController();
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using _error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const printed = (line: string) =>
+    vi.waitFor(() => expect(log.mock.calls.map(([text]) => text)).toContain(line), 20000);
+  const done = expect(watch([entry], {}, [], stop.signal)).rejects.toThrow('aborted');
+  try {
+    await printed('2 verified, 0 diagnostics');
+    // Only the imported file changes, so its caller is no longer proved.
+    writeFileSync(helper, source('2n').replace('one', 'helper'));
+    await printed('0 verified, 2 diagnostics');
+  } finally {
+    stop.abort();
+    await done;
+    process.exitCode = exitCode;
+  }
+}, 60000);
+
+test('the action passes inputs as data and keeps the exit status', () => {
+  const action = readFileSync('action.yml', 'utf8');
+  const script = action.split('run: |\n')[1]!.replace(/^ {8}/gm, '');
+  expect(script).not.toContain('${{');
+  const temp = join(dir, 'runner');
+  const bin = join(temp, 'rattlescript/node_modules/.bin');
+  const work = join(dir, 'work');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(work);
+  // Stand in for npm, since the package is not published yet.
+  for (const [path, body] of [
+    [join(temp, 'npm'), 'printf "npm:%s\\n" "$@"'],
+    [join(bin, 'rts'), 'printf "rts:%s\\n" "$@"; exit 1'],
+  ] as const) {
+    writeFileSync(path, '#!/bin/sh\n' + body + '\n');
+    chmodSync(path, 0o755);
+  }
+  for (const name of ['a.js', 'b.js', '--json.js']) writeFileSync(join(work, name), '');
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+    cwd: work,
+    encoding: 'utf8',
+    env: {
+      PATH: temp + ':' + process.env.PATH,
+      RUNNER_TEMP: temp,
+      RTS_FILES: '*.js\n$(touch pwned)',
+      RTS_VERSION: '1.2.3; touch pwned',
+      RTS_ARGS: '--contracts es,* `touch pwned`',
+    },
+  });
+  expect(result.status, result.stderr).toBe(1);
+  expect(existsSync(join(work, 'pwned'))).toBe(false);
+  expect(result.stdout).toContain('npm:@rattlescript/cli@1.2.3; touch pwned\n');
+  const args = [...result.stdout.matchAll(/^rts:(.*)$/gm)].map(([, value]) => value);
+  expect(args.slice(0, 7)).toEqual(['check', '--format', 'github', '--contracts', 'es,*', '`touch', 'pwned`']);
+  expect(args.slice(7, -2).toSorted()).toEqual(['./--json.js', 'a.js', 'b.js']);
+  expect(args.slice(-2)).toEqual(['$(touch', 'pwned)']);
+});

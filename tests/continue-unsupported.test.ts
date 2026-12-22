@@ -26,7 +26,7 @@ export function inc(x) {
 }
 
 /**
- * @param {number[]} xs
+ * @param {Array<number>} xs
  * @returns {number}
  */
 export function total(xs) {
@@ -282,6 +282,7 @@ test('build emits nothing while any function is unsupported', async () => {
 }
 export function total(xs: bigint[]): bigint
 {
+  xs.pop();
   let s = 0n;
   for (const x of xs) s += x;
   return s;

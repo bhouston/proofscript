@@ -1,8 +1,10 @@
 import type { MethodFields } from './field-access.js';
-import { contractEdits, singleExpression } from './contract-expression.js';
+import { contractEdits, expressionExpected, parsesAsExpression, singleExpression } from './contract-expression.js';
 import ts from 'typescript';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
+import { constArrow } from './module-scope.js';
+import { confused, contractName } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
@@ -26,6 +28,7 @@ export function annotate(
   isolated: boolean | 'classes' = false,
   float64 = false,
   usage?: MethodFields,
+  packTypes?: ReadonlySet<string>,
 ): Parsed | Diagnostic | undefined {
   if (!isolated && !possibleContract.test(input)) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
@@ -123,6 +126,7 @@ export function annotate(
       float64,
       usage,
       isolated === 'classes',
+      packTypes,
     );
     if ('message' in parsed) return labeled(parsed);
     return { ...parsed, original: (d) => labeled(parsed.original(d)) };
@@ -137,11 +141,23 @@ export function annotate(
     length: number;
     edits: ReturnType<typeof contractEdits>;
   }[] = [];
+  const ownImplies = contractName(source, new Set(['implies']));
   let cursor = 0;
   let text = '';
-  for (const fn of source.statements) {
-    if (!ts.isFunctionDeclaration(fn) || !fn.name || !fn.body) continue;
-    for (const tag of ts.getJSDocTags(fn)) {
+  // Generated text around a concise arrow body maps to one source position.
+  function wrap(inserted: string, origin: number) {
+    const start = text.length;
+    text += inserted;
+    spans.push({ start, end: text.length, tag: origin, expression: start, origin, length: 0, edits: [] });
+  }
+  for (const statement of source.statements) {
+    const { name, fn } = ts.isFunctionDeclaration(statement)
+      ? { name: statement.name, fn: statement }
+      : (constArrow(statement) ?? {});
+    if (!name || !fn?.body) continue;
+    const concise = ts.isBlock(fn.body) ? undefined : fn.body;
+    let wrapped = false;
+    for (const tag of ts.getJSDocTags(statement)) {
       const kind = tag.tagName.text;
       if (!markers.has(kind)) continue;
       unbound.delete(tag.getStart());
@@ -154,22 +170,30 @@ export function annotate(
       const literals = expr.replaceAll(/"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'/g, (m) =>
         /[@\r\n\u2028\u2029]|\*\//u.test(m) ? m : '0',
       );
-      if (!leading || !raw.startsWith(value, leading.length) || !singleExpression(literals))
-        return diagnostic(tag.getStart(), 'Expected a single-line expression after @' + kind);
+      if (
+        !leading ||
+        !raw.startsWith(value, leading.length) ||
+        !singleExpression(literals) ||
+        !parsesAsExpression(expr)
+      )
+        return diagnostic(tag.getStart(), expressionExpected(kind));
 
-      const brace = fn.body.getStart() + 1;
+      const brace = fn.body.getStart() + (concise ? 0 : 1);
       text += input.slice(cursor, brace);
       cursor = brace;
+      if (concise && !wrapped) wrap('{', brace);
+      wrapped = true;
       const start = text.length;
       text += prefix + kind + '(';
       if (kind === 'ensures') {
-        const resultType = 'ReturnType<typeof ' + fn.name.text + '>';
+        const resultType = 'ReturnType<typeof ' + name.text + '>';
         text += file.endsWith('.ts')
           ? '(result: ' + resultType + ') => '
           : '/** @param {' + resultType + '} result */ (result) => ';
       }
       const expression = text.length;
       const edits = contractEdits(expr);
+      if (ownImplies && /\bimplies\s*\(/.test(expr)) return diagnostic(tag.getStart(), confused(ownImplies));
       let from = 0;
       for (const edit of edits) {
         text += expr.slice(from, edit.start) + edit.text;
@@ -186,11 +210,17 @@ export function annotate(
         edits,
       });
     }
+    if (concise && wrapped) {
+      wrap('return ', cursor);
+      text += input.slice(cursor, concise.end);
+      cursor = concise.end;
+      wrap(';}', cursor);
+    }
   }
   // Class contracts are checked by a separate pass with the isolated method checker.
   for (const offset of unbound)
     if (!source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
-      return diagnostic(offset, 'Expected a contract tag on a top-level function declaration');
+      return diagnostic(offset, 'Expected a contract tag on a top-level function or const arrow function');
   if (!spans.length) return;
   text += input.slice(cursor);
   const end = text.length;

@@ -201,14 +201,45 @@ test.each([
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
-test('rejects a range-refined record field', async () => {
+test('assumes a range-refined record field on input and checks it at calls', async () => {
   const file = save(
-    '/** @typedef {{ readonly x: NonNegativeInteger }} P */\n/** @param {P} p\n * @returns {int}\n * @ensures result >= 0 */\nexport function f(p) { return p.x; }',
+    `/** @typedef {{ readonly x: NonNegativeInteger, readonly at: { readonly share: NormalizedFloat } }} P */
+/** @param {P} p
+ * @returns {int}
+ * @ensures result >= 0 && p.at.share <= 1
+ */
+export function f(p) { return p.x; }
+/** @param {P} p
+ * @returns {int}
+ * @ensures result >= 1
+ */
+export function strict(p) { return p.x; }
+/** @returns {int} */
+export function good() { return f({ x: 3, at: { share: 0.5 } }); }
+/** @param {int} x
+ * @returns {int}
+ */
+export function negative(x) { return f({ x, at: { share: 0.5 } }); }
+/** @param {number} share
+ * @returns {int}
+ */
+export function wide(share) { return f({ x: 3, at: { share } }); }
+/** @param {{ readonly x: int, readonly at: { readonly share: number } }} q
+ * @returns {int}
+ */
+export function forwarded(q) { return f(q); }
+`,
     'js',
   );
   const report = await verify([file]);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain('Refined numeric types are unsupported');
+  expect(report.verified).toEqual(['f', 'good']);
+  expect(report.diagnostics.map((d) => [d.message, d.line])).toEqual([
+    ['Postcondition failed', 9],
+    ['Precondition failed calling f', 17],
+    ['Precondition failed calling f', 21],
+    ['Precondition failed calling f', 25],
+  ]);
+  expect(report.diagnostics[0]).toMatchObject({ counterexample: { 'p.x': '0', $result: '0' } });
 });
 
 test.each([

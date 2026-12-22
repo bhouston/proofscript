@@ -1,13 +1,15 @@
-import { relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import { styleText } from 'node:util';
 import type { Argv } from 'yargs';
-import type { ContractSummary, Options, Report, ReviewCase } from '@rattlescript/core';
+import type { ContractSummary, Options, Report, ReviewCase, Diagnostic } from '@rattlescript/core';
 
 export function sourceOptions(parser: Argv, describe: string) {
   return parser.positional('files', { type: 'string', array: true, demandOption: true, describe }).options({
     float64: {
       type: 'boolean',
       conflicts: 'mixed',
-      describe: 'Use float64 mode with the ES pack (the isolated default)',
+      describe: 'Use float64 mode with the ES pack (the isolated default without array parameters)',
     },
     mixed: { type: 'boolean', describe: 'Use binary64 numbers with integer support (the module default)' },
     'safe-integer': {
@@ -68,7 +70,49 @@ export function verificationOptions(args: Awaited<ReturnType<typeof sourceOption
 
 const count = (n: number, label: string) => n + ' ' + label + (n === 1 ? '' : 's');
 
-export function printReport(report: Report & { review?: ReviewCase[]; summaries?: ContractSummary[] }, json = false) {
+const model = (d: Diagnostic) =>
+  (d.abstract ? 'Solver model (may be abstract)  ' : 'Counterexample  ') +
+  Object.entries(d.counterexample!)
+    .map(([key, value]) => key + ' = ' + value)
+    .join(', ');
+
+const style = (format: 'dim' | 'red', value: string) => styleText(format, value, { stream: process.stderr });
+
+/** Quote the source line with a caret, or return nothing when it cannot be read. */
+function codeFrame({ file, line, column }: Diagnostic) {
+  let source: string | undefined;
+  try {
+    source = readFileSync(file, 'utf8').split(/\r\n|[\n\r\u2028\u2029]/)[line - 1];
+  } catch {
+    return;
+  }
+  if (!source?.trim()) return;
+  // Show a window of a long line, without passing control characters to the terminal.
+  const start = source.length > 160 ? Math.max(0, column - 80) : 0;
+  const text = source.slice(start, start + 160).replace(/[^\P{Cc}\t]/gu, ' ');
+  const indent = text.slice(0, column - 1 - start).replace(/[^\t]/g, ' ');
+  const gutter = String(line);
+  return (
+    `${style('dim', `  ${gutter} |`)} ${text}\n` +
+    `${style('dim', `  ${' '.repeat(gutter.length)} |`)} ${indent}${style('red', '^')}`
+  );
+}
+
+const escapeData = (value: string) => value.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+const escapeProperty = (value: string) => escapeData(value).replaceAll(':', '%3A').replaceAll(',', '%2C');
+
+function annotation(d: Diagnostic) {
+  // GitHub resolves paths from the repository root, which may not be the working directory.
+  const file = relative(process.env.GITHUB_WORKSPACE || process.cwd(), resolve(d.file)).replaceAll('\\', '/');
+  const message = d.message + (d.clause ? ` [${d.clause}]` : '') + (d.counterexample ? '\n' + model(d) : '');
+  return `::error file=${escapeProperty(file)},line=${d.line},col=${d.column}::${escapeData(message)}`;
+}
+
+export function printReport(
+  report: Report & { review?: ReviewCase[]; summaries?: ContractSummary[] },
+  json = false,
+  github = false,
+) {
   const { review } = report;
   if (json) {
     console.log(JSON.stringify(report, null, 2));
@@ -103,16 +147,12 @@ export function printReport(report: Report & { review?: ReviewCase[]; summaries?
     }
     for (const d of report.diagnostics) {
       console.error(
-        `${relative(process.cwd(), d.file)}:${d.line}:${d.column}  ${d.message}${d.clause ? ' [' + d.clause + ']' : ''}`,
+        `${relative(process.cwd(), d.file) || '.'}:${d.line}:${d.column}  ${d.message}${d.clause ? ' [' + d.clause + ']' : ''}`,
       );
-      if (d.counterexample) {
-        console.error(
-          (d.abstract ? '  Solver model (may be abstract)  ' : '  Counterexample  ') +
-            Object.entries(d.counterexample)
-              .map(([key, value]) => key + ' = ' + value)
-              .join(', '),
-        );
-      }
+      const frame = codeFrame(d);
+      if (frame) console.error(frame);
+      if (d.counterexample) console.error('  ' + model(d));
+      if (github) console.log(annotation(d));
     }
     console.log(
       `${report.verified.length} verified, ${report.diagnostics.length} diagnostics` +

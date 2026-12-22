@@ -162,14 +162,18 @@ test('checks reducer obligations in every state allowed by the invariant', async
   // A plain sum of safe integers can overflow without a bound.
   expect(
     await messages(`export function f(xs: readonly number[]): number { return xs.reduce((acc, x) => acc + x, 0); }`),
-  ).toEqual(['Unsafe integer arithmetic']);
+  ).toEqual([
+    'Unsafe integer arithmetic. Nothing is known about acc until the reduce callback starts with invariant(...)',
+  ]);
   // Preconditions on the elements alone do not bound the accumulator.
   expect(
     await messages(`export function f(xs: readonly number[]): number
       requires xs.length <= 1000;
       requires xs.every(x => 0 <= x && x <= 100);
     { return xs.reduce((acc, x) => acc + x, 0); }`),
-  ).toEqual(['Unsafe integer arithmetic']);
+  ).toEqual([
+    'Unsafe integer arithmetic. Nothing is known about acc until the reduce callback starts with invariant(...)',
+  ]);
   // An invariant that is not inductive.
   expect(
     await messages(`export function f(xs: readonly number[]): number
@@ -199,7 +203,7 @@ test('checks reducer obligations in every state allowed by the invariant', async
       requires xs.every(x => x >= 0n);
       ensures result >= 0n;
     { return xs.reduce((acc, x) => acc + x, 0n); }`),
-  ).toEqual(['Postcondition failed']);
+  ).toEqual(['Postcondition failed. Nothing is known about acc until the reduce callback starts with invariant(...)']);
   // The invariant holds at the end, but it does not imply the claim.
   expect(
     await messages(`export function f(xs: readonly number[]): number

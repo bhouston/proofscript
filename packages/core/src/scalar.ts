@@ -96,7 +96,9 @@ export function scalar(
       fail(
         node.operatorToken,
         `Unsupported binary operator ${token}` +
-          (['&', '|', '^', '<<'].includes(token) ? '. Bitwise operators require --isolated' : ''),
+          (['&', '|', '^', '<<'].includes(token)
+            ? '. This operator is only supported in some class methods checked with --isolated'
+            : ''),
       );
     }
     return binary(

@@ -13,16 +13,17 @@ import { stridedStore } from './strided-store.js';
 import { bufferSource } from './buffers.js';
 import {
   rejectNumericProjection,
-  methodConflict,
   Methods,
   scalarDefault,
   hasMethodCall,
-  checkBindings,
+  stable,
   namedType,
   type ClassRef,
 } from './methods.js';
+import { moduleWrites } from './module-writes.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
+import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { errorChecks } from './error-budget.js';
 
@@ -54,6 +55,42 @@ function isStridedLayout(tag: ts.JSDocTag) {
   );
 }
 
+// Specialised projections read fields by their spelling. Every path in the
+// contracts and the body must therefore name plain data. Buffer methods may
+// also read a getter in the body, which they resolve to a declared view.
+function checkPaths(
+  method: ts.FunctionLikeDeclaration,
+  owner: ClassRef,
+  tags: readonly ts.JSDocTag[],
+  methods: Methods,
+  getters = false,
+) {
+  const paths = new Map<string, { type?: ClassRef; keys: string[] }>([['this', { type: owner, keys: [] }]]);
+  for (const param of method.parameters)
+    paths.set(param.name.getText(), { type: namedType(ts.getJSDocType(param)), keys: [] });
+  function resolve(node: ts.Expression): { type?: ClassRef; keys: string[] } | undefined {
+    if (ts.isParenthesizedExpression(node)) return resolve(node.expression);
+    if (!ts.isPropertyAccessExpression(node)) return paths.get(node.getText());
+    const base = resolve(node.expression);
+    return base && { type: base.type, keys: [...base.keys, node.name.text] };
+  }
+  function visit(node: ts.Node, strict: boolean): void {
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      const path = resolve(node.initializer);
+      if (path && ts.isIdentifier(node.name)) paths.set(node.name.text, path);
+    }
+    const path = ts.isPropertyAccessExpression(node) ? resolve(node) : undefined;
+    if (path) {
+      const called = ts.isCallExpression(node.parent) && node.parent.expression === node;
+      methods.plain(path.type, called ? path.keys.slice(0, -1) : path.keys, strict);
+    } else ts.forEachChild(node, (child) => visit(child, strict));
+  }
+  for (const tag of tags)
+    if (typeof tag.comment === 'string')
+      visit(ts.createSourceFile('contract.js', tag.comment, ts.ScriptTarget.ES2022, true), true);
+  if (method.body) visit(method.body, !getters);
+}
+
 function methodSource(
   method: ts.MethodDeclaration,
   owner: string,
@@ -70,6 +107,7 @@ function methodSource(
   if (!ts.isIdentifier(method.name) || method.modifiers?.length || method.asteriskToken || /[$\\]/.test(raw + owner))
     return error(method.getStart(), 'Expected a simple instance method without $ or escapes');
   const name = owner + '$' + method.name.text;
+  const plain = (getters = false) => checkPaths(method, { file: source, name: owner }, tags, methods, getters);
   if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
   if (tags.some(isStridedLayout)) {
@@ -77,6 +115,7 @@ function methodSource(
     rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
     if (jsdocNumericName(ts.getJSDocReturnType(method)))
       return error(method.getStart(), 'Expected the receiver as the strided store result');
+    plain();
     return stridedStore(method, name, tags, usage);
   }
   if (
@@ -86,14 +125,16 @@ function methodSource(
     )
   ) {
     rejectNumericProjection(method);
+    plain();
     return guardedArraySource(method, name, tags, methods);
   }
   const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
-  // A literal union field joins the token model only in a method that names
-  // it, so the other methods of its class keep their ordinary projection.
+  // A literal union or inherited field joins the token model only in a method
+  // that names it, so the other methods of its class keep their projection.
   const hasTokens = (type: ClassRef) =>
     [...(methods.stringFields(type) ?? [])].some(
-      (field) => !literalUnion(methods.fieldTypeNode(type, field)) || raw.includes(field),
+      (field) =>
+        raw.includes(field) || (methods.ownString(type, field) && !literalUnion(methods.fieldTypeNode(type, field))),
     );
   // A declared string result is an opaque token, as are string fields and parameters.
   let useTokens = hasTokens({ file: source, name: owner }) || isStringType(ts.getJSDocReturnType(method));
@@ -163,6 +204,7 @@ function methodSource(
   ) {
     if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
     rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
+    plain(true);
     return bufferSource(method, name, tags, params, error, methods, tokens);
   }
   if (
@@ -174,6 +216,7 @@ function methodSource(
     if (jsdocNumericName(ts.getJSDocReturnType(method)))
       return error(method.getStart(), 'Range lists require void results');
     if (!float64) return error(method.getStart(), 'Range lists require float64 mode');
+    plain();
     if (
       tags.some(
         (t) => t.tagName.text === 'ensures' && typeof t.comment === 'string' && /^appended\s*\(/.test(t.comment),
@@ -191,6 +234,7 @@ function methodSource(
     rejectNumericProjection(method, { allowParams: true, allowFloat64: float64 });
     if (jsdocNumericName(ts.getJSDocReturnType(method)))
       return error(method.getStart(), 'Unsupported numeric result in specialized projection');
+    plain();
     return bitwiseSource(method, name, tags, objects, params);
   }
   const last = body.statements.at(-1);
@@ -222,7 +266,7 @@ function methodSource(
   const accesses = usage && new FieldUsage();
   const chars = raw.split('');
   // Textual projection reads every field as a number. A field declared
-  // nullable needs the typed model instead.
+  // nullable or answered by a getter needs the typed model instead.
   const scalars = new Map(params);
   let nullable = false;
   let problem: Diagnostic | undefined;
@@ -246,17 +290,28 @@ function methodSource(
         }
         const field = path.replaceAll('.', '$');
         const [head, ...keys] = path.split('.');
-        let ref =
-          head === 'this'
-            ? { file: source, name: owner }
-            : namedType(ts.getJSDocType(method.parameters.find((p) => p.name.getText() === head)!));
+        const declared = method.parameters.find((p) => p.name.getText() === head);
+        const type = declared && ts.getJSDocType(declared);
+        let ref = head === 'this' ? { file: source, name: owner } : namedType(type);
+        let union = type && ts.isUnionTypeNode(type) ? type.types.map(namedType) : [];
+        let holder: ClassRef | undefined;
         let numeric: string | undefined;
         for (const key of keys) {
           if (numeric) throw new Error('Cannot read a field on a scalar');
+          // The typed model expands a getter, or explains why it cannot.
+          if (methods.accessor(ref, key) || union.some((member) => methods.accessor(member, key))) nullable = true;
+          union = [];
+          holder = ref;
           if (ref && methods.nullable(ref, key)) nullable = true;
           const member = ref && methods.field(ref, key);
           if (typeof member === 'string') numeric = member;
           else ref = member;
+        }
+        // An object or any other declared type is not a number.
+        const last = path.split('.').at(-1)!;
+        if (!nullable && !numeric) {
+          if (ref) nullable = true;
+          else methods.checkNumber(holder, last);
         }
         params.set(field, numeric ?? 'number');
         const offset = base + node.getStart() - start;
@@ -366,12 +421,11 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
 // Copy only closed numeric initializers, including those of imported consts.
 // A single return has no local declarations, and a parameter with the same
 // name takes precedence.
-function constants(fn: ts.FunctionDeclaration, methods: Methods): Piece[] {
+function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   const body = fn.body;
   if (
     !body ||
-    body.statements.length !== 1 ||
-    !ts.isReturnStatement(body.statements[0]!) ||
+    (ts.isBlock(body) && (body.statements.length !== 1 || !ts.isReturnStatement(body.statements[0]!))) ||
     fn.parameters.some((p) => !ts.isIdentifier(p.name))
   )
     return [];
@@ -407,7 +461,7 @@ function constants(fn: ts.FunctionDeclaration, methods: Methods): Piece[] {
 
 // Generated names contain $, so no source text may spell one, directly or
 // with an escape. The `${` that opens a template substitution is punctuation.
-function reserved(fn: ts.FunctionDeclaration): boolean {
+function reserved(fn: ts.Statement): boolean {
   const start = fn.getStart();
   const chars = fn.getText().split('');
   function visit(node: ts.Node) {
@@ -429,9 +483,10 @@ export function isolate(
   float64 = false,
   usage?: MethodFields,
   classesOnly = false,
+  packTypes: ReadonlySet<string> = new Set(),
 ): Parsed | Diagnostic {
   try {
-    return project(source, unbound, error, annotate, float64, usage, classesOnly);
+    return project(source, unbound, error, annotate, float64, usage, classesOnly, packTypes);
   } catch (e) {
     return error(0, (e as Error).message);
   }
@@ -445,10 +500,11 @@ function project(
   float64: boolean,
   usage: MethodFields | undefined,
   classesOnly: boolean,
+  packTypes: ReadonlySet<string>,
 ): Parsed | Diagnostic {
-  const methods = new Methods();
+  const methods = new Methods([source]);
   try {
-    checkBindings(source);
+    moduleWrites(source);
   } catch (e) {
     return error(0, (e as Error).message);
   }
@@ -458,7 +514,8 @@ function project(
   const isolatedTags = new Map<string, ts.JSDocTag[]>();
   function contracts(node: ts.Node) {
     const tags = ts.getJSDocTags(node).filter((tag) => unbound.has(tag.getStart()));
-    if (ts.isFunctionDeclaration(node) && node.name) isolatedTags.set(node.name.text, tags);
+    const name = ts.isVariableStatement(node) ? constArrow(node)?.name : ts.isFunctionDeclaration(node) && node.name;
+    if (name) isolatedTags.set(name.text, tags);
     if (ts.isClassDeclaration(node.parent) && node.parent.name && ts.isClassElement(node)) {
       const prefix = ts.isGetAccessorDeclaration(node) ? 'get$' : ts.isSetAccessorDeclaration(node) ? 'set$' : '';
       isolatedTags.set(node.parent.name.text + '$' + prefix + (node.name?.getText() ?? 'constructor'), tags);
@@ -470,15 +527,24 @@ function project(
     return tags;
   }
   for (const statement of source.statements) {
-    if (ts.isFunctionDeclaration(statement)) {
+    const arrow = constArrow(statement)?.fn;
+    if (arrow || ts.isFunctionDeclaration(statement)) {
       const tags = contracts(statement);
       // The ordinary checker owns top-level functions in a class-only pass.
       if (!tags.length || classesOnly) continue;
+      try {
+        // A const arrow cannot be reassigned or redeclared.
+        if (ts.isFunctionDeclaration(statement)) stable(statement);
+      } catch (e) {
+        return error(statement.getStart(), (e as Error).message);
+      }
       if (
         tags.some(
           (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),
         )
       ) {
+        if (!ts.isFunctionDeclaration(statement))
+          return error(statement.getStart(), 'Array scan contracts require a function declaration');
         try {
           rejectNumericProjection(statement, { allowParams: true, allowFloat64: float64 });
         } catch (e) {
@@ -494,6 +560,8 @@ function project(
       if (reserved(statement)) return error(statement.getStart(), 'Reserved $ or escape in isolated function');
       if (tags.some((t) => typeof t.comment === 'string' && t.comment.startsWith('uintRange('))) {
         if (!float64) return error(statement.getStart(), 'uintRange requires float64 mode');
+        if (!ts.isFunctionDeclaration(statement))
+          return error(statement.getStart(), 'uintRange requires a function declaration');
         try {
           pieces.push(...boundedIntegers(statement, tags, methods));
         } catch (e) {
@@ -504,13 +572,25 @@ function project(
       const origin = statement.getFullStart();
       let bindings: Piece[];
       try {
-        bindings = constants(statement, methods);
+        bindings = constants(arrow ?? (statement as ts.FunctionDeclaration), methods);
       } catch (e) {
         return error(statement.getStart(), (e as Error).message);
       }
       if (!bindings.length) pieces.push({ origin, text: statement.getFullText() + '\n' });
-      else {
-        const split = statement.body!.getStart() + 1;
+      else if (arrow && !ts.isBlock(arrow.body)) {
+        const { body } = arrow;
+        const split = body.getStart();
+        pieces.push(
+          { origin, text: source.text.slice(origin, split) },
+          { origin: split, text: '{\n' },
+          ...bindings,
+          { origin: split, text: 'return ' },
+          { origin: split, text: source.text.slice(split, body.end) },
+          { origin: body.end, text: ';}\n' },
+          { origin: body.end, text: source.text.slice(body.end, statement.end) + '\n' },
+        );
+      } else {
+        const split = (arrow ?? (statement as ts.FunctionDeclaration)).body!.getStart() + 1;
         pieces.push({ origin, text: source.text.slice(origin, split) + '\n' }, ...bindings, {
           origin: split,
           text: source.text.slice(split, statement.end) + '\n',
@@ -519,6 +599,13 @@ function project(
     }
     if (!ts.isClassDeclaration(statement) || !statement.name) continue;
     const classTags = contracts(statement);
+    if (classTags.length || statement.members.some((m) => ts.getJSDocTags(m).some((t) => unbound.has(t.getStart())))) {
+      try {
+        stable(statement);
+      } catch (e) {
+        return error(statement.getStart(), (e as Error).message);
+      }
+    }
     if (
       classTags.length &&
       !classTags.every(
@@ -528,7 +615,14 @@ function project(
     ) {
       try {
         rejectNumericProjection(statement);
-        pieces.push(...sequenceClass(statement, classTags, contracts));
+        const parts = sequenceClass(statement, classTags, contracts);
+        const owner = { file: source, name: statement.name.text };
+        for (const member of statement.members)
+          if (ts.isMethodDeclaration(member)) {
+            methods.checkMember(statement, member);
+            checkPaths(member, owner, [...classTags, ...ts.getJSDocTags(member)], methods);
+          }
+        pieces.push(...parts);
       } catch (e) {
         return error(statement.getStart(), (e as Error).message);
       }
@@ -565,6 +659,7 @@ function project(
             usage,
           );
           if (!Array.isArray(parts)) return parts;
+          methods.checkMember(statement, method);
           pieces.push(...parts);
         } catch (e) {
           return error(method.getStart(), (e as Error).message);
@@ -574,9 +669,8 @@ function project(
       if (!ts.isMethodDeclaration(method) || !method.body) continue;
       const tags = contracts(method);
       if (!tags.length) continue;
-      if (methodConflict(statement, method))
-        return error(method.getStart(), 'Duplicate or potentially shadowed method in isolated class');
       try {
+        methods.checkMember(statement, method);
         const permissions: Permissions = {};
         const clauses = tags.filter((tag) => {
           const kind = tag.tagName.text;
@@ -626,17 +720,31 @@ function project(
   const input = pieces.map((p) => p.text).join('');
   // ponytail: a textual match also rejects a shadowed name that the projection
   // only mentions in a comment or as a value. Resolve identifiers if that bites.
-  checkNumericBindings(input, [source, ...methods.sources()]);
+  checkNumericBindings(input, [source, ...methods.sources()], packTypes);
   const parsed = annotate(input);
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
-  function original(d: Diagnostic) {
+  // The projection holds only checked functions, so an import is out of scope.
+  const imported = new Set(
+    source.statements
+      .filter(ts.isImportDeclaration)
+      .flatMap(({ importClause }) => importClause?.getText().match(/\w+/g) ?? []),
+  );
+  function original(d: Diagnostic): Diagnostic {
+    const missing = /^TS(?:2304|2552) Cannot find name '(\w+)'/.exec(d.message)?.[1];
+    if (missing && imported.has(missing))
+      d = {
+        ...d,
+        message:
+          `${missing} is imported, and isolated functions cannot use imports. ` +
+          'Try checking this file without --isolated',
+      };
     let offset = projected.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
     for (const piece of pieces) {
       if (offset < piece.text.length) {
         const mapped = { ...d, ...error(Math.min(source.end, piece.origin + offset), d.message) };
         if (piece.abstract) mapped.abstract = true;
-        if (piece.generatedPostOrigin !== undefined && d.message.endsWith('Postcondition failed'))
+        if (piece.generatedPostOrigin !== undefined && d.message.includes('Postcondition failed'))
           Object.assign(mapped, error(piece.generatedPostOrigin, d.message));
         if (piece.precondition)
           Object.assign(
@@ -648,7 +756,7 @@ function project(
           );
         if (piece.postcondition)
           Object.assign(mapped, error(piece.origin, d.message.replace('Assertion failed', 'Postcondition failed')));
-        if (piece.construction && d.message.endsWith('Assertion failed'))
+        if (piece.construction && d.message.includes('Assertion failed'))
           Object.assign(mapped, error(piece.origin, 'Field initializers do not establish the class invariant'));
         if (d.counterexample)
           mapped.counterexample = Object.fromEntries(

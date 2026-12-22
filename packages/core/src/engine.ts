@@ -1,3 +1,4 @@
+import { inferredInteger } from './unsupported.js';
 import { sampleClock, queryDuration } from './verified-clock.js';
 import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
@@ -22,6 +23,9 @@ export function getContext() {
     // indexing and lexicographic order agree with JavaScript, lone surrogates
     // included. Every string term, fresh or derived, has this invariant.
     setParam('encoding', 'bmp');
+    // The WASM heap stops at 2 GB, and hitting that aborts the whole process.
+    // Below it, Z3 gives up on the query, which is reported as inconclusive.
+    setParam('memory_max_size', 1500);
     return new Context('main');
   }));
 }
@@ -237,6 +241,9 @@ class Execution {
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
   private fresh = 0;
+  // Accumulator symbols of reduce calls without an invariant, by source name.
+  // `known` is what every callback query already says about the symbol.
+  private readonly folds = new Map<string, { name: string; known?: Bool }>();
   // Break and continue states of each enclosing loop, innermost last.
   private jumps: Jumps[] = [];
   private measures = new Map<Fn[], Arith>();
@@ -525,7 +532,8 @@ class Execution {
     const assumed = (scope: Env) =>
       this.ctx.And(...e.invariants.map((inv) => predicate(this.expr(inv, scope, this.ctx.Bool.val(false)), inv.loc)));
     establish(state(initial, this.ctx.Int.val(0)), path, 'Reduce invariant failed on entry');
-    const acc = this.symbol(initial.sort, 'acc' + this.fresh++);
+    const name = 'acc' + this.fresh++;
+    const acc = this.symbol(initial.sort, name);
     const index = this.ctx.Int.const('bound' + this.fresh++);
     let step = path.and(index.ge(0)).and(index.lt(array.length));
     if (acc.sort === 'number') step = step.and(safe(acc.z));
@@ -538,7 +546,9 @@ class Execution {
     for (let i = first; i < this.queries.length; i++) {
       if ('assume' in this.queries[i]!) throw new Unsupported(e.loc, 'Impure reduce callback');
     }
-    const result = this.symbol(initial.sort, 'reduced' + this.fresh++);
+    const final = 'reduced' + this.fresh++;
+    const result = this.symbol(initial.sort, final);
+    if (!e.invariants.length) this.folds.set(name, { name: e.acc, known: step }).set(final, { name: e.acc });
     const same =
       result.sort === 'number' && initial.sort === 'number'
         ? result.z.eq(initial.z).and(minusZero(result).eq(minusZero(initial)))
@@ -1699,6 +1709,8 @@ class Execution {
       for (const field of fn.fields ?? []) {
         const term = this.symbol(this.termSort(field.sort), 'field' + this.fresh++);
         if (term.sort === 'number') this.queries.push({ assume: path.implies(safe(term.z)) });
+        if (field.sort === 'float32' && term.sort === 'float64')
+          this.queries.push({ assume: path.implies(term.z.eq(fp.fround(term.z))) });
         output.push(term);
       }
       const symbol = 'result' + this.fresh++;
@@ -1795,6 +1807,21 @@ class Execution {
     if (call) this.queries.push({ assume: entry.implies(path) });
     this.measures.delete(group);
     return { result, output, array };
+  }
+
+  // A violation that mentions a fold without an invariant can hold only
+  // because its accumulator is arbitrary.
+  private foldHint(q: Query) {
+    if (!this.folds.size || q.message.includes(inferredInteger)) return '';
+    const uses = (formula: Bool | undefined, symbol: string) =>
+      formula?.sexpr().match(new RegExp('\\b' + symbol + '\\b', 'g'))?.length ?? 0;
+    const name = [...this.folds].find(([symbol, { known }]) => uses(q.formula, symbol) > uses(known, symbol))?.[1].name;
+    if (!name) return '';
+    // Isolated functions cannot import invariant.
+    const until = this.options.isolated
+      ? 'between reduce steps'
+      : 'until the reduce callback starts with invariant(...)';
+    return `. Nothing is known about ${name} ${until}`;
   }
 
   async check(fn: Fn, goals?: GoalEvidence[], tape?: ProofTape): Promise<Diagnostic | undefined> {
@@ -1992,7 +2019,16 @@ class Execution {
             }
           }
         }
-        if (status === 'unknown') return { ...q.loc, message: 'Inconclusive solver result for ' + q.message };
+        if (status === 'unknown') {
+          const subject = q.expectSat
+            ? ': could not confirm that any input satisfies the preconditions'
+            : ' for ' + q.message;
+          // An accumulator with the wrong type needs its annotation, not a rerun.
+          const advice = q.message.includes(inferredInteger)
+            ? ''
+            : '. The solver gave up or ran out of time. A rerun or tighter bounds may help';
+          return { ...q.loc, message: 'Inconclusive solver result' + subject + advice };
+        }
         if (status === 'sat' && !q.expectSat) {
           const model = (retry ?? solver).model();
           try {
@@ -2036,7 +2072,12 @@ class Execution {
               (array) => !this.inputs.has(array) || !Object.hasOwn(counterexample, this.inputs.get(array)!),
             );
             const abstract = this.fresh > 0 || partial || this.cells.size > 0 || fn.params.some((p) => p.range);
-            return { ...q.loc, message: q.message, counterexample, ...(abstract ? { abstract: true } : {}) };
+            return {
+              ...q.loc,
+              message: q.message + this.foldHint(q),
+              counterexample,
+              ...(abstract ? { abstract: true } : {}),
+            };
           } finally {
             model.release();
           }
@@ -2237,8 +2278,7 @@ export async function solve(
       clean = true;
       if (certify) break;
       if (goals) items!.push(...goals);
-      if (!diagnostic || !lines.size || diagnostic.message.includes('was inferred as int from its initializer'))
-        return diagnostic;
+      if (!diagnostic || !lines.size || diagnostic.message.includes(inferredInteger)) return diagnostic;
       return {
         ...diagnostic,
         message:

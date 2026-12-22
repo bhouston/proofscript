@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { children, rewrite } from '../packages/core/src/frontend.js';
+import { children, rewrite } from '../packages/core/src/loop-inference.js';
 import type { Expr } from '../packages/core/src/ir.js';
 
 test('expression traversal and substitution include binding refinement checks', () => {

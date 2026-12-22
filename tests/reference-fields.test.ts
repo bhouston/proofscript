@@ -154,14 +154,7 @@ test.each([
   /** @param {Object} a
    * @ensures this.options === a */
   set(a) { this.options = a; return this; }`,
-    'Reference field options may be an accessor',
-  ],
-  [
-    'a getter over a field that is an accessor',
-    `get options() { return this.requestHeader; }
-  /** @ensures result === this.options */
-  get() { return this.options; }`,
-    'Reference field options may be an accessor',
+    'Expected a data field, but Loader.options is an accessor without a single getter',
   ],
   [
     'a conditional store',
@@ -183,6 +176,23 @@ test.each([
   expect(await message(members, '/** @type {?Object} */\n    this.maybe = null;')).toEqual([expected]);
 });
 
+test('a getter that returns a reference field is expanded', async () => {
+  const getter = 'get options2() { return this.requestHeader; }\n';
+  expect(
+    (
+      await check(
+        loader(`${getter}/** @ensures result === this.options2
+   * @ensures result === this.requestHeader */
+  get() { return this.options2; }`),
+      )
+    ).verified,
+  ).toEqual(['Loader.get']);
+  expect(
+    await message(`${getter}/** @ensures result === this.options */
+  get() { return this.options2; }`),
+  ).toEqual(['Postcondition failed']);
+});
+
 const derived = (base: string) => `${base}
 class Loader extends Base {
   constructor() {
@@ -201,9 +211,9 @@ test('a base class must be known not to intercept the field', async () => {
     diagnostics: [],
   });
   expect((await check(derived('class Base { set options(value) {} }'))).diagnostics[0]?.message).toBe(
-    'Reference field options may be an accessor',
+    'Expected a data field, but Loader.options is an accessor without a single getter',
   );
   expect((await check(derived(''))).diagnostics[0]?.message).toBe(
-    'Reference field options may be an accessor of an unresolved base class',
+    'Cannot resolve Base, the base class of Loader, which may redefine its members',
   );
 });

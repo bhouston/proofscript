@@ -4,7 +4,7 @@ RattleScript checks a subset of `string` code with exact JavaScript semantics. A
 
 ## Check a truncation
 
-In [truncate.js](https://github.com/bhouston/rattlescript/blob/main/examples/truncate.js), a long label is cut and marked with an ellipsis. Replace `width - 1` with `width` and the checker reports a label such as `"\uffff\ufffe"` whose result is one code unit too long.
+Save this as `truncate.js`. A long label is cut and marked with an ellipsis. Replace `width - 1` with `width` and the checker reports a label such as `"\uffff\ufffe"` whose result is one code unit too long.
 
 ```js
 /**
@@ -23,7 +23,7 @@ export function truncate(label, width) {
 ```
 
 ```sh
-pnpm check examples/truncate.js
+npx rts check truncate.js
 ```
 
 String parameters, locals, results and literals work in TypeScript, JSDoc and `.rts` files, including contracts and bounded quantifiers over indices. Counterexamples print strings as JavaScript literals, with `\uXXXX` escapes for non-printable code units and surrogates. A `.rts` refinement can constrain a string, for example `type Name = string where nonEmpty;`.
@@ -61,7 +61,7 @@ export function joinSlug(a: string, b: string): string {
 }
 ```
 
-[slug.ts](https://github.com/bhouston/rattlescript/blob/main/examples/slug.ts) is checked in CI. Join with `'--'` instead and the checker reports `a = "0", b = "0"`.
+Import `requires` and `ensures` from `@rattlescript/core` to check this function. Join with `'--'` instead and the checker reports `a = "0", b = "0"`.
 
 Patterns may use literal characters, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S`, `.`, character classes with ranges and negation, groups `(...)` and `(?:...)`, alternation, and the greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000. `.` excludes `\n`, `\r`, U+2028 and U+2029, and a negated class such as `[^a]` matches any other code unit, including a lone surrogate. `^` may only start and `$` may only end a top-level alternative, as in `/^a|b$/`.
 

@@ -8,7 +8,7 @@ import { StringToken, stringDefault, literalUnion, isStringType } from './string
 import { notification, notificationTag, isNotification } from './notifications.js';
 import { componentSwitch } from './component-switch.js';
 import ts from 'typescript';
-import { singleExpression } from './contract-expression.js';
+import { expressionExpected, singleExpression } from './contract-expression.js';
 import { MatrixStorage, unrollLoop } from './matrix.js';
 import { ObjectArrays } from './object-arrays.js';
 import { Scratch } from './scratch.js';
@@ -38,12 +38,14 @@ export type Piece = {
   literals?: string[];
 };
 // `array` marks an ordinary array of unknown length: only its length is modeled.
-type Reference = { root: string; type?: ClassRef; width?: number; array?: true };
+// `union` lists the possible classes of a parameter that has more than one.
+type Reference = { root: string; type?: ClassRef; union?: (ClassRef | undefined)[]; width?: number; array?: true };
 // A nullable field value is compared or stored where it is read. It is never
 // bound to a local, passed as an argument or returned.
 type Bound = string | Reference | StringToken;
 type Value = Bound | Nullable;
 type Scope = Map<string, Bound>;
+type Phase = 'body' | 'requires' | 'ensures' | 'callee';
 
 const notNumber = 'A nullable field is not a number: compare it with === null or === undefined';
 
@@ -51,6 +53,12 @@ function scalar(value: Value) {
   if (value instanceof Nullable) throw new Error(notNumber);
   if (typeof value !== 'string') throw new Error('Expected a scalar expression');
   return value;
+}
+
+// Any call other than to a built-in namespace, including contract functions.
+function callsFunction(node: ts.Node): boolean {
+  if (hasMethodCall(node) || (ts.isCallExpression(node) && ts.isIdentifier(node.expression))) return true;
+  return !!ts.forEachChild(node, callsFunction);
 }
 
 const branchStatements = (node?: ts.Statement) => (!node ? [] : ts.isBlock(node) ? node.statements : [node]);
@@ -62,11 +70,11 @@ function contract(tag: ts.JSDocTag) {
   // the parsed expression below, never pasted into the generated source.
   const inert = value.replaceAll(/"[^"\\\r\n@*]*"|'[^'\\\r\n@*]*'/g, '0');
   if (!singleExpression(inert) || /\$/.test(value) || !/^[ \t]+/.test(raw) || !raw.trimStart().startsWith(value))
-    throw new Error('Expected a single-line contract expression');
+    throw new Error(expressionExpected(tag.tagName.text));
   const parsed = ts.createSourceFile('contract.js', '(' + expandLimits(value) + ')', ts.ScriptTarget.ES2022, true);
   const { parseDiagnostics } = parsed as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
   if (parseDiagnostics.length || parsed.statements.length !== 1 || !ts.isExpressionStatement(parsed.statements[0]!))
-    throw new Error('Expected a single contract expression');
+    throw new Error(expressionExpected(tag.tagName.text));
   return parsed.statements[0].expression;
 }
 
@@ -140,10 +148,16 @@ export function mutationSource(
       // A literal union parameter is one of its listed values.
       const domain = literalUnion(ts.getJSDocType(p));
       if (domain) requires.push({ origin: start, text: ' * @requires ' + oneOf(id, domain) + '\n' });
-    } else scope.set(id, objects.has(id) ? { root: id, type: namedType(ts.getJSDocType(p)) } : id);
+    } else {
+      const type = ts.getJSDocType(p);
+      const union = type && ts.isUnionTypeNode(type) ? type.types.map(namedType) : undefined;
+      scope.set(id, objects.has(id) ? { root: id, type: namedType(type), union } : id);
+    }
   }
 
   const numericFields = new Map<string, string>();
+  // Checked last, since a more specific error may explain the same field.
+  const numbers: (() => void)[] = [];
   function capture(value: Value, numeric?: string): Bound {
     if (value instanceof Nullable) throw new Error(notNumber);
     if (numeric && typeof value !== 'string') throw new Error('Expected a numeric value');
@@ -323,7 +337,50 @@ export function mutationSource(
     stored.push({ root: self.root, key, value });
   }
 
+  // The getter that answers a read of `key`, if the class of `ref` has one.
+  function accessor(ref: Reference, key: string) {
+    if (ref.array || ref.width) return;
+    const types = ref.union ?? [ref.type];
+    const getters = types.map((type) => methods.accessor(type, key));
+    if (getters.length > 1 && getters.some(Boolean))
+      throw new Error(key + ' is an accessor of one of the possible classes of ' + ref.root);
+    return getters[0];
+  }
+
+  // Expand a getter in place of a stored field. The checks on its body leave
+  // a pure expression over the receiver, so expanding it at every read gives
+  // the value that the read gives, before or after any writes.
+  const expanding = new Set<ts.GetAccessorDeclaration>();
+  function expandGetter(getter: ts.GetAccessorDeclaration, ref: Reference, phase: Phase): Value {
+    const name = (ref.type?.name ?? '') + '.' + getter.name.getText();
+    const line = getter.body?.statements[0];
+    if (
+      getter.body?.statements.length !== 1 ||
+      !line ||
+      !ts.isReturnStatement(line) ||
+      !line.expression ||
+      callsFunction(line.expression) ||
+      /[$\\]/.test(getter.getText()) ||
+      ts.getJSDocTags(getter).some((t) => ['requires', 'numeric'].includes(t.tagName.text))
+    )
+      throw new Error(
+        'Getter ' + name + ' is not a single return of an expression over fields, so it cannot be expanded',
+      );
+    if (expanding.has(getter)) throw new Error('Getter ' + name + ' reads itself');
+    methods.checkMember(getter.parent as ts.ClassDeclaration, getter);
+    expanding.add(getter);
+    const value = expression(line.expression, new Map([['this', ref]]), phase);
+    expanding.delete(getter);
+    return value;
+  }
+
   function readField(ref: Reference, key: string, before: boolean): Value {
+    if (ts.isMethodDeclaration(method) ? accessor(ref, key) : ref.root === 'this' && accessor(ref, key))
+      throw new Error(
+        ts.isMethodDeclaration(method)
+          ? 'Accessor ' + (ref.type?.name ?? ref.root) + '.' + key + ' cannot be written or listed as a field'
+          : 'Nested accessor reads and writes are unsupported',
+      );
     // An accessor is an entry point without verified callees, so every step
     // of a path it reads must be plain data.
     if (!ts.isMethodDeclaration(method)) {
@@ -333,16 +390,7 @@ export function mutationSource(
         // The length of an ordinary array is a data property holding a uint32.
         numericFields.set(ref.root + '$length', 'uint32');
       } else if (ref.root === 'this') {
-        if (
-          ts.isClassDeclaration(method.parent) &&
-          method.parent.members.some(
-            (m) =>
-              (ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) &&
-              (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) &&
-              m.name.text === key,
-          )
-        )
-          throw new Error('Nested accessor reads and writes are unsupported');
+        // Checked above.
       } else if (ref.type && !ref.type.element && !ref.type.record) {
         // Another object may answer a read with its own accessor. Its class
         // must be known and must declare the field as data.
@@ -399,6 +447,13 @@ export function mutationSource(
     const token = !!(ref.type && methods.stringFields(ref.type)?.has(key));
     // A declared nullable field is a tag, plus a number if it can hold one.
     const domain = ref.type && methods.nullable(ref.type, key);
+    if (!token && !domain && !numericFields.has(ref.root + '$' + key)) {
+      const [type, at] = [ref.type, origin];
+      numbers.push(() => {
+        origin = at;
+        methods.checkNumber(type, key);
+      });
+    }
     const kind = key + '$kind';
     if (
       (fields.has(key) && token !== tokens.has(key)) ||
@@ -424,7 +479,7 @@ export function mutationSource(
     return token ? new StringToken(value) : value;
   }
 
-  function expression(n: ts.Expression, env: Scope, phase: 'body' | 'requires' | 'ensures' | 'callee'): Value {
+  function expression(n: ts.Expression, env: Scope, phase: Phase): Value {
     const expr = (x: ts.Expression): Value => expression(x, env, phase);
     const num = (x: ts.Expression) => scalar(expr(x));
     if (ts.isElementAccessExpression(n)) {
@@ -468,6 +523,8 @@ export function mutationSource(
       const base = expr(n.expression);
       if (typeof base === 'string' || base instanceof StringToken || base instanceof Nullable)
         throw new Error('Expected an object field');
+      const getter = ts.isMethodDeclaration(method) && accessor(base, n.name.text);
+      if (getter) return expandGetter(getter, base, phase);
       if (phase === 'body') accesses?.add(base.root, n.name.text, 'read');
       return readField(base, n.name.text, phase === 'requires');
     }
@@ -1119,6 +1176,7 @@ export function mutationSource(
       accesses?.add(self.root, key, 'write');
       if (op !== '=') accesses?.add(self.root, key, 'read');
       const temporary = scratch.owns(self.root);
+      if (temporary && accessor(self, key)) throw new Error('Cannot write accessor ' + key + ' of a scratch object');
       const field = temporary && op === '=' ? '' : readField(self, key, false);
       const cleared = right && nullLiteral(right, (id) => env.has(id));
       if (field instanceof Nullable) {
@@ -1209,9 +1267,7 @@ export function mutationSource(
             !ts.isClassDeclaration(method.parent) ||
             methods.stringFields(input.type)?.has(field) ||
             methods.field(input.type, field) ||
-            method.parent.members.some(
-              (m) => (ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) && m.name.getText() === field,
-            )
+            methods.accessor(input.type, field)
           )
             throw new Error('Expected an ordinary untyped null field');
           accesses?.unsupported();
@@ -1315,6 +1371,7 @@ export function mutationSource(
       const key = notificationTag(tag);
       if (key && fields.has(key.name)) throw new Error('Notification cannot also be a numeric field');
     }
+    for (const check of numbers) check();
   } catch (e) {
     return error(origin, (e as Error).message);
   }

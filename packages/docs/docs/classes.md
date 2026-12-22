@@ -2,7 +2,7 @@
 
 ## Check a class in an ordinary module
 
-A top-level class in a `.js` or `.ts` file can carry JSDoc contracts on its methods. `pnpm rts check` checks them without `--isolated`. In [counter.ts](https://github.com/bhouston/rattlescript/blob/main/examples/classes/counter.ts), `old(this.count)` is the field value on entry.
+A top-level class in a `.js` or `.ts` file can carry JSDoc contracts on its methods. `npx rts check` checks them without `--isolated`. In [counter.ts](https://github.com/bhouston/rattlescript/blob/main/examples/classes/counter.ts), `old(this.count)` is the field value on entry.
 
 ```ts
 import type { int } from '@rattlescript/core';
@@ -36,7 +36,7 @@ For a class with an `@invariant`, no constructor and no base class, RattleScript
 
 ## Check class methods in isolation
 
-Use `pnpm rts check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
+Use `npx rts check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
 
 ```js
 class Box {
@@ -52,7 +52,7 @@ class Box {
 }
 ```
 
-RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript assumes these conditions without checking constructors, getters, object types or aliases. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
+RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript checks the classes it can find, as described in [getters and replaced methods](#getters-setters-and-replaced-methods). A type it cannot find, such as `Point` above, is assumed to hold plain numeric fields. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
 
 A mutating method can use local constants, write direct numeric fields of `this` with `=`, `+=`, `-=`, `*=` or `/=`, and return an object such as `this` or an output parameter. In a postcondition, `old(p.x)` means the value on entry. Use `Object.is` to check signed zero and NaN exactly.
 
@@ -74,7 +74,7 @@ class Point {
 }
 ```
 
-This contract includes `point.swapFrom(point)`. Try reading `p.x` again after the first write. The verifier can then find a failure with `alias.this.p` set to true. It models identity between object arguments and the receiver, including transitive aliases. Use `@requires p !== this` only for APIs that disallow in-place use. Fields must be ordinary data properties with numeric or explicitly declared string values and writable receiver fields. Getters, proxies, direct nested assignments, and direct assignments through parameters are outside this model.
+This contract includes `point.swapFrom(point)`. Try reading `p.x` again after the first write. The verifier can then find a failure with `alias.this.p` set to true. It models identity between object arguments and the receiver, including transitive aliases. Use `@requires p !== this` only for APIs that disallow in-place use. Fields must be ordinary data properties with numeric or explicitly declared string values and writable receiver fields. Proxies, direct nested assignments, and direct assignments through parameters are outside this model.
 
 A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. RattleScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. In isolated mode the solver has a ten-second budget per query. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
 
@@ -112,7 +112,7 @@ Each entry groups the named data fields a method body may read or write across b
 
 An isolated method can copy and compare opaque strings. Declare a parameter with `@param {string} order` or a field with `/** @type {string} */ this.order = order` in the constructor. For example, `@ensures this.order === old(other.order)` checks a copy even when the two receivers alias. A default such as `order = this.order` refers to a declared string field. Contracts see parameter values after defaults are applied. A numeric default may be arithmetic (`+`, `-`, `*`, `/`) over literals and numeric parameters to its left, such as `headLength = length * 0.2`. A call that omits the argument or passes `undefined` evaluates the default. Any other value, including `0`, is used as given. Isolated methods support only strict equality and inequality between strings. A string literal is a string that differs from every other literal, so `@ensures result === 'buffer'` checks `return 'buffer'` and `type === 'float' || type === 'int'` is an ordinary predicate. A method may return a string when its result type is `string`, a literal union or omitted.
 
-A literal union such as `@param {('low'|'medium'|'high')} precision` restricts a parameter to the listed values. A field declared with `/** @type {('low'|'medium'|'high')} */` holds one of them on entry, and each store to it must be proved to stay inside the union. A declared union result is checked the same way. A call expanded inside another method cannot pass a string to a literal union parameter yet. Unions with `null`, `string` or numbers, indexing, concatenation and ordering in isolated methods remain unsupported. A field without a declaration is a number. Plain functions support [more string operations](strings.md).
+A literal union such as `@param {('low'|'medium'|'high')} precision` restricts a parameter to the listed values. A field declared with `/** @type {('low'|'medium'|'high')} */` holds one of them on entry, and each store to it must be proved to stay inside the union. A declared union result is checked the same way. A call expanded inside another method cannot pass a string to a literal union parameter yet. Unions with `null`, `string` or numbers, indexing, concatenation and ordering in isolated methods remain unsupported. A field without a declaration is a number, and a contract that reads it is rejected if the class gives it a string, `null`, an array or another value that is plainly not a number. Plain functions support [more string operations](strings.md).
 
 ## Store and compare object references
 
@@ -175,7 +175,7 @@ class Point {
 
 RattleScript expands the actual body of `subtract`, even though it has no contract. It checks callee preconditions against the state at each call, captures scalar arguments before writes, and follows object identities through chained returns. A callee's postconditions are checked separately when its file is an input. The caller does not assume them.
 
-This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. To replay a concrete failure like the in-place swap, run `pnpm rts check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class. The test calls its prototype method on plain objects with numeric fields, reuses one object per alias group and saves `old(field)` values before the call. It bypasses constructors. Method calls inside the body, nested fields, missing identity information and unsupported predicates are skipped. Running the test imports the original module.
+This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. To replay a concrete failure like the in-place swap, run `npx rts check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class. The test calls its prototype method on plain objects with numeric fields, reuses one object per alias group and saves `old(field)` values before the call. It bypasses constructors. Method calls inside the body, nested fields, missing identity information and unsupported predicates are skipped. Running the test imports the original module.
 
 Isolated functions with a single return can reference module constants initialized with numeric literals, `Math.PI` and arithmetic. Isolated methods can call single-return numeric helpers in the same module or through named relative imports. Read-only calls on the right of short-circuit operators use the branch condition when checking preconditions. A JSDoc field type can also refer to a class in a same-named sibling module. Fixed matrix cells require an explicit top-level length such as `@requires this.elements.length === 16` on a field that is either undeclared or declared `@type {Array<number>}`, and ordinary dense writable numeric storage. The field name carries no meaning; a field declared with another type, such as `Array<Point>`, is an object array instead. Aliases can share the same array. Array parameters use `Array<number>` with an explicit length and fixed numeric indices. Only supplied arrays meeting the shape contract are covered. Fixed forward loops support cell copies and read-only searches with a bound of at most 64. A read-only search may also stop at a receiver field with a top-level upper bound such as `@requires this.count <= 2`. Both early success and early failure are supported. Declare the storage size separately, including nested array shapes such as `@requires this.views[0].planes.length === 6`. A guard such as `if (a !== b) b.update()` can prevent a second write to a shared object.
 
@@ -251,6 +251,45 @@ The checker tracks each cell symbolically. It accepts widths from 1 to 64, a sin
 A void method with one `@param {Float64Array} buffer` can write in place. Use a fixed length and offsets, then specify the destination and untouched cells with `old(buffer[i])` and literal indices. Iterations see earlier writes, including overlaps. The Three.js PropertyMixer contracts check all 15 cells for two three-component layouts.
 
 Use `@requires float64View(this.array)` for one writable receiver view. Supply a fixed length, item size and index. A precondition such as `@requires this.normalized === false` can exclude a normalization branch. A postcondition such as `@ensures Object.is(this.array[0], old(this.array[0]))` checks that a write to a different vertex leaves the first component untouched.
+
+## Getters, setters and replaced methods
+
+A read of a getter is replaced by the getter's own expression. The getter must be a single `return` of an expression over fields that calls nothing. In this class, `this.total` in the contract and in the body both mean `this.quantity * this.price`:
+
+```js
+export class Cart {
+  quantity = 1;
+  price = 5;
+  get total() {
+    return this.quantity * this.price;
+  }
+
+  /**
+   * @param {number} quantity
+   * @returns {number}
+   * @ensures Object.is(result, quantity * this.price)
+   */
+  setQuantity(quantity) {
+    this.quantity = quantity;
+    return this.total;
+  }
+}
+```
+
+With `@ensures Object.is(result, old(this.total))` the check fails, because the total changes with the quantity. The same rule applies to inherited getters and to reads through another object, such as `this.cart.total` or `other.total`.
+
+RattleScript rejects a file when a name may not mean what its declaration says. It reports an error for:
+
+- A getter that does anything else, such as updating a counter or calling a method.
+- An assignment to a property that has a setter or a getter. Update the underlying field instead.
+- A method, getter or setter whose name is written anywhere in the module. Examples are `this.total = () => 2` in a constructor, `Cart.prototype.total = ...`, `Object.defineProperty` and `Object.assign`. A module checked with `--isolated` that uses `Object`, `Reflect`, `Math`, `Number` or `globalThis` indirectly, as in `const M = Math`, is rejected as a whole. `this.total = this.total.bind(this)` is allowed.
+- A write whose property name is known only at run time, such as `this[key] = value`. It could replace any method, so no method of a class in that file, or of a subclass, is checked. The write is accepted if the key is certainly a number, or if the object is certainly a literal, an array or another built-in. Declaring types such as `@param {number} index` or `@param {Array<number>} list` helps.
+- A method, getter or field that a subclass in the same file overrides.
+- A base class that cannot be resolved, such as a mixin call. Export the base class from the module that declares it, since re-exports are not followed.
+- A function or class that is assigned or declared a second time.
+- A local, parameter or import that has the name of a JavaScript built-in, such as `String` or `Map`, and any assignment to a member of a built-in.
+
+These checks read the module and the classes it names. They do not see writes made by other modules, proxies, or an object of another class passed where a class is declared.
 
 ## Check numeric and boolean getters and setters
 
@@ -342,7 +381,7 @@ For range lists, `@requires writableRanges(this.updateRanges)` assumes a stable 
 
 For several pushes, specify the entire suffix with `@ensures appended(this.updateRanges, {start, count}, {start: next, count: size})` and require `this.updateRanges.length + 2 <= Uint32.MAX_VALUE`. The checker accepts only direct pushes of fresh flat records made from numeric parameters. It checks each field with `Object.is`, in sequence order. Field enumeration order is outside the contract. No statement can modify the original prefix, including through a local alias.
 
-The [bounded queue](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/queue.js) uses `@invariant boundedSequence(this.items, this.capacity)`. Run `pnpm rts check --isolated examples/isolated/queue.js`. The constructor takes a `validCapacity` integer from zero through 4,294,967,295 and creates a fresh empty array. Each method assumes the invariant at entry and must preserve it on exit. An append needs room for the entire suffix. A shift needs a nonempty queue. A clear resets the same array in place. The checker rejects unmodeled members, including unannotated mutators. Check the whole class for diagnostics before relying on its invariant.
+The [bounded queue](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/queue.js) uses `@invariant boundedSequence(this.items, this.capacity)`. Download it and run `npx rts check --isolated queue.js`. The constructor takes a `validCapacity` integer from zero through 4,294,967,295 and creates a fresh empty array. Each method assumes the invariant at entry and must preserve it on exit. An append needs room for the entire suffix. A shift needs a nonempty queue. A clear resets the same array in place. The checker rejects unmodeled members, including unannotated mutators. Check the whole class for diagnostics before relying on its invariant.
 
 This model assumes ordinary writable receiver fields and exclusive control of an extensible dense array with writable length, writable and configurable indexed data properties, and standard `push` and `shift`. Exclude proxies, inherited setters, subclass overrides and outside mutation. The verifier models lengths and capacity as exact integers and payloads as binary64 values. It does not enforce ownership at runtime.
 

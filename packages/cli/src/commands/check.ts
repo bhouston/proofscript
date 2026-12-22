@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { defineCommand } from 'yargs-file-commands';
 import { sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
+import { watch } from '../watch.js';
 import {
   verify,
   verifyWithAssumptions,
@@ -37,6 +38,17 @@ export const command = defineCommand({
         requiresArg: true,
         describe: 'Save concrete postcondition failures to a new .mjs Node test file',
       },
+      format: {
+        choices: ['github'],
+        requiresArg: true,
+        conflicts: ['json', 'evidence', 'assumptions'],
+        describe: 'Also print each diagnostic as a GitHub Actions annotation',
+      },
+      watch: {
+        type: 'boolean',
+        conflicts: ['json', 'evidence', 'assumptions', 'review', 'gen-tests', 'format'],
+        describe: 'Check again whenever an input or a file it imports changes',
+      },
     } as const),
   async handler(args) {
     const { options, summaries } = verificationOptions(args);
@@ -44,12 +56,17 @@ export const command = defineCommand({
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
     const { files, genTests, json } = args;
+    const github = args.format === 'github';
+    if (args.watch) {
+      process.once('SIGINT', () => process.exit(0));
+      await watch(files, options, summaries);
+    }
     if (genTests !== undefined) {
       if (!genTests.endsWith('.mjs') || genTests.startsWith('-')) throw new Error('Expected a .mjs test path');
       const { tests, ...report } = await verifyWithTests(files, genTests, options);
       if (typeof tests === 'string') writeFileSync(genTests, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + genTests : 'No replayable postcondition failures');
-      printReport({ ...report, summaries }, json);
+      printReport({ ...report, summaries }, json, github);
       return;
     }
     const run = args.evidence
@@ -59,6 +76,6 @@ export const command = defineCommand({
         : args.review
           ? reviewContracts
           : verify;
-    printReport({ ...(await run(files, options)), summaries }, args.evidence || args.assumptions || json);
+    printReport({ ...(await run(files, options)), summaries }, args.evidence || args.assumptions || json, github);
   },
 });

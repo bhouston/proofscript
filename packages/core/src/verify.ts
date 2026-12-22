@@ -14,7 +14,7 @@ import {
 import { ProofTape, type LinearProof } from './certificates.js';
 export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
 import { ProofPass } from './incremental.js';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { contractPath, loadLibraries, packForChecker } from './library.js';
@@ -185,7 +185,10 @@ export interface Options {
   contracts?: string[];
   /** Allow only these packs, including the implicit `es` pack in float64 mode. An empty list rejects all packs. */
   approvedContracts?: string[];
-  /** Plain `number` defaults to binary64. Ordinary modules use `mixed` and isolated checks use `float64` by default. */
+  /**
+   * Plain `number` defaults to binary64. Ordinary modules use `mixed` by default. Isolated checks use `float64`,
+   * except for top-level functions with readonly array parameters or results, which use `mixed`.
+   */
   numericMode?: 'safe-integer' | 'float64' | 'mixed';
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
@@ -588,6 +591,18 @@ async function analyze(
   };
   const packs = config.contracts ?? [];
   const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
+  // Types described by a pack, which an isolated projection must not confuse
+  // with a type of the same name in the checked file.
+  let packNames: Set<string> | undefined;
+  const packTypes = () =>
+    (packNames ??= new Set(
+      definitions.flatMap((path) =>
+        ts
+          .createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022)
+          .statements.filter(ts.isInterfaceDeclaration)
+          .map((s) => s.name.text),
+      ),
+    ));
   const host = ts.createCompilerHost(options, true);
   host.fileExists = (path) => {
     const file = resolve(path);
@@ -631,6 +646,7 @@ async function analyze(
         classes ? 'classes' : config.isolated,
         float64,
         fields,
+        packTypes(),
       );
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
       if (!annotated) return path.endsWith('.js') ? withNumericTypes(original) : original;
@@ -684,7 +700,11 @@ async function analyze(
       const source = program.getSourceFile(file);
       const reject = (message: string) => report.diagnostics.push({ file, line: 1, column: 1, message });
       if (!source || (!native.has(file) && !classes?.has(file) && !ts.sys.fileExists(file))) {
-        reject('Cannot read input file');
+        reject(
+          ts.sys.directoryExists(file)
+            ? `This is a directory. Pass files instead, for example ${join(relative(process.cwd(), file), '*.js')}`
+            : 'Cannot read input file',
+        );
         continue;
       }
       if (!/\.[jt]s$/.test(file) || source.isDeclarationFile) {
@@ -728,7 +748,7 @@ async function analyze(
       checker,
       libs,
       float64,
-      mode === 'mixed',
+      mode === 'mixed' || (config.isolated && config.numericMode === undefined ? 'arrays' : false),
     );
     report.diagnostics.push(...diagnostics);
     if (diagnostics.length && (config.failFast || !functions.length)) {
@@ -807,7 +827,7 @@ async function analyze(
     const skip = (reason: string) => tests.reasons.push({ diagnostic: index, reason });
     const functions = targets.get(d);
     if (native.has(file)) skip('native-module');
-    else if (!functions || mapped.message !== 'Postcondition failed') skip('not-postcondition');
+    else if (!functions || !mapped.message.startsWith('Postcondition failed')) skip('not-postcondition');
     else if (mapped.abstract) skip('abstract-model');
     else if (!mapped.counterexample) skip('missing-model');
     else if (config.isolated) {
@@ -838,7 +858,13 @@ async function analyze(
       classRoots.push(file);
       continue;
     }
-    const rewritten = classesAsJavaScript(source);
+    let rewritten;
+    try {
+      rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker);
+    } catch (e) {
+      report.diagnostics.push({ file, line: 1, column: 1, message: (e as Error).message });
+      continue;
+    }
     if ('unsupported' in rewritten) {
       const { line, character } = source.getLineAndCharacterOfPosition(rewritten.unsupported.getStart());
       const message = 'Optional members and parameter properties are unsupported in checked classes';
