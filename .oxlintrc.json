@@ -3,5 +3,8 @@
   "categories": { "correctness": "error", "suspicious": "warn" },
   "plugins": ["eslint", "typescript", "oxc", "unicorn"],
   "rules": { "typescript/no-explicit-any": "error" },
+  "overrides": [
+    { "files": ["packages/core/contracts/*/index.d.ts"], "rules": { "typescript/triple-slash-reference": "off" } }
+  ],
   "ignorePatterns": ["studies/libraries/samples/**", "submodules/**", "dist/**", "coverage/**"]
 }

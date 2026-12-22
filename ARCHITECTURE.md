@@ -163,9 +163,9 @@ Add a program that verifies, a wrong program that must fail, and a neighbouring 
 
 ### Add a contract pack or declaration
 
-1. Edit `packages/core/contracts/<pack>/index.d.ts`. Fields, ranges, reads and methods with `@requires` and `@ensures` need no TypeScript changes. The [pack guide](packages/core/contracts/README.md) describes the format, and `loadLibraries` in `library.ts` rejects declarations it cannot model.
+1. Edit the file for the area in `packages/core/contracts/<pack>/`. A new file needs a line in the pack's `index.d.ts`. Fields, ranges, reads and methods with `@requires` and `@ensures` need no TypeScript changes. The [pack guide](packages/core/contracts/README.md) describes the format, and `loadLibraries` in `library.ts` rejects declarations it cannot model.
 2. An `@intrinsic` has its meaning in the verifier. Extend `validIntrinsic` in `library.ts`, the lowering in `frontend.ts` and the model in `engine.ts` or `float64.ts`.
-3. A new bundled pack needs its name in `contractPath` and `contractPack` in `library.ts`, and in the CLI help. A pack that is not bundled needs none of this. Pass its path to `--contracts`.
+3. A new bundled pack needs its name in `contractPath` and `contractPack` in `library.ts`, and in the CLI help. A pack that is not bundled needs none of this. Pass its path to `--contracts`. A pack can span several files: its `index.d.ts` lists them with `/// <reference path="..." />`, as TypeScript's own libraries do.
 4. Link the upstream specification. Test boundary values and a call that must be rejected, and compare with the real API in Node when you can. See `es-coverage`, `node-coverage` and `dom-coverage` in [tests](tests).
 
 ### Add or improve a diagnostic
