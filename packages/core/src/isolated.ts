@@ -23,6 +23,7 @@ import {
 } from './methods.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
+import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { errorChecks } from './error-budget.js';
 
@@ -366,12 +367,11 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
 // Copy only closed numeric initializers, including those of imported consts.
 // A single return has no local declarations, and a parameter with the same
 // name takes precedence.
-function constants(fn: ts.FunctionDeclaration, methods: Methods): Piece[] {
+function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   const body = fn.body;
   if (
     !body ||
-    body.statements.length !== 1 ||
-    !ts.isReturnStatement(body.statements[0]!) ||
+    (ts.isBlock(body) && (body.statements.length !== 1 || !ts.isReturnStatement(body.statements[0]!))) ||
     fn.parameters.some((p) => !ts.isIdentifier(p.name))
   )
     return [];
@@ -407,7 +407,7 @@ function constants(fn: ts.FunctionDeclaration, methods: Methods): Piece[] {
 
 // Generated names contain $, so no source text may spell one, directly or
 // with an escape. The `${` that opens a template substitution is punctuation.
-function reserved(fn: ts.FunctionDeclaration): boolean {
+function reserved(fn: ts.Statement): boolean {
   const start = fn.getStart();
   const chars = fn.getText().split('');
   function visit(node: ts.Node) {
@@ -458,7 +458,8 @@ function project(
   const isolatedTags = new Map<string, ts.JSDocTag[]>();
   function contracts(node: ts.Node) {
     const tags = ts.getJSDocTags(node).filter((tag) => unbound.has(tag.getStart()));
-    if (ts.isFunctionDeclaration(node) && node.name) isolatedTags.set(node.name.text, tags);
+    const name = ts.isVariableStatement(node) ? constArrow(node)?.name : ts.isFunctionDeclaration(node) && node.name;
+    if (name) isolatedTags.set(name.text, tags);
     if (ts.isClassDeclaration(node.parent) && node.parent.name && ts.isClassElement(node)) {
       const prefix = ts.isGetAccessorDeclaration(node) ? 'get$' : ts.isSetAccessorDeclaration(node) ? 'set$' : '';
       isolatedTags.set(node.parent.name.text + '$' + prefix + (node.name?.getText() ?? 'constructor'), tags);
@@ -470,7 +471,8 @@ function project(
     return tags;
   }
   for (const statement of source.statements) {
-    if (ts.isFunctionDeclaration(statement)) {
+    const arrow = constArrow(statement)?.fn;
+    if (arrow || ts.isFunctionDeclaration(statement)) {
       const tags = contracts(statement);
       // The ordinary checker owns top-level functions in a class-only pass.
       if (!tags.length || classesOnly) continue;
@@ -479,6 +481,8 @@ function project(
           (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),
         )
       ) {
+        if (!ts.isFunctionDeclaration(statement))
+          return error(statement.getStart(), 'Array scan contracts require a function declaration');
         try {
           rejectNumericProjection(statement, { allowParams: true, allowFloat64: float64 });
         } catch (e) {
@@ -494,6 +498,8 @@ function project(
       if (reserved(statement)) return error(statement.getStart(), 'Reserved $ or escape in isolated function');
       if (tags.some((t) => typeof t.comment === 'string' && t.comment.startsWith('uintRange('))) {
         if (!float64) return error(statement.getStart(), 'uintRange requires float64 mode');
+        if (!ts.isFunctionDeclaration(statement))
+          return error(statement.getStart(), 'uintRange requires a function declaration');
         try {
           pieces.push(...boundedIntegers(statement, tags, methods));
         } catch (e) {
@@ -504,13 +510,25 @@ function project(
       const origin = statement.getFullStart();
       let bindings: Piece[];
       try {
-        bindings = constants(statement, methods);
+        bindings = constants(arrow ?? (statement as ts.FunctionDeclaration), methods);
       } catch (e) {
         return error(statement.getStart(), (e as Error).message);
       }
       if (!bindings.length) pieces.push({ origin, text: statement.getFullText() + '\n' });
-      else {
-        const split = statement.body!.getStart() + 1;
+      else if (arrow && !ts.isBlock(arrow.body)) {
+        const { body } = arrow;
+        const split = body.getStart();
+        pieces.push(
+          { origin, text: source.text.slice(origin, split) },
+          { origin: split, text: '{\n' },
+          ...bindings,
+          { origin: split, text: 'return ' },
+          { origin: split, text: source.text.slice(split, body.end) },
+          { origin: body.end, text: ';}\n' },
+          { origin: body.end, text: source.text.slice(body.end, statement.end) + '\n' },
+        );
+      } else {
+        const split = (arrow ?? (statement as ts.FunctionDeclaration)).body!.getStart() + 1;
         pieces.push({ origin, text: source.text.slice(origin, split) + '\n' }, ...bindings, {
           origin: split,
           text: source.text.slice(split, statement.end) + '\n',

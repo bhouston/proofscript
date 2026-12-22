@@ -3,6 +3,7 @@ import { contractEdits, singleExpression } from './contract-expression.js';
 import ts from 'typescript';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
+import { constArrow } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
@@ -139,9 +140,20 @@ export function annotate(
   }[] = [];
   let cursor = 0;
   let text = '';
-  for (const fn of source.statements) {
-    if (!ts.isFunctionDeclaration(fn) || !fn.name || !fn.body) continue;
-    for (const tag of ts.getJSDocTags(fn)) {
+  // Generated text around a concise arrow body maps to one source position.
+  function wrap(inserted: string, origin: number) {
+    const start = text.length;
+    text += inserted;
+    spans.push({ start, end: text.length, tag: origin, expression: start, origin, length: 0, edits: [] });
+  }
+  for (const statement of source.statements) {
+    const { name, fn } = ts.isFunctionDeclaration(statement)
+      ? { name: statement.name, fn: statement }
+      : (constArrow(statement) ?? {});
+    if (!name || !fn?.body) continue;
+    const concise = ts.isBlock(fn.body) ? undefined : fn.body;
+    let wrapped = false;
+    for (const tag of ts.getJSDocTags(statement)) {
       const kind = tag.tagName.text;
       if (!markers.has(kind)) continue;
       unbound.delete(tag.getStart());
@@ -157,13 +169,15 @@ export function annotate(
       if (!leading || !raw.startsWith(value, leading.length) || !singleExpression(literals))
         return diagnostic(tag.getStart(), 'Expected a single-line expression after @' + kind);
 
-      const brace = fn.body.getStart() + 1;
+      const brace = fn.body.getStart() + (concise ? 0 : 1);
       text += input.slice(cursor, brace);
       cursor = brace;
+      if (concise && !wrapped) wrap('{', brace);
+      wrapped = true;
       const start = text.length;
       text += prefix + kind + '(';
       if (kind === 'ensures') {
-        const resultType = 'ReturnType<typeof ' + fn.name.text + '>';
+        const resultType = 'ReturnType<typeof ' + name.text + '>';
         text += file.endsWith('.ts')
           ? '(result: ' + resultType + ') => '
           : '/** @param {' + resultType + '} result */ (result) => ';
@@ -185,6 +199,12 @@ export function annotate(
         length: text.length - expression - 2,
         edits,
       });
+    }
+    if (concise && wrapped) {
+      wrap('return ', cursor);
+      text += input.slice(cursor, concise.end);
+      cursor = concise.end;
+      wrap(';}', cursor);
     }
   }
   // Class contracts are checked by a separate pass with the isolated method checker.

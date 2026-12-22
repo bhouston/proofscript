@@ -91,12 +91,24 @@ export function inertArrowBinding(
   );
 }
 
-// Keep native proof declarations and JavaScript JSDoc contracts on their
-// existing paths. The TypeScript arrow itself supplies the signature.
+// The arrow itself must supply the signature. A type on the binding could hide
+// numeric names such as int, and with them an obligation.
 export function arrowBinding(
   d: ts.Node,
 ): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
-  return inertArrowBinding(d) && !d.type && !isNative(d.getSourceFile()) && d.getSourceFile().fileName.endsWith('.ts');
+  return (
+    inertArrowBinding(d) &&
+    !d.type &&
+    !ts.getJSDocTags(d).some((t) => ts.isJSDocTypeTag(t) || ts.isJSDocSatisfiesTag(t)) &&
+    !isNative(d.getSourceFile())
+  );
+}
+
+/** The arrow of `const f = (...) => ...` when it is the only declaration, so that a comment has one owner. */
+export function constArrow(node: ts.Statement) {
+  if (!ts.isVariableStatement(node) || node.declarationList.declarations.length !== 1) return;
+  const d = node.declarationList.declarations[0]!;
+  return inertArrowBinding(d) ? { name: d.name, fn: d.initializer } : undefined;
 }
 
 export function functionBinding(fn: CheckedFunction) {
