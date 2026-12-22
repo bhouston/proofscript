@@ -185,7 +185,10 @@ export interface Options {
   contracts?: string[];
   /** Allow only these packs, including the implicit `es` pack in float64 mode. An empty list rejects all packs. */
   approvedContracts?: string[];
-  /** Plain `number` defaults to binary64. Ordinary modules use `mixed` and isolated checks use `float64` by default. */
+  /**
+   * Plain `number` defaults to binary64. Ordinary modules use `mixed` by default. Isolated checks use `float64`,
+   * except for top-level functions with readonly array parameters or results, which use `mixed`.
+   */
   numericMode?: 'safe-integer' | 'float64' | 'mixed';
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
@@ -732,7 +735,7 @@ async function analyze(
       checker,
       libs,
       float64,
-      mode === 'mixed',
+      mode === 'mixed' || (config.isolated && config.numericMode === undefined ? 'arrays' : false),
     );
     report.diagnostics.push(...diagnostics);
     if (diagnostics.length && (config.failFast || !functions.length)) {

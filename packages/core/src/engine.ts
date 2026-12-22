@@ -1709,6 +1709,8 @@ class Execution {
       for (const field of fn.fields ?? []) {
         const term = this.symbol(this.termSort(field.sort), 'field' + this.fresh++);
         if (term.sort === 'number') this.queries.push({ assume: path.implies(safe(term.z)) });
+        if (field.sort === 'float32' && term.sort === 'float64')
+          this.queries.push({ assume: path.implies(term.z.eq(fp.fround(term.z))) });
         output.push(term);
       }
       const symbol = 'result' + this.fresh++;

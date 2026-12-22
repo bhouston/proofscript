@@ -22,6 +22,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Unsupported or untyped code elsewhere | Reported, and can reject the whole file | Ignored                                                                    |
 | Calling helpers in the same file      | Yes                                     | From a function, only if the helper has a contract                         |
 | Calling imported helpers              | Yes, by named relative import           | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
+| Readonly array parameters             | Yes                                     | Only in functions, and not with `--float64`                                |
 | `invariant(...)` for loops            | Yes                                     | No. Simple loops work without one                                          |
 | `--gen-tests`                         | Exported functions                      | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                               | 10 seconds                                                                 |
@@ -40,7 +41,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Regular expressions                   | Partial     | `/pattern/.test(s)` with a [subset of patterns](strings.md#regular-expressions).                                                                                           |
 | `null` and `undefined`                | Unsupported | A `T \| null` type reports `Expected bigint, number, boolean or string`. Tracked in [#271](https://github.com/bhouston/rattlescript/issues/271).                           |
 | Optional parameters                   | Partial     | Only with a constant default, such as `b = 1`.                                                                                                                             |
-| Readonly records                      | Partial     | As parameters, with `readonly` fields that can nest. TypeScript and `.rts` functions can also [return one](rts.md#verify-a-record-result). JSDoc functions cannot.         |
+| Readonly records                      | Partial     | Parameters with `readonly` fields, such as `int`, that can nest. TypeScript and `.rts` functions can [return one](rts.md#verify-a-record-result). JSDoc functions cannot.  |
 | Mutable object parameters             | Unsupported | `Expected a required readonly data field`. [Class methods](classes.md) can change fields.                                                                                  |
 | Literal unions                        | Partial     | Accepted, but `'a' \| 'b'` is checked as any string and `0 \| 1` as any number. Add a `@requires` for the allowed values.                                                  |
 | Generics, `any`, enums and `as` casts | Unsupported | `.rts` has one narrow [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.                                                                |
@@ -72,7 +73,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises.                                                                            |
 | `throw`, `try`, `catch`             | Unsupported | `Unsupported statement: ThrowStatement`. Tracked in [#268](https://github.com/bhouston/rattlescript/issues/268).                      |
 | `async`, `await` and generators     | Unsupported | A separate API, [`verifyAsync`](verification.md#check-an-async-task), checks a small fixed protocol.                                  |
-| Arrow functions                     | Partial     | TypeScript only, with [imported helpers](jsdoc.md#use-helpers-in-typescript-or-javascript). JSDoc tags need a `function` declaration. |
+| Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported. |
 | Destructured or rest parameters     | Unsupported | Name the parameter and read its fields.                                                                                               |
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
 | Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |

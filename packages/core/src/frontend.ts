@@ -1888,6 +1888,10 @@ function lowerBody(
     declaration.type ?? declaration,
   );
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
+  for (const { name, refinement: type } of fn.fields ?? []) {
+    const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false);
+    if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
+  }
   const implementation = declaration.body!;
   if (fn.spec) {
     if (!ts.isBlock(implementation)) fail(implementation, 'Expected a specification block');
@@ -1983,13 +1987,18 @@ function lowerBody(
   if (returnsVoid) fn.body.push(complete(fn.loc));
 }
 
+const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
+
 // Collect signatures first so that calls can refer to later declarations.
 export function lower(
   source: ts.SourceFile | ts.SourceFile[],
   checker: ts.TypeChecker,
   libs: Libraries = new Map(),
   float64 = false,
-  forceMixed = false,
+  // 'arrays' is the isolated default. Array indices and lengths are integers,
+  // so a top-level function with a readonly array needs mixed mode. Projected
+  // methods, whose names contain $, keep float64 mode.
+  forceMixed: boolean | 'arrays' = false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -2070,7 +2079,17 @@ export function lower(
         let callback: string | undefined;
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
         if (node.typeParameters && !callbackContext) fail(node, 'Expected a generic step with one opaque context');
-        const numericPolicy = numericDefaults(node, checker, float64, forceMixed);
+        const array = (type: ts.TypeNode | undefined) => !!arraySort(type, checker, float64Policy);
+        const numericPolicy = numericDefaults(
+          node,
+          checker,
+          float64,
+          forceMixed === 'arrays'
+            ? !name.includes('$') &&
+                (node.parameters.some((p) => array(p.type ?? ts.getJSDocType(p))) ||
+                  array(node.type ?? ts.getJSDocReturnType(node)))
+            : forceMixed,
+        );
         const names = new Set<string>();
         for (const param of node.parameters) {
           const id = parameterName(param, true).text;
@@ -2140,7 +2159,7 @@ export function lower(
         )
           fail(node, 'Expected a lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
-        const fields = recordFields(node.type, numericPolicy.defaultSort, fail);
+        const fields = recordFields(node.type, checker, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         const arrayResult = arraySort(node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
         if (arrayResult && (proofOnly(node) || callback))
