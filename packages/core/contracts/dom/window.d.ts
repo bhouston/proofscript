@@ -20,6 +20,15 @@ interface Window {
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly screenY: int;
   readonly length: uint32;
+
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly screenLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly screenTop: int;
+  clearTimeout(id: int): void;
+  clearInterval(id: int): void;
+  cancelAnimationFrame(handle: uint32): void;
+  cancelIdleCallback(handle: uint32): void;
 }
 
 interface Screen {
@@ -33,4 +42,26 @@ interface Screen {
   readonly availHeight: int;
   readonly colorDepth: uint32;
   readonly pixelDepth: uint32;
+}
+
+interface Navigator {
+  /** @range 1 Number.MAX_SAFE_INTEGER */
+  readonly hardwareConcurrency: NonNegativeInteger;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly maxTouchPoints: int;
+}
+
+interface ScreenOrientation {
+  /** @range 0 Uint16.MAX_VALUE */
+  readonly angle: uint32;
+}
+
+interface VisualViewport {
+  readonly width: FiniteNumber;
+  readonly height: FiniteNumber;
+  readonly offsetLeft: FiniteNumber;
+  readonly offsetTop: FiniteNumber;
+  readonly pageLeft: FiniteNumber;
+  readonly pageTop: FiniteNumber;
+  readonly scale: FiniteNumber;
 }
