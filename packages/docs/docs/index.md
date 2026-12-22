@@ -4,36 +4,68 @@ slug: /
 
 # Get started
 
-RattleScript brings the power of [Anthropic’s Rattle](https://github.com/anthropics/rattle) to JavaScript and TypeScript by letting you state and verify contracts alongside your code.
+RattleScript checks JavaScript and TypeScript functions against contracts you write in a comment, and reports an input that breaks them. A precondition (`@requires`) says what callers must provide. A postcondition (`@ensures`) says what the function promises for every permitted input.
 
-A precondition describes what the caller must provide. A postcondition describes what the implementation must guarantee for every permitted input.
-
-Use the Node.js version in `.nvmrc` (26) and pnpm 12.16.1 from a [RattleScript checkout](https://github.com/bhouston/rattlescript). The published packages run on Node.js 22.12 or later.
+It is experimental and handles a [subset of the language](supported.md). You need Node.js 22.12 or later.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm build
+npm install --save-dev @rattlescript/cli
 ```
 
-## Check JavaScript and TypeScript with JSDoc
+## Check a function
 
-```sh
-pnpm rts check examples/discount.js examples/change.ts
+Save this as `discount.js`. The coupon and the price are in cents.
+
+```js
+/**
+ * Apply a fixed discount to a price in cents.
+ * @param {bigint} price
+ * @param {bigint} coupon
+ * @returns {bigint}
+ * @requires price >= 0n && coupon >= 0n
+ * @ensures result >= 0n && result <= price
+ */
+export function discount(price, coupon) {
+  return price - coupon;
+}
 ```
 
-[The JSDoc guide](jsdoc.md) shows how to add `@requires` and `@ensures` to JavaScript and TypeScript. The function runs exactly as written.
-
-## Check and build RattleScript
-
-```sh
-pnpm rts check examples/native/discount.rts
-pnpm rts build examples/native/discount.rts
+```text
+$ npx rts check discount.js
+discount.js:7:13  Postcondition failed
+  7 |  * @ensures result >= 0n && result <= price
+    |             ^
+  Counterexample  price = 0, coupon = 1, $result = -1
+0 verified, 1 diagnostics
 ```
 
-[The RattleScript guide](rts.md) shows how to write the same contracts as language clauses and add assertions and loop invariants. Open `build/discount.js` and `build/discount.d.ts` to see what ships.
+A coupon worth more than the price makes the result negative. Return zero in that case:
 
-## Read the result
+```js
+return coupon >= price ? 0n : price - coupon;
+```
 
-Both checks should print `✓ discount` and report zero diagnostics. For a failing case, try `pnpm rts check examples/failing/broken.rts` and [inspect the counterexample](diagnostics.md).
+```text
+$ npx rts check discount.js
+✓ discount
+  1 precondition, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
+1 verified, 0 diagnostics
+```
 
-RattleScript is experimental. Read [what is checked](verification.md) before relying on a result, especially for external callers, arrays and floating-point arithmetic.
+The contract is a comment, so it adds no runtime cost. In an existing file that also has code RattleScript cannot check, use `npx rts check --isolated file.js`.
+
+## Where to go next
+
+- The [tutorial](tutorial.md) finds a bug, fixes it, strengthens a weak contract and sets up CI.
+- [Will it work on my code?](supported.md) lists what is supported and what to do about the rest.
+- [Use it with AI agents](ai-agents.md) covers the workflow and has contract patterns to copy.
+- The [JSDoc guide](jsdoc.md) covers arrays, loops, helpers and TypeScript.
+- [RattleScript modules](rts.md) (`.rts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.
+
+Some guides use `pnpm rts` with files in `examples/`. Those commands run from a [checkout of the repository](https://github.com/bhouston/rattlescript) after `pnpm install` and `pnpm build`. In your own project, use `npx rts`.
+
+## Before you rely on a result
+
+A verified function meets the contract you wrote, within the checker's model. The contract can still miss something, and the checker itself is not verified. Read [what you still have to trust](verification.md#what-you-still-have-to-trust).
+
+RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), which verifies programs down to executable bytes. RattleScript is an independent project, not affiliated with or endorsed by Anthropic, and has no verified backend. The [comparison](verification.md#how-it-compares-with-rattle) explains the difference.
