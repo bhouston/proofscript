@@ -4,6 +4,7 @@ import ts from 'typescript';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import { constArrow } from './module-scope.js';
+import { confused, contractName } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
@@ -140,6 +141,7 @@ export function annotate(
     length: number;
     edits: ReturnType<typeof contractEdits>;
   }[] = [];
+  const ownImplies = contractName(source, new Set(['implies']));
   let cursor = 0;
   let text = '';
   // Generated text around a concise arrow body maps to one source position.
@@ -191,6 +193,7 @@ export function annotate(
       }
       const expression = text.length;
       const edits = contractEdits(expr);
+      if (ownImplies && /\bimplies\s*\(/.test(expr)) return diagnostic(tag.getStart(), confused(ownImplies));
       let from = 0;
       for (const edit of edits) {
         text += expr.slice(from, edit.start) + edit.text;

@@ -91,6 +91,27 @@ function dataDescriptor(node: ts.Expression | undefined) {
 // Contract functions that projections expand by name.
 const contractFunctions = new Set(['old', 'implies', ...errorChecks]);
 
+export const confused = (name: string) => `The name ${name} would be confused with the contract function ${name}`;
+
+/** A top-level function, variable or import that a contract would mistake for its own function. */
+export function contractName(file: ts.SourceFile, names: ReadonlySet<string> = contractFunctions) {
+  for (const node of file.statements) {
+    const declared: (ts.Node | undefined)[] = ts.isVariableStatement(node)
+      ? node.declarationList.declarations.map((d) => d.name)
+      : ts.isFunctionDeclaration(node)
+        ? [node.name]
+        : ts.isImportDeclaration(node) && (node.moduleSpecifier as ts.StringLiteral).text !== '@rattlescript/core'
+          ? [node.importClause?.name, ...importNames(node)]
+          : [];
+    for (const name of declared) if (name && ts.isIdentifier(name) && names.has(name.text)) return name.text;
+  }
+}
+
+function importNames(node: ts.ImportDeclaration) {
+  const bindings = node.importClause?.namedBindings;
+  return bindings ? (ts.isNamedImports(bindings) ? bindings.elements.map((e) => e.name) : [bindings.name]) : [];
+}
+
 // An array or object literal on the left of an assignment or of `for ... of`.
 function isPattern(node: ts.Node): boolean {
   const parent = node.parent;
@@ -343,15 +364,6 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   function visit(node: ts.Node): void {
     if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) throw new Error(shadowed);
-    if (
-      ((ts.isFunctionDeclaration(node) && ts.isSourceFile(node.parent)) ||
-        (ts.isImportSpecifier(node) &&
-          node.parent.parent.parent.moduleSpecifier.getText().slice(1, -1) !== '@rattlescript/core')) &&
-      contractFunctions.has(node.name?.text ?? '')
-    )
-      throw new Error(
-        'The name ' + node.name!.text + ' would be confused with the contract function ' + node.name!.text,
-      );
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment && !bindsItself(node))
@@ -384,6 +396,8 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       variable(node.name);
     ts.forEachChild(node, visit);
   }
+  const taken = contractName(file);
+  if (taken) throw new Error(confused(taken));
   visit(file);
   cache.set(file, writes);
   return writes;

@@ -121,3 +121,29 @@ test('interleaves numeric limit and implication edits in source order', async ()
     expect((await verify([file])).diagnostics[0]).toMatchObject({ message: 'Postcondition failed', clause: 'small' });
   }
 });
+
+test('rejects contracts that would confuse a declared implies with the contract function', async () => {
+  const contract = `/** @param {number} x
+ * @returns {number}
+ * @ensures implies(false, false) */
+export function f(x) { return x; }
+`;
+  const source = fixture('export function implies() { return false; }\n', '.js');
+  for (const own of [
+    'function implies() { return false; }',
+    'const implies = () => false;',
+    `import { implies } from './${source.split('/').at(-1)}';`,
+    `import implies from './${source.split('/').at(-1)}';`,
+    `import * as implies from './${source.split('/').at(-1)}';`,
+  ])
+    for (const isolated of [false, true]) {
+      const report = await verify([fixture(own + '\n' + contract, '.js')], { isolated });
+      expect(report.verified, own).toEqual([]);
+      expect(report.diagnostics[0]!.message, own).toBe(
+        'The name implies would be confused with the contract function implies',
+      );
+    }
+  // Other declarations and unrelated imports leave the contract function alone.
+  const file = fixture('let count = 0;\n' + contract, '.js');
+  expect((await verify([file], { isolated: true })).verified).toEqual(['f']);
+});

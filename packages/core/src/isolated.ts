@@ -533,7 +533,8 @@ function project(
       // The ordinary checker owns top-level functions in a class-only pass.
       if (!tags.length || classesOnly) continue;
       try {
-        stable(statement);
+        // A const arrow cannot be reassigned or redeclared.
+        if (ts.isFunctionDeclaration(statement)) stable(statement);
       } catch (e) {
         return error(statement.getStart(), (e as Error).message);
       }
