@@ -63,7 +63,7 @@ test('erasure respects shadowing of an imported alias', () => {
 });
 
 test.each([
-  ["import {x} from 'other';", 'Only @rattlescript/core and relative imports'],
+  ["import {x} from 'other';", 'Only @rattlescript/core, packages and relative imports'],
   ["import * as core from '@rattlescript/core';", 'Only named value imports'],
   ["import type {assert} from '@rattlescript/core';", 'Type imports are unsupported'],
   ['function f(a:number,a:number):void{}', 'Duplicate parameter'],

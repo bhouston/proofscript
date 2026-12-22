@@ -44,6 +44,15 @@ function functions(source: ts.SourceFile) {
   return found;
 }
 
+// JSDoc types with a numeric name in the comments around a node. TypeScript attaches
+// only a comment that starts on its own line, and the others must not be lost.
+function numericTags(node: ts.Node, tags: string): number {
+  const { text } = node.getSourceFile();
+  const after = (ts.getTrailingCommentRanges(text, node.end) ?? []).map((c) => text.slice(c.pos, c.end));
+  const around = [text.slice(node.pos, node.getStart()), ...after].join('');
+  return [...around.matchAll(new RegExp(`@(?:${tags})\\s*\\{([^}]*)`, 'g'))].filter((m) => numeric(m[1]!)).length;
+}
+
 const oneLine = (text: string) => text.replace(/\s*\r?\n[\s*]*/g, ' ');
 
 // A type in JSDoc can say more than the declared type, as in `@param {int} x`
@@ -54,7 +63,15 @@ function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
   for (const p of node.parameters)
     if (numeric(node.getSourceFile().text.slice(p.pos, p.getStart())))
       throw new Error('Write the numeric type of ' + p.name.getText() + ' in a @param tag');
-  for (const tag of node.getChildren().flatMap((child) => (ts.isJSDoc(child) ? [...(child.tags ?? [])] : []))) {
+  const tags = node.getChildren().flatMap((child) => (ts.isJSDoc(child) ? [...(child.tags ?? [])] : []));
+  const names = 'param|arg|argument|returns?';
+  if (
+    numericTags(node, names) !==
+    tags.filter((tag) => RegExp(`^@(?:${names})\\s*\\{`).test(tag.getText()) && numeric(tag.getText().split('}')[0]!))
+      .length
+  )
+    throw new Error('Write numeric types in the JSDoc comment on the lines before the function');
+  for (const tag of tags) {
     if ((!ts.isJSDocParameterTag(tag) && !ts.isJSDocReturnTag(tag)) || !tag.typeExpression) continue;
     const { typeExpression } = tag;
     if (ts.isJSDocTypeLiteral(typeExpression.type)) throw new Error('Nested @param tags are unsupported');
@@ -62,6 +79,9 @@ function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
     const target = ts.isJSDocParameterTag(tag)
       ? node.parameters.find((p) => p.name.getText() === tag.name.getText())
       : node;
+    const parsed = ts.createSourceFile('type.ts', 'type T = ' + text, ts.ScriptTarget.ES2022);
+    if ((parsed as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length)
+      throw new Error('Expected a TypeScript type in @' + tag.tagName.text + ' {' + text + '}');
     if (!target?.type || seen.has(target)) {
       if (numeric(tag.getText())) throw new Error('Cannot match @' + tag.tagName.text + ' {' + text + '} to a type');
       continue;
@@ -121,10 +141,10 @@ export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTa
   }
   // `/** @type {int} */ readonly count: number` in a record.
   (function fields(node: ts.Node) {
-    const tag = ts.isPropertySignature(node) && node.type && ts.getJSDocTypeTag(node);
-    if (tag && numeric(tag.typeExpression.getText())) {
+    const written = ts.isPropertySignature(node) && node.type ? numericTags(node, 'type') : 0;
+    if (written) {
       const { type } = node as ts.PropertySignature & { type: ts.TypeNode };
-      const name = tag.typeExpression.type.getText();
+      const name = written === 1 ? (ts.getJSDocTypeTag(node)?.typeExpression.type.getText() ?? '') : '';
       const plain = type.kind === ts.SyntaxKind.NumberKeyword;
       if (type.getText() !== name && !edits.some((e) => e.start <= type.pos && type.end <= e.end))
         // No record can have a field of type never, so a mismatch is reported where the record is used.
@@ -218,7 +238,7 @@ export function libraryImports(
     if (module.startsWith('#') || owners.some(({ name }) => name && (module + '/').startsWith(name + '/')))
       reject('this is the package being checked' + relativePath);
     const [found, ...others] = resolveSymbol(specifier.name, checker)?.declarations ?? [];
-    if (!found) return reject('it has no type declaration');
+    if (!found || (ts.isModuleDeclaration(found) && !found.body)) return reject('it has no type declaration');
     const source = found.getSourceFile();
     if (!source.isDeclarationFile)
       reject('it resolves to source code, not to a declaration file' + relativePath, found);

@@ -1,0 +1,734 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterAll, describe, expect, test } from 'vitest';
+import {
+  createVerificationSession,
+  generateLinearProof,
+  replayLinearProof,
+  reviewContracts,
+  verify,
+  verifyWithAssumptions,
+  verifyWithEvidence,
+  type Options,
+} from '../packages/core/src/verify.js';
+
+const root = mkdtempSync(join(tmpdir(), 'rattlescript-library-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+let count = 0;
+// A project with its own package.json. Paths that start with `acme/` go to node_modules.
+function project(files: Record<string, string>) {
+  const dir = join(root, 'p' + count++);
+  const all: Record<string, string> = {
+    'package.json': '{"name":"shop","type":"module"}',
+    'acme/package.json': '{"name":"acme","version":"1.2.0","type":"module","types":"./index.d.ts"}',
+    ...files,
+  };
+  for (const [name, text] of Object.entries(all)) {
+    const path = join(dir, name.startsWith('acme/') ? 'node_modules/' + name : name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  }
+  return dir;
+}
+async function check(files: Record<string, string>, options: Options = {}, roots = ['main.ts']) {
+  const dir = project(files);
+  const { verified, diagnostics } = await verify(
+    roots.map((name) => join(dir, name)),
+    options,
+  );
+  return { verified, messages: diagnostics.map((d) => d.message), diagnostics };
+}
+
+const half = `
+/**
+ * @requires x >= 0n
+ * @ensures result + result <= x
+ */
+export declare function half(x: bigint): bigint;
+`;
+const caller = (body = 'return half(x);', head = '@requires x >= 0n\n * @ensures result + result <= x') => `
+import { half } from 'acme';
+/**
+ * ${head}
+ */
+export function f(x: bigint): bigint { ${body} }
+`;
+
+describe('contracts at a call', () => {
+  test('assumes the postcondition, proves the precondition and keeps no more', async () => {
+    expect(await check({ 'acme/index.d.ts': half, 'main.ts': caller() })).toMatchObject({
+      verified: ['f'],
+      messages: [],
+    });
+    const wrong = await check({ 'acme/index.d.ts': half, 'main.ts': caller(undefined, '@ensures true') });
+    expect(wrong.messages).toEqual(['Precondition failed calling acme.half']);
+    expect(wrong.diagnostics[0]!.counterexample).toMatchObject({ x: expect.stringMatching(/^-/) });
+    const strong = await check({
+      'acme/index.d.ts': half,
+      'main.ts': caller(undefined, '@requires x >= 0n\n * @ensures result + result === x'),
+    });
+    expect(strong.messages).toEqual(['Postcondition failed']);
+  });
+
+  test('is never expanded, reviewed or held to the postcondition policy', async () => {
+    const files = { 'acme/index.d.ts': half.replace(/ \* @ensures.*\n/, ''), 'main.ts': caller() };
+    expect((await check(files, { inlineCalls: true })).messages).toEqual(['Postcondition failed']);
+    const dir = project({
+      'acme/index.d.ts': half.replace(/ \* @ensures.*\n/, ''),
+      'main.ts': caller(undefined, '@requires x >= 0n\n * @ensures result === result'),
+    });
+    const report = await verify([join(dir, 'main.ts')], { requirePostconditions: true });
+    expect(report).toEqual({ verified: ['f'], diagnostics: [] });
+    const { review } = await reviewContracts([join(dir, 'main.ts')]);
+    expect(new Set(review.map((r) => r.name))).toEqual(new Set(['f']));
+  });
+
+  test('records replayable certificates', async () => {
+    const dir = project({ 'acme/index.d.ts': half, 'main.ts': caller() });
+    const { proof, diagnostics } = await generateLinearProof([join(dir, 'main.ts')]);
+    expect(diagnostics).toEqual([]);
+    expect(await replayLinearProof([join(dir, 'main.ts')], proof)).toMatchObject({ verified: ['f'], diagnostics: [] });
+  });
+
+  test('reads records, refined numbers, strings, readonly arrays, void results and quantifiers', async () => {
+    const files = {
+      'acme/index.d.ts': `
+export interface Stock {
+  /** @type {int} */
+  readonly count: number;
+  readonly name: string;
+}
+/**
+ * @param {uint8} more
+ * @returns {int}
+ * @requires implies(more > 0, stock.count >= 0) && stock.count <= Uint8.MAX_VALUE && stock.name.length > 0
+ * @ensures total: result === stock.count + more
+ */
+export declare function restock(stock: Stock, more: number): number;
+/** @requires n > 0 */
+export declare function log(n: number): void;
+/**
+ * @requires forall(0, xs.length, (i) => xs[i] >= 0n)
+ * @ensures result.length === xs.length && result.every((r) => r >= 1n)
+ */
+export declare function raise(xs: readonly bigint[]): readonly bigint[];
+/** @ensures result.low + result.high === n */
+export declare function split(n: bigint): { readonly low: bigint; readonly high: bigint };
+`,
+      'main.ts': `
+import { raise, restock, split, type Stock } from 'acme';
+import { ensures, requires, type int } from '@rattlescript/core';
+export function one(s: Stock): int {
+  requires(s.count >= 0 && s.count < 9 && s.name.length > 3);
+  ensures((r: number) => r === s.count + 5);
+  return restock(s, 5);
+}
+export function fresh(): int { ensures((r: number) => r === 8); return restock({ count: 3, name: 'a' }, 5); }
+export function large(s: Stock): int { requires(s.count === 0 && s.name.length > 0); return restock(s, 256); }
+export function array(): bigint {
+  ensures((r: bigint) => r >= 1n);
+  const xs: bigint[] = [0n, 4n];
+  const ys = raise(xs);
+  return ys[1];
+}
+export function negative(): bigint { const xs: bigint[] = [-1n]; const ys = raise(xs); return ys.length === 1 ? ys[0] : 0n; }
+export function parts(n: bigint): bigint { ensures((r: bigint) => r === n); const p = split(n); return p.low + p.high; }
+`,
+    };
+    const report = await check(files);
+    expect(report.verified.toSorted()).toEqual(['array', 'fresh', 'one', 'parts']);
+    expect(report.messages.toSorted()).toEqual([
+      'Precondition failed calling acme.raise',
+      'Precondition failed calling acme.restock',
+    ]);
+  });
+
+  test('reads a plain number as any number in every mode of the run', async () => {
+    const files = {
+      'acme/index.d.ts': '/** @ensures result <= x */\nexport declare function low(x: number): number;',
+      'main.ts': `import { low } from 'acme';
+import type { int } from '@rattlescript/core';
+export function f(x: int): int { return low(x); }`,
+    };
+    for (const numericMode of ['mixed', 'safe-integer', 'float64'] as const)
+      expect((await check(files, { numericMode })).messages).toEqual([
+        expect.stringContaining('Conversion to int requires a safe integer'),
+      ]);
+    files['acme/index.d.ts'] = files['acme/index.d.ts'].replace('/**', '/** @numeric int\n *');
+    expect((await check(files)).verified).toEqual(['f']);
+  });
+});
+
+describe('resolution is that of TypeScript', () => {
+  const contract = '/** @ensures result > x */\nexport declare function next(x: bigint): bigint;';
+  const main = (from: string, name = 'next') =>
+    `import { ${name} } from '${from}';\n/** @ensures result > x */\nexport function f(x: bigint): bigint { return ${name.split(' ').at(-1)}(x); }`;
+  test.each([
+    [
+      'exports and conditions',
+      'acme',
+      {
+        'acme/package.json': '{"name":"acme","exports":{".":{"types":"./t.d.ts","default":"./x.js"}}}',
+        'acme/t.d.ts': contract,
+      },
+    ],
+    [
+      'a subpath',
+      'acme/deep',
+      { 'acme/package.json': '{"name":"acme","exports":{"./deep":{"types":"./t.d.ts"}}}', 'acme/t.d.ts': contract },
+    ],
+    ['a re-export', 'acme', { 'acme/index.d.ts': "export * from './t.js';", 'acme/t.d.ts': contract }],
+    ['@types', 'other', { 'node_modules/@types/other/index.d.ts': contract, 'node_modules/other/index.js': '' }],
+    [
+      'a namespace export',
+      'acme',
+      { 'acme/index.d.ts': `export = acme; declare namespace acme {\n${contract.replace('export declare ', '')} }` },
+    ],
+    ['a package without a manifest', 'bare', { 'node_modules/bare/index.d.ts': contract }],
+    ['a manifest that cannot be read', 'acme', { 'acme/package.json': '{', 'acme/index.d.ts': contract }],
+  ])('%s', async (_, from, files) => {
+    expect(await check({ 'main.ts': main(from), ...(files as Record<string, string>) })).toMatchObject({
+      verified: ['f'],
+      messages: [],
+    });
+  });
+
+  test('an ambient module in an included file, also in place of the types of a package', async () => {
+    const files = {
+      'acme/index.d.ts': 'export declare function next(x: bigint): bigint;',
+      'types/acme.d.ts': `declare module 'acme' {\n/** @param {int} n\n @ensures result > x */ function next(x: bigint, n: number): bigint; }`,
+      'main.ts': '/// <reference path="./types/acme.d.ts" />\n' + main('acme').replace('next(x)', 'next(x, 1)'),
+    };
+    expect(await check(files)).toMatchObject({ verified: ['f'], messages: [] });
+    expect((await check({ ...files, 'main.ts': main('acme') })).messages[0]).toContain('it has no contract');
+  });
+
+  test('an alias, a namesake in the project and two packages with one name', async () => {
+    const report = await check({
+      'acme/index.d.ts': contract,
+      'node_modules/zeta/index.d.ts': contract.replace('>', '<'),
+      'other.ts': `import { next as down } from 'zeta';\nimport { next as up } from 'acme';
+/** @ensures result < x */ export function g(x: bigint): bigint { return down(x); }
+/** @ensures result < x */ export function wrong(x: bigint): bigint { return up(x); }`,
+      'main.ts': `import { next as up } from 'acme';\nimport { g } from './other.js';
+/** @ensures result === x */ export function next(x: bigint): bigint { return x; }
+/** @ensures result > x */ export function f(x: bigint): bigint { return up(x); }
+/** @ensures result === x */ export function h(x: bigint): bigint { return next(x); }
+/** @ensures result > x */ export function bad(x: bigint): bigint { return next(x); }
+/** @ensures result < x */ export function k(x: bigint): bigint { return g(x); }`,
+    });
+    expect(report.verified.toSorted()).toEqual(['f', 'g', 'h', 'k', 'next']);
+    expect(report.messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+  });
+
+  test('an array function that shares its name with a function of the project', async () => {
+    const report = await check(
+      {
+        'acme/index.d.ts':
+          '/** @ensures result.length === 1 */\nexport declare function list(x: bigint): readonly bigint[];',
+        'own.ts': "export function list(x: bigint): readonly string[] { return ['']; }",
+        'main.ts': `import { list } from 'acme';
+/** @ensures result === 1 */
+export function f(x: bigint): number { const a = list(x); return a.length; }
+export function g(x: bigint): bigint { const a = list(x); return a[0]; }
+export function bad(x: bigint): bigint { const a = list(x); return a[1]; }`,
+      },
+      {},
+      ['main.ts', 'own.ts'],
+    );
+    expect(report.verified.toSorted()).toEqual(['f', 'g', 'list']);
+    expect(report.messages).toEqual([expect.stringMatching(/index|bounds/i)]);
+  });
+
+  test('two copies of a package keep their own contracts', async () => {
+    const report = await check({
+      'acme/index.d.ts': contract,
+      'sub/node_modules/acme/index.d.ts': contract.replace('>', '<'),
+      'sub/b.ts': main('acme').replace('function f', 'function b'),
+      'main.ts': "import { b } from './sub/b.js';\n" + main('acme'),
+    });
+    expect(report.verified).toEqual(['f']);
+    expect(report.messages).toEqual(['Postcondition failed']);
+  });
+
+  test('a local name that hides the import is not the library function', async () => {
+    const { messages } = await check({
+      'acme/index.d.ts': contract,
+      'main.ts': `import { next } from 'acme';
+/** @ensures result > x */ export function f(next: bigint, x: bigint): bigint { return (next as any)(x); }`,
+    });
+    expect(messages).toHaveLength(1);
+  });
+
+  test('missing packages and packages without types', async () => {
+    const run = async (from: string, files = {}) => (await check({ 'main.ts': main(from), ...files })).messages[0];
+    expect(await run('missing')).toContain("Cannot find module 'missing'");
+    expect(await run('acme', { 'acme/package.json': '{"name":"acme","main":"x.js"}', 'acme/x.js': '' })).toContain(
+      "Could not find a declaration file for module 'acme'",
+    );
+    expect(
+      await run('any', {
+        'main.ts': "/// <reference path='./a.d.ts' />\n" + main('any'),
+        'a.d.ts': "declare module 'any';",
+      }),
+    ).toContain('it has no type declaration');
+  });
+});
+
+describe('unreadable contracts are errors', () => {
+  const run = async (declaration: string) => {
+    const { verified, messages } = await check({
+      'acme/index.d.ts': declaration,
+      'main.ts': caller(undefined, '@ensures true'),
+    });
+    expect(verified).toEqual([]);
+    return messages[0];
+  };
+  const typed = (doc: string, signature = '(x: bigint): bigint') =>
+    `/**\n * ${doc}\n */\nexport declare function half${signature};`;
+  test.each([
+    ['', 'it has no contract'],
+    ['Just text. @param {bigint} x a number', 'it has no contract'],
+    ['@decreases x', 'it has no contract'],
+    ['@require x > 0n\n * @ensures true', 'Did you mean @requires'],
+    ['@Requires x > 0n\n * @ensures true', 'Did you mean @requires'],
+    ['@requires x > 0n and more', 'Expected one expression'],
+    ['@requires module:lodash', 'Expected one expression'],
+    ['@requires y > 0n', "Cannot find name 'y'"],
+    ['@requires x > 0', 'Expected bigint, got number'],
+    ['@requires x', 'TS2345'],
+    ['@requires (x ^ 1n) > 0n', 'Unsupported binary operator'],
+    ['@invariant x > 0n', 'Expected a contract tag'],
+    ['@ensures true\n * @param {int} y', 'Cannot match @param {int}'],
+    ['@ensures true\n * @param {int} x', "type 'bigint' is not assignable"],
+    ['@ensures true\n * @param {bigint} x\n * @param {int} x', 'Cannot match @param {int}'],
+    ['@ensures true\n * @param {(int} x', 'Expected a TypeScript type'],
+    ['@ensures true\n * @param {Object} x\n * @param {int} x.y', 'Write numeric types'],
+    ['@ensures true\n * @param {Object} x\n * @param {string} x.y', 'Nested @param'],
+  ])('%s', async (doc, message) => {
+    expect(await run(typed(doc))).toContain(message);
+  });
+  test.each([
+    ['a tag in a detached comment', `/** @requires x > 0n */\n${typed('@ensures true')}`],
+    ['a tag after the declaration', `${typed('@ensures true')} /** @requires x > 0n */`],
+    ['a numeric type after the declaration', `${typed('@ensures true')} /** @param {int} x */`],
+    ['a numeric type in a detached comment', `;/** @param {int} x */\n${typed('@ensures true')}`],
+    ['a tag in an ordinary comment', `// @requires x > 0n\n${typed('@ensures true')}`],
+  ])('%s', async (_, declaration) => {
+    expect(await run(declaration)).toMatch(/Expected a contract tag|ordinary comment|Write numeric types/);
+  });
+  test('a suppression comment does not hide a type error', async () => {
+    expect(await run('// @ts-nocheck\n' + typed('@requires y > 0n'))).toContain("Cannot find name 'y'");
+  });
+  test('a declaration that does not parse', async () => {
+    expect(await run(typed('@ensures true') + '\nexport declare function (')).toContain('TS');
+  });
+  test('numeric types that disagree, hide in an alias or sit in another comment', async () => {
+    const number = async (doc: string, signature: string, extra = '') => {
+      const { messages } = await check({
+        'acme/index.d.ts': typed('@ensures true\n * ' + doc, signature) + extra,
+        'main.ts': "import { half } from 'acme';\nexport function f(x: number): number { return half(x); }",
+      });
+      return messages[0];
+    };
+    expect(await number('@param {int} x', '(x: uint8): number')).toContain('differ');
+    expect(await number('', '(x: Cents): number', '\nexport type Cents = int;')).toContain('without aliases');
+    expect(await number('@param {Cents} x', '(x: number): number', '\nexport type Cents = int;')).toContain(
+      'without aliases',
+    );
+    expect(await number('', '(/** @type {int} */ x: number): number')).toContain('in a @param tag');
+    expect(await number('@param {number} x', '(x: uint8): number')).toContain('Conversion to int');
+    expect(await number('@param {int} x', '(x: number): number')).toContain('Conversion to int');
+  });
+  test.each([
+    ['does not fit', '\n/** @type {int[]} */\nreadonly n: number', "not assignable to type 'never'"],
+    ['differs from a numeric type', '\n/** @type {int} */\nreadonly n: uint8', "not assignable to type 'never'"],
+    ['is not attached to it', ' /** @type {int} */ readonly n: number', "not assignable to type 'never'"],
+    ['comes after it', '\nreadonly n: number; /** @type {int} */\n', "not assignable to type 'never'"],
+    ['fits', '\n/** @type {int} */\nreadonly n: number', 'Conversion to int'],
+  ])('a record field whose tag %s', async (_, field, message) => {
+    const { verified, messages } = await check({
+      'acme/index.d.ts': `export interface R {${field} }\n/** @ensures true */\nexport declare function g(r: R): bigint;`,
+      'main.ts': "import { g } from 'acme';\nexport function f(n: number): bigint { return g({ n }); }",
+    });
+    expect(verified).toEqual([]);
+    expect(messages[0]).toContain(message);
+  });
+  test('a record parameter with such a field', async () => {
+    const { verified, messages } = await check({
+      'acme/index.d.ts': 'export interface R { /** @type {int} */ readonly n: number }',
+      'main.ts': "import type { R } from 'acme';\nexport function f(r: R): number { return r.n; }",
+    });
+    expect(verified).toEqual([]);
+    expect(messages[0]).toBeTruthy();
+  });
+  test('problems in functions that the project does not import do not matter', async () => {
+    const report = await check({
+      'acme/index.d.ts':
+        half +
+        '\n/** @require z */ export declare function other(): Missing;\n/** @requires lodash */ export declare class C {}',
+      'main.ts': caller(),
+    });
+    expect(report).toMatchObject({ verified: ['f'], messages: [] });
+  });
+});
+
+describe('unsupported declarations', () => {
+  test.each([
+    ['a generic', '/** @ensures true */ export declare function half<T>(x: T): T;', 'generic functions'],
+    [
+      'an overload',
+      '/** @ensures true */ export declare function half(x: bigint): bigint;\nexport declare function half(x: number): number;',
+      'several declarations',
+    ],
+    [
+      'a constant',
+      '/** @ensures true */ export declare const half: (x: bigint) => bigint;',
+      'only function declarations',
+    ],
+    [
+      'a callback',
+      '/** @ensures true */ export declare function half(x: () => void): bigint;',
+      'Expected bigint, number',
+    ],
+    [
+      'a proof callback',
+      "import type { IncreasingBigInt } from '@rattlescript/core';\n/** @ensures true */ export declare function half(x: IncreasingBigInt): bigint;",
+      'must be the first parameter of a private',
+    ],
+    ['a type predicate', '/** @ensures true */ export declare function half(x: bigint): asserts x;', 'type predicates'],
+    ['a promise', '/** @ensures true */ export declare function half(x: bigint): Promise<bigint>;', 'found Promise'],
+    [
+      'an optional parameter',
+      '/** @ensures true */ export declare function half(x: bigint, y?: bigint): bigint;',
+      'Optional parameters',
+    ],
+    [
+      'a mutable array',
+      '/** @ensures true */ export declare function half(x: bigint[]): bigint;',
+      'can change the array x',
+    ],
+    [
+      'a mutable record',
+      '/** @ensures true */ export declare function half(x: { y: bigint }): bigint;',
+      'readonly data field',
+    ],
+  ])('%s', async (_, declaration, message) => {
+    const { verified, messages } = await check({
+      'acme/index.d.ts': declaration,
+      'main.ts':
+        "import { half } from 'acme';\nexport function f(x: bigint): bigint { half(x as never); return x; }\nexport function ok(): bigint { return 1n; }",
+    });
+    expect(verified).toEqual(['ok']);
+    expect(messages[0]).toContain(message);
+    expect(messages[0]).toMatch(/^Cannot use half from 'acme': .*index\.d\.ts:\d+\)$/s);
+  });
+
+  test('types other than readonly records', async () => {
+    const run = async (type: string) =>
+      (
+        await check({
+          'acme/index.d.ts': type,
+          'main.ts': "import type { T } from 'acme';\nexport function f(): bigint { return 1n; }",
+        })
+      ).messages;
+    expect(await run('export interface T { readonly a: bigint }')).toEqual([]);
+    expect(await run('export interface T { a: bigint }')).toEqual([
+      'Type imports are unsupported, except readonly record types',
+    ]);
+  });
+
+  test('calls from class methods and isolated functions', async () => {
+    const isolated = await check(
+      {
+        'acme/index.d.ts': half,
+        'main.js': caller()
+          .replaceAll(/: bigint/g, '')
+          .replace('/**', '/**\n * @param {bigint} x\n * @returns {bigint}'),
+      },
+      { isolated: true },
+      ['main.js'],
+    );
+    expect(isolated.messages[0]).toContain('isolated functions cannot use imports');
+    const method = await check({
+      'acme/index.d.ts': half,
+      'main.ts':
+        "import { half } from 'acme';\nexport class C { n = 0;\n/** @ensures result >= 0 */ m(): number { return Number(half(2n)); } }",
+    });
+    expect(method.verified).toEqual([]);
+    expect(method.messages).not.toEqual([]);
+  });
+});
+
+describe('a contract on checked code is never trusted', () => {
+  const lie = '/** @ensures result > x */\nexport declare function next(x: bigint): bigint;';
+  const source = '/** @ensures result > x */\nexport function next(x: bigint): bigint { return x; }';
+  const main = (from: string) =>
+    `import { next } from '${from}';\n/** @ensures result > x */\nexport function f(x: bigint): bigint { return next(x); }`;
+  const rejected = async (files: Record<string, string>, message: string, roots?: string[]) => {
+    const { verified, messages } = await check(files, {}, roots);
+    expect(verified).not.toContain('f');
+    expect(messages.join('\n')).toContain(message);
+  };
+  const self =
+    '{"name":"shop","type":"module","exports":{".":{"types":"./dist/index.d.ts"}},"imports":{"#own":{"types":"./dist/index.d.ts"}}}';
+
+  test('imported by the name of its own package, also from a folder with its own settings', async () => {
+    const files = { 'package.json': self, 'dist/index.d.ts': lie, 'dist/package.json': '{"type":"module"}' };
+    await rejected({ ...files, 'main.ts': main('shop') }, 'this is the package being checked');
+    await rejected({ ...files, 'main.ts': main('#own') }, 'this is the package being checked');
+  });
+  test('an ambient module cannot describe the checked package or hide source code', async () => {
+    const include = '/// <reference path="./own.d.ts" />\n';
+    const ambient = (name: string) => `declare module '${name}' { ${lie.replace('export declare ', '')} }`;
+    await rejected(
+      { 'own.d.ts': ambient('shop'), 'main.ts': include + main('shop') },
+      'this is the package being checked',
+    );
+    const files = {
+      'acme/package.json': '{"name":"acme","types":"./index.ts"}',
+      'acme/index.ts': source,
+      'own.d.ts': ambient('acme'),
+      'main.ts': include + main('acme'),
+    };
+    await rejected(files, 'it hides the source code');
+    await rejected(
+      { 'own.d.ts': ambient('./next.js'), 'next.ts': source, 'main.ts': include + main('./next.js') },
+      'Postcondition failed',
+    );
+  });
+  test('a package that resolves to TypeScript source', async () => {
+    await rejected(
+      { 'acme/package.json': '{"name":"acme","types":"./index.ts"}', 'acme/index.ts': source, 'main.ts': main('acme') },
+      'it resolves to source code',
+    );
+  });
+  test('a declaration beside the implementation', async () => {
+    const js = source.replaceAll(': bigint', '').replace('/**', '/** @param {bigint} x\n @returns {bigint}\n');
+    await rejected(
+      { 'next.js': js, 'next.d.ts': lie, 'main.ts': main('./next.js') },
+      'Expected a .ts or .js implementation file',
+    );
+    await rejected({ 'next.d.ts': lie, 'main.ts': main('./next.d.ts') }, 'Expected a .ts or .js implementation file');
+    const files = { 'acme/index.js': js, 'acme/index.d.ts': lie, 'main.ts': main('acme') };
+    expect((await check(files)).verified).toEqual(['f']);
+    const both = ['main.ts', 'node_modules/acme/index.js'];
+    await rejected(files, 'this is the package being checked', both);
+    await rejected(
+      { ...files, 'acme/package.json': '{"types":"./index.d.ts"}' },
+      'belongs to a package being checked',
+      both,
+    );
+  });
+  test('a workspace package, through its link', async () => {
+    const link = (dir: string) => {
+      mkdirSync(join(dir, 'app/node_modules'), { recursive: true });
+      symlinkSync(join(dir, 'lib'), join(dir, 'app/node_modules/lib'), 'junction');
+    };
+    const files = {
+      'package.json': '{"private":true}',
+      'app/package.json': '{"name":"app"}',
+      'app/main.ts': main('lib'),
+      'lib/package.json': '{"name":"lib","types":"./src/index.ts"}',
+      'lib/src/index.ts': source,
+    };
+    const fromSource = project(files);
+    link(fromSource);
+    expect((await verify([join(fromSource, 'app/main.ts')])).diagnostics[0]!.message).toContain(
+      'it resolves to source code',
+    );
+    // Its built declarations are those of another package, unless this run checks that package.
+    const built = project({
+      ...files,
+      'lib/package.json': '{"name":"lib","types":"./dist/index.d.ts"}',
+      'lib/dist/index.d.ts': lie,
+    });
+    link(built);
+    expect(await verify([join(built, 'app/main.ts')])).toEqual({ verified: ['f'], diagnostics: [] });
+    const both = await verify([join(built, 'app/main.ts'), join(built, 'lib/src/index.ts')]);
+    expect(both.verified).toEqual([]);
+    expect(both.diagnostics.map((d) => d.message).join('\n')).toContain('this is the package being checked');
+  });
+  test('a merged or augmented declaration', async () => {
+    const augment = (body: string) => `import 'acme';\ndeclare module 'acme' { ${body} }`;
+    const files = (body: string) => ({
+      'acme/index.d.ts': 'export declare function next(x: bigint): bigint;\nexport interface R { readonly a: bigint }',
+      'more.d.ts': augment(body),
+      'main.ts': '/// <reference path="./more.d.ts" />\n' + main('acme'),
+    });
+    await rejected(files(lie.replace('export declare ', '')), 'several declarations');
+    await rejected(
+      { ...files(lie.replace('export declare ', '')), 'acme/index.d.ts': 'export {};' },
+      'a module augmentation cannot add a contract',
+    );
+    const twice = `declare module 'zeta' { ${lie.replace('export declare ', '')} }`;
+    await rejected(
+      {
+        'a.d.ts': twice,
+        'b.d.ts': twice,
+        'main.ts': '/// <reference path="./a.d.ts" />\n/// <reference path="./b.d.ts" />\n' + main('zeta'),
+      },
+      'several declarations',
+    );
+  });
+  test('a library cannot present its own globals as built in', async () => {
+    await rejected(
+      {
+        'acme/index.d.ts':
+          '/// <reference no-default-lib="true"/>\nexport declare namespace Math { /** @ensures true */ function abs(x: number): number; }\n' +
+          lie,
+        'main.ts':
+          "import { Math } from 'acme';\n/** @ensures result >= 0 */\nexport function f(x: number): number { return Math.abs(x); }",
+      },
+      'only function declarations',
+    );
+  });
+});
+
+describe('contradictions', () => {
+  const run = (ensures: string, body: string) =>
+    check({
+      'acme/index.d.ts': `/** ${ensures} */\nexport declare function pick(x: bigint): bigint;`,
+      'main.ts': `import { pick } from 'acme';\n/** @ensures false */\nexport function f(x: bigint): bigint { ${body} }`,
+    });
+  test.each([
+    ['@ensures false', 'return pick(x);'],
+    ['@ensures result > x\n * @ensures result < x', 'return pick(x);'],
+    ['@ensures result > x && result < 10n', 'return pick(20n);'],
+  ])('%s', async (ensures, body) => {
+    expect((await run(ensures, body)).messages).toEqual([
+      'No result can satisfy the contract of acme.pick for this call',
+    ]);
+  });
+  test('an unreachable call is no contradiction', async () => {
+    const files = (ensures: string) => ({
+      'acme/index.d.ts': '/** @ensures result > x */\nexport declare function pick(x: bigint): bigint;',
+      'main.ts': `import { pick } from 'acme';\n/** @ensures ${ensures} */\nexport function f(x: bigint): bigint { if (x > 0n && x < 0n) return pick(x); return x; }`,
+    });
+    expect(await check(files('result === x'))).toMatchObject({ verified: ['f'], messages: [] });
+    const dir = project(files('result === x'));
+    const { proof } = await generateLinearProof([join(dir, 'main.ts')]);
+    expect((await replayLinearProof([join(dir, 'main.ts')], proof)).diagnostics).toEqual([]);
+    expect((await check(files('result > x'))).messages).toEqual(['Postcondition failed']);
+  });
+});
+
+describe('the user can see what was trusted', () => {
+  test('through intermediate functions, in both reports', async () => {
+    const dir = project({
+      'acme/index.d.ts': half,
+      'main.ts':
+        caller() +
+        '/** @requires x >= 0n */ export function g(x: bigint): bigint { return f(x); }\nexport function none(): bigint { return 1n; }',
+    });
+    const main = join(dir, 'main.ts');
+    const trusted = {
+      name: 'acme.half',
+      package: 'acme@1.2.0',
+      file: expect.stringMatching(/node_modules\/acme\/index\.d\.ts$/),
+      line: 6,
+      column: 1,
+      declaration: half.trim(),
+    };
+    const { assumptions } = await verifyWithAssumptions([main]);
+    expect(assumptions.map((a) => [a.name, a.callees, a.trusted])).toEqual([
+      ['f', [], [trusted]],
+      ['g', ['f'], [trusted]],
+      ['none', [], []],
+    ]);
+    const { evidence } = await verifyWithEvidence([main]);
+    expect(evidence[0]!.trusted).toEqual([trusted]);
+    expect(evidence[0]!.goals.at(-1)!.support!.used).toEqual([{ kind: 'callee', name: 'acme.half' }]);
+  });
+  test('names an ambient module and a package without a version', async () => {
+    const dir = project({
+      'a.d.ts': `declare module 'zeta' { ${half.replace('export declare ', '')} }`,
+      'node_modules/bare/index.d.ts': half,
+      'main.ts': `/// <reference path="./a.d.ts" />\n${caller().replace('acme', 'zeta')}
+import { half as h } from 'bare';\n/** @requires x >= 0n */ export function g(x: bigint): bigint { return h(x); }`,
+    });
+    const { assumptions } = await verifyWithAssumptions([join(dir, 'main.ts')]);
+    expect(assumptions.map((a) => a.trusted.map((t) => t.package))).toEqual([['zeta'], ['bare']]);
+  });
+  test('a session checks callers again when a library contract changes', async () => {
+    const dir = project({ 'acme/index.d.ts': half, 'main.ts': caller() });
+    const session = createVerificationSession();
+    const main = [join(dir, 'main.ts')];
+    expect(await session.verify(main)).toMatchObject({ verified: ['f'], checked: 1, reused: 0 });
+    expect(await session.verify(main)).toMatchObject({ verified: ['f'], checked: 0, reused: 1 });
+    writeFileSync(join(dir, 'node_modules/acme/index.d.ts'), half.replace('<= x', '<= x + 1n'));
+    const report = await session.verify(main);
+    expect(report).toMatchObject({ verified: [], checked: 1, reused: 0 });
+    expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  });
+});
+
+test('a package built by tsc ships its contracts, and its code agrees with them', async () => {
+  const dir = project({
+    'src/index.js': `
+/**
+ * Whole boxes for a number of items.
+ * @param {bigint} items
+ * @param {bigint} size
+ * @returns {bigint}
+ * @requires items >= 0n && size > 0n
+ * @ensures enough: result * size >= items
+ * @ensures tight: result * size < items + size
+ */
+export function boxes(items, size) { return (items + size - 1n) / size; }
+/**
+ * @param {uint8} channel
+ * @returns {uint8}
+ * @ensures result === 255 - channel
+ */
+export function invert(channel) { return 255 - channel; }
+`,
+    'src/half.ts': `/**\n * @requires x >= 0n\n * @ensures result * 2n <= x\n */\nexport function half(x: bigint): bigint { return x / 2n; }`,
+    'main.ts': `import { boxes as pack, invert } from 'acme/index.js';
+import { half } from 'acme/half.js';
+import type { uint8 } from '@rattlescript/core';
+/**
+ * @requires items >= 0n
+ * @ensures result * 12n >= items
+ */
+export function cartons(items: bigint): bigint { return pack(items, 12n); }
+export function unchecked(items: bigint): bigint { return pack(items, 12n); }
+/** @ensures result === x */
+export function same(x: uint8): uint8 { return invert(invert(x)); }
+/** @requires x >= 0n\n * @ensures result <= x */
+export function smaller(x: bigint): bigint { return half(x); }`,
+  });
+  writeFileSync(
+    join(dir, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        allowJs: true,
+        checkJs: true,
+        declaration: true,
+        strict: true,
+        target: 'es2022',
+        module: 'nodenext',
+        types: [],
+        outDir: 'node_modules/acme',
+      },
+      files: ['src/index.js', 'src/half.ts', resolve('packages/core/jsdoc.d.ts')],
+    }),
+  );
+  execFileSync(process.execPath, [resolve('node_modules/typescript/bin/tsc'), '-p', dir], { stdio: 'pipe' });
+  const report = await verify([join(dir, 'main.ts')]);
+  expect(report.verified.toSorted()).toEqual(['cartons', 'same', 'smaller']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Precondition failed calling acme/index.js.boxes']);
+  const { boxes, invert } = await import(pathToFileURL(join(dir, 'node_modules/acme/index.js')).href);
+  for (let items = 0n; items < 40n; items++)
+    for (let size = 1n; size < 15n; size++) {
+      const result = boxes(items, size);
+      expect(result * size >= items && result * size < items + size).toBe(true);
+    }
+  for (let c = 0; c < 256; c++) expect(invert(invert(c))).toBe(c);
+  // The counterexample's input does break the promise that the contract restricts.
+  expect(boxes(-13n, 12n) * 12n < -13n + 12n).toBe(false);
+});

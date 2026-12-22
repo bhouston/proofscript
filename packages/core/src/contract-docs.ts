@@ -32,7 +32,7 @@ type Replace = (node: ts.Node) => string | undefined;
 function print(node: ts.Node, replace: Replace): string {
   const replaced = replace(node);
   if (replaced !== undefined) return replaced;
-  const children = node.getChildren();
+  const children = node.getChildren().filter((child) => !ts.isJSDoc(child));
   if (!children.length) return node.getText();
   return children
     .map((child, i) => (i && child.getFullStart() < child.getStart() ? ' ' : '') + print(child, replace))
@@ -158,8 +158,8 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
         if (
           pure &&
           ts.isNumericLiteral(child) &&
-          ts.isBinaryExpression(child.parent) &&
-          ['+', '-', '*'].includes(child.parent.operatorToken.getText())
+          (!Number.isSafeInteger(Number(child.text)) ||
+            (ts.isBinaryExpression(child.parent) && ['+', '-', '*'].includes(child.parent.operatorToken.getText())))
         ) {
           expanded = true;
           return child.text.replace(/^\d+$/, '$&.0');

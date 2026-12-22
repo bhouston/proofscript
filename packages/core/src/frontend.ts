@@ -774,6 +774,12 @@ function lowerBody(
     };
   }
 
+  // A package function has a name of its own, whatever the project calls its functions.
+  function calleeName(node: ts.Identifier) {
+    const [found] = resolveSymbol(node, checker)?.declarations ?? [];
+    return (found && externals.get(found)?.trusted.name) ?? node.text;
+  }
+
   // Array-valued expressions: a binding, a dense literal, map, or a call to a
   // function with an array result. Returns undefined for anything else.
   function arrayValue(
@@ -825,7 +831,7 @@ function lowerBody(
       );
       result = { sort: mapped.sort!, expr: mapped.expr };
     } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const sort = signatures.get(node.expression.text)?.fn.arrayResult;
+      const sort = signatures.get(calleeName(node.expression))?.fn.arrayResult;
       if (!sort) return;
       arrayCall = true;
       result = { sort, expr: expression(node, scope).expr };
@@ -1167,7 +1173,7 @@ function lowerBody(
         return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: param.text, lower: start, upper, body } };
       }
       const callee = resolveSymbol(node.expression, checker)?.declarations ?? [];
-      const name = externals.get(callee[0]!)?.trusted.name ?? node.expression.text;
+      const name = calleeName(node.expression);
       if (
         fn.callback === name &&
         checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0]
@@ -1566,7 +1572,7 @@ function lowerBody(
       if (
         ts.isIdentifier(call.expression) &&
         !call.questionDotToken &&
-        signatures.get(call.expression.text)?.fn.lemma
+        signatures.get(calleeName(call.expression))?.fn.lemma
       ) {
         inContract = true;
         const { expr } = expression(call, scope, true);
