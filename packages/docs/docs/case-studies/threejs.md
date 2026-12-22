@@ -139,7 +139,7 @@ RattleScript verifies **635 of 3,909 eligible declarations (16.2%)** on the fork
 
 Read those figures with these limits in mind:
 
-- **People wrote the contracts, on a fork.** Upstream Three.js has none of them.
+- **The contracts were written for this project on a fork, not inferred by RattleScript.** Upstream Three.js has none of them.
 - **Many contracts restate the formula.** The contract for `addVectors` says that `x` is the sum of the two `x` values. Such a proof shows that the original inputs are used, even when objects are shared. It does not show that the formula is the right one.
 - **Some proofs need extra conditions.** Several require distinct objects. `Line3.set`, for example, requires its own start and end to be different vectors.
 - **The arithmetic is modeled.** Rounding, NaN and infinities follow 64-bit floating point. Square root is assumed to be correctly rounded, and sine and cosine are abstract functions with no accuracy claim.

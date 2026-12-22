@@ -63,14 +63,15 @@ node --test
 
 The first command prints the same failure and creates `pages.test.mjs`:
 
+<!-- prettier-ignore -->
 ```js
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { 'pageCount' as subject0 } from './pages.js';
-test('pageCount(4, 3)', () => {
+import { "pageCount" as subject0 } from "./pages.js";
+test("pageCount(4, 3)", () => {
   const result = subject0(4, 3);
-  assert.ok(result * 3 >= 4);
+  assert.ok(((result * 3) >= 4));
 });
 ```
 
@@ -213,6 +214,7 @@ The action needs Node.js 22.12 or later from `actions/setup-node`. `files` accep
 
 ## Next
 
+- [Common functions](common-functions.md) to copy, such as totals, paging and clamping
 - [Will it work on my code?](supported.md)
 - [Write JSDoc contracts](jsdoc.md) for arrays, strings, loops and helpers
 - [Contract patterns](ai-agents.md#contract-patterns) to copy

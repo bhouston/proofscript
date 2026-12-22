@@ -1,7 +1,7 @@
 {
   "name": "@rattlescript/cli",
   "version": "0.1.0",
-  "description": "Write a contract in a comment on a JavaScript or TypeScript function and get the exact input that breaks it. Experimental static verifier.",
+  "description": "Write a contract in a comment on a JavaScript or TypeScript function and get an input that breaks it. Experimental static verifier.",
   "keywords": [
     "cli",
     "contracts",

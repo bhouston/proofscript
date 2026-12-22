@@ -1,6 +1,11 @@
 module.exports = {
   docs: [
-    { type: 'category', label: 'Start here', collapsed: false, items: ['index', 'tutorial', 'supported', 'faq'] },
+    {
+      type: 'category',
+      label: 'Start here',
+      collapsed: false,
+      items: ['index', 'tutorial', 'common-functions', 'supported', 'faq'],
+    },
     {
       type: 'category',
       label: 'Guides',

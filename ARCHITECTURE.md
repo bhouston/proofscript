@@ -82,7 +82,7 @@ body:     if (x < low) return low
           return x
 ```
 
-The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, which reports the function as unsupported. The checker never skips a construct inside a function and then reports that function as verified.
+The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, which reports the function as unsupported. No construct inside a function should be skipped and the function then reported as verified. If that happens, it is a soundness bug.
 
 ### 4. Execute symbolically
 

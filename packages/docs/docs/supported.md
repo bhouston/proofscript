@@ -2,9 +2,11 @@
 
 RattleScript works best on small synchronous functions that compute a value, such as prices, ranges, indices, paging and geometry. Most application code is outside the subset. The usual approach is to put the logic you care about in its own function and check that.
 
-Unsupported code in a checked function is reported as an error. It never counts as verified.
+Unsupported code in a checked function is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](https://github.com/bhouston/rattlescript/blob/main/SECURITY.md).
 
 For a sense of scale, an [early study](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. That older revision verified 4. Seven used something unsupported.
+
+See [common functions](common-functions.md) for complete examples that verify as written.
 
 ## Default and isolated mode
 
@@ -161,7 +163,15 @@ export function halveToOne(n) {
 }
 ```
 
-These are real imports, so add `@rattlescript/core` to your `dependencies`. `invariant` also runs in your program and throws if the condition is false. Writing both in comments is tracked in [#230](https://github.com/bhouston/rattlescript/issues/230).
+#### What `invariant` costs
+
+`invariant` and `decreases` are real imports, and `invariant` throws at runtime if its condition is false. That has a price that JSDoc contracts do not have:
+
+- `@rattlescript/core` moves from `devDependencies` to `dependencies`. It brings Z3 and TypeScript with it, about 64 MB installed.
+- Importing it loads the whole checker. On an Apple M3 with Node 26, the median startup of an empty script went from 0.03 s to 0.10 s. A separate test measured 0.05 s to 0.22 s.
+- It imports Node.js modules, so keep it out of browser code.
+
+Prefer a plain loop that verifies without an invariant, or write the function in a [`.rts` module](rts.md), where invariants are removed when it is built. Writing them in comments is tracked in [#230](https://github.com/bhouston/rattlescript/issues/230).
 
 ### `Inconclusive solver result`
 

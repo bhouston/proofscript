@@ -54,7 +54,7 @@ export default function Home() {
   return (
     <Layout
       title="Find the inputs that break your JavaScript"
-      description="Write a contract in a comment on ordinary JavaScript or TypeScript and get the exact input that breaks it. RattleScript is an experimental static verifier that runs locally."
+      description="Write a contract in a comment on ordinary JavaScript or TypeScript and get an input that breaks it. RattleScript is an experimental static verifier that runs locally."
     >
       <main className={styles.page}>
         <section className={styles.hero}>
@@ -65,8 +65,8 @@ export default function Home() {
               <em>Get the input that breaks it.</em>
             </h1>
             <p className={styles.lead}>
-              RattleScript checks JavaScript and TypeScript against every input your contract permits, within its model,
-              and adds nothing at runtime.
+              RattleScript checks JavaScript and TypeScript against every input your contract permits, within its model.
+              JSDoc contracts are comments and add nothing at runtime.
             </p>
             <CodeBlock language="bash" className={styles.install}>
               npm install --save-dev @rattlescript/cli
@@ -108,8 +108,9 @@ export default function Home() {
             <div>
               <h3>JSDoc, on the code you have</h3>
               <p>
-                Add <code>@requires</code> and <code>@ensures</code> to an existing function. There is nothing to import
-                and no build step. Here is the fix, under the same comment:
+                Add <code>@requires</code> and <code>@ensures</code> to an existing function. There is no build step.
+                Some loops also need an imported <code>invariant()</code> call, which does run. Here is the fix, under
+                the same comment:
               </p>
               <CodeBlock language="js" title="checkout.js">
                 {fix}
@@ -200,8 +201,9 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> Unsupported code and inconclusive solver answers
-              fail the check. <Link to="/docs/supported">See what is supported</Link>
+              <strong>It does not cover all of JavaScript.</strong> There is no support yet for <code>null</code>,{' '}
+              <code>throw</code>, <code>async</code> or arrays of objects.{' '}
+              <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>
               <strong>It does not guard your callers at runtime.</strong> JSDoc contracts are comments, so validate
@@ -217,9 +219,9 @@ export default function Home() {
         <section aria-labelledby="comparison">
           <h2 id="comparison">How it compares</h2>
           <p>
-            RattleScript is inspired by {rattle}, a research preview of a Rust-like language verified down to the
-            executable’s bytes. RattleScript has no verified backend. It is an independent project, not affiliated with
-            or endorsed by Anthropic.
+            RattleScript is inspired by {rattle}, a research preview of a Rust-like language whose verified backend
+            carries proofs from its intermediate representation to x86-64 executables. RattleScript has no verified
+            backend. It is an independent project, not affiliated with or endorsed by Anthropic.
           </p>
           <div className={styles.tableWrap} role="region" aria-labelledby="comparison" tabIndex={0}>
             <table>
@@ -242,8 +244,22 @@ export default function Home() {
                 </tr>
                 <tr>
                   <th scope="row">{rattle}</th>
-                  <td>Contracts and proofs in a Rust-like, dependently typed language</td>
-                  <td>Its verified backend carries proofs through to x86-64 Linux executables.</td>
+                  <td>Contracts and proofs in a Rust-like language</td>
+                  <td>
+                    Its verified backend carries proofs from its intermediate representation to x86-64 executables.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">
+                    <a href="https://github.com/levjj/esverify">esverify</a>
+                  </th>
+                  <td>
+                    <code>requires()</code> and <code>ensures()</code> calls in JavaScript
+                  </td>
+                  <td>
+                    The closest JavaScript precedent. A research prototype that supports closures and higher-order
+                    functions.
+                  </td>
                 </tr>
                 <tr>
                   <th scope="row">

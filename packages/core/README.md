@@ -1,6 +1,6 @@
 # @rattlescript/core
 
-Check contracts on JavaScript and TypeScript functions from Node.js, and get the exact input that breaks them. This is the library behind [RattleScript](https://github.com/bhouston/rattlescript). To check files from a terminal or CI, install [`@rattlescript/cli`](https://www.npmjs.com/package/@rattlescript/cli) instead.
+Check contracts on JavaScript and TypeScript functions from Node.js, and get an input that breaks them. This is the library behind [RattleScript](https://github.com/bhouston/rattlescript). To check files from a terminal or CI, install [`@rattlescript/cli`](https://www.npmjs.com/package/@rattlescript/cli) instead.
 
 ```sh
 npm install --save-dev @rattlescript/core

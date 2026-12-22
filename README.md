@@ -3,7 +3,7 @@
 [![Tests](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Write a contract in a comment on a JavaScript function, and get the exact input that breaks it. For example, `checkout.js`:
+Write a contract in a comment on a JavaScript function, and get an input that breaks it. For example, `checkout.js`:
 
 ```js
 /**
@@ -46,7 +46,7 @@ $ npx rts check checkout.js
 1 verified, 0 diagnostics
 ```
 
-RattleScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the [Z3](https://github.com/Z3Prover/z3) solver locally, and `rts check` does not execute your code. The contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
+RattleScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the [Z3](https://github.com/Z3Prover/z3) solver locally, and `rts check` does not execute your code. JSDoc contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
 
 [Playground](https://bhouston.github.io/rattlescript/playground) · [Tutorial](packages/docs/docs/tutorial.md) · [Case studies](packages/docs/docs/case-studies/index.md) · [Documentation](https://bhouston.github.io/rattlescript/) · [FAQ](packages/docs/docs/faq.md)
 
@@ -85,7 +85,7 @@ In an existing JavaScript file, `npx rts check --isolated file.js` checks only t
 
 ## Or write a `.rts` module
 
-RattleScript modules put the clauses in the syntax. `npx rts build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file with the clauses removed. It writes nothing if a check fails.
+RattleScript modules put the clauses in the syntax. `npx rts build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the clauses removed. It writes nothing if a check fails.
 
 ```ts
 export function amountDue(
@@ -106,8 +106,8 @@ Callers outside the module are not checked unless you turn on [runtime validatio
 
 ## What it can check today
 
-- **Works on:** synchronous functions using numbers, bigints, booleans, strings, readonly arrays and records, and local `Map` and `Set` values. Branches, loops, recursion and calls between checked functions are supported. Some loops need an invariant that you write.
-- **Does not work on:** general async code, most mutation of shared objects, arbitrary library calls, and much of everyday application code. Unsupported code in a checked function is reported as a failure and never as verified.
+- **Works on:** synchronous functions using numbers, bigints, booleans, strings, readonly arrays and records, and local `Map` and `Set` values. Branches, loops, recursion and calls between checked functions are supported. Some loops need an invariant that you write, which in JavaScript and TypeScript is a [runtime import with a cost](packages/docs/docs/supported.md#what-invariant-costs).
+- **Does not work on:** general async code, JSDoc functions that return objects (TypeScript ones can), most mutation of shared objects, arbitrary library calls, and much of everyday application code. Unsupported code is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](SECURITY.md).
 - **Can give up:** hard arithmetic, especially floating point, can exhaust the solver's time budget. That is reported as inconclusive and fails the check.
 
 [Supported JavaScript](packages/docs/docs/supported.md) has the full list. The [Three.js case study](packages/docs/docs/case-studies/threejs.md) shows what happens on a large codebase.
@@ -120,7 +120,7 @@ You are trusting RattleScript's translation of your code, Z3, any library contra
 
 ## Relationship to Rattle
 
-RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like, dependently typed language verified down to executable bytes. RattleScript is an independent project, not affiliated with or endorsed by Anthropic. It borrows the idea of contracts beside code and has no verified backend. See the [detailed comparison](packages/docs/docs/verification.md#how-it-compares-with-rattle).
+RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like language whose verified backend carries proofs from its intermediate representation to x86-64 executables. RattleScript is an independent project, not affiliated with or endorsed by Anthropic. It borrows the idea of contracts beside code and has no verified backend. See the [detailed comparison](packages/docs/docs/verification.md#how-it-compares-with-rattle).
 
 ## Packages and contributing
 

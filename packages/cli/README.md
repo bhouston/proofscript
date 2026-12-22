@@ -1,6 +1,6 @@
 # @rattlescript/cli
 
-Write a contract in a comment on a JavaScript function, and get the exact input that breaks it. This package provides the `rts` command. For example, `checkout.js`:
+Write a contract in a comment on a JavaScript function, and get an input that breaks it. This package provides the `rts` command. For example, `checkout.js`:
 
 ```js
 /**
@@ -45,7 +45,7 @@ $ npx rts check checkout.js
 
 [Playground](https://bhouston.github.io/rattlescript/playground) · [Tutorial](https://bhouston.github.io/rattlescript/docs/tutorial) · [CLI reference](https://bhouston.github.io/rattlescript/docs/cli) · [GitHub](https://github.com/bhouston/rattlescript)
 
-RattleScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the Z3 solver locally. Contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
+RattleScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the Z3 solver locally. JSDoc contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
 
 ## Commands
 

@@ -2,7 +2,7 @@
 
 ## Is this made by Anthropic?
 
-No. RattleScript is an independent project, not affiliated with or endorsed by Anthropic. It is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like, dependently typed language verified down to executable bytes. RattleScript borrows the idea of contracts beside code. It has no verified backend, so its guarantees are weaker. See the [comparison](verification.md#how-it-compares-with-rattle).
+No. RattleScript is an independent project, not affiliated with or endorsed by Anthropic. It is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like language whose verified backend carries proofs from its intermediate representation to x86-64 executables. RattleScript borrows the idea of contracts beside code. It has no verified backend, so its guarantees are weaker. See the [comparison](verification.md#how-it-compares-with-rattle).
 
 ## What does "verified" mean?
 
@@ -23,9 +23,19 @@ There is [more detail](verification.md#what-you-still-have-to-trust) in the veri
 
 ## Can it be wrong?
 
-Yes. A bug in the translation could make it accept a false contract. This has happened. [Issue #191](https://github.com/bhouston/rattlescript/issues/191) was a false postcondition that verified because of how negative zero was handled. It is fixed. The test suite compares results with Node and includes adversarial cases, but the checker as a whole is not verified. If you find a wrong "verified" result, please report it.
+Yes, and it has been, more than once.
 
-False alarms are easier to recognize. A `Counterexample` gives inputs you can run yourself. A `Solver model (may be abstract)` can describe a state your program never reaches, often because a loop invariant or a helper's contract is too weak.
+- [Issue #191](https://github.com/bhouston/rattlescript/issues/191) was a false postcondition that verified because of how negative zero was handled. It is fixed.
+- [Issue #209](https://github.com/bhouston/rattlescript/issues/209) was an annotation, `@fixed`, that the checker trusted without checking, so code that broke it was accepted. The requirement was documented, and it is now checked.
+- A review before launch found four more false results in the handling of classes and isolated mode. One treated a getter as a stored field.
+
+<!-- TODO(maintainer): state the final status of the four pre-launch findings before publishing. -->
+
+The test suite compares results with Node and includes adversarial cases, but the checker as a whole is not verified. If you find a wrong "verified" result, please [report it](https://github.com/bhouston/rattlescript/blob/main/SECURITY.md).
+
+## Is every reported failure a real bug?
+
+No. A `Counterexample` gives inputs you can run yourself. With loops, arrays, `Map` and `Set`, or calls to helpers, you may get a `Solver model (may be abstract)` instead. It shows a state that the contracts and invariants allow, and your program might never reach it. The usual cause is a loop invariant or a helper's contract that says too little. See [how to read a model](diagnostics.md#read-a-model).
 
 ## Why not just write tests?
 
@@ -53,7 +63,7 @@ Floating point, products of several variables and complex string conditions can 
 
 JSDoc contracts are comments. They need no imports, add no runtime cost, and `rts check` never rewrites your source. There are two other cases:
 
-- Imported helpers such as `invariant(...)` are real function calls. They stay in your code, and most of them throw when a condition is false.
+- Imported helpers such as `invariant(...)` are real function calls. They stay in your code, and most of them throw when a condition is false. They also make `@rattlescript/core` a runtime dependency, with Z3 and TypeScript: about 64 MB installed, and startup of an empty script went from 0.03 s to 0.10 s in one measurement. [Avoid them](supported.md#what-invariant-costs) where startup or size matters.
 - `rts build` compiles `.rts` files to JavaScript and removes the contracts, unless you ask for [runtime validation](rts.md#validate-callers-of-a-native-module).
 
 As a development dependency it is not small. A fresh install took about 70 MB, mostly Z3 and TypeScript.
@@ -66,7 +76,7 @@ No. Z3 runs locally as WebAssembly. `rts check` does not execute your code or co
 
 On some functions. RattleScript handles a subset of JavaScript and rejects the rest with an error. Async code, exceptions, `null` and most object mutation are outside it. Use `--isolated` on existing files so that unrelated code does not stop the check. See [Will it work on my code?](supported.md)
 
-As one data point, 635 of 3,909 eligible declarations in Three.js verify (16.2%), including 369 of 556 in its math code (66.4%). Those contracts were hand-written on a fork, and many of them restate the formula. No fix has been accepted upstream. The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
+As one data point, 635 of 3,909 eligible declarations in Three.js verify (16.2%), including 369 of 556 in its math code (66.4%). Those contracts were written for this project on a fork, not inferred by RattleScript, and many of them restate the formula. No fix has been accepted upstream. The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 
 ## Why not Dafny?
 

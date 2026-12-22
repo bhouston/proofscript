@@ -1,6 +1,6 @@
 # RattleScript modules (.rts)
 
-A `.rts` module uses TypeScript-style types and puts proof clauses directly before the body. In [clamp.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/clamp.rts), callers must prove that the interval is valid. The implementation must establish all four guarantees and the assertion inside the function.
+A `.rts` module uses TypeScript-style types and puts proof clauses directly before the body. Save this as `clamp.rts`. Callers must prove that the interval is valid. The implementation must establish all four guarantees and the assertion inside the function.
 
 ```text
 export function clamp(x: bigint, low: bigint, high: bigint): bigint
@@ -18,12 +18,12 @@ export function clamp(x: bigint, low: bigint, high: bigint): bigint
 ```
 
 ```sh
-pnpm rts check examples/native/clamp.rts
-pnpm rts build examples/native/clamp.rts
+npx rts check clamp.rts
+npx rts build clamp.rts
 node --input-type=module -e "import { clamp } from './build/clamp.js'; console.log(clamp(12n, 0n, 10n))"
 ```
 
-The last command prints `10n`. Open `build/clamp.js` to see what ships. Proof clauses have been erased.
+`rts build` writes to a `build` folder in the current directory, or to the folder given with `--outDir`. The last command prints `10n`. Open `build/clamp.js` to see what ships. Proof clauses have been erased.
 
 ```js
 export function clamp(x, low, high) {
@@ -450,7 +450,7 @@ Inspired by [esverify](https://github.com/levjj/esverify#supported-features), th
 
 ### Validate callers of a native module
 
-Use `pnpm rts build --checked-exports examples/native/clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds still erase all contracts. Checked builds keep the same declaration files and need no runtime package.
+Use `npx rts build --checked-exports clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds still erase all contracts. Checked builds keep the same declaration files and need no runtime package.
 
 Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](#pass-a-readonly-record) must have their fields as own data properties. Readonly array guards inspect every index for an own data property of the expected type. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
 

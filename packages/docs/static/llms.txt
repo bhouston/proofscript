@@ -8,6 +8,7 @@ Install with `npm install --save-dev @rattlescript/cli`. Check an existing JavaS
 
 - [Get started](https://bhouston.github.io/rattlescript/docs): Install and check one function
 - [Tutorial](https://bhouston.github.io/rattlescript/docs/tutorial): Find a bug, fix it, strengthen the contract and run in CI
+- [Common functions](https://bhouston.github.io/rattlescript/docs/common-functions): Complete verified examples to copy
 - [Supported JavaScript](https://bhouston.github.io/rattlescript/docs/supported): What works, what is rejected and what to do instead
 - [FAQ](https://bhouston.github.io/rattlescript/docs/faq): Trust, speed, limits and alternatives
 

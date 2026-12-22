@@ -59,13 +59,14 @@ The contract is a comment, so it adds no runtime cost. In an existing file that 
 - The [tutorial](tutorial.md) finds a bug, fixes it, strengthens a weak contract and sets up CI.
 - [Will it work on my code?](supported.md) lists what is supported and what to do about the rest.
 - [Use it with AI agents](ai-agents.md) covers the workflow and has contract patterns to copy.
+- [Common functions](common-functions.md) has complete examples to copy.
 - The [JSDoc guide](jsdoc.md) covers arrays, loops, helpers and TypeScript.
 - [RattleScript modules](rts.md) (`.rts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.
 
-Some guides use `pnpm rts` with files in `examples/`. Those commands run from a [checkout of the repository](https://github.com/bhouston/rattlescript) after `pnpm install` and `pnpm build`. In your own project, use `npx rts`.
+A few guides use `pnpm rts` with files in `examples/`. Those commands run from a [checkout of the repository](https://github.com/bhouston/rattlescript) after `pnpm install` and `pnpm build`. In your own project, use `npx rts`.
 
 ## Before you rely on a result
 
 A verified function meets the contract you wrote, within the checker's model. The contract can still miss something, and the checker itself is not verified. Read [what you still have to trust](verification.md#what-you-still-have-to-trust).
 
-RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), which verifies programs down to executable bytes. RattleScript is an independent project, not affiliated with or endorsed by Anthropic, and has no verified backend. The [comparison](verification.md#how-it-compares-with-rattle) explains the difference.
+RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like language whose verified backend carries proofs from its intermediate representation to x86-64 executables. RattleScript is an independent project, not affiliated with or endorsed by Anthropic, and has no verified backend. The [comparison](verification.md#how-it-compares-with-rattle) explains the difference.
