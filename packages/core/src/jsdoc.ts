@@ -26,6 +26,7 @@ export function annotate(
   isolated: boolean | 'classes' = false,
   float64 = false,
   usage?: MethodFields,
+  packTypes?: ReadonlySet<string>,
 ): Parsed | Diagnostic | undefined {
   if (!isolated && !possibleContract.test(input)) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
@@ -123,6 +124,7 @@ export function annotate(
       float64,
       usage,
       isolated === 'classes',
+      packTypes,
     );
     if ('message' in parsed) return labeled(parsed);
     return { ...parsed, original: (d) => labeled(parsed.original(d)) };

@@ -205,7 +205,14 @@ test('old indices use the input parameter before offset multiplication', async (
   expect((await check(vertex.replace('result === this', 'result[0] === 0'))).verified).toEqual([]);
 });
 
-const interleaved = `class Attribute {
+const interleaved = `class Interleaved {
+  constructor(array, stride) { this.array = array; this.stride = stride; }
+}
+class Attribute {
+  constructor(data) {
+    /** @type {Interleaved} */
+    this.data = data;
+  }
   get array(){return this.data.array;}
   /** @param {number} index
    * @param {number} x
@@ -390,4 +397,8 @@ test('a shape precondition alone cannot certify a buffer update', async () => {
 test('a getter with side effects cannot forward a nested view', async () => {
   const source = interleaved.replace('return this.data.array;', 'this.touch();');
   expect((await check(source)).diagnostics[0]?.message).toContain('Missing receiver field contract');
+  // Without a declared class, the storage could itself be an Attribute.
+  expect((await check(interleaved.replace('/** @type {Interleaved} */', ''))).diagnostics[0]?.message).toContain(
+    'array is an accessor of Attribute',
+  );
 });

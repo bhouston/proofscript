@@ -1,0 +1,395 @@
+import ts from 'typescript';
+import { errorChecks } from './error-budget.js';
+import { jsdocNumericName } from './jsdoc-numeric.js';
+
+// Isolated checks read declarations and ignore the rest of the module. This is
+// only correct while the rest of the module leaves those declarations alone.
+// Collect, by name and regardless of receiver, everything a module may replace
+// after declaring it. A name that is written somewhere is never trusted.
+export type ModuleWrites = {
+  /** Functions, classes and other bindings assigned or declared again. */
+  bindings: Set<string>;
+  /** Property names assigned, deleted or redefined. `*` is a key known only at run time. */
+  properties: Set<string>;
+  /** Property names that may be defined as accessors. `*` is a key known only at run time. */
+  accessors: Set<string>;
+};
+
+// Global values of ES2022. Projections and the solver give several of them a
+// fixed meaning, and a file copied without its imports would find them all.
+const intrinsics = new Set(
+  (
+    'globalThis Infinity NaN undefined eval isFinite isNaN parseFloat parseInt decodeURI decodeURIComponent encodeURI ' +
+    'encodeURIComponent escape unescape Object Function Boolean Symbol Error AggregateError EvalError RangeError ' +
+    'ReferenceError SyntaxError TypeError URIError Number BigInt Math Date String RegExp Array Int8Array Uint8Array ' +
+    'Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array BigInt64Array BigUint64Array Float32Array ' +
+    'Float64Array Map Set WeakMap WeakSet WeakRef FinalizationRegistry ArrayBuffer SharedArrayBuffer DataView Atomics ' +
+    'JSON Promise Reflect Proxy Intl Iterator ReadonlyArray ReadonlyMap ReadonlySet'
+  ).split(' '),
+);
+
+// A name introduced for code: a variable, parameter, import, function or
+// class. Property names and labels introduce none.
+function bindingName(node: ts.Identifier) {
+  const parent = node.parent;
+  return (
+    (ts.isVariableDeclaration(parent) ||
+      ts.isParameter(parent) ||
+      ts.isBindingElement(parent) ||
+      ts.isFunctionDeclaration(parent) ||
+      ts.isFunctionExpression(parent) ||
+      ts.isClassLike(parent) ||
+      ts.isImportClause(parent) ||
+      ts.isNamespaceImport(parent) ||
+      ts.isImportSpecifier(parent)) &&
+    parent.name === node
+  );
+}
+
+function unwrap(node: ts.Expression): ts.Expression {
+  while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node))
+    node = node.expression;
+  return node;
+}
+
+function literalKey(node: ts.Expression) {
+  return ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) ? node.text : undefined;
+}
+
+/** The name of a member, or undefined for a key known only at run time. */
+export function memberKey(name: ts.PropertyName) {
+  return ts.isComputedPropertyName(name) ? literalKey(name.expression) : name.text;
+}
+
+// `this.a = this.a.bind(this)` keeps the method that the class declares.
+function bindsItself(node: ts.BinaryExpression) {
+  const call = node.right;
+  return (
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isPropertyAccessExpression(node.left) &&
+    node.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    ts.isCallExpression(call) &&
+    call.arguments.length === 1 &&
+    call.arguments[0]!.kind === ts.SyntaxKind.ThisKeyword &&
+    call.expression.getText() === 'this.' + node.left.name.text + '.bind'
+  );
+}
+
+// A data descriptor written out in full cannot run code on a read.
+function dataDescriptor(node: ts.Expression | undefined) {
+  return (
+    !!node &&
+    ts.isObjectLiteralExpression(node) &&
+    node.properties.every(
+      (p) =>
+        (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
+        ['value', 'writable', 'enumerable', 'configurable'].includes(memberKey(p.name) ?? ''),
+    )
+  );
+}
+
+// Contract functions that projections expand by name.
+const contractFunctions = new Set(['old', 'implies', ...errorChecks]);
+
+// An array or object literal on the left of an assignment or of `for ... of`.
+function isPattern(node: ts.Node): boolean {
+  const parent = node.parent;
+  if (ts.isBinaryExpression(parent) && parent.left === node)
+    return parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+  if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.initializer === node;
+  return (
+    (ts.isArrayLiteralExpression(parent) ||
+      ts.isObjectLiteralExpression(parent) ||
+      ts.isPropertyAssignment(parent) ||
+      ts.isSpreadAssignment(parent) ||
+      ts.isSpreadElement(parent)) &&
+    isPattern(parent)
+  );
+}
+
+const arrayType = (type: ts.TypeNode | undefined) => !!type && /^[\w.]*Array\b|\[\]$/.test(type.getText());
+
+// Where the values of a name come from, to tell when a write such as
+// `target[key] = value` cannot replace a method. Scopes are not distinguished:
+// a question about a name is answered for every variable and property that has
+// it, and any use that is not understood gives the answer no.
+function origins(file: ts.SourceFile) {
+  const uses = new Map<string, ts.Identifier[]>();
+  // A property can also be written by its quoted name.
+  const quoted = new Set<string>();
+  const index = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) {
+      const list = uses.get(node.text);
+      if (list) list.push(node);
+      else uses.set(node.text, [node]);
+    }
+    if (ts.isStringLiteralLike(node)) quoted.add(node.text);
+    ts.forEachChild(node, index);
+  };
+  index(file);
+
+  type Test = { value(node: ts.Expression): boolean; type(node: ts.TypeNode | undefined): boolean };
+  // Whether every value given to `name` passes the test, and there is one.
+  function every(name: string, test: Test) {
+    if (quoted.has(name)) return false;
+    let found = false;
+    const value = (node: ts.Expression) => {
+      found = true;
+      return test.value(node);
+    };
+    const ok = uses.get(name)!.every((id) => {
+      const parent = id.parent;
+      const place = ts.isPropertyAccessExpression(parent) && parent.name === id ? parent : id;
+      const user = place.parent;
+      if (
+        ts.isBinaryExpression(user) &&
+        user.left === place &&
+        ['=', '+=', '??=', '||=', '&&='].includes(user.operatorToken.getText())
+      )
+        return !isPattern(user) && value(user.right);
+      if (isPattern(place)) return false;
+      if (place !== id) return true;
+      if (ts.isPropertyAssignment(parent) && parent.name === id) return !isPattern(parent) && value(parent.initializer);
+      if (ts.isShorthandPropertyAssignment(parent)) return !isPattern(parent);
+      if (ts.isPropertyDeclaration(parent) && parent.name === id)
+        return !parent.initializer || value(parent.initializer);
+      if (ts.isVariableDeclaration(parent) && parent.name === id) {
+        if (parent.initializer) return value(parent.initializer);
+        const statement = parent.parent.parent;
+        return ts.isVariableStatement(statement) || ts.isForStatement(statement);
+      }
+      if (ts.isParameter(parent) && parent.name === id) {
+        if (parent.initializer && !value(parent.initializer)) return false;
+        if (test.type(parent.type ?? ts.getJSDocType(parent))) return (found = true);
+        return received(parent)?.every(value) ?? false;
+      }
+      return !(
+        ts.isBindingElement(parent) ||
+        ts.isImportClause(parent) ||
+        ts.isImportSpecifier(parent) ||
+        ts.isNamespaceImport(parent) ||
+        ts.isEnumDeclaration(parent) ||
+        ((ts.isFunctionLike(parent) || ts.isClassLike(parent)) && parent.name === id)
+      );
+    });
+    return ok && found;
+  }
+  // The arguments for a parameter of a function that is only ever called by
+  // name in this file, or undefined if other callers are possible.
+  function received(param: ts.ParameterDeclaration): ts.Expression[] | undefined {
+    const fn = param.parent;
+    if (!ts.isFunctionDeclaration(fn) || !fn.name || fn.modifiers || param.dotDotDotToken) return;
+    const values: ts.Expression[] = [];
+    for (const id of uses.get(fn.name.text)!) {
+      if (id === fn.name) continue;
+      const call = id.parent;
+      if (!ts.isCallExpression(call) || call.expression !== id || call.arguments.some(ts.isSpreadElement)) return;
+      const value = call.arguments[fn.parameters.indexOf(param)];
+      if (value) values.push(value);
+    }
+    return values;
+  }
+
+  // A key that is certainly a number, which cannot name a method.
+  function numericKey(node: ts.Expression, seen: ReadonlySet<string> = new Set()): boolean {
+    node = unwrap(node);
+    if (ts.isNumericLiteral(node) || ts.isPostfixUnaryExpression(node)) return true;
+    if (ts.isPrefixUnaryExpression(node)) return node.operator !== ts.SyntaxKind.ExclamationToken;
+    if (ts.isBinaryExpression(node)) {
+      const op = node.operatorToken.getText();
+      if (['-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>'].includes(op)) return true;
+      // Whatever follows it, text that starts with a number is not the name of
+      // a method, short of one that starts with NaN or Infinity.
+      return op === '+' && numericKey(node.left, seen);
+    }
+    if (ts.isCallExpression(node)) return /^Math\.\w+$/.test(node.expression.getText());
+    const name = ts.isIdentifier(node) ? node : ts.isPropertyAccessExpression(node) ? node.name : undefined;
+    if (!name) return false;
+    // A cycle adds no value of its own.
+    if (seen.has(name.text)) return true;
+    const next = new Set([...seen, name.text]);
+    return every(name.text, {
+      value: (value) => numericKey(value, next),
+      type: (type) => type?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(type),
+    });
+  }
+
+  // An object that is certainly not an instance or prototype of a class in
+  // this file: a literal, an array, or a name that only ever holds those.
+  function separate(node: ts.Expression, seen: ReadonlySet<string> = new Set()): boolean {
+    node = unwrap(node);
+    if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node)) return true;
+    if (ts.isNewExpression(node))
+      return (
+        ts.isIdentifier(node.expression) && intrinsics.has(node.expression.text) && node.expression.text !== 'Proxy'
+      );
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      // An array method, provided that this file defines no member of that name.
+      const { name, expression } = node.expression;
+      const called = (id: ts.Identifier) =>
+        ts.isPropertyAccessExpression(id.parent) &&
+        ts.isCallExpression(id.parent.parent) &&
+        id.parent.parent.expression === id.parent;
+      return (
+        ['slice', 'filter', 'map', 'concat'].includes(name.text) &&
+        !quoted.has(name.text) &&
+        uses.get(name.text)!.every(called) &&
+        separate(expression, seen)
+      );
+    }
+    // A function of this file that only returns such objects.
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const { text } = node.expression;
+      const [fn, ...more] = uses.get(text)!.filter((id) => !ts.isCallExpression(id.parent));
+      if (seen.has(text + '()')) return true;
+      return (
+        !!fn &&
+        !more.length &&
+        ts.isFunctionDeclaration(fn.parent) &&
+        !fn.parent.asteriskToken &&
+        returnsOnly(fn.parent.body!, (value) => separate(value, new Set([...seen, text + '()'])))
+      );
+    }
+    const name = ts.isIdentifier(node) ? node : ts.isPropertyAccessExpression(node) ? node.name : undefined;
+    if (!name || ['prototype', '__proto__', 'constructor'].includes(name.text)) return false;
+    if (seen.has(name.text)) return true;
+    const next = new Set([...seen, name.text]);
+    return every(name.text, { value: (value) => separate(value, next), type: arrayType });
+  }
+  return { numericKey, separate };
+}
+
+// Whether every value a body returns satisfies `test`.
+export function returnsOnly(node: ts.Node, test: (value: ts.Expression) => boolean): boolean {
+  if (ts.isReturnStatement(node)) return !node.expression || test(node.expression);
+  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return true;
+  return !ts.forEachChild(node, (child) => !returnsOnly(child, test));
+}
+
+const cache = new WeakMap<ts.SourceFile, ModuleWrites>();
+const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
+
+export function moduleWrites(file: ts.SourceFile): ModuleWrites {
+  const cached = cache.get(file);
+  if (cached) return cached;
+  const writes: ModuleWrites = { bindings: new Set(), properties: new Set(), accessors: new Set() };
+  const declared = new Set<string>();
+  const { numericKey, separate } = origins(file);
+
+  function builtin(node: ts.Expression) {
+    let root = unwrap(node);
+    while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
+    if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text)) throw new Error(shadowed);
+  }
+  function target(node: ts.Expression): void {
+    node = unwrap(node);
+    if (ts.isIdentifier(node)) {
+      if (intrinsics.has(node.text)) throw new Error(shadowed);
+      writes.bindings.add(node.text);
+    } else if (ts.isPropertyAccessExpression(node)) {
+      builtin(node.expression);
+      if (node.expression.getText() === 'globalThis' && intrinsics.has(node.name.text)) throw new Error(shadowed);
+      writes.properties.add(node.name.text);
+      if (node.name.text === '__proto__') define(undefined, undefined);
+    } else if (ts.isElementAccessExpression(node)) {
+      builtin(node.expression);
+      const key = literalKey(node.argumentExpression);
+      if (key === '__proto__') define(undefined, undefined);
+      else if (key !== undefined) writes.properties.add(key);
+      else if (!numericKey(node.argumentExpression) && !separate(node.expression)) writes.properties.add('*');
+    } else if (ts.isArrayLiteralExpression(node)) node.elements.forEach(target);
+    else if (ts.isSpreadElement(node)) target(node.expression);
+    else if (ts.isBinaryExpression(node)) target(node.left);
+    else if (ts.isObjectLiteralExpression(node))
+      for (const p of node.properties) {
+        if (ts.isPropertyAssignment(p)) target(p.initializer);
+        else if (ts.isShorthandPropertyAssignment(p)) target(p.name);
+        else if (ts.isSpreadAssignment(p)) target(p.expression);
+      }
+  }
+  function define(key: string | undefined, descriptor: ts.Expression | undefined) {
+    writes.properties.add(key ?? '*');
+    if (!dataDescriptor(descriptor)) writes.accessors.add(key ?? '*');
+  }
+  // Object.defineProperty and its relatives, whichever object they receive.
+  function reflective(call: ts.CallExpression) {
+    const callee = call.expression;
+    if (!ts.isPropertyAccessExpression(callee)) return;
+    const [object, key, value] = call.arguments;
+    const name = callee.name.text;
+    if (name === '__defineGetter__' || name === '__defineSetter__')
+      return define(object && literalKey(object), undefined);
+    if (!object || !['Object', 'Reflect'].includes(callee.expression.getText())) return;
+    if (['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf', 'set', 'deleteProperty'].includes(name))
+      builtin(object);
+    if (name === 'defineProperty') define(key && literalKey(key), value);
+    else if (name === 'setPrototypeOf') define(undefined, undefined);
+    else if (name === 'set' || name === 'deleteProperty') writes.properties.add((key && literalKey(key)) ?? '*');
+    else if (name === 'defineProperties') {
+      if (!key || !ts.isObjectLiteralExpression(key)) return define(undefined, undefined);
+      for (const p of key.properties)
+        define(p.name && memberKey(p.name), ts.isPropertyAssignment(p) ? p.initializer : undefined);
+    } else if (name === 'assign' && !separate(object))
+      for (const source of call.arguments.slice(1)) {
+        // A clone receives the fields that its original already has.
+        if (source.kind === ts.SyntaxKind.ThisKeyword && /^new this\.constructor\b/.test(object.getText())) continue;
+        if (!ts.isObjectLiteralExpression(source)) writes.properties.add('*');
+        else for (const p of source.properties) writes.properties.add((p.name && memberKey(p.name)) ?? '*');
+      }
+  }
+  function variable(name: ts.BindingName): void {
+    if (ts.isIdentifier(name)) writes.bindings.add(name.text);
+    else for (const item of name.elements) if (ts.isBindingElement(item)) variable(item.name);
+  }
+  function visit(node: ts.Node): void {
+    if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) throw new Error(shadowed);
+    if (
+      ((ts.isFunctionDeclaration(node) && ts.isSourceFile(node.parent)) ||
+        (ts.isImportSpecifier(node) &&
+          node.parent.parent.parent.moduleSpecifier.getText().slice(1, -1) !== '@rattlescript/core')) &&
+      contractFunctions.has(node.name?.text ?? '')
+    )
+      throw new Error(
+        'The name ' + node.name!.text + ' would be confused with the contract function ' + node.name!.text,
+      );
+    if (ts.isBinaryExpression(node)) {
+      const op = node.operatorToken.kind;
+      if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment && !bindsItself(node))
+        target(node.left);
+    }
+    if (
+      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+    )
+      target(node.operand);
+    if (ts.isDeleteExpression(node)) target(node.expression);
+    if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
+      target(node.initializer);
+    if (ts.isCallExpression(node)) {
+      if (node.expression.getText() === 'eval')
+        throw new Error('Direct eval may replace any declaration of the module');
+      reflective(node);
+    }
+    // Scripts allow a second declaration of a function, and a nested one can
+    // be hoisted over it.
+    if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) {
+      if (declared.has(node.name.text)) writes.bindings.add(node.name.text);
+      declared.add(node.name.text);
+    }
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isVariableDeclarationList(node.parent) &&
+      !(node.parent.flags & ts.NodeFlags.BlockScoped)
+    )
+      variable(node.name);
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  cache.set(file, writes);
+  return writes;
+}
+
+/** Whether a set of written names includes `name`, or a key known only at run time. */
+export function mayWrite(names: ReadonlySet<string>, name: string) {
+  return names.has(name) || names.has('*');
+}

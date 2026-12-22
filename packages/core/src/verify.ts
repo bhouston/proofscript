@@ -588,6 +588,18 @@ async function analyze(
   };
   const packs = config.contracts ?? [];
   const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
+  // Types described by a pack, which an isolated projection must not confuse
+  // with a type of the same name in the checked file.
+  let packNames: Set<string> | undefined;
+  const packTypes = () =>
+    (packNames ??= new Set(
+      definitions.flatMap((path) =>
+        ts
+          .createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022)
+          .statements.filter(ts.isInterfaceDeclaration)
+          .map((s) => s.name.text),
+      ),
+    ));
   const host = ts.createCompilerHost(options, true);
   host.fileExists = (path) => {
     const file = resolve(path);
@@ -631,6 +643,7 @@ async function analyze(
         classes ? 'classes' : config.isolated,
         float64,
         fields,
+        packTypes(),
       );
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
       if (!annotated) return path.endsWith('.js') ? withNumericTypes(original) : original;
@@ -838,7 +851,13 @@ async function analyze(
       classRoots.push(file);
       continue;
     }
-    const rewritten = classesAsJavaScript(source);
+    let rewritten;
+    try {
+      rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker);
+    } catch (e) {
+      report.diagnostics.push({ file, line: 1, column: 1, message: (e as Error).message });
+      continue;
+    }
     if ('unsupported' in rewritten) {
       const { line, character } = source.getLineAndCharacterOfPosition(rewritten.unsupported.getStart());
       const message = 'Optional members and parameter properties are unsupported in checked classes';

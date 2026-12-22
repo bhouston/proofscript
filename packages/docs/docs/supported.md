@@ -84,9 +84,9 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Feature                                    | Status      | Notes                                                                                                                    |
 | ------------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------ |
 | Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                 |
-| Getters                                    | Partial     | Simple read-only getters.                                                                                                |
+| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).               |
 | Class invariants                           | Partial     | `@invariant` holds between method calls. [Constructors are not checked](classes.md#check-a-class-in-an-ordinary-module). |
-| `extends`                                  | Partial     | Rejected by default. `--isolated` can check methods of a subclass.                                                       |
+| `extends`                                  | Partial     | Rejected by default. `--isolated` can check a subclass if it can resolve every base class.                               |
 | Private `#fields` and static methods       | Unsupported | `Unsupported method expression: this.#balance`.                                                                          |
 | `throw` in a method                        | Unsupported | `Expected a straight-line method body`. A throwing `default` in a supported `switch` is the exception.                   |
 
