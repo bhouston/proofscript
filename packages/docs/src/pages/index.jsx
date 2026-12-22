@@ -62,7 +62,7 @@ export default function Home() {
             <h1>
               Write a contract in a comment.
               <br />
-              <em>Get the input that breaks it.</em>
+              <em>Get an input that breaks it.</em>
             </h1>
             <p className={styles.lead}>
               RattleScript checks JavaScript and TypeScript against every input your contract permits, within its model.

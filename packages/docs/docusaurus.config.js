@@ -14,7 +14,7 @@ function codeTheme(dark) {
 
 module.exports = {
   title: 'RattleScript',
-  tagline: 'Write a contract in a comment. Get the input that breaks it.',
+  tagline: 'Write a contract in a comment. Get an input that breaks it.',
   favicon: 'img/logo.svg',
   url: 'https://bhouston.github.io',
   baseUrl: '/rattlescript/',
