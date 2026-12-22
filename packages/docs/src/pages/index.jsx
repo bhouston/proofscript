@@ -1,90 +1,253 @@
 import React from 'react';
 import Layout from '@theme/Layout';
+import CodeBlock from '@theme/CodeBlock';
 import Link from '@docusaurus/Link';
 import styles from './index.module.css';
 
+const contract = `/**
+ * @param {bigint} price
+ * @param {bigint} coupon
+ * @param {bigint} credit
+ * @returns {bigint}
+ * @requires coupon >= 0n && coupon <= price
+ * @requires credit >= 0n && credit <= price
+ * @ensures result >= 0n
+ */
+export function amountDue(price, coupon, credit) {
+  return price - coupon - credit;
+}`;
+
+const fix = `export function amountDue(price, coupon, credit) {
+  const due = price - coupon - credit;
+  return due > 0n ? due : 0n;
+}`;
+
+const nativeModule = `export function amountDue(
+  price: bigint,
+  coupon: bigint,
+  credit: bigint,
+): bigint
+  requires coupon >= 0n && coupon <= price;
+  requires credit >= 0n && credit <= price;
+  ensures result >= 0n;
+{
+  const due = price - coupon - credit;
+  return due > 0n ? due : 0n;
+}`;
+
+function Terminal({ label, command, children }) {
+  return (
+    <pre className={styles.terminal} role="region" aria-label={label} tabIndex={0}>
+      <code>
+        <span className={styles.prompt}>$ </span>
+        {command}
+        {'\n'}
+        {children}
+      </code>
+    </pre>
+  );
+}
+
+const rattle = <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>;
+
 export default function Home() {
   return (
-    <Layout description="Check JavaScript and TypeScript contracts in JSDoc or compile verified RattleScript modules.">
-      <main className={styles.hero}>
-        <div className={styles.inner}>
-          <h1>
-            Write a contract.
-            <br />
-            <em>Find the inputs that break it.</em>
-          </h1>
-          <p>
-            RattleScript brings the power of <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a> to
-            JavaScript and TypeScript. Write contracts alongside your code and check them before it runs.
-          </p>
-          <p>
-            Can a coupon make the price negative? State the guarantee in JSDoc or a .rts file and let RattleScript check
-            every permitted input with Z3.
-          </p>
-          <div className={styles.cards}>
-            <section>
-              <h2>JavaScript with JSDoc</h2>
-              <p>Add contracts to existing functions with ordinary comments.</p>
-              <pre>
-                <code>{` * @requires price >= 0n && coupon >= 0n
- * @ensures result >= 0n && result <= price
- * @ensures coupon >= price || result + coupon === price
- * @ensures coupon < price || result === 0n`}</code>
-              </pre>
-              <Link to="/docs/jsdoc">Check JavaScript →</Link>
-            </section>
-            <section>
-              <h2>RattleScript modules (.rts)</h2>
-              <p>Write proof clauses and compile to JavaScript and TypeScript declarations.</p>
-              <pre>
-                <code>{`requires price >= 0n && coupon >= 0n;
-ensures result >= 0n && result <= price;
-ensures coupon >= price || result + coupon === price;
-ensures coupon < price || result === 0n;`}</code>
-              </pre>
-              <Link to="/docs/rts">Build a RattleScript module →</Link>
-            </section>
+    <Layout
+      title="Find the inputs that break your JavaScript"
+      description="Write a contract in a comment on ordinary JavaScript or TypeScript and get the exact input that breaks it. RattleScript is an experimental static verifier that runs locally."
+    >
+      <main className={styles.page}>
+        <section className={styles.hero}>
+          <div className={styles.intro}>
+            <h1>
+              Write a contract in a comment.
+              <br />
+              <em>Get the input that breaks it.</em>
+            </h1>
+            <p className={styles.lead}>
+              RattleScript checks JavaScript and TypeScript against every input your contract permits, within its model,
+              and adds nothing at runtime.
+            </p>
+            <CodeBlock language="bash" className={styles.install}>
+              npm install --save-dev @rattlescript/cli
+            </CodeBlock>
+            <div className={styles.actions}>
+              <Link className="button button--primary button--lg" to="/playground">
+                Try it in the browser
+              </Link>
+              <Link className="button button--outline button--primary button--lg" to="/docs/tutorial">
+                Follow the tutorial
+              </Link>
+            </div>
+            <p className={styles.status}>
+              Experimental. Covers <Link to="/docs/supported">a subset of the language</Link>. Runs locally with the Z3
+              solver.
+            </p>
           </div>
-          <Link className="button button--primary button--lg" to="/docs">
-            Try both examples
-          </Link>
-          <section className={styles.comparison} aria-labelledby="comparison">
-            <h2 id="comparison">How RattleScript compares</h2>
-            <table aria-labelledby="comparison" tabIndex={0}>
+          <div className={styles.demo}>
+            <CodeBlock language="js" title="checkout.js" metastring="{8}">
+              {contract}
+            </CodeBlock>
+            <Terminal label="Failing check" command="npx rts check checkout.js">
+              <span className={styles.fail}>checkout.js:8:13{'  '}Postcondition failed</span>
+              {'\n  Counterexample  '}
+              <strong>price = 1, coupon = 1, credit = 1, $result = -1</strong>
+              {'\n0 verified, 1 diagnostics'}
+            </Terminal>
+            <p className={styles.caption}>
+              The coupon and the credit are each valid alone. Used together, the shop owes the customer.
+            </p>
+          </div>
+        </section>
+
+        <section aria-labelledby="entry-points">
+          <h2 id="entry-points">Two ways to write a contract</h2>
+          <div className={styles.columns}>
+            <div>
+              <h3>JSDoc, on the code you have</h3>
+              <p>
+                Add <code>@requires</code> and <code>@ensures</code> to an existing function. There is nothing to import
+                and no build step. Here is the fix, under the same comment:
+              </p>
+              <CodeBlock language="js" title="checkout.js">
+                {fix}
+              </CodeBlock>
+              <Terminal label="Passing check" command="npx rts check checkout.js">
+                <span className={styles.pass}>✓ amountDue</span>
+                {
+                  '\n  2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64\n1 verified, 0 diagnostics'
+                }
+              </Terminal>
+              <Link to="/docs/jsdoc">Check JavaScript and TypeScript</Link>
+            </div>
+            <div>
+              <h3>.rts modules, for new code</h3>
+              <p>
+                Write contracts as part of the function signature. <code>npx rts build checkout.rts</code> checks them,
+                then emits plain JavaScript and a <code>.d.ts</code> file.
+              </p>
+              <CodeBlock language="ts" title="checkout.rts">
+                {nativeModule}
+              </CodeBlock>
+              <Link to="/docs/rts">Write a RattleScript module</Link>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="difference">
+          <h2 id="difference">What types and tests miss here</h2>
+          <dl className={styles.difference}>
+            <div>
+              <dt>Types</dt>
+              <dd>
+                <code>amountDue</code> returns a <code>bigint</code>. So is <code>-1n</code>. The type is right and the
+                total is wrong.
+              </dd>
+            </div>
+            <div>
+              <dt>Tests</dt>
+              <dd>
+                <code>amountDue(100n, 10n, 20n)</code> returns <code>70n</code>, as expected. The bug stays hidden until
+                someone thinks to try a large coupon with a large credit.
+              </dd>
+            </div>
+            <div>
+              <dt>Contracts</dt>
+              <dd>
+                <code>result &gt;= 0n</code> covers every permitted price, coupon and credit. The solver looks for one
+                that breaks it.
+              </dd>
+            </div>
+          </dl>
+          <p>
+            Keep your types and tests. A contract is also short enough to review when an AI wrote the function under it.{' '}
+            <Link to="/docs/ai-agents">Use RattleScript with coding agents</Link>
+          </p>
+        </section>
+
+        <section aria-labelledby="case-studies">
+          <h2 id="case-studies">Case studies</h2>
+          <div className={styles.columns}>
+            <div>
+              <h3>
+                <Link to="/docs/case-studies/threejs">Three.js: a midpoint in the wrong place</Link>
+              </h3>
+              <p>
+                Take a line from 1 to 5 and store its midpoint in its own start point. In Three.js r188,{' '}
+                <code>line.at(0.5, line.start)</code> gives 4. The midpoint is 3. Running the code exposed it, and the
+                solver then confirmed it from a contract.
+              </p>
+            </div>
+            <div>
+              <h3>
+                <Link to="/docs/case-studies/checkout">Checkout: money that has to add up</Link>
+              </h3>
+              <p>Contracts for the small pricing functions where an edge case costs real money.</p>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="limits">
+          <h2 id="limits">What it does not do</h2>
+          <ul className={styles.limits}>
+            <li>
+              <strong>It does not prove your program correct.</strong> It checks the contracts you wrote and built-in
+              safety rules such as array bounds. A weak contract can pass on wrong code.
+            </li>
+            <li>
+              <strong>It does not cover all of JavaScript.</strong> Unsupported code and inconclusive solver answers
+              fail the check. <Link to="/docs/supported">See what is supported</Link>
+            </li>
+            <li>
+              <strong>It does not guard your callers at runtime.</strong> JSDoc contracts are comments, so validate
+              outside input yourself.
+            </li>
+            <li>
+              <strong>It does not verify itself.</strong> You trust the translator, Z3, the JavaScript emitter and the
+              runtime. <Link to="/docs/verification#what-you-still-have-to-trust">Read the trust assumptions</Link>
+            </li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="comparison">
+          <h2 id="comparison">How it compares</h2>
+          <p>
+            RattleScript is inspired by {rattle}, a research preview of a Rust-like language verified down to the
+            executable’s bytes. RattleScript has no verified backend. It is an independent project, not affiliated with
+            or endorsed by Anthropic.
+          </p>
+          <div className={styles.tableWrap} role="region" aria-labelledby="comparison" tabIndex={0}>
+            <table>
               <thead>
                 <tr>
                   <th scope="col">Project</th>
-                  <th scope="col">How you specify behavior</th>
-                  <th scope="col">Example use</th>
+                  <th scope="col">You write</th>
+                  <th scope="col">What sets it apart</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">
-                    <Link to="/docs/verification">RattleScript</Link>
-                  </th>
+                  <th scope="row">RattleScript</th>
                   <td>
-                    JSDoc or imported helpers in JavaScript and TypeScript, or native <code>.rts</code> clauses
+                    JSDoc tags on JS and TS, or <code>.rts</code> modules
                   </td>
                   <td>
-                    Prove a discount stays in bounds, then ship JavaScript with optional checks on exported functions.
+                    Models <code>number</code> as binary64 floating point by default, with opt-in safe integers.
                   </td>
                 </tr>
                 <tr>
-                  <th scope="row">
-                    <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>
-                  </th>
-                  <td>Dependent types and proofs in a Rust-like language</td>
-                  <td>Carry correctness guarantees through a verified compiler backend to native machine code.</td>
+                  <th scope="row">{rattle}</th>
+                  <td>Contracts and proofs in a Rust-like, dependently typed language</td>
+                  <td>Its verified backend carries proofs through to x86-64 Linux executables.</td>
                 </tr>
                 <tr>
                   <th scope="row">
-                    <a href="https://github.com/theoremts/theorem">TheoremTS</a>
+                    <a href="https://github.com/theoremts/theorem">Theorem</a>
                   </th>
                   <td>
-                    TypeScript calls to <code>requires</code> and <code>ensures</code>
+                    <code>requires()</code> and <code>ensures()</code> calls in TypeScript
                   </td>
-                  <td>Turn an input that breaks a contract into a regression test for Node.js.</td>
+                  <td>Also scans unannotated code for risks and suggests contracts.</td>
                 </tr>
                 <tr>
                   <th scope="row">
@@ -93,20 +256,20 @@ ensures coupon < price || result === 0n;`}</code>
                   <td>
                     JSDoc <code>@pre</code> and <code>@post</code> tags on pure TypeScript functions
                   </td>
-                  <td>Verify functions during a Bun build and keep runtime checks at public entry points.</td>
+                  <td>A small proof kernel checks each result. Bun plugin, safe integers only.</td>
                 </tr>
                 <tr>
                   <th scope="row">
                     <a href="https://github.com/UCSD-PL/refscript">RefScript</a>
                   </th>
-                  <td>TypeScript types refined with logical conditions</td>
-                  <td>Express that an index is valid for a particular array and infer bounds inside a loop.</td>
+                  <td>Refinement types in TypeScript</td>
+                  <td>A research checker behind a PLDI 2016 paper. Last updated in 2019.</td>
                 </tr>
               </tbody>
             </table>
-            <Link to="/docs/verification#how-it-compares-with-rattle">Compare RattleScript and Rattle in detail →</Link>
-          </section>
-        </div>
+          </div>
+          <Link to="/docs/verification#how-it-compares-with-rattle">Compare RattleScript and Rattle in detail</Link>
+        </section>
       </main>
     </Layout>
   );
