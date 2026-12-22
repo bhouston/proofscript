@@ -2165,7 +2165,7 @@ export function lower(
         const numericPolicy = numericDefaults(
           node,
           checker,
-          float64 || !!external,
+          float64,
           // A library cannot know the mode of this run, so its plain number is any number.
           external
             ? true

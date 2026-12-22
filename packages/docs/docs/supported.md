@@ -15,17 +15,18 @@ See [common functions](common-functions.md) for complete examples that verify as
 
 The difference matters. One `async` function that calls `fetch` can stop a default check from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
-|                                       | Default                                 | `--isolated`                                                               |
-| ------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------- |
-| Files                                 | `.js`, `.ts`, `.rts`                    | `.js`                                                                      |
-| What is checked                       | Every function in the file              | Only functions and methods with contracts                                  |
-| Unsupported or untyped code elsewhere | Reported, and can reject the whole file | Ignored                                                                    |
-| Calling helpers in the same file      | Yes                                     | From a function, only if the helper has a contract                         |
-| Calling imported helpers              | Yes, by named relative import           | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
-| Array parameters                      | Yes                                     | Only in functions, and not with `--float64`                                |
-| `invariant(...)` for loops            | Yes                                     | No. Simple loops work without one                                          |
-| `--gen-tests`                         | Exported functions                      | Exported class methods                                                     |
-| Solver time per query                 | 3 seconds                               | 10 seconds                                                                 |
+|                                       | Default                                                           | `--isolated`                                                               |
+| ------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Files                                 | `.js`, `.ts`, `.rts`                                              | `.js`                                                                      |
+| What is checked                       | Every function in the file                                        | Only functions and methods with contracts                                  |
+| Unsupported or untyped code elsewhere | Reported, and can reject the whole file                           | Ignored                                                                    |
+| Calling helpers in the same file      | Yes                                                               | From a function, only if the helper has a contract                         |
+| Calling imported helpers              | Yes, by named relative import                                     | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
+| Calling functions of a package        | Yes, if they have [contracts](contracts.md#contracts-of-packages) | No                                                                         |
+| Array parameters                      | Yes                                                               | Only in functions, and not with `--float64`                                |
+| `invariant(...)` for loops            | Yes                                                               | No. Simple loops work without one                                          |
+| `--gen-tests`                         | Exported functions                                                | Exported class methods                                                     |
+| Solver time per query                 | 3 seconds                                                         | 10 seconds                                                                 |
 
 `.mjs`, `.cjs` and `.jsx` files are not accepted in either mode.
 
@@ -78,6 +79,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
 | Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |
 | `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Add `--contracts es` for `sqrt` and `sin`. Not `pow` or `random`.  |
+| Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
 | Bitwise operators                   | Partial     | `&` with a literal mask, `>>` and `>>>` by a literal count. Others work only in some [class methods](classes.md) in isolated mode.    |

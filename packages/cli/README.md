@@ -55,14 +55,16 @@ npx rts check --isolated file.js       # check only the annotated functions in a
 npx rts check --watch file.js          # check again whenever a file changes
 npx rts check --format github file.js  # also annotate failures in GitHub Actions
 npx rts check --json file.js           # print the report as JSON
-npx rts build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files to build/
+npx rts build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files with its contracts to build/
 ```
 
 The exit code is 0 when everything passes, 1 for a failed, unsupported or inconclusive check, and 2 for a usage or configuration error. `build` writes nothing if a check fails.
 
 Use `@requires` for what callers must provide and `@ensures` for what the function guarantees. The [JSDoc guide](https://bhouston.github.io/rattlescript/docs/jsdoc) covers loops, arrays and TypeScript. The [`.rts` guide](https://bhouston.github.io/rattlescript/docs/rts) covers modules that compile to JavaScript.
 
-General async code, most mutation of shared objects and arbitrary library calls are not supported. Read [what is supported](https://bhouston.github.io/rattlescript/docs/supported) before starting on a large file.
+Calls to a package are checked against the JSDoc contracts in its type declarations. `rts build` writes these contracts for your own modules. See [library contracts](https://bhouston.github.io/rattlescript/docs/contracts).
+
+General async code, most mutation of shared objects and calls to libraries without contracts are not supported. Read [what is supported](https://bhouston.github.io/rattlescript/docs/supported) before starting on a large file.
 
 To call the verifier from Node.js, use [`@rattlescript/core`](https://www.npmjs.com/package/@rattlescript/core).
 

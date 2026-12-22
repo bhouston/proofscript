@@ -294,6 +294,13 @@ export function pick(s: Sample, p: Pair, small: Small, n: number): int
     };
     expect(await consumer('1')).toEqual([]);
     expect(await consumer('1.5')).toEqual([expect.stringMatching(/int/)]);
+    const own = join(dir, 'own.ts');
+    writeFileSync(
+      own,
+      `import type { Sample } from 'built/${name}.js';\nimport type { int } from '@rattlescript/core';
+export function f(s: Sample): int { return s.count; }`,
+    );
+    expect((await verify([own])).verified).toEqual(['f']);
   });
 
   test.each(['safe-integer', 'float64'] as const)('a %s build, read in the default mode', async (numericMode) => {

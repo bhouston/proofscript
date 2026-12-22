@@ -83,7 +83,9 @@ describe('contracts at a call', () => {
     });
     const report = await verify([join(dir, 'main.ts')], { requirePostconditions: true });
     expect(report).toEqual({ verified: ['f'], diagnostics: [] });
-    const { review } = await reviewContracts([join(dir, 'main.ts')]);
+    const { review } = await reviewContracts([
+      join(project({ 'acme/index.d.ts': half, 'main.ts': caller() }), 'main.ts'),
+    ]);
     expect(new Set(review.map((r) => r.name))).toEqual(new Set(['f']));
   });
 
@@ -307,6 +309,7 @@ describe('unreadable contracts are errors', () => {
     ['@ensures true\n * @param {int} x', "type 'bigint' is not assignable"],
     ['@ensures true\n * @param {bigint} x\n * @param {int} x', 'Cannot match @param {int}'],
     ['@ensures true\n * @param {(int} x', 'Expected a TypeScript type'],
+    ['@ensures true\n * @param {string} x', 'not assignable to type'],
     ['@ensures true\n * @param {Object} x\n * @param {int} x.y', 'Write numeric types'],
     ['@ensures true\n * @param {Object} x\n * @param {string} x.y', 'Nested @param'],
   ])('%s', async (doc, message) => {
@@ -315,11 +318,17 @@ describe('unreadable contracts are errors', () => {
   test.each([
     ['a tag in a detached comment', `/** @requires x > 0n */\n${typed('@ensures true')}`],
     ['a tag after the declaration', `${typed('@ensures true')} /** @requires x > 0n */`],
+    [
+      'a tag after the declaration before',
+      `export declare function other(): void; /** @requires x > 0n */\n${typed('')}`,
+    ],
     ['a numeric type after the declaration', `${typed('@ensures true')} /** @param {int} x */`],
     ['a numeric type in a detached comment', `;/** @param {int} x */\n${typed('@ensures true')}`],
     ['a tag in an ordinary comment', `// @requires x > 0n\n${typed('@ensures true')}`],
   ])('%s', async (_, declaration) => {
-    expect(await run(declaration)).toMatch(/Expected a contract tag|ordinary comment|Write numeric types/);
+    expect(await run(declaration)).toMatch(
+      /Expected a contract tag|it has no contract|ordinary comment|Write numeric types/,
+    );
   });
   test('a suppression comment does not hide a type error', async () => {
     expect(await run('// @ts-nocheck\n' + typed('@requires y > 0n'))).toContain("Cannot find name 'y'");
@@ -484,7 +493,7 @@ describe('a contract on checked code is never trusted', () => {
   });
   test('an ambient module cannot describe the checked package or hide source code', async () => {
     const include = '/// <reference path="./own.d.ts" />\n';
-    const ambient = (name: string) => `declare module '${name}' { ${lie.replace('export declare ', '')} }`;
+    const ambient = (name: string) => `declare module '${name}' {\n${lie.replace('export declare ', '')} }`;
     await rejected(
       { 'own.d.ts': ambient('shop'), 'main.ts': include + main('shop') },
       'this is the package being checked',
@@ -496,6 +505,15 @@ describe('a contract on checked code is never trusted', () => {
       'main.ts': include + main('acme'),
     };
     await rejected(files, 'it hides the source code');
+    // Checked JavaScript, in a package without a name.
+    const js = {
+      'acme/package.json': '{"main":"./index.js"}',
+      'acme/index.js': source.replaceAll(': bigint', '').replace('/**', '/** @param {bigint} x\n @returns {bigint}\n'),
+      'own.d.ts': ambient('acme'),
+      'main.ts': include + main('acme'),
+    };
+    await rejected(js, 'it hides the source code', ['main.ts', 'node_modules/acme/index.js']);
+    expect(await check(js)).toMatchObject({ verified: ['f'], messages: [] });
     await rejected(
       { 'own.d.ts': ambient('./next.js'), 'next.ts': source, 'main.ts': include + main('./next.js') },
       'Postcondition failed',
