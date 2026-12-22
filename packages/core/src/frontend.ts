@@ -56,7 +56,9 @@ import type {
   Stmt,
   StringMethod,
 } from './ir.js';
+import type { TrustedDeclaration } from './assumptions.js';
 import { contractPack, type Libraries } from './library.js';
+import { importProblem, type LibraryImport, type LibraryImports } from './library-imports.js';
 import ts from 'typescript';
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -133,6 +135,8 @@ function stringType(type: ts.Type): boolean {
 export interface Signature {
   policy: Policy;
   returnsVoid: boolean;
+  // Set for a function of a package. Its declaration has a contract and no code.
+  trusted?: TrustedDeclaration;
   preconditions: number;
   declaration: CheckedFunction;
   fn: Fn;
@@ -229,6 +233,7 @@ function lowerBody(
   checker: ts.TypeChecker,
   libs: Libraries,
   constants: Constants,
+  externals: Map<ts.Node, LibraryImport> = new Map(),
 ) {
   const { declaration, fn, objects, returnsVoid, policy } = signature;
   const { mixed, floating: float64 } = policy;
@@ -1161,7 +1166,8 @@ function lowerBody(
         quantified = saved;
         return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: param.text, lower: start, upper, body } };
       }
-      const name = node.expression.text;
+      const callee = resolveSymbol(node.expression, checker)?.declarations ?? [];
+      const name = externals.get(callee[0]!)?.trusted.name ?? node.expression.text;
       if (
         fn.callback === name &&
         checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0]
@@ -1183,10 +1189,7 @@ function lowerBody(
         };
       }
       const target = signatures.get(name);
-      if (
-        !target ||
-        !resolveSymbol(node.expression, checker)?.declarations?.includes(functionBinding(target.declaration))
-      )
+      if (!target || !callee.includes(functionBinding(target.declaration)))
         return fail(node, 'Only direct calls to verified functions are supported');
       if (target.fn.lemma) {
         if (!lemmaStatement) fail(node, 'Call a lemma only as a standalone proof statement');
@@ -2007,6 +2010,8 @@ function lowerBody(
       }
     }
     inContract = false;
+    // The rest of the body only checks the types in the tags.
+    if (fn.trusted) break;
     fn.body.push(...statement(node, locals));
   }
   // The engine checks direct induction for lemmas and executable functions alike.
@@ -2032,6 +2037,7 @@ export function lower(
   // so a top-level function with a readonly array needs mixed mode. Projected
   // methods, whose names contain $, keep float64 mode.
   forceMixed: boolean | 'arrays' = false,
+  library?: LibraryImports,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -2046,13 +2052,18 @@ export function lower(
   const unsupported = new Set<string>();
   let fatal = false;
   let owner: string | undefined;
-  function attempt(action: () => void) {
+  function attempt(action: () => void, external?: LibraryImport) {
     owner = undefined;
     try {
       action();
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
-      diagnostics.push({ ...location(e.node), message: e.message });
+      // The author of the project can act on the import, not on the library.
+      diagnostics.push(
+        external
+          ? { ...location(external.specifier), message: importProblem(external.specifier, e.message, e.node) }
+          : { ...location(e.node), message: e.message },
+      );
       if (owner === undefined) fatal = true;
       else if (owner) unsupported.add(owner);
     }
@@ -2070,19 +2081,44 @@ export function lower(
   for (const file of sources)
     for (const node of file.statements)
       if (ts.isVariableStatement(node)) attempt(() => constant(node, checker, constants, attempt));
-  for (const file of sources)
-    for (const item of declarations(file))
+  // Imported functions, collected from the sources and then read like their functions.
+  const externals = new Map<ts.Node, LibraryImport>();
+  const files = new Set(sources);
+  const used = (file: ts.SourceFile) =>
+    sources.includes(file)
+      ? declarations(file)
+      : [...externals.values()].map((e) => e.declaration).filter((d) => d.getSourceFile() === file);
+  for (const file of files)
+    for (const item of used(file)) {
+      const external = externals.get(item);
       attempt(() => {
         const node = ts.isVariableDeclaration(item) ? item.initializer : item;
         if (inertArrowBinding(item)) {
           owner = item.name.text;
           if (!arrowBinding(item)) fail(item, 'Unsupported top-level arrow declaration');
-        } else if (ts.isFunctionDeclaration(node) && node.name) owner = node.name.text;
+        } else if (ts.isFunctionDeclaration(node) && node.name) owner = external?.trusted.name ?? node.name.text;
         if (ts.isTypeAliasDeclaration(node) && refinement(file, node.name.text)) {
           aliases.push(node);
           return;
         }
-        if (ts.isImportDeclaration(node)) return checkImport(node, sources, checker);
+        if (ts.isImportDeclaration(node)) {
+          for (const specifier of checkImport(node, sources, checker, library))
+            attempt(() => {
+              owner = '';
+              let found: LibraryImport;
+              try {
+                found = library!.contract(specifier);
+              } catch (e) {
+                return fail(specifier, (e as Error).message);
+              }
+              const { declaration, trusted } = found;
+              if (externals.has(declaration)) return;
+              while ([...externals.values()].some((e) => e.trusted.name === trusted.name)) trusted.name += "'";
+              externals.set(declaration, found);
+              files.add(declaration.getSourceFile());
+            });
+          return;
+        }
         // The isolated method checker verifies these classes in a separate pass.
         if (contractClass(node) && /(?<!\.rts)\.[jt]s$/.test(file.fileName)) {
           classes = true;
@@ -2095,7 +2131,10 @@ export function lower(
           (ts.isFunctionDeclaration(node) && !node.name) ||
           !node.body ||
           node.asteriskToken ||
-          node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword)
+          (!external &&
+            node.modifiers?.some(
+              (m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword,
+            ))
         ) {
           return fail(
             node,
@@ -2106,7 +2145,7 @@ export function lower(
               : 'Unsupported top-level statement. Expected a named synchronous function, named import or const',
           );
         }
-        const name = ts.isVariableDeclaration(item) ? item.name.text : node.name!.text;
+        const name = external?.trusted.name ?? (ts.isVariableDeclaration(item) ? item.name.text : node.name!.text);
         if (signatures.has(name)) fail(node, 'Duplicate function');
         owner = name;
         const objects: Libraries = new Map();
@@ -2120,12 +2159,15 @@ export function lower(
         const numericPolicy = numericDefaults(
           node,
           checker,
-          float64,
-          forceMixed === 'arrays'
-            ? !name.includes('$') &&
+          float64 || !!external,
+          // A library cannot know the mode of this run, so its plain number is any number.
+          external
+            ? true
+            : forceMixed === 'arrays'
+              ? !name.includes('$') &&
                 (node.parameters.some((p) => array(p.type ?? ts.getJSDocType(p), 'parameter')) ||
                   array(node.type ?? ts.getJSDocReturnType(node)))
-            : forceMixed,
+              : forceMixed,
         );
         const names = new Set<string>();
         for (const param of node.parameters) {
@@ -2148,7 +2190,13 @@ export function lower(
           const type = param.type ?? ts.getJSDocType(param);
           if (callbackContext && param === node.parameters[2]) continue;
           if (increasingCallback(param.type, checker, !!callbackContext)) {
-            if (ts.isArrowFunction(node) || node.modifiers?.length || proofOnly(node) || param !== node.parameters[0])
+            if (
+              external ||
+              ts.isArrowFunction(node) ||
+              node.modifiers?.length ||
+              proofOnly(node) ||
+              param !== node.parameters[0]
+            )
               fail(
                 param,
                 (callbackContext ? 'GrowingStep' : 'IncreasingBigInt') +
@@ -2224,6 +2272,7 @@ export function lower(
           declaration: node,
           policy: numericPolicy,
           returnsVoid,
+          ...(external && { trusted: external.trusted }),
           preconditions: 0,
           objects,
           fn: {
@@ -2233,6 +2282,7 @@ export function lower(
             ...(callback && { callback }),
             ...(callbackContext && { callbackContext }),
             lemma,
+            ...(external && { trusted: true }),
             spec: proofOnly(node) && !lemma,
             loc: location(node),
             name,
@@ -2243,7 +2293,8 @@ export function lower(
             body: [],
           },
         });
-      });
+      }, external);
+    }
   for (const alias of aliases)
     attempt(() => {
       const file = alias.getSourceFile();
@@ -2275,8 +2326,8 @@ export function lower(
   for (const entry of signatures.values())
     attempt(() => {
       owner = entry.fn.name;
-      lowerBody(entry, signatures, checker, libs, constants);
-    });
+      lowerBody(entry, signatures, checker, libs, constants, externals);
+    }, externals.get(entry.declaration));
   if (sources[0] && !signatures.size && !diagnostics.length && !classes)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
   return {

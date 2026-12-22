@@ -1,0 +1,284 @@
+import { basename, dirname, join, relative } from 'node:path';
+import ts from 'typescript';
+import type { TrustedDeclaration } from './assumptions.js';
+import { annotate, contractImports, declaredNames } from './jsdoc.js';
+import { knownNumericType } from './jsdoc-numeric.js';
+import { resolveSymbol } from './module-scope.js';
+
+// Contracts of external libraries. TypeScript resolves the package and its
+// declaration files. This module gives each declared function a body made of
+// contract calls, so that lowering reads it like a function of the project.
+
+interface LibraryFunction {
+  /** The declaration as the library wrote it. */
+  original: ts.FunctionDeclaration;
+  contract: boolean;
+  problem?: string;
+}
+const library = new WeakMap<ts.Node, LibraryFunction>();
+
+const numericWord = /\b(?:int|float32|float64|uint8|uint32|NonNegativeInteger|FiniteNumber|NormalizedFloat)\b/g;
+const numeric = (text: string) => text.search(numericWord) >= 0;
+const contractWord = /@\w*(?:req|ens|decr|inv)/i;
+
+interface Edit {
+  start: number;
+  end: number;
+  text: string;
+}
+
+// `declare module 'acme' { ... }`, which describes a package from any script file.
+const ambient = (node: ts.Node): node is ts.ModuleDeclaration & { body: ts.ModuleBlock } =>
+  ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name) && !!node.body && ts.isModuleBlock(node.body);
+
+// Every function that a module of this file can export, including through a namespace.
+function functions(source: ts.SourceFile) {
+  const found: ts.FunctionDeclaration[] = [];
+  function visit(statements: readonly ts.Statement[]) {
+    for (const node of statements) {
+      if (ts.isFunctionDeclaration(node)) found.push(node);
+      if (ts.isModuleDeclaration(node) && node.body && ts.isModuleBlock(node.body)) visit(node.body.statements);
+    }
+  }
+  visit(ts.isExternalModule(source) ? source.statements : source.statements.filter(ambient));
+  return found;
+}
+
+const oneLine = (text: string) => text.replace(/\s*\r?\n[\s*]*/g, ' ');
+
+// A type in JSDoc can say more than the declared type, as in `@param {int} x`
+// on a number. TypeScript ignores it, so check that the two agree.
+function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
+  const seen = new Set<ts.Node>();
+  let checks = '';
+  for (const p of node.parameters)
+    if (numeric(node.getSourceFile().text.slice(p.pos, p.getStart())))
+      throw new Error('Write the numeric type of ' + p.name.getText() + ' in a @param tag');
+  for (const tag of node.getChildren().flatMap((child) => (ts.isJSDoc(child) ? [...(child.tags ?? [])] : []))) {
+    if ((!ts.isJSDocParameterTag(tag) && !ts.isJSDocReturnTag(tag)) || !tag.typeExpression) continue;
+    const { typeExpression } = tag;
+    if (ts.isJSDocTypeLiteral(typeExpression.type)) throw new Error('Nested @param tags are unsupported');
+    const text = oneLine(typeExpression.getText().slice(1, -1).trim());
+    const target = ts.isJSDocParameterTag(tag)
+      ? node.parameters.find((p) => p.name.getText() === tag.name.getText())
+      : node;
+    if (!target?.type || seen.has(target)) {
+      if (numeric(tag.getText())) throw new Error('Cannot match @' + tag.tagName.text + ' {' + text + '} to a type');
+      continue;
+    }
+    seen.add(target);
+    const declared = target.type.getText();
+    checks += `((value: ${oneLine(declared)}): ${text} => value);((value: ${text}): ${oneLine(declared)} => value);`;
+    if (text === oneLine(declared)) continue;
+    if (numeric(declared)) {
+      if (numeric(text)) throw new Error('The types {' + text + '} and ' + oneLine(declared) + ' differ');
+    } else if (numeric(text) || target.type.kind === ts.SyntaxKind.NumberKeyword)
+      edits.push({ start: target.type.getStart(), end: target.type.end, text });
+  }
+  return checks;
+}
+
+function contractBody(node: ts.FunctionDeclaration, edits: Edit[]): string | undefined {
+  const { text } = node.getSourceFile();
+  // A comment after the declaration on its line belongs to it as well. One on
+  // the line before does not, and the semicolon keeps it apart.
+  const end = ts.getTrailingCommentRanges(text, node.end)?.at(-1)?.end ?? node.end;
+  const at = text[node.end - 1] === ';' ? node.end - 1 : node.end;
+  const head = (node.pos ? ';' : '') + text.slice(node.pos, at) + '{';
+  const chunk = head + '}' + text.slice(node.end, end);
+  if (!contractWord.test(chunk)) return;
+  const parsed = annotate('library.ts', chunk);
+  if (!parsed) return;
+  if ('message' in parsed) throw new Error(parsed.message);
+  const added = parsed.text.lastIndexOf('\nimport { ') - chunk.length;
+  const calls = parsed.text.slice(head.length, head.length + added);
+  const checks = documentedTypes(node, edits);
+  edits.push({ start: at, end: node.end, text: '{' + calls + checks + 'throw 0;}' });
+  return calls;
+}
+
+/** Turn the contract tags of a declaration file into the calls that lowering reads. */
+export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTarget | ts.CreateSourceFileOptions) {
+  // A library cannot switch off the checks of its contracts or pass its globals off as built in.
+  const text = source.text
+    .replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_')
+    .replace(/no-default-lib/g, 'no_default_lib');
+  if (!numeric(text) && !contractWord.test(text) && text === source.text) return source;
+  const original = ts.createSourceFile(source.fileName, text, options, true);
+  const edits: Edit[] = [];
+  const found: LibraryFunction[] = [];
+  for (const node of functions(original)) {
+    const entry: LibraryFunction = { original: node, contract: false };
+    found.push(entry);
+    const own: Edit[] = [];
+    try {
+      const calls = contractBody(node, own);
+      entry.contract = !!calls && /\b__rattlescript_js_(?:requires|ensures)\(/.test(calls);
+      edits.push(...own);
+    } catch (e) {
+      entry.problem = (e as Error).message;
+    }
+  }
+  // `/** @type {int} */ readonly count: number` in a record.
+  (function fields(node: ts.Node) {
+    const tag = ts.isPropertySignature(node) && node.type && ts.getJSDocTypeTag(node);
+    if (tag && numeric(tag.typeExpression.getText())) {
+      const { type } = node as ts.PropertySignature & { type: ts.TypeNode };
+      const name = tag.typeExpression.type.getText();
+      const plain = type.kind === ts.SyntaxKind.NumberKeyword;
+      if (type.getText() !== name && !edits.some((e) => e.start <= type.pos && type.end <= e.end))
+        // No record can have a field of type never, so a mismatch is reported where the record is used.
+        edits.push({ start: type.getStart(), end: type.end, text: plain && knownNumericType(name) ? name : 'never' });
+    }
+    ts.forEachChild(node, fields);
+  })(original);
+  // The end of a module is the only place for its import that moves no line.
+  const add = (end: number, statements: ts.NodeArray<ts.Statement>[]) => {
+    const names = new Set(statements.flatMap((list) => list.flatMap((s) => [...declaredNames(s)])));
+    const types = [...new Set(text.match(numericWord))].filter((name) => !names.has(name));
+    const imports = [...types.map((name) => 'type ' + name), contractImports((name) => names.has(name))].join(', ');
+    const line = end === original.end ? '\n' : ' ';
+    edits.push({ start: end, end, text: `${line}import { ${imports} } from '@rattlescript/core';` });
+  };
+  if (ts.isExternalModule(original)) add(original.end, [original.statements]);
+  for (const node of original.statements)
+    if (ambient(node)) add(node.body.end - 1, [node.body.statements, original.statements]);
+  let output = '';
+  let cursor = 0;
+  for (const edit of edits.toSorted((a, b) => a.start - b.start)) {
+    output += text.slice(cursor, edit.start) + edit.text;
+    cursor = edit.end;
+  }
+  const result = ts.createSourceFile(source.fileName, output + text.slice(cursor), options, true);
+  functions(result).forEach((node, i) => library.set(node, found[i]!));
+  return result;
+}
+
+/** A function of a package that a checked file imports. */
+export interface LibraryImport {
+  specifier: ts.ImportSpecifier;
+  declaration: ts.FunctionDeclaration;
+  trusted: TrustedDeclaration;
+}
+
+interface Owner {
+  dir: string;
+  name?: string;
+  version?: string;
+}
+
+// The package that a file belongs to. A package.json without a name only sets
+// options for its folder, as in dist/esm.
+function owner(file: string): Owner {
+  for (let dir = dirname(ts.sys.realpath!(file)); ; dir = dirname(dir)) {
+    let manifest: Partial<Owner> = {};
+    try {
+      manifest = JSON.parse(ts.sys.readFile(join(dir, 'package.json')) ?? '{}');
+    } catch {
+      // An unreadable manifest names no package.
+    }
+    const { name, version } = manifest;
+    if (name || dirname(dir) === dir || basename(dirname(dir)) === 'node_modules') return { dir, name, version };
+  }
+}
+
+const place = (node: ts.Node) => {
+  const source = node.getSourceFile();
+  const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+  return relative(process.cwd(), source.fileName) + ':' + line;
+};
+
+/** Say which import a problem in a library declaration concerns, and where that declaration is. */
+export function importProblem(specifier: ts.ImportSpecifier, reason: string, at?: ts.Node) {
+  const module = (specifier.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
+  const name = (specifier.propertyName ?? specifier.name).text;
+  return `Cannot use ${name} from '${module}': ${reason}` + (at ? ` (${place(at)})` : '');
+}
+
+export type LibraryImports = ReturnType<typeof libraryImports>;
+
+/** Decide which imported declarations are trusted. `files` are all the files that this run checks. */
+export function libraryImports(
+  program: ts.Program,
+  options: ts.CompilerOptions,
+  host: ts.CompilerHost,
+  files: string[],
+) {
+  const checker = program.getTypeChecker();
+  const owners = files.map((file) => owner(file.replace(/\.rts\.ts$/, '.rts')));
+  const own = (file: string) => owners.some(({ dir }) => dir === owner(file).dir);
+
+  /** The one declaration behind an import, if it lies outside the checked code. Throws otherwise. */
+  function declaration(specifier: ts.ImportSpecifier): ts.Declaration {
+    const module = (specifier.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
+    const reject = (reason: string, at?: ts.Node): never => {
+      throw new Error(importProblem(specifier, reason, at));
+    };
+    const relativePath = '. Import it by its relative path, so that it is checked';
+    if (module.startsWith('#') || owners.some(({ name }) => name && (module + '/').startsWith(name + '/')))
+      reject('this is the package being checked' + relativePath);
+    const [found, ...others] = resolveSymbol(specifier.name, checker)?.declarations ?? [];
+    if (!found) return reject('it has no type declaration');
+    const source = found.getSourceFile();
+    if (!source.isDeclarationFile)
+      reject('it resolves to source code, not to a declaration file' + relativePath, found);
+    if (others.length)
+      reject(
+        'it has several declarations. Overloads, merged declarations and module augmentations are unsupported',
+        found,
+      );
+    if (ts.findAncestor(found, ambient)) {
+      if (ts.isExternalModule(source)) reject('a module augmentation cannot add a contract', found);
+      // TypeScript prefers this declaration to the module itself, which may be checked code.
+      const target = ts.resolveModuleName(module, specifier.getSourceFile().fileName, options, host).resolvedModule;
+      if (target && (own(target.resolvedFileName) || /(?<!\.d)\.[cm]?tsx?$/.test(target.resolvedFileName)))
+        reject(`it hides the source code in ${relative(process.cwd(), target.resolvedFileName)}` + relativePath, found);
+    } else if (own(source.fileName)) reject('its declaration belongs to a package being checked' + relativePath, found);
+    return found;
+  }
+
+  /** A function with a readable contract. */
+  function contract(specifier: ts.ImportSpecifier): LibraryImport {
+    const node = declaration(specifier);
+    const reject = (reason: string): never => {
+      throw new Error(importProblem(specifier, reason, node));
+    };
+    if (!ts.isFunctionDeclaration(node)) return reject('only function declarations are supported');
+    if (node.typeParameters) reject('generic functions are unsupported');
+    if (node.type && ts.isTypePredicateNode(node.type)) reject('type predicates are unsupported');
+    const source = node.getSourceFile();
+    const { original, contract: known, problem } = library.get(node) ?? { original: node, contract: false };
+    if (problem) reject(problem);
+    const module = (specifier.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
+    if (!known)
+      reject(
+        'it has no contract. Its types do not say whether it can throw, run forever or change something. ' +
+          `Add @requires or @ensures to its declaration, or describe it in a .d.ts file with declare module '${module}'`,
+      );
+    for (const p of node.parameters)
+      if (p.type && ts.isArrayTypeNode(p.type))
+        reject(`it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
+    const issue =
+      program.getSyntacticDiagnostics(source)[0] ??
+      program
+        .getSemanticDiagnostics(source)
+        // The body that holds the contract is not ambient.
+        .find((d) => d.code !== 1183 && node.getStart() <= d.start! && d.start! < node.end);
+    if (issue) reject(`TS${issue.code} ${ts.flattenDiagnosticMessageText(issue.messageText, '\n')}`);
+    const { name, version } = owner(source.fileName);
+    const { line, character } = original.getSourceFile().getLineAndCharacterOfPosition(original.getStart());
+    return {
+      specifier,
+      declaration: node,
+      trusted: {
+        name: module + '.' + (specifier.propertyName ?? specifier.name).text,
+        package: ts.findAncestor(node, ambient) || !name ? module : version ? name + '@' + version : name,
+        file: source.fileName,
+        line: line + 1,
+        column: character + 1,
+        declaration: original.getFullText().trim(),
+      },
+    };
+  }
+  return { declaration, contract };
+}

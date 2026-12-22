@@ -14,16 +14,18 @@ import {
 import { ProofTape, type LinearProof } from './certificates.js';
 export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
 import { ProofPass } from './incremental.js';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { contractPath, loadLibraries, packForChecker } from './library.js';
+import { annotateDeclarations, libraryImports } from './library-imports.js';
 import { lower, type Signature } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { annotate, ignoredTag } from './jsdoc.js';
 import { guardExports } from './guards.js';
+import { Inexpressible } from './contract-docs.js';
 import { emit } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
@@ -584,7 +586,8 @@ async function analyze(
     allowJs: true,
     checkJs: true,
     noEmit: true,
-    skipLibCheck: true,
+    // Only the contracts that a caller uses are checked in a declaration file.
+    skipLibCheck: false,
     types: [],
     lib: ['lib.es2022.d.ts'],
     moduleDetection: ts.ModuleDetectionKind.Force,
@@ -604,6 +607,7 @@ async function analyze(
       ),
     ));
   const host = ts.createCompilerHost(options, true);
+  const standard = resolve(host.getDefaultLibLocation!());
   host.fileExists = (path) => {
     const file = resolve(path);
     return native.has(file) || !!classes?.has(file) || ts.sys.fileExists(file);
@@ -636,6 +640,7 @@ async function analyze(
       }
       if (!config.isolated && original && /(?<!\.d)\.[jt]s$/.test(path) && original.statements.some(contractClass))
         classFiles.set(path, original);
+      if (original?.isDeclarationFile && dirname(path) !== standard) return annotateDeclarations(original, args[0]);
       if (!original || original.isDeclarationFile || !/\.[jt]s$/.test(path)) return original;
       if (config.isolated && !path.endsWith('.js')) return original;
       if (tests && config.isolated) originals.set(path, original.text);
@@ -686,8 +691,10 @@ async function analyze(
   });
   const libs = loadLibraries(declarations);
   const trustedIndex = (assumptions || evidence) && declarationIndex(declarations);
-  const guarded = new Map<string, Fn[]>();
-  for (const group of groups(program, files)) {
+  const compiled = new Map<string, { functions: Fn[]; signatures: Map<string, Signature> }>();
+  const checkedGroups = groups(program, files);
+  const library = libraryImports(program, options, host, checkedGroups.flat());
+  for (const group of checkedGroups) {
     const skipped = () => {
       const count = group.reduce((sum, file) => {
         const source = rejectedSources.get(file) ?? program.getSourceFile(file);
@@ -755,6 +762,7 @@ async function analyze(
       libs,
       float64,
       mode === 'mixed' || (config.isolated && config.numericMode === undefined ? 'arrays' : false),
+      library,
     );
     report.diagnostics.push(...diagnostics);
     if (diagnostics.length && (config.failFast || !functions.length)) {
@@ -789,7 +797,7 @@ async function analyze(
       policy: config.requirePostconditions ? policy : undefined,
       unsupported,
     });
-    if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);
+    if (build) for (const file of group) compiled.set(file, { functions, signatures });
     report.verified.push(...checked.verified.map(display));
     for (const name of checked.verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
     if (trustedIndex) {
@@ -921,10 +929,19 @@ async function analyze(
   if (build && !report.diagnostics.length) {
     for (const path of files) {
       const source = program.getSourceFile(path)!;
-      const output: Output = { name: basename(path, '.rts.ts'), ...emit(source, checker) };
-      const functions = guarded.get(path);
-      if (functions) {
-        const result = guardExports(output.javascript, functions, native.get(path)!);
+      const parsed = native.get(path)!;
+      const { functions, signatures } = compiled.get(path)!;
+      const policy = (fn: ts.FunctionDeclaration) => signatures.get(fn.name!.text)!.policy;
+      let output: Output;
+      try {
+        output = { name: basename(path, '.rts.ts'), ...emit(source, checker, { parsed, functions, policy }) };
+      } catch (e) {
+        if (!(e instanceof Inexpressible)) throw e;
+        report.diagnostics.push(parsed.original({ ...e.loc, message: e.message }));
+        continue;
+      }
+      if (config.checkedExports) {
+        const result = guardExports(output.javascript, functions, parsed);
         output.javascript = result.javascript;
         output.arrayScans = result.scans;
         report.diagnostics.push(...result.diagnostics);

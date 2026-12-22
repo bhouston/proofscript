@@ -1,6 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { knownNumericType } from './jsdoc-numeric.js';
+import type { LibraryImports } from './library-imports.js';
 import { recordDeclaration } from './records.js';
 import { isNative, proofOnly } from './syntax.js';
 import { fail } from './unsupported.js';
@@ -173,7 +174,12 @@ export function resolveSymbol(name: ts.Identifier, checker: ts.TypeChecker) {
   return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 }
 
-export function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], checker: ts.TypeChecker) {
+export function checkImport(
+  node: ts.ImportDeclaration,
+  sources: ts.SourceFile[],
+  checker: ts.TypeChecker,
+  library?: LibraryImports,
+): ts.ImportSpecifier[] {
   const clause = node.importClause;
   if (
     !ts.isStringLiteral(node.moduleSpecifier) ||
@@ -185,8 +191,23 @@ export function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[]
     fail(node, 'Only named value imports are supported');
   const path = node.moduleSpecifier.text;
   const contracts = path === '@rattlescript/core';
-  if (!contracts && !path.startsWith('./') && !path.startsWith('../'))
-    fail(node, 'Only @rattlescript/core and relative imports are supported');
+  const external = !contracts && !path.startsWith('./') && !path.startsWith('../');
+  if (external && (!library || path.startsWith('/')))
+    fail(node, 'Only @rattlescript/core, packages and relative imports are supported');
+  if (external) {
+    const typeOnly = (specifier: ts.ImportSpecifier) => clause.isTypeOnly || specifier.isTypeOnly;
+    for (const specifier of clause.namedBindings.elements.filter(typeOnly)) {
+      let declaration;
+      try {
+        declaration = library!.declaration(specifier);
+      } catch (e) {
+        return fail(specifier, (e as Error).message);
+      }
+      if (!recordDeclaration(declaration, checker))
+        fail(specifier, 'Type imports are unsupported, except readonly record types');
+    }
+    return clause.namedBindings.elements.filter((specifier) => !typeOnly(specifier));
+  }
   if (!contracts) {
     const source = node.getSourceFile();
     const requested = resolve(dirname(source.fileName), path);
@@ -233,4 +254,5 @@ export function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[]
     if (isNative(node.getSourceFile()) && !proofOnly(declaration))
       fail(specifier, 'Native imports require a specification or lemma');
   }
+  return [];
 }

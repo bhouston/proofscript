@@ -25,6 +25,28 @@ export const expressionExpected = (tag: string) =>
   `Expected one expression on one line after @${tag}. Put notes above the tags` +
   (tag === 'decreases' ? '' : `, and split a long condition into several @${tag} tags`);
 
+// A complete literal is inert text, unless it could end the comment or start
+// another tag. Blank the others, so that their contents are not read as syntax.
+function blankLiterals(text: string): string {
+  const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
+  let output = text;
+  (function visit(node: ts.Node) {
+    if (
+      (ts.isStringLiteral(node) || ts.isRegularExpressionLiteral(node)) &&
+      !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText())
+    )
+      output =
+        output.slice(0, node.getStart() - 1) + '0'.repeat(node.end - node.getStart()) + output.slice(node.end - 1);
+    ts.forEachChild(node, visit);
+  })(source);
+  return output;
+}
+
+/** Whether `text` can follow a contract tag. */
+export function tagExpression(text: string): boolean {
+  return singleExpression(blankLiterals(text)) && parsesAsExpression(text);
+}
+
 // Prose after an expression, such as `x > 0 must be positive` or `x > 0, always`,
 // would otherwise surface as several TypeScript errors in the generated call.
 export function parsesAsExpression(text: string): boolean {

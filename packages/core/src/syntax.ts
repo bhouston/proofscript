@@ -35,6 +35,8 @@ export interface Parsed {
   bind(file: ts.SourceFile): void;
   text: string;
   original(d: Diagnostic): Diagnostic;
+  /** The label and native text of the clause between two positions of the rewritten text. */
+  written?(start: number, end: number): { clause?: string; text: string };
 }
 const clauses = new Set(['requires', 'ensures', 'invariant', 'decreases', 'assert']);
 const prefix = '__rattlescript_';
@@ -258,13 +260,29 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   for (const node of generated.statements) {
     if (!ts.isImportDeclaration(node) || node.getStart(generated) >= end) continue;
     const specifier = node.moduleSpecifier;
-    if (!ts.isStringLiteral(specifier) || !/^\.\.?\/.+\.rts$/.test(specifier.text))
-      return error(0, 'Expected a relative .rts proof import');
-    imports.push(specifier.text);
+    const path = ts.isStringLiteral(specifier) ? specifier.text : '';
+    // A package has contracts in its declarations. See library-imports.ts.
+    if (/^[^./]/.test(path) && path !== '@rattlescript/core') continue;
+    if (!/^\.\.?\/.+\.rts$/.test(path)) return error(0, 'Expected a relative .rts proof import');
+    imports.push(path);
+  }
+  // The edit before a rewritten position, and the position in the input.
+  function origin(offset: number) {
+    for (let i = edits.length - 1; i >= 0; i--) {
+      const edit = edits[i]!;
+      const delta = offset - offsets[i]!;
+      if (delta < 0) continue;
+      const start = delta < edit.text.length ? edit.start : edit.end + delta - edit.text.length;
+      return { edit, start: Math.min(input.length, start) };
+    }
   }
   return {
     imports,
     text,
+    written: (start, end) => {
+      const from = origin(start)!;
+      return { clause: from.edit.clause, text: input.slice(from.start, origin(end)!.start) };
+    },
     bind(source) {
       let delta = 0,
         index = 0;
@@ -280,19 +298,9 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       refinements.set(source, aliases);
     },
     original(d) {
-      const offset = generated.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
-      for (let i = edits.length - 1; i >= 0; i--) {
-        const edit = edits[i]!;
-        const delta = offset - offsets[i]!;
-        if (delta < 0) continue;
-        const start = delta < edit.text.length ? edit.start : edit.end + delta - edit.text.length;
-        return {
-          ...d,
-          ...error(Math.min(input.length, start), d.message),
-          ...(edit.clause && { clause: edit.clause }),
-        };
-      }
-      return { ...d, file };
+      const from = origin(generated.getPositionOfLineAndCharacter(d.line - 1, d.column - 1));
+      if (!from) return { ...d, file };
+      return { ...d, ...error(from.start, d.message), ...(from.edit.clause && { clause: from.edit.clause }) };
     },
   };
 }
