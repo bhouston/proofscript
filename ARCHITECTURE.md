@@ -38,6 +38,8 @@ export function clamp(x, low, high) {
 ```console
 $ pnpm rts check clamp.js
 clamp.js:7:22  Postcondition failed [inRange]
+  7 |  * @ensures inRange: low <= result && result <= high
+    |                      ^
   Counterexample  x = 1, low = 0, high = 0, $result = 1
 0 verified, 1 diagnostics
 ```
