@@ -1,0 +1,45 @@
+interface Gamepad {
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly index: int;
+  readonly timestamp: FiniteNumber;
+}
+
+interface GamepadButton {
+  readonly value: NormalizedFloat;
+}
+
+interface Geolocation {
+  clearWatch(watchId: int): void;
+}
+
+interface GeolocationCoordinates {
+  readonly latitude: FiniteNumber;
+  readonly longitude: FiniteNumber;
+  readonly accuracy: FiniteNumber;
+}
+
+interface GeolocationPosition {
+  readonly timestamp: NonNegativeInteger;
+}
+
+interface GeolocationPositionError {
+  /** @range 1 3 */
+  readonly code: uint32;
+  /** @range 1 1 */
+  readonly PERMISSION_DENIED: uint32;
+  /** @range 2 2 */
+  readonly POSITION_UNAVAILABLE: uint32;
+  /** @range 3 3 */
+  readonly TIMEOUT: uint32;
+}
+
+interface DeviceMotionEvent {
+  readonly interval: FiniteNumber;
+  readonly timeStamp: FiniteNumber;
+  /** @requires true */
+  preventDefault(): void;
+  /** @requires true */
+  stopPropagation(): void;
+  /** @requires true */
+  stopImmediatePropagation(): void;
+}

@@ -3,11 +3,311 @@ interface HTMLImageElement {
   readonly height: uint32;
   readonly naturalWidth: uint32;
   readonly naturalHeight: uint32;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly x: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly y: int;
+  readonly childElementCount: uint32;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientTop: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetTop: int;
+  hasPointerCapture(pointerId: int): boolean;
 }
 
+// The floating fields of HTMLMediaElement are left out, because safe-integer mode rejects an interface
+// that has any.
 interface HTMLVideoElement {
   readonly width: uint32;
   readonly height: uint32;
   readonly videoWidth: uint32;
   readonly videoHeight: uint32;
+  /** @range 0 4 */
+  readonly readyState: uint32;
+  /** @range 0 3 */
+  readonly networkState: uint32;
+  /** @range 0 0 */
+  readonly HAVE_NOTHING: uint32;
+  /** @range 1 1 */
+  readonly HAVE_METADATA: uint32;
+  /** @range 2 2 */
+  readonly HAVE_CURRENT_DATA: uint32;
+  /** @range 3 3 */
+  readonly HAVE_FUTURE_DATA: uint32;
+  /** @range 4 4 */
+  readonly HAVE_ENOUGH_DATA: uint32;
+  /** @range 0 0 */
+  readonly NETWORK_EMPTY: uint32;
+  /** @range 1 1 */
+  readonly NETWORK_IDLE: uint32;
+  /** @range 2 2 */
+  readonly NETWORK_LOADING: uint32;
+  /** @range 3 3 */
+  readonly NETWORK_NO_SOURCE: uint32;
+  readonly childElementCount: uint32;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientTop: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetTop: int;
+  hasPointerCapture(pointerId: int): boolean;
+}
+
+// currentTime reads the official playback position, which HTML keeps stable while scripts run.
+interface HTMLMediaElement {
+  readonly volume: NormalizedFloat;
+  readonly currentTime: FiniteNumber;
+  readonly playbackRate: FiniteNumber;
+  readonly defaultPlaybackRate: FiniteNumber;
+  readonly duration: float64;
+  /** @range 0 4 */
+  readonly readyState: uint32;
+  /** @range 0 3 */
+  readonly networkState: uint32;
+  /** @range 0 0 */
+  readonly HAVE_NOTHING: uint32;
+  /** @range 1 1 */
+  readonly HAVE_METADATA: uint32;
+  /** @range 2 2 */
+  readonly HAVE_CURRENT_DATA: uint32;
+  /** @range 3 3 */
+  readonly HAVE_FUTURE_DATA: uint32;
+  /** @range 4 4 */
+  readonly HAVE_ENOUGH_DATA: uint32;
+  /** @range 0 0 */
+  readonly NETWORK_EMPTY: uint32;
+  /** @range 1 1 */
+  readonly NETWORK_IDLE: uint32;
+  /** @range 2 2 */
+  readonly NETWORK_LOADING: uint32;
+  /** @range 3 3 */
+  readonly NETWORK_NO_SOURCE: uint32;
+  readonly childElementCount: uint32;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientTop: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetTop: int;
+  hasPointerCapture(pointerId: int): boolean;
+}
+
+interface HTMLAudioElement {
+  readonly volume: NormalizedFloat;
+  readonly currentTime: FiniteNumber;
+  readonly playbackRate: FiniteNumber;
+  readonly defaultPlaybackRate: FiniteNumber;
+  readonly duration: float64;
+  /** @range 0 4 */
+  readonly readyState: uint32;
+  /** @range 0 3 */
+  readonly networkState: uint32;
+  /** @range 0 0 */
+  readonly HAVE_NOTHING: uint32;
+  /** @range 1 1 */
+  readonly HAVE_METADATA: uint32;
+  /** @range 2 2 */
+  readonly HAVE_CURRENT_DATA: uint32;
+  /** @range 3 3 */
+  readonly HAVE_FUTURE_DATA: uint32;
+  /** @range 4 4 */
+  readonly HAVE_ENOUGH_DATA: uint32;
+  /** @range 0 0 */
+  readonly NETWORK_EMPTY: uint32;
+  /** @range 1 1 */
+  readonly NETWORK_IDLE: uint32;
+  /** @range 2 2 */
+  readonly NETWORK_LOADING: uint32;
+  /** @range 3 3 */
+  readonly NETWORK_NO_SOURCE: uint32;
+  readonly childElementCount: uint32;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientTop: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetTop: int;
+  hasPointerCapture(pointerId: int): boolean;
+}
+
+interface TimeRanges {
+  readonly length: uint32;
+  /** @requires index < this.length */
+  start(index: uint32): FiniteNumber;
+  /** @requires index < this.length */
+  end(index: uint32): FiniteNumber;
+}
+
+interface MediaError {
+  /** @range 1 4 */
+  readonly code: uint32;
+  /** @range 1 1 */
+  readonly MEDIA_ERR_ABORTED: uint32;
+  /** @range 2 2 */
+  readonly MEDIA_ERR_NETWORK: uint32;
+  /** @range 3 3 */
+  readonly MEDIA_ERR_DECODE: uint32;
+  /** @range 4 4 */
+  readonly MEDIA_ERR_SRC_NOT_SUPPORTED: uint32;
+}
+
+interface HTMLTrackElement {
+  /** @range 0 3 */
+  readonly readyState: uint32;
+  /** @range 0 0 */
+  readonly NONE: uint32;
+  /** @range 1 1 */
+  readonly LOADING: uint32;
+  /** @range 2 2 */
+  readonly LOADED: uint32;
+  /** @range 3 3 */
+  readonly ERROR: uint32;
+  readonly childElementCount: uint32;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientTop: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetTop: int;
+  hasPointerCapture(pointerId: int): boolean;
+}
+
+interface TextTrackCue {
+  readonly startTime: FiniteNumber;
+  readonly endTime: float64;
+}
+
+interface VTTCue {
+  readonly size: FiniteNumber;
+  readonly startTime: FiniteNumber;
+  readonly endTime: float64;
+}
+
+interface TextTrackCueList {
+  readonly length: uint32;
+}
+
+interface TextTrackList {
+  readonly length: uint32;
+}
+
+interface VideoPlaybackQuality {
+  readonly creationTime: FiniteNumber;
+  readonly totalVideoFrames: uint32;
+  readonly droppedVideoFrames: uint32;
+}
+
+interface MediaSource {
+  readonly duration: float64;
+}
+
+interface SourceBuffer {
+  readonly timestampOffset: FiniteNumber;
+  readonly appendWindowStart: FiniteNumber;
+  readonly appendWindowEnd: float64;
+}
+
+interface SourceBufferList {
+  readonly length: uint32;
+}
+
+interface MediaRecorder {
+  readonly audioBitsPerSecond: uint32;
+  readonly videoBitsPerSecond: uint32;
+}
+
+interface BlobEvent {
+  readonly timecode: FiniteNumber;
+  readonly timeStamp: FiniteNumber;
+  /** @requires true */
+  preventDefault(): void;
+  /** @requires true */
+  stopPropagation(): void;
+  /** @requires true */
+  stopImmediatePropagation(): void;
+}
+
+interface MediaStreamTrack {
+  /** @requires true */
+  stop(): void;
+}
+
+interface PictureInPictureWindow {
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly width: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly height: int;
 }
