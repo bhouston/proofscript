@@ -14,13 +14,14 @@ const names = new Set([
 const numericWord = new RegExp('\\b(?:' + [...names].join('|') + ')\\b', 'g');
 
 const bindings = new WeakMap<ts.SourceFile, Set<string>>();
-function numericBindings(source: ts.SourceFile) {
+// Every type name the module binds.
+function boundTypes(source: ts.SourceFile) {
   const cached = bindings.get(source);
   if (cached) return cached;
   const bound = new Set<string>();
   bindings.set(source, bound);
   function add(name: ts.Identifier | undefined) {
-    if (name && names.has(name.text)) bound.add(name.text);
+    if (name) bound.add(name.text);
   }
   function imports(clause: ts.ImportClause | undefined) {
     add(clause?.name);
@@ -46,17 +47,26 @@ function numericBindings(source: ts.SourceFile) {
 }
 
 function shadowed(name: string) {
-  return new Error('Shadowed numeric type ' + name + ' is unsupported in isolated mode');
+  return new Error(
+    'Shadowed ' + (names.has(name) ? 'numeric' : 'library') + ' type ' + name + ' is unsupported in isolated mode',
+  );
 }
 
 // An isolated projection drops imports, classes and typedefs. Reject a
 // projection that mentions a name they bind before a user-defined type can
 // be mistaken for a numeric type. Bindings the projection never mentions
 // cannot be confused with one.
-export function checkNumericBindings(projection: string, sources: Iterable<ts.SourceFile>): void {
+// The same holds for the types that contract packs describe.
+export function checkNumericBindings(
+  projection: string,
+  sources: Iterable<ts.SourceFile>,
+  packTypes: ReadonlySet<string> = new Set(),
+): void {
   const used = new Set(projection.match(numericWord));
+  if (packTypes.size)
+    for (const word of projection.match(/\b[A-Za-z_]\w*\b/g) ?? []) if (packTypes.has(word)) used.add(word);
   if (!used.size) return;
-  for (const source of sources) for (const name of numericBindings(source)) if (used.has(name)) throw shadowed(name);
+  for (const source of sources) for (const name of boundTypes(source)) if (used.has(name)) throw shadowed(name);
 }
 
 // Module-local types keep ordinary TS files and their diagnostics untouched.
@@ -65,7 +75,7 @@ const generated = new WeakMap<ts.SourceFile, number>();
 export function withNumericTypes(source: ts.SourceFile): ts.SourceFile {
   const needed = new Set(source.text.match(numericWord));
   if (!needed.size) return source;
-  for (const name of numericBindings(source)) needed.delete(name);
+  for (const name of boundTypes(source)) needed.delete(name);
   if (!needed.size) return source;
   const text = source.text + [...needed].map((name) => '\n/** @typedef {number} ' + name + ' */').join('');
   const result = ts.createSourceFile(source.fileName, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
@@ -87,7 +97,7 @@ export function jsdocNumericName(type: ts.TypeNode | undefined): string | undefi
   if (!type) return;
   if (ts.isTypeReferenceNode(type)) {
     const name = packType(type);
-    if (name && numericBindings(type.getSourceFile()).has(name)) throw shadowed(name);
+    if (name && boundTypes(type.getSourceFile()).has(name)) throw shadowed(name);
     return name;
   }
   if (

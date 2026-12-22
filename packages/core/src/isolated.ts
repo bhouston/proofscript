@@ -13,14 +13,14 @@ import { stridedStore } from './strided-store.js';
 import { bufferSource } from './buffers.js';
 import {
   rejectNumericProjection,
-  methodConflict,
   Methods,
   scalarDefault,
   hasMethodCall,
-  checkBindings,
+  stable,
   namedType,
   type ClassRef,
 } from './methods.js';
+import { moduleWrites } from './module-writes.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -55,6 +55,42 @@ function isStridedLayout(tag: ts.JSDocTag) {
   );
 }
 
+// Specialised projections read fields by their spelling. Every path in the
+// contracts and the body must therefore name plain data. Buffer methods may
+// also read a getter in the body, which they resolve to a declared view.
+function checkPaths(
+  method: ts.FunctionLikeDeclaration,
+  owner: ClassRef,
+  tags: readonly ts.JSDocTag[],
+  methods: Methods,
+  getters = false,
+) {
+  const paths = new Map<string, { type?: ClassRef; keys: string[] }>([['this', { type: owner, keys: [] }]]);
+  for (const param of method.parameters)
+    paths.set(param.name.getText(), { type: namedType(ts.getJSDocType(param)), keys: [] });
+  function resolve(node: ts.Expression): { type?: ClassRef; keys: string[] } | undefined {
+    if (ts.isParenthesizedExpression(node)) return resolve(node.expression);
+    if (!ts.isPropertyAccessExpression(node)) return paths.get(node.getText());
+    const base = resolve(node.expression);
+    return base && { type: base.type, keys: [...base.keys, node.name.text] };
+  }
+  function visit(node: ts.Node, strict: boolean): void {
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      const path = resolve(node.initializer);
+      if (path && ts.isIdentifier(node.name)) paths.set(node.name.text, path);
+    }
+    const path = ts.isPropertyAccessExpression(node) ? resolve(node) : undefined;
+    if (path) {
+      const called = ts.isCallExpression(node.parent) && node.parent.expression === node;
+      methods.plain(path.type, called ? path.keys.slice(0, -1) : path.keys, strict);
+    } else ts.forEachChild(node, (child) => visit(child, strict));
+  }
+  for (const tag of tags)
+    if (typeof tag.comment === 'string')
+      visit(ts.createSourceFile('contract.js', tag.comment, ts.ScriptTarget.ES2022, true), true);
+  if (method.body) visit(method.body, !getters);
+}
+
 function methodSource(
   method: ts.MethodDeclaration,
   owner: string,
@@ -71,6 +107,7 @@ function methodSource(
   if (!ts.isIdentifier(method.name) || method.modifiers?.length || method.asteriskToken || /[$\\]/.test(raw + owner))
     return error(method.getStart(), 'Expected a simple instance method without $ or escapes');
   const name = owner + '$' + method.name.text;
+  const plain = (getters = false) => checkPaths(method, { file: source, name: owner }, tags, methods, getters);
   if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
   if (tags.some(isStridedLayout)) {
@@ -78,6 +115,7 @@ function methodSource(
     rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
     if (jsdocNumericName(ts.getJSDocReturnType(method)))
       return error(method.getStart(), 'Expected the receiver as the strided store result');
+    plain();
     return stridedStore(method, name, tags, usage);
   }
   if (
@@ -87,14 +125,16 @@ function methodSource(
     )
   ) {
     rejectNumericProjection(method);
+    plain();
     return guardedArraySource(method, name, tags, methods);
   }
   const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
-  // A literal union field joins the token model only in a method that names
-  // it, so the other methods of its class keep their ordinary projection.
+  // A literal union or inherited field joins the token model only in a method
+  // that names it, so the other methods of its class keep their projection.
   const hasTokens = (type: ClassRef) =>
     [...(methods.stringFields(type) ?? [])].some(
-      (field) => !literalUnion(methods.fieldTypeNode(type, field)) || raw.includes(field),
+      (field) =>
+        raw.includes(field) || (methods.ownString(type, field) && !literalUnion(methods.fieldTypeNode(type, field))),
     );
   // A declared string result is an opaque token, as are string fields and parameters.
   let useTokens = hasTokens({ file: source, name: owner }) || isStringType(ts.getJSDocReturnType(method));
@@ -164,6 +204,7 @@ function methodSource(
   ) {
     if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
     rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
+    plain(true);
     return bufferSource(method, name, tags, params, error, methods, tokens);
   }
   if (
@@ -175,6 +216,7 @@ function methodSource(
     if (jsdocNumericName(ts.getJSDocReturnType(method)))
       return error(method.getStart(), 'Range lists require void results');
     if (!float64) return error(method.getStart(), 'Range lists require float64 mode');
+    plain();
     if (
       tags.some(
         (t) => t.tagName.text === 'ensures' && typeof t.comment === 'string' && /^appended\s*\(/.test(t.comment),
@@ -192,6 +234,7 @@ function methodSource(
     rejectNumericProjection(method, { allowParams: true, allowFloat64: float64 });
     if (jsdocNumericName(ts.getJSDocReturnType(method)))
       return error(method.getStart(), 'Unsupported numeric result in specialized projection');
+    plain();
     return bitwiseSource(method, name, tags, objects, params);
   }
   const last = body.statements.at(-1);
@@ -223,7 +266,7 @@ function methodSource(
   const accesses = usage && new FieldUsage();
   const chars = raw.split('');
   // Textual projection reads every field as a number. A field declared
-  // nullable needs the typed model instead.
+  // nullable or answered by a getter needs the typed model instead.
   const scalars = new Map(params);
   let nullable = false;
   let problem: Diagnostic | undefined;
@@ -247,17 +290,28 @@ function methodSource(
         }
         const field = path.replaceAll('.', '$');
         const [head, ...keys] = path.split('.');
-        let ref =
-          head === 'this'
-            ? { file: source, name: owner }
-            : namedType(ts.getJSDocType(method.parameters.find((p) => p.name.getText() === head)!));
+        const declared = method.parameters.find((p) => p.name.getText() === head);
+        const type = declared && ts.getJSDocType(declared);
+        let ref = head === 'this' ? { file: source, name: owner } : namedType(type);
+        let union = type && ts.isUnionTypeNode(type) ? type.types.map(namedType) : [];
+        let holder: ClassRef | undefined;
         let numeric: string | undefined;
         for (const key of keys) {
           if (numeric) throw new Error('Cannot read a field on a scalar');
+          // The typed model expands a getter, or explains why it cannot.
+          if (methods.accessor(ref, key) || union.some((member) => methods.accessor(member, key))) nullable = true;
+          union = [];
+          holder = ref;
           if (ref && methods.nullable(ref, key)) nullable = true;
           const member = ref && methods.field(ref, key);
           if (typeof member === 'string') numeric = member;
           else ref = member;
+        }
+        // An object or any other declared type is not a number.
+        const last = path.split('.').at(-1)!;
+        if (!nullable && !numeric) {
+          if (ref) nullable = true;
+          else methods.checkNumber(holder, last);
         }
         params.set(field, numeric ?? 'number');
         const offset = base + node.getStart() - start;
@@ -429,9 +483,10 @@ export function isolate(
   float64 = false,
   usage?: MethodFields,
   classesOnly = false,
+  packTypes: ReadonlySet<string> = new Set(),
 ): Parsed | Diagnostic {
   try {
-    return project(source, unbound, error, annotate, float64, usage, classesOnly);
+    return project(source, unbound, error, annotate, float64, usage, classesOnly, packTypes);
   } catch (e) {
     return error(0, (e as Error).message);
   }
@@ -445,10 +500,11 @@ function project(
   float64: boolean,
   usage: MethodFields | undefined,
   classesOnly: boolean,
+  packTypes: ReadonlySet<string>,
 ): Parsed | Diagnostic {
-  const methods = new Methods();
+  const methods = new Methods([source]);
   try {
-    checkBindings(source);
+    moduleWrites(source);
   } catch (e) {
     return error(0, (e as Error).message);
   }
@@ -476,6 +532,11 @@ function project(
       const tags = contracts(statement);
       // The ordinary checker owns top-level functions in a class-only pass.
       if (!tags.length || classesOnly) continue;
+      try {
+        stable(statement);
+      } catch (e) {
+        return error(statement.getStart(), (e as Error).message);
+      }
       if (
         tags.some(
           (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),
@@ -537,6 +598,13 @@ function project(
     }
     if (!ts.isClassDeclaration(statement) || !statement.name) continue;
     const classTags = contracts(statement);
+    if (classTags.length || statement.members.some((m) => ts.getJSDocTags(m).some((t) => unbound.has(t.getStart())))) {
+      try {
+        stable(statement);
+      } catch (e) {
+        return error(statement.getStart(), (e as Error).message);
+      }
+    }
     if (
       classTags.length &&
       !classTags.every(
@@ -546,7 +614,14 @@ function project(
     ) {
       try {
         rejectNumericProjection(statement);
-        pieces.push(...sequenceClass(statement, classTags, contracts));
+        const parts = sequenceClass(statement, classTags, contracts);
+        const owner = { file: source, name: statement.name.text };
+        for (const member of statement.members)
+          if (ts.isMethodDeclaration(member)) {
+            methods.checkMember(statement, member);
+            checkPaths(member, owner, [...classTags, ...ts.getJSDocTags(member)], methods);
+          }
+        pieces.push(...parts);
       } catch (e) {
         return error(statement.getStart(), (e as Error).message);
       }
@@ -583,6 +658,7 @@ function project(
             usage,
           );
           if (!Array.isArray(parts)) return parts;
+          methods.checkMember(statement, method);
           pieces.push(...parts);
         } catch (e) {
           return error(method.getStart(), (e as Error).message);
@@ -592,9 +668,8 @@ function project(
       if (!ts.isMethodDeclaration(method) || !method.body) continue;
       const tags = contracts(method);
       if (!tags.length) continue;
-      if (methodConflict(statement, method))
-        return error(method.getStart(), 'Duplicate or potentially shadowed method in isolated class');
       try {
+        methods.checkMember(statement, method);
         const permissions: Permissions = {};
         const clauses = tags.filter((tag) => {
           const kind = tag.tagName.text;
@@ -644,7 +719,7 @@ function project(
   const input = pieces.map((p) => p.text).join('');
   // ponytail: a textual match also rejects a shadowed name that the projection
   // only mentions in a comment or as a value. Resolve identifiers if that bites.
-  checkNumericBindings(input, [source, ...methods.sources()]);
+  checkNumericBindings(input, [source, ...methods.sources()], packTypes);
   const parsed = annotate(input);
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);

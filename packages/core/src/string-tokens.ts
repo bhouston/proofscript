@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { memberKey } from './module-writes.js';
 
 // Equality is the only observation on a string. An arbitrary symbolic ID
 // represents its equality class, not its length, lexical order or contents.
@@ -22,6 +23,18 @@ export function literalUnion(type: ts.TypeNode | undefined): string[] | undefine
 
 export function isStringType(type: ts.TypeNode | undefined) {
   return type?.kind === ts.SyntaxKind.StringKeyword || !!literalUnion(type);
+}
+
+// The type a JSDoc comment gives a field, at its declaration or assignment.
+// TypeScript drops a comment that follows an opening brace on the same line.
+// Reading such a field as undeclared would silently make it a number, so only
+// types that agree with its initializer or with a number may be lost.
+export function declaredType(node: ts.PropertyDeclaration | ts.ExpressionStatement) {
+  const type = ts.getJSDocType(node) ?? (ts.isExpressionStatement(node) ? ts.getJSDocType(node.expression) : undefined);
+  const lost = /\/\*\*[^]*@type\s*(?:\{([^}]*)\})?/.exec(node.getSourceFile().text.slice(node.pos, node.getStart()));
+  if (!type && lost && !/^(number|Array<number>|number\[\])$/.test(lost[1] ?? ''))
+    throw new Error('Put the @type comment of ' + node.getText().split(/[=;]/)[0]!.trim() + ' on its own line');
+  return type;
 }
 
 export function stringFields(cls: ts.ClassDeclaration) {
@@ -51,14 +64,14 @@ export function stringFields(cls: ts.ClassDeclaration) {
     (string ? fields : other).add(name);
   }
   for (const m of cls.members) {
-    if (ts.isPropertyDeclaration(m)) declare(m.name.getText(), ts.getJSDocType(m));
+    if (ts.isPropertyDeclaration(m) && !(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static))
+      declare(memberKey(m.name) ?? m.name.getText(), declaredType(m));
     if (!ts.isConstructorDeclaration(m)) continue;
     for (const s of m.body?.statements ?? []) {
       if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression)) continue;
       const target = s.expression.left;
       if (!ts.isPropertyAccessExpression(target) || target.expression.kind !== ts.SyntaxKind.ThisKeyword) continue;
-      const type = ts.getJSDocType(s) ?? ts.getJSDocType(s.expression);
-      declare(target.name.text, type);
+      declare(target.name.text, declaredType(s));
     }
   }
   return fields;

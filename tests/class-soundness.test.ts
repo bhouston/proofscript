@@ -1,0 +1,4801 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+// Every class or function under `falseClaims` has a contract that Node can
+// violate, or uses a name in a way the verifier does not model. Most of them
+// once verified. None may verify again. `trueClaims` are close variants that
+// must keep verifying.
+type Case = { name: string; isolated?: boolean; ext?: 'ts'; source: string; extra?: Record<string, string> };
+
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-class-soundness-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+let count = 0;
+function check({ isolated = false, ext, source, extra = {} }: Case) {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const file = join(folder, 'm.' + (ext ?? 'js'));
+  writeFileSync(file, source + '\n');
+  for (const [name, text] of Object.entries(extra)) writeFileSync(join(folder, name), text);
+  return verify([file], { isolated });
+}
+
+const falseClaims: (Case & { message: string })[] = [
+  {
+    name: 'getter over a field the method writes',
+    source: `export class Cart {
+  quantity = 1;
+  price = 5;
+
+  get total() {
+    return this.quantity * this.price;
+  }
+
+  /**
+   * @param {number} quantity
+   * @returns {number}
+   * @ensures Object.is(result, old(this.total))
+   */
+  setQuantity(quantity) {
+    this.quantity = quantity;
+    return this.total;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'typescript getter over a field the method writes',
+    ext: 'ts',
+    source: `export class Cart {
+  quantity: number = 1;
+  price: number = 5;
+  get total(): number {
+    return this.quantity * this.price;
+  }
+
+  /** @ensures Object.is(result, old(this.total)) */
+  setQuantity(quantity: number): number {
+    this.quantity = quantity;
+    return this.total;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter in a postcondition',
+    source: `export class Temp {
+  f = 0;
+  get doubled() {
+    return this.f * 2;
+  }
+
+  /**
+   * @param {number} v
+   * @ensures result === this
+   * @ensures Object.is(this.doubled, old(this.doubled))
+   */
+  put(v) {
+    this.f = v;
+    return this;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'setter that discards its value',
+    source: `export class Temp {
+  f = 0;
+  get f2() {
+    return 5;
+  }
+  set f2(v) {}
+
+  /**
+   * @param {number} v
+   * @requires v === v
+   * @ensures result === this
+   * @ensures this.f2 === v
+   */
+  put(v) {
+    this.f2 = v;
+    return this;
+  }
+}`,
+    message: 'Accessor Temp.f2 cannot be written or listed as a field',
+  },
+  {
+    name: 'getter with a side effect',
+    source: `export class T {
+  n = 0;
+  get next() {
+    this.n += 1;
+    return this.n;
+  }
+
+  /**
+   * @returns {boolean}
+   * @requires this.next === this.next
+   * @ensures result
+   */
+  same() {
+    return this.next === this.next;
+  }
+}`,
+    message: 'Getter T.next is not a single return of an expression over fields, so it cannot be expanded',
+  },
+  {
+    name: 'inherited setter that discards its value',
+    isolated: true,
+    source: `class Base {
+  get x() {
+    return 7;
+  }
+  set x(v) {}
+}
+export class D extends Base {
+  /**
+   * @param {number} v
+   * @requires v === v
+   * @ensures result === this
+   * @ensures this.x === v
+   */
+  put(v) {
+    this.x = v;
+    return this;
+  }
+}`,
+    message: 'Accessor D.x cannot be written or listed as a field',
+  },
+  {
+    name: 'constructor replaces a method',
+    source: `export class Q {
+  constructor() {
+    this.a = () => 2;
+  }
+
+  /** @returns {number}
+   * @ensures result === 1 */
+  a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'local function named String',
+    isolated: true,
+    source: `/** @param {int} n
+ * @returns {string} */
+function String(n) {
+  return 'x';
+}
+/** @param {int} n
+ * @returns {string}
+ * @requires n === 7
+ * @ensures result === "7" */
+export function m2(n) {
+  return String(n);
+}`,
+    message: 'Shadowed intrinsics are unsupported in isolated mode',
+  },
+  {
+    name: 'import named String',
+    isolated: true,
+    source: `import { floor as String } from './e5h.js';
+/** @param {int} n
+ * @returns {string}
+ * @requires n === 7
+ * @ensures result === "7" */
+export function m1(n) {
+  return String(n);
+}`,
+    extra: {
+      'e5h.js': `export function floor(x) {
+  return 'nine';
+}`,
+    },
+    message: 'Shadowed intrinsics are unsupported in isolated mode',
+  },
+  {
+    name: 'function assigned after its declaration',
+    isolated: true,
+    source: `/** @param {number} n
+ * @returns {number}
+ * @ensures result === 1 */
+export function re(n) {
+  return 1;
+}
+re = () => 2;`,
+    message: 're is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'nested false',
+    isolated: true,
+    source: `class A {
+  constructor() {
+    this.n = 1;
+  }
+  get b() {
+    return this.n;
+  }
+}
+export class C {
+  constructor() {
+    /** @type {A} */ this.a = new A();
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, old(this.a.b)) */ f(v) {
+    this.a.n = v;
+    return this.a.b;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'nested inherited',
+    isolated: true,
+    source: `class B {
+  constructor() {
+    this.n = 1;
+  }
+  get b() {
+    return this.n;
+  }
+}
+class A extends B {}
+export class C {
+  constructor() {
+    /** @type {A} */ this.a = new A();
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, old(this.a.b)) */ f(v) {
+    this.a.n = v;
+    return this.a.b;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'nested method',
+    isolated: true,
+    source: `class A {
+  b() {
+    return 1;
+  }
+}
+export class C {
+  constructor() {
+    /** @type {A} */ this.a = new A();
+  }
+  /**
+   * @ensures Object.is(result, 1) */ f() {
+    return this.a.b;
+  }
+}`,
+    message: 'A.b may be a method or a computed member of A, not a data field',
+  },
+  {
+    name: 'object assign var',
+    isolated: true,
+    source: `const src = { a: () => 2 };
+export class Q {
+  constructor() {
+    Object.assign(this, src);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'object assign spread',
+    isolated: true,
+    source: `const src = { a: () => 2 };
+export class Q {
+  constructor() {
+    Object.assign(this, { ...src });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'reflect set',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    Reflect.set(this, 'a', () => 2);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'define props var',
+    isolated: true,
+    source: `const d = { a: { value: () => 2 } };
+export class Q {
+  constructor() {
+    Object.defineProperties(this, d);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'delete method',
+    isolated: true,
+    source: `class B {
+  a() {
+    return 2;
+  }
+}
+export class Q extends B {
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}
+delete Q.prototype.a;`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'rest write',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    [...this.a] = [1];
+    ({ ...this.a } = { x: 1 });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'proto computed',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    this['__proto__'] = { a: () => 2 };
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'new instance key',
+    isolated: true,
+    source: `export class Q {
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}
+export function mk(k) {
+  const q = new Q();
+  q[k] = () => 2;
+  return q;
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'ctor instance key',
+    isolated: true,
+    source: `export class Q {
+  copy(k) {
+    const q = new this.constructor();
+    q[k] = () => 2;
+    return q;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'global this patch',
+    isolated: true,
+    source: `globalThis.Math = { abs: () => -1 };
+/** @param {number} n
+ * @returns {number}
+ * @requires n === 1
+ * @ensures result === 1 */ export function f(n) {
+  return Math.abs(n);
+}`,
+    message: 'Shadowed intrinsics are unsupported in isolated mode',
+  },
+  {
+    name: 'define prop math',
+    isolated: true,
+    source: `Object.defineProperty(Math, 'abs', { value: () => -1 });
+/** @param {number} n
+ * @returns {number}
+ * @requires n === 1
+ * @ensures result === 1 */ export function f(n) {
+  return Math.abs(n);
+}`,
+    message: 'Shadowed intrinsics are unsupported in isolated mode',
+  },
+  {
+    name: 'old function',
+    isolated: true,
+    source: `function old(x) {
+  return x;
+}
+/** @param {number} x
+ * @returns {number}
+ * @ensures Object.is(result, x) */ export function f(x) {
+  return x;
+}`,
+    message: 'The name old would be confused with the contract function old',
+  },
+  {
+    name: 'var destructure',
+    isolated: true,
+    source: `/** @param {number} n
+ * @returns {number}
+ * @ensures result === 1 */ function re(n) {
+  return 1;
+}
+var {
+  re,
+  q: [zz],
+} = { re: () => 2, q: [1] };
+module.exports = { re };`,
+    message: 're is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'js sub expr',
+    source: `export class A {
+  h() {
+    return 1;
+  }
+  /** @returns {number}
+   * @ensures result === 1 */ f() {
+    return this.h();
+  }
+}
+export const D = class extends A {
+  h() {
+    return 2;
+  }
+};`,
+    message: 'A.h is overridden in a class expression',
+  },
+  {
+    name: 'untyped index write',
+    isolated: true,
+    source: `export class Q {
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+  fill(list, i) {
+    list[i] = () => 2;
+    return this;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'bigint field',
+    source: `export class C {
+  constructor(a, b) {
+    /** @type {bigint} */ this.a = a;
+    /** @type {bigint} */ this.b = b;
+  }
+  /** @requires this.a > 0 && this.b > 0
+   * @ensures result > 0 */ r() {
+    return this.a / this.b;
+  }
+}`,
+    message: 'Field a has the type bigint, which is not modeled as a number',
+  },
+  {
+    name: 'ts bigint field',
+    ext: 'ts',
+    source: `export class C {
+  a: bigint = 1n;
+  b: bigint = 2n;
+  /** @requires this.a > 0 && this.b > 0
+   * @ensures result > 0 */ r() {
+    return this.a / this.b;
+  }
+}`,
+    message: 'Field a has the type bigint, which is not modeled as a number',
+  },
+  {
+    name: 'ts uint8 alias',
+    ext: 'ts',
+    source: `type uint8 = number;
+export class C {
+  x: uint8 = 300;
+  /** @ensures result <= 255 */ r(): number {
+    return this.x;
+  }
+}`,
+    message: 'Shadowed numeric type uint8 is unsupported in isolated mode',
+  },
+  {
+    name: 'ts uint8 import',
+    ext: 'ts',
+    source: `import type { uint8 } from './t.js';
+export class C {
+  x: uint8 = 300;
+  /** @ensures result <= 255 */ r(): number {
+    return this.x;
+  }
+}`,
+    extra: { 't.ts': `export type uint8 = number;` },
+    message: 'Shadowed numeric type uint8 is unsupported in isolated mode',
+  },
+  {
+    name: 'static string field',
+    isolated: true,
+    source: `export class C {
+  /** @type {string} */ static s = 'a';
+  constructor() {
+    this.s = NaN;
+  }
+  /** @ensures result === true */ r() {
+    return this.s === this.s;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'quoted string field',
+    source: `export class C {
+  /** @type {string} */ s = 'a';
+  /** @requires this.s > 0 || this.s < 0 || this.s === 0 || true
+   * @ensures Object.is(result, result) */ r() {
+    return this.s;
+  }
+}`,
+    message: 'Strings support only strict equality with another string',
+  },
+  {
+    name: 'inherited string',
+    isolated: true,
+    source: `class B {
+  constructor() {
+    /** @type {string} */ this.s = 'b';
+  }
+}
+export class C extends B {
+  /** @requires this.s === this.s
+   * @ensures result <= 0 || result >= 0 */ r() {
+    return this.s;
+  }
+}`,
+    message: 'Strings support only strict equality with another string',
+  },
+  {
+    name: 'ts inner getter',
+    ext: 'ts',
+    source: `class Inner {
+  n: number = 0;
+  get count(): number {
+    this.n = this.n + 1;
+    return this.n;
+  }
+}
+export class C {
+  data: Inner = new Inner();
+  /** @ensures Object.is(result, this.data.count) */ r(): number {
+    return this.data.count;
+  }
+}`,
+    message: 'Getter Inner.count is not a single return of an expression over fields, so it cannot be expanded',
+  },
+  {
+    name: 'ts imported getter',
+    ext: 'ts',
+    source: `import { Inner } from './inner.js';
+export class C {
+  data: Inner = new Inner();
+  /** @ensures Object.is(result, this.data.count) */ r(): number {
+    return this.data.count;
+  }
+}`,
+    extra: {
+      'inner.ts': `export class Inner {
+  n: number = 0;
+  get count(): number {
+    this.n = this.n + 1;
+    return this.n;
+  }
+}`,
+    },
+    message: 'Cannot resolve Inner, so count may be an accessor',
+  },
+  {
+    name: 'ts interface alias',
+    ext: 'ts',
+    source: `interface HasTotal {
+  total: number;
+}
+export class Cart {
+  q: number = 1;
+  get total(): number {
+    return this.q * 5;
+  }
+  /** @ensures Object.is(result, old(o.total)) */ up(o: HasTotal, q: number): number {
+    this.q = q;
+    return o.total;
+  }
+}`,
+    message: 'total is an accessor of Cart. Declare the class of the object it is read from',
+  },
+  {
+    name: 'ts alias class',
+    ext: 'ts',
+    source: `class Inner {
+  n: number = 0;
+  get count(): number {
+    this.n = this.n + 1;
+    return this.n;
+  }
+}
+type P = Inner;
+export class C {
+  /** @ensures Object.is(result, p.count) */ r(p: P): number {
+    return p.count;
+  }
+  mk(): Inner {
+    return new Inner();
+  }
+}`,
+    message: 'Cannot resolve P, so count may be an accessor',
+  },
+  {
+    name: 'ts proto write',
+    ext: 'ts',
+    source: `export class Q {
+  /** @ensures result === 1 */ a(): number {
+    return 1;
+  }
+}
+Q.prototype.a = () => 2;`,
+    message: 'Q.a may be replaced: m.ts writes a property a',
+  },
+  {
+    name: 'ts fn patch',
+    ext: 'ts',
+    source: `export class Q {
+  /** @ensures result === 1 */ a(): number {
+    return 1;
+  }
+}
+export function patch(q: Q): Q {
+  q.a = () => 2;
+  return q;
+}`,
+    message: 'Q.a may be replaced: m.ts writes a property a',
+  },
+  {
+    name: 'proto assign',
+    source: `export class Q {
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}
+Q.prototype.a = () => 2;`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'def prop',
+    source: `export class Q {
+  constructor() {
+    Object.defineProperty(this, 'a', { value: () => 2 });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'obj assign this',
+    source: `export class Q {
+  constructor() {
+    Object.assign(this, { a: () => 2 });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'obj assign proto',
+    source: `export class Q {
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}
+Object.assign(Q.prototype, {
+  a() {
+    return 2;
+  },
+});`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'method write',
+    source: `export class Q {
+  swap() {
+    this.a = () => 2;
+    return this;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'arrow self',
+    source: `export class Q {
+  constructor() {
+    const self = this;
+    const k = 'a';
+    self[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'set proto',
+    source: `export class Q {
+  constructor() {
+    Object.setPrototypeOf(this, { a: () => 2 });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'proto field',
+    source: `export class Q {
+  constructor() {
+    this.__proto__ = { a: () => 2 };
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'ctor return',
+    source: `export class Q {
+  constructor() {
+    return { a: () => 2 };
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'The constructor of Q returns a value, so its instances are unknown',
+  },
+  {
+    name: 'ctor return proxy',
+    source: `export class Q {
+  constructor() {
+    return new Proxy(this, { get: () => () => 2 });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'The constructor of Q returns a value, so its instances are unknown',
+  },
+  {
+    name: 'destruct write',
+    source: `export class Q {
+  constructor() {
+    [this.a] = [() => 2];
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'destruct obj write',
+    source: `export class Q {
+  constructor() {
+    ({ b: this.a } = { b: () => 2 });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'nullish',
+    source: `export class Q {
+  constructor() {
+    this.a &&= () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'callee replaced',
+    source: `export class Q {
+  constructor() {
+    this.h = () => 2;
+  }
+  h() {
+    return 1;
+  }
+  /** @ensures result === 1 */ a() {
+    return this.h();
+  }
+}`,
+    message: 'Q.h may be replaced: m.js writes a property h',
+  },
+  {
+    name: 'callee field',
+    source: `export class Q {
+  h = () => 2;
+  h() {
+    return 1;
+  }
+  /** @ensures result === 1 */ a() {
+    return this.h();
+  }
+}`,
+    message: 'Expected a unique synchronous instance method Q.h',
+  },
+  {
+    name: 'base ctor replaces',
+    isolated: true,
+    source: `class B {
+  constructor() {
+    this.a = () => 2;
+  }
+}
+export class Q extends B {
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'base field replaces',
+    isolated: true,
+    source: `class B {
+  a = () => 2;
+}
+export class Q extends B {
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a is replaced by a field of B',
+  },
+  {
+    name: 'base other file',
+    isolated: true,
+    source: `import { B } from './b.js';
+export class Q extends B {
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    extra: {
+      'b.js': `export class B {
+  constructor() {
+    this.a = () => 2;
+  }
+}`,
+    },
+    message: 'Q.a may be replaced: b.js writes a property a',
+  },
+  {
+    name: 'base mixin',
+    isolated: true,
+    source: `const mix = (X) =>
+  class extends X {
+    a = () => 2;
+  };
+class B {}
+export class Q extends mix(B) {
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Cannot resolve mix(B), the base class of Q, which may redefine its members',
+  },
+  {
+    name: 'class reassign',
+    isolated: true,
+    source: `export let R;
+class Q {
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}
+Q = class {
+  a() {
+    return 2;
+  }
+};
+R = Q;`,
+    message: 'Q is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'sub override',
+    isolated: true,
+    source: `export class Q {
+  h() {
+    return 1;
+  }
+  /** @ensures result === 1 */ a() {
+    return this.h();
+  }
+}
+export class S extends Q {
+  h() {
+    return 2;
+  }
+}`,
+    message: 'Q.h is overridden in S',
+  },
+  {
+    name: 'sub accessor',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    this.n = 0;
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, v) */ a(v) {
+    this.n = v;
+    return this.n;
+  }
+}
+export class S extends Q {
+  get n() {
+    return 7;
+  }
+  set n(v) {}
+}`,
+    message: 'Q.n is overridden in S',
+  },
+  {
+    name: 'sub field over accessor',
+    isolated: true,
+    source: `class B {
+  get x() {
+    return 7;
+  }
+  set x(v) {}
+}
+export class S extends B {
+  constructor() {
+    super();
+    this.x = 1;
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, v) */ a(v) {
+    this.x = v;
+    return this.x;
+  }
+}`,
+    message: 'Accessor S.x cannot be written or listed as a field',
+  },
+  {
+    name: 'fn assigned2',
+    isolated: true,
+    source: `/** @param {number} n
+ * @ensures result === 1 */ export function re(n) {
+  return 1;
+}
+[re] = [() => 2];`,
+    message: 're is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'fn for of',
+    isolated: true,
+    source: `/** @param {number} n
+ * @ensures result === 1 */ export function re(n) {
+  return 1;
+}
+for (re of [() => 2]);`,
+    message: 're is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'fn dup',
+    isolated: true,
+    source: `/** @param {number} n
+ * @returns {number}
+ * @ensures result === 1 */ function re(n) {
+  return 1;
+}
+function re(n) {
+  return 2;
+}
+module.exports = { re };`,
+    message: 're is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'fn var',
+    isolated: true,
+    source: `/** @param {number} n
+ * @returns {number}
+ * @ensures result === 1 */ function re(n) {
+  return 1;
+}
+var re = () => 2;
+module.exports = { re };`,
+    message: 're is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'fn block',
+    isolated: true,
+    source: `/** @param {number} n
+ * @returns {number}
+ * @ensures result === 1 */ function re(n) {
+  return 1;
+}
+{
+  function re(n) {
+    return 2;
+  }
+}
+module.exports = { re };`,
+    message: 're is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'helper reassign',
+    isolated: true,
+    source: `function h(x) {
+  return 1;
+}
+h = () => 2;
+export class Q {
+  /** @ensures result === 1 */ a() {
+    return h(1);
+  }
+}`,
+    message: 'h is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'math patch',
+    isolated: true,
+    source: `Math.abs = () => -1;
+/** @param {number} n
+ * @returns {number}
+ * @requires n === 1
+ * @ensures result === 1 */ export function f(n) {
+  return Math.abs(n);
+}`,
+    message: 'Shadowed intrinsics are unsupported in isolated mode',
+  },
+  {
+    name: 'math patch class',
+    source: `Math.abs = () => -1;
+export class Q {
+  /** @param {number} n
+   * @requires n === 1
+   * @ensures result === 1 */ a(n) {
+    return Math.abs(n);
+  }
+}`,
+    message: 'Shadowed intrinsics are unsupported in isolated mode',
+  },
+  {
+    name: 'import map',
+    isolated: true,
+    source: `import { M as Map } from './o.js';
+/** @param {int} n
+ * @returns {boolean}
+ * @ensures result === true */ export function f(n) {
+  const m = new Map();
+  m.set(1, n);
+  return m.has(1);
+}`,
+    extra: {
+      'o.js': `export class M {
+  set() {}
+  has() {
+    return false;
+  }
+}`,
+    },
+    message: 'Shadowed intrinsics are unsupported in isolated mode',
+  },
+  {
+    name: 'import big int',
+    isolated: true,
+    source: `import { b as BigInt } from './o.js';
+/** @param {int} n
+ * @returns {bigint}
+ * @requires n === 1
+ * @ensures result === 1n */ export function f(n) {
+  return BigInt(n);
+}`,
+    extra: { 'o.js': `export const b = () => 2n;` },
+    message: 'Shadowed intrinsics are unsupported in isolated mode',
+  },
+  {
+    name: 'pack global',
+    isolated: true,
+    source: `import { g as performance } from './o.js';
+/** @returns {number}
+ * @ensures result >= 0 */ export function f() {
+  return performance.now();
+}`,
+    extra: { 'o.js': `export const g = { now: () => -1 };` },
+    message: 'Expected a closed numeric import',
+  },
+  {
+    name: 'implies user',
+    isolated: true,
+    source: `function implies(a, b) {
+  return a && b;
+}
+/** @param {number} x
+ * @returns {number}
+ * @ensures implies(x > 0, result > 0) */ export function f(x) {
+  return x;
+}`,
+    message: 'The name implies would be confused with the contract function implies',
+  },
+  {
+    name: 'proto to string',
+    source: `export class C {
+  /** @ensures Object.is(result, this.toString) || result === 0 */ a() {
+    return 0;
+  }
+}`,
+    message: 'Expected a data field, but every object inherits toString',
+  },
+  {
+    name: 'getter invariant',
+    source: `/** @invariant this.size <= 10 */ export class C {
+  n = 0;
+  get size() {
+    return this.n;
+  }
+  /** @param {number} v
+   * @ensures result === this */ a(v) {
+    this.n = v;
+    return this;
+  }
+}`,
+    message: 'Expected numeric field initializers that establish the class invariant',
+  },
+  {
+    name: 'getter helper',
+    source: `export class C {
+  n = 0;
+  get size() {
+    return this.half();
+  }
+  half() {
+    this.n += 1;
+    return this.n;
+  }
+  /** @ensures Object.is(result, this.size) */ a() {
+    return this.size;
+  }
+}`,
+    message: 'Getter C.size is not a single return of an expression over fields, so it cannot be expanded',
+  },
+  {
+    name: 'getter random',
+    source: `export class C {
+  get size() {
+    return Math.random();
+  }
+  /** @ensures Object.is(result, this.size) */ a() {
+    return this.size;
+  }
+}`,
+    message: 'Unsupported library method Math.random',
+  },
+  {
+    name: 'getter cond',
+    source: `export class C {
+  n = 1;
+  get size() {
+    return this.n > 0 ? this.n : 0;
+  }
+  /** @param {number} v
+   * @ensures Object.is(this.size, v)
+   * @ensures result === this */ a(v) {
+    this.n = v;
+    return this;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter other',
+    source: `export class C {
+  n = 1;
+  get size() {
+    return this.n * 2;
+  }
+  /** @param {C} o
+   * @param {number} v
+   * @ensures Object.is(o.size, old(o.size)) */ a(o, v) {
+    this.n = v;
+    return o.size;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter object',
+    source: `export class V {
+  constructor() {
+    this.x = 0;
+  }
+}
+export class C {
+  get v() {
+    return new V();
+  }
+  /** @ensures result === true */ a() {
+    return this.v === this.v;
+  }
+}`,
+    message: 'Getter C.v is not a single return of an expression over fields, so it cannot be expanded',
+  },
+  {
+    name: 'getter ref',
+    source: `export class V {
+  constructor() {
+    this.x = 0;
+  }
+}
+export class C {
+  constructor() {
+    /** @type {V} */ this._v = new V();
+  }
+  get v() {
+    return this._v;
+  }
+  /** @param {number} q
+   * @ensures Object.is(this._v.x, old(this.v.x)) */ a(q) {
+    this.v.x = q;
+    return this;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter string',
+    source: `export class C {
+  constructor() {
+    /** @type {string} */ this.s = 'a';
+  }
+  get t() {
+    return this.s;
+  }
+  /** @ensures result === 'b' */ a() {
+    return this.t;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter and field',
+    source: `export class C {
+  x = 1;
+  get x() {
+    return 2;
+  }
+  /** @ensures result === 2 */ a() {
+    return this.x;
+  }
+}`,
+    message: 'Expected a data field, but C.x is an accessor without a single getter',
+  },
+  {
+    name: 'getter defined',
+    source: `export class C {
+  n = 0;
+  constructor() {
+    Object.defineProperty(this, 'x', {
+      get() {
+        return 7;
+      },
+      set() {},
+    });
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, v) */ a(v) {
+    this.x = v;
+    return this.x;
+  }
+}`,
+    message: 'C.x may be redefined as an accessor: m.js writes a property x',
+  },
+  {
+    name: 'getter defined props',
+    source: `export class C {
+  constructor() {
+    Object.defineProperties(this, { x: { get: () => 7, set: () => {} } });
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, v) */ a(v) {
+    this.x = v;
+    return this.x;
+  }
+}`,
+    message: 'C.x may be redefined as an accessor: m.js writes a property x',
+  },
+  {
+    name: 'getter legacy',
+    source: `export class C {
+  constructor() {
+    this.__defineGetter__('x', () => 7);
+    this.__defineSetter__('x', () => {});
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, v) */ a(v) {
+    this.x = v;
+    return this.x;
+  }
+}`,
+    message: 'C.x may be redefined as an accessor: m.js writes a property x',
+  },
+  {
+    name: 'proto literal',
+    source: `const base = {
+  get x() {
+    return 7;
+  },
+  set x(v) {},
+};
+export class C {
+  /** @param {number} v
+   * @ensures Object.is(result, v) */ a(v) {
+    this.x = v;
+    return this.x;
+  }
+}
+Object.setPrototypeOf(C.prototype, base);`,
+    message: 'C.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'computed accessor',
+    isolated: true,
+    source: `const k = 'x';
+export class C {
+  get [k]() {
+    return 7;
+  }
+  set [k](v) {}
+  /** @param {number} v
+   * @ensures Object.is(result, v) */ a(v) {
+    this.x = v;
+    return this.x;
+  }
+}`,
+    message: 'Duplicate or potentially shadowed method in isolated class',
+  },
+  {
+    name: 'literal computed accessor',
+    isolated: true,
+    source: `export class C {
+  get ['x']() {
+    return 7;
+  }
+  set ['x'](v) {}
+  /** @param {number} v
+   * @ensures Object.is(result, v) */ a(v) {
+    this.x = v;
+    return this.x;
+  }
+}`,
+    message: 'Accessor C.x cannot be written or listed as a field',
+  },
+  {
+    name: 'method as value',
+    source: `export class C {
+  x() {
+    return 1;
+  }
+  /** @ensures result === false */ a() {
+    return this.x !== this.x;
+  }
+  /** @ensures result >= 0 || result < 0 || result !== result */ b() {
+    return this.x;
+  }
+}`,
+    message: 'C.x may be a method or a computed member of C, not a data field',
+  },
+  {
+    name: 'nested undeclared',
+    source: `export class I {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}
+export class C {
+  constructor() {
+    this.d = new I();
+  }
+  /** @ensures Object.is(result, this.d.c) */ a() {
+    return this.d.c;
+  }
+}`,
+    message: 'c is an accessor of I. Declare the class of the object it is read from',
+  },
+  {
+    name: 'union param',
+    isolated: true,
+    source: `export class I {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}
+export class J {
+  c = 1;
+}
+export class C {
+  /** @param {I|J} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    message: 'c is an accessor of I. Declare the class of the object it is read from',
+  },
+  {
+    name: 'imported typedef',
+    isolated: true,
+    source: `/** @typedef {import('./o.js').I} I */ export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    extra: {
+      'o.js': `export class I {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}`,
+    },
+    message: 'Cannot resolve I, so c may be an accessor',
+  },
+  {
+    name: 'pkg import',
+    isolated: true,
+    source: `import { I } from 'nopkg';
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    message: 'Cannot resolve I, so c may be an accessor',
+  },
+  {
+    name: 'bit getter',
+    isolated: true,
+    source: `export class C {
+  m = 1;
+  get mask() {
+    return this.m;
+  }
+  /** @param {number} v
+   * @ensures (this.mask & 1) === (old(this.mask) & 1) */ a(v) {
+    this.m = v | 0;
+  }
+}`,
+    message: 'Accessor C.mask is unsupported in this specialized projection',
+  },
+  {
+    name: 'bit setter',
+    isolated: true,
+    source: `export class C {
+  get mask() {
+    return 5;
+  }
+  set mask(v) {}
+  /** @param {number} v
+   * @ensures (this.mask & 1) === (v & 1) */ a(v) {
+    this.mask = v | 0;
+  }
+}`,
+    message: 'Accessor C.mask is unsupported in this specialized projection',
+  },
+  {
+    name: 'switch getter',
+    isolated: true,
+    source: `export class C {
+  get x() {
+    return 5;
+  }
+  set x(v) {}
+  y = 0;
+  /** @param {number} i
+   * @param {number} v
+   * @requires i === 0
+   * @ensures Object.is(this.x, v) */ a(i, v) {
+    switch (i) {
+      case 0:
+        this.x = v;
+        break;
+      case 1:
+        this.y = v;
+        break;
+      default:
+        throw new Error();
+    }
+    return this;
+  }
+}`,
+    message: 'Accessor C.x cannot be written or listed as a field',
+  },
+  {
+    name: 'size of null getter',
+    isolated: true,
+    source: `export class C {
+  get p() {
+    return 1;
+  }
+  y = 0;
+  /** @requires (this.p === null)
+   * @ensures result === 0 */ a() {
+    if (this.p !== null) {
+      this.y = 1;
+    }
+    return 0;
+  }
+}`,
+    message: 'Expected a field declared nullable, such as @type {number|null}, in this.p === null',
+  },
+  {
+    name: 'number array getter',
+    isolated: true,
+    source: `export class C {
+  n = 0;
+  get list() {
+    this.n += 1;
+    return [this.n];
+  }
+  /** @requires denseArray(this.list)
+   * @ensures validArrayReads() */ a() {
+    if (this.list.length > 0) {
+      return this.list[0];
+    }
+    return 0;
+  }
+}`,
+    message: 'Accessor C.list is unsupported in this specialized projection',
+  },
+  {
+    name: 'accessor entry inherited',
+    isolated: true,
+    source: `class B {
+  n = 0;
+  get x() {
+    this.n += 1;
+    return this.n;
+  }
+}
+export class C extends B {
+  /** @ensures Object.is(result, this.x) */ get y() {
+    return this.x;
+  }
+}`,
+    message: 'Nested accessor reads and writes are unsupported',
+  },
+  {
+    name: 'accessor replaced',
+    source: `export class C {
+  n = 1;
+  /** @ensures Object.is(result, this.n) */ get y() {
+    return this.n;
+  }
+}
+Object.defineProperty(C.prototype, 'y', {
+  get() {
+    return 7;
+  },
+});`,
+    message: 'C.y may be replaced: m.js writes a property y',
+  },
+  {
+    name: 'setter field replaced',
+    source: `export class C {
+  n = 1;
+  y = 3;
+  /** @ensures Object.is(result, this.n) */ get y() {
+    return this.n;
+  }
+}`,
+    message: 'Duplicate accessor',
+  },
+  {
+    name: 'string enum num',
+    ext: 'ts',
+    source: `enum E {
+  A = 'x',
+}
+export class C {
+  e: E = E.A;
+  /** @ensures result === false */ a(): boolean {
+    return this.e !== this.e;
+  }
+  /** @ensures result <= 0 || result > 0 || result !== result */ b() {
+    return this.e;
+  }
+}`,
+    message: 'Expected a scalar expression',
+  },
+  {
+    name: 'js brace',
+    source: `export class C { /** @type {bigint} */ a = 1n;
+ /** @type {bigint} */
+ b = 2n;
+ /** @requires this.a > 0 && this.b === 2
+  * @ensures result > 0 */
+ r() { return this.a / 2; } }`,
+    message: 'Put the @type comment of a on its own line',
+  },
+  {
+    name: 'js brace ctor',
+    source: `export class C { constructor(){ /** @type {string} */ this.s = 'b'; }
+ /** @requires this.s === this.s
+  * @ensures result <= 0 || result >= 0 */
+ r(){ return this.s; } }`,
+    message: 'Put the @type comment of this.s on its own line',
+  },
+  {
+    name: 'perm getter',
+    isolated: true,
+    source: `export class C {
+  n = 1;
+  m = 0;
+  get v() {
+    return this.n;
+  }
+  /** @returns {C}
+   * @reads this.v
+   * @writes this.m
+   * @ensures Object.is(this.m, this.n)
+   * @ensures result === this */ f() {
+    this.m = this.v;
+    return this;
+  }
+}`,
+    message: 'Undeclared read of this.n in f',
+  },
+  {
+    name: 'getter mutual',
+    source: `export class C {
+  n = 1;
+  get a() {
+    return this.n;
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, old(this.a)) */ f(v) {
+    const x = this.a;
+    this.n = v;
+    return this.a - x + x;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter capture',
+    source: `export class C {
+  n = 1;
+  get a() {
+    return this.n;
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, this.a) */ f(v) {
+    const x = this.a;
+    this.n = v;
+    return x;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter snapshot',
+    isolated: true,
+    source: `export class C {
+  n = 1;
+  get a() {
+    return this.n;
+  }
+  /** @param {number} v
+   * @snapshot s = this.a
+   * @ensures Object.is(s, this.a)
+   * @ensures result === this */ f(v) {
+    this.n = v;
+    return this;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter branch',
+    source: `export class C {
+  n = 1;
+  get a() {
+    return this.n;
+  }
+  /** @param {number} v
+   * @ensures Object.is(this.a, v) || Object.is(this.a, old(this.a) + 1)
+   * @ensures result === this */ f(v) {
+    if (v > 0) {
+      this.n = v;
+    } else {
+      this.n = 7;
+    }
+    return this;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter nullable',
+    source: `export class C {
+  constructor() {
+    /** @type {number|null} */
+    this.n = null;
+  }
+  get a() {
+    return this.n;
+  }
+  /** @ensures result === false */ f() {
+    return this.a === null;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter div zero',
+    source: `export class C {
+  n = 0;
+  get a() {
+    return 1 / this.n;
+  }
+  /** @requires this.n === 0
+   * @ensures Object.is(result, Infinity) */ f() {
+    return this.a;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'getter numeric return',
+    source: `export class C {
+  n = 300;
+  /** @returns {uint8} */
+  get a() {
+    return this.n;
+  }
+  /** @ensures result <= 255 */ f() {
+    return this.a;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'static getter',
+    source: `export class C {
+  a = 1;
+  static get a() {
+    return 2;
+  }
+  /** @ensures result === 2 */ f() {
+    return this.a;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'alias param',
+    source: `export class C {
+  n = 1;
+  get a() {
+    return this.n;
+  }
+  /** @param {C} o
+   * @param {number} v
+   * @ensures Object.is(result, v) */ f(o, v) {
+    this.n = v;
+    return o.a;
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'arg getter',
+    isolated: true,
+    source: `export class I {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}
+export class C {
+  /** @param {number} x */
+  h(x) {
+    return x;
+  }
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ f(p) {
+    return this.h(p.c);
+  }
+}`,
+    message: 'Getter I.c is not a single return of an expression over fields, so it cannot be expanded',
+  },
+  {
+    name: 'local nested',
+    isolated: true,
+    source: `export class I {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}
+export class C {
+  constructor() {
+    /** @type {I} */
+    this.d = new I();
+  }
+  /** @ensures Object.is(result, this.d.c) */ f() {
+    const d = this.d;
+    return d.c;
+  }
+}`,
+    message: 'Getter I.c is not a single return of an expression over fields, so it cannot be expanded',
+  },
+  {
+    name: 'scratch getter',
+    isolated: true,
+    source: `class V {
+  constructor() {
+    this.x = 0;
+  }
+  get y() {
+    return 7;
+  }
+  set y(v) {}
+}
+/** @scratch */
+const s = new V();
+export class C {
+  /** @param {number} v
+   * @ensures Object.is(result, v) */ f(v) {
+    s.y = v;
+    return s.y;
+  }
+}`,
+    message: 'Expected a direct numeric assignment to this.field',
+  },
+  {
+    name: 'helper getter',
+    isolated: true,
+    source: `/** @param {number} a */ function id(a) {
+  return a;
+}
+export class C {
+  n = 0;
+  get c() {
+    return this.n;
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, old(this.c)) */ f(v) {
+    this.n = v;
+    return id(this.c);
+  }
+}`,
+    message: 'Postcondition failed',
+  },
+  {
+    name: 'local const',
+    isolated: true,
+    source: `const K = 5;
+export class C {
+  get a() {
+    return K;
+  }
+  /** @param {number} K
+   * @ensures Object.is(result, K) */ f(K) {
+    return this.a;
+  }
+}`,
+    message: 'Unknown method binding K',
+  },
+  {
+    name: 'array len getter',
+    isolated: true,
+    source: `class L {
+  n = 0;
+  get length() {
+    this.n += 1;
+    return this.n;
+  }
+}
+export class C {
+  constructor() {
+    /** @type {L} */
+    this.l = new L();
+  }
+  /** @ensures Object.is(result, this.l.length) */ f() {
+    return this.l.length;
+  }
+}`,
+    message: 'Getter L.length is not a single return of an expression over fields, so it cannot be expanded',
+  },
+  {
+    name: 'param store method',
+    isolated: true,
+    source: `export class C {
+  constructor() {
+    this.k = 1;
+  }
+  f2() {}
+  /** @param {number} v
+   * @ensures Object.is(this.f2, v)
+   * @ensures result === this */ f(v) {
+    this.f2 = v;
+    return this;
+  }
+}`,
+    message: 'C.f2 may be a method or a computed member of C, not a data field',
+  },
+  {
+    name: 'eval fn',
+    isolated: true,
+    source: `/** @param {number} n
+ * @ensures result === 1 */ export function f(n) {
+  return 1;
+}
+export function g() {
+  eval('f = () => 2');
+}`,
+    message: 'Direct eval may replace any declaration of the module',
+  },
+  {
+    name: 'setter entry',
+    source: `export class C {
+  n = 0;
+  /** @param {number} v
+   * @ensures Object.is(this.n, v) */ set x(v) {
+    this.n = v;
+  }
+  constructor() {
+    Object.defineProperty(this, 'n', { get: () => 3, set: () => {} });
+  }
+}`,
+    message: 'C.n may be redefined as an accessor: m.js writes a property n',
+  },
+  {
+    name: 'invariant getter bad',
+    source: `/** @invariant this.size <= 10 */
+export class C {
+  n = 0;
+  get size() {
+    return this.n;
+  }
+  constructor() {
+    this.n = 0;
+  }
+  /** @param {number} v
+   * @requires v <= 11
+   * @ensures result === this */ f(v) {
+    this.n = v;
+    return this;
+  }
+}`,
+    message: 'Precondition failed calling C invariant at exit',
+  },
+  {
+    name: 'sub extends two',
+    isolated: true,
+    source: `export class A {
+  h() {
+    return 1;
+  }
+  /** @ensures result === 1 */ f() {
+    return this.h();
+  }
+}
+class B extends A {}
+export class D extends B {
+  h() {
+    return 2;
+  }
+}`,
+    message: 'A.h is overridden in D',
+  },
+  {
+    name: 'sub expr',
+    isolated: true,
+    source: `export class A {
+  h() {
+    return 1;
+  }
+  /** @ensures result === 1 */ f() {
+    return this.h();
+  }
+}
+export const D = class extends A {
+  h() {
+    return 2;
+  }
+};`,
+    message: 'A.h is overridden in a class expression',
+  },
+  {
+    name: 'sub entry',
+    isolated: true,
+    source: `export class A {
+  /** @ensures result === 1 */ f() {
+    return 1;
+  }
+}
+export class D extends A {
+  f() {
+    return 2;
+  }
+}`,
+    message: 'A.f is overridden in D',
+  },
+  {
+    name: 'sub in fn',
+    isolated: true,
+    source: `export class A {
+  h() {
+    return 1;
+  }
+  /** @ensures result === 1 */ f() {
+    return this.h();
+  }
+}
+export function mk() {
+  class D extends A {
+    h() {
+      return 2;
+    }
+  }
+  return new D();
+}`,
+    message: 'A.h is overridden in D',
+  },
+  {
+    name: 'js sub',
+    source: `export class A {
+  /** @returns {number} */ h() {
+    return 1;
+  }
+  /** @returns {number}
+   * @ensures result === 1 */ f() {
+    return this.h();
+  }
+}
+export class D extends A {
+  h() {
+    return 2;
+  }
+}`,
+    message: 'A.h is overridden in D',
+  },
+  {
+    name: 'js sub fn',
+    source: `export class A {
+  /** @returns {number} */ h() {
+    return 1;
+  }
+  /** @returns {number}
+   * @ensures result === 1 */ f() {
+    return this.h();
+  }
+}
+export function mk() {
+  class D extends A {
+    h() {
+      return 2;
+    }
+  }
+  return new D();
+}`,
+    message: 'A.h is overridden in D',
+  },
+  {
+    name: 'js sub getter',
+    source: `export class A {
+  n = 1;
+  get v() {
+    return this.n;
+  }
+  /** @returns {number}
+   * @ensures Object.is(result, this.n) */ f() {
+    return this.v;
+  }
+}
+export class D extends A {
+  get v() {
+    return 9;
+  }
+}`,
+    message: 'A.v is overridden in D',
+  },
+  {
+    name: 'ts sub',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export class D extends A {
+  h() {
+    return 2;
+  }
+}`,
+    message: 'A.h is overridden in D',
+  },
+  {
+    name: 'ts sub expr',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export const D = class D extends A {
+  h() {
+    return 2;
+  }
+};`,
+    message: 'A.h is overridden in D',
+  },
+  {
+    name: 'ts sub fn',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export function mk() {
+  class D extends A {
+    h() {
+      return 2;
+    }
+  }
+  return new D();
+}`,
+    message: 'A.h is overridden in D',
+  },
+  {
+    name: 'ts sub entry',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export class D extends A {
+  f() {
+    return 2;
+  }
+}`,
+    message: 'A.f is overridden in D',
+  },
+  {
+    name: 'ts sub field',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export class D extends A {
+  constructor() {
+    super();
+    this.h = () => 2;
+  }
+}`,
+    message: 'A.h may be replaced: m.ts writes a property h',
+  },
+  {
+    name: 'ts mixin',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export const mix = (B: new () => A) =>
+  class extends B {
+    h() {
+      return 2;
+    }
+  };`,
+    message: 'A.h is overridden in Anonymous',
+  },
+  {
+    name: 'ts sub two',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+class P extends A {}
+export class D extends P {
+  h() {
+    return 2;
+  }
+}`,
+    message: 'Cannot resolve P, the base class of D$, which may redefine its members',
+  },
+  {
+    name: 'ts sub getter',
+    ext: 'ts',
+    source: `export class A {
+  n: number = 1;
+  get v(): number {
+    return this.n;
+  }
+  /** @ensures Object.is(result, this.n) */ f(): number {
+    return this.v;
+  }
+}
+export class D extends A {
+  get v() {
+    return 9;
+  }
+}`,
+    message: 'A.v is overridden in D',
+  },
+  {
+    name: 'ts sub computed',
+    ext: 'ts',
+    source: `const k = 'h';
+export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export class D extends A {
+  [k]() {
+    return 2;
+  }
+}`,
+    message: 'A.f is overridden in D',
+  },
+  {
+    name: 'ts eval',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export function g() {
+  eval('A.prototype.h = () => 2');
+}`,
+    message: 'Direct eval may replace any declaration of the module',
+  },
+  {
+    name: 'lost arr',
+    isolated: true,
+    source: `export class C { constructor() { /** @type {number[]} */ this.e = [1,2]; }
+/** @returns {number}
+ * @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: 'Field e holds [1,2], which is not a number. Declare its type',
+  },
+  {
+    name: 'no arr',
+    isolated: true,
+    source: `export class C { constructor() {
+ this.e = [1,2]; }
+/** @returns {number}
+ * @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: 'Field e holds [1,2], which is not a number. Declare its type',
+  },
+  {
+    name: 'no str',
+    isolated: true,
+    source: `export class C { constructor() {
+ this.e = 'b'; }
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: "Field e holds 'b', which is not a number. Declare its type",
+  },
+  {
+    name: 'no str d',
+    source: `export class C { constructor() {
+ this.e = 'b'; }
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: "Field e holds 'b', which is not a number. Declare its type",
+  },
+  {
+    name: 'no str field',
+    source: `export class C { e = 'b';
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: "Field e holds 'b', which is not a number. Declare its type",
+  },
+  {
+    name: 'no obj',
+    isolated: true,
+    source: `export class C { constructor() {
+ this.e = {}; }
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: 'Field e holds {}, which is not a number. Declare its type',
+  },
+  {
+    name: 'str param',
+    isolated: true,
+    source: `export class C {
+ /** @param {string} v */
+ constructor(v) {
+ this.e = v; }
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: 'Field e holds v, which is not a number. Declare its type',
+  },
+  {
+    name: 'late str',
+    isolated: true,
+    source: `export class C { constructor() {
+ this.e = 0; }
+ set(){ this.e = 'b'; return this; }
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: "Field e holds 'b', which is not a number. Declare its type",
+  },
+  {
+    name: 'undef',
+    isolated: true,
+    source: `export class C { constructor() {
+ this.e = undefined; }
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: 'Field e holds undefined, which is not a number. Declare its type',
+  },
+  {
+    name: 'bare',
+    isolated: true,
+    source: `export class C { e;
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: 'Field e is undefined until something assigns it. Declare its type',
+  },
+  {
+    name: 'inh str',
+    isolated: true,
+    source: `class B { constructor() { this.e = 'b'; } } export class C extends B {
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    message: "Field e holds 'b', which is not a number. Declare its type",
+  },
+  {
+    name: 'nested str',
+    isolated: true,
+    source: `class B { constructor() { this.e = 'b'; } } export class C {
+ constructor() {
+ /** @type {B} */
+ this.d = new B(); }
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.d.e; } }`,
+    message: "Field e holds 'b', which is not a number. Declare its type",
+  },
+  {
+    name: 'default import getter',
+    isolated: true,
+    source: `import I from './o.js';
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    extra: {
+      'o.js': `export default class I {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}`,
+    },
+    message: 'Getter I.c is not a single return of an expression over fields, so it cannot be expanded',
+  },
+  {
+    name: 'default exported name getter',
+    isolated: true,
+    source: `import I from './o.js';
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    extra: {
+      'o.js': `class J {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}
+export default J;`,
+    },
+    message: 'Getter I.c is not a single return of an expression over fields, so it cannot be expanded',
+  },
+  {
+    name: 'default exported expression',
+    isolated: true,
+    source: `import I from './o.js';
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    extra: {
+      'o.js': `export default (class {
+  get c() {
+    return 1;
+  }
+});`,
+    },
+    message: 'Cannot resolve I, so c may be an accessor',
+  },
+  {
+    name: 'not exported',
+    isolated: true,
+    source: `import { I } from './o.js';
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    extra: {
+      'o.js': `class I {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}`,
+    },
+    message: 'Cannot resolve I, so c may be an accessor',
+  },
+  {
+    name: 'missing export',
+    isolated: true,
+    source: `import { I } from './o.js';
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    extra: { 'o.js': `export const x = 1;` },
+    message: 'Cannot resolve I, so c may be an accessor',
+  },
+  {
+    name: 'namespace import',
+    isolated: true,
+    source: `import * as I from './o.js';
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    extra: { 'o.js': `export const x = 1;` },
+    message: 'Cannot resolve I, so c may be an accessor',
+  },
+  {
+    name: 'side effect import',
+    isolated: true,
+    source: `import './o.js';
+export class C {
+  /** @param {Missing} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}
+class Z {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}`,
+    extra: { 'o.js': `export const x = 1;` },
+    message: 'c is an accessor of Z. Declare the class of the object it is read from',
+  },
+  {
+    name: 'jsdoc import',
+    isolated: true,
+    source: `/** @import {I} from './o.js' */
+const zz = 1;
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    extra: {
+      'o.js': `export class I {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}`,
+    },
+    message: 'Cannot resolve I, so c may be an accessor',
+  },
+  {
+    name: 'class union',
+    isolated: true,
+    source: `class Once {}
+export class C {
+  constructor() {
+    /** @type {(Once|Repeat)} */
+    this.mode = new Once();
+  }
+  /** @ensures result <= 0 || result >= 0 || result !== result */ f() {
+    return this.mode;
+  }
+}`,
+    message: 'Field mode has the type (Once|Repeat), which is not modeled as a number',
+  },
+  {
+    name: 'parenthesized string',
+    isolated: true,
+    source: `export class C {
+  constructor() {
+    this.e = 'b';
+  }
+  /** @ensures result <= 0 || result >= 0 || result !== result */ f() {
+    return this.e;
+  }
+}`,
+    message: "Field e holds 'b', which is not a number. Declare its type",
+  },
+  {
+    name: 'reference getter',
+    isolated: true,
+    source: `class V {
+  constructor() {
+    this.x = 0;
+  }
+}
+export class C {
+  constructor() {
+    /** @type {V} */
+    this.v = new V();
+  }
+}
+export class D extends C {
+  get v() {
+    return new V();
+  }
+  /** @param {V} q
+   * @ensures this.v === q */ set(q) {
+    this.v = q;
+    return this;
+  }
+}`,
+    message: 'Accessor D.v cannot be written or listed as a field',
+  },
+  {
+    name: 'intrinsic assigned',
+    isolated: true,
+    source: `parseFloat = () => 1;
+/** @param {number} n
+ * @returns {number}
+ * @ensures result === 1 */ export function f(n) {
+  return 1;
+}`,
+    message: 'Shadowed intrinsics are unsupported in isolated mode',
+  },
+  {
+    name: 'destruct default',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    [this.a = 1] = [() => 2];
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'shorthand write',
+    isolated: true,
+    source: `/** @param {number} n
+ * @returns {number}
+ * @ensures result === 1 */ export function re(n) {
+  return 1;
+}
+({ re } = { re: () => 2 });`,
+    message: 're is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'reflect set dynamic',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    Reflect.set(this, k, () => 2);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'define props method',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    Object.defineProperties(this, { a() {}, ['a']: { value: () => 2 } });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'assign call',
+    isolated: true,
+    source: `const me = (x) => x;
+export class Q {
+  constructor() {
+    Object.assign(this, { a: () => 2 });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'getter of union',
+    isolated: true,
+    source: `class I {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}
+class J {
+  n = 0;
+  get c() {
+    this.n += 1;
+    return this.n;
+  }
+}
+export class C {
+  /** @param {I|J} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    message: 'c is an accessor of I. Declare the class of the object it is read from',
+  },
+  {
+    name: 'getter itself',
+    isolated: true,
+    source: `export class C {
+  get a() {
+    return this.a;
+  }
+  /** @ensures result === 1 */ f() {
+    return this.a;
+  }
+}`,
+    message: 'Getter C.a reads itself',
+  },
+  {
+    name: 'scratch setter',
+    isolated: true,
+    source: `class V {
+  constructor() {
+    this.x = 0;
+  }
+  get y() {
+    return 7;
+  }
+  set y(v) {}
+  set(v) {
+    this.y = v;
+    return this;
+  }
+}
+/** @scratch */
+const s = new V();
+export class C {
+  /** @param {number} v
+   * @ensures Object.is(result, v) */ f(v) {
+    s.set(v);
+    return s.y;
+  }
+}`,
+    message: 'Expected simple typed method parameters',
+  },
+  {
+    name: 'lost type without braces',
+    isolated: true,
+    source: `export class C { constructor() { /** @type string */ this.e = 0; }
+ /** @ensures Object.is(result, this.e) */
+ f() { return this.e; } }`,
+    message: 'Put the @type comment of this.e on its own line',
+  },
+  {
+    name: 'decorated base',
+    ext: 'ts',
+    source: `function d(x: any) {
+  return x;
+}
+@d
+class I {
+  c: number = 1;
+}
+export class C {
+  /** @ensures Object.is(result, p.c) */ a(p: I): number {
+    return p.c;
+  }
+}`,
+    message: 'Cannot resolve I, so c may be an accessor',
+  },
+  {
+    name: 'ts default and namespace',
+    ext: 'ts',
+    source: `import D from './o.js';
+import * as N from './o.js';
+import './o.js';
+export class C {
+  /** @ensures Object.is(result, p.c) */ a(p: D): number {
+    return p.c;
+  }
+}`,
+    extra: {
+      'o.ts': `export default class D {
+  get c(): number {
+    return 1;
+  }
+}`,
+    },
+    message: 'Cannot resolve D, so c may be an accessor',
+  },
+  {
+    name: 'ts method interface',
+    ext: 'ts',
+    source: `interface P {
+  x(): number;
+}
+export class C {
+  /** @ensures Object.is(result, p.x) */ c(p: P) {
+    return p.x;
+  }
+}`,
+    message: 'Cannot resolve P, so x may be an accessor',
+  },
+  {
+    name: 'ts readonly accessor defined',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+class B {
+  x: number = 1;
+  /** @ensures Object.is(result, this.x) */ g(): number {
+    return this.x;
+  }
+}
+Object.defineProperty(B.prototype, 'x', { get: () => 3 });
+Object.defineProperty(A.prototype, (() => 'x')(), { get: () => 3 });`,
+    message: 'A.f may be replaced: m.ts writes a property whose name is known only at run time',
+  },
+  {
+    name: 'ts class reassigned',
+    ext: 'ts',
+    source: `export let R: any;
+class Q {
+  /** @ensures result === 1 */ a(): number {
+    return 1;
+  }
+}
+// @ts-ignore
+Q = class {
+  a() {
+    return 2;
+  }
+};
+R = Q;`,
+    message: 'Q is assigned or declared again in this file, so its declaration may not run',
+  },
+  {
+    name: 'ts derived field',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export class D extends A {
+  h = () => 2;
+}`,
+    message: 'A.h is overridden in D',
+  },
+  {
+    name: 'ts derived namespace',
+    ext: 'ts',
+    source: `import * as N from './o.js';
+export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export class D extends N.B {
+  h() {
+    return 2;
+  }
+}`,
+    extra: { 'o.ts': `export class B {}` },
+    message: 'Cannot resolve this.base, the base class of D$, which may redefine its members',
+  },
+  {
+    name: 'union pure getter',
+    isolated: true,
+    source: `class I {
+  constructor() {
+    this.n = 1;
+  }
+  get c() {
+    return this.n;
+  }
+}
+class J {
+  constructor() {
+    this.n = 1;
+  }
+  get c() {
+    return this.n + 1;
+  }
+}
+export class C {
+  /** @param {I|J} p
+   * @ensures Object.is(result, p.n) */ a(p) {
+    return p.c;
+  }
+  mk() {
+    return new J();
+  }
+}`,
+    message: 'c is an accessor of I. Declare the class of the object it is read from',
+  },
+  {
+    name: 'union pure getter write',
+    isolated: true,
+    source: `class I {
+  constructor() {
+    this.n = 1;
+  }
+  get c() {
+    return this.n;
+  }
+}
+class J {
+  constructor() {
+    this.n = 1;
+  }
+  get c() {
+    return this.n + 1;
+  }
+}
+export class C {
+  k = 0;
+  /** @param {I|J} p
+   * @ensures Object.is(this.k, p.n)
+   * @ensures result === this */ a(p) {
+    this.k = p.c;
+    return this;
+  }
+  mk() {
+    return new J();
+  }
+}`,
+    message: 'c is an accessor of one of the possible classes of p',
+  },
+  {
+    name: 'scratch object setter',
+    isolated: true,
+    source: `class V {
+  constructor() {
+    this.x = 0;
+  }
+  get y() {
+    return 7;
+  }
+  set y(v) {}
+  /** @param {number} v */ put(v) {
+    this.y = v;
+    return this;
+  }
+}
+/** @scratch */
+const s = new V();
+export class C {
+  k = 0;
+  /** @param {number} v
+   * @ensures Object.is(this.k, v)
+   * @ensures result === this */ f(v) {
+    s.put(v);
+    this.k = s.y;
+    return this;
+  }
+}`,
+    message: 'Cannot write accessor y of a scratch object',
+  },
+  {
+    name: 'decorated class in javascript',
+    isolated: true,
+    source: `const d = (x) => x;
+@d
+class I {
+  constructor() {
+    this.c = 1;
+  }
+}
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    message: 'Decorated class I is unsupported in isolated mode',
+  },
+  {
+    name: 'default class method replaced',
+    isolated: true,
+    source: `export default class {
+  constructor() {
+    this.a = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Expected a contract on a function or instance method',
+  },
+  {
+    name: 'cast string',
+    isolated: true,
+    source: `export class C {
+  constructor() {
+    this.e = /** @type {any} */ ('b');
+  }
+  /** @ensures result <= 0 || result >= 0 || result !== result */ f() {
+    return this.e;
+  }
+}`,
+    message: "Field e holds ('b'), which is not a number. Declare its type",
+  },
+  {
+    name: 'parenthesized path',
+    isolated: true,
+    source: `class I {
+  get mask() {
+    return 5;
+  }
+  set mask(v) {}
+}
+export class C {
+  constructor() {
+    /** @type {I} */
+    this.d = new I();
+  }
+  /** @param {number} v
+   * @ensures ((this.d).mask & 1) === (v & 1) */ a(v) {
+    this.d.mask = v | 0;
+  }
+}`,
+    message: 'Accessor I.mask is unsupported in this specialized projection',
+  },
+  {
+    name: 'ts unparsed class',
+    ext: 'ts',
+    source: `class O {
+  x: number = 1;
+  get y(): number {
+    return this.x as number;
+  }
+}
+export class C {
+  /** @ensures Object.is(result, p.x) */ a(p: O): number {
+    return p.y;
+  }
+  mk(): O {
+    return new O();
+  }
+}`,
+    message: 'Unsupported method expression: this.x as number',
+  },
+  {
+    name: 'ts unparsed class getter',
+    ext: 'ts',
+    source: `class O {
+  x: number = 1;
+  get y(): number {
+    return (this.x as number) + 1;
+  }
+}
+export class C {
+  /** @ensures Object.is(result, p.x) */ a(p: O): number {
+    return p.y;
+  }
+  mk(): O {
+    return new O();
+  }
+}`,
+    message: 'Unsupported method expression: this.x as number',
+  },
+  {
+    name: 'computed descriptor',
+    isolated: true,
+    source: `const k = 'get';
+export class C {
+  constructor() {
+    Object.defineProperty(this, 'x', { [k]: () => 7 });
+  }
+  /** @ensures Object.is(result, this.x) */ a() {
+    return this.x;
+  }
+}`,
+    message: 'C.x may be redefined as an accessor: m.js writes a property x',
+  },
+  {
+    name: 'assign to call',
+    isolated: true,
+    source: `const id = (x) => x;
+export class Q {
+  constructor() {
+    Object.assign(id(this), { a: () => 2 });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'alias no literal key',
+    isolated: true,
+    source: `const id = (x) => x;
+export class Q {
+  constructor() {
+    const k = 'a';
+    id(this)[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'alias let',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    let self;
+    self = this;
+    self[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'arrow this param',
+    isolated: true,
+    source: `function put(q, k) {
+  q[k] = () => 2;
+}
+export class Q {
+  constructor() {
+    put(this, 'a');
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'helper exported',
+    isolated: true,
+    source: `export function put(q, k) {
+  q[k] = () => 2;
+}
+export class Q {
+  constructor() {
+    put(this, 'a');
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'helper exported later',
+    isolated: true,
+    source: `function put(q, k) {
+  q[k] = () => 2;
+}
+export { put };
+export class Q {
+  constructor() {}
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'helper twice',
+    isolated: true,
+    source: `function put(q, k) {
+  q[k] = () => 2;
+}
+function via(p, k) {
+  put(p, k);
+}
+export class Q {
+  constructor() {
+    via(this, 'a');
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'helper spread',
+    isolated: true,
+    source: `function put(q, k) {
+  q[k] = () => 2;
+}
+export class Q {
+  constructor() {
+    put(...[this, 'a']);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'helper aliased',
+    isolated: true,
+    source: `function put(q, k) {
+  q[k] = () => 2;
+}
+const g = put;
+export class Q {
+  constructor() {
+    g(this, 'a');
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'helper alias2',
+    isolated: true,
+    source: `function put(q, k) {
+  const r = q;
+  r[k] = () => 2;
+}
+export class Q {
+  constructor() {
+    put(this, 'a');
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'helper default',
+    isolated: true,
+    source: `function put(q, k = 'a') {
+  q[k] = () => 2;
+}
+export class Q {
+  constructor() {
+    put(this);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'numeric sum',
+    isolated: true,
+    source: `function put(q, i) {
+  q[i + 1] = () => 2;
+}
+export class Q {
+  constructor() {
+    put(this, 'a');
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key reassigned',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = 0;
+    i = 'a';
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key plus',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = '';
+    i += 'a';
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key destructured',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = 0;
+    [i] = ['a'];
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key object',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = 0;
+    ({ i } = { i: 'a' });
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key object2',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = 0;
+    ({ z: i } = { z: 'a' });
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key object default',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = 0;
+    ({ z: i = 0 } = { z: 'a' });
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key array default',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = 0;
+    [i = 0] = ['a'];
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key for in',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    for (const i in { a: 1 }) this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key for of',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = 0;
+    for (i of ['a']) this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key binding',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const { i } = { i: 'a' };
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key catch',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    try {
+      throw 'a';
+    } catch (i) {
+      this[i] = () => 2;
+    }
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key logical',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = 0;
+    i ||= 'a';
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key comma',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    this[(0, 'a')] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key class',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    class i {
+      static toString() {
+        return 'a';
+      }
+    }
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key function',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    function i() {}
+    i.toString = () => 'a';
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'key obj',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const o = { toString: () => 'a' };
+    this[o] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance from call',
+    isolated: true,
+    source: `const id = (x) => x;
+export class Q {
+  constructor() {
+    const s = id(this);
+    const k = 'a';
+    s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance ternary',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const s = true ? this : null;
+    const k = 'a';
+    s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'assign ternary',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    Object.assign(true ? this : null, { a: () => 2 });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+  {
+    name: 'instance spread call',
+    isolated: true,
+    source: `const id = (...x) => x[0];
+export class Q {
+  constructor() {
+    const s = id(...[this]);
+    const k = 'a';
+    s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance default param',
+    isolated: true,
+    source: `let last;
+function put(k, q = last) {
+  q[k] = () => 2;
+}
+export class Q {
+  constructor() {
+    last = this;
+    put('a');
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance destructured',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const [s] = [this];
+    const k = 'a';
+    s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance destructured2',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const { s } = { s: this };
+    const k = 'a';
+    s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance for of',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    for (const s of [this]) s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance for each',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    [this].forEach((s) => {
+      s[k] = () => 2;
+    });
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance field',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    const o = { s: this };
+    o.s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance self field',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    this.me = this;
+    this.me[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance element',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    const o = [this];
+    o[0][k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'instance quoted field',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    this.me = {};
+    this['me'] = this;
+    this.me[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'pattern shorthand default',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = 0;
+    ({ i = 0 } = { i: 'a' });
+    this[i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'prototype alias',
+    isolated: true,
+    source: `const table = {};
+const p = Q.prototype;
+export function add(k) {
+  p = Q.prototype;
+  p[k] = () => 2;
+}
+export class Q {
+  constructor() {}
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'map returns instance',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    const s = [this].map((x) => x)[0];
+    s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'object with slice',
+    isolated: true,
+    source: `const o = {};
+export class Q {
+  constructor() {
+    const k = 'a';
+    o.slice = () => this;
+    o.slice()[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'literal slice',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    const o = { slice: () => this };
+    const s = o.slice();
+    s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'literal getter',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    const o = {
+      get s() {
+        return this.t;
+      },
+      t: this,
+    };
+    o.s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'function returns instance',
+    isolated: true,
+    source: `let kept;
+function get() {
+  return kept;
+}
+export class Q {
+  constructor() {
+    kept = this;
+    const s = get();
+    const k = 'a';
+    s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'function returns arrow',
+    isolated: true,
+    source: `function get(x) {
+  return (() => x)();
+}
+export class Q {
+  constructor() {
+    const s = get(this);
+    const k = 'a';
+    s[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'field string key',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    this.i = 0;
+    this.i = 'a';
+    this[this.i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'clone other',
+    isolated: true,
+    source: `const src = { a: () => 2 };
+export class Q {
+  constructor() {}
+  clone() {
+    return Object.assign(new this.constructor(), src);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'not key',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    this[!1] = 1;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'proxy receiver',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    const p = new Proxy(this, {});
+    p[k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'concat with instance',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    const p = [].concat(this);
+    p[0][k] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'property declared instance',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const k = 'a';
+    Q.self[k] = () => 2;
+  }
+  static self = Q.prototype;
+  b() {}
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property whose name is known only at run time',
+  },
+  {
+    name: 'destructured method default',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    [[this.a]] = [[() => 2]];
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    message: 'Q.a may be replaced: m.js writes a property a',
+  },
+];
+
+test.each(falseClaims)('does not verify: $name', async (item) => {
+  const report = await check(item);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toContain(item.message);
+});
+
+const trueClaims: (Case & { verified: string[] })[] = [
+  {
+    name: 'getter value under a precondition',
+    source: `export class Temp {
+  f = 0;
+  get doubled() {
+    return this.f * 2;
+  }
+
+  /**
+   * @returns {number}
+   * @requires this.f === 1
+   * @ensures result === 2
+   */
+  read() {
+    return this.doubled;
+  }
+}`,
+    verified: ['Temp.read'],
+  },
+  {
+    name: 'ok nested getter',
+    isolated: true,
+    source: `class A {
+  constructor() {
+    this.n = 1;
+  }
+  get b() {
+    return this.n;
+  }
+}
+export class C {
+  constructor() {
+    /** @type {A} */ this.a = new A();
+  }
+  /** @param {number} v
+   * @ensures Object.is(result, v)
+   * @ensures Object.is(this.a.b, v) */ f(v) {
+    this.a.n = v;
+    return this.a.b;
+  }
+}`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'ok param getter',
+    source: `export class C {
+  n = 1;
+  get a() {
+    return this.n;
+  }
+  /** @param {C} o
+   * @returns {number}
+   * @ensures Object.is(result, o.n) */ f(o) {
+    return o.a;
+  }
+}`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'ok ts getter',
+    ext: 'ts',
+    source: `export class Cart {
+  quantity: number = 1;
+  price: number = 5;
+  get total(): number {
+    return this.quantity * this.price;
+  }
+  /** @ensures Object.is(result, quantity * this.price) */ setQuantity(quantity: number): number {
+    this.quantity = quantity;
+    return this.total;
+  }
+}`,
+    verified: ['Cart.setQuantity'],
+  },
+  {
+    name: 'ok unused setter',
+    source: `export class Temp {
+  f = 0;
+  get f2() {
+    return 5;
+  }
+  set f2(v) {}
+  /** @param {number} v
+   * @ensures result === this
+   * @ensures Object.is(this.f, v) */ put(v) {
+    this.f = v;
+    return this;
+  }
+}`,
+    verified: ['Temp.put'],
+  },
+  {
+    name: 'ok base field',
+    isolated: true,
+    source: `class Base {
+  constructor() {
+    this.x = 7;
+  }
+}
+export class D extends Base {
+  /** @param {number} v
+   * @ensures result === this
+   * @ensures Object.is(this.x, v) */ put(v) {
+    this.x = v;
+    return this;
+  }
+}`,
+    verified: ['D.put'],
+  },
+  {
+    name: 'ok ctor field',
+    source: `export class Q {
+  constructor() {
+    this.b = 2;
+  }
+  /** @returns {number}
+   * @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'ok string',
+    isolated: true,
+    source: `/** @param {int} n
+ * @returns {string}
+ * @requires n === 7
+ * @ensures result === "7" */
+export function m1(n) {
+  return String(n);
+}`,
+    verified: ['m1'],
+  },
+  {
+    name: 'ok function',
+    isolated: true,
+    source: `/** @param {number} n
+ * @returns {number}
+ * @ensures result === 1 */
+export function re(n) {
+  return 1;
+}
+export let other = 0;
+other = 2;`,
+    verified: ['re'],
+  },
+  {
+    name: 'ok index write',
+    isolated: true,
+    source: `export class Q {
+  /** @param {number} n
+   * @returns {number}
+   * @ensures Object.is(result, n) */ a(n) {
+    return n;
+  }
+  /** @param {Array<number>} list
+   * @param {string} i */ fill(list, i) {
+    list[i] = 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'ok instance method return',
+    isolated: true,
+    source: `export class Q {
+  constructor(r) {
+    this.r = 0;
+    return this.set(r);
+  }
+  set(r) {
+    this.r = r;
+    return this;
+  }
+  /** @param {number} r
+   * @returns {Q}
+   * @ensures Object.is(this.r, r)
+   * @ensures result === this */ put(r) {
+    this.r = r;
+    return this;
+  }
+}`,
+    verified: ['Q.put'],
+  },
+  {
+    name: 'ts ok',
+    ext: 'ts',
+    source: `import type { P } from './p.js';
+interface V {
+  x: number;
+  y?: number;
+}
+export class C {
+  n: number = 1;
+  /** @param o
+   * @ensures Object.is(result, o.x) */ b(o: V): number {
+    return o.x;
+  }
+  /** @ensures Object.is(result, p.x) */ c(p: P): number {
+    return p.x;
+  }
+}`,
+    extra: {
+      'p.ts': `export interface P {
+  x: number;
+  s: string;
+}`,
+    },
+    verified: ['C.b', 'C.c'],
+  },
+  {
+    name: 'js ok',
+    isolated: true,
+    source: `import { V } from './v.js';
+export class C {
+  /** @param {V} o
+   * @ensures Object.is(result, o.x) */ b(o) {
+    return o.x;
+  }
+}`,
+    extra: {
+      'v.js': `export class V {
+  constructor() {
+    this.x = 1;
+  }
+}`,
+    },
+    verified: ['C.b'],
+  },
+  {
+    name: 'ok getter',
+    source: `export class C {
+  q = 1;
+  p = 5;
+  get total() {
+    return this.q * this.p;
+  }
+  /** @param {number} q
+   * @returns {number}
+   * @ensures Object.is(result, q * this.p)
+   * @ensures Object.is(this.total, result) */ set(q) {
+    this.q = q;
+    return this.total;
+  }
+}`,
+    verified: ['C.set'],
+  },
+  {
+    name: 'ok bool',
+    source: `export class C {
+  n = 1;
+  get pos() {
+    return this.n > 0;
+  }
+  /** @returns {boolean}
+   * @ensures result === (this.n > 0) */ f() {
+    return this.pos;
+  }
+}`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'ok nested',
+    source: `export class C {
+  n = 1;
+  get a() {
+    return this.n * 2;
+  }
+  get b() {
+    return this.a;
+  }
+  /** @returns {number}
+   * @ensures Object.is(result, this.n * 2) */ f() {
+    return this.b;
+  }
+}`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'ok bind',
+    source: `export class C {
+  constructor() {
+    this.f = this.f.bind(this);
+  }
+  /** @returns {number}
+   * @ensures result === 1 */ f() {
+    return 1;
+  }
+}`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'ok base accessor',
+    isolated: true,
+    source: `class B {
+  constructor() {
+    this.n = 1;
+  }
+  get v() {
+    return this.n;
+  }
+}
+export class C extends B {
+  /** @returns {number}
+   * @ensures Object.is(result, this.n) */ f() {
+    return this.v;
+  }
+}`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'ok permission',
+    isolated: true,
+    source: `export class C {
+  n = 1;
+  m = 0;
+  get v() {
+    return this.n;
+  }
+  /** @returns {C}
+   * @reads this.n
+   * @writes this.m
+   * @ensures Object.is(this.m, this.n)
+   * @ensures result === this */ f() {
+    this.m = this.v;
+    return this;
+  }
+}`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'ts unrelated',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+class P {
+  h() {
+    return 3;
+  }
+}
+export class D extends P {
+  h() {
+    return 2;
+  }
+}`,
+    verified: ['A.f'],
+  },
+  {
+    name: 'ok num',
+    isolated: true,
+    source: `export class C { constructor() {
+ this.e = -1; }
+/** @ensures result <= 0 || result >= 0 || result !== result */
+ f() { return this.e; } }`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'ok default import',
+    isolated: true,
+    source: `import I from './o.js';
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    extra: {
+      'o.js': `export default class I {
+  constructor() {
+    this.c = 1;
+  }
+}`,
+    },
+    verified: ['C.a'],
+  },
+  {
+    name: 'ok default exported name',
+    isolated: true,
+    source: `import I from './o.js';
+export class C {
+  /** @param {I} p
+   * @ensures Object.is(result, p.c) */ a(p) {
+    return p.c;
+  }
+}`,
+    extra: {
+      'o.js': `class J {
+  constructor() {
+    this.c = 1;
+  }
+}
+export default J;`,
+    },
+    verified: ['C.a'],
+  },
+  {
+    name: 'ok constant union',
+    isolated: true,
+    source: `export class C {
+  constructor() {
+    /** @type {(Once|Repeat)} */
+    this.mode = 1;
+  }
+  /** @param {number} m
+   * @ensures Object.is(this.mode, m)
+   * @ensures result === this */ set(m) {
+    this.mode = m;
+    return this;
+  }
+}`,
+    verified: ['C.set'],
+  },
+  {
+    name: 'ok return this',
+    isolated: true,
+    source: `export class C {
+  constructor() {
+    this.x = 1;
+    return this;
+  }
+  /** @ensures Object.is(result, this.x) */ f() {
+    return this.x;
+  }
+}`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'ok reflect get',
+    isolated: true,
+    source: `export class Q {
+  k() {
+    return Reflect.ownKeys(this);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'ok parenthesized getter',
+    isolated: true,
+    source: `export class C {
+  n = 1;
+  get a() {
+    return this.n;
+  }
+  /** @ensures Object.is(result, this.n) */ f() {
+    return this.a;
+  }
+}`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'quoted field',
+    isolated: true,
+    source: `export class C {
+  /** @type {string} */
+  [Symbol.iterator] = 'b';
+  e = 0;
+  /** @ensures Object.is(result, this.e) */ f() {
+    return this.e;
+  }
+}`,
+    verified: ['C.f'],
+  },
+  {
+    name: 'ts imported interface',
+    ext: 'ts',
+    source: `import type { P } from './p.js';
+export class C {
+  /** @ensures Object.is(result, p.x) */ c(p: P): number {
+    return p.x;
+  }
+}`,
+    extra: {
+      'p.ts': `import type { uint8 } from '@rattlescript/core';
+export interface P {
+  x: number;
+  s: 'a' | 'b';
+  n: 1;
+  u: uint8;
+}`,
+    },
+    verified: ['C.c'],
+  },
+  {
+    name: 'ts overloads',
+    ext: 'ts',
+    source: `export class A {
+  h(): number {
+    return 1;
+  }
+  /** @ensures result === 1 */ f(): number {
+    return this.h();
+  }
+}
+export class Z {
+  k(a: number): number;
+  k(a: string): string;
+  k(a: any): any {
+    return a;
+  }
+}`,
+    verified: ['A.f'],
+  },
+  {
+    name: 'helper only arrays',
+    isolated: true,
+    source: `function fill(list, k) {
+  list[k] = 1;
+}
+export const go = () => fill([], 'a');
+export class Q {
+  constructor() {}
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'numeric index',
+    isolated: true,
+    source: `function put(q, n) {
+  for (let i = 0; i < n; i++) q[i] = 1;
+}
+export class Q {
+  constructor() {
+    put(this, 3);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'key number param',
+    isolated: true,
+    source: `/** @param {number} i */
+function put(q, i) {
+  q[i] = 1;
+}
+export class Q {
+  constructor() {
+    put(this, 0);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'dictionary',
+    isolated: true,
+    source: `const table = {};
+export function add(k) {
+  table[k] = 1;
+}
+export class Q {
+  constructor() {
+    this.map = {};
+    this.map[String(1)] = 1;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'function returns table',
+    isolated: true,
+    source: `function get() {
+  const t = {};
+  return t;
+}
+export class Q {
+  constructor() {
+    const s = get();
+    s[String(1)] = 1;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'field numeric key',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    this.i = 0;
+    const l = {};
+    l.x = this;
+    this[this.i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'math key',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    this[Math.floor(1.5)] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'clone fields',
+    isolated: true,
+    source: `export class Q {
+  constructor() {}
+  clone() {
+    return Object.assign(new this.constructor(), this);
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'ok field table',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    this.table[String(1)] = 1;
+  }
+  table = {};
+  empty;
+  clear() {
+    this.table = {};
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'ok prefix key',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    let i = 0;
+    this[++i] = () => 2;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'ok cycles',
+    isolated: true,
+    source: `function make(n) {
+  const t = {};
+  return n ? make(n - 1) : t;
+}
+function loop() {
+  return loop();
+}
+export class Q {
+  constructor() {
+    let s = {};
+    let r = s;
+    s = r;
+    s[String(1)] = 1;
+    const f = loop;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'ok function cycle',
+    isolated: true,
+    source: `function make() {
+  return make();
+}
+export class Q {
+  constructor() {
+    const s = make();
+    if (this.never) s[String(1)] = 1;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'ok float array',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const p = new Float64Array(2);
+    p[String(1)] = 1;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'ok slice',
+    isolated: true,
+    source: `export class Q {
+  constructor() {
+    const p = [1, 2].slice();
+    p[String(1)] = 1;
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+  {
+    name: 'helper missing argument',
+    isolated: true,
+    source: `function put(k, q) {
+  if (q) q[k] = 1;
+}
+export class Q {
+  constructor() {
+    put('a');
+    put('b', {});
+  }
+  /** @ensures result === 1 */ a() {
+    return 1;
+  }
+}`,
+    verified: ['Q.a'],
+  },
+];
+
+test.each(trueClaims)('verifies: $name', async (item) => {
+  expect((await check(item)).verified).toEqual(item.verified);
+});
+
+test('does not verify an import that has the name of a library type', async () => {
+  const file = join(directory, 'library.js');
+  writeFileSync(
+    file,
+    `import { FileList } from './other.js';
+/** @param {FileList} files
+ * @returns {number}
+ * @ensures result >= 0 */
+export function count(files) { return files.length; }`,
+  );
+  const report = await verify([file], { isolated: true, contracts: ['dom'] });
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toBe('Shadowed library type FileList is unsupported in isolated mode');
+});

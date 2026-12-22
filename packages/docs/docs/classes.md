@@ -52,7 +52,7 @@ class Box {
 }
 ```
 
-RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript assumes these conditions without checking constructors, getters, object types or aliases. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
+RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript checks the classes it can find, as described in [getters and replaced methods](#getters-setters-and-replaced-methods). A type it cannot find, such as `Point` above, is assumed to hold plain numeric fields. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
 
 A mutating method can use local constants, write direct numeric fields of `this` with `=`, `+=`, `-=`, `*=` or `/=`, and return an object such as `this` or an output parameter. In a postcondition, `old(p.x)` means the value on entry. Use `Object.is` to check signed zero and NaN exactly.
 
@@ -74,7 +74,7 @@ class Point {
 }
 ```
 
-This contract includes `point.swapFrom(point)`. Try reading `p.x` again after the first write. The verifier can then find a failure with `alias.this.p` set to true. It models identity between object arguments and the receiver, including transitive aliases. Use `@requires p !== this` only for APIs that disallow in-place use. Fields must be ordinary data properties with numeric or explicitly declared string values and writable receiver fields. Getters, proxies, direct nested assignments, and direct assignments through parameters are outside this model.
+This contract includes `point.swapFrom(point)`. Try reading `p.x` again after the first write. The verifier can then find a failure with `alias.this.p` set to true. It models identity between object arguments and the receiver, including transitive aliases. Use `@requires p !== this` only for APIs that disallow in-place use. Fields must be ordinary data properties with numeric or explicitly declared string values and writable receiver fields. Proxies, direct nested assignments, and direct assignments through parameters are outside this model.
 
 A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. RattleScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. In isolated mode the solver has a ten-second budget per query. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
 
@@ -112,7 +112,7 @@ Each entry groups the named data fields a method body may read or write across b
 
 An isolated method can copy and compare opaque strings. Declare a parameter with `@param {string} order` or a field with `/** @type {string} */ this.order = order` in the constructor. For example, `@ensures this.order === old(other.order)` checks a copy even when the two receivers alias. A default such as `order = this.order` refers to a declared string field. Contracts see parameter values after defaults are applied. A numeric default may be arithmetic (`+`, `-`, `*`, `/`) over literals and numeric parameters to its left, such as `headLength = length * 0.2`. A call that omits the argument or passes `undefined` evaluates the default. Any other value, including `0`, is used as given. Isolated methods support only strict equality and inequality between strings. A string literal is a string that differs from every other literal, so `@ensures result === 'buffer'` checks `return 'buffer'` and `type === 'float' || type === 'int'` is an ordinary predicate. A method may return a string when its result type is `string`, a literal union or omitted.
 
-A literal union such as `@param {('low'|'medium'|'high')} precision` restricts a parameter to the listed values. A field declared with `/** @type {('low'|'medium'|'high')} */` holds one of them on entry, and each store to it must be proved to stay inside the union. A declared union result is checked the same way. A call expanded inside another method cannot pass a string to a literal union parameter yet. Unions with `null`, `string` or numbers, indexing, concatenation and ordering in isolated methods remain unsupported. A field without a declaration is a number. Plain functions support [more string operations](strings.md).
+A literal union such as `@param {('low'|'medium'|'high')} precision` restricts a parameter to the listed values. A field declared with `/** @type {('low'|'medium'|'high')} */` holds one of them on entry, and each store to it must be proved to stay inside the union. A declared union result is checked the same way. A call expanded inside another method cannot pass a string to a literal union parameter yet. Unions with `null`, `string` or numbers, indexing, concatenation and ordering in isolated methods remain unsupported. A field without a declaration is a number, and a contract that reads it is rejected if the class gives it a string, `null`, an array or another value that is plainly not a number. Plain functions support [more string operations](strings.md).
 
 ## Store and compare object references
 
@@ -251,6 +251,45 @@ The checker tracks each cell symbolically. It accepts widths from 1 to 64, a sin
 A void method with one `@param {Float64Array} buffer` can write in place. Use a fixed length and offsets, then specify the destination and untouched cells with `old(buffer[i])` and literal indices. Iterations see earlier writes, including overlaps. The Three.js PropertyMixer contracts check all 15 cells for two three-component layouts.
 
 Use `@requires float64View(this.array)` for one writable receiver view. Supply a fixed length, item size and index. A precondition such as `@requires this.normalized === false` can exclude a normalization branch. A postcondition such as `@ensures Object.is(this.array[0], old(this.array[0]))` checks that a write to a different vertex leaves the first component untouched.
+
+## Getters, setters and replaced methods
+
+A read of a getter is replaced by the getter's own expression. The getter must be a single `return` of an expression over fields that calls nothing. In this class, `this.total` in the contract and in the body both mean `this.quantity * this.price`:
+
+```js
+export class Cart {
+  quantity = 1;
+  price = 5;
+  get total() {
+    return this.quantity * this.price;
+  }
+
+  /**
+   * @param {number} quantity
+   * @returns {number}
+   * @ensures Object.is(result, quantity * this.price)
+   */
+  setQuantity(quantity) {
+    this.quantity = quantity;
+    return this.total;
+  }
+}
+```
+
+With `@ensures Object.is(result, old(this.total))` the check fails, because the total changes with the quantity. The same rule applies to inherited getters and to reads through another object, such as `this.cart.total` or `other.total`.
+
+RattleScript rejects a file when a name may not mean what its declaration says. It reports an error for:
+
+- A getter that does anything else, such as updating a counter or calling a method.
+- An assignment to a property that has a setter or a getter. Update the underlying field instead.
+- A method, getter or setter whose name is written anywhere in the module. Examples are `this.total = () => 2` in a constructor, `Cart.prototype.total = ...`, `Object.defineProperty` and `Object.assign`. `this.total = this.total.bind(this)` is allowed.
+- A write whose property name is known only at run time, such as `this[key] = value`. It could replace any method, so no method of a class in that file, or of a subclass, is checked. The write is accepted if the key is certainly a number, or if the object is certainly a literal, an array or another built-in. Declaring types such as `@param {number} index` or `@param {Array<number>} list` helps.
+- A method, getter or field that a subclass in the same file overrides.
+- A base class that cannot be resolved, such as a mixin call. Export the base class from the module that declares it, since re-exports are not followed.
+- A function or class that is assigned or declared a second time.
+- A local, parameter or import that has the name of a JavaScript built-in, such as `String` or `Map`, and any assignment to a member of a built-in.
+
+These checks read the module and the classes it names. They do not see writes made by other modules, proxies, or an object of another class passed where a class is declared.
 
 ## Check numeric and boolean getters and setters
 
