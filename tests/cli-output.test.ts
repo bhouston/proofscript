@@ -147,6 +147,36 @@ test('watch reports an error during a later run and continues', async () => {
   }
 }, 60000);
 
+test('watch follows relative imports and skips one it cannot read', async () => {
+  const [entry, helper, locked] = ['entry.js', 'helper.js', 'locked.js'].map((name) => join(dir, name)) as [
+    string,
+    string,
+    string,
+  ];
+  writeFileSync(entry, `import { helper } from './helper.js';\n` + source('helper()'));
+  // A comment is enough for the import scan, and the checker ignores it.
+  writeFileSync(helper, `// from './locked.js'\n` + source('1n').replace('one', 'helper'));
+  writeFileSync(locked, '');
+  chmodSync(locked, 0);
+  const exitCode = process.exitCode;
+  const stop = new AbortController();
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using _error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const printed = (line: string) =>
+    vi.waitFor(() => expect(log.mock.calls.map(([text]) => text)).toContain(line), 20000);
+  const done = expect(watch([entry], {}, [], stop.signal)).rejects.toThrow('aborted');
+  try {
+    await printed('2 verified, 0 diagnostics');
+    // Only the imported file changes, so its caller is no longer proved.
+    writeFileSync(helper, source('2n').replace('one', 'helper'));
+    await printed('0 verified, 2 diagnostics');
+  } finally {
+    stop.abort();
+    await done;
+    process.exitCode = exitCode;
+  }
+}, 60000);
+
 test('the action passes inputs as data and keeps the exit status', () => {
   const action = readFileSync('action.yml', 'utf8');
   const script = action.split('run: |\n')[1]!.replace(/^ {8}/gm, '');
