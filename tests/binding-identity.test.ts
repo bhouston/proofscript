@@ -11,7 +11,8 @@ let index = 0;
 function check(code: string, ext = 'ts', contracts?: string[]) {
   const path = join(dir, ++index + '.' + ext);
   writeFileSync(path, code);
-  return verify([path], { contracts });
+  // A relative type import must resolve to a supplied module.
+  return verify(code.includes("'./range.js'") ? [path, join(dir, 'range.ts')] : [path], { contracts });
 }
 
 // The arrow reads the inner x, which is not initialized yet, so Node throws.
@@ -36,29 +37,40 @@ test('does not read an outer binding in place of a later local', async () => {
   expect((await check(early(`{ const x = 2n; }\n    ${read}`))).verified).toEqual(['f']);
 });
 
-test('describes only the global type with a contract pack', async () => {
-  const ts = (declaration: string) => `import { ensures } from '@rattlescript/core';
+// The DOM pack bounds startOffset. A plain object can hold -1.
+const range = '{ readonly startOffset: number; readonly endOffset: number }';
+const ts = (declaration: string) => `import { ensures } from '@rattlescript/core';
 ${declaration}
-export function f(v: Storage): number {
+export function first(r: Range): number {
   ensures((result: number) => result >= 0);
-  return v.length;
+  return r.startOffset;
 }
 `;
-  const js = (declaration: string) => `${declaration}
-/** @param {Storage} v
+const js = (declaration: string) => `${declaration}
+/** @param {Range} r
  * @returns {number}
  * @ensures result >= 0 */
-export function f(v) { return v.length; }
+export function first(r) { return r.startOffset; }
 `;
-  for (const [source, ext, local] of [
-    [ts, 'ts', 'interface Storage { readonly length: number }'],
-    [js, 'js', '/** @typedef {{ readonly length: number }} Storage */'],
-  ] as const) {
-    const report = await check(source(local), ext, ['dom']);
-    expect(report.verified).toEqual([]);
-    expect(report.diagnostics[0]!.message).toBe('Postcondition failed');
-    expect((await check(source(''), ext, ['dom'])).verified).toEqual(['f']);
-  }
+writeFileSync(join(dir, 'range.ts'), `export interface Range ${range}\n`);
+writeFileSync(join(dir, 'ambient.d.ts'), `export interface Range ${range}\n`);
+
+test.each([
+  ['interface', 'ts', ts(`export interface Range ${range}`)],
+  ['type alias', 'ts', ts(`type Range = ${range};`)],
+  ['import', 'ts', ts("import type { Range } from './range.js';")],
+  ['typedef', 'js', js(`/** @typedef {${range}} Range */`)],
+  ['JSDoc import', 'js', js("/** @import { Range } from './range' */")],
+  ['JSDoc import of a declaration file', 'js', js("/** @import { Range } from './ambient' */")],
+])('does not apply a contract pack to a module type of the same name: %s', async (_, ext, code) => {
+  const report = await check(code, ext, ['dom']);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test('applies a contract pack to the global type', async () => {
+  expect((await check(ts(''), 'ts', ['dom'])).verified).toEqual(['first']);
+  expect((await check(js(''), 'js', ['dom'])).verified).toEqual(['first']);
 });
 
 test('does not let a module pose as the default library', async () => {
