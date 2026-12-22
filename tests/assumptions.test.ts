@@ -36,7 +36,7 @@ test('lists only used decoding methods and their source declarations', () => {
         { name: 'Buffer.length' },
         {
           name: 'Buffer.readUInt16LE',
-          file: expect.stringMatching(/index\.d\.ts$/),
+          file: expect.stringMatching(/buffer\.d\.ts$/),
           line: expect.any(Number),
           declaration: expect.stringContaining('@encoding le'),
         },
@@ -53,7 +53,7 @@ test('makes an edited byte model visible even when emitted JS is identical', asy
   const check = async (order: string) => {
     writeFileSync(
       pack,
-      readFileSync('packages/core/contracts/node/index.d.ts', 'utf8').replace('@encoding le', '@encoding ' + order),
+      readFileSync('packages/core/contracts/node/buffer.d.ts', 'utf8').replace('@encoding le', '@encoding ' + order),
     );
     const options = { contracts: [pack] };
     const result = await verifyWithAssumptions([file], options);
