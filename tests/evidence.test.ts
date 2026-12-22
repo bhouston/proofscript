@@ -45,7 +45,7 @@ test('records external caller obligations alongside trusted declarations and dro
     function broken(s: Sensor): number { return s.sample(-1); }
   `,
   );
-  const report = await verifyWithEvidence([file], { contracts: [pack], approvedContracts: [pack] });
+  const report = await verifyWithEvidence([file, pack], { approvedContracts: [pack] });
   expect(report.diagnostics).toHaveLength(1);
   expect(report.evidence).toMatchObject([{ name: 'read', trusted: [{ name: 'Sensor.sample', file: pack }] }]);
   expect(report.evidence[0].goals).toContainEqual(
@@ -55,8 +55,8 @@ test('records external caller obligations alongside trusted declarations and dro
       violation: 'Precondition failed calling Sensor.sample',
     }),
   );
-  expect(await compile([clamp], { contracts: [pack], approvedContracts: ['es'] })).toMatchObject({
-    verified: [],
+  expect(await compile([clamp, pack], { approvedContracts: ['es'] })).toMatchObject({
+    verified: ['clamp'],
     diagnostics: [{ file: pack, message: 'Unapproved contract pack' }],
     outputs: [],
   });
@@ -64,15 +64,26 @@ test('records external caller obligations alongside trusted declarations and dro
 
 test('checks implicit packs even when reusing a session and blocks CLI emission', async () => {
   const session = createVerificationSession();
-  const numericMode = 'float64';
-  const accepted = await session.verify([clamp], { numericMode, approvedContracts: ['es'] });
-  expect(accepted.verified).toEqual(['clamp']);
-  const rejected = await session.verify([clamp], { numericMode, approvedContracts: [] });
-  expect(rejected).toMatchObject({ verified: [], reused: 0, diagnostics: [{ message: 'Unapproved contract pack' }] });
+  const root = join(dir, 'root.rts');
+  writeFileSync(root, 'export function root(x: number): number requires x >= 0; { return Math.sqrt(x); }');
+  for (const numericMode of ['float64', 'mixed'] as const) {
+    const accepted = await session.verify([root], { numericMode, approvedContracts: ['es'] });
+    expect(accepted.verified).toEqual(['root']);
+    const rejected = await session.verify([root], { numericMode, approvedContracts: [] });
+    expect(rejected).toMatchObject({ verified: [], reused: 0 });
+    expect(rejected.diagnostics).toMatchObject([
+      { message: 'Unsupported library method Math.sqrt' },
+      { file: expect.stringMatching(/es.math\.d\.ts$/), message: 'Unapproved contract pack' },
+    ]);
+    // A pack that no function uses needs no approval.
+    expect((await verifyWithEvidence([clamp], { numericMode, approvedContracts: [] })).evidence).toMatchObject([
+      { name: 'clamp', trusted: [] },
+    ]);
+  }
   const out = join(dir, 'out');
   const run = spawnSync(
     process.execPath,
-    [...cli, 'build', '--outDir', out, '--float64', '--approved-contracts', 'none', clamp],
+    [...cli, 'build', '--outDir', out, '--float64', '--approved-contracts', 'none', root],
     { encoding: 'utf8' },
   );
   expect(run.status).toBe(1);
@@ -106,8 +117,8 @@ test('audits the premises of each goal separately and never uses a later assumpt
     return a;
   }`;
   writeFileSync(file, source);
-  const options = { contracts: [pack], numericMode: 'safe-integer' as const };
-  const report = await verifyWithEvidence([file], options);
+  const options = { numericMode: 'safe-integer' as const };
+  const report = await verifyWithEvidence([file, pack], options);
   expect(report.diagnostics).toEqual([]);
   const [read] = report.evidence;
   expect(read.trusted).toHaveLength(4);
@@ -118,7 +129,7 @@ test('audits the premises of each goal separately and never uses a later assumpt
     independent: { minimal: true, used: [] },
   });
   writeFileSync(file, source.replace('return a;', 'return b;'));
-  expect((await verifyWithEvidence([file], options)).diagnostics[0].clause).toBe('value');
+  expect((await verifyWithEvidence([file, pack], options)).diagnostics[0].clause).toBe('value');
 });
 
 test('proof support names only necessary callee summaries, including in certificate mode', async () => {

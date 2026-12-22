@@ -18,7 +18,7 @@ function project(name: string, files: Record<string, string>) {
   mkdirSync(join(dir, 'parts'), { recursive: true });
   for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
   return (options = {}) =>
-    verify([join(dir, 'use.ts')], { numericMode: 'safe-integer', contracts: [join(dir, 'index.d.ts')], ...options });
+    verify([join(dir, 'use.ts'), join(dir, 'index.d.ts')], { numericMode: 'safe-integer', ...options });
 }
 
 test('a pack includes the files it references, and theirs', async () => {
@@ -34,7 +34,11 @@ test('a pack includes the files it references, and theirs', async () => {
   expect((await run({ approvedContracts: [join(root, 'nested', 'index.d.ts')] })).verified).toEqual(['total']);
   const denied = await run({ approvedContracts: ['es'] });
   expect(denied.verified).toEqual([]);
-  expect(denied.diagnostics).toMatchObject([{ message: 'Unapproved contract pack' }]);
+  expect(denied.diagnostics).toMatchObject([
+    { file: expect.stringMatching(/box/), message: 'Unapproved contract pack' },
+    { file: expect.stringMatching(/cup/), message: 'Unapproved contract pack' },
+    { file: expect.stringMatching(/use/) },
+  ]);
 
   const wrong = project('wrong', { ...files, 'use.ts': use.replace('14', '13') });
   expect((await wrong()).verified).toEqual([]);
@@ -48,15 +52,20 @@ test('approval of one file does not extend to a pack that references it', async 
   });
   const report = await run({ approvedContracts: [join(root, 'partial', 'parts/box.d.ts')] });
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics).toMatchObject([{ message: 'Unapproved contract pack' }]);
+  expect(report.diagnostics).toMatchObject([
+    { file: expect.stringMatching(/index/), message: 'Unapproved contract pack' },
+    { file: expect.stringMatching(/use/) },
+  ]);
 });
 
 test.each([
-  ['missing', '/// <reference path="./parts/none.d.ts" />\n' + box, 'Contract pack file not found'],
-  ['source', '/// <reference path="./use.ts" />\n' + box, 'can only reference .d.ts files'],
+  ['missing', '/// <reference path="./parts/none.d.ts" />\n' + box, "Cannot find name 'Cup'"],
+  ['source', '/// <reference path="./use.ts" />\n' + box, "Cannot find name 'Cup'"],
   ['duplicate', '/// <reference path="./parts/box.d.ts" />\n' + box, 'Duplicate interface Box'],
-  ['empty', '// nothing\n', 'Empty contract pack'],
+  ['empty', '// nothing\n', "Cannot find name 'Box'"],
 ])('rejects a pack with a %s reference', async (name, index, message) => {
   const run = project(name, { 'use.ts': use, 'index.d.ts': index, 'parts/box.d.ts': box });
-  await expect(run()).rejects.toThrow(message);
+  const report = await run();
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });

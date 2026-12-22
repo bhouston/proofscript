@@ -1,3 +1,4 @@
+import { dom } from './platforms.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -4795,7 +4796,7 @@ test('does not verify an import that has the name of a library type', async () =
  * @ensures result >= 0 */
 export function count(files) { return files.length; }`,
   );
-  const report = await verify([file], { isolated: true, contracts: ['dom'] });
+  const report = await verify([file], { isolated: true, compilerOptions: dom });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toBe('Shadowed library type FileList is unsupported in isolated mode');
 });

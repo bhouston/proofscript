@@ -1,3 +1,4 @@
+import { platform } from './platforms.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +13,10 @@ function check(body: string, pack?: string) {
   const path = join(dir, 'reader.d.ts');
   writeFileSync(source, body);
   if (pack) writeFileSync(path, pack);
-  return verifyWithAssumptions([source], { contracts: pack ? [path] : ['node', 'es', 'dom'], numericMode: 'mixed' });
+  return verifyWithAssumptions(pack ? [source, path] : [source], {
+    compilerOptions: pack ? {} : platform,
+    numericMode: 'mixed',
+  });
 }
 
 test('refined fields, arguments and results share the mixed numeric rules', async () => {
@@ -83,12 +87,15 @@ test('typed methods keep explicit constraints and numeric receiver fields', asyn
 test.each([
   ['/** @range 0 256 */\nreadonly n: uint8;', /exceeds declared type/],
   ['/** @range 0 1 */\nreadonly n: float64;', /floating field/],
-  ['readonly n: UInt8;', /numeric field/],
-  ['readonly n: uint8<number>;', /numeric field/],
   ['/** @reads 2\n * @encoding le */\nread(offset: int): uint8;', /does not match/],
   ['/** @requires x > 0 */\n/** stray */\nread(x: int): int;', /contract tag/],
 ])('never trusts an invalid typed declaration %s', async (member, reason) => {
-  await expect(check('function f(): int {return 1;}', 'interface Invalid {\n' + member + '\n}')).rejects.toThrow(
-    reason,
-  );
+  const report = await check('function f(): int {return 1;}', 'interface Invalid {\n' + member + '\n}');
+  expect(report.diagnostics.map((d) => d.message).join()).toMatch(reason);
+});
+
+test.each(['UInt8', 'uint8<number>'])('an unknown field type %s is not a numeric type', async (type) => {
+  const report = await check('function f(x: Invalid): int {return x.n;}', `interface Invalid { readonly n: ${type}; }`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/^Record fields must be number/)]);
 });
