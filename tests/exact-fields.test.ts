@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
+import { dom } from './platforms.js';
 
 const root = mkdtempSync(join(tmpdir(), 'exact-fields-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -12,7 +13,7 @@ function source(name: string, body: string) {
   writeFileSync(file, body);
   return file;
 }
-const options = { contracts: ['dom'] };
+const options = { compilerOptions: dom };
 const pick = (claim: string) => `/** @ensures ${claim} */
 export function pick(gl: WebGLRenderingContext): number { return gl.TRIANGLES; }`;
 

@@ -4809,9 +4809,9 @@ test.each([
   const source = (body: string) =>
     `export class Range {\n  constructor() { this.end = 0; }\n${ext === 'ts' ? '  end: number;\n' : ''}  ${doc}\n  put(${parameter})${type} { ${body} }\n}\n`;
   writeFileSync(file, source('this.end = n; return this.end;'));
-  expect((await verify([file], { contracts: ['dom'] })).verified).toEqual(['Range.put']);
+  expect((await verify([file], { compilerOptions: dom })).verified).toEqual(['Range.put']);
   writeFileSync(file, source('this.end = n; return 0;'));
-  expect((await verify([file], { contracts: ['dom'] })).verified).toEqual([]);
+  expect((await verify([file], { compilerOptions: dom })).verified).toEqual([]);
 });
 
 test('does not give a class the fields of a library type with the same name', async () => {
@@ -4827,5 +4827,5 @@ test('does not give a class the fields of a library type with the same name', as
 export function count(files) { return files.length; }`,
   );
   for (const isolated of [true, false])
-    expect((await verify([file], { isolated, contracts: ['dom'] })).verified).toEqual([]);
+    expect((await verify([file], { isolated, compilerOptions: dom })).verified).toEqual([]);
 });
