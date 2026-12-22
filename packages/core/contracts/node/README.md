@@ -37,6 +37,10 @@ an explicit offset. For a read of `width` bytes, prove
 | `readIntLE`, `readIntBE`, `readUIntLE`, `readUIntBE`                     | 1 through 6, passed as the second argument | Signed or unsigned integer range for that width          |
 | `readBigInt64LE`, `readBigInt64BE`, `readBigUInt64LE`, `readBigUInt64BE` | 8                                          | Signed or unsigned 64-bit `bigint` range                 |
 
+`readFloatLE`, `readFloatBE`, `readDoubleLE` and `readDoubleBE` check the same
+offsets, with widths 4 and 8. The result can be `NaN` or an infinity, so test it
+with `Number.isFinite` before relying on it.
+
 All unsigned reads also accept the `Uint` spelling in place of `UInt`.
 The [fixed-width example](../../../../examples/platform/buffer.rts) uses exact byte
 semantics. Variable-width and 64-bit reads provide bounds only. Save the
@@ -52,10 +56,46 @@ result in a local to refer to it more than once.
   byte argument from 0 through 255 for these searches to avoid implicit
   truncation. There is no guarantee relating a search result to byte contents.
 
-## Other Node APIs
+## Files, streams and sockets
 
-- Pass the `node:os` namespace as `NodeOS`.
-  [`availableParallelism()`](https://nodejs.org/api/os.html#osavailableparallelism)
-  returns a positive integer.
-- Pass a [`net.SocketAddress`](https://nodejs.org/api/net.html#socketaddressport)
-  as `SocketAddress`. Its `port` is an integer from 0 through 65,535.
+The [progress example](../../../../examples/platform/progress.rts) combines
+`WriteStream`, `ReadStream` and `Stats` to size a terminal progress bar.
+
+| Interface                        | Source                                                                                                                                        | Contract                                                                                                                                                                                             |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Stats`                          | [`fs.stat`](https://nodejs.org/api/fs.html#class-fsstats)                                                                                     | Nonnegative sizes, counts and owner ids. Finite timestamps and device ids. `isFile()`, `isDirectory()` and `isSymbolicLink()` return an unknown boolean on each call, so save the result in a local. |
+| `ReadStream`                     | [`fs.createReadStream`](https://nodejs.org/api/fs.html#class-fsreadstream)                                                                    | Nonnegative `bytesRead`, queue length and high water mark                                                                                                                                            |
+| `Readable`, `Writable`, `Duplex` | [`node:stream`](https://nodejs.org/api/stream.html)                                                                                           | Nonnegative queue lengths, high water marks and `writableCorked`                                                                                                                                     |
+| `Socket`                         | [`net.Socket`](https://nodejs.org/api/net.html#class-netsocket)                                                                               | Nonnegative byte counts, queue lengths and high water marks                                                                                                                                          |
+| `ServerResponse`                 | [`node:http`](https://nodejs.org/api/http.html#class-httpserverresponse)                                                                      | Nonnegative queue length and high water mark. `statusCode` can be any number.                                                                                                                        |
+| `SocketAddress`, `AddressInfo`   | [`net.SocketAddress`](https://nodejs.org/api/net.html#socketaddressport), [`server.address()`](https://nodejs.org/api/net.html#serveraddress) | `port` from 0 through 65,535                                                                                                                                                                         |
+| `RemoteInfo`                     | [`dgram` message event](https://nodejs.org/api/dgram.html#event-message)                                                                      | `port` from 0 through 65,535 and a nonnegative `size`                                                                                                                                                |
+| `MxRecord`, `SrvRecord`          | [`node:dns`](https://nodejs.org/api/dns.html#dnsresolvesrvhostname-callback)                                                                  | `priority`, `weight` and `port` from 0 through 65,535                                                                                                                                                |
+| `WriteStream`                    | [`tty.WriteStream`](https://nodejs.org/api/tty.html#class-ttywritestream), such as `process.stdout` when `isTTY` is true                      | Nonnegative `columns` and `rows`. `getColorDepth()` returns 1, 4, 8 or 24. `hasColors(count)` needs `count >= 2`.                                                                                    |
+
+`Socket` means `net.Socket` and `WriteStream` means `tty.WriteStream`. Do not
+use them for the `dgram` and `fs` classes with the same names.
+
+## Process and system
+
+| Interface                      | Pass                                                                                                                                                                                                         | Contract                                                                                                               |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `Process`                      | [`process`](https://nodejs.org/api/process.html)                                                                                                                                                             | Positive `pid`. `uptime()`, `constrainedMemory()` and `availableMemory()` are finite and nonnegative.                  |
+| `HRTime`                       | [`process.hrtime`](https://nodejs.org/api/process.html#processhrtimebigint)                                                                                                                                  | `bigint()` is nonnegative. Two calls are unrelated.                                                                    |
+| `MemoryUsage`, `ResourceUsage` | The results of [`memoryUsage()`](https://nodejs.org/api/process.html#processmemoryusage) and [`resourceUsage()`](https://nodejs.org/api/process.html#processresourceusage)                                   | Nonnegative counters                                                                                                   |
+| `CpuUsage`                     | The result of [`cpuUsage()`](https://nodejs.org/api/process.html#processcpuusagepreviousvalue) without an argument                                                                                           | Nonnegative microseconds                                                                                               |
+| `HeapInfo`, `HeapSpaceInfo`    | The result of [`v8.getHeapStatistics()`](https://nodejs.org/api/v8.html#v8getheapstatistics), and one element of [`v8.getHeapSpaceStatistics()`](https://nodejs.org/api/v8.html#v8getheapspacestatistics)    | Nonnegative counters                                                                                                   |
+| `NodeOS`                       | The [`node:os`](https://nodejs.org/api/os.html) namespace                                                                                                                                                    | `availableParallelism()` is positive. `totalmem()` and `freemem()` are nonnegative and unrelated.                      |
+| `SignalConstants`              | [`os.constants.signals`](https://nodejs.org/api/os.html#signal-constants)                                                                                                                                    | Exact `SIGHUP`, `SIGINT`, `SIGKILL` and `SIGTERM`, the same on every platform                                          |
+| `NodePerformance`              | [`performance`](https://nodejs.org/api/perf_hooks.html#perf_hooksperformance)                                                                                                                                | `now()` is finite and nonnegative, and two calls are unrelated.                                                        |
+| `Histogram`                    | [`monitorEventLoopDelay()`](https://nodejs.org/api/perf_hooks.html#perf_hooksmonitoreventloopdelayoptions) or [`createHistogram()`](https://nodejs.org/api/perf_hooks.html#perf_hookscreatehistogramoptions) | Nonnegative `count` and `exceeds`. `percentile(p)` needs `0 < p && p <= 100`. The mean of an empty histogram is `NaN`. |
+| `ZlibConstants`                | [`zlib.constants`](https://nodejs.org/api/zlib.html#zlib-constants)                                                                                                                                          | Exact `Z_NO_COMPRESSION`, `Z_BEST_SPEED`, `Z_BEST_COMPRESSION` and `Z_DEFAULT_COMPRESSION`                             |
+
+## What the caller must supply
+
+- Counters, file sizes and high water marks must be safe integers, at most 2^53 - 1.
+- `Stats`, `ServerResponse` and `Histogram` have floating fields, so functions
+  that take them need mixed mode, the default.
+- Fields must keep their values for the duration of the verified call.
+- An interface name in a file means that file's own type if it declares one.
+  The pack applies only to names the file does not declare.
