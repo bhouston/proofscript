@@ -53,6 +53,7 @@ const js = (declaration: string) => `${declaration}
 export function first(r) { return r.startOffset; }
 `;
 writeFileSync(join(dir, 'range.ts'), `export interface Range ${range}\n`);
+writeFileSync(join(dir, 'global.d.ts'), `interface Range ${range}\n`);
 writeFileSync(join(dir, 'ambient.d.ts'), `export interface Range ${range}\n`);
 
 test.each([
@@ -66,6 +67,14 @@ test.each([
   const report = await check(code, ext, ['dom']);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test('does not apply a contract pack to a type that a project declaration file also declares', async () => {
+  const report = await check('/// <reference path="./global.d.ts" />\n' + ts(''), 'ts', ['dom']);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Expected a record interface without extends or merged declarations',
+  ]);
 });
 
 test('applies a contract pack to the global type', async () => {

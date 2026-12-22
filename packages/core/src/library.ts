@@ -20,6 +20,8 @@ export interface ReadMethod extends Range {
   littleEndian?: boolean;
 }
 export interface Library {
+  /** The pack that declares the type. */
+  file: string;
   elements?: Range;
   intrinsics?: Set<string>;
   fields: Map<string, { sort: 'number' | 'float64' | 'float32'; range?: Range; refinement?: string }>;
@@ -141,7 +143,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       const name = node.name.text;
       if (knownNumericType(name)) reject(node, 'Reserved numeric type ' + name);
       if (libs.has(name)) reject(node, 'Duplicate interface ' + name);
-      const lib: Library = { fields: new Map(), methods: new Map(), external: new Map() };
+      const lib: Library = { file: source.fileName, fields: new Map(), methods: new Map(), external: new Map() };
       if (name === 'Math' || name === 'NumberConstructor') lib.intrinsics = new Set();
       const pending = new Map<string, ts.MethodSignature>();
       libs.set(name, lib);
