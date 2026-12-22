@@ -314,14 +314,24 @@ function lowerBody(
   function proofContext() {
     return !loopTest && (inContract || inAssertion || fn.spec || fn.lemma);
   }
-  // A block-scoped local that shadows an outer binding gets a fresh IR name.
-  // Its scope drops the hidden outer name, so a lookup by spelling fails
-  // instead of reading the outer variable.
-  const renames = new Map<ts.Symbol, string>();
+  // Scopes are keyed by IR name. `introduce` is the only way a source binding gets
+  // one, and `irName` the only way to look one up, so a name always means the
+  // binding TypeScript resolved. Globals, module bindings and locals that are
+  // not declared yet have no IR name and are never found in a scope.
+  // A local that shadows an outer binding gets a fresh name.
+  const names = new Map<ts.Symbol, string>();
   let renamed = 0;
-  function irName(id: ts.Identifier, binding = checker.getSymbolAtLocation(id)) {
-    return (binding && renames.get(binding)) ?? id.text;
+  function introduce(id: ts.Identifier, name = id.text) {
+    names.set(checker.getSymbolAtLocation(id)!, name);
+    return name;
   }
+  function irName(id: ts.Identifier) {
+    const binding = ts.isShorthandPropertyAssignment(id.parent)
+      ? checker.getShorthandAssignmentValueSymbol(id.parent)
+      : checker.getSymbolAtLocation(id);
+    return (binding && names.get(binding)) ?? '#unbound:' + id.text;
+  }
+  for (const parameter of declaration.parameters) introduce(parameterName(parameter, true));
 
   // A scalar refinement is a named predicate. Translate it into ordinary
   // obligations so calls, local writes and returns all use the same solver.
@@ -364,9 +374,9 @@ function lowerBody(
       !ts.isIdentifier(access.expression)
     )
       return;
+    const object = objects.get(irName(access.expression));
     const receiver = access.expression.text;
     const global = receiver === 'Math' ? 'Math' : receiver === 'Number' ? 'NumberConstructor' : undefined;
-    const object = objects.get(receiver);
     const spec = (object ?? (global && libs.get(global)))?.external.get(access.name.text);
     if (!spec) return;
     if (!object && !checker.getSymbolAtLocation(access.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
@@ -638,9 +648,9 @@ function lowerBody(
       );
     const body = arrow.body;
     const [element, position] = arrow.parameters.map((p) => {
-      const id = parameterName(p).text;
-      if (scope.has(id) || objects.has(id)) fail(p, 'Callback parameters cannot shadow a binding');
-      return id;
+      const id = parameterName(p);
+      if (scope.has(id.text) || objects.has(id.text)) fail(p, 'Callback parameters cannot shadow a binding');
+      return introduce(id);
     });
     const inner = new Map(scope).set(element!, elementSort(sort));
     if (position) inner.set(position, 'number');
@@ -697,9 +707,9 @@ function lowerBody(
       return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
     const init = expression(initial, scope);
     const [acc, element, position] = arrow.parameters.map((p) => {
-      const id = parameterName(p).text;
-      if (scope.has(id) || objects.has(id)) fail(p, 'Callback parameters cannot shadow a binding');
-      return id;
+      const id = parameterName(p);
+      if (scope.has(id.text) || objects.has(id.text)) fail(p, 'Callback parameters cannot shadow a binding');
+      return introduce(id);
     });
     const state = new Map(scope).set(acc!, init.sort);
     if (position) state.set(position, 'number');
@@ -772,11 +782,12 @@ function lowerBody(
     const loc = location(node);
     let result: { sort: ArraySort; expr: Expr } | undefined;
     if (ts.isIdentifier(node)) {
-      const sort = scope.get(node.text);
+      const name = irName(node);
+      const sort = scope.get(name);
       if (!isArray(sort)) return;
-      if (mutable.has(node.text) && !returning)
+      if (mutable.has(name) && !returning)
         fail(node, 'A mutable local array cannot be aliased. Return it or read it with .length and indexing');
-      result = { sort, expr: { kind: 'array', loc, name: node.text } };
+      result = { sort, expr: { kind: 'array', loc, name } };
     } else if (ts.isArrayLiteralExpression(node)) {
       const values = node.elements.map((e) => {
         if (ts.isSpreadElement(e) || ts.isOmittedExpression(e))
@@ -795,10 +806,10 @@ function lowerBody(
       ts.isIdentifier(node.expression.expression) &&
       (node.expression.name.text === 'map' || node.expression.name.text === 'filter')
     ) {
-      const name = node.expression.expression.text;
+      const name = irName(node.expression.expression);
       const method = node.expression.name.text;
       const sort = scope.get(name);
-      if (!isArray(sort) || objects.has(name)) return;
+      if (!isArray(sort)) return;
       const mapped = iterate(
         node,
         scope,
@@ -863,7 +874,7 @@ function lowerBody(
       return { sort: path.sort, expr: { loc, kind: 'var', name: path.name } };
     }
     if (ts.isIdentifier(node)) {
-      if (objects.has(node.text)) fail(node, 'Whole library objects cannot be used as values');
+      if (objects.has(irName(node))) fail(node, 'Whole library objects cannot be used as values');
       const binding = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
         : checker.getSymbolAtLocation(node);
@@ -882,7 +893,7 @@ function lowerBody(
           sort: 'float64',
           expr: { kind: 'literal', loc, floating: true, value: node.text === 'NaN' ? NaN : Infinity },
         };
-      const name = irName(node, binding);
+      const name = irName(node);
       const sort = scope.get(name);
       if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
       if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
@@ -895,7 +906,8 @@ function lowerBody(
       !node.questionDotToken &&
       ts.isIdentifier(node.expression)
     ) {
-      const name = node.expression.text;
+      const name = irName(node.expression);
+      const spelling = node.expression.text;
       if (isCollection(scope.get(name))) {
         if (ts.isPropertyAccessExpression(node) && node.name.text === 'size')
           return { sort: 'number', expr: { kind: 'size', loc, name } };
@@ -910,7 +922,7 @@ function lowerBody(
           expr: { kind: 'var', name: name + '.' + field.name, loc, ...(field.payload && { guard: name + '.ok' }) },
         };
       }
-      if (name === 'Number' && ts.isPropertyAccessExpression(node)) {
+      if (spelling === 'Number' && ts.isPropertyAccessExpression(node)) {
         const key = node.name.text;
         const hasIntrinsic = libs.get('NumberConstructor')?.intrinsics?.has(key);
         if (
@@ -957,7 +969,7 @@ function lowerBody(
         };
       }
       const sort = scope.get(name);
-      if (name === 'Number' && !sort && ts.isPropertyAccessExpression(node))
+      if (spelling === 'Number' && !sort && ts.isPropertyAccessExpression(node))
         fail(node, `Number.${node.name.text} is unsupported in this mode. Try --float64`);
       if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
       if (ts.isPropertyAccessExpression(node)) {
@@ -979,14 +991,15 @@ function lowerBody(
     ) {
       const receiver = node.expression.expression;
       const name = receiver.text;
+      const bound = irName(receiver);
       const method = node.expression.name.text;
-      const receiverSort = scope.get(name);
+      const receiverSort = scope.get(bound);
       if (isCollection(receiverSort)) return collectionRead(node, scope)!;
-      if (isArray(receiverSort) && !objects.has(name)) {
+      if (isArray(receiverSort)) {
         if (method === 'map' || method === 'filter')
           fail(node, 'Bind a ' + method + ' result directly to a const or return it');
-        if (method === 'reduce') return reduce(node, scope, name, receiverSort);
-        const { expr } = iterate(node, scope, name, receiverSort, method);
+        if (method === 'reduce') return reduce(node, scope, bound, receiverSort);
+        const { expr } = iterate(node, scope, bound, receiverSort, method);
         return { sort: (expr as { method: string }).method === 'findIndex' ? 'number' : 'boolean', expr };
       }
       // Specifications can refer to deterministic results. Executable calls still
@@ -1092,7 +1105,7 @@ function lowerBody(
         if (call.spec.sort === 'void') return fail(node, 'Void method requires a standalone statement');
         return { sort: call.spec.sort, expr: call };
       }
-      const spec = objects.get(name)?.methods.get(method);
+      const spec = objects.get(bound)?.methods.get(method);
       if (!spec) {
         const type = checker.getTypeAtLocation(receiver).getSymbol()?.name ?? name;
         const pack = libs.has(type) ? undefined : contractPack(type, method);
@@ -1104,7 +1117,7 @@ function lowerBody(
         fail(node, 'Invalid argument count for ' + method);
       const offset = expected(node.arguments[0]!, scope, 'number');
       const littleEndian = node.arguments[1] && expected(node.arguments[1], scope, 'boolean');
-      return { sort: 'number', expr: { loc, kind: 'read', name, method, offset, littleEndian, spec } };
+      return { sort: 'number', expr: { loc, kind: 'read', name: bound, method, offset, littleEndian, spec } };
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
       const op = marker(checker, node);
@@ -1139,6 +1152,7 @@ function lowerBody(
         if (scope.has(param.text) || objects.has(param.text)) fail(param, 'Quantifier cannot shadow a binding');
         if (primitive(checker.getTypeAtLocation(param), param) !== 'number')
           fail(param, 'Expected a numeric quantifier index');
+        introduce(param);
         const saved = quantified;
         quantified = true;
         const start = expected(lo, scope, 'number');
@@ -1210,7 +1224,7 @@ function lowerBody(
         if (!value) fail(context, 'Expected a fresh record literal for the callback context');
         // The step was proved for every context. Erasure is safe only for
         // arguments with no calls, checks, side effects or partial arithmetic.
-        if (!ts.isBigIntLiteral(value) && !(ts.isIdentifier(value) && scope.get(value.text) === 'bigint'))
+        if (!ts.isBigIntLiteral(value) && !(ts.isIdentifier(value) && scope.get(irName(value)) === 'bigint'))
           fail(value, 'Expected a bigint literal or binding for the callback context');
         expected(value, scope, 'bigint');
       }
@@ -1222,18 +1236,19 @@ function lowerBody(
         const sort = target.fn.params.find((p) => p.name === input)!.sort;
         if (!arg) return [expected(defaults[i]!, new Map(), sort as Sort)];
         if (isCollection(sort)) {
-          if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort) fail(arg, `Expected a ${sort} binding`);
-          return [{ loc: location(arg), kind: 'var', name: arg.text }];
+          if (!ts.isIdentifier(arg) || scope.get(irName(arg)) !== sort) fail(arg, `Expected a ${sort} binding`);
+          return [{ loc: location(arg), kind: 'var', name: irName(arg) }];
         }
         if (isArray(sort)) {
-          if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort) fail(arg, `Expected the name of a ${sort} array`);
+          if (!ts.isIdentifier(arg) || scope.get(irName(arg)) !== sort)
+            fail(arg, `Expected the name of a ${sort} array`);
           // The callee reads the current state. Only an array result could keep a reference to it.
-          if (mutable.has(arg.text) && target.fn.arrayResult)
+          if (mutable.has(irName(arg)) && target.fn.arrayResult)
             fail(
               arg,
               'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',
             );
-          return [{ loc: location(arg), kind: 'var', name: arg.text }];
+          return [{ loc: location(arg), kind: 'var', name: irName(arg) }];
         }
         return [expected(arg, scope, sort)];
       });
@@ -1426,15 +1441,18 @@ function lowerBody(
       source = source.expression.expression;
     } else if (ts.isIdentifier(binding)) element = binding;
     else fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-    const array = ts.isIdentifier(source) ? scope.get(source.text) : undefined;
+    const array = ts.isIdentifier(source) ? scope.get(irName(source)) : undefined;
     if (!isArray(array) || !ts.isIdentifier(source))
       fail(
         node.expression,
         'for...of is only supported over a readonly array parameter or const array local. Strings, Maps, Sets and other iterables are unsupported',
       );
-    const name = source.text;
-    for (const id of index ? [index, element] : [element]) declare(id, scope);
+    const name = irName(source);
     if (index?.text === element.text) fail(element, 'Shadowing is unsupported');
+    for (const id of index ? [index, element] : [element]) {
+      declare(id, scope);
+      introduce(id);
+    }
     const k = index?.text ?? element.text + '#index';
     const kLoc = index ? location(index) : loc;
     const at = location(element);
@@ -1591,8 +1609,8 @@ function lowerBody(
         scope.delete(name);
         scope.set('#shadowed:' + name, 'boolean');
         name += '#' + ++renamed;
-        renames.set(symbol!, name);
       } else declare(d.name, scope);
+      introduce(d.name, name);
       if (symbol && mutated.has(symbol)) return local(d, scope);
       const collection = !ghost && newCollection(d, scope);
       if (collection) {
@@ -1666,7 +1684,7 @@ function lowerBody(
   function collectionUpdate(call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
     const callee = call.expression;
     if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
-    const name = callee.expression.text;
+    const name = irName(callee.expression);
     const sort = scope.get(name);
     if (!isCollection(sort)) return;
     const method = callee.name.text;
@@ -1696,9 +1714,9 @@ function lowerBody(
   function collectionRead(node: ts.Expression, scope: Scope, fallback?: ts.Expression): Typed | undefined {
     const callee = ts.isCallExpression(node) ? node.expression : node;
     const receiver = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
-    const sort = ts.isIdentifier(receiver) ? scope.get(receiver.text) : undefined;
+    const sort = ts.isIdentifier(receiver) ? scope.get(irName(receiver)) : undefined;
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(callee) || !isCollection(sort)) return;
-    const name = (receiver as ts.Identifier).text;
+    const name = irName(receiver as ts.Identifier);
     const method = callee.name.text;
     const { key, value } = collectionParts(sort);
     const loc = location(node);
@@ -1764,21 +1782,21 @@ function lowerBody(
     const callee = call.expression;
     if (!ts.isPropertyAccessExpression(callee)) return;
     const receiver = callee.expression;
-    if (ts.isIdentifier(receiver) && objects.has(receiver.text)) return;
+    const name = ts.isIdentifier(receiver) ? irName(receiver) : '';
+    if (objects.has(name)) return;
     if (callee.name.text !== 'push') {
-      if (ts.isIdentifier(receiver) && isArray(scope.get(receiver.text)))
+      if (isArray(scope.get(name)))
         fail(call, 'Unsupported array method ' + callee.name.text + '. Only push can change a local array');
       return;
     }
-    if (!ts.isIdentifier(receiver) || !mutable.has(receiver.text) || call.questionDotToken || callee.questionDotToken)
-      return fail(call, aliasing('push'));
-    const sort = scope.get(receiver.text) as ArraySort;
+    if (!mutable.has(name) || call.questionDotToken || callee.questionDotToken) return fail(call, aliasing('push'));
+    const sort = scope.get(name) as ArraySort;
     const values = call.arguments.map((arg) => {
       if (ts.isSpreadElement(arg)) fail(arg, 'Spread arguments to push are unsupported');
       return expected(arg, scope, elementSort(sort));
     });
     const loc = location(call);
-    return [{ loc, kind: 'assign', name: receiver.text, expr: { kind: 'push', loc, name: receiver.text, values } }];
+    return [{ loc, kind: 'assign', name, expr: { kind: 'push', loc, name, values } }];
   }
 
   // Returns undefined when `update` is not an assignment, ++ or -- expression.
@@ -1798,22 +1816,20 @@ function lowerBody(
     const left = assignment ? assignment.left : step!.operand;
     if (ts.isElementAccessExpression(left)) {
       const receiver = left.expression;
-      if (!ts.isIdentifier(receiver) || !mutable.has(receiver.text)) fail(left, aliasing('Index assignment'));
+      const name = ts.isIdentifier(receiver) ? irName(receiver) : '';
+      if (!mutable.has(name)) fail(left, aliasing('Index assignment'));
       if (assignment?.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
         fail(update, 'Only r[i] = e is supported on a local array. Write r[i] = r[i] + e instead');
-      const sort = scope.get(receiver.text) as ArraySort;
+      const sort = scope.get(name) as ArraySort;
       const index = expected(left.argumentExpression, scope, 'number');
       const value = expected(assignment.right, scope, elementSort(sort));
-      return [
-        { loc, kind: 'assign', name: receiver.text, expr: { kind: 'store', loc, name: receiver.text, index, value } },
-      ];
+      return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value } }];
     }
     if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals and parameters');
-    const symbol = checker.getSymbolAtLocation(left);
-    const binding = symbol?.valueDeclaration;
-    const name = irName(left, symbol);
+    const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
+    const name = irName(left);
     const sort = scope.get(name);
-    if (mutable.has(left.text)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
+    if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
     if (isCollection(sort)) fail(left, 'A Map or Set cannot be reassigned. Use its update methods');
     if (
       !sort ||
@@ -1964,7 +1980,7 @@ function lowerBody(
             fail(arg, 'Expected a synchronous one-parameter arrow with an expression body');
           }
           const param = arg.parameters[0]!;
-          const result = parameterName(param).text;
+          const result = introduce(parameterName(param));
           if (fn.fields) bindRecord(parameterName(param), fn.fields);
           if (params.has(result) || objects.has(result)) fail(param, 'Result cannot shadow a parameter');
           const resultType = checker.getTypeAtLocation(param);
@@ -2039,6 +2055,9 @@ export function lower(
   const aliases: ts.TypeAliasDeclaration[] = [];
   let classes = false;
   const sources = Array.isArray(source) ? source : [source];
+  // This directive marks the default library, which is how globals are recognized.
+  for (const file of sources)
+    if (file.hasNoDefaultLib) attempt(() => fail(file, 'The no-default-lib reference is unsupported'));
   // Constants first, so a default can name one declared later in the file.
   // An invalid constant could throw when the module loads, so it is fatal.
   const constants: Constants = new Set();
@@ -2132,8 +2151,13 @@ export function lower(
             callback = id;
             continue;
           }
+          // A pack describes the global type, not one this module declares or imports.
           const library =
-            type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments
+            type &&
+            ts.isTypeReferenceNode(type) &&
+            ts.isIdentifier(type.typeName) &&
+            !type.typeArguments &&
+            !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => !d.getSourceFile().isDeclarationFile)
               ? libs.get(type.typeName.text)
               : undefined;
           if (float64 && !numericPolicy.mixed && library)
