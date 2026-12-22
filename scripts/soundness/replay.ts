@@ -93,6 +93,16 @@ interface Clause {
   text: string;
   result?: string;
 }
+/** The name a contract helper has in @rattlescript/core. */
+function imported(callee: ts.Expression) {
+  const name = callee.getText();
+  for (const node of callee.getSourceFile().statements) {
+    const named = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : undefined;
+    const element = named && ts.isNamedImports(named) && named.elements.find((e) => e.name.text === name);
+    if (element) return (element.propertyName ?? element.name).text;
+  }
+  return name;
+}
 /** Every clause of a kind, written as a tag or as a leading call. */
 function clauses(target: Target, kind: 'requires' | 'ensures'): Clause[] {
   const list: Clause[] = target.tags
@@ -107,7 +117,7 @@ function clauses(target: Target, kind: 'requires' | 'ensures'): Clause[] {
   if (body && ts.isBlock(body))
     for (const node of body.statements) {
       if (!ts.isExpressionStatement(node) || !ts.isCallExpression(node.expression)) break;
-      const name = node.expression.expression.getText().replace('__rattlescript_', '');
+      const name = imported(node.expression.expression);
       const argument = node.expression.arguments[0];
       if (!['requires', 'ensures', 'decreases'].includes(name) || !argument) break;
       if (name !== kind) continue;
@@ -167,18 +177,42 @@ function bindings(source: ts.SourceFile) {
   return names;
 }
 
+interface Edit {
+  at: number;
+  end: number;
+  text: string;
+}
+/** Count the iterations of a loop with the given body. */
+function steps(body: ts.Statement): Edit[] {
+  const start = body.getStart();
+  if (ts.isBlock(body)) return [{ at: start + 1, end: start + 1, text: '$tick();' }];
+  return [
+    { at: start, end: start, text: '{$tick();' },
+    { at: body.end, end: body.end, text: '}' },
+  ];
+}
+function apply(text: string, edits: Edit[]) {
+  for (const edit of edits.toSorted((a, b) => b.at - a.at))
+    text = text.slice(0, edit.at) + edit.text + text.slice(edit.end);
+  return text;
+}
+/** Make every loop of a program call $tick, so that an endless one stops. */
+export function countSteps(text: string) {
+  const edits: Edit[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isIterationStatement(node, false)) edits.push(...steps(node.statement));
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile('loops.ts', text, ts.ScriptTarget.ES2022, true));
+  return apply(text, edits);
+}
+
 function instrument(module: Module, locate: (from: string, name: string) => string | undefined) {
   const { source, targets } = module;
-  const edits: { at: number; end: number; text: string }[] = [];
+  const edits: Edit[] = [];
   const insert = (at: number, text: string) => edits.push({ at, end: at, text });
   function visit(node: ts.Node) {
-    if (ts.isIterationStatement(node, false)) {
-      if (ts.isBlock(node.statement)) insert(node.statement.getStart() + 1, '$tick();');
-      else {
-        insert(node.statement.getStart(), '{$tick();');
-        insert(node.statement.end, '}');
-      }
-    }
+    if (ts.isIterationStatement(node, false)) edits.push(...steps(node.statement));
     if (
       (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
       node.moduleSpecifier &&
@@ -247,9 +281,7 @@ function instrument(module: Module, locate: (from: string, name: string) => stri
       .map((t) => `function() { return (${ts.getTextOfJSDocComment(t.comment)}); }`);
     return cls.name && tests.length ? [`${JSON.stringify(cls.name.text)}: [${tests}]`] : [];
   });
-  let text = source.text;
-  for (const edit of edits.toSorted((a, b) => b.at - a.at))
-    text = text.slice(0, edit.at) + edit.text + text.slice(edit.end);
+  let text = apply(source.text, edits);
   const bound = bindings(source);
   const values = new Set(targets.map((t) => t.name.split('.')[0]!));
   for (const node of source.statements) if (ts.isClassDeclaration(node) && node.name) values.add(node.name.text);
@@ -337,7 +369,15 @@ class Values {
               };
     return undefined;
   }
-  instance(cls: ts.ClassDeclaration, source: ts.SourceFile): object {
+  instance(declared: ts.ClassDeclaration, source: ts.SourceFile): object {
+    // An instance of a subclass is a value of the class too.
+    const derived = source.statements.filter(
+      (s): s is ts.ClassDeclaration =>
+        ts.isClassDeclaration(s) &&
+        !!s.name &&
+        !!s.heritageClauses?.some((h) => h.types[0]?.expression.getText() === declared.name!.text),
+    );
+    const cls = derived.length && this.next() < 0.3 ? this.pick(derived) : declared;
     if (this.depth.length > 4) throw new Skip('deep object graph');
     this.depth.push(0);
     try {
@@ -564,6 +604,41 @@ function mine(node: ts.Node, source: ts.SourceFile) {
   return { numbers: [...numbers].slice(0, 200), strings: [...texts].slice(0, 100) };
 }
 
+const shared: object[] = [
+  Math,
+  Object,
+  Number,
+  String,
+  Reflect,
+  Object.prototype,
+  Array.prototype,
+  Map.prototype,
+  Set.prototype,
+  String.prototype,
+  Number.prototype,
+];
+const names = ['Math', 'Object', 'Number', 'String', 'Array', 'Map', 'Set', 'Reflect'];
+export const builtins = () => [
+  ...shared.map((object) => Object.getOwnPropertyDescriptors(object)),
+  Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)!])),
+];
+/** Undo changes to built-in objects. Returns whether there were any. */
+export function restore(saved: ReturnType<typeof builtins>) {
+  let changed = false;
+  for (const [i, object] of [...shared, globalThis].entries()) {
+    const descriptors = saved[i] as Record<PropertyKey, PropertyDescriptor>;
+    for (const key of object === globalThis ? names : Reflect.ownKeys(object)) {
+      const now = Reflect.getOwnPropertyDescriptor(object, key)!;
+      const then = descriptors[key];
+      if (then && Object.is(then.value, now.value) && then.get === now.get) continue;
+      changed = true;
+      if (then) Object.defineProperty(object, key, then);
+      else Reflect.deleteProperty(object, key);
+    }
+  }
+  return changed;
+}
+
 const limits = /call stack|Invalid string length|Maximum BigInt size|Invalid array length/;
 
 /** Execute every verified function of one successful check. */
@@ -571,6 +646,7 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
   const report: Replay = { replayed: [], skipped: [], failures: [] };
   const packs = !!checked.options?.contracts?.length;
   const modules = new Map<string, Module>();
+  const before = builtins();
   const directory = mkdtempSync(join(tmpdir(), 'rattle-replay-'));
   function locate(from: string, name: string) {
     const target = resolve(dirname(from), name);
@@ -605,6 +681,8 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
       } catch (error) {
         return abandon('module does not load: ' + String(error).split('\n')[0]!.replaceAll(directory, '').slice(0, 80));
       }
+    // Some tests replace a method of Math or Object. That would also break this process.
+    if (restore(before)) return abandon('module changes a built-in');
     for (const name of new Set(checked.verified)) {
       const owners = [...modules.values()].filter((m) => m.targets.some((t) => t.name === name));
       if (owners.length !== 1) {
@@ -723,9 +801,11 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
           }),
         );
         let result: unknown;
+        // A verified function ends. Large inputs may only be slow, small ones may not.
+        const small = !/\d{3}|Infinity|NaN/.test(call) && !/\d{4}|MAX_/.test(target.fn.getText());
         try {
           state.active = true;
-          state.ticks = 0;
+          state.ticks = small ? -5_000_000 : 0;
           if (target.cls) {
             const object = self as Record<string, unknown>;
             if (ts.isSetAccessor(target.fn)) object[member!] = args[0];
@@ -733,7 +813,10 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
           } else result = (values[target.name] as Predicate)(...args);
         } catch (error) {
           if (error instanceof Violation) return { problem: error.message, call };
-          if (error === tick.budget || (error instanceof RangeError && limits.test(error.message))) continue;
+          if (error === tick.budget || (error instanceof RangeError && limits.test(error.message))) {
+            if (!small || /length|BigInt/.test(String(error))) continue;
+            return { problem: `does not finish: ${String(error)}`, call };
+          }
           if ([...modules.values()].some((m) => m.missing)) throw new Skip('missing import');
           return { problem: `throws ${String(error)}`, call };
         } finally {
@@ -761,8 +844,8 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
       return accepted;
     }
   } finally {
+    restore(before);
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-export const label = (path: string) => basename(path);

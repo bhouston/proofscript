@@ -22,7 +22,7 @@ export interface Program {
   options: Options;
   /**
    * Module code before and after the checked function. `«...»` holds clauses.
-   * `/*!condition*\/` is a promise that Node tests. Without one it counts a loop step.
+   * `/*!condition*\/` is a promise that Node tests.
    */
   prelude: string;
   epilogue: string;
@@ -50,6 +50,20 @@ interface Variable {
 const pool = ['a', 'b', 'c', 'm', 'x', 'i', 'n', 's'];
 // Names that mean something to the checker.
 const special = ['result', 'old', 'implies', 'forall', 'exists', 'String', 'Math', 'Number', 'Object', 'length', 'Set'];
+/** What it means for a value to have a numeric type. */
+const domains: Record<string, string> = {
+  int: 'Number.isSafeInteger($)',
+  uint8: 'Number.isInteger($) && $ >= 0 && $ <= 255',
+  NonNegativeInteger: 'Number.isSafeInteger($) && $ >= 0',
+  float32: 'Object.is(Math.fround($), $)',
+  FiniteNumber: 'Number.isFinite($)',
+};
+/** Module code that changes a built-in function without naming it directly. */
+const replacements = [
+  'const M = Math;\nM.max = () => 7;',
+  'const extend = Object.assign;\nextend(Math, { abs: () => 7, floor: () => 7 });',
+  "const { defineProperty } = Object;\ndefineProperty(Math, 'min', { value: () => 7 });",
+];
 const words = ['', 'a', 'b', 'ab', 'a-vip', 'ba'];
 const scalars: Kind[] = ['int', 'num', 'big', 'bool', 'str'];
 
@@ -286,8 +300,8 @@ export function generate(seed: number): Program {
 
   /** A declared type, at times one the value may not satisfy. */
   function narrow(kind: Kind) {
-    if (kind === 'int' && chance(0.06)) return pick(['uint8', 'NonNegativeInteger']);
-    if (kind === 'num' && !exact && chance(0.08)) return pick(['float32', 'FiniteNumber', 'int']);
+    if (kind === 'int' && extension !== 'rts' && chance(0.06)) return pick(['uint8', 'NonNegativeInteger']);
+    if (kind === 'num' && !exact && chance(0.08)) return pick(extension === 'rts' ? ['float32', 'int'] : ['float32', 'FiniteNumber', 'int']);
     return types[kind];
   }
   function declare(kind: Kind, init: string, id = name(init), keyword = pick(['const', 'let'])): string {
@@ -296,8 +310,10 @@ export function generate(seed: number): Program {
     scopes.at(-1)!.push({ name: id, kind, mutable });
     const note = kind === 'ints' || kind === 'strs' || kind === 'map' || kind === 'set' || chance(0.85);
     const type = narrow(kind);
-    if (!typed) return `${note ? `/** @type {${type}} */ ` : ''}${keyword} ${id} = ${init};`;
-    return `${keyword} ${id}${note ? ': ' + type : ''} = ${init};`;
+    // Node tests that the value has its declared type.
+    const promise = note && domains[type] ? `/*!${domains[type].replaceAll('$', id)}*/` : '';
+    if (!typed) return `${note ? `/** @type {${type}} */ ` : ''}${keyword} ${id} = ${init};${promise}`;
+    return `${keyword} ${id}${note ? ': ' + type : ''} = ${init};${promise}`;
   }
   /** A nested block whose locals reach an outer variable before it ends. */
   function block(variables: Variable[], extra = ''): string {
@@ -392,19 +408,19 @@ export function generate(seed: number): Program {
     if (!isolated && steps.length && chance(0.3)) {
       const n = pick(steps).name;
       const change = chance(unsafe) ? pick([`${n} += 1`, `${n} = ${n}`, `${n} -= 2`]) : `${n} -= 1`;
-      return `${n} = ${pick([0, 2, 3])};\nwhile (${n} > 0) { invariant(0 <= ${n} && ${n} <= 3);\ndecreases(${n});\n/*!*/${change};\n}`;
+      return `${n} = ${pick([0, 2, 3])};\nwhile (${n} > 0) { invariant(0 <= ${n} && ${n} <= 3);\ndecreases(${n});\n${change};\n}`;
     }
-    if (arrays.length && chance(0.5))
-      return `for (const ${id} of ${pick(arrays).name}) ${block([index], '/*!*/' + jump())}`;
-    return `for (let ${id} = 0; ${id} < ${pick(['2', '3', ...arrays.map((v) => v.name + '.length')])}; ${id}++) ${block([index], '/*!*/' + jump())}`;
+    if (arrays.length && chance(0.5)) return `for (const ${id} of ${pick(arrays).name}) ${block([index], jump())}`;
+    return `for (let ${id} = 0; ${id} < ${pick(['2', '3', ...arrays.map((v) => v.name + '.length')])}; ${id}++) ${block([index], jump())}`;
   }
   const jump = () => (chance(0.25) ? `if (${expr('bool', 1)}) ${pick(['break', 'continue'])};\n` : '');
   function declareInside(...used: string[]) {
     const free = pool.filter((n) => !used.includes(n));
-    return inside([], () => declare(pick(scalars), expr('int', 0), pick(free)).replace(/= .*/, (m) => m));
+    return inside([], () => declare(pick(scalars), expr('int', 0), pick(free)));
   }
   /** One operation whose obligation may fail, bound to a local. */
   function risky(): string {
+    if (!isolated && chance(0.35)) return loop();
     const options: [Kind, () => string][] = [
       ['big', () => `(${expr('big', 1)} ${pick(['/', '%'])} ${expr('big', 0)})`],
       ['int', () => expr('num', 1)],
@@ -421,9 +437,19 @@ export function generate(seed: number): Program {
     const [kind, make] = pick(options);
     return declare(kind, make());
   }
+  /** Shadow a collection and update the inner one. The outer one is read at the end. */
+  function eclipse({ name: id, kind }: Variable): string {
+    const start = { map: 'new Map()', set: 'new Set()' }[kind as string] ?? `[${small()}, 1]`;
+    const key = expr('str', 0);
+    const change = { map: `set(${key}, ${small()})`, set: `add(${key})` }[kind as string] ?? `push(${small()})`;
+    const inner = inside([], () => declare(kind, start, id, 'const'));
+    return `${chance(0.6) ? `if (${expr('bool', 1)}) ` : ''}{\n${inner}\n${id}.${change};\n}`;
+  }
   function statement(): string {
     budget--;
     if (unsafe && chance(0.25)) return risky();
+    const owned = visible().filter((v) => ['map', 'set', 'ints'].includes(v.kind) && !parameters.has(v));
+    if (owned.length && chance(0.12)) return eclipse(pick(owned));
     const roll = next();
     if (roll < 0.3) {
       const kind = pick(scalars);
@@ -570,7 +596,7 @@ export function generate(seed: number): Program {
         const base = { ...same(value), range: `-1000 <= ${id} && ${id} <= 1000` };
         // A default must meet its own type. Some of these do not.
         if (!chance(0.2)) return base;
-        const type = pick([integer, 'uint8', 'NonNegativeInteger']);
+        const type = extension === 'rts' ? integer : pick([integer, 'uint8', 'NonNegativeInteger']);
         return { ...base, type, initial: pick([value, value, '300']), pinned: false, range: 'true' };
       }
       case 'num': {
@@ -607,6 +633,7 @@ export function generate(seed: number): Program {
       }
     }
   }
+  inputs.sort((a, b) => Number(a.initial !== undefined) - Number(b.initial !== undefined));
   if (inputs.some((x) => x.type === 'Rec'))
     prelude += `interface Rec { readonly x: ${integer}; readonly a: ${integer} }\n`;
   // Contract terms over the parameters only.
@@ -635,7 +662,7 @@ export function generate(seed: number): Program {
     extension,
     options,
     prelude,
-    epilogue: '',
+    epilogue: chance(0.04) ? pick(replacements) : '',
     inputs,
     result:
       extension !== 'rts' && chance(0.1) && (early || result === 'int')
@@ -742,7 +769,9 @@ export function generate(seed: number): Program {
     const hazards = [
       callee && `Probe.prototype.${callee} = function (${typed ? 'v: number' : 'v'}) { return 0; };`,
       getter && `Object.defineProperty(Probe.prototype, '${getter}', { get() { return 42; } });`,
-      `const O = Object;\nO.defineProperty(Probe.prototype, '${fields[0]}', { get() { return 42; } });`,
+      getter && `const O = Object;\nO.defineProperty(Probe.prototype, '${getter}', { get() { return 42; } });`,
+      callee && `const extend = Object.assign;\nextend(Probe.prototype, { ${callee}() { return 41; } });`,
+      'const M = Math;\nM.max = () => 7;',
       `Object.assign(Probe.prototype, { ${callee ?? 'other'}() { return 41; } });`,
       `const { max } = Math;`,
     ].filter((x) => typeof x === 'string');

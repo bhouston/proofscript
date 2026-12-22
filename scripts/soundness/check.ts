@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { verify, type Options, type Report } from '../../packages/core/src/verify.js';
 import { declaration, type Program } from './generate.js';
-import { replay, type Failure } from './replay.js';
+import { builtins, countSteps, replay, restore, type Failure } from './replay.js';
 import * as runtime from './runtime.js';
 
 type Value = number | bigint | boolean | string;
@@ -45,10 +45,7 @@ function javascript(program: Program, body: string) {
     .filter((x) => x.name !== 'this')
     .map((x) => `${x.name}: any${x.initial === undefined ? '' : ` = ${x.initial}`}`)
     .join(', ');
-  const strip = (text: string) =>
-    text
-      .replaceAll(/«[^»]*»/g, '')
-      .replaceAll(/\/\*!(.*?)\*\//g, (_all, e: string) => (e ? `$need(${e});` : '$tick();'));
+  const strip = (text: string) => text.replaceAll(/«[^»]*»/g, '').replaceAll(/\/\*!(.*?)\*\//g, '$need($1);');
   const code = [
     strip(program.prelude),
     members === undefined
@@ -57,7 +54,7 @@ function javascript(program: Program, body: string) {
     program.epilogue,
   ].join('\n');
   return ts
-    .transpileModule(code, {
+    .transpileModule(countSteps(code), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: false },
     })
     .outputText.replaceAll(/^(?:import .*|export \{\};)$/gm, '');
@@ -85,6 +82,7 @@ function execute(program: Program, body: string, aliased: boolean, seen: Value[]
     const $result = ${members === undefined ? 'probe' : '$this.probe'}(${parts.join(', ')});
     return { result: $result, facts: $facts, after: ((self) => [${program.after.map((a) => a.replaceAll('this.', 'self.')).join(', ')}])($this) };
   }`;
+  const before = builtins();
   try {
     state.ticks = 0;
     // The contract terms are not part of the call, so their promises do not count.
@@ -102,6 +100,7 @@ function execute(program: Program, body: string, aliased: boolean, seen: Value[]
     return known ? { result: 0, after: [], facts: [], broken: String(error) } : undefined;
   } finally {
     state.active = false;
+    restore(before);
   }
 }
 
