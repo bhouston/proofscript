@@ -72,10 +72,12 @@ no assumption that the drawing buffer matches the canvas.
 [The pixel count example](../../../examples/platform/viewport.rts) bounds each
 dimension before multiplying to keep the area within the safe integer range.
 
-The pack also gives exact values for selected context constants such as
-`gl.TRIANGLES`, `gl.RGBA` and WebGL 2's `gl.INVALID_INDEX`. It models
+The pack also gives exact values for context constants such as
+`gl.TRIANGLES`, `gl.RGBA` and WebGL 2's `gl.INVALID_INDEX`, and checks the
+arguments of calls that take only numbers and booleans. It models
 `WebGLActiveInfo.size` and `.type`, plus the range and precision fields of
-`WebGLShaderPrecisionFormat`.
+`WebGLShaderPrecisionFormat`. [Checking graphics calls](dom/README.md#checking-graphics-calls)
+lists what is covered and what is not.
 
 For [WebGPU](https://www.w3.org/TR/webgpu/), pass objects such as
 `GPUTexture`, `GPUBuffer` and `GPUSupportedLimits` directly to verified functions.
@@ -86,7 +88,7 @@ remaining bytes in a buffer at `limits.maxStorageBufferBindingSize`.
 The pack covers texture dimensions, mip and sample counts, buffer sizes,
 usage flags, device limits, query counts, adapter subgroup sizes and shader
 compilation message locations. Unsigned 32-bit fields allow 0 through
-4,294,967,295. For 64-bit fields (buffer and binding sizes and compilation
+4,294,967,295. Device limits start at the defaults that every device meets. For 64-bit fields (buffer and binding sizes and compilation
 message locations), the caller must supply values within JavaScript's safe
 integer range. Only use fields exposed by the target browser.
 

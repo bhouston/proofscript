@@ -22,6 +22,8 @@ interface Element {
   readonly scrollWidth: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly scrollHeight: int;
+
+  hasPointerCapture(pointerId: int): boolean;
 }
 
 interface HTMLElement {
@@ -48,6 +50,8 @@ interface HTMLElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+
+  hasPointerCapture(pointerId: int): boolean;
 }
 
 interface CharacterData {
@@ -81,5 +85,28 @@ interface NodeList {
 }
 
 interface HTMLCollection {
+  readonly length: uint32;
+}
+
+interface ShadowRoot {
+  readonly childElementCount: uint32;
+}
+
+interface AbstractRange {
+  readonly startOffset: uint32;
+  readonly endOffset: uint32;
+}
+
+interface Selection {
+  readonly anchorOffset: uint32;
+  readonly focusOffset: uint32;
+  readonly rangeCount: uint32;
+}
+
+interface CaretPosition {
+  readonly offset: uint32;
+}
+
+interface DOMStringList {
   readonly length: uint32;
 }

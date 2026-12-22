@@ -68,8 +68,8 @@ export function checkNumericBindings(
   packTypes: ReadonlySet<string> = new Set(),
 ): void {
   const used = new Set(projection.match(numericWord));
-  if (packTypes.size)
-    for (const word of projection.match(/\b[A-Za-z_]\w*\b/g) ?? []) if (packTypes.has(word)) used.add(word);
+  // Match whole identifiers. The projection of Range.end is named Range$end.
+  if (packTypes.size) for (const word of projection.match(/[\w$]+/g) ?? []) if (packTypes.has(word)) used.add(word);
   if (!used.size) return;
   for (const source of sources) for (const name of boundTypes(source)) if (used.has(name)) throw shadowed(name);
 }
