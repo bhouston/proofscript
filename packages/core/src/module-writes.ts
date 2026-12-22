@@ -63,6 +63,10 @@ function indirect(node: ts.Identifier) {
   }
   if (ts.isElementAccessExpression(parent)) return parent.expression !== node || node.text !== 'Math';
   if (ts.isBinaryExpression(parent)) return !comparisons.has(parent.operatorToken.kind);
+  // ponytail: `texts.map(Number)` is judged by the method's name, so a module's
+  // own `map` could still patch Number. Resolve the receiver if that matters.
+  if (node.text === 'Number' && ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression))
+    return parent.expression.name.text !== 'map';
   return !(
     ts.isTypeNode(parent) ||
     ts.isQualifiedName(parent) ||

@@ -78,6 +78,7 @@ test.each([
   "globalThis.Object.defineProperty(A.prototype, 'twice', { value: 7 });",
   "Reflect.apply(Object.defineProperty, Object, [A.prototype, 'twice', { value: 7 }]);",
   'const M = Math; M.max = () => 0;',
+  'patch.with(Number);',
   'const { Math: M } = globalThis; M.max = () => 0;',
   'function patch(lib) { lib.max = () => 0; } patch(Math);',
   'window.Math.max = () => 0;',
@@ -97,7 +98,7 @@ test('treats an indirect __defineGetter__ as a write to any member', async () =>
 
 test('keeps ordinary uses of the same objects', async () => {
   const code = `const has = Object.prototype.hasOwnProperty;
-const keys = Object.keys({}).map(Math.abs);
+const keys = Object.keys({}).map(Math.abs).map(Number);
 const plain = (x) => x.constructor === Object || x instanceof Object || Number(x) === Math.PI;`;
   expect((await check(patched(code), true)).verified.toSorted()).toEqual(['A.f', 'max']);
 });
