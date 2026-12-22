@@ -1,6 +1,12 @@
 import ts from 'typescript';
 import { limitEdits } from './numeric-limits.js';
 
+// `Int32.MAX_VALUE` and similar limits are replaced by name in a clause, so a
+// value with one of these names would be read as the limit.
+export const limitName = /^(?:(?:Int|Uint)(?:8|16|32|64)|Float(?:16|32|64))$/;
+export const confusedLimit = (name: string) =>
+  `The name ${name} would be confused with the contract limits ${name}.MIN_VALUE and ${name}.MAX_VALUE`;
+
 // The generated statement must have exactly one expression. Reject text that
 // could terminate the wrapper, introduce comments or inject another statement.
 // The ordinary frontend subsequently checks operators, calls and types.

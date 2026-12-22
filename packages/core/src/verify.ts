@@ -22,7 +22,7 @@ import { lower, type Signature } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
-import { annotate } from './jsdoc.js';
+import { annotate, ignoredTag } from './jsdoc.js';
 import { guardExports } from './guards.js';
 import { emit } from './emit.js';
 import { methodReplay } from './method-replay.js';
@@ -731,6 +731,12 @@ async function analyze(
           });
           continue;
         }
+        const dropped = ignoredTag(source);
+        if (dropped) {
+          const { line, character } = source.getLineAndCharacterOfPosition(dropped.offset);
+          report.diagnostics.push({ file, line: line + 1, column: character + 1, message: dropped.message });
+          continue;
+        }
       }
       const annotationError = annotationErrors.get(file);
       if (annotationError) report.diagnostics.push(annotationError);
@@ -858,6 +864,7 @@ async function analyze(
       classRoots.push(file);
       continue;
     }
+    if (classFiles.has(file + '.js')) throw new Error('Reserved compiler path already exists: ' + file + '.js');
     let rewritten;
     try {
       rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker);
