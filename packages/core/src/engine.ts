@@ -1133,6 +1133,11 @@ class Execution {
           const a = evaluate(quotient.left);
           const b = evaluate(quotient.right);
           if (a.sort !== 'number' || b.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
+          if (e.method === 'round') {
+            const divisor = quotient.right.kind === 'literal' ? Number(quotient.right.value) : NaN;
+            if (!(divisor > 0) || 2 ** Math.round(Math.log2(divisor)) !== divisor)
+              throw new Unsupported(loc, 'Math.round of an integer quotient requires a power-of-two divisor');
+          }
           this.queries.push({ loc: quotient.loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
           return integerQuotient(this.ctx, e.method, a, b);
         }
@@ -1887,6 +1892,9 @@ class Execution {
         // Once a candidate falls, only other candidates matter in this round.
         if (this.refuted.size && !q.candidate) continue;
         goal++;
+        // A solver left by an earlier query has no model of this one.
+        retry?.release();
+        retry = undefined;
         if (tape?.replay) {
           const reason = tape.step(
             fn.loc.file,
@@ -2225,7 +2233,18 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
   return calls;
 }
 
-export async function solve(
+// Every run shares one Z3 context, and Z3 is not thread safe: while a check
+// runs on its worker thread, terms built by another run corrupt its memory. Run
+// one at a time. An unexpected error can leave that memory in any state, so
+// later runs start with a fresh module.
+let last: Promise<unknown> = Promise.resolve();
+export function solve(...args: Parameters<typeof solveAlone>): Promise<Report> {
+  const run = last.then(() => solveAlone(...args));
+  last = run.catch(() => (context = undefined));
+  return run;
+}
+
+async function solveAlone(
   functions: Fn[],
   options: Options = {},
   {
