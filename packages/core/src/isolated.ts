@@ -20,7 +20,7 @@ import {
   namedType,
   type ClassRef,
 } from './methods.js';
-import { moduleWrites } from './module-writes.js';
+import { mayWrite, moduleWrites } from './module-writes.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -55,6 +55,18 @@ function isStridedLayout(tag: ts.JSDocTag) {
   );
 }
 
+// The container that each argument of a layout contract must be.
+const layouts = new Map<string, readonly ('Array' | 'Float64Array' | 'typed')[]>([
+  ['float64View', ['Float64Array']],
+  ['disjointFloat64', ['Float64Array', 'Float64Array']],
+  ['stridedFloat64', ['Float64Array']],
+  ['sharedFloat64', ['Float64Array', 'Float64Array']],
+  ['unchangedRange', ['Float64Array']],
+  ['typedView', ['typed']],
+  ['denseArray', ['Array']],
+  ['writableRanges', ['Array']],
+]);
+
 // Specialised projections read fields by their spelling. Every path in the
 // contracts and the body must therefore name plain data. Buffer methods may
 // also read a getter in the body, which they resolve to a declared view.
@@ -75,6 +87,12 @@ function checkPaths(
     return base && { type: base.type, keys: [...base.keys, node.name.text] };
   }
   function visit(node: ts.Node, strict: boolean): void {
+    if (strict && ts.isCallExpression(node))
+      for (const [i, expected] of (layouts.get(node.expression.getText()) ?? []).entries()) {
+        const path = node.arguments[i] && resolve(node.arguments[i]);
+        const key = path?.keys.at(-1);
+        if (path && key) methods.checkContainer(methods.holder(path.type, path.keys.slice(0, -1)), key, expected);
+      }
     if (ts.isVariableDeclaration(node) && node.initializer) {
       const path = resolve(node.initializer);
       if (path && ts.isIdentifier(node.name)) paths.set(node.name.text, path);
@@ -82,6 +100,14 @@ function checkPaths(
     const path = ts.isPropertyAccessExpression(node) ? resolve(node) : undefined;
     if (path) {
       const called = ts.isCallExpression(node.parent) && node.parent.expression === node;
+      // The projections give these methods their standard meaning.
+      const name = path.keys.at(-1)!;
+      if (
+        called &&
+        ['push', 'shift', 'slice', 'subarray'].includes(name) &&
+        mayWrite(moduleWrites(owner.file).properties, name)
+      )
+        throw new Error('The array method ' + name + ' may be replaced in this file');
       methods.plain(path.type, called ? path.keys.slice(0, -1) : path.keys, strict);
     } else ts.forEachChild(node, (child) => visit(child, strict));
   }
@@ -112,6 +138,8 @@ function methodSource(
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
   if (tags.some(isStridedLayout)) {
     if (!float64) return error(method.getStart(), 'Strided stores require float64 mode');
+    if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'preserves'))
+      return error(method.getStart(), 'Strided stores do not support @preserves');
     rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
     if (jsdocNumericName(ts.getJSDocReturnType(method)))
       return error(method.getStart(), 'Expected the receiver as the strided store result');
@@ -296,11 +324,15 @@ function methodSource(
         let union = type && ts.isUnionTypeNode(type) ? type.types.map(namedType) : [];
         let holder: ClassRef | undefined;
         let numeric: string | undefined;
-        for (const key of keys) {
+        for (const [i, key] of keys.entries()) {
           if (numeric) throw new Error('Cannot read a field on a scalar');
           // The typed model expands a getter, or explains why it cannot.
           if (methods.accessor(ref, key) || union.some((member) => methods.accessor(member, key))) nullable = true;
-          union = [];
+          if (i === keys.length - 1) for (const member of union) methods.checkNumber(member, key);
+          union = union.map((member) => {
+            const next = member && methods.field(member, key);
+            return typeof next === 'string' ? undefined : next;
+          });
           holder = ref;
           if (ref && methods.nullable(ref, key)) nullable = true;
           const member = ref && methods.field(ref, key);
@@ -459,6 +491,20 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   return parts;
 }
 
+// The checker gives `xs.every(...)` its standard meaning. A file that writes a
+// property of that name may have replaced it on a built-in prototype. A key
+// known only at run time is not counted: `counts[key] = 1` is ordinary code.
+function standardCalls(node: ts.Node, written: ReadonlySet<string>): void {
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    !['Math', 'Number', 'Object'].includes(node.expression.expression.getText()) &&
+    written.has(node.expression.name.text)
+  )
+    throw new Error('The method ' + node.expression.name.text + ' may be replaced in this file');
+  ts.forEachChild(node, (child) => standardCalls(child, written));
+}
+
 // Generated names contain $, so no source text may spell one, directly or
 // with an escape. The `${` that opens a template substitution is punctuation.
 function reserved(fn: ts.Statement): boolean {
@@ -535,6 +581,7 @@ function project(
       try {
         // A const arrow cannot be reassigned or redeclared.
         if (ts.isFunctionDeclaration(statement)) stable(statement);
+        standardCalls(statement, moduleWrites(source).properties);
       } catch (e) {
         return error(statement.getStart(), (e as Error).message);
       }
