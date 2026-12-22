@@ -41,6 +41,7 @@ jobs:
           path: build/differential-*
           if-no-files-found: ignore
       - run: pnpm check:core
+      - run: pnpm check:sound
       - uses: actions/upload-artifact@v4
         with:
           name: self-coverage

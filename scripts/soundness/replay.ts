@@ -3,7 +3,7 @@
 // Only the .rts clause syntax is read with the checker's own parser.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inspect } from 'node:util';
 import ts from 'typescript';
@@ -848,4 +848,3 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
     rmSync(directory, { recursive: true, force: true });
   }
 }
-

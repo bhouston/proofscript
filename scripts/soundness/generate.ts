@@ -119,17 +119,15 @@ export function generate(seed: number): Program {
   /** A name that is free in this scope, preferring one that shadows. */
   function name(init = ''): string | undefined {
     const here = new Set(scopes.at(-1)!.map((v) => v.name));
-    const free = (chance(0.03) ? special : pool).filter((n) => !here.has(n) && !helpers.some((h) => h.name === n));
     // JavaScript rejects a read of the outer binding earlier in the same block.
     const used = new Set((init + texts.at(-1)).match(/[A-Za-z]+/g));
-    for (const n of [...free]) if (used.has(n)) free.splice(free.indexOf(n), 1);
+    const names = (chance(0.03) ? special : pool).filter(
+      (n) => !here.has(n) && !helpers.some((h) => h.name === n) && !used.has(n),
+    );
     // Only scalars can be shadowed, so the rest is a rare test of that rule.
     const kinds = chance(0.15) ? undefined : scalars;
     const shadowed = (n: string) => visible().find((v) => v.name === n);
-    for (const n of [...free]) {
-      const v = shadowed(n);
-      if (v && kinds && !kinds.includes(v.kind)) free.splice(free.indexOf(n), 1);
-    }
+    const free = names.filter((n) => !kinds || kinds.includes(shadowed(n)?.kind ?? kinds[0]!));
     const outer = free.filter(shadowed);
     return outer.length && chance(0.6) ? pick(outer) : free.length ? pick(free) : undefined;
   }
@@ -301,7 +299,8 @@ export function generate(seed: number): Program {
   /** A declared type, at times one the value may not satisfy. */
   function narrow(kind: Kind) {
     if (kind === 'int' && extension !== 'rts' && chance(0.06)) return pick(['uint8', 'NonNegativeInteger']);
-    if (kind === 'num' && !exact && chance(0.08)) return pick(extension === 'rts' ? ['float32', 'int'] : ['float32', 'FiniteNumber', 'int']);
+    if (kind === 'num' && !exact && chance(0.08))
+      return pick(extension === 'rts' ? ['float32', 'int'] : ['float32', 'FiniteNumber', 'int']);
     return types[kind];
   }
   function declare(kind: Kind, init: string, id = name(init), keyword = pick(['const', 'let'])): string {
