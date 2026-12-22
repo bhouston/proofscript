@@ -630,13 +630,27 @@ function project(
   const parsed = annotate(input);
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
-  function original(d: Diagnostic) {
+  // The projection holds only checked functions, so an import is out of scope.
+  const imported = new Set(
+    source.statements
+      .filter(ts.isImportDeclaration)
+      .flatMap(({ importClause }) => importClause?.getText().match(/\w+/g) ?? []),
+  );
+  function original(d: Diagnostic): Diagnostic {
+    const missing = /^TS(?:2304|2552) Cannot find name '(\w+)'/.exec(d.message)?.[1];
+    if (missing && imported.has(missing))
+      d = {
+        ...d,
+        message:
+          `${missing} is imported, and isolated functions cannot use imports. ` +
+          'Try checking this file without --isolated',
+      };
     let offset = projected.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
     for (const piece of pieces) {
       if (offset < piece.text.length) {
         const mapped = { ...d, ...error(Math.min(source.end, piece.origin + offset), d.message) };
         if (piece.abstract) mapped.abstract = true;
-        if (piece.generatedPostOrigin !== undefined && d.message.endsWith('Postcondition failed'))
+        if (piece.generatedPostOrigin !== undefined && d.message.includes('Postcondition failed'))
           Object.assign(mapped, error(piece.generatedPostOrigin, d.message));
         if (piece.precondition)
           Object.assign(
@@ -648,7 +662,7 @@ function project(
           );
         if (piece.postcondition)
           Object.assign(mapped, error(piece.origin, d.message.replace('Assertion failed', 'Postcondition failed')));
-        if (piece.construction && d.message.endsWith('Assertion failed'))
+        if (piece.construction && d.message.includes('Assertion failed'))
           Object.assign(mapped, error(piece.origin, 'Field initializers do not establish the class invariant'));
         if (d.counterexample)
           mapped.counterexample = Object.fromEntries(

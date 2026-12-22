@@ -20,8 +20,14 @@ function project(body: string, contract = '@ensures result === this', members = 
 }
 
 test.each([
-  ['@ensures this.x +', 'Expected a single contract expression'],
-  ['@ensures', 'Expected a single-line contract expression'],
+  [
+    '@ensures this.x +',
+    'Expected one expression on one line after @ensures. Put notes above the tags, and split a long condition into several @ensures tags',
+  ],
+  [
+    '@ensures',
+    'Expected one expression on one line after @ensures. Put notes above the tags, and split a long condition into several @ensures tags',
+  ],
   ['@reads this', 'Expected field paths in reads'],
   ['@writes n.x\n * @ensures true', 'Expected an object permission root'],
   ['@reads n.x.y\n * @ensures true', 'Expected a typed permission path'],

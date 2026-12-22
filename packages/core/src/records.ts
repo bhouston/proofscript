@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import type { Expr, Field, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
+import { dateHint } from './unsupported.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
@@ -110,7 +111,10 @@ function members(type: ts.TypeNode, checker: ts.TypeChecker, fail: Fail): ts.Nod
   if (ts.isInterfaceDeclaration(declaration)) {
     // A generic interface needs type arguments, which were rejected above.
     if (declarations.length !== 1 || declaration.heritageClauses)
-      fail(type, 'Expected a record interface without extends or merged declarations');
+      fail(
+        type,
+        symbol!.name === 'Date' ? dateHint : 'Expected a record interface without extends or merged declarations',
+      );
     return declaration.members;
   }
   // A generic alias needs type arguments, which were rejected above.

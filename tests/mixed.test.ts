@@ -68,7 +68,7 @@ test('explains narrowing into an inferred integer accumulator', async () => {
   const report = await verify([file], { numericMode: 'mixed' });
   expect(report.verified).toEqual(['safe']);
   expect(report.diagnostics[0].message).toContain(
-    's was inferred as int from its initializer; use let s: float64 = 0 if it should hold floating-point values',
+    's was inferred as an integer because it starts at 0. To let it hold any number, write let s: number = 0',
   );
   expect(report.diagnostics[0].message).not.toContain('Write invariant');
   expect(report.diagnostics[1].message).toBe('Conversion to int requires a safe integer');

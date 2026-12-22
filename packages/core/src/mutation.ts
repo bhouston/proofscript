@@ -8,7 +8,7 @@ import { StringToken, stringDefault, literalUnion, isStringType } from './string
 import { notification, notificationTag, isNotification } from './notifications.js';
 import { componentSwitch } from './component-switch.js';
 import ts from 'typescript';
-import { singleExpression } from './contract-expression.js';
+import { expressionExpected, singleExpression } from './contract-expression.js';
 import { MatrixStorage, unrollLoop } from './matrix.js';
 import { ObjectArrays } from './object-arrays.js';
 import { Scratch } from './scratch.js';
@@ -62,11 +62,11 @@ function contract(tag: ts.JSDocTag) {
   // the parsed expression below, never pasted into the generated source.
   const inert = value.replaceAll(/"[^"\\\r\n@*]*"|'[^'\\\r\n@*]*'/g, '0');
   if (!singleExpression(inert) || /\$/.test(value) || !/^[ \t]+/.test(raw) || !raw.trimStart().startsWith(value))
-    throw new Error('Expected a single-line contract expression');
+    throw new Error(expressionExpected(tag.tagName.text));
   const parsed = ts.createSourceFile('contract.js', '(' + expandLimits(value) + ')', ts.ScriptTarget.ES2022, true);
   const { parseDiagnostics } = parsed as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
   if (parseDiagnostics.length || parsed.statements.length !== 1 || !ts.isExpressionStatement(parsed.statements[0]!))
-    throw new Error('Expected a single contract expression');
+    throw new Error(expressionExpected(tag.tagName.text));
   return parsed.statements[0].expression;
 }
 

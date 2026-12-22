@@ -165,7 +165,7 @@ These are real imports, so add `@rattlescript/core` to your `dependencies`. `inv
 
 ### `Inconclusive solver result`
 
-The solver ran out of time or gave up. This is neither a proof nor a bug, and it fails the check. Try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions.
+The solver ran out of time or gave up. This is neither a proof nor a bug, and it fails the check. Rerun once in case the machine was busy, then try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions.
 
 ## Something missing?
 

@@ -57,7 +57,7 @@ export async function reviewFunction(
     const equal: Expr = { kind: 'binary', loc, op, left: { kind: 'var', name: result, loc }, right: expr };
     const difference = await check({ ...fn, ensures: [{ result, expr: equal }] });
     if (!difference) results.push({ ...base, status: 'equivalent' });
-    else if (difference.counterexample && difference.message === 'Postcondition failed') {
+    else if (difference.counterexample && difference.message.startsWith('Postcondition failed')) {
       const { counterexample, abstract } = difference;
       results.push({ ...base, status: 'allowed', counterexample, abstract });
     } else results.push({ ...base, status: 'inconclusive', reason: difference.message });

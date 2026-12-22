@@ -397,7 +397,10 @@ export function identity(){ return true; }`);
 test.each([
   ['/** @ensures result */\nexport const flag = true;', 'Expected a contract tag'],
   ['/** @ensure result */\nexport function flag(): boolean { return true; }', 'Unknown contract tag'],
-  ['/** @requires */\nexport function flag(): boolean { return true; }', 'Expected a single-line expression'],
+  [
+    '/** @requires */\nexport function flag(): boolean { return true; }',
+    'Expected one expression on one line after @requires',
+  ],
 ])('rejects misplaced or malformed TypeScript contracts in %s', async (source, message) => {
   const file = join(dir, 'invalid' + ++id + '.ts');
   writeFileSync(file, source);

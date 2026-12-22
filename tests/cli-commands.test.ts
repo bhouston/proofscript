@@ -76,6 +76,7 @@ test('writes guarded modules and declarations only after verification', async ()
   const result = await run('examples/native/samples.rts', '--checked-exports');
   expect(result).toSucceed();
   expect(result).toHaveStdout(/Checked export scans sample.values/);
+  expect(result.stdout).toContain(`Wrote ${join(out, 'samples.js')} and ${join(out, 'samples.d.ts')}`);
   expect(readFileSync(join(out, 'samples.js'), 'utf8')).toContain('TypeError');
   expect(readFileSync(join(out, 'samples.d.ts'), 'utf8')).toContain('sample');
   expect(await run('examples/native/clamp.rts')).toSucceed();
@@ -264,6 +265,12 @@ function zero(){return 0n;}`,
       })),
     });
   }
+});
+
+test('names the current directory in a diagnostic', async () => {
+  const result = await cli.run(['check', '.']);
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toMatch(/^\.:1:1 {2}This is a directory\. Pass files instead, for example \*\.js$/m);
 });
 
 test('strict builds reject uncovered private helpers before emission', async () => {
