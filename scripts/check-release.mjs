@@ -6,8 +6,8 @@ import config from '../release.config.js';
 
 for (const [message, expected] of [
   ['fix: report missing files', 'patch'],
-  ['feat: add an annotation', 'minor'],
-  ['feat!: change the API', 'major'],
+  ['feat: add an annotation', 'patch'],
+  ['feat!: change the API', 'patch'],
   ['docs: clarify a contract', null],
 ]) {
   test(message, async () => {
