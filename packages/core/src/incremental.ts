@@ -12,6 +12,7 @@ export class ProofPass {
   readonly next = new Map<string, Proof>();
   reused = 0;
   checked = 0;
+  declarations: string[] = [];
 
   constructor(private previous?: Map<string, Proof>) {}
 

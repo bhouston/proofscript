@@ -46,6 +46,7 @@ jobs:
           name: self-coverage
           path: coverage/self/
           if-no-files-found: error
+      - run: pnpm check:sound
       - run: pnpm check:three
       - uses: actions/upload-artifact@v4
         if: always()
@@ -54,7 +55,7 @@ jobs:
           path: coverage/three/
           if-no-files-found: error
       - run: node packages/cli/dist/cli.js check examples/*.ts examples/*.js
-      - run: node packages/cli/dist/cli.js build --contracts es,dom,node examples/native/*.rts examples/platform/*.rts
+      - run: node packages/cli/dist/cli.js build --lib es2022,dom --types node examples/native/*.rts examples/platform/*.rts
       - run: node packages/cli/dist/cli.js build --float64 examples/float64/*.rts
       - run: pnpm test:release
       - run: pnpm package:check

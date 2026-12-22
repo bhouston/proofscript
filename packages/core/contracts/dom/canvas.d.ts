@@ -1,0 +1,193 @@
+interface OffscreenCanvas {
+  readonly width: NonNegativeInteger;
+  readonly height: NonNegativeInteger;
+}
+
+interface CanvasRenderingContext2D {
+  /** @requires radius >= 0 */
+  arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise: boolean): void;
+
+  /** @requires radius >= 0 */
+  arcTo(x1: int, y1: int, x2: int, y2: int, radius: NonNegativeInteger): void;
+
+  /** @requires radiusX >= 0 && radiusY >= 0 */
+  ellipse(
+    x: int,
+    y: int,
+    radiusX: NonNegativeInteger,
+    radiusY: NonNegativeInteger,
+    rotation: int,
+    startAngle: int,
+    endAngle: int,
+    counterclockwise: boolean,
+  ): void;
+
+  moveTo(x: float64, y: float64): void;
+  lineTo(x: float64, y: float64): void;
+  quadraticCurveTo(cpx: float64, cpy: float64, x: float64, y: float64): void;
+  bezierCurveTo(cp1x: float64, cp1y: float64, cp2x: float64, cp2y: float64, x: float64, y: float64): void;
+  rect(x: float64, y: float64, w: float64, h: float64): void;
+  /** @requires radii >= 0 */
+  roundRect(x: float64, y: float64, w: float64, h: float64, radii: float64): void;
+  /** @requires true */
+  closePath(): void;
+  clearRect(x: float64, y: float64, w: float64, h: float64): void;
+  fillRect(x: float64, y: float64, w: float64, h: float64): void;
+  strokeRect(x: float64, y: float64, w: float64, h: float64): void;
+  /** @requires true */
+  beginPath(): void;
+  /** @requires true */
+  fill(): void;
+  /** @requires true */
+  stroke(): void;
+  /** @requires true */
+  clip(): void;
+  /** @requires true */
+  save(): void;
+  /** @requires true */
+  restore(): void;
+  /** @requires true */
+  resetTransform(): void;
+  translate(x: float64, y: float64): void;
+  scale(x: float64, y: float64): void;
+  rotate(angle: float64): void;
+  transform(a: float64, b: float64, c: float64, d: float64, e: float64, f: float64): void;
+  setTransform(a: float64, b: float64, c: float64, d: float64, e: float64, f: float64): void;
+  isPointInPath(x: float64, y: float64): boolean;
+  isPointInStroke(x: float64, y: float64): boolean;
+}
+
+interface OffscreenCanvasRenderingContext2D {
+  /** @requires radius >= 0 */
+  arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise: boolean): void;
+
+  /** @requires radius >= 0 */
+  arcTo(x1: int, y1: int, x2: int, y2: int, radius: NonNegativeInteger): void;
+
+  /** @requires radiusX >= 0 && radiusY >= 0 */
+  ellipse(
+    x: int,
+    y: int,
+    radiusX: NonNegativeInteger,
+    radiusY: NonNegativeInteger,
+    rotation: int,
+    startAngle: int,
+    endAngle: int,
+    counterclockwise: boolean,
+  ): void;
+
+  moveTo(x: float64, y: float64): void;
+  lineTo(x: float64, y: float64): void;
+  quadraticCurveTo(cpx: float64, cpy: float64, x: float64, y: float64): void;
+  bezierCurveTo(cp1x: float64, cp1y: float64, cp2x: float64, cp2y: float64, x: float64, y: float64): void;
+  rect(x: float64, y: float64, w: float64, h: float64): void;
+  /** @requires radii >= 0 */
+  roundRect(x: float64, y: float64, w: float64, h: float64, radii: float64): void;
+  /** @requires true */
+  closePath(): void;
+  clearRect(x: float64, y: float64, w: float64, h: float64): void;
+  fillRect(x: float64, y: float64, w: float64, h: float64): void;
+  strokeRect(x: float64, y: float64, w: float64, h: float64): void;
+  /** @requires true */
+  beginPath(): void;
+  /** @requires true */
+  fill(): void;
+  /** @requires true */
+  stroke(): void;
+  /** @requires true */
+  clip(): void;
+  /** @requires true */
+  save(): void;
+  /** @requires true */
+  restore(): void;
+  /** @requires true */
+  resetTransform(): void;
+  translate(x: float64, y: float64): void;
+  scale(x: float64, y: float64): void;
+  rotate(angle: float64): void;
+  transform(a: float64, b: float64, c: float64, d: float64, e: float64, f: float64): void;
+  setTransform(a: float64, b: float64, c: float64, d: float64, e: float64, f: float64): void;
+  isPointInPath(x: float64, y: float64): boolean;
+  isPointInStroke(x: float64, y: float64): boolean;
+}
+
+interface Path2D {
+  /** @requires radius >= 0 */
+  arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise: boolean): void;
+
+  /** @requires radius >= 0 */
+  arcTo(x1: int, y1: int, x2: int, y2: int, radius: NonNegativeInteger): void;
+
+  /** @requires radiusX >= 0 && radiusY >= 0 */
+  ellipse(
+    x: int,
+    y: int,
+    radiusX: NonNegativeInteger,
+    radiusY: NonNegativeInteger,
+    rotation: int,
+    startAngle: int,
+    endAngle: int,
+    counterclockwise: boolean,
+  ): void;
+
+  moveTo(x: float64, y: float64): void;
+  lineTo(x: float64, y: float64): void;
+  quadraticCurveTo(cpx: float64, cpy: float64, x: float64, y: float64): void;
+  bezierCurveTo(cp1x: float64, cp1y: float64, cp2x: float64, cp2y: float64, x: float64, y: float64): void;
+  rect(x: float64, y: float64, w: float64, h: float64): void;
+  /** @requires radii >= 0 */
+  roundRect(x: float64, y: float64, w: float64, h: float64, radii: float64): void;
+  /** @requires true */
+  closePath(): void;
+}
+
+interface HTMLCanvasElement {
+  readonly width: uint32;
+  readonly height: uint32;
+
+  readonly childElementCount: uint32;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly clientTop: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly scrollHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetWidth: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetHeight: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetLeft: int;
+  /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
+  readonly offsetTop: int;
+  hasPointerCapture(pointerId: int): boolean;
+}
+
+interface ImageData {
+  readonly width: uint32;
+  readonly height: uint32;
+}
+
+interface ImageBitmap {
+  readonly width: uint32;
+  readonly height: uint32;
+}
+
+interface TextMetrics {
+  readonly width: FiniteNumber;
+  readonly actualBoundingBoxLeft: FiniteNumber;
+  readonly actualBoundingBoxRight: FiniteNumber;
+  readonly actualBoundingBoxAscent: FiniteNumber;
+  readonly actualBoundingBoxDescent: FiniteNumber;
+  readonly fontBoundingBoxAscent: FiniteNumber;
+  readonly fontBoundingBoxDescent: FiniteNumber;
+  readonly hangingBaseline: FiniteNumber;
+  readonly alphabeticBaseline: FiniteNumber;
+  readonly ideographicBaseline: FiniteNumber;
+}

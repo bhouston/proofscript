@@ -115,7 +115,7 @@ export function good(s) { return s.read(8); }
 /** @param {Sensor} s */
 export function bad(s) { return s.read(5); }`,
   );
-  const report = await verify([source], { contracts: [pack], numericMode: 'mixed' });
+  const report = await verify([source, pack], { numericMode: 'mixed' });
   expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['good']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Precondition failed calling Sensor.read']);
 });

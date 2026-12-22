@@ -1,6 +1,6 @@
 // Bundle the verifier for the browser into static/playground/. Docusaurus
 // serves that directory as is, so nothing here enters the site's own bundle.
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,9 @@ const files = {};
   for (const [, reference] of files[path].matchAll(/<reference lib="(.+?)"/g)) lib(`lib.${reference}.d.ts`);
 })('lib.es2022.d.ts');
 for (const pack of ['es', 'dom', 'node'])
-  files[`/core/contracts/${pack}/index.d.ts`] = readFileSync(join(core, 'contracts', pack, 'index.d.ts'), 'utf8');
+  for (const file of readdirSync(join(core, 'contracts', pack)))
+    if (file.endsWith('.d.ts'))
+      files[`/core/contracts/${pack}/${file}`] = readFileSync(join(core, 'contracts', pack, file), 'utf8');
 files['/core/dist/annotations.d.ts'] = readFileSync(join(core, 'dist/annotations.d.ts'), 'utf8');
 
 rmSync(out, { recursive: true, force: true });
@@ -37,7 +39,7 @@ await build({
   legalComments: 'none',
   platform: 'browser',
   target: 'es2022',
-  alias: { 'node:fs': node, 'node:path': node, 'node:url': node, 'node:util': node },
+  alias: { 'node:fs': node, 'node:module': node, 'node:path': node, 'node:url': node, 'node:util': node },
   define: { global: 'globalThis', 'import.meta.url': '"file:///core/dist/index.js"', FILES: JSON.stringify(files) },
   logLevel: 'warning',
 });

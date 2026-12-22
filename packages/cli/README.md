@@ -50,6 +50,7 @@ RattleScript is an **experimental** static verifier for a subset of JavaScript a
 ## Commands
 
 ```sh
+npx rts check                          # check the project of the nearest tsconfig.json
 npx rts check file.js                  # check a .js, .ts or .rts file
 npx rts check --isolated file.js       # check only the annotated functions in an existing .js file
 npx rts check --watch file.js          # check again whenever a file changes
@@ -57,6 +58,8 @@ npx rts check --format github file.js  # also annotate failures in GitHub Action
 npx rts check --json file.js           # print the report as JSON
 npx rts build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files with its contracts to build/
 ```
+
+With a `tsconfig.json`, `rts` uses your `paths`, `lib`, `types` and other settings. See [TypeScript projects](https://bhouston.github.io/rattlescript/docs/tsconfig).
 
 The exit code is 0 when everything passes, 1 for a failed, unsupported or inconclusive check, and 2 for a usage or configuration error. `build` writes nothing if a check fails.
 

@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createVerificationSession, type ContractSummary, type Options } from '@rattlescript/core';
+import { createVerificationSession, type ContractSummary, type Options, type Project } from '@rattlescript/core';
 import { printReport } from './cli-shared.js';
 
 const missing = 'missing';
@@ -43,34 +43,61 @@ const changed = (stamps: Map<string, string>) => [...stamps].some(([path, value]
 
 /** Check now and after every edit, one run at a time. Only `signal` ends the loop, by rejecting. */
 export async function watch(
-  files: string[],
+  load: () => Project,
   options: Options,
   summaries: ContractSummary[],
   signal?: AbortSignal,
 ): Promise<never> {
   const session = createVerificationSession();
-  const roots = [...files, ...(options.contracts ?? []).filter((name) => name.endsWith('.d.ts'))];
+  // A project also changes when a file is added or its configuration is edited.
+  let project: Project | undefined;
+  let error: unknown;
+  function reload() {
+    const before = project && [...project.files, ...project.skipped, ...project.configFiles].join('\n');
+    try {
+      project = load();
+      error = undefined;
+    } catch (e) {
+      // Keep watching the files of the last valid configuration.
+      const repeated = error instanceof Error && error.message === (e as Error).message;
+      error = e;
+      return !repeated;
+    }
+    return before !== [...project.files, ...project.skipped, ...project.configFiles].join('\n');
+  }
+  reload();
+  if (error) throw error;
+  // The declaration files of packages, as found by the last run.
+  let declarations: string[] = [];
+  const roots = () => [...project!.files, ...project!.skipped, ...project!.configFiles, ...declarations];
   for (let first = true; ; first = false) {
-    let stamps = inputs(roots);
+    let stamps = inputs(roots());
     summaries.length = 0;
     process.exitCode = 0;
     try {
-      const report = await session.verify(files, options);
-      printReport({ ...report, summaries });
+      if (error) throw error;
+      const { files, compilerOptions, skipped } = project!;
+      const report = await session.verify(files, { ...options, compilerOptions });
+      printReport({ ...report, summaries, skippedFiles: skipped });
+      // ponytail: an edit to a new declaration file during its first run is missed until the next edit.
+      declarations = report.declarations;
+      stamps = new Map([...inputs(declarations), ...stamps]);
       console.log(`${report.checked} checked, ${report.reused} reused`);
-    } catch (error) {
+    } catch (e) {
       // Rejected options fail the same way on every run, so report them once and exit.
-      if (first) throw error;
-      console.error(error instanceof Error ? error.message : error);
+      if (first) throw e;
+      console.error(e instanceof Error ? e.message : e);
       process.exitCode = 2;
     }
     console.log('Watching for changes. Press Ctrl-C to stop.');
     // ponytail: stat polling survives editors that replace files and cannot miss
     // an edit made during a run. Switch to fs.watch if idle cost matters.
-    while (!changed(stamps)) await sleep(200, undefined, { signal });
+    // Reading the project again finds added files. It costs more than the stamps, so do it once a second.
+    for (let poll = 1; !changed(stamps) && (poll % 5 || !reload()); poll++) await sleep(200, undefined, { signal });
+    reload();
     // Wait until a burst of writes settles.
     do {
-      stamps = inputs(roots);
+      stamps = inputs(roots());
       await sleep(100, undefined, { signal });
     } while (changed(stamps));
     console.log('\nChange detected, checking again.');

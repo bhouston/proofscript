@@ -23,11 +23,7 @@ There is [more detail](verification.md#what-you-still-have-to-trust) in the veri
 
 ## Can it be wrong?
 
-Yes, and it has been, more than once.
-
-- [Issue #191](https://github.com/bhouston/rattlescript/issues/191) was a false postcondition that verified because of how negative zero was handled. It is fixed.
-- [Issue #209](https://github.com/bhouston/rattlescript/issues/209) was an annotation, `@fixed`, that the checker trusted without checking, so code that broke it was accepted. The requirement was documented, and it is now checked.
-- Reviews before launch found more false results. A getter was treated as a stored field. A constructor could replace a method without the checker noticing. A module could redefine `String`, a checked function or the contract function `implies`, and the checker kept the original meaning. A `Map` or `Set` in a nested block could overwrite an outer one with the same name. A parameter's default was not checked against its type. These are fixed, and the fixes lowered our own [Three.js count](case-studies/threejs.md#how-much-of-threejs-was-checked) from 635 to 515.
+Yes. RattleScript translates your code into formulas, and a mistake in that translation could let a false contract pass. It also relies on [stated assumptions](verification.md#what-you-still-have-to-trust), such as callers respecting the declared types.
 
 The test suite compares results with Node and includes adversarial cases, but the checker as a whole is not verified. If you find a wrong "verified" result, please [report it](https://github.com/bhouston/rattlescript/blob/main/SECURITY.md).
 
@@ -53,7 +49,7 @@ TypeScript checks the types of values. It can say that a function takes two numb
 
 ## How slow is it?
 
-About half a second to a second for a small file with simple arithmetic. In a [latency study](https://github.com/bhouston/rattlescript/blob/main/studies/latency/README.md) on an Apple M3, the median full command-line run took 0.50 s for one function and 1.04 s for 17 functions. Rechecking the 17 unchanged functions in a running session took a median of 52 ms. The study used an earlier revision.
+About half a second to a second for a small file with simple arithmetic. In a [latency study](https://github.com/bhouston/rattlescript/blob/main/studies/latency/README.md) on an Apple M3, the median full command-line run took 0.50 s for one function and 1.04 s for 17 functions. Rechecking the 17 unchanged functions in a running session took a median of 52 ms.
 
 Floating point, products of several variables and complex string conditions can take much longer. Each solver query has a time limit, 3 seconds by default and 10 in isolated mode. A query that runs out is inconclusive and fails the check. The limit is wall-clock time, so a slow or busy machine can fail to finish a proof that a faster one completes. That is tracked in [#308](https://github.com/bhouston/rattlescript/issues/308).
 

@@ -1,0 +1,96 @@
+# TypeScript projects
+
+`rts` finds and reads `tsconfig.json` the way `tsc` does.
+
+```sh
+npx rts check                      # check the project of the nearest tsconfig.json
+npx rts check --project packages/a # check another project, by file or folder
+npx rts check src/price.ts         # check one file with the options of its project
+npx rts build                      # compile the .rts files of the project
+```
+
+Comments, `extends` and error messages work as in TypeScript.
+
+## Which files are checked
+
+**Without files,** `rts check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.rts` files. As in `tsc`, they match `.js` files only if `allowJs` or `checkJs` is on.
+
+Only files with contracts of their own are checked. A file that only calls functions with contracts is left out too, unless you name it. The report counts the rest:
+
+```text
+2 verified, 0 diagnostics
+Not checked: 14 other project files
+```
+
+With `--json`, `skippedFiles` lists them. A file that is not checked is never reported as verified. If no file in the project has a contract, the command fails with exit code 2.
+
+Files that import each other are checked together, and every function in such a group needs its own name. Two functions with the same name are reported as `Duplicate function`, and nothing in the group is verified.
+
+`--isolated` takes only the `.js` files of the project. `rts build` takes only the `.rts` files.
+
+**With files,** `rts` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its `.d.ts` files, even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
+
+**Without a `tsconfig.json`,** name the files. The options are then `target` and `lib` ES2022, `module` ESNext, `moduleResolution` Bundler and no `types`.
+
+`--watch` also checks again when `tsconfig.json` or a declaration file of an imported package changes, or a file is added to the project.
+
+## Project references
+
+A `tsconfig.json` that only lists `references` has no files to check. `rts check` names the referenced projects so that you can check each one with `--project`. When you name a file, `rts` uses the referenced project that includes it.
+
+## Path aliases
+
+A named import can use an alias from `paths`, `baseUrl` or `rootDirs` if it leads to a source file that is also being checked. The import is rejected when the alias is ambiguous:
+
+- the name also resolves without `paths` and `baseUrl`, for example to a Node.js module or a package
+- another implementation is next to the target, such as `price.js` next to `price.ts`
+
+An alias that leads to a declaration file is rejected, because the contracts there could describe your own code. To describe a library, write [`declare module`](contracts.md#where-contracts-come-from) in a declaration file.
+
+Other imports by name are [packages with contracts](contracts.md#contracts-of-packages). They use the same resolution options. `@rattlescript/core` always means the version that runs the check.
+
+## Options
+
+These options are used as written:
+
+| Option                                                                                                                                           | Use                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `files`, `include`, `exclude`, `extends`                                                                                                         | Choose the project files and options.                                                                                                 |
+| `lib`, `target`                                                                                                                                  | Choose the built-in types. If they include the DOM, the [DOM contracts](contracts.md) are loaded. `--lib` overrides `lib`.            |
+| `types`, `typeRoots`                                                                                                                             | Choose the ambient type packages. If they include `node`, the [Node contracts](contracts.md) are loaded. `--types` overrides `types`. |
+| `module`, `moduleResolution`, `moduleSuffixes`, `customConditions`, `resolvePackageJsonExports`, `resolvePackageJsonImports`, `preserveSymlinks` | Resolve imports.                                                                                                                      |
+| `paths`, `baseUrl`, `rootDirs`                                                                                                                   | Resolve [path aliases](#path-aliases).                                                                                                |
+| `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`                                                                                  | Allow imports that end in `.ts`.                                                                                                      |
+| `ignoreDeprecations`                                                                                                                             | Silences TypeScript's deprecation errors.                                                                                             |
+
+These options are fixed, because proofs rely on them:
+
+| Option                                | Value   | Reason                                                                                                                     |
+| ------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `strict` and every option it turns on | `true`  | A proof relies on types that exclude `null`, `undefined` and implicit `any`.                                               |
+| `allowJs`, `checkJs`                  | `true`  | JavaScript contracts need type checking. The setting in `tsconfig.json` still decides if the project includes `.js` files. |
+| `skipLibCheck`                        | `false` | A package function that you import is type checked. Run `tsc` to check the rest of your declaration files.                 |
+| `noLib`, `noCheck`                    | `false` | The checker needs the built-in types and type checking.                                                                    |
+| `libReplacement`                      | `false` | A package cannot replace the built-in types.                                                                               |
+| `moduleDetection`                     | `force` | Each source file is a module.                                                                                              |
+| `noEmit`                              | `true`  | `check` writes nothing. `rts build` has its own `--outDir`.                                                                |
+
+All other options have no effect. They fall into three groups:
+
+- **Extra errors,** such as `noUnusedLocals`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` and `noImplicitReturns`. Run `tsc` for these. RattleScript proves array bounds itself.
+- **Output,** such as `outDir`, `declaration`, `sourceMap`, `jsx`, `useDefineForClassFields` and `composite`.
+- **Editor and build speed,** such as `incremental`, `plugins` and `watchOptions`.
+
+`--isolated` and class checks look at one function or method at a time. They use the contracts that `lib` and `types` select, with ES2022 types and no other project option.
+
+As in `tsc`, `bigint` literals such as `1n` in code or contracts need `target` ES2020 or later.
+
+## Declarations that are rejected
+
+Declaration files in a project can add global types. The check stops if one of them changes something that proofs rely on:
+
+- a member or function of the ECMAScript library, such as `Math.max` or `Array.length`
+- the module `@rattlescript/core`
+- a numeric type name such as `int` or `uint8`, when the project has its own contract declarations
+
+See [platform contracts](contracts.md) to describe your own APIs in a declaration file.

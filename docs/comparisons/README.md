@@ -49,7 +49,7 @@ Dafny                ensures x < low ==> result == low
 RattleScript JSDoc    @ensures lower: implies(x < low, result === low)
 ```
 
-[Dafny’s implication operator](https://dafny.org/dafny/DafnyRef/DafnyRef) lets the author write the triggering case directly. RattleScript now accepts the same condition in `implies`. A failed JSDoc guarantee can identify the clause as `lower`.
+[Dafny’s implication operator](https://dafny.org/dafny/DafnyRef/DafnyRef) lets the author write the triggering case directly. RattleScript accepts the same condition in `implies`. A failed JSDoc guarantee can identify the clause as `lower`.
 
 The translation needs care. Lower `implies(a, b)` to `!a || b` so the verifier checks an indexed read in `b` only when `a` holds. A normal JavaScript function evaluates both arguments first. Also, rewriting `!(x < low)` as `x >= low` changes the answer for `NaN`. Keep the logical negation in [floating-point mode](../../packages/docs/docs/numbers.md#check-floating-point-code).
 

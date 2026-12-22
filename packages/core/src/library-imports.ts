@@ -1,9 +1,11 @@
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
 import { annotate, contractImports, declaredNames } from './jsdoc.js';
 import { knownNumericType } from './jsdoc-numeric.js';
+import { ambientModule as ambient } from './library.js';
 import { resolveSymbol } from './module-scope.js';
+import { withoutAliases } from './project.js';
 
 // Contracts of external libraries. TypeScript resolves the package and its
 // declaration files. This module gives each declared function a body made of
@@ -26,10 +28,6 @@ interface Edit {
   end: number;
   text: string;
 }
-
-// `declare module 'acme' { ... }`, which describes a package from any script file.
-const ambient = (node: ts.Node): node is ts.ModuleDeclaration & { body: ts.ModuleBlock } =>
-  ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name) && !!node.body && ts.isModuleBlock(node.body);
 
 // Every function that a module of this file can export, including through a namespace.
 function functions(source: ts.SourceFile) {
@@ -119,10 +117,8 @@ function contractBody(node: ts.FunctionDeclaration, edits: Edit[]): string | und
 
 /** Turn the contract tags of a declaration file into the calls that lowering reads. */
 export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTarget | ts.CreateSourceFileOptions) {
-  // A library cannot switch off the checks of its contracts or pass its globals off as built in.
-  const text = source.text
-    .replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_')
-    .replace(/no-default-lib/g, 'no_default_lib');
+  // A library cannot switch off the checks of its contracts.
+  const text = source.text.replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_');
   if (!numeric(text) && !contractWord.test(text) && text === source.text) return source;
   const original = ts.createSourceFile(source.fileName, text, options, true);
   const edits: Edit[] = [];
@@ -215,14 +211,25 @@ export function importProblem(specifier: ts.ImportSpecifier, reason: string, at?
   return `Cannot use ${name} from '${module}': ${reason}` + (at ? ` (${place(at)})` : '');
 }
 
+const noContract = (module: string) =>
+  'it has no contract. Its types do not say whether it can throw, run forever or change something. ' +
+  `Add @requires or @ensures to its declaration, or describe it in a .d.ts file with declare module '${module}'`;
+
+// Whether the author of a declaration tried to state a contract.
+const documented = (node: ts.Node) => !!library.get(node)?.contract || !!library.get(node)?.problem;
+
 export type LibraryImports = ReturnType<typeof libraryImports>;
 
-/** Decide which imported declarations are trusted. `files` are all the files that this run checks. */
+/**
+ * Decide which imported declarations are trusted. `files` are all the files that this run checks. `approved`
+ * limits trust to these packages and declaration files.
+ */
 export function libraryImports(
   program: ts.Program,
   options: ts.CompilerOptions,
   host: ts.CompilerHost,
   files: string[],
+  approved?: ReadonlySet<string>,
 ) {
   const checker = program.getTypeChecker();
   const owners = files.map((file) => owner(file.replace(/\.rts\.ts$/, '.rts')));
@@ -230,7 +237,9 @@ export function libraryImports(
 
   /** The one declaration behind an import, if it lies outside the checked code. Throws otherwise. */
   function declaration(specifier: ts.ImportSpecifier): ts.Declaration {
-    const module = (specifier.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
+    const literal = specifier.parent.parent.parent.moduleSpecifier as ts.StringLiteral;
+    const module = literal.text;
+    const from = specifier.getSourceFile();
     const reject = (reason: string, at?: ts.Node): never => {
       throw new Error(importProblem(specifier, reason, at));
     };
@@ -242,18 +251,31 @@ export function libraryImports(
     const source = found.getSourceFile();
     if (!source.isDeclarationFile)
       reject('it resolves to source code, not to a declaration file' + relativePath, found);
+    if (others.length && [found, ...others].every((d) => ts.isFunctionDeclaration(d) && !documented(d)))
+      reject(noContract(module), found);
     if (others.length)
       reject(
         'it has several declarations. Overloads, merged declarations and module augmentations are unsupported',
         found,
       );
+    const [resolved] = host.resolveModuleNameLiterals!([literal], from.fileName, undefined, options, from, undefined);
+    const target = resolved?.resolvedModule?.resolvedFileName;
     if (ts.findAncestor(found, ambient)) {
       if (ts.isExternalModule(source)) reject('a module augmentation cannot add a contract', found);
       // TypeScript prefers this declaration to the module itself, which may be checked code.
-      const target = ts.resolveModuleName(module, specifier.getSourceFile().fileName, options, host).resolvedModule;
-      if (target && (own(target.resolvedFileName) || /(?<!\.d)\.[cm]?tsx?$/.test(target.resolvedFileName)))
-        reject(`it hides the source code in ${relative(process.cwd(), target.resolvedFileName)}` + relativePath, found);
-    } else if (own(source.fileName)) reject('its declaration belongs to a package being checked' + relativePath, found);
+      if (target && (own(target) || /(?<!\.d)\.[cm]?tsx?$/.test(target)))
+        reject(`it hides the source code in ${relative(process.cwd(), target)}` + relativePath, found);
+    } else {
+      const direct = withoutAliases(literal, from, options, host);
+      if (target !== direct)
+        reject(
+          direct
+            ? `the import is ambiguous. Without paths and baseUrl, it is ${relative(process.cwd(), direct)}`
+            : `paths and baseUrl cannot name a declaration file. Describe a library with declare module '${module}'`,
+          found,
+        );
+      if (own(source.fileName)) reject('its declaration belongs to a package being checked' + relativePath, found);
+    }
     return found;
   }
 
@@ -267,14 +289,15 @@ export function libraryImports(
     if (node.typeParameters) reject('generic functions are unsupported');
     if (node.type && ts.isTypePredicateNode(node.type)) reject('type predicates are unsupported');
     const source = node.getSourceFile();
+    const module = (specifier.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
+    const { name, version } = owner(source.fileName);
+    const inPackage = !ts.findAncestor(node, ambient) && !!name;
+    const from = inPackage ? name : module;
+    if (approved && !approved.has(from) && !approved.has(resolve(source.fileName)))
+      reject(`the contracts of ${from} are not approved`);
     const { original, contract: known, problem } = library.get(node) ?? { original: node, contract: false };
     if (problem) reject(problem);
-    const module = (specifier.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
-    if (!known)
-      reject(
-        'it has no contract. Its types do not say whether it can throw, run forever or change something. ' +
-          `Add @requires or @ensures to its declaration, or describe it in a .d.ts file with declare module '${module}'`,
-      );
+    if (!known) reject(noContract(module));
     for (const p of node.parameters)
       if (p.type && ts.isArrayTypeNode(p.type))
         reject(`it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
@@ -285,14 +308,13 @@ export function libraryImports(
         // The body that holds the contract is not ambient.
         .find((d) => d.code !== 1183 && node.getStart() <= d.start! && d.start! < node.end);
     if (issue) reject(`TS${issue.code} ${ts.flattenDiagnosticMessageText(issue.messageText, '\n')}`);
-    const { name, version } = owner(source.fileName);
     const { line, character } = original.getSourceFile().getLineAndCharacterOfPosition(original.getStart());
     return {
       specifier,
       declaration: node,
       trusted: {
         name: module + '.' + (specifier.propertyName ?? specifier.name).text,
-        package: ts.findAncestor(node, ambient) || !name ? module : version ? name + '@' + version : name,
+        package: inPackage && version ? name + '@' + version : from,
         file: source.fileName,
         line: line + 1,
         column: character + 1,

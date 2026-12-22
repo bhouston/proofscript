@@ -1,3 +1,4 @@
+import { node } from './platforms.js';
 import { guardExports } from '../packages/core/src/guards.js';
 import { lower } from '../packages/core/src/frontend.js';
 import type { Expr, Fn } from '../packages/core/src/ir.js';
@@ -107,7 +108,7 @@ test('unsupported proofs and external object parameters block all emission', asy
   const report = await compile([clamp, 'examples/native/byte.rts'], checked);
   expect(report.outputs).toEqual([]);
   expect(report.diagnostics[0].message).toMatch(/Unsupported precondition/);
-  const packed = await compile(['examples/platform/buffer.rts'], { ...checked, contracts: ['node'] });
+  const packed = await compile(['examples/platform/buffer.rts'], { ...checked, compilerOptions: node });
   expect(packed.outputs).toEqual([]);
   expect(packed.diagnostics[0].message).toMatch(/Checked exports require/);
 });

@@ -1,36 +1,97 @@
 # DOM contracts
 
-Use `--contracts dom` or `{ contracts: ['dom'] }` for the [browser declarations](index.d.ts). Pass each platform object as a parameter in safe-integer mode. Keep the modeled fields stable for the duration of the call, including live collections, layout measurements and network state. Only use fields available in the target browser.
+The [browser declarations](index.d.ts) are loaded when `lib` in `tsconfig.json` or `--lib` includes `dom`. Pass each platform object as a parameter. Keep the modeled fields stable for the duration of the call, including live collections, layout measurements and network state. Only use fields available in the target browser. Another tab can change `localStorage` at any time, so read `Storage.length` once and pass the number.
 
-## Numeric reads
+## Fields
 
-| Domain                                                                                                              | Coverage                                                                            |
-| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| [DOM](https://dom.spec.whatwg.org/)                                                                                 | Child element counts, collection and text lengths, range offsets                    |
-| [CSSOM View](https://drafts.csswg.org/cssom-view/)                                                                  | Window and screen dimensions, element client and scroll sizes, HTML element offsets |
-| [HTML](https://html.spec.whatwg.org/multipage/)                                                                     | Storage and history lengths, canvas and media dimensions                            |
-| [File API](https://w3c.github.io/FileAPI/)                                                                          | Blob and file sizes, last modification time, file list length                       |
-| [URL](https://url.spec.whatwg.org/#interface-urlsearchparams) and [WebSockets](https://websockets.spec.whatwg.org/) | Parameter count, connection state and queued bytes                                  |
+| File                            | Specification                                                                                                                                                                          | Coverage                                                                                                    |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [dom](dom.d.ts)                 | [DOM](https://dom.spec.whatwg.org/), [CSSOM View](https://drafts.csswg.org/cssom-view/), [Selection](https://w3c.github.io/selection-api/)                                             | Child counts, collection and text lengths, range and selection offsets, element layout                      |
+| [events](events.d.ts)           | [Pointer Events](https://w3c.github.io/pointerevents/), [UI Events](https://w3c.github.io/uievents/), [Touch Events](https://w3c.github.io/touch-events/)                              | Mouse, pointer, wheel, drag, keyboard, touch, progress, close, error, animation and transition events       |
+| [geometry](geometry.d.ts)       | [Geometry Interfaces](https://drafts.csswg.org/geometry/)                                                                                                                              | Points, rectangles and matrices                                                                             |
+| [observers](observers.d.ts)     | [Intersection Observer](https://w3c.github.io/IntersectionObserver/), [Resize Observer](https://drafts.csswg.org/resize-observer/)                                                     | Visible ratio, entry time and box sizes                                                                     |
+| [forms](forms.d.ts)             | [HTML forms](https://html.spec.whatwg.org/multipage/forms.html)                                                                                                                        | Input, textarea, select, option, progress and meter values and limits                                       |
+| [tables](tables.d.ts)           | [HTML tables](https://html.spec.whatwg.org/multipage/tables.html), [lists](https://html.spec.whatwg.org/multipage/grouping-content.html)                                               | Row and cell positions, spans and list numbers                                                              |
+| [window](window.d.ts)           | [CSSOM View](https://drafts.csswg.org/cssom-view/), [HTML](https://html.spec.whatwg.org/multipage/)                                                                                    | Window, screen and visual viewport sizes, storage and history lengths, processor and touch point counts     |
+| [media](media.d.ts)             | [HTML media](https://html.spec.whatwg.org/multipage/media.html), [Media Source](https://w3c.github.io/media-source/)                                                                   | Image and video sizes, playback position, volume, ready states, buffered ranges and cues                    |
+| [canvas](canvas.d.ts)           | [HTML canvas](https://html.spec.whatwg.org/multipage/canvas.html)                                                                                                                      | Canvas and image dimensions, text metrics, paths, rectangles and transforms                                 |
+| [network](network.d.ts)         | [File API](https://w3c.github.io/FileAPI/), [WebSockets](https://websockets.spec.whatwg.org/), [Streams](https://streams.spec.whatwg.org/), [WebRTC](https://w3c.github.io/webrtc-pc/) | File sizes, URL parameter counts, status codes, connection states, queued bytes and stream high water marks |
+| [performance](performance.d.ts) | [High Resolution Time](https://w3c.github.io/hr-time/), [Resource Timing](https://w3c.github.io/resource-timing/)                                                                      | Clock samples, entry times and transfer sizes                                                               |
+| [webaudio](webaudio.d.ts)       | [Web Audio](https://webaudio.github.io/web-audio-api/)                                                                                                                                 | Sample rates, buffer sizes, channel counts, analyser and panner settings                                    |
+| [webcodecs](webcodecs.d.ts)     | [WebCodecs](https://w3c.github.io/webcodecs/)                                                                                                                                          | Frame sizes, timestamps, chunk lengths and queue sizes                                                      |
+| [devices](devices.d.ts)         | [Gamepad](https://w3c.github.io/gamepad/), [Geolocation](https://w3c.github.io/geolocation/)                                                                                           | Button values, coordinates and error codes                                                                  |
+| [indexeddb](indexeddb.d.ts)     | [Indexed Database](https://w3c.github.io/IndexedDB/)                                                                                                                                   | Database versions                                                                                           |
+| [css](css.d.ts)                 | [CSSOM](https://drafts.csswg.org/cssom/)                                                                                                                                               | Style and rule counts and unit values                                                                       |
 
-The bounds follow the Web IDL field types. Layout offsets can be negative. Range endpoints can refer to different containers, so a larger start offset than end offset is possible. For 64-bit fields such as file sizes and offscreen canvas dimensions, callers must supply JavaScript safe integers.
+The bounds follow the Web IDL types.
+
+- `double` and `float` fields exclude NaN and infinities. `unrestricted double` fields such as `DOMRect.width`, `HTMLMediaElement.duration` and `HTMLInputElement.valueAsNumber` allow them.
+- A smaller range is used only when the specification guarantees it for every object. For example, `maxLength` is at least -1, `colSpan` is 1 through 1,000 and `volume` is 0 through 1. A script can construct an event with any value, so `PointerEvent.pressure` is only known to be finite.
+- Layout offsets can be negative. Range endpoints can refer to different containers, so a larger start offset than end offset is possible.
+- For 64-bit fields such as file sizes and offscreen canvas dimensions, callers must supply JavaScript safe integers.
+- Constants such as `event.DOM_DELTA_LINE` and `socket.OPEN` have exact values.
+- An interface repeats the element layout, event and playback members that it inherits.
+- An interface with floating fields needs the default numeric mode. `--safe-integer` accepts the interfaces whose fields are all integers.
+
+The [textarea example](../../../../examples/platform/textarea.rts) counts the characters a user can still type. Without the check for -1, the count could be negative.
+
+## Methods
+
+```text
+// Seconds of media available after the current position.
+export function bufferedAhead(buffered: TimeRanges, media: HTMLMediaElement): float64
+  ensures result >= 0;
+{
+  if (buffered.length === 0) return 0;
+  const ahead = buffered.end(buffered.length - 1) - media.currentTime;
+  return ahead > 0 ? ahead : 0;
+}
+```
+
+`TimeRanges.start` and `end` require an index below `length`. Without the test for an empty range, the call fails the check.
+
+Event handlers can call `preventDefault`, `stopPropagation` and `stopImmediatePropagation`. The pack also covers `performance.now`, `hasPointerCapture`, timer cancellation, and calls such as `disconnect` that release a resource. Each `performance.now()` call has a fresh finite result. Nothing relates two samples.
+
+A verified call must keep every modeled field unchanged. The pack leaves out methods that can change one, such as `pause`, `scrollTo`, `focus`, `setSelectionRange` and `WebSocket.close`. It also leaves out fields that can change while a script runs, such as `AudioContext.currentTime` and `AudioParam.value`.
 
 ## Checking graphics calls
 
 ```text
-function setup(gl: WebGL2RenderingContext, instances: number): number
-  requires 0 <= instances && instances <= Int32.MAX_VALUE;
+function draw(gl: WebGL2RenderingContext, firstIndex: int, count: int): void
+  requires 0 <= firstIndex && firstIndex <= Int32.MAX_VALUE;
+  requires 0 <= count && count <= Int32.MAX_VALUE;
 {
-  gl.frontFace(gl.CCW);
-  gl.cullFace(gl.BACK);
+  gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
   gl.clear(gl.COLOR_BUFFER_BIT + gl.DEPTH_BUFFER_BIT);
-  gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, instances);
-  return instances;
+  gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, firstIndex * 4);
 }
 ```
 
-- [Canvas paths](https://html.spec.whatwg.org/multipage/canvas.html#building-paths) require nonnegative radii for `arc`, `arcTo` and `ellipse`. Supply the direction boolean explicitly for `arc` and `ellipse`. These contracts cover `Path2D` and both regular and offscreen 2D contexts.
-- [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) checks winding, culling and depth comparison enums, clear masks, viewport and scissor bounds, and draw arguments. Add distinct clear bits to combine them. [WebGL 2](https://registry.khronos.org/webgl/specs/latest/2.0/) also checks the instance count for `drawArraysInstanced`.
-- [WebGPU](https://www.w3.org/TR/webgpu/#render-commands) checks the full argument lists of `draw` and `drawIndexed` on render passes and bundles. Only `baseVertex` is signed. Render passes also check unsigned 32-bit scissor coordinates, dimensions and stencil references.
+Without the `* 4`, the call is rejected because the byte offset must be a multiple of the index size.
 
-These checks cover scalar arguments. The caller remains responsible for graphics state, resource validity, vertex and index buffer bounds, and attachment dimensions. RattleScript does not track changes to paths, framebuffer contents or encoder state.
+- [Canvas paths](https://html.spec.whatwg.org/multipage/canvas.html#building-paths) require nonnegative radii for `arc`, `arcTo` and `ellipse`. Supply the direction boolean explicitly for `arc` and `ellipse`. These arguments must be safe integers. `roundRect` takes one nonnegative radius. The other path, rectangle and transform methods accept any number and need the default numeric mode. These contracts cover `Path2D` and both regular and offscreen 2D contexts.
+- [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and [WebGL 2](https://registry.khronos.org/webgl/specs/latest/2.0/) check calls whose arguments are all numbers or booleans. The conditions are the ones that generate `INVALID_ENUM`, `INVALID_VALUE` or `INVALID_OPERATION` from the arguments alone: enums, clear masks, signed 32-bit sizes, vertex and index offsets, blend factor pairs, mip level counts, and format and type combinations.
+- [WebGL extensions](https://registry.khronos.org/webgl/extensions/) cover instancing, indexed draw buffer blending, and the constants for compressed and 16-bit textures, anisotropy, half floats and blend minimum and maximum.
+- [WebGPU](https://gpuweb.github.io/gpuweb/) checks draw, dispatch, viewport, scissor and stencil arguments. Dispatch counts are limited to 65535, the default that every device supports.
+
+Calls with fractional parameters, such as `clearColor`, `lineWidth` and `setViewport`, need the default numeric mode. Safe-integer mode rejects them.
+
+### WebGL constants
+
+The contexts have the constants that these calls accept or return, plus the vertex, pixel and uniform types. Write a texture unit after `gl.TEXTURE7` as `gl.TEXTURE0 + unit`, and a color attachment after `gl.COLOR_ATTACHMENT3` as `gl.COLOR_ATTACHMENT0 + index`. Add distinct clear bits to combine them.
+
+### WebGPU flags and limits
+
+Pass `GPUBufferUsage`, `GPUTextureUsage`, `GPUShaderStage`, `GPUMapMode` or `GPUColorWrite` as a parameter to use its flags.
+
+Each maximum in `GPUSupportedLimits` is at least the default for compatibility mode, which every device meets. The two offset alignments are from 32 to 256, so `offset % limits.minUniformBufferOffsetAlignment` never divides by zero.
+
+### What is not checked
+
+- The state of the context or encoder: bound objects, the current program, framebuffer completeness, active queries and mapped buffers.
+- Buffer bounds and attachment dimensions.
+- Device limits in WebGL, such as the largest texture, the number of vertex attributes and the number of samples.
+- Calls that take an object, string, array or `null`, such as `bindBuffer`, `uniform1f`, `setBindGroup` and `writeBuffer`.
+
+WebGL calls follow the core specification. Values that only an enabled extension accepts, such as `UNSIGNED_INT` indices in WebGL, are rejected. Integer arguments must fit their Web IDL type, so write a full stencil mask as `0xffffffff` and not `-1`. RattleScript does not track changes to paths, framebuffer contents or encoder state.

@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { expect, test } from 'vitest';
 import { emit } from '../packages/core/src/emit.js';
 import { lower } from '../packages/core/src/frontend.js';
-import { loadLibraries, contractPath } from '../packages/core/src/library.js';
+import { loadLibraries, contractFiles } from '../packages/core/src/library.js';
 import { parse } from '../packages/core/src/syntax.js';
 
 // Use a real checker but invoke each phase independently. TypeScript rejects
@@ -192,8 +192,11 @@ test('permits parenthesized pure callback arithmetic including negation', () => 
 });
 
 test('ES contract dispatch checks external calls and intrinsic operand sorts', () => {
-  const path = contractPath('es');
-  const libs = loadLibraries([ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.ES2022, true)]);
+  const libs = loadLibraries(
+    contractFiles('es').map((path) =>
+      ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.ES2022, true),
+    ),
+  );
   const result = lower(
     ...checked(
       `

@@ -1,3 +1,4 @@
+import { dom } from './platforms.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,11 +9,11 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-binding-identity-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
-function check(code: string, ext = 'ts', contracts?: string[]) {
+function check(code: string, ext = 'ts', compilerOptions = {}) {
   const path = join(dir, ++index + '.' + ext);
   writeFileSync(path, code);
   // A relative type import must resolve to a supplied module.
-  return verify(code.includes("'./range.js'") ? [path, join(dir, 'range.ts')] : [path], { contracts });
+  return verify(code.includes("'./range.js'") ? [path, join(dir, 'range.ts')] : [path], { compilerOptions });
 }
 
 // The arrow reads the inner x, which is not initialized yet, so Node throws.
@@ -64,13 +65,13 @@ test.each([
   ['JSDoc import', 'js', js("/** @import { Range } from './range' */")],
   ['JSDoc import of a declaration file', 'js', js("/** @import { Range } from './ambient' */")],
 ])('does not apply a contract pack to a module type of the same name: %s', async (_, ext, code) => {
-  const report = await check(code, ext, ['dom']);
+  const report = await check(code, ext, dom);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });
 
 test('does not apply a contract pack to a type that a project declaration file also declares', async () => {
-  const report = await check('/// <reference path="./global.d.ts" />\n' + ts(''), 'ts', ['dom']);
+  const report = await check('/// <reference path="./global.d.ts" />\n' + ts(''), 'ts', dom);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Expected a record interface without extends or merged declarations',
@@ -78,8 +79,8 @@ test('does not apply a contract pack to a type that a project declaration file a
 });
 
 test('applies a contract pack to the global type', async () => {
-  expect((await check(ts(''), 'ts', ['dom'])).verified).toEqual(['first']);
-  expect((await check(js(''), 'js', ['dom'])).verified).toEqual(['first']);
+  expect((await check(ts(''), 'ts', dom)).verified).toEqual(['first']);
+  expect((await check(js(''), 'js', dom)).verified).toEqual(['first']);
 });
 
 test('does not let a module pose as the default library', async () => {

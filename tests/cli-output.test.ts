@@ -1,3 +1,4 @@
+import { loadProject } from '../packages/core/src/project.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import {
@@ -128,7 +129,7 @@ test('watch reports an error during a later run and continues', async () => {
   using error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const count = (n: number) =>
     vi.waitFor(() => expect(log.mock.calls.filter(([line]) => line.startsWith('Watching'))).toHaveLength(n), 20000);
-  const done = expect(watch([file], { contracts: ['es'] }, [], stop.signal)).rejects.toThrow('aborted');
+  const done = expect(watch(() => loadProject([file]), {}, [], stop.signal)).rejects.toThrow('aborted');
   try {
     await count(1);
     writeFileSync(file + '.ts', '');
@@ -164,7 +165,7 @@ test('watch follows relative imports and skips one it cannot read', async () => 
   using _error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const printed = (line: string) =>
     vi.waitFor(() => expect(log.mock.calls.map(([text]) => text)).toContain(line), 20000);
-  const done = expect(watch([entry], {}, [], stop.signal)).rejects.toThrow('aborted');
+  const done = expect(watch(() => loadProject([entry]), {}, [], stop.signal)).rejects.toThrow('aborted');
   try {
     await printed('2 verified, 0 diagnostics');
     // Only the imported file changes, so its caller is no longer proved.
@@ -203,14 +204,122 @@ test('the action passes inputs as data and keeps the exit status', () => {
       RUNNER_TEMP: temp,
       RTS_FILES: '*.js\n$(touch pwned)',
       RTS_VERSION: '1.2.3; touch pwned',
-      RTS_ARGS: '--contracts es,* `touch pwned`',
+      RTS_ARGS: '--lib es2022,* `touch pwned`',
     },
   });
   expect(result.status, result.stderr).toBe(1);
   expect(existsSync(join(work, 'pwned'))).toBe(false);
   expect(result.stdout).toContain('npm:@rattlescript/cli@1.2.3; touch pwned\n');
   const args = [...result.stdout.matchAll(/^rts:(.*)$/gm)].map(([, value]) => value);
-  expect(args.slice(0, 7)).toEqual(['check', '--format', 'github', '--contracts', 'es,*', '`touch', 'pwned`']);
+  expect(args.slice(0, 7)).toEqual(['check', '--format', 'github', '--lib', 'es2022,*', '`touch', 'pwned`']);
   expect(args.slice(7, -2).toSorted()).toEqual(['./--json.js', 'a.js', 'b.js']);
   expect(args.slice(-2)).toEqual(['$(touch', 'pwned)']);
 });
+
+function project(name: string, files: Record<string, string>) {
+  const path = join(dir, name);
+  mkdirSync(path);
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(path, file), text);
+  return path;
+}
+
+test('commands without files use the nearest tsconfig.json', () => {
+  const cwd = project('project', {
+    // Comments and trailing commas are allowed.
+    'tsconfig.json':
+      '{ "compilerOptions": { "allowJs": true, "target": "es2022", "types": [] }, /* all */ "include": ["*"], }',
+    'one.js': source('1n'),
+    'two.rts': native('1n').replace('one', 'two'),
+    'plain.ts': 'export const plain = 1;',
+  });
+  const run = (...args: string[]) => {
+    const { stdout, stderr, status } = spawnSync(process.execPath, [...cli, ...args], { cwd, encoding: 'utf8' });
+    return { stdout, stderr, status };
+  };
+  const checked = run('check');
+  expect(checked.stdout).toMatch(/2 verified, 0 diagnostics\nNot checked: 1 other project file\n$/);
+  expect(checked.status).toBe(0);
+  expect(JSON.parse(run('check', '-p', 'tsconfig.json', '--isolated', '--json').stdout)).toMatchObject({
+    verified: ['one'],
+    skippedFiles: [expect.stringMatching(/plain\.ts$/), expect.stringMatching(/two\.rts$/)],
+  });
+  const built = run('build', '--project', '.');
+  expect(built.stdout).toMatch(
+    /Wrote build\/two\.js[^]*1 verified, 0 diagnostics\nNot checked: 2 other project files\n$/,
+  );
+  expect(existsSync(join(cwd, 'build/two.js'))).toBe(true);
+  expect(run('check', 'one.js').stdout).toMatch(/1 verified, 0 diagnostics\n$/);
+  expect(run('check', '-p', '.', 'one.js')).toMatchObject({
+    status: 2,
+    stderr: expect.stringContaining('cannot be mixed'),
+  });
+  rmSync(join(cwd, 'tsconfig.json'));
+  expect(run('check')).toMatchObject({ status: 2, stderr: expect.stringContaining('add a tsconfig.json') });
+}, 90000);
+
+test('watch follows the files and options of a project', async () => {
+  const base = { compilerOptions: { allowJs: true, target: 'es2022', types: [] }, include: ['*'] };
+  const path = project('watched', { 'tsconfig.json': JSON.stringify(base), 'one.js': source('1n') });
+  const config = join(path, 'tsconfig.json');
+  const exitCode = process.exitCode;
+  const stop = new AbortController();
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const lines = () => log.mock.calls.map(([line]) => String(line));
+  const run = (n: number) =>
+    vi.waitFor(() => expect(lines().filter((line) => line.startsWith('Watching'))).toHaveLength(n), 20000);
+  const done = expect(watch(() => loadProject([], { project: path }), {}, [], stop.signal)).rejects.toThrow('aborted');
+  try {
+    await run(1);
+    writeFileSync(join(path, 'two.js'), source('1n').replace('one', 'two'));
+    await run(2);
+    expect(lines()).toContain('2 verified, 0 diagnostics');
+    writeFileSync(config, '{');
+    await run(3);
+    expect(error).toHaveBeenLastCalledWith(expect.stringContaining("'}' expected"));
+    // An unchanged error does not start another run.
+    await new Promise((done) => setTimeout(done, 2500));
+    await run(3);
+    writeFileSync(config, JSON.stringify({ ...base, exclude: ['two.js'] }));
+    await run(4);
+    expect(lines().filter((line) => line === '1 verified, 0 diagnostics')).toHaveLength(2);
+  } finally {
+    stop.abort();
+    await done;
+    process.exitCode = exitCode;
+  }
+}, 90000);
+
+test('watch follows the declarations of an imported package', async () => {
+  const contract = (tag: string) => `/** ${tag} */\nexport declare function leaf(): bigint;\n`;
+  const path = project('package', {
+    'package.json': '{"name":"app","type":"module"}',
+    'main.ts': `import { leaf } from 'acme';\n/** @ensures result === 1n */\nexport function f(): bigint { return leaf(); }\n`,
+  });
+  mkdirSync(join(path, 'node_modules/acme'), { recursive: true });
+  const write = (name: string, text: string) => writeFileSync(join(path, 'node_modules/acme', name), text);
+  write('package.json', '{"name":"acme","types":"./index.d.ts"}');
+  // The declaration is one step away from the file that the import names.
+  write('index.d.ts', "export * from './leaf.js';\n");
+  write('leaf.d.ts', contract('@ensures result === 1n'));
+  const exitCode = process.exitCode;
+  const stop = new AbortController();
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using _error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const lines = () => log.mock.calls.map(([line]) => String(line));
+  const run = (n: number) =>
+    vi.waitFor(() => expect(lines().filter((line) => line.startsWith('Watching'))).toHaveLength(n), 20000);
+  const load = () => loadProject([join(path, 'main.ts')]);
+  const done = expect(watch(load, {}, [], stop.signal)).rejects.toThrow('aborted');
+  try {
+    await run(1);
+    expect(lines()).toContain('1 verified, 0 diagnostics');
+    write('leaf.d.ts', contract('@ensures result === 2n'));
+    await run(2);
+    expect(lines()).toContain('0 verified, 1 diagnostics');
+  } finally {
+    stop.abort();
+    await done;
+    process.exitCode = exitCode;
+  }
+}, 60000);

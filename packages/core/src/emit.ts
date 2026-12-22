@@ -118,7 +118,7 @@ function document(
   return output + text.slice(cursor);
 }
 
-const markers = new Set([
+export const markers = new Set([
   'IncreasingBigInt',
   'GrowingStep',
   'int',

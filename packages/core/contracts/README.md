@@ -1,22 +1,23 @@
 # Platform contracts
 
 A contract pack gives RattleScript a small, trusted model of an external API.
-Load only the declarations you need. The verifier assumes the ranges and
+The `es` pack is always loaded. As in TypeScript, `lib` selects `dom` and
+`types` selects `node`. The verifier assumes the ranges and
 read behavior you declare. It cannot check that the host honors them.
 
 ```sh
-pnpm rts check --contracts es,dom,node examples/platform/*.rts
+pnpm rts check --lib es2022,dom --types node examples/platform/*.rts
 ```
 
 ```ts
 import { verify } from '@rattlescript/core';
 
-const report = await verify(['examples/platform/buffer.rts'], { contracts: ['node'] });
+const report = await verify(['examples/platform/buffer.rts'], { compilerOptions: { types: ['node'] } });
 ```
 
 ## JavaScript standard library
 
-The [ES guide](es/README.md) covers the supported Math and Number operations, integer typed arrays, ArrayBuffer and DataView. The [pixel example](../../../examples/platform/pixel.rts) verifies a clamped adjustment. The [audio example](../../../examples/platform/es.rts) reads the last two bytes of a DataView with a caller-selected byte order.
+The [ES guide](es/README.md) covers the supported Math and Number operations, dates, typed arrays, ArrayBuffer and DataView. The [pixel example](../../../examples/platform/pixel.rts) verifies a clamped adjustment. The [audio example](../../../examples/platform/es.rts) reads the last two bytes of a DataView with a caller-selected byte order. The [date example](../../../examples/platform/dates.rts) turns a weekday into a Monday-first column.
 
 ## Browser APIs
 
@@ -60,7 +61,7 @@ Other supported fields include the following.
 Use the same `dom` pack for both APIs.
 
 ```sh
-pnpm rts check --contracts dom examples/platform/draw.rts examples/platform/webgpu.rts
+pnpm rts check --lib es2022,dom examples/platform/draw.rts examples/platform/webgpu.rts
 ```
 
 [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and
@@ -71,10 +72,12 @@ no assumption that the drawing buffer matches the canvas.
 [The pixel count example](../../../examples/platform/viewport.rts) bounds each
 dimension before multiplying to keep the area within the safe integer range.
 
-The pack also gives exact values for selected context constants such as
-`gl.TRIANGLES`, `gl.RGBA` and WebGL 2's `gl.INVALID_INDEX`. It models
+The pack also gives exact values for context constants such as
+`gl.TRIANGLES`, `gl.RGBA` and WebGL 2's `gl.INVALID_INDEX`, and checks the
+arguments of calls that take only numbers and booleans. It models
 `WebGLActiveInfo.size` and `.type`, plus the range and precision fields of
-`WebGLShaderPrecisionFormat`.
+`WebGLShaderPrecisionFormat`. [Checking graphics calls](dom/README.md#checking-graphics-calls)
+lists what is covered and what is not.
 
 For [WebGPU](https://www.w3.org/TR/webgpu/), pass objects such as
 `GPUTexture`, `GPUBuffer` and `GPUSupportedLimits` directly to verified functions.
@@ -85,7 +88,7 @@ remaining bytes in a buffer at `limits.maxStorageBufferBindingSize`.
 The pack covers texture dimensions, mip and sample counts, buffer sizes,
 usage flags, device limits, query counts, adapter subgroup sizes and shader
 compilation message locations. Unsigned 32-bit fields allow 0 through
-4,294,967,295. For 64-bit fields (buffer and binding sizes and compilation
+4,294,967,295. Device limits start at the defaults that every device meets. For 64-bit fields (buffer and binding sizes and compilation
 message locations), the caller must supply values within JavaScript's safe
 integer range. Only use fields exposed by the target browser.
 
@@ -138,8 +141,8 @@ Swapping LE and BE breaks the proof. Reads on the same receiver share stable byt
 
 ## Add a local pack
 
-Save an ambient interface in `./sensor.d.ts` and pass its path in
-`{ contracts: ['./sensor.d.ts'] }`.
+Save an ambient interface in a `.d.ts` file of your project, such as
+`sensor.d.ts`. You can also pass its path with the files to check.
 
 ```ts
 interface Sensor {

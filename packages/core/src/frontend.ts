@@ -57,7 +57,7 @@ import type {
   StringMethod,
 } from './ir.js';
 import type { TrustedDeclaration } from './assumptions.js';
-import { contractPack, type Libraries } from './library.js';
+import { platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports } from './library-imports.js';
 import ts from 'typescript';
 
@@ -1119,8 +1119,7 @@ function lowerBody(
       const spec = objects.get(bound)?.methods.get(method);
       if (!spec) {
         const type = checker.getTypeAtLocation(receiver).getSymbol()?.name ?? name;
-        const pack = libs.has(type) ? undefined : contractPack(type, method);
-        fail(node, `Unsupported library method ${type}.${method}` + (pack ? `. Try --contracts ${pack}` : ''));
+        fail(node, `Unsupported library method ${type}.${method}`);
       }
       if (!spec.encoding && (inContract || inAssertion || fn.spec))
         fail(node, 'Unmodeled library reads inside contracts are unsupported');
@@ -2028,10 +2027,10 @@ function lowerBody(
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
-// A declaration that is neither in a contract pack nor in the standard library.
+// A declaration that is neither in a contract pack nor in the standard library or @types/node.
 function foreign(node: ts.Declaration, libs: Libraries) {
   const source = node.getSourceFile();
-  return !source.hasNoDefaultLib && ![...libs.values()].some((lib) => lib.file === source.fileName);
+  return !platformFile(source) && ![...libs.values()].some((lib) => lib.file === source.fileName);
 }
 
 export function lower(

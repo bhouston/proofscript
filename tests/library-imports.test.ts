@@ -600,16 +600,15 @@ describe('a contract on checked code is never trusted', () => {
     );
   });
   test('a library cannot present its own globals as built in', async () => {
-    await rejected(
-      {
-        'acme/index.d.ts':
-          '/// <reference no-default-lib="true"/>\nexport declare namespace Math { /** @ensures true */ function abs(x: number): number; }\n' +
-          lie,
-        'main.ts':
-          "import { Math } from 'acme';\n/** @ensures result >= 0 */\nexport function f(x: number): number { return Math.abs(x); }",
-      },
-      'only function declarations',
-    );
+    const files = {
+      'acme/index.d.ts':
+        'export declare namespace Math { /** @ensures true */ function abs(x: number): number; }\n' + lie,
+      'main.ts':
+        "import { Math } from 'acme';\n/** @ensures result >= 0 */\nexport function f(x: number): number { return Math.abs(x); }",
+    };
+    await rejected(files, 'only function declarations');
+    const posing = { 'acme/index.d.ts': '/// <reference no-default-lib="true"/>\n' + files['acme/index.d.ts'] };
+    await rejected({ ...files, ...posing }, 'The no-default-lib reference is unsupported');
   });
 });
 

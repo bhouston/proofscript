@@ -14,3 +14,4 @@ export type { Support, Premise } from './premises.js';
 export type { Location } from './ir.js';
 export type { TrustedDeclaration } from './assumptions.js';
 export type { CleanupPath, Completion, CleanupResult } from './cleanup.js';
+export { loadProject, type Project, type ProjectSettings } from './project.js';
