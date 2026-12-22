@@ -1,7 +1,7 @@
 import { isLemma, proofOnly } from './syntax.js';
 import ts from 'typescript';
 
-const markers = new Set([
+export const markers = new Set([
   'IncreasingBigInt',
   'GrowingStep',
   'int',

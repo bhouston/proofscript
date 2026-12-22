@@ -4,7 +4,6 @@ import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
 import { externalMethod, type ExternalMethod } from './external.js';
-import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -37,28 +36,61 @@ export function contractPath(name: string) {
   return resolve(name);
 }
 
-/** List a pack's files, following `/// <reference path="..." />` as TypeScript does. */
+/**
+ * List a pack's files, following `/// <reference path="..." />` as TypeScript does.
+ * The compiler reports a missing file.
+ */
 export function contractFiles(name: string) {
   const files = new Set([contractPath(name)]);
   // Files added during the loop are visited too.
   for (const file of files)
-    for (const { fileName } of ts.preProcessFile(ts.sys.readFile(file) ?? '', false).referencedFiles) {
-      const path = resolve(dirname(file), fileName);
-      if (!path.endsWith('.d.ts')) throw new Error('A contract pack can only reference .d.ts files: ' + path);
-      if (!ts.sys.fileExists(path)) throw new Error('Contract pack file not found: ' + path);
-      files.add(path);
-    }
+    for (const { fileName } of ts.preProcessFile(ts.sys.readFile(file) ?? '', false).referencedFiles)
+      if (fileName.endsWith('.d.ts')) files.add(resolve(dirname(file), fileName));
   return [...files];
 }
 
-/** Name a bundled pack that declares `type.method`, for diagnostics. */
-export function contractPack(type: string, method: string) {
-  for (const pack of ['es', 'dom', 'node']) {
-    const text = contractFiles(pack)
-      .map((file) => readFileSync(file, 'utf8'))
-      .join('\n');
-    for (const [, body] of text.matchAll(new RegExp(`^interface ${type} \\{([^]*?)^\\}`, 'gm')))
-      if (new RegExp(`^\\s*(?:readonly )?${method}\\b`, 'm').test(body!)) return pack;
+/** Whether a file declares the platform: the default library or @types/node. */
+export const platformFile = (source: ts.SourceFile) =>
+  source.hasNoDefaultLib || /[\\/]node_modules[\\/]@types[\\/]node[\\/]/.test(source.fileName);
+
+const contractTag =
+  /@(?:(?:requires|ensures|reads\s+\d+|encoding\s+(?:le|be|view)|intrinsic|float64)\b|(?:range|elements)\s+([^@*\r\n]+))/g;
+
+/**
+ * The contracts of an ordinary ambient `.d.ts` file, or undefined when it has none. Other declarations
+ * are blanked, so positions stay valid. A kept statement must follow the rules for packs.
+ */
+export function ambientContracts(source: ts.SourceFile): ts.SourceFile | undefined {
+  if (!source.isDeclarationFile || ts.isExternalModule(source)) return;
+  let { text } = source;
+  let found = false;
+  const numeric = (node: ts.Node): boolean =>
+    (ts.isTypeReferenceNode(node) && !!packType(node)) || !!ts.forEachChild(node, numeric);
+  for (const node of source.statements) {
+    const comments = node.getFullText(source).match(/\/\*\*[^]*?\*\//g) ?? [];
+    const tagged = comments.some((comment) =>
+      [...comment.matchAll(contractTag)].some(
+        // Prose after another tool's @range tag is not a contract.
+        ([tag, bounds]) =>
+          /^@(?:requires|ensures)/.test(tag) ||
+          (ts.isInterfaceDeclaration(node) && (!bounds || rangePair(bounds.trim()))),
+      ),
+    );
+    if (tagged || (ts.isInterfaceDeclaration(node) && numeric(node))) found = true;
+    else
+      text = text.slice(0, node.pos) + text.slice(node.pos, node.end).replace(/[^\r\n]/g, ' ') + text.slice(node.end);
+  }
+  return found ? ts.createSourceFile(source.fileName, text, ts.ScriptTarget.ES2022, true) : undefined;
+}
+
+/** An invalid contract declaration. */
+export class PackError extends Error {
+  constructor(
+    readonly file: string,
+    readonly line: number,
+    readonly reason: string,
+  ) {
+    super(file + ':' + line + ' ' + reason);
   }
 }
 
@@ -129,12 +161,12 @@ function validIntrinsic(receiver: string, key: string, member: ts.MethodSignatur
 
 // A deliberately small, data-only vocabulary. Invalid definitions must never
 // turn into assumptions by silently dropping unknown or misspelled tags.
-export function loadLibraries(sources: ts.SourceFile[]): Libraries {
+export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new Map()): Libraries {
   const libs: Libraries = new Map();
   for (const source of sources) {
     function reject(node: ts.Node, reason: string): never {
       const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      throw new Error(source.fileName + ':' + line + ' ' + reason);
+      throw new PackError(source.fileName, line, reason);
     }
     // TypeScript can silently detach a JSDoc block, e.g. when a second
     // block intervenes. A lost precondition would make calls unsound.
@@ -158,7 +190,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         reject(node, 'Expected an ambient interface with members');
       const name = node.name.text;
       if (knownNumericType(name)) reject(node, 'Reserved numeric type ' + name);
-      if (libs.has(name)) reject(node, 'Duplicate interface ' + name);
+      if (libs.has(name) || loaded.has(name)) reject(node, 'Duplicate interface ' + name);
       const lib: Library = { file: source.fileName, fields: new Map(), methods: new Map(), external: new Map() };
       if (name === 'Math' || name === 'NumberConstructor') lib.intrinsics = new Set();
       const pending = new Map<string, ts.MethodSignature>();
@@ -316,7 +348,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
     }
     for (const offset of unbound) {
       const line = source.getLineAndCharacterOfPosition(offset).line + 1;
-      throw new Error(source.fileName + ':' + line + ' Expected a contract tag on its declaration');
+      throw new PackError(source.fileName, line, 'Expected a contract tag on its declaration');
     }
     if (!source.statements.length && !source.referencedFiles.length) reject(source, 'Empty contract pack');
   }

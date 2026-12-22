@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -18,6 +18,8 @@ try {
   // Install outside the workspace so missing files and undeclared dependencies surface.
   const install = (tarball) => run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball]);
   install(tarballs[0]);
+  // The Node contracts need @types/node. Copy it, since npm deletes through a link.
+  cpSync('node_modules/@types/node', join(cwd, 'node_modules/@types/node'), { recursive: true, dereference: true });
   const core = manifest('core');
   copyFileSync('examples/sample.js', join(cwd, 'sample.js'));
   run(process.execPath, [
@@ -44,7 +46,7 @@ try {
     import { verify, compile } from '@rattlescript/core';
     const report = await verify(['discount.js']);
     assert.deepEqual(report.verified, ['discount']);
-    const result = await compile(['buffer.rts'], { contracts: ['node'] });
+    const result = await compile(['buffer.rts'], { compilerOptions: { types: ['node'] } });
     assert.deepEqual(result.diagnostics, []);
     assert.equal(result.outputs.length, 1);
   `,
