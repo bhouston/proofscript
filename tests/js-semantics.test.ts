@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
+import * as markers from '../packages/core/src/annotations.js';
 import { getContext } from '../packages/core/src/engine.js';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
@@ -452,6 +453,45 @@ test('arrays, Map and Set match Node', { timeout: 120000 }, async () => {
 });
 
 // Node returns undefined, NaN or a rounded value here, so nothing may verify.
+test('quantifiers and error budgets match their runtime versions', { timeout: 120000 }, async () => {
+  const names = ['exists', 'forall', 'withinAbsolute', 'withinMidpoint', 'withinRelative', 'withinUlps'] as const;
+  const at = (kind: string, lo: string, hi: string, body: string) => `${kind}(${lo}, ${hi}, (i) => ${body})`;
+  const claims = [
+    ...['forall', 'exists'].flatMap((kind) => [
+      at(kind, '1', '1', 'i === 5'),
+      at(kind, '2', '0', 'i === 5'),
+      at(kind, '-0', '1', 'Object.is(i, -0)'),
+      at(kind, '-0', '1', 'Object.is(i, 0)'),
+      at(kind, '0', '3', 'i < 2'),
+      at(kind, '0', '3', 'i <= 3'),
+      at(kind, '0', '3', 'i === 3'),
+    ]),
+    'withinUlps(0, -0, 1)',
+    'withinUlps(1, 1.0000000000000002, 1)',
+    'withinUlps(1, 1.0000000000000004, 1)',
+    'withinUlps(5e-324, -5e-324, 1)',
+    'withinUlps(Infinity, 1.7976931348623157e308, 1)',
+    'withinUlps(NaN, NaN, 1)',
+    'withinAbsolute(0.3, 0.2, 0.1)',
+    'withinAbsolute(1.7e308, -1.7e308, 1e308)',
+    'withinRelative(1.1, 1, 0.1)',
+    'withinRelative(0, 0, 0.1)',
+    'withinMidpoint(0.5, 0, 1, 0)',
+    'withinMidpoint(Infinity, 1.7e308, 1.7e308, 1)',
+    'withinMidpoint(0, 5e-324, 0, 5e-324)',
+  ];
+  const truth = claims.map((claim) => new Function(...names, `return ${claim}`)(...names.map((n) => markers[n])));
+  const code = claims.flatMap((claim, i) =>
+    [claim, `!${claim}`].map(
+      (c, k) => `/** @returns {number}\n * @ensures ${c} */\nexport function f${i}_${k}() { return 0; }\n`,
+    ),
+  );
+  const { verified } = await verify([
+    save(`import { ${names.join(', ')} } from '@rattlescript/core';\n${code.join('')}`),
+  ]);
+  expect(verified.toSorted()).toEqual(truth.map((value, i) => `f${i}_${value ? 0 : 1}`).toSorted());
+});
+
 test('operations outside the model never verify', async () => {
   const calls: [params: string, facts: string, body: string][] = [
     ['x: string, i: int', 'x === "ab" && i === 2', 'x.charCodeAt(i)'],
