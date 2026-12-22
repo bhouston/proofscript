@@ -137,8 +137,6 @@ The expected result is `5 1`. Upstream copies the new start first, which overwri
 
 RattleScript verifies **515 of 3,909 eligible declarations (13.2%)** on the fork. Of these, 369 are among the 556 functions and methods in `src/math` (66.4%). Outside math, it verifies 113 of 3,241 functions and methods. It also verifies 33 of 383 accessors. Constructors and static members are not counted.
 
-An earlier count of 635 included 120 declarations that verified only because the checker assumed too much about classes: that getters were stored fields, and that no code replaced a method. It now rejects classes where it cannot confirm that. All 120 are outside the math functions.
-
 Read those figures with these limits in mind:
 
 - **The contracts were written for this project on a fork, not inferred by RattleScript.** Upstream Three.js has none of them.

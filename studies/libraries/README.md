@@ -1,6 +1,6 @@
 # Checking a fixed sample outside Three.js
 
-RattleScript at [8693762](https://github.com/bhouston/rattlescript/commit/869376274214628d4b7f897bf6c7e9039d12df2f) verified four of the twelve selected declarations. Seven encountered unsupported constructs. One needed a domain we could not express. No original failed a runtime case. This small [preselected sample](PLAN.md) measures particular contracts on standalone excerpts. It cannot estimate whole-package coverage or establish general correctness.
+RattleScript verifies four of the twelve selected declarations. Seven use unsupported constructs. One needs a domain that contracts cannot express. No original failed a runtime case. This small [preselected sample](PLAN.md) measures particular contracts on standalone excerpts. It cannot estimate whole-package coverage or establish general correctness.
 
 | npm release and license                                         | Selected | Attempted | Verified | Missing contract | Unsupported | Inconclusive | Refuted | JSDoc tags |
 | --------------------------------------------------------------- | -------: | --------: | -------: | ---------------: | ----------: | -----------: | ------: | ---------: |
@@ -15,7 +15,7 @@ Each [sample](samples/) records its npm version and source path. Setup involved 
 
 The ordinary checker ran separately per excerpt in `float64` mode with the implicit ES pack, default three-second query budget and no isolated mode or Three.js recognizers. Results rely on the checker, Z3, ordinary JavaScript semantics and callers respecting the stated types and preconditions. Arrays are dense and stable. Unknowns and rejected syntax earn no credit.
 
-- **d3-ease.** `quadIn` and `quadOut` passed endpoint and midpoint guarantees on [0, 1]. These leave the shape between those points unspecified. `linear` failed because the tags require a function declaration. `quadInOut` uses `*=` inside a comparison, where the assignment value matters.
+- **d3-ease.** `quadIn` and `quadOut` passed endpoint and midpoint guarantees on [0, 1]. These leave the shape between those points unspecified. `linear` uses unary `+`, which is unsupported. `quadInOut` uses `*=` inside a comparison, where the assignment value matters.
 - **simple-statistics.** The first diagnostic for `min`, `max` and `sumSimple` rejected array parameters in float64 mode, before checking the expected extrema and sum of [3, -2]. This was the most common blocker. A useful follow-up would measure mixed mode with integer array indices under a separate baseline. `sign` hit an unsupported `typeof` check. The extrema functions also contain throws, so addressing just the first diagnostic may expose further limits.
 - **lodash-es.** `identity` and `eq` passed for all Boolean inputs. `defaultTo` encountered a null literal despite a numeric NaN fallback case. `isNil` requires null and undefined values outside the supported scalar types, so we retained it for runtime tests alone. Supporting nullable values would help both utilities.
 
@@ -32,14 +32,9 @@ Node passed all 28 hand-picked original calls, including those outside the check
 
 ## Reproduce
 
-From the repo root with Node 26.3.0 and pnpm 12.16.1, use a clean checkout of the frozen revision with this study copied in. The final command executes the reviewed local excerpts and four mutations. It adds a default export for runtime access only. Review any sample edits before running them.
+From the repo root with Node 26.3.0 and pnpm 12.16.1, run these commands. The last one executes the reviewed local excerpts and four mutations. It adds a default export for runtime access only. Review any sample edits before running them.
 
 ```sh
-baseline="$HOME/Coding/.worktrees/rattlescript-library-baseline"
-git-dedup worktree add --detach "$baseline" 869376274214628d4b7f897bf6c7e9039d12df2f
-mkdir -p "$baseline/studies"
-cp -R studies/libraries "$baseline/studies/"
-cd "$baseline"
 pnpm install --frozen-lockfile
 pnpm build
 node studies/libraries/provenance.mjs
