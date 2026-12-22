@@ -215,7 +215,7 @@ export function annotate(
   // Class contracts are checked by a separate pass with the isolated method checker.
   for (const offset of unbound)
     if (!source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
-      return diagnostic(offset, 'Expected a contract tag on a top-level function declaration');
+      return diagnostic(offset, 'Expected a contract tag on a top-level function or const arrow function');
   if (!spans.length) return;
   text += input.slice(cursor);
   const end = text.length;

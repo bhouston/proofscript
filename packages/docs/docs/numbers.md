@@ -119,11 +119,11 @@ To enable the short names in TypeScript-aware editors, add `"@rattlescript/core/
 
 JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. For code without numeric annotations, select a default with the CLI or API.
 
-| Mode                                      | Input domain                                                              | Arithmetic                                                                   |
-| ----------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `--safe-integer`                          | Safe integers                                                             | Checks that intermediate results stay in range                               |
-| Default for isolated checks (`--float64`) | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even                |
-| Default for modules (`--mixed`)           | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](numbers.md#mix-integers-and-floats) |
+| Mode                                                                                                   | Input domain                                                              | Arithmetic                                                                   |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `--safe-integer`                                                                                       | Safe integers                                                             | Checks that intermediate results stay in range                               |
+| Default for isolated checks (`--float64`), except functions with readonly arrays, which use mixed mode | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even                |
+| Default for modules (`--mixed`)                                                                        | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](numbers.md#mix-integers-and-floats) |
 
 ### Migrating integer proofs
 

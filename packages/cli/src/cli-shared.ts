@@ -9,7 +9,7 @@ export function sourceOptions(parser: Argv, describe: string) {
     float64: {
       type: 'boolean',
       conflicts: 'mixed',
-      describe: 'Use float64 mode with the ES pack (the isolated default)',
+      describe: 'Use float64 mode with the ES pack (the isolated default without array parameters)',
     },
     mixed: { type: 'boolean', describe: 'Use binary64 numbers with integer support (the module default)' },
     'safe-integer': {
