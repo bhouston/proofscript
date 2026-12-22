@@ -34,8 +34,8 @@ export function amountDue(price, coupon, credit) {
  * @ensures 0 <= result && result <= 1
  */
 export function progress(x: number): number {
-  // Bug: one number gets through. Try adding this contract line:
-  // @requires !Number.isNaN(x)
+  // Bug: one number gets through. Try adding this line above @ensures:
+  // * @requires !Number.isNaN(x)
   return Math.max(0, Math.min(1, x));
 }
 `,

@@ -16,7 +16,7 @@ Run `pnpm test:release` to check version selection and publish order. Run `pnpm 
 gh workflow run release.yml --ref main -f dry_run=true
 ```
 
-Review the preview, including the proposed version. With no prior release tag, semantic-release starts at 1.0.0. Subsequent releases use Conventional Commits since the last `v*` tag. Fixes and performance changes select a patch, features select a minor, and breaking changes select a major. The largest change wins.
+Review the preview, including the proposed version. While the project is experimental, every release is a patch: fixes, performance changes, features and breaking changes all raise only the last number. The `releaseRules` in `release.config.js` set this. Versions count up from the last `v*` tag on `main`, so the first release needs a `v0.0.9` tag to become 0.0.10. With no tag, semantic-release starts at 1.0.0.
 
 ```sh
 gh workflow run release.yml --ref main

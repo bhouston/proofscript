@@ -30,7 +30,10 @@ test('does not rewrite a partial implication during parser recovery', () => {
 });
 
 test('distinguishes detached markers from text in comments and strings', () => {
-  expect(annotate('f.js', '// @requires false\n/* @ensures false */\nconst s = "@requires true";')).toBeUndefined();
+  expect(annotate('f.js', '// See @requires\nconst s = "// @requires true";')).toBeUndefined();
+  expect(annotate('f.js', '/* @ensures false */ function f() {}')).toMatchObject({
+    message: expect.stringContaining('ignored in an ordinary comment'),
+  });
   expect(annotate('f.js', '/** @requires true */')).toMatchObject({
     message: expect.stringContaining('top-level function'),
   });
