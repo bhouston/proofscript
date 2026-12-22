@@ -79,7 +79,8 @@ export class Scratch {
         )
           throw new Error('Cannot export a scratch object');
       }
-      if (!fixed && escapes(file, name)) throw new Error('Scratch objects cannot escape through a return or module alias');
+      if (!fixed && escapes(file, name))
+        throw new Error('Scratch objects cannot escape through a return or module alias');
       const type = { file, name: value.expression.text };
       const cls = methods.resolve(type);
       if (fixed) checkFixed(cls, fixed, decl);

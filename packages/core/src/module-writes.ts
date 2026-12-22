@@ -55,6 +55,17 @@ const namespaces = new Set(['Object', 'Reflect', 'Math', 'Number', 'globalThis']
 /** Whether a use of a namespace is anything but a direct `Object.member(...)` or a read of a constant. */
 function indirect(node: ts.Identifier) {
   const { parent } = node;
+  // `const p = Array.prototype` is another name for the object to patch.
+  if (
+    ts.isPropertyAccessExpression(parent) &&
+    parent.expression === node &&
+    parent.name.text === 'prototype' &&
+    intrinsics.has(node.text)
+  ) {
+    const use = parent.parent;
+    if (ts.isBinaryExpression(use)) return !comparisons.has(use.operatorToken.kind);
+    return !ts.isPropertyAccessExpression(use) && !ts.isElementAccessExpression(use);
+  }
   if (ts.isPropertyAccessExpression(parent) && parent.name === node)
     // `window.Math` and `globalThis.Object` are other names for the same objects.
     return namespaces.has(node.text) && node.text !== 'Number';

@@ -129,7 +129,8 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
 }
 
 function describeWrite(source: ts.SourceFile, names: ReadonlySet<string>, key: string) {
-  const file = source.fileName.split('/')
+  const file = source.fileName
+    .split('/')
     .at(-1)!
     .replace(/\.ts\.js$/, '.ts');
   return file + ' writes ' + (names.has(key) ? 'a property ' + key : 'a property whose name is known only at run time');
@@ -573,7 +574,8 @@ export class Methods {
     const own = new Set([...chain].map((c) => c.getSourceFile()));
     for (const file of own) yield { file, ...moduleWrites(file) };
     for (const file of this.roots)
-      if (!own.has(file)) yield { file, accessors: moduleWrites(file).accessors, properties: moduleWrites(file).foreign };
+      if (!own.has(file))
+        yield { file, accessors: moduleWrites(file).accessors, properties: moduleWrites(file).foreign };
   }
 
   // Whether a class in the same file or a checked file derives from `cls` and
@@ -772,7 +774,8 @@ export class Methods {
       throw new Error('Field ' + key + ' is undefined until something assigns it. Declare its type');
     for (const c of chain) {
       const value = contradiction(c.getSourceFile(), key);
-      if (value) throw new Error('Field ' + key + ' holds ' + value.getText() + ', which is not a number. Declare its type');
+      if (value)
+        throw new Error('Field ' + key + ' holds ' + value.getText() + ', which is not a number. Declare its type');
     }
   }
 
@@ -787,7 +790,12 @@ export class Methods {
     for (const found of [declared, ...values.map(containerOf)])
       if (found && (expected === 'typed' ? found === 'Array' : found !== expected))
         throw new Error(
-          'Field ' + key + ' holds ' + found + ', but the contract needs ' + (expected === 'typed' ? 'a typed array' : expected),
+          'Field ' +
+            key +
+            ' holds ' +
+            found +
+            ', but the contract needs ' +
+            (expected === 'typed' ? 'a typed array' : expected),
         );
   }
 
@@ -893,11 +901,7 @@ export class Methods {
             throw new Error('Expected an unambiguous data descriptor for ' + key);
           return ts.getJSDocType(entry);
         }
-        if (
-          !ts.isExpressionStatement(s) ||
-          !ts.isBinaryExpression(s.expression) ||
-          !isOwnField(s.expression.left, key)
-        )
+        if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression) || !isOwnField(s.expression.left, key))
           continue;
         return declaredType(s);
       }

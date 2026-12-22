@@ -6,18 +6,18 @@ import { verify } from '../packages/core/src/verify.js';
 
 // Node can violate every contract under `falseClaims`, and each once verified.
 // `trueClaims` are close variants that must keep verifying.
-type Case = { name: string; source: string; extra?: Record<string, string> };
+type Case = { name: string; source: string; extra?: Record<string, string>; numericMode?: 'mixed' };
 
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-object-soundness-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
-function check({ source, extra = {} }: Case) {
+function check({ source, extra = {}, numericMode }: Case) {
   const folder = join(directory, String(++count));
   mkdirSync(folder);
   const file = join(folder, 'm.js');
   writeFileSync(file, source + '\n');
   for (const [name, text] of Object.entries(extra)) writeFileSync(join(folder, name), text);
-  return verify([file], { isolated: true, numericMode: 'float64' });
+  return verify([file], numericMode ? { isolated: true } : { isolated: true, numericMode: 'float64' });
 }
 
 const view = (field: string, setup: string, contract: string) => `export class A {
@@ -121,7 +121,7 @@ export class C {
    * @returns {number}
    * @ensures Object.is(result, this.data.count)
    */
-  get count() {
+  get size() {
     return this.data.count;
   }
 }`;
@@ -148,6 +148,34 @@ export class C {
     _v.set(5);
     return 1;
   }
+}`;
+const push = (extra: string) => `${extra}
+export class L {
+  constructor() {
+    this.ranges = [];
+  }
+  /**
+   * @param {number} start
+   * @param {number} count
+   * @requires writableRanges(this.ranges)
+   * @requires this.ranges.length < 4294967295
+   * @ensures appendedRange(this.ranges, start, count)
+   */
+  add(start, count) {
+    this.ranges.push({ start, count });
+  }
+}`;
+const every = (patch: string) => `${patch}
+${patch && 'p.every = function () { return true; };'}
+/**
+ * @param {readonly number[]} xs
+ * @returns {boolean}
+ * @requires xs.length === 1
+ * @requires xs[0] === 0
+ * @ensures result === false
+ */
+export function f(xs) {
+  return xs.every((v) => v > 1);
 }`;
 // Multiplying by one changes every value that is not a number.
 const field = (setup: string, tail = '') => `export class C {
@@ -257,6 +285,28 @@ const falseClaims: (Case & { message: string })[] = [
     ),
     message: 'Data.count is overridden in Live',
   },
+  {
+    name: 'range push through a patched array prototype',
+    source: push('const p = [].__proto__;\np.push = function () { return 0; };'),
+    message: 'The array method push may be replaced',
+  },
+  {
+    name: 'array callback replaced through an alias of the prototype',
+    numericMode: 'mixed',
+    source: every('const p = Array.prototype;'),
+    message: 'Using Array indirectly',
+  },
+  {
+    name: 'array callback replaced through an instance',
+    numericMode: 'mixed',
+    source: every('const p = [].__proto__;'),
+    message: 'The method every may be replaced',
+  },
+  {
+    name: 'protected input that a strided store writes',
+    source: view('array', 'this.array = new Float64Array(9);', strided + '\n   * @preserves this.array'),
+    message: 'Strided stores do not support @preserves',
+  },
   ...[
     'export const leak = () => _v;',
     'export class Keep { constructor() { this.v = _v; } }',
@@ -307,6 +357,8 @@ const trueClaims: Case[] = [
     source: caller('export class Other { constructor() { this.set = 1; } }'),
     extra: { 'p.js': point() },
   },
+  { name: 'array callback', numericMode: 'mixed', source: every('') },
+  { name: 'range push', source: push('export const copy = (list) => Array.prototype.slice.call(list);') },
   { name: 'inherited buffer helper', source: lerp(''), extra: base },
   { name: 'delegated read', source: count1('class Data { constructor() { this.count = 1; } }') },
   { name: 'private scratch object', source: scratch('export function f() { const a = _v; return a.x; }') },
