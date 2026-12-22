@@ -1844,6 +1844,9 @@ class Execution {
         return { ...fp.floating(z), binary32: sort === 'float32' };
       }
       if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
+      // A field with one possible value, such as gl.TRIANGLES, is a constant.
+      // Evidence keeps the variable so that support can name the trusted field.
+      if (!goals && range && range.min === range.max) return { sort: 'number', z: this.ctx.Int.val(range.min) };
       const z = this.ctx.Int.const(symbol);
       if (sort === 'number') path = path.and(safe(z));
       if (range) {
@@ -2041,10 +2044,16 @@ class Execution {
           const model = (retry ?? solver).model();
           try {
             const counterexample = Object.fromEntries(
-              fn.params.map(({ name }, i) => [
-                this.arrays.has(name) ? name + '.length' : isCollection(fn.params[i]!.sort) ? name + '.size' : name,
-                display(this.ctx, model, args[i]!),
-              ]),
+              fn.params.flatMap(({ name, sort, range }, i) =>
+                range && range.min === range.max
+                  ? []
+                  : [
+                      [
+                        this.arrays.has(name) ? name + '.length' : isCollection(sort) ? name + '.size' : name,
+                        display(this.ctx, model, args[i]!),
+                      ],
+                    ],
+              ),
             );
             for (const [array, name] of this.inputs) {
               const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));
