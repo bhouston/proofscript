@@ -1,4 +1,4 @@
-import { contractEdits } from './contract-expression.js';
+import { confusedLimit, contractEdits, limitName } from './contract-expression.js';
 import ts from 'typescript';
 import type { Diagnostic } from './ir.js';
 
@@ -91,6 +91,12 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   const declaresImplies = tokens.some((token, i) => token.text === 'function' && tokens[i + 1]?.text === 'implies');
   for (let i = 0; i < tokens.length; i++) {
     const first = tokens[i]!;
+    if (
+      limitName.test(first.text) &&
+      ['(', ',', 'const', 'let'].includes(tokens[i - 1]?.text) &&
+      [':', '='].includes(tokens[i + 1]?.text)
+    )
+      return error(first.start, confusedLimit(first.text));
     if (first.text === 'type' && tokens[i + 2]?.text === '=' && tokens[i + 4]?.text === 'where') {
       const name = tokens[i + 1].text;
       const predicate = tokens[i + 5];
