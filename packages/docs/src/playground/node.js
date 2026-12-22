@@ -31,5 +31,5 @@ export const fileURLToPath = (url) => new URL(url).pathname;
 function unavailable() {
   throw new Error('Unavailable in the playground');
 }
-// Used only for generated tests and incremental sessions.
-export { unavailable as relative, unavailable as isDeepStrictEqual };
+// Used only for generated tests, incremental sessions and directory arguments.
+export { unavailable as join, unavailable as relative, unavailable as isDeepStrictEqual };
