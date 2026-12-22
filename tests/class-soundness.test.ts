@@ -30,7 +30,7 @@ const falseClaims: (Case & { message: string })[] = [
   price = 5;
 
   get total() {
-    return this.quantity * this.price;
+    return this.quantity;
   }
 
   /**
@@ -52,7 +52,7 @@ const falseClaims: (Case & { message: string })[] = [
   quantity: number = 1;
   price: number = 5;
   get total(): number {
-    return this.quantity * this.price;
+    return this.quantity;
   }
 
   /** @ensures Object.is(result, old(this.total)) */
@@ -4798,4 +4798,33 @@ export function count(files) { return files.length; }`,
   const report = await verify([file], { isolated: true, contracts: ['dom'] });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toBe('Shadowed library type FileList is unsupported in isolated mode');
+});
+
+test.each([
+  ['js', '', '/** @param {number} n\n * @returns {number}\n * @ensures Object.is(result, n) */', 'n'],
+  ['ts', ': number', '/** @ensures Object.is(result, n) */', 'n: number'],
+])('verifies a %s class that has the name of a library type', async (ext, type, doc, parameter) => {
+  const file = join(directory, `range-class.${ext}`);
+  const source = (body: string) =>
+    `export class Range {\n  constructor() { this.end = 0; }\n${ext === 'ts' ? '  end: number;\n' : ''}  ${doc}\n  put(${parameter})${type} { ${body} }\n}\n`;
+  writeFileSync(file, source('this.end = n; return this.end;'));
+  expect((await verify([file], { contracts: ['dom'] })).verified).toEqual(['Range.put']);
+  writeFileSync(file, source('this.end = n; return 0;'));
+  expect((await verify([file], { contracts: ['dom'] })).verified).toEqual([]);
+});
+
+test('does not give a class the fields of a library type with the same name', async () => {
+  const file = join(directory, 'own-file-list.js');
+  writeFileSync(
+    file,
+    `export class FileList {
+  constructor() { this.length = -1; }
+}
+/** @param {FileList} files
+ * @returns {number}
+ * @ensures result >= 0 */
+export function count(files) { return files.length; }`,
+  );
+  for (const isolated of [true, false])
+    expect((await verify([file], { isolated, contracts: ['dom'] })).verified).toEqual([]);
 });
