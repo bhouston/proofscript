@@ -1,21 +1,27 @@
 // `expect` is what the CLI reports. presets.test.ts checks each one.
 export const presets = [
   {
-    name: 'Coupon (counterexample)',
+    name: 'Coupon and credit (counterexample)',
     language: 'js',
-    expect: { message: 'Postcondition failed', counterexample: { price: '0', coupon: '1', $result: '-1' } },
+    expect: {
+      message: 'Postcondition failed',
+      counterexample: { price: '1', coupon: '1', credit: '1', $result: '-1' },
+    },
     source: `/**
- * Apply a fixed discount to a price in cents.
+ * The amount left to pay after a coupon and store credit, in cents.
  * @param {bigint} price
  * @param {bigint} coupon
+ * @param {bigint} credit
  * @returns {bigint}
- * @requires price >= 0n && coupon >= 0n
- * @ensures result >= 0n && result <= price
+ * @requires coupon >= 0n && coupon <= price
+ * @requires credit >= 0n && credit <= price
+ * @ensures result >= 0n
  */
-export function discount(price, coupon) {
-  // Bug: a coupon can be worth more than the price.
-  // Try: return coupon > price ? 0n : price - coupon;
-  return price - coupon;
+export function amountDue(price, coupon, credit) {
+  // Bug: together they can be worth more than the price. Try:
+  // const due = price - coupon - credit;
+  // return due > 0n ? due : 0n;
+  return price - coupon - credit;
 }
 `,
   },

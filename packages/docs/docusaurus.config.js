@@ -50,6 +50,7 @@ module.exports = {
     [clidoc, { input: 'rattlescript.json', outputDir: 'docs/cli', basePath: '/cli' }],
   ],
   themeConfig: {
+    colorMode: { respectPrefersColorScheme: true },
     image: 'img/social-card.png',
     metadata: [
       {
