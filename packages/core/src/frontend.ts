@@ -1065,7 +1065,7 @@ function lowerBody(
           if (
             left.sort === 'number' &&
             right.sort === 'number' &&
-            (method !== 'round' || (Number.isSafeInteger(divisor) && divisor > 0 && (divisor & (divisor - 1)) === 0))
+            (method !== 'round' || (divisor >= 1 && 2 ** Math.round(Math.log2(divisor)) === divisor))
           ) {
             const args: Expr[] = [
               { kind: 'binary', loc: location(division), op: '/', left: left.expr, right: right.expr },
