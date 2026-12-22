@@ -17,20 +17,43 @@ The bounds follow the Web IDL field types. Layout offsets can be negative. Range
 ## Checking graphics calls
 
 ```text
-function setup(gl: WebGL2RenderingContext, instances: number): number
-  requires 0 <= instances && instances <= Int32.MAX_VALUE;
+function draw(gl: WebGL2RenderingContext, firstIndex: int, count: int): void
+  requires 0 <= firstIndex && firstIndex <= Int32.MAX_VALUE;
+  requires 0 <= count && count <= Int32.MAX_VALUE;
 {
-  gl.frontFace(gl.CCW);
-  gl.cullFace(gl.BACK);
+  gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
   gl.clear(gl.COLOR_BUFFER_BIT + gl.DEPTH_BUFFER_BIT);
-  gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, instances);
-  return instances;
+  gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, firstIndex * 4);
 }
 ```
 
-- [Canvas paths](https://html.spec.whatwg.org/multipage/canvas.html#building-paths) require nonnegative radii for `arc`, `arcTo` and `ellipse`. Supply the direction boolean explicitly for `arc` and `ellipse`. These contracts cover `Path2D` and both regular and offscreen 2D contexts.
-- [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) checks winding, culling and depth comparison enums, clear masks, viewport and scissor bounds, and draw arguments. Add distinct clear bits to combine them. [WebGL 2](https://registry.khronos.org/webgl/specs/latest/2.0/) also checks the instance count for `drawArraysInstanced`.
-- [WebGPU](https://www.w3.org/TR/webgpu/#render-commands) checks the full argument lists of `draw` and `drawIndexed` on render passes and bundles. Only `baseVertex` is signed. Render passes also check unsigned 32-bit scissor coordinates, dimensions and stencil references.
+Without the `* 4`, the call is rejected because the byte offset must be a multiple of the index size.
 
-These checks cover scalar arguments. The caller remains responsible for graphics state, resource validity, vertex and index buffer bounds, and attachment dimensions. RattleScript does not track changes to paths, framebuffer contents or encoder state.
+- [Canvas paths](https://html.spec.whatwg.org/multipage/canvas.html#building-paths) require nonnegative radii for `arc`, `arcTo` and `ellipse`. Supply the direction boolean explicitly for `arc` and `ellipse`. These contracts cover `Path2D` and both regular and offscreen 2D contexts.
+- [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and [WebGL 2](https://registry.khronos.org/webgl/specs/latest/2.0/) check calls whose arguments are all numbers or booleans. The conditions are the ones that generate `INVALID_ENUM`, `INVALID_VALUE` or `INVALID_OPERATION` from the arguments alone: enums, clear masks, signed 32-bit sizes, vertex and index offsets, blend factor pairs, mip level counts, and format and type combinations.
+- [WebGL extensions](https://registry.khronos.org/webgl/extensions/) cover instancing, indexed draw buffer blending, and the constants for compressed and 16-bit textures, anisotropy, half floats and blend minimum and maximum.
+- [WebGPU](https://gpuweb.github.io/gpuweb/) checks draw, dispatch, viewport, scissor and stencil arguments. Dispatch counts are limited to 65535, the default that every device supports.
+
+Calls with fractional parameters, such as `clearColor`, `lineWidth` and `setViewport`, need the default number mode of `.rts` files. Safe-integer mode rejects them.
+
+### WebGL constants
+
+The contexts have the constants that these calls accept or return, plus the vertex, pixel and uniform types. Write a texture unit after `gl.TEXTURE7` as `gl.TEXTURE0 + unit`, and a color attachment after `gl.COLOR_ATTACHMENT3` as `gl.COLOR_ATTACHMENT0 + index`. Add distinct clear bits to combine them.
+
+A context parameter adds each of its constants to the proof, so WebGL functions take longer to check than others. Keep long sequences of calls in separate functions.
+
+### WebGPU flags and limits
+
+Pass `GPUBufferUsage`, `GPUTextureUsage`, `GPUShaderStage`, `GPUMapMode` or `GPUColorWrite` as a parameter to use its flags.
+
+Each maximum in `GPUSupportedLimits` is at least the default for compatibility mode, which every device meets. The two offset alignments are from 32 to 256, so `offset % limits.minUniformBufferOffsetAlignment` never divides by zero.
+
+### What is not checked
+
+- The state of the context or encoder: bound objects, the current program, framebuffer completeness, active queries and mapped buffers.
+- Buffer bounds and attachment dimensions.
+- Device limits in WebGL, such as the largest texture, the number of vertex attributes and the number of samples.
+- Calls that take an object, string, array or `null`, such as `bindBuffer`, `uniform1f`, `setBindGroup` and `writeBuffer`.
+
+WebGL calls follow the core specification. Values that only an enabled extension accepts, such as `UNSIGNED_INT` indices in WebGL, are rejected. Integer arguments must fit their Web IDL type, so write a full stencil mask as `0xffffffff` and not `-1`. RattleScript does not track changes to paths, framebuffer contents or encoder state.

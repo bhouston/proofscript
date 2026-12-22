@@ -4,4 +4,5 @@
 /// <reference path="./canvas.d.ts" />
 /// <reference path="./media.d.ts" />
 /// <reference path="./webgl.d.ts" />
+/// <reference path="./webgl-extensions.d.ts" />
 /// <reference path="./webgpu.d.ts" />
