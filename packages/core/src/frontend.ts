@@ -1876,6 +1876,10 @@ function lowerBody(
     declaration.type ?? declaration,
   );
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
+  for (const { name, refinement: type } of fn.fields ?? []) {
+    const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false);
+    if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
+  }
   const implementation = declaration.body!;
   if (fn.spec) {
     if (!ts.isBlock(implementation)) fail(implementation, 'Expected a specification block');
@@ -2143,7 +2147,7 @@ export function lower(
         )
           fail(node, 'Expected a lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
-        const fields = recordFields(node.type, numericPolicy.defaultSort, fail);
+        const fields = recordFields(node.type, checker, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         const arrayResult = arraySort(node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
         if (arrayResult && (proofOnly(node) || callback))

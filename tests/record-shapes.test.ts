@@ -10,7 +10,8 @@ function fields(shape: string) {
   const file = ts.createSourceFile('shape.ts', 'type Shape = ' + shape, ts.ScriptTarget.Latest, true);
   const alias = file.statements[0];
   if (!ts.isTypeAliasDeclaration(alias)) throw new Error('Expected a type alias');
-  return recordFields(alias.type, 'float64', fail);
+  // No shape here refers to a named type, so the checker is never consulted.
+  return recordFields(alias.type, undefined!, 'float64', fail);
 }
 
 const success = '{ readonly ok: true; readonly count: bigint; readonly valid: boolean; readonly amount: number }';

@@ -162,11 +162,13 @@ export type Stmt = { loc: Location } & (
 export interface Field {
   name: string;
   sort: Sort;
+  // A numeric type such as uint8 that restricts the sort.
+  refinement?: string;
   payload?: boolean;
 }
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
-export type Shape = { name: string; sort: Sort | Shape }[];
+export type Shape = { name: string; sort: Sort | Shape; refinement?: string }[];
 export interface Fn {
   effectKey?: string;
   // Record parameters by source name, in declaration order.
