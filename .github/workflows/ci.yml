@@ -46,6 +46,7 @@ jobs:
           name: self-coverage
           path: coverage/self/
           if-no-files-found: error
+      - run: pnpm check:sound
       - run: pnpm check:three
       - uses: actions/upload-artifact@v4
         if: always()
