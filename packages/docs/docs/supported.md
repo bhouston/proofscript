@@ -78,7 +78,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Destructured or rest parameters     | Unsupported | Name the parameter and read its fields.                                                                                               |
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
 | Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |
-| `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also `sqrt` and `sin`. Not `pow` or `random`.                      |
+| `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.            |
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
 | Bitwise operators                   | Partial     | `&` with a literal mask, `>>` and `>>>` by a literal count. Others work only in some [class methods](classes.md) in isolated mode.    |

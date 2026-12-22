@@ -1,52 +1,3 @@
-interface ArrayBuffer {
-  readonly byteLength: NonNegativeInteger;
-}
-
-interface DataView {
-  readonly byteLength: NonNegativeInteger;
-  readonly byteOffset: NonNegativeInteger;
-
-  /**
-   * @range Int8.MIN_VALUE Int8.MAX_VALUE
-   * @reads 1
-   * @encoding view
-   */
-  getInt8(byteOffset: NonNegativeInteger): int;
-
-  /**
-   * @reads 1
-   * @encoding view
-   */
-  getUint8(byteOffset: NonNegativeInteger): uint8;
-
-  /**
-   * @range Int16.MIN_VALUE Int16.MAX_VALUE
-   * @reads 2
-   * @encoding view
-   */
-  getInt16(byteOffset: NonNegativeInteger, littleEndian?: boolean): int;
-
-  /**
-   * @range 0 Uint16.MAX_VALUE
-   * @reads 2
-   * @encoding view
-   */
-  getUint16(byteOffset: NonNegativeInteger, littleEndian?: boolean): int;
-
-  /**
-   * @range Int32.MIN_VALUE Int32.MAX_VALUE
-   * @reads 4
-   * @encoding view
-   */
-  getInt32(byteOffset: NonNegativeInteger, littleEndian?: boolean): int;
-
-  /**
-   * @reads 4
-   * @encoding view
-   */
-  getUint32(byteOffset: NonNegativeInteger, littleEndian?: boolean): uint32;
-}
-
 /** @elements Int8.MIN_VALUE Int8.MAX_VALUE */
 interface Int8Array {
   readonly length: NonNegativeInteger;
@@ -256,4 +207,58 @@ interface Uint32Array {
    * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint32.MAX_VALUE)
    */
   lastIndexOf(searchElement: int): int;
+}
+
+interface Float32Array {
+  /** @range 0 2251799813685247 */
+  readonly length: NonNegativeInteger;
+  readonly byteLength: NonNegativeInteger;
+  readonly byteOffset: NonNegativeInteger;
+  /** @range 4 4 */
+  readonly BYTES_PER_ELEMENT: uint32;
+
+  /** @requires -this.length <= index && index < this.length */
+  at(index: int): float32;
+
+  /** @ensures !result || this.length > 0 */
+  includes(searchElement: float64): boolean;
+
+  /**
+   * @ensures -1 <= result && result < this.length
+   * @ensures result === -1 || searchElement === searchElement
+   */
+  indexOf(searchElement: float64): int;
+
+  /**
+   * @ensures -1 <= result && result < this.length
+   * @ensures result === -1 || searchElement === searchElement
+   */
+  lastIndexOf(searchElement: float64): int;
+}
+
+interface Float64Array {
+  /** @range 0 1125899906842623 */
+  readonly length: NonNegativeInteger;
+  readonly byteLength: NonNegativeInteger;
+  readonly byteOffset: NonNegativeInteger;
+  /** @range 8 8 */
+  readonly BYTES_PER_ELEMENT: uint32;
+
+  /** @requires -this.length <= index && index < this.length */
+  at(index: int): float64;
+
+  /** @ensures !result || this.length > 0 */
+  includes(searchElement: float64): boolean;
+
+  /**
+   * @ensures -1 <= result && result < this.length
+   * @ensures result === -1 || searchElement === searchElement
+   */
+  indexOf(searchElement: float64): int;
+
+  /**
+   * @ensures -1 <= result && result < this.length
+   * @ensures result === -1 || searchElement === searchElement
+   */
+  lastIndexOf(searchElement: float64): int;
 }
