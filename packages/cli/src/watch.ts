@@ -53,6 +53,7 @@ export async function watch(
   for (let first = true; ; first = false) {
     let stamps = inputs(roots);
     summaries.length = 0;
+    process.exitCode = 0;
     try {
       const report = await session.verify(files, options);
       printReport({ ...report, summaries });
@@ -61,6 +62,7 @@ export async function watch(
       // Rejected options fail the same way on every run, so report them once and exit.
       if (first) throw error;
       console.error(error instanceof Error ? error.message : error);
+      process.exitCode = 2;
     }
     console.log('Watching for changes. Press Ctrl-C to stop.');
     // ponytail: stat polling survives editors that replace files and cannot miss

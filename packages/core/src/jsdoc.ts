@@ -1,5 +1,12 @@
 import type { MethodFields } from './field-access.js';
-import { contractEdits, expressionExpected, parsesAsExpression, singleExpression } from './contract-expression.js';
+import {
+  confusedLimit,
+  contractEdits,
+  expressionExpected,
+  limitName,
+  parsesAsExpression,
+  singleExpression,
+} from './contract-expression.js';
 import ts from 'typescript';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
@@ -10,17 +17,63 @@ import type { Parsed } from './syntax.js';
 const markers = new Set(['requires', 'ensures', 'decreases']);
 const prefix = '__rattlescript_js_';
 
-// Limit suggestions to common inflections, dropped letters and swapped pairs.
-// Arbitrary edit-distance matching would also reject tags such as @required.
-const misspellings = new Map([['invariants', 'invariant']]);
-for (const name of [...markers, 'invariant']) {
-  misspellings.set(name, name);
-  for (let i = 0; i < name.length; i++) {
-    misspellings.set(name.slice(0, i) + name.slice(i + 1), name);
-    if (i + 1 < name.length) misspellings.set(name.slice(0, i) + name[i + 1] + name[i] + name.slice(i + 2), name);
+const permissions = ['snapshot', 'reads', 'writes', 'preserves'];
+
+/** The contract tag that `name` spells, ignoring case and one wrong, missing, extra or swapped letter. */
+function intended(name: string, tags: Iterable<string>): string | undefined {
+  const a = name.toLowerCase();
+  // A real word that other tools use as a tag.
+  if (a === 'required') return;
+  for (const b of tags) {
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    if (
+      a === b ||
+      a.slice(i + 1) === b.slice(i) ||
+      a.slice(i) === b.slice(i + 1) ||
+      a.slice(i + 1) === b.slice(i + 1) ||
+      (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2))
+    )
+      return b;
   }
 }
-const possibleContract = new RegExp('@(?:' + [...misspellings.keys()].join('|') + ')\\b', 'i');
+const contractTags = [...markers, 'invariant'];
+
+const unknownTag = (name: string, suggestion: string) =>
+  'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
+
+/**
+ * Find a contract tag that no checker reads because it is misspelled or sits
+ * in an ordinary comment. Its author would take a passing file for a proof.
+ */
+export function ignoredTag(source: ts.SourceFile): { offset: number; message: string } | undefined {
+  const { text } = source;
+  let found: { offset: number; message: string } | undefined;
+  function comment(start: number, end: number) {
+    const jsdoc = text.startsWith('/**', start);
+    // Only a tag that starts its line. Commented-out JSDoc in `//` lines has a `*` first.
+    for (const match of text.slice(start, end).matchAll(/(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm)) {
+      const name = match[1]!;
+      // Other tools read near misses such as `// @require` in ordinary comments.
+      const tag = jsdoc ? intended(name, contractTags) : contractTags.find((t) => t === name);
+      if (!tag || (jsdoc && name === tag)) continue;
+      const message =
+        name === tag
+          ? 'Contract tag @' + name + ' is ignored in an ordinary comment. Use a JSDoc comment that starts with /**'
+          : unknownTag(name, tag);
+      found ??= { offset: start + match.index, message };
+    }
+  }
+  // Walk parsed tokens so that strings, templates and regex literals are not read as comments.
+  (function visit(node: ts.Node) {
+    if (found || ts.isJSDoc(node)) return;
+    if (ts.isToken(node)) {
+      ts.forEachLeadingCommentRange(text, node.getFullStart(), comment);
+      ts.forEachTrailingCommentRange(text, node.end, comment);
+    } else node.getChildren(source).forEach(visit);
+  })(source);
+  return found;
+}
 
 export function annotate(
   file: string,
@@ -30,7 +83,7 @@ export function annotate(
   usage?: MethodFields,
   packTypes?: ReadonlySet<string>,
 ): Parsed | Diagnostic | undefined {
-  if (!isolated && !possibleContract.test(input)) return;
+  if (!isolated && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, contractTags))) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
@@ -91,20 +144,29 @@ export function annotate(
   }
   function inspect(node: ts.Node): Diagnostic | undefined {
     if (ts.isJSDoc(node)) {
+      // Field permissions apply only to class members.
+      const member = isolated && ts.isClassElement(node.parent);
       for (const tag of node.tags ?? []) {
         const name = tag.tagName.text;
-        const suggestion = misspellings.get(name.toLowerCase());
+        const suggestion = intended(name, member ? [...contractTags, ...permissions] : contractTags);
         if (!suggestion || name === suggestion) continue;
         // TypeScript also parses inline mentions in prose as JSDoc tags.
         const start = tag.getStart();
         const line = input.slice(Math.max(node.pos + 3, input.lastIndexOf('\n', start) + 1), start);
-        if (/^\s*\*?\s*$/.test(line))
-          return diagnostic(start, 'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?');
+        if (/^\s*\*?\s*$/.test(line)) return diagnostic(start, unknownTag(name, suggestion));
       }
       return;
     }
     if (ts.isIdentifier(node) && node.text.startsWith(prefix))
       return diagnostic(node.getFullStart(), 'Reserved JSDoc helper identifier');
+    if (
+      ts.isIdentifier(node) &&
+      limitName.test(node.text) &&
+      (ts.isParameter(node.parent) || ts.isVariableDeclaration(node.parent)) &&
+      node.parent.name === node &&
+      input.includes(node.text + '.M')
+    )
+      return diagnostic(node.getStart(), confusedLimit(node.text));
     if (ts.isToken(node)) {
       ts.forEachLeadingCommentRange(input, node.getFullStart(), comment);
       ts.forEachTrailingCommentRange(input, node.end, comment);
@@ -117,6 +179,8 @@ export function annotate(
   }
   const issue = inspect(source);
   if (issue) return issue;
+  const ignored = ignoredTag(source);
+  if (ignored) return diagnostic(ignored.offset, ignored.message);
   if (isolated) {
     const parsed = isolate(
       source,
