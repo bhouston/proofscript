@@ -128,13 +128,32 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
   );
 }
 
-function describeWrite(cls: ts.ClassDeclaration, names: ReadonlySet<string>, key: string) {
-  const file = cls
-    .getSourceFile()
-    .fileName.split('/')
+function describeWrite(source: ts.SourceFile, names: ReadonlySet<string>, key: string) {
+  const file = source.fileName
+    .split('/')
     .at(-1)!
     .replace(/\.ts\.js$/, '.ts');
   return file + ' writes ' + (names.has(key) ? 'a property ' + key : 'a property whose name is known only at run time');
+}
+
+function unwrapped(node: ts.Expression) {
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  return node;
+}
+
+// Whether an expression is the member `key` of the receiver, however it is spelled.
+function isOwnField(node: ts.Expression, key: string) {
+  node = unwrapped(node);
+  return isMember(node, key) && unwrapped(node.expression).kind === ts.SyntaxKind.ThisKeyword;
+}
+
+function isMember(node: ts.Node, key: string): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
+  return (
+    (ts.isPropertyAccessExpression(node) && node.name.text === key) ||
+    (ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      node.argumentExpression.text === key)
+  );
 }
 
 // Every value that a class gives its own field `key`.
@@ -143,16 +162,49 @@ function storedValues(cls: ts.ClassDeclaration, key: string) {
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyDeclaration(node) && node.initializer && !isStaticMember(node) && memberKey(node.name) === key)
       values.push(node.initializer);
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      node.left.getText() === 'this.' + key
-    )
-      values.push(node.right);
+    if (assigns(node) && isOwnField(node.left, key)) values.push(node.right);
     ts.forEachChild(node, visit);
   };
   visit(cls);
   return values;
+}
+
+function assigns(node: ts.Node): node is ts.BinaryExpression {
+  return ts.isBinaryExpression(node) && ['=', '??=', '||=', '&&='].includes(node.operatorToken.getText());
+}
+
+// The values an expression may produce: both arms of a conditional or a
+// logical operator, and the value that an assignment stores.
+function results(node: ts.Expression): ts.Expression[] {
+  node = unwrapped(node);
+  if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse].flatMap(results);
+  if (ts.isBinaryExpression(node)) {
+    if (['=', ','].includes(node.operatorToken.getText())) return results(node.right);
+    if (['??', '||', '&&'].includes(node.operatorToken.getText())) return [node.left, node.right].flatMap(results);
+  }
+  return [node];
+}
+
+// The built-in container that a value certainly is, or undefined if its
+// spelling does not tell.
+function containerOf(node: ts.Expression): string | undefined {
+  if (ts.isArrayLiteralExpression(node)) return 'Array';
+  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) return node.expression.text;
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ['from', 'of'].includes(node.expression.name.text) &&
+    container.test(node.expression.expression.getText())
+  )
+    return node.expression.expression.getText();
+  const param = ts.isIdentifier(node) && enclosingParameter(node);
+  return param ? containerType(ts.getJSDocType(param)) : undefined;
+}
+
+function containerType(type: ts.TypeNode | undefined) {
+  if (type && ts.isArrayTypeNode(type)) return 'Array';
+  const name = type && ts.isTypeReferenceNode(type) ? type.typeName.getText() : '';
+  return container.test(name) ? name.replace('Readonly', '') : undefined;
 }
 
 function enclosingParameter(name: ts.Identifier) {
@@ -161,10 +213,17 @@ function enclosingParameter(name: ts.Identifier) {
   return ts.isFunctionLike(node) ? node.parameters.find((p) => p.name.getText() === name.text) : undefined;
 }
 
+const logical = new Set(['===', '!==', '==', '!=', '<', '>', '<=', '>=', 'in', 'instanceof']);
+
 // Expressions whose spelling alone shows that they are not numbers.
-function notNumber(node: ts.Expression): boolean {
-  if (ts.isParenthesizedExpression(node)) return notNumber(node.expression);
+function notNumber(value: ts.Expression): boolean {
+  const [node, ...more] = results(value) as [ts.Expression, ...ts.Expression[]];
+  if (more.length) return notNumber(node) || more.some(notNumber);
   return (
+    (ts.isBinaryExpression(node) && logical.has(node.operatorToken.getText())) ||
+    (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) ||
+    ts.isTypeOfExpression(node) ||
+    ts.isVoidExpression(node) ||
     ts.isStringLiteralLike(node) ||
     ts.isTemplateExpression(node) ||
     ts.isBigIntLiteral(node) ||
@@ -206,6 +265,18 @@ function returnsInstance(cls: ts.ClassDeclaration, constructor: ts.ConstructorDe
 
 export function isStaticMember(member: ts.ClassElement) {
   return ts.canHaveModifiers(member) && ts.getModifiers(member)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+}
+
+// A property `key` that a file only ever sets to something else than a number,
+// on any receiver, as in `Point.prototype.isPoint = true`.
+function contradiction(file: ts.SourceFile, key: string) {
+  const values: ts.Expression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (assigns(node) && isMember(unwrapped(node.left), key)) values.push(node.right);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return values.every(notNumber) ? values[0] : undefined;
 }
 
 const relativeModule = /^\.\.?\/.*\.js$/;
@@ -498,9 +569,18 @@ export class Methods {
     }
   }
 
-  // Whether a class in the same file derives from `cls` and declares `key`.
+  // The checked file may also patch or derive from a class that it imports.
+  private *writers(chain: Iterable<ts.ClassDeclaration>) {
+    const own = new Set([...chain].map((c) => c.getSourceFile()));
+    for (const file of own) yield { file, ...moduleWrites(file) };
+    for (const file of this.roots)
+      if (!own.has(file))
+        yield { file, accessors: moduleWrites(file).accessors, properties: moduleWrites(file).foreign };
+  }
+
+  // Whether a class in the same file or a checked file derives from `cls` and
+  // declares `key`.
   private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean) {
-    const file = cls.getSourceFile();
     const visit = (other: ts.Node): ts.ClassLikeDeclaration | undefined => {
       if (
         ts.isClassLike(other) &&
@@ -509,28 +589,35 @@ export class Methods {
         other.members.some((m) => !isStaticMember(m) && match(m) && m.name && couldBe(m.name, key)) &&
         // The base of a nested class or a class expression can be a parameter
         // or a local alias, so it is assumed to be this class.
-        (!ts.isClassDeclaration(other) || other.parent !== file || [...this.chain(other)].includes(cls))
+        (!ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent) || [...this.chain(other)].includes(cls))
       )
         return other;
       return ts.forEachChild(other, visit);
     };
-    return visit(file);
+    for (const file of new Set([cls.getSourceFile(), ...this.roots])) {
+      const found = visit(file);
+      if (found) return found;
+    }
   }
 
   // A method or accessor runs as declared only if nothing in the file, the
   // class or its base classes can replace it.
-  checkMember(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.AccessorDeclaration) {
+  // `receiver` is the class whose instance runs it, if that is a derived class.
+  checkMember(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.AccessorDeclaration, receiver = cls) {
     const key = memberKey(member.name)!;
     const label = (cls.name?.text ?? 'class') + '.' + key;
     const accessor = !ts.isMethodDeclaration(member);
     if (duplicate(cls, member)) throw new Error('Duplicate or potentially shadowed method in isolated class');
-    for (const c of this.chain(cls)) {
-      const writes = moduleWrites(c.getSourceFile());
+    for (const { file, ...writes } of this.writers(this.chain(receiver))) {
       // Assigning to an accessor calls its setter and does not replace it.
-      if (mayWrite(accessor ? writes.accessors : writes.properties, key))
-        throw new Error(
-          label + ' may be replaced: ' + describeWrite(c, accessor ? writes.accessors : writes.properties, key),
-        );
+      const names = accessor ? writes.accessors : writes.properties;
+      if (mayWrite(names, key)) throw new Error(label + ' may be replaced: ' + describeWrite(file, names, key));
+    }
+    let inherited = receiver !== cls;
+    for (const c of this.chain(receiver)) {
+      if (c === cls) inherited = false;
+      if (inherited && c.members.some((m) => m.name && !isStaticMember(m) && couldBe(m.name, key)))
+        throw new Error(label + ' is overridden in ' + c.name?.text);
       if (c.members.some((m) => ts.isPropertyDeclaration(m) && !isStaticMember(m) && couldBe(m.name, key)))
         throw new Error(label + ' is replaced by a field of ' + c.name?.text);
     }
@@ -557,10 +644,10 @@ export class Methods {
     const label = type.name + '.' + key;
     let field = false;
     const accessors: ts.AccessorDeclaration[] = [];
+    for (const { file, ...writes } of this.writers(this.chain(cls)))
+      if (mayWrite(writes.accessors, key))
+        throw new Error(label + ' may be redefined as an accessor: ' + describeWrite(file, writes.accessors, key));
     for (const c of this.chain(cls)) {
-      const { accessors: redefined } = moduleWrites(c.getSourceFile());
-      if (mayWrite(redefined, key))
-        throw new Error(label + ' may be redefined as an accessor: ' + describeWrite(c, redefined, key));
       for (const m of c.members) {
         if (!m.name || isStaticMember(m) || !couldBe(m.name, key)) continue;
         if (ts.isPropertyDeclaration(m) && memberKey(m.name) === key) field = true;
@@ -589,6 +676,15 @@ export class Methods {
       const next: ClassRef | string | undefined = type && this.field(type, key);
       type = typeof next === 'string' ? undefined : next;
     }
+  }
+
+  // The type of the object that a path of fields leads to, if it is known.
+  holder(type: ClassRef | undefined, keys: readonly string[]) {
+    for (const key of keys) {
+      const next: ClassRef | string | undefined = type && this.field(type, key);
+      type = typeof next === 'string' ? undefined : next;
+    }
+    return type;
   }
 
   // The name comes from another module, through an import or a JSDoc typedef.
@@ -673,8 +769,34 @@ export class Methods {
         throw new Error('Field ' + key + ' holds ' + value.getText() + ', which is not a number. Declare its type');
     }
     const bare = (m: ts.ClassElement) => ts.isPropertyDeclaration(m) && !isStaticMember(m) && memberKey(m.name) === key;
-    if (!values.length && chain.some((c) => c.members.some(bare)))
+    if (values.length) return;
+    if (chain.some((c) => c.members.some(bare)))
       throw new Error('Field ' + key + ' is undefined until something assigns it. Declare its type');
+    for (const c of chain) {
+      const value = contradiction(c.getSourceFile(), key);
+      if (value)
+        throw new Error('Field ' + key + ' holds ' + value.getText() + ', which is not a number. Declare its type');
+    }
+  }
+
+  // A layout contract states the container of a field. The class must not say
+  // that the field holds another one: a store into it could round the value.
+  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array' | 'typed') {
+    if (!type || type.record || type.element) return;
+    const cls = this.classDeclaration(type);
+    if (!cls) return;
+    const declared = containerType(this.fieldTypeNode(type, key));
+    const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key)).flatMap(results);
+    for (const found of [declared, ...values.map(containerOf)])
+      if (found && (expected === 'typed' ? found === 'Array' : found !== expected))
+        throw new Error(
+          'Field ' +
+            key +
+            ' holds ' +
+            found +
+            ', but the contract needs ' +
+            (expected === 'typed' ? 'a typed array' : expected),
+        );
   }
 
   // Both names denote the same declaration, or the same undeclared host type.
@@ -704,7 +826,7 @@ export class Methods {
           ts.isExpressionStatement(s) &&
           ts.isBinaryExpression(s.expression) &&
           s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-          s.expression.left.getText() === 'this.' + key
+          isOwnField(s.expression.left, key)
         )
           return { value: s.expression.right };
     }
@@ -725,7 +847,8 @@ export class Methods {
           (!ts.isComputedPropertyName(m.name) &&
             (m.name.text !== key || (ts.isPropertyDeclaration(m) && !isStaticMember(m)))),
       ) &&
-      !!this.fieldDeclaration(cls, key)
+      !!this.fieldDeclaration(cls, key) &&
+      !this.accessor(type, key)
     );
   }
 
@@ -778,11 +901,7 @@ export class Methods {
             throw new Error('Expected an unambiguous data descriptor for ' + key);
           return ts.getJSDocType(entry);
         }
-        if (
-          !ts.isExpressionStatement(s) ||
-          !ts.isBinaryExpression(s.expression) ||
-          s.expression.left.getText() !== 'this.' + key
-        )
+        if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression) || !isOwnField(s.expression.left, key))
           continue;
         return declaredType(s);
       }
