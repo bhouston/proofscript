@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
@@ -478,5 +478,21 @@ test('contract review proposes string replacements', async () => {
     ['""', 'allowed'],
     ['"a"', 'rejected'],
     ['s', 'allowed'],
+  ]);
+});
+
+test('reports a counterexample whose string the model leaves symbolic', async () => {
+  const file = fixture(`/**
+ * @requires xs.length === 2 && xs[0] === 2 && xs[1] === 4
+ * @ensures result !== "-vip"
+ */
+export function tail(xs: readonly int[]): string {
+  return (xs.every((x) => x < x) ? "ab" : "a-vip").slice(1);
+}`);
+  writeFileSync(file, "import type { int } from '@rattlescript/core';\n" + readFileSync(file, 'utf8'));
+  const report = await verify([file], { ...budget, numericMode: 'float64' });
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { $result: expect.stringMatching(/^(<string.*>|"-vip")$/) } },
   ]);
 });
