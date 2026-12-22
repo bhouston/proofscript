@@ -1,0 +1,77 @@
+import ts from 'typescript';
+import type { CheckedFunction } from './module-scope.js';
+import { fail } from './unsupported.js';
+
+/** The array type of a parameter written without `readonly`, such as number[]. */
+function plainArray(param: ts.ParameterDeclaration): ts.ArrayTypeNode | undefined {
+  const type = param.type ?? ts.getJSDocType(param);
+  return type && ts.isArrayTypeNode(type) ? type : undefined;
+}
+
+// Lowering models the first seven and explains how to replace the other two.
+const reads = new Set(['every', 'some', 'findIndex', 'map', 'filter', 'reduce', 'entries', 'find', 'reduceRight']);
+const writes = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
+
+// Whether an assignment, ++, -- or delete changes this expression.
+function written(node: ts.Expression): boolean {
+  const { parent } = node;
+  return (
+    ts.isDeleteExpression(parent) ||
+    ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
+      (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)) ||
+    (ts.isBinaryExpression(parent) &&
+      parent.left === node &&
+      parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
+  );
+}
+
+// A parameter typed number[] is modeled exactly like readonly number[], as one
+// unchanging sequence. TypeScript does not enforce that for a mutable type, so
+// accept only uses listed here. Lowering still checks each of them, including
+// that a callee is a checked function. Its own array parameters are either
+// readonly or limited to the same uses.
+export function checkArrayReads(declaration: CheckedFunction, checker: ts.TypeChecker) {
+  for (const param of declaration.parameters) {
+    const type = plainArray(param);
+    if (!type) continue;
+    const symbol = checker.getSymbolAtLocation(param.name);
+    const name = param.name.getText();
+    const changed = (node: ts.Node): never =>
+      fail(
+        node,
+        `Array parameter ${name} is changed here, but a checked function can only read it. Build a new array with map or push instead`,
+      );
+    const visit = (node: ts.Node) => {
+      if (ts.isTypeNode(node)) return;
+      ts.forEachChild(node, visit);
+      if (!ts.isIdentifier(node)) return;
+      const use = node.parent;
+      const target = ts.isShorthandPropertyAssignment(use)
+        ? checker.getShorthandAssignmentValueSymbol(use)
+        : checker.getSymbolAtLocation(node);
+      if (target !== symbol) return;
+      if ((ts.isPropertyAccessExpression(use) || ts.isElementAccessExpression(use)) && use.expression === node) {
+        if (written(use)) changed(use);
+        if (ts.isElementAccessExpression(use) || use.name.text === 'length') return;
+        if (ts.isCallExpression(use.parent) && use.parent.expression === use) {
+          const method = use.name.text;
+          if (reads.has(method)) return;
+          if (writes.has(method)) changed(use.parent);
+          fail(
+            use.parent,
+            `Unsupported array method ${method}. Expected every, some, findIndex, map, filter or reduce`,
+          );
+        }
+      }
+      if (written(node)) changed(node);
+      if (ts.isForOfStatement(use) && use.expression === node) return;
+      if (ts.isCallExpression(use) && ts.isIdentifier(use.expression) && use.expression !== node) return;
+      fail(
+        node,
+        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, declare it as readonly ${type.getText()}`,
+      );
+    };
+    visit(declaration.body!);
+  }
+}

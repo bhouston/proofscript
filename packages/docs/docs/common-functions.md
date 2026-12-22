@@ -8,7 +8,7 @@ Use `bigint` for money. The arithmetic is exact and cannot overflow.
 
 ```js
 /**
- * @param {readonly bigint[]} cents
+ * @param {bigint[]} cents
  * @returns {bigint}
  * @requires cents.every((c) => c >= 0n)
  * @ensures notNegative: result >= 0n
@@ -32,7 +32,7 @@ The checker needs to be told what stays true of the accumulator. That is an inva
 import { invariant } from '@rattlescript/core';
 
 /**
- * @param {readonly bigint[]} cents
+ * @param {bigint[]} cents
  * @returns {bigint}
  * @requires cents.every((c) => c >= 0n)
  * @ensures notNegative: result >= 0n
@@ -52,7 +52,7 @@ Without the invariant, `notNegative` cannot be proved. `invariant` is a real imp
 
 ```js
 /**
- * @param {readonly number[]} prices
+ * @param {number[]} prices
  * @returns {number}
  * @requires prices.every((p) => p >= 0)
  * @ensures result >= 0

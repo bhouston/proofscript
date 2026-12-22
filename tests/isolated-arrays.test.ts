@@ -93,7 +93,7 @@ test('isolated array functions agree with Node on binary64 results', async () =>
   expect(report.diagnostics.map((d) => d.message)).toEqual(claims.map(() => 'Postcondition failed'));
 });
 
-test('isolated array functions keep index checks, and mutable arrays and methods stay rejected', async () => {
+test('isolated array functions keep index checks, and writes and methods stay rejected', async () => {
   const report = await verify(
     [
       fixture(`
@@ -114,7 +114,7 @@ test('isolated array functions keep index checks, and mutable arrays and methods
    * @returns {number}
    * @ensures true
    */
-  export function mutable(xs) { return xs.length; }
+  export function mutable(xs) { xs.length = 0; return 0; }
   export class Reader {
     /** @param {readonly number[]} xs
      * @returns {number}
@@ -129,8 +129,8 @@ test('isolated array functions keep index checks, and mutable arrays and methods
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
     'Array index out of bounds',
+    'Array parameter xs is changed here, but a checked function can only read it. Build a new array with map or push instead',
     'Array parameters are unsupported in float64 mode',
     'Conversion to int requires a safe integer',
-    'Expected bigint, number, boolean or string, found a mutable array. Use readonly number[] or readonly bigint[]',
   ]);
 });

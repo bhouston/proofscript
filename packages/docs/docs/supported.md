@@ -22,7 +22,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Unsupported or untyped code elsewhere | Reported, and can reject the whole file | Ignored                                                                    |
 | Calling helpers in the same file      | Yes                                     | From a function, only if the helper has a contract                         |
 | Calling imported helpers              | Yes, by named relative import           | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
-| Readonly array parameters             | Yes                                     | Only in functions, and not with `--float64`                                |
+| Array parameters                      | Yes                                     | Only in functions, and not with `--float64`                                |
 | `invariant(...)` for loops            | Yes                                     | No. Simple loops work without one                                          |
 | `--gen-tests`                         | Exported functions                      | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                               | 10 seconds                                                                 |
@@ -55,7 +55,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | `reduce`                                      | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                              |
 | Building a local array with `push`            | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                    |
 | Arrays of objects                             | Unsupported | `Array parameters need numeric, boolean or string elements`. Tracked in [#270](https://github.com/bhouston/rattlescript/issues/270). |
-| Changing an array parameter                   | Unsupported | `found a mutable array. Use readonly number[] or readonly bigint[]`.                                                                 |
+| Changing an array parameter                   | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                       |
 | `find`, `includes`, `sort` and array spread   | Unsupported | Use `findIndex` instead of `find`, and `some` instead of `includes`.                                                                 |
 | `Map` and `Set`                               | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                         |
 | Typed arrays                                  | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.           |

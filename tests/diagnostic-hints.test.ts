@@ -17,12 +17,12 @@ const fn = (param: string, ret: string, ensures: string, body: string) =>
 
 test.each([
   [
-    fn('number[]', 'number', 'result >= 0', 'return 0;'),
-    'Expected bigint, number, boolean or string, found a mutable array. Use readonly number[] or readonly bigint[]',
+    fn('number[]', 'number', 'result >= 0', 'x.push(1); return 0;'),
+    'Array parameter x is changed here, but a checked function can only read it. Build a new array with map or push instead',
   ],
   [
     fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
-    'Expected bigint, number, boolean or string, found an array. Array parameters need numeric, boolean or string elements',
+    'Expected bigint, number, boolean or string, found an array. Array parameters need numeric, boolean or string elements, in a type such as number[]',
   ],
   [fn('string', 'string', 'result.length >= 0', 'return x.toUpperCase();'), 'String method toUpperCase is unsupported'],
   [

@@ -1,3 +1,4 @@
+import { checkArrayReads } from './array-reads.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
@@ -231,6 +232,7 @@ function lowerBody(
 ) {
   const { declaration, fn, objects, returnsVoid, policy } = signature;
   const { mixed, floating: float64 } = policy;
+  checkArrayReads(declaration, checker);
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   let inContract = true;
   let inAssertion = false;
@@ -324,13 +326,9 @@ function lowerBody(
   // A scalar refinement is a named predicate. Translate it into ordinary
   // obligations so calls, local writes and returns all use the same solver.
   function obligation(type: ts.TypeNode | undefined, name: string, at: ts.Node) {
-    const array =
-      type &&
-      ts.isTypeOperatorNode(type) &&
-      type.operator === ts.SyntaxKind.ReadonlyKeyword &&
-      ts.isArrayTypeNode(type.type)
-        ? type.type
-        : undefined;
+    const inner =
+      type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
+    const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
     const numericType = numericAnnotationName(array ? array.elementType : type, checker);
     if (numericType) {
       const expr = numericRefinement(numericType, name, location(at), !!array);
@@ -1228,11 +1226,13 @@ function lowerBody(
           return [{ loc: location(arg), kind: 'var', name: arg.text }];
         }
         if (isArray(sort)) {
-          if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort)
-            fail(arg, `Expected a readonly ${sort} parameter identifier`);
-          // A specification or lemma reads the current state and keeps no reference.
-          if (mutable.has(arg.text) && !target.fn.spec && !target.fn.lemma)
-            fail(arg, 'A mutable local array cannot be passed to a function. Pass a copy made with map');
+          if (!ts.isIdentifier(arg) || scope.get(arg.text) !== sort) fail(arg, `Expected the name of a ${sort} array`);
+          // The callee reads the current state. Only an array result could keep a reference to it.
+          if (mutable.has(arg.text) && target.fn.arrayResult)
+            fail(
+              arg,
+              'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',
+            );
           return [{ loc: location(arg), kind: 'var', name: arg.text }];
         }
         return [expected(arg, scope, sort)];
@@ -1738,7 +1738,7 @@ function lowerBody(
     });
     const annotation = d.type ?? ts.getJSDocType(d);
     const sort =
-      (annotation && arraySort(annotation, checker, policy, true)) ??
+      (annotation && arraySort(annotation, checker, policy, 'local')) ??
       (values[0] ? arrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
     if (!sort) return fail(d, 'Annotate the element type of a mutable array local, for example number[]');
     const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
@@ -2079,14 +2079,15 @@ export function lower(
         let callback: string | undefined;
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
         if (node.typeParameters && !callbackContext) fail(node, 'Expected a generic step with one opaque context');
-        const array = (type: ts.TypeNode | undefined) => !!arraySort(type, checker, float64Policy);
+        const array = (type: ts.TypeNode | undefined, plain?: 'parameter') =>
+          !!arraySort(type, checker, float64Policy, plain);
         const numericPolicy = numericDefaults(
           node,
           checker,
           float64,
           forceMixed === 'arrays'
             ? !name.includes('$') &&
-                (node.parameters.some((p) => array(p.type ?? ts.getJSDocType(p))) ||
+                (node.parameters.some((p) => array(p.type ?? ts.getJSDocType(p), 'parameter')) ||
                   array(node.type ?? ts.getJSDocReturnType(node)))
             : forceMixed,
         );

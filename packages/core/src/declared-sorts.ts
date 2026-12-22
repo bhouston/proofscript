@@ -25,9 +25,7 @@ export function primitive(type: ts.Type, node: ts.Node): Sort {
     found = ts.isFunctionDeclaration(node)
       ? ', found an array. Declare array results as readonly number[]'
       : ts.isParameter(node)
-        ? name === 'Array'
-          ? ', found a mutable array. Use readonly number[] or readonly bigint[]'
-          : ', found an array. Array parameters need numeric, boolean or string elements'
+        ? ', found an array. Array parameters need numeric, boolean or string elements, in a type such as number[]'
         : ', found an array';
   return fail(node, 'Expected bigint, number, boolean or string' + found);
 }
@@ -98,24 +96,26 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
   return policy.defaultSort;
 }
 
+// `plain` also admits a type without readonly, for a local that the body can
+// change or a parameter that checkArrayReads limits to reads.
 export function arraySort(
   annotation: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
-  mutable = false,
+  plain?: 'local' | 'parameter',
 ): ArraySort | undefined {
   const array =
     annotation &&
     (ts.isTypeOperatorNode(annotation) && annotation.operator === ts.SyntaxKind.ReadonlyKeyword
       ? annotation.type
-      : mutable
+      : plain
         ? annotation
         : undefined);
   if (array && ts.isArrayTypeNode(array)) {
     const element = array.elementType;
     if (element.kind === ts.SyntaxKind.BigIntKeyword) return 'bigint[]';
-    if (!mutable && element.kind === ts.SyntaxKind.StringKeyword) return 'string[]';
-    if (!mutable && element.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean[]';
+    if (plain !== 'local' && element.kind === ts.SyntaxKind.StringKeyword) return 'string[]';
+    if (plain !== 'local' && element.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean[]';
     if (element.kind === ts.SyntaxKind.NumberKeyword || annotationSort(element, checker)) {
       const sort = declared('number', element, checker, policy);
       if (sort === 'float32') return 'float32[]';
@@ -174,7 +174,7 @@ export function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeCh
     return collection.sort;
   }
   return (
-    arraySort(annotation, checker, policy) ??
+    arraySort(annotation, checker, policy, 'parameter') ??
     declared(
       primitive(
         // A JSDoc optional parameter with a default is never undefined in the body.

@@ -165,7 +165,7 @@ test.each([
   ],
   [
     'function g(a:readonly number[]):number{return a.length;} function run():number{return g([]);}',
-    'Expected a readonly number[] parameter identifier',
+    'Expected the name of a number[] array',
   ],
   [
     'function g():{readonly x:number}{return {x:1};} function run():number{const p=g();return p.y;}',

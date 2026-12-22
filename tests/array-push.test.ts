@@ -259,7 +259,7 @@ export function f(): number {
 
 test('mutation that could be observed through another reference is rejected', async () => {
   const cases: [string, string][] = [
-    ['export function f(xs: int[]): number { xs.push(1); return 0; }', 'found a mutable array'],
+    ['export function f(xs: int[]): number { xs.push(1); return 0; }', 'Array parameter xs is changed here'],
     [
       'export function f(xs: readonly int[]): number { return xs.length; }\nexport function g(): number { const r = [1]; const s = r; r.push(2); return s.length; }',
       'A mutable local array cannot be aliased',
