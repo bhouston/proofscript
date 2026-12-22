@@ -106,7 +106,5 @@ function checkGroup(root: string, label: string, paths: string[]) {
   console.log(
     `${label} (${postconditions} postconditions): ${count}/${total} functions and methods verified (${((100 * count) / total).toFixed(1)}%), ${report.diagnostics.length} diagnostics`,
   );
-  if (report.diagnostics.length) process.exitCode = 1;
-  else if (JSON.stringify(report.verified.toSorted()) !== JSON.stringify(expected.toSorted()))
-    throw new Error('Verified declarations differ from the declarations with @ensures tags.');
+  // publish() compares every declaration with the reviewed baseline and sets the exit code.
 }

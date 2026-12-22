@@ -115,7 +115,7 @@ export function publish(root: string, paths: string[], proofs: Proof[], diagnost
   // Tagged declarations the checker currently rejects are listed with a prefix,
   // so a newly rejected one still fails the check.
   const rejected = rows
-    .filter((r) => r.status === 'UNCHECKED')
+    .filter((r) => !['VERIFIED', 'EXCLUDED', 'MISSING_CONTRACT'].includes(r.status))
     .map((r) => rejectedPrefix + r.id)
     .toSorted();
   const newlyRejected = rejected.filter((line) => !previous.includes(line));
