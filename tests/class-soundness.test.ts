@@ -30,7 +30,7 @@ const falseClaims: (Case & { message: string })[] = [
   price = 5;
 
   get total() {
-    return this.quantity * this.price;
+    return this.quantity;
   }
 
   /**
@@ -52,7 +52,7 @@ const falseClaims: (Case & { message: string })[] = [
   quantity: number = 1;
   price: number = 5;
   get total(): number {
-    return this.quantity * this.price;
+    return this.quantity;
   }
 
   /** @ensures Object.is(result, old(this.total)) */
