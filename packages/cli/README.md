@@ -1,40 +1,45 @@
 # @rattlescript/cli
 
-Write a contract in a comment on a JavaScript function, and get the exact input that breaks it. This package provides the `rts` command. For example, `truncate.js`:
+Write a contract in a comment on a JavaScript function, and get the exact input that breaks it. This package provides the `rts` command. For example, `checkout.js`:
 
 ```js
 /**
- * Shorten text to at most `max` characters.
- * @param {string} text
- * @param {NonNegativeInteger} max
- * @returns {string}
- * @ensures result.length <= max
- * @ensures text.length > max || result === text
+ * @param {bigint} price
+ * @param {bigint} coupon
+ * @param {bigint} credit
+ * @returns {bigint}
+ * @requires coupon >= 0n && coupon <= price
+ * @requires credit >= 0n && credit <= price
+ * @ensures result >= 0n
  */
-export function truncate(text, max) {
-  return text.length > max ? text.slice(0, max - 3) + '...' : text;
+export function amountDue(price, coupon, credit) {
+  return price - coupon - credit;
 }
 ```
 
 ```console
 $ npm install --save-dev @rattlescript/cli
-$ npx rts check truncate.js
-truncate.js:6:13  Postcondition failed
-  Counterexample  text = "\uffff", max = 0, $result = "..."
+$ npx rts check checkout.js
+checkout.js:8:13  Postcondition failed
+  8 |  * @ensures result >= 0n
+    |             ^
+  Counterexample  price = 1, coupon = 1, credit = 1, $result = -1
 0 verified, 1 diagnostics
 ```
 
-RattleScript found a one-character string and a limit of 0 that produce three characters. (`\uffff` is an arbitrary character, and the solver may pick a different failing input on your machine.) The same bug turns `truncate('hello', 2)` into `'hell...'`, because `slice(0, -1)` counts from the end. Handle small limits first:
+`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. Stop at zero instead:
 
 ```js
-if (max < 3) return text.slice(0, max);
-return text.length > max ? text.slice(0, max - 3) + '...' : text;
+export function amountDue(price, coupon, credit) {
+  const due = price - coupon - credit;
+  return due > 0n ? due : 0n;
+}
 ```
 
 ```console
-$ npx rts check truncate.js
-✓ truncate
-  0 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
+$ npx rts check checkout.js
+✓ amountDue
+  2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
 ```
 
@@ -45,10 +50,12 @@ RattleScript is an **experimental** static verifier for a subset of JavaScript a
 ## Commands
 
 ```sh
-npx rts check file.js             # check a .js, .ts or .rts file
-npx rts check --isolated file.js  # check only the annotated functions in an existing .js file
-npx rts check --json file.js      # print the report as JSON
-npx rts build file.rts            # verify a .rts module, then write JavaScript and .d.ts files to build/
+npx rts check file.js                  # check a .js, .ts or .rts file
+npx rts check --isolated file.js       # check only the annotated functions in an existing .js file
+npx rts check --watch file.js          # check again whenever a file changes
+npx rts check --format github file.js  # also annotate failures in GitHub Actions
+npx rts check --json file.js           # print the report as JSON
+npx rts build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files to build/
 ```
 
 The exit code is 0 when everything passes, 1 for a failed, unsupported or inconclusive check, and 2 for a usage or configuration error. `build` writes nothing if a check fails.

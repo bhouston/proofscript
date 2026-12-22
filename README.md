@@ -3,41 +3,46 @@
 [![Tests](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Write a contract in a comment on a JavaScript function, and get the exact input that breaks it. For example, `truncate.js`:
+Write a contract in a comment on a JavaScript function, and get the exact input that breaks it. For example, `checkout.js`:
 
 ```js
 /**
- * Shorten text to at most `max` characters.
- * @param {string} text
- * @param {NonNegativeInteger} max
- * @returns {string}
- * @ensures result.length <= max
- * @ensures text.length > max || result === text
+ * @param {bigint} price
+ * @param {bigint} coupon
+ * @param {bigint} credit
+ * @returns {bigint}
+ * @requires coupon >= 0n && coupon <= price
+ * @requires credit >= 0n && credit <= price
+ * @ensures result >= 0n
  */
-export function truncate(text, max) {
-  return text.length > max ? text.slice(0, max - 3) + '...' : text;
+export function amountDue(price, coupon, credit) {
+  return price - coupon - credit;
 }
 ```
 
 ```console
 $ npm install --save-dev @rattlescript/cli
-$ npx rts check truncate.js
-truncate.js:6:13  Postcondition failed
-  Counterexample  text = "\uffff", max = 0, $result = "..."
+$ npx rts check checkout.js
+checkout.js:8:13  Postcondition failed
+  8 |  * @ensures result >= 0n
+    |             ^
+  Counterexample  price = 1, coupon = 1, credit = 1, $result = -1
 0 verified, 1 diagnostics
 ```
 
-RattleScript found a one-character string and a limit of 0 that produce three characters. (`\uffff` is an arbitrary character, and the solver may pick a different failing input on your machine.) The same bug turns `truncate('hello', 2)` into `'hell...'`, because `slice(0, -1)` counts from the end. Handle small limits first:
+`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. Stop at zero instead:
 
 ```js
-if (max < 3) return text.slice(0, max);
-return text.length > max ? text.slice(0, max - 3) + '...' : text;
+export function amountDue(price, coupon, credit) {
+  const due = price - coupon - credit;
+  return due > 0n ? due : 0n;
+}
 ```
 
 ```console
-$ npx rts check truncate.js
-✓ truncate
-  0 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
+$ npx rts check checkout.js
+✓ amountDue
+  2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
 ```
 
@@ -48,7 +53,7 @@ RattleScript is an **experimental** static verifier for a subset of JavaScript a
 ## How it differs from tests and types
 
 - **Tests** run your code on the inputs you thought of. RattleScript considers every input the contract permits, within its [model of JavaScript](packages/docs/docs/verification.md). Tests run the code you ship, so keep them.
-- **TypeScript types** describe the shape of values. The buggy `truncate` passes strict type checking. A contract can relate values to each other, such as `result.length <= max`.
+- **TypeScript types** describe the shape of values. The buggy `amountDue` passes strict type checking. A contract can describe the values themselves, such as `result >= 0n` or `coupon <= price`.
 
 A contract is also shorter than most implementations. When an AI agent writes the function, you can review the contract and let the checker look for inputs that break it. See [using RattleScript with AI agents](packages/docs/docs/ai-agents.md).
 
@@ -76,20 +81,24 @@ export function discount(price: bigint, coupon: bigint): bigint {
 
 Plain `number` means a real JavaScript number, including fractions, NaN and infinities. Use [`int`](packages/docs/docs/numbers.md) for safe integers. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even when a function has no `@ensures`.
 
-In an existing JavaScript file, `npx rts check --isolated file.js` checks only the functions that carry contracts. Failed checks exit with code 1, so the command works in CI. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
+In an existing JavaScript file, `npx rts check --isolated file.js` checks only the functions that carry contracts. Add `--watch` to check again whenever a file changes. Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
 
 ## Or write a `.rts` module
 
-RattleScript modules put the clauses in the syntax. `npx rts build truncate.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file with the clauses removed. It writes nothing if a check fails.
+RattleScript modules put the clauses in the syntax. `npx rts build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file with the clauses removed. It writes nothing if a check fails.
 
 ```ts
-export function truncate(text: string, max: int): string
-  requires max >= 0;
-  ensures result.length <= max;
-  ensures text.length > max || result === text;
+export function amountDue(
+  price: bigint,
+  coupon: bigint,
+  credit: bigint,
+): bigint
+  requires coupon >= 0n && coupon <= price;
+  requires credit >= 0n && credit <= price;
+  ensures result >= 0n;
 {
-  if (max < 3) return text.slice(0, max);
-  return text.length > max ? text.slice(0, max - 3) + '...' : text;
+  const due = price - coupon - credit;
+  return due > 0n ? due : 0n;
 }
 ```
 
@@ -105,7 +114,7 @@ Callers outside the module are not checked unless you turn on [runtime validatio
 
 ## What "verified" means
 
-It means the solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust). It does not mean the contract says everything you want. A `truncate` that returned `''` for every long string would satisfy both guarantees above.
+It means the solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust). It does not mean the contract says everything you want. An `amountDue` that always returned `0n` would pass the contract above. Adding `@ensures coupon + credit > price || result === price - coupon - credit` rules that out.
 
 You are trusting RattleScript's translation of your code, Z3, any library contracts used, the JavaScript emitter for `.rts` files, and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
 

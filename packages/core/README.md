@@ -6,19 +6,20 @@ Check contracts on JavaScript and TypeScript functions from Node.js, and get the
 npm install --save-dev @rattlescript/core
 ```
 
-Save this as `truncate.js`:
+Save this as `checkout.js`:
 
 ```js
 /**
- * Shorten text to at most `max` characters.
- * @param {string} text
- * @param {NonNegativeInteger} max
- * @returns {string}
- * @ensures result.length <= max
- * @ensures text.length > max || result === text
+ * @param {bigint} price
+ * @param {bigint} coupon
+ * @param {bigint} credit
+ * @returns {bigint}
+ * @requires coupon >= 0n && coupon <= price
+ * @requires credit >= 0n && credit <= price
+ * @ensures result >= 0n
  */
-export function truncate(text, max) {
-  return text.length > max ? text.slice(0, max - 3) + '...' : text;
+export function amountDue(price, coupon, credit) {
+  return price - coupon - credit;
 }
 ```
 
@@ -27,7 +28,7 @@ Then run this from a `.mjs` file in the same folder:
 ```js
 import { verify } from '@rattlescript/core';
 
-const report = await verify(['truncate.js']);
+const report = await verify(['checkout.js']);
 console.log(report.verified);
 for (const { line, message, counterexample } of report.diagnostics) {
   console.log(line, message, counterexample);
@@ -36,10 +37,17 @@ for (const { line, message, counterexample } of report.diagnostics) {
 
 ```console
 []
-6 Postcondition failed { text: '"\\uffffa\\ufffea"', max: '1', '$result': '"\\uffffa..."' }
+8 Postcondition failed { price: '1', coupon: '1', credit: '1', '$result': '-1' }
 ```
 
-The limit is smaller than the three dots, so the result is too long. The solver may pick a different failing input on your machine. Adding `if (max < 3) return text.slice(0, max);` as the first line fixes it, and `report.verified` becomes `['truncate']`.
+The coupon and the credit are each valid alone, but together they exceed the price. Replace the function with this and `report.verified` becomes `['amountDue']`:
+
+```js
+export function amountDue(price, coupon, credit) {
+  const due = price - coupon - credit;
+  return due > 0n ? due : 0n;
+}
+```
 
 ## What is in the package
 
