@@ -320,7 +320,7 @@ describe('unreadable contracts are errors', () => {
     ['a tag after the declaration', `${typed('@ensures true')} /** @requires x > 0n */`],
     [
       'a tag after the declaration before',
-      `export declare function other(): void; /** @requires x > 0n */\n${typed('')}`,
+      `export declare function other(): void; /** @requires x > 0n */\nexport declare function half(x: bigint): bigint;`,
     ],
     ['a numeric type after the declaration', `${typed('@ensures true')} /** @param {int} x */`],
     ['a numeric type in a detached comment', `;/** @param {int} x */\n${typed('@ensures true')}`],
@@ -357,6 +357,11 @@ describe('unreadable contracts are errors', () => {
     ['does not fit', '\n/** @type {int[]} */\nreadonly n: number', "not assignable to type 'never'"],
     ['differs from a numeric type', '\n/** @type {int} */\nreadonly n: uint8', "not assignable to type 'never'"],
     ['is not attached to it', ' /** @type {int} */ readonly n: number', "not assignable to type 'never'"],
+    [
+      'comes twice',
+      '\n/** @type {int} */\nreadonly n: number; /** @type {uint8} */\n',
+      "not assignable to type 'never'",
+    ],
     ['comes after it', '\nreadonly n: number; /** @type {int} */\n', "not assignable to type 'never'"],
     ['fits', '\n/** @type {int} */\nreadonly n: number', 'Conversion to int'],
   ])('a record field whose tag %s', async (_, field, message) => {
