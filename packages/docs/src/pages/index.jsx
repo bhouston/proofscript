@@ -184,7 +184,10 @@ export default function Home() {
               <h3>
                 <Link to="/docs/case-studies/checkout">Checkout: money that has to add up</Link>
               </h3>
-              <p>Contracts for the small pricing functions where an edge case costs real money.</p>
+              <p>
+                Five short functions, each with a bug we planted and unit tests that pass. The solver finds an input
+                that breaks each one, such as a one-cent bill split into two shares of zero.
+              </p>
             </div>
           </div>
         </section>
