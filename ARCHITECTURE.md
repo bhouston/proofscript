@@ -1,0 +1,192 @@
+# Architecture
+
+RattleScript turns a function and its contract into logical formulas, then asks [Z3](https://github.com/Z3Prover/z3) for an input that breaks the contract. If Z3 shows that no such input exists, the function is reported as verified.
+
+This document is for people about to read or change `packages/core/src`. For what a successful check means to a user, see [How verification works](packages/docs/docs/verification.md).
+
+## The packages
+
+| Path                                   | Contents                                                               |
+| -------------------------------------- | ---------------------------------------------------------------------- |
+| [packages/core](packages/core/src)     | The verifier, the `.rts` compiler and the contract packs               |
+| [packages/cli](packages/cli/src)       | The `rts` command. It parses options, calls core and prints the report |
+| [packages/docs](packages/docs/docs)    | The documentation site                                                 |
+| [packages/three](packages/three)       | A private package that checks a contract-annotated fork of Three.js    |
+| [examples](examples), [tests](tests)   | Programs to try, and the test suite for core and CLI                   |
+| [scripts](scripts), [studies](studies) | Self-verification, package checks, latency and library studies         |
+| [submodules/three.js](submodules)      | The Three.js fork. Some tests read it, so initialise it before testing |
+
+## Follow one function through the code
+
+Save this as `clamp.js`. The author forgot the case `x > high`.
+
+```js
+/**
+ * @param {bigint} x
+ * @param {bigint} low
+ * @param {bigint} high
+ * @returns {bigint}
+ * @requires low <= high
+ * @ensures inRange: low <= result && result <= high
+ */
+export function clamp(x, low, high) {
+  if (x < low) return low;
+  return x;
+}
+```
+
+```console
+$ pnpm rts check clamp.js
+clamp.js:7:22  Postcondition failed [inRange]
+  Counterexample  x = 1, low = 0, high = 0, $result = 1
+0 verified, 1 diagnostics
+```
+
+Here is how the source becomes that diagnostic. Every step is driven by `analyze` in [verify.ts](packages/core/src/verify.ts), which all the public entry points except the separate protocol and interval checkers call.
+
+### 1. Rewrite contracts as calls
+
+`annotate` in [jsdoc.ts](packages/core/src/jsdoc.ts) finds the contract tags and inserts equivalent marker calls at the start of the function body. Reformatted for reading, the text given to TypeScript is:
+
+```js
+export function clamp(x, low, high) {
+  __rattlescript_js_requires(low <= high);
+  __rattlescript_js_ensures(
+    /** @param {ReturnType<typeof clamp>} result */ (result) => low <= result && result <= high,
+  );
+  if (x < low) return low;
+  return x;
+}
+```
+
+The real insertion is on one line and the original comment stays in place. An import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
+
+Two other rewriters produce the same `Parsed` shape. `parse` in [syntax.ts](packages/core/src/syntax.ts) handles the clauses in `.rts` files. `isolate` in [isolated.ts](packages/core/src/isolated.ts) handles class methods and `--isolated` checks. TypeScript files that call `requires` and `ensures` directly need no rewriting.
+
+### 2. Type check
+
+`analyze` serves the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error. Files connected by relative imports are checked together as a group.
+
+### 3. Lower to the intermediate representation
+
+`lower` in [frontend.ts](packages/core/src/frontend.ts) first collects every function signature, then `lowerBody` translates each body to the small language in [ir.ts](packages/core/src/ir.ts). For `clamp`, without source locations and with expressions abbreviated:
+
+```text
+name:     clamp
+params:   x: bigint, low: bigint, high: bigint
+requires: low <= high
+ensures:  result => low <= result && result <= high
+body:     if (x < low) return low
+          return x
+```
+
+The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, which reports the function as unsupported. The checker never skips a construct inside a function and then reports that function as verified.
+
+### 4. Execute symbolically
+
+`solve` in [engine.ts](packages/core/src/engine.ts) orders functions so that callees come first ([call-groups.ts](packages/core/src/call-groups.ts)), then creates an `Execution` for each one. `Execution.check` replaces the parameters with symbols, and `invoke` walks both sides of every branch, recording assumptions and queries. A query is a formula describing a violation. For `clamp` there are three:
+
+| Query                       | Question for Z3                                                       | Answer  |
+| --------------------------- | --------------------------------------------------------------------- | ------- |
+| Unsatisfiable preconditions | Can `low <= high` hold at all?                                        | `sat`   |
+| Missing return              | Can execution reach the end of the body without returning?            | `unsat` |
+| Postcondition failed        | Can a permitted input return a value outside `low <= result <= high`? | `sat`   |
+
+The first query is the only kind that should be satisfiable. It rejects contracts that no input can meet. Run `pnpm rts check --trace-solver clamp.js` to see each attempt as JSON on stderr.
+
+At a call, the caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. A loop is checked through its invariant and a decreasing measure. The engine checks any guessed loop invariant like one the user wrote and drops those it cannot prove.
+
+### 5. Ask Z3
+
+`Execution.check` sends the queries in order and stops at the first one that fails, so each function produces at most one solver diagnostic per run. The answers mean:
+
+- `unsat` on a violation: no permitted input causes it, within the model.
+- `sat` on a violation: the model is a counterexample. `display` prints its values.
+- `unknown`: the check fails with `Inconclusive solver result`. A timeout is never treated as a proof. The engine first retries some queries, sometimes with extra restrictions that can find a counterexample but cannot establish a proof.
+
+### 6. Report
+
+The failing formula has the location of the `ensures` expression in the rewritten text, on the function's line. `analyze` passes it through `original`, giving `clamp.js:7:22` and `[inRange]`. [cli-shared.ts](packages/cli/src/cli-shared.ts) prints the report and sets the exit code to 1.
+
+For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in [emit.ts](packages/core/src/emit.ts) erases contracts and proof-only code from the `.rts` module and prints JavaScript and declarations. With `--checked-exports`, `guardExports` in [guards.ts](packages/core/src/guards.ts) adds runtime checks on exported functions.
+
+## Module groups
+
+`packages/core/src` is one flat folder. The files fall into these groups.
+
+| Group                       | Files                                                                                                                                                                                                              | Role                                                                                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public API                  | `index`, `verify`, `annotations`                                                                                                                                                                                   | Entry points, the pipeline and the marker functions users import                                                                             |
+| Contract syntax             | `syntax`, `jsdoc`, `contract-expression`, `jsdoc-numeric`, `numeric-limits`, `proof-imports`                                                                                                                       | Turn `.rts` clauses and JSDoc tags into typed calls and keep the position map                                                                |
+| Lowering                    | `frontend`, `module-scope`, `declared-sorts`, `loop-inference`, `unsupported`, `ir`, `scalar`, `records`, `callback-context`, `numeric-refinement`                                                                 | Translate typed TypeScript syntax into the intermediate representation                                                                       |
+| Solving                     | `engine`, `float64`, `strings`, `regex`, `bytes`, `error-budget`, `call-groups`                                                                                                                                    | Symbolic execution and the Z3 encodings of numbers, strings and buffers                                                                      |
+| Evidence and reuse          | `certificates`, `premises`, `assumptions`, `incremental`                                                                                                                                                           | Linear certificates, the facts each proof used, trusted declarations and proof reuse in a session                                            |
+| Library contracts           | `library`, `external` and the [contract packs](packages/core/contracts)                                                                                                                                            | Load and validate the `.d.ts` models of external APIs                                                                                        |
+| Classes and isolated checks | `isolated`, `methods`, `mutation`, `accessors`, `ts-classes`, `field-access`, `alias`, `scratch`, `null-guard`, `component-switch`, `notifications`, `string-tokens`, `matrix`, `object-arrays`, `array-stability` | Rewrite a method into a plain function over the fields it uses, including writes and possible aliases. The result goes back through lowering |
+| Isolated data layouts       | `buffers`, `sequence`, `range-list`, `strided-store`, `bitwise`, `bounded-integers`, `array-reductions`                                                                                                            | Specialised rewriters for particular loops and storage layouts, chosen in `isolated`                                                         |
+| Output                      | `emit`, `guards`, `regression`, `method-replay`, `review`, `properties`                                                                                                                                            | Compiled modules, runtime guards, generated regression tests, contract review and property suggestions                                       |
+| Separate checkers           | `async`, `cleanup`, `bounds`, `typed-view`                                                                                                                                                                         | Self-contained APIs that do not use the pipeline above                                                                                       |
+| Checked helpers             | `verified-*.js`                                                                                                                                                                                                    | Small production helpers whose contracts RattleScript checks in CI                                                                           |
+
+Two files hold most of the logic. In `frontend.ts`, start at `lower` near the end, then read `statement` and `expression` inside `lowerBody`. Its neighbours check top-level declarations and imports (`module-scope.ts`), map type annotations to IR sorts (`declared-sorts.ts`) and guess loop bounds and invariants (`loop-inference.ts`). In `engine.ts`, start at `solve` near the end, then read `check`, `invoke`, `block` and `expr` in `Execution`.
+
+A class in an ordinary module takes a second pass. The first pass skips it, then `analyze` calls itself with isolated checking for the files that contain contract classes. `classesAsJavaScript` first converts TypeScript classes to JavaScript with JSDoc types.
+
+## What is trusted
+
+RattleScript has no verified backend and no proof that its translation is correct. A bug in any of the following can produce a wrong "verified".
+
+- **Translation to formulas.** The TypeScript parser and type checker, every rewriter in the contract syntax and isolated groups, the frontend and the engine, including its models of numbers, strings, regular expressions and arrays.
+- **Z3.** With `--require-certificates`, [certificates.ts](packages/core/src/certificates.ts) also checks a linear arithmetic certificate for each `unsat` answer and rejects the function if there is none. The translation, the certificate checker and `sat` answers remain trusted.
+- **Contract packs.** The verifier assumes that the declarations describe the real library.
+- **Proof reuse.** A verification session trusts the comparison in [incremental.ts](packages/core/src/incremental.ts) when it reuses a result.
+- **Output and runtime.** For `rts build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.
+- **Callers.** Unchecked code must pass values that meet the declared types and preconditions.
+
+The following can be wrong without making a false proof: guessed loop invariants, which the engine must prove, suggested properties, which the verifier checks, and the display of counterexamples.
+
+`pnpm check:core` checks the contracts of the `verified-*.js` helpers with RattleScript itself. That covers a few arithmetic functions, not the pipeline. [CONTRIBUTING.md](CONTRIBUTING.md#self-verification) explains its limits.
+
+## Where to make a change
+
+### Accept a new syntax form
+
+1. Prefer an existing IR form. A plain block, for example, becomes `if (true)` in `statement`, and `for` loops share the lowering of `while`. Such a change stays in `lowerBody` in `frontend.ts`.
+2. If the meaning is new, add a kind to `Expr` or `Stmt` in `ir.ts`, then evaluate it in `Execution.expr` or `Execution.block`. Push a query for every way it can fail at runtime.
+3. If the new kind contains other expressions, visit them in `dependencies` in `engine.ts`. That traversal finds the callees of a function. A call it misses is not checked for a verified callee, and the compiler will not warn you.
+4. Consider `predicate` in `guards.ts` and `render` in `regression.ts`. They print contracts as JavaScript and return `undefined` for kinds they do not handle.
+5. Isolated checks rewrite methods before lowering. A form supported in functions may still be rejected in `mutation.ts` or another rewriter.
+
+Add a program that verifies, a wrong program that must fail, and a neighbouring form that stays unsupported.
+
+### Add a contract pack or declaration
+
+1. Edit `packages/core/contracts/<pack>/index.d.ts`. Fields, ranges, reads and methods with `@requires` and `@ensures` need no TypeScript changes. The [pack guide](packages/core/contracts/README.md) describes the format, and `loadLibraries` in `library.ts` rejects declarations it cannot model.
+2. An `@intrinsic` has its meaning in the verifier. Extend `validIntrinsic` in `library.ts`, the lowering in `frontend.ts` and the model in `engine.ts` or `float64.ts`.
+3. A new bundled pack needs its name in `contractPath` and `contractPack` in `library.ts`, and in the CLI help. A pack that is not bundled needs none of this. Pass its path to `--contracts`.
+4. Link the upstream specification. Test boundary values and a call that must be rejected, and compare with the real API in Node when you can. See `es-coverage`, `node-coverage` and `dom-coverage` in [tests](tests).
+
+### Add or improve a diagnostic
+
+- Unsupported syntax in a function: call `fail(node, message)` in `frontend.ts`. It never returns.
+- A failed runtime condition: push a query with `loc`, `message` and the violating `formula` in `engine.ts`.
+- An unsupported IR shape in the engine: throw its `Unsupported` with a location.
+- A contract tag problem: return a `Diagnostic` from `jsdoc.ts` or `syntax.ts`. Isolated rewriters use the `error` callback or throw an `Error`.
+
+Say what was found and what to write instead. Report the position in the text you were given, and `analyze` maps it back. Exact messages are asserted in [diagnostic-hints.test.ts](tests/diagnostic-hints.test.ts) and other tests, so search for the old text before changing it.
+
+## Tests
+
+Vitest runs the files in [tests](tests) and [packages/three/tests](packages/three/tests). Most are named after a feature or a source module, write short programs to a temporary folder and call `verify` from source. Some tests import `@rattlescript/core` by name, which resolves to `dist`, so build first. Useful groups:
+
+| Files                                                          | What they check                                                                   |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `examples`, `platform`, `native`                               | The programs in [examples](examples), including the ones that must fail           |
+| `diagnostic-hints`, `*-boundaries`, `*-validation`             | Rejected input and exact messages                                                 |
+| `adversarial-*`                                                | Deliberately wrong programs. Each must be rejected, and Node confirms it is wrong |
+| `differential`, `generated-differential`, `runtime`            | Agreement between verified programs or the IR and real execution in Node          |
+| `certificates`, `proof-replay`, `evidence`, `proof-boundaries` | Certificates, replay and the recorded inputs to a proof                           |
+| `self-*`, `core-contracts`, `core-certificate-contracts`       | Runtime behaviour and mutations of the `verified-*.js` helpers                    |
+| `packages/three/tests`                                         | Three.js reports and suggesters                                                   |
+
+Solver budgets are wall-clock time. On a busy machine a test can fail with `Inconclusive solver result` and pass when rerun alone ([#308](https://github.com/bhouston/rattlescript/issues/308)). Run single files while you work. CI also builds the examples, checks the helpers and the Three.js fork, and installs the packed packages in an empty project.
