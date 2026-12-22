@@ -4,7 +4,7 @@ We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a
 
 ## Summary
 
-RattleScript verifies **515 of 3,909 eligible declarations (13.2%)**. This includes 369 of 556 math functions and methods (66.4%), 113 of 3,241 functions and methods outside math (3.5%) and 33 of 383 accessors. Constructors and static members are excluded from the 3,909. An earlier count of 635 included 120 declarations that verified only because the checker assumed too much about classes: that getters were stored fields, and that no code replaced a method. It now rejects classes where it cannot confirm that. All 120 are outside the math functions. Sections below that describe those classes record results from before that change.
+RattleScript verifies **515 of 3,909 eligible declarations (13.2%)**. This includes 369 of 556 math functions and methods (66.4%), 113 of 3,241 functions and methods outside math (3.5%) and 33 of 383 accessors. Constructors and static members are excluded from the 3,909.
 
 These numbers depend on the following:
 
@@ -53,101 +53,6 @@ Observations that are not defects: layer 31 has two numeric representations (sol
 
 Run `pnpm check:three` with the pinned submodule. Open `coverage/three/index.html` to search for a declaration, filter by status or kind, expand directories and files, and follow links to exact source lines. CI publishes it in the `three-coverage` artifact alongside `results.json` (IDs, diagnostics and counts) and `changes.md` (gains and regressions).
 
-### Coverage by pull request
-
-Eight comment-only changes added 98 declarations to the previous 537, before the soundness fixes that removed 120. The inventory still has 3,274 eligible declarations without a substantive contract. Coverage counts each method once regardless of complexity. In particular, 47 of the new proofs pin a cache policy to a Boolean value. A policy proof does not establish the correctness of the generated shader.
-
-| Three.js change                                                                | New declarations | What the checks cover                                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------------ | ---------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Math #387](https://github.com/bhouston/three.js/pull/387)                     |                4 | Four branches of quaternion extraction, triangle plane construction and two vector angle formulas. The contracts assume valid square-root arguments and exclude NaN angle quotients for nonzero denominators. The extreme-scale angle failure remains reproducible. |
-| [Nodes #388](https://github.com/bhouston/three.js/pull/388)                    |               65 | Cache policies, parameter and node identifiers, shader names, access modes, atomic state and related settings.                                                                                                                                                      |
-| [State changes #389](https://github.com/bhouston/three.js/pull/389)            |               12 | Loader configuration and preservation of unrelated paths, uniform naming, playback completion, inspector state, scissor state and two descriptor resets.                                                                                                            |
-| [Shader lines and buffers #390](https://github.com/bhouston/three.js/pull/390) |                2 | Empty lines are filtered while whitespace-only lines are retained. The default buffer update requests an upload.                                                                                                                                                    |
-| [Earcut #391](https://github.com/bhouston/three.js/pull/391)                   |                3 | Binary64 triangle predicates, first-vertex exclusion and the sign helper in the vendored source. Triangulation as a whole remains unchecked.                                                                                                                        |
-| [Canvas and renderer #392](https://github.com/bhouston/three.js/pull/392)      |                7 | Viewport and scissor copies, target identity, pixel ratio and logical and physical sizes.                                                                                                                                                                           |
-| [Buffer node #393](https://github.com/bhouston/three.js/pull/393)              |                1 | Clearing a writable array leaves zero update ranges.                                                                                                                                                                                                                |
-| [Base policies #394](https://github.com/bhouston/three.js/pull/394)            |                4 | Three NodeBuilder fallback methods and Backend.hasCompatibility return false. These checks apply only to the base implementations.                                                                                                                                  |
-
-**Documentation correction.** The base `Node.getHash()` documentation previously named `uuid`, but the implementation returns the numeric `id`. Calling the method on a new node confirmed the mismatch. #388 corrects the description and checks the result. Derived nodes can override the method.
-
-### Verifier support needed
-
-The following issues record counts from the annotated fork. Counts include overlapping candidates, so they cannot be added to estimate a coverage gain. Large groups are based on syntax in the missing-contract inventory at c414b7c. The individual issues identify reproduced examples and additional dependencies. Smaller groups give lower bounds. The isolation scan for #231 and #250 recorded the first diagnostic per declaration for 3,286 missing contracts after #387 through #391. It used a temporary postcondition in memory. Passing that step still leaves type checking and proof obligations. Six of the eight examples in #235 and all six in #236 already have proofs that could be strengthened or simplified.
-
-| RattleScript issue                                                                                     | Declarations affected |
-| ------------------------------------------------------------------------------------------------------ | --------------------: |
-| [#243 Superclass calls](https://github.com/bhouston/rattlescript/issues/243)                           |                   304 |
-| [#250 Resolution of JSDoc receiver types](https://github.com/bhouston/rattlescript/issues/250)         |                   125 |
-| [#231 Unrelated numeric type shadowing](https://github.com/bhouston/rattlescript/issues/231)           |                   113 |
-| [#245 Null and undefined writes](https://github.com/bhouston/rattlescript/issues/245)                  |                    73 |
-| [#244 Delegated calls from void methods](https://github.com/bhouston/rattlescript/issues/244)          |                    69 |
-| [#228 Boolean fields and accessors](https://github.com/bhouston/rattlescript/issues/228)               |                    31 |
-| [#240 Reference assignment and identity](https://github.com/bhouston/rattlescript/issues/240)          |                    27 |
-| [#246 String returns, literals and unions](https://github.com/bhouston/rattlescript/issues/246)        |                    27 |
-| [#241 Default vector targets](https://github.com/bhouston/rattlescript/issues/241)                     |                    11 |
-| [#227 Conditional version increments](https://github.com/bhouston/rattlescript/issues/227)             |                     9 |
-| [#235 Binary64 solver timeouts](https://github.com/bhouston/rattlescript/issues/235)                   |                     8 |
-| [#236 Pre-state expressions in preconditions](https://github.com/bhouston/rattlescript/issues/236)     |                     6 |
-| [#242 Imported numeric constants](https://github.com/bhouston/rattlescript/issues/242)                 |                     4 |
-| [#251 Numeric annotations on range arrays](https://github.com/bhouston/rattlescript/issues/251)        |                     4 |
-| [#229 Nested getter reads](https://github.com/bhouston/rattlescript/issues/229)                        |                     3 |
-| [#233 Fixed matrix column offsets](https://github.com/bhouston/rattlescript/issues/233)                |                     3 |
-| [#249 Template substitutions in diagnostic paths](https://github.com/bhouston/rattlescript/issues/249) |                     3 |
-| [#230 Loop clauses in JSDoc](https://github.com/bhouston/rattlescript/issues/230)                      |                     2 |
-| [#232 Conditional scratch writes](https://github.com/bhouston/rattlescript/issues/232)                 |                     2 |
-| [#234 Void buffer writes](https://github.com/bhouston/rattlescript/issues/234)                         |                     2 |
-| [#239 Object array arguments](https://github.com/bhouston/rattlescript/issues/239)                     |                     2 |
-| [#247 Matrix arguments to top-level functions](https://github.com/bhouston/rattlescript/issues/247)    |                     2 |
-| [#177 Read-only record parameters](https://github.com/bhouston/rattlescript/issues/177)                |                     2 |
-| [#248 Dependent scalar defaults](https://github.com/bhouston/rattlescript/issues/248)                  |                     1 |
-| [#252 Upper bounds on Math.exp](https://github.com/bhouston/rattlescript/issues/252)                   |                     1 |
-
-### Broader JSDoc coverage
-
-[Three.js PR #386](https://github.com/bhouston/three.js/pull/386) adds 19 verified declarations across 27 comment-only file changes. All 518 previously verified declarations retain proofs. Ten scalar stores on `BufferAttribute` and `InterleavedBufferAttribute` now cover any complete row in stable, unnormalized Float64Array storage. The contracts cover the selected cell and preservation of every other cell. This replaces checks at fixed offsets. Switching the destination component in temporary copies failed verification.
-
-| New declarations                                                                                         | Count | Scope                                                                                                                                                   |
-| -------------------------------------------------------------------------------------------------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Line3` closest point and parameter, `Plane.setFromCoplanarPoints`, `Matrix4.makeRotationFromQuaternion` |     4 | Binary64 formulas with private scratch vectors and trusted fixed zero and unit vectors. See the endpoint projection limits below.                       |
-| `hue2rgb`                                                                                                |     1 | The two constant intervals within one hue turn. Wraparound and the sloped intervals remain unverified.                                                  |
-| Node methods, backend policies and `Object3D.intersectsFrustum`                                          |    14 | Return values of individual implementations, including cache policy, parameter identity and vertical axis conventions. No claims about rendered output. |
-
-Additional guarantees check original bounds and in-range values in vector and box clamps, the pole limits of `Spherical.makeSafe`, aligned buffer sizes, unit light intensity, film dimensions and timer conversions. Two independent clamp mutations failed even after the formula clauses were removed. The runtime regressions below cover [endpoint projection](#endpoint-projection-at-extreme-scales) and [flat time tangents](#flat-time-tangents-in-bézier-interpolation).
-
-### Numeric types across the fork
-
-[The wider migration](https://github.com/bhouston/three.js/pull/385) raised coverage from 488 to **518 of 3,909 eligible declarations (13.3%)**, with no lost proofs. The inventory includes 3,391 eligible declarations without a substantive contract and 811 exclusions. All changes in the 295 Three.js files were confined to comments.
-
-| Newly verified declarations                                                     | Gain |
-| ------------------------------------------------------------------------------- | ---: |
-| Euler and Quaternion component getters, Vector2 and Vector4 dimension accessors |   15 |
-| Material and MeshPhysicalMaterial getters                                       |    9 |
-| BufferAttribute, InterleavedBuffer and UniformsGroup usage setters              |    3 |
-| Renderer sample count, clear alpha and NumberNodeUniform value                  |    3 |
-
-Across `src`, all 2,227 previous standalone `{number}` annotations on `@param`, `@return`, `@returns` and `@type` now use explicit numeric types. This count excludes compound types such as unions and arrays. A type alone does not verify a declaration. The isolated checks still need contracts and rely on the documented input and field assumptions. The checker rejected temporary mutations that swapped component reads, incremented usage values, returned the wrong material property or inverted clear alpha.
-
-### Initial numeric JSDoc coverage
-
-[The numeric annotations](https://github.com/bhouston/three.js/pull/384) bring the total to **488 of 3,909 eligible declarations (12.5%)**, up 12 with no lost proofs. Of 4,720 inventory entries, 3,421 lack a substantive contract and 811 are excluded. All 14 changed source files retain the same executable code.
-
-The new proofs check the sign of the instance ID comparator for nonnegative safe integers, loop settings for the three supported animation modes, clear depth in [0, 1], byte-valued clear stencil inputs, five audio getters and three node getters. These are input assumptions. The proofs do not establish that callers always satisfy them. Reversing the ID comparison, storing repetitions as the loop mode or inverting clear depth each failed verification.
-
-Six existing proofs now cover `setXY`, `setXYZ` and `setXYZW` on both `BufferAttribute` and `InterleavedBufferAttribute` for any valid complete row in stable, unnormalized Float64Array storage. The layout must fit the requested components within the stride. Each proof checks the returned object, the written components and preservation of every other cell. Writing y into z failed both `setXYZ` checks. Float32 storage and normalized conversions remain outside these proofs.
-
-### Previous coverage
-
-[Box contracts](https://github.com/bhouston/three.js/pull/382) and [the expanded annotation set](https://github.com/bhouston/three.js/pull/383) added **46 direct proofs across 28 files** with no lost proofs and no changes to executable Three.js code. At 2ee7771, 476 of 3,909 eligible declarations verify (12.2%). Of 4,720 inventory entries, 3,433 lack a substantive contract and 811 are excluded.
-
-| Scope                       | a0914b2 | 2ee7771 |   Gain |
-| --------------------------- | ------: | ------: | -----: |
-| Math functions and methods  |     347 |     360 |     13 |
-| Other functions and methods |      77 |     107 |     30 |
-| Accessors                   |       6 |       9 |      3 |
-| **Total**                   | **430** | **476** | **46** |
-
-The four Box2 and Box3 center and size contracts check target identity and coordinate results against the original bounds, including shared destinations and empty boxes. They require non-NaN bounds and still admit the documented overflow. Reversing the size subtraction or changing the center multiplier to 1 failed each affected proof. The remaining math additions cover clones, reflection, ray queries and sphere bounds. The other files cover buffer and batch state, animation and audio updates, paths, light and scene metadata, nodes and renderer state. These checks do not establish rendering correctness. A proposed `PerspectiveCamera.getEffectiveFOV` contract remained inconclusive at the arctangent call and was left out.
-
 This inventory includes top-level function declarations and top-level class members in src JavaScript files. Constructors, static and computed members are explicit exclusions. Nested functions, expressions and object literals are outside the inventory.
 
 Only a successful isolated check with a nontrivial postcondition counts. Missing contracts do not imply frontend support. No speculative syntax classification is made for untested bodies. The first local diagnostic determines the primary blocker for a contracted declaration. Solver inconclusiveness is grouped with timeouts. Unmatched failures remain unclassified or unchecked. Counterexamples require replay before being called bugs.
@@ -161,24 +66,7 @@ The tracked baseline stores the fork revision, SHA-256 of sorted source paths an
 - [ ] Report newly verified and regressed declarations and remaining blockers.
 - [ ] Record confirmed bugs here with revision, reproducer, expected and actual behavior, and fix status.
 
-## What the checker established in math
-
-| Three.js revision                                                                             | Verified declarations | Scope added                                                                                      |
-| --------------------------------------------------------------------------------------------- | --------------------: | ------------------------------------------------------------------------------------------------ |
-| [8e56c33](https://github.com/bhouston/three.js/tree/8e56c33e070547a70dd3a4feb590bca418d6c580) |             134 / 556 | Scalar functions, class methods, mutation, aliasing and calls                                    |
-| [0152311](https://github.com/bhouston/three.js/tree/0152311c8cbd063ed33b6bbdc0b3e3df6d5bbbfc) |             252 / 556 | Matrix storage, geometry, vector transformations, rounding, scalar helpers and interpolation     |
-| [5533c77](https://github.com/bhouston/three.js/tree/5533c7782393d1eb88f0c6d4f1e2ce5dbe19459c) |             301 / 556 | Array transfers, component switches, bounded loops, guarded writes and alias repairs             |
-| [654a2c3](https://github.com/bhouston/three.js/tree/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) |             311 / 556 | Harmonic sampling, angle conversions, normal and direction transforms, ray and sphere transforms |
-| [8c66767](https://github.com/bhouston/three.js/tree/8c667672d9df22571ce2b1945170a9d9ea3203ed) |             313 / 556 | Bounded active-view searches                                                                     |
-| [cd8a0dc](https://github.com/bhouston/three.js/tree/cd8a0dc9ee8f08a2a1f39c8d7e68accfd2f05ff8) |             323 / 556 | Quaternion updates with explicit callback effects                                                |
-| [6a5ea2d](https://github.com/bhouston/three.js/tree/6a5ea2d54d6ff6201823f63aa0a8ec23a4e5a7f5) |             331 / 556 | Private temporary vectors and Bézier endpoints                                                   |
-| [462459e](https://github.com/bhouston/three.js/tree/462459ed1bf0cd9628c34c784a8015884c1d2c8e) |             340 / 556 | Branches, snapshots, matrix inversion and coefficient loops                                      |
-| [8628270](https://github.com/bhouston/three.js/tree/86282700e817c85b8dc3ce380afdac269ef331e5) |             344 / 556 | Order-sensitive Euler methods                                                                    |
-| [9141713](https://github.com/bhouston/three.js/tree/9141713b4f1d67a6c04bb2b29eca90ca7bb83d1b) |             347 / 556 | Fixed-size interpolation buffers and finite time spans                                           |
-
-At 2ee7771, the math count reached **360 of 556** with 1,860 postconditions.
-
-At 9141713, RattleScript verified **347 of 556 declarations (62.4%)** with zero diagnostics. These declarations carry 1,795 postconditions. The other 209 declarations remain unverified. The check runs in batches to bound the solver's memory use. For expensive square-root expressions, the checker can first ask whether a contradiction follows from the Boolean structure alone. It falls back to the full query when that cannot establish the proof.
+## What a math proof means
 
 A passing declaration satisfies its written postconditions for inputs meeting its preconditions under the model below. Some contracts verify a formula component by component. Stronger checks ask independent questions, such as whether interpolation returns its endpoint, whether a result lies in range or whether a method still works when an input doubles as the output. Proving the formula alone can miss all three.
 
@@ -190,7 +78,7 @@ A passing declaration satisfies its written postconditions for inputs meeting it
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Line3.at`                  | For endpoints (1, 2, 3) and (5, 6, 7), writing the midpoint into the start returned (4, 4, 4) instead of (3, 4, 5). The last addition read the scaled delta as the start. | [Use lerpVectors](https://github.com/bhouston/three.js/commit/d197f0129755e55b4b0407ee66fca1d171d47634). Originally observed at runtime. With the coordinates supplied, RattleScript selected the start as the failing target. The corrected component contracts pass. |
 | `Ray.at`                    | Copying the origin into the direction destroyed the direction before scaling it.                                                                                          | Evaluate all three arguments to `target.set` before writing. Same discovery sequence as the line case. The solver selected the direction.                                                                                                                              |
-| `Line3.closestPointToPoint` | The final interpolation repeated the destructive delta calculation when the target was the start.                                                                         | Delegate to the corrected `at`. Earlier runtime evidence covers this path. The full projection remains outside the proof.                                                                                                                                              |
+| `Line3.closestPointToPoint` | The final interpolation repeated the destructive delta calculation when the target was the start.                                                                         | Delegate to the corrected `at`. Runtime evidence covers this path. The full projection remains outside the proof.                                                                                                                                                      |
 | `Ray.closestPointToPoint`   | The target held an intermediate displacement, so reusing the origin or direction could change the projection and final addition.                                          | Compute the projection using a scratch vector and call `at` on the forward path. The complete branch logic remains unverified.                                                                                                                                         |
 | `Line3.set`, `Line3.copy`   | `line.set(line.end, line.start)` collapsed a segment to a point. A source line whose end is the destination start has the same problem.                                   | [Save the second vector's coordinates](https://github.com/bhouston/three.js/commit/8e56c33e070547a70dd3a4feb590bca418d6c580) before writing the first. Delegate copy to set. RattleScript exposed the overlap and verified the fix.                                    |
 | `Ray.set`, `Ray.copy`       | Writing the origin first destroyed an input direction shared with that origin.                                                                                            | Snapshot direction coordinates, then write the two vectors. Copy delegates to set. RattleScript checked the same entry-value guarantees across calls.                                                                                                                  |
@@ -201,19 +89,19 @@ For the setters, the receiver must have two distinct destination vectors. A sing
 
 [The endpoint patch](https://github.com/bhouston/three.js/commit/265c8e640ca0cc7d49a8105fe31ac0fe31cb8d6e) selects the endpoint before evaluating arithmetic that could overflow or round away the answer.
 
-| Methods                                                                                                    | Failure                                                                                                                                                                                      | Fix                                                                                                                                                                                       |
-| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Vector2`, `Vector3`, `Vector4` methods `lerp` and `lerpVectors`, plus `Color.lerp` and `Color.lerpColors` | For a component going from 1e16 to 1 at weight 1, subtraction rounds to −1e16 and the sum becomes 0. Opposite extreme finite inputs can overflow the difference and produce NaN at weight 0. | Return the chosen component directly at 0 and 1. Preserve the original evaluation order elsewhere. RattleScript confirmed the supplied cancellation example and checked the new branches. |
-| `MathUtils.mapLinear`                                                                                      | Mapping 1 from [0, 1] to [1e16, 1] loses the final 1. A large intermediate product can also overflow before division.                                                                        | Return the matching output endpoint directly. The contract requires an increasing input interval.                                                                                         |
-| `MathUtils.inverseLerp`                                                                                    | For opposite finite extremes, both differences at the upper endpoint can overflow. Infinity divided by infinity gives NaN.                                                                   | Handle equal bounds and the first endpoint as 0, then the second endpoint as 1.                                                                                                           |
+| Methods                                                                                                    | Failure                                                                                                                                                                                      | Fix                                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Vector2`, `Vector3`, `Vector4` methods `lerp` and `lerpVectors`, plus `Color.lerp` and `Color.lerpColors` | For a component going from 1e16 to 1 at weight 1, subtraction rounds to −1e16 and the sum becomes 0. Opposite extreme finite inputs can overflow the difference and produce NaN at weight 0. | Return the chosen component directly at 0 and 1. Preserve the original evaluation order elsewhere. RattleScript confirmed the supplied cancellation example and checked the endpoint branches. |
+| `MathUtils.mapLinear`                                                                                      | Mapping 1 from [0, 1] to [1e16, 1] loses the final 1. A large intermediate product can also overflow before division.                                                                        | Return the matching output endpoint directly. The contract requires an increasing input interval.                                                                                              |
+| `MathUtils.inverseLerp`                                                                                    | For opposite finite extremes, both differences at the upper endpoint can overflow. Infinity divided by infinity gives NaN.                                                                   | Handle equal bounds and the first endpoint as 0, then the second endpoint as 1.                                                                                                                |
 
 The separate scalar `MathUtils.lerp` uses weighted terms and has a finite-input endpoint proof with `===`. That proof does not require signed-zero preservation. No general interpolation error bound has been established.
 
-## Independent property review (#110)
+## Independent property checks (#110)
 
-At [a0914b2](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Sphere.js), a sphere centered at the origin with radius `1e200` accepts the point `(2e200, 2e200, 2e200)`. Every coordinate alone exceeds the radius. Both the squared distance and the squared radius overflow to infinity, so the existing formula contract passes. The suggested axis bounds fail directly on the fork's `Sphere.containsPoint` and Node reproduces the result. This bug remains open.
+At [a0914b2](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Sphere.js), a sphere centered at the origin with radius `1e200` accepts the point `(2e200, 2e200, 2e200)`. Every coordinate alone exceeds the radius. Both the squared distance and the squared radius overflow to infinity, so the existing formula contract passes. The suggested axis bounds fail directly on the fork's `Sphere.containsPoint` and Node reproduces the result. This bug is open.
 
-Run `pnpm exec tsx packages/three/scripts/check-three-regressions.ts` to repeat that check and the previously reported `inverseLerp` failure. The latter extracts the unchanged declaration and original JSDoc from MathUtils. Its formula contract verifies, then the suggested symmetric midpoint requirement fails with result 0 instead of 0.5. These checks add two counterexamples to CI and no new verified declarations. They leave fork contracts unchanged.
+Run `pnpm exec tsx packages/three/scripts/check-three-regressions.ts` to repeat that check and an `inverseLerp` failure. The latter extracts the unchanged declaration and original JSDoc from MathUtils. Its formula contract verifies, then the suggested symmetric midpoint requirement fails with result 0 instead of 0.5.
 
 The same script samples the following properties on the fork at runtime. These samples do not establish general proofs.
 
@@ -225,67 +113,54 @@ The same script samples the following properties on the fork at runtime. These s
 | Array round trip     | Ordinary array at offset 1, exact components and unchanged first and last cells                                                                         |
 | Add then subtract    | Distinct vectors with components in [−1, 1], absolute error at most 1e-15 per component                                                                 |
 
-## Additional counterexamples at 0152311
+## Counterexamples when inputs are shared
 
-We checked temporary copies of the sources with the relevant alias restriction replaced by the listed input and with entry values in the expected result. The checker read JavaScript source without executing Three.js. A precondition that excludes an overlap limits a proof. It does not repair that overlap.
+We checked temporary copies of the sources with the relevant alias restriction replaced by the listed input and with entry values in the expected result. The checker read JavaScript source without executing Three.js. The next section describes how the fork repairs each one.
 
-| Affected methods                             | Counterexample and cause                                                                                                                                                | Status at this revision                                                                                                                                                        |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Triangle.getMidpoint`                       | Set the x coordinates of a, b, c to 1, 2, 0 and write to c. The partial sum overwrites c with 3. Adding c again gives 6 and the returned coordinate is 2 instead of 1.  | RattleScript confirmed the failure. The contract excludes c. A separate patch saves the partial sum.                                                                           |
-| `Triangle.set`, `Triangle.copy`              | When the second input is the first destination, writing 0 into the first vector destroys the second input's 1. The third input can also overlap an earlier destination. | Proven with restrictions on later inputs. Snapshot later coordinates before the first copy to lift the restrictions.                                                           |
-| `Box2.set`, `Box3.set`, both `copy` methods  | The incoming maximum is the destination minimum. Copying a minimum of 0 destroys the previous maximum of 1.                                                             | Restricted. Save the incoming maximum first.                                                                                                                                   |
-| `Box2.translate`, `Box3.translate`           | Translate [1, 3] by its minimum. The offset becomes 2 before the upper addition, giving 5 instead of 4.                                                                 | Restricted. Read the offset once.                                                                                                                                              |
-| `Box2.expandByVector`, `Box3.expandByVector` | Expand [1, 3] using its minimum. Subtraction changes the expansion to 0, leaving the maximum at 3 instead of 4.                                                         | Restricted. Save the expansion before subtracting.                                                                                                                             |
-| `Box2.union`, `Box3.union`                   | The receiver has inverted bounds [1, 0] and the other box is [0, 1]. Its maximum shares the receiver minimum. The first write changes 1 to 0, losing the upper bound.   | Restricted. This witness uses an empty receiver. Read the second maximum before updating the minimum.                                                                          |
-| `Plane.setFromNormalAndCoplanarPoint`        | Pass the old normal (0, 1, 0) as the point and (1, 0, 0) as the new normal. Copying first makes the constant −1 instead of zero.                                        | Restricted. Compute the dot product before copying. The comparison must refer to the original point.                                                                           |
-| `Line3.applyMatrix4`                         | Both endpoints refer to the same vector at x = 1. Translating by +1 transforms it twice, yielding 3 instead of 2.                                                       | Restricted to distinct endpoints. Transform a shared vector once.                                                                                                              |
-| `MathUtils.smootherstep`                     | With x = 0.999999, min = 0, max = 1, RattleScript refuted `result <= 1` and returned 1.0000000000000018.                                                                | Open. Current contracts prove endpoint behavior and the rounded polynomial. A range guarantee would require a change such as clamping, with a decision about NaN and overflow. |
+| Affected methods                             | Counterexample and cause                                                                                                                                                |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Triangle.getMidpoint`                       | Set the x coordinates of a, b, c to 1, 2, 0 and write to c. The partial sum overwrites c with 3. Adding c again gives 6 and the returned coordinate is 2 instead of 1.  |
+| `Triangle.set`, `Triangle.copy`              | When the second input is the first destination, writing 0 into the first vector destroys the second input's 1. The third input can also overlap an earlier destination. |
+| `Box2.set`, `Box3.set`, both `copy` methods  | The incoming maximum is the destination minimum. Copying a minimum of 0 destroys the previous maximum of 1.                                                             |
+| `Box2.translate`, `Box3.translate`           | Translate [1, 3] by its minimum. The offset becomes 2 before the upper addition, giving 5 instead of 4.                                                                 |
+| `Box2.expandByVector`, `Box3.expandByVector` | Expand [1, 3] using its minimum. Subtraction changes the expansion to 0, leaving the maximum at 3 instead of 4.                                                         |
+| `Box2.union`, `Box3.union`                   | The receiver has inverted bounds [1, 0] and the other box is [0, 1]. Its maximum shares the receiver minimum. The first write changes 1 to 0, losing the upper bound.   |
+| `Plane.setFromNormalAndCoplanarPoint`        | Pass the old normal (0, 1, 0) as the point and (1, 0, 0) as the new normal. Copying first makes the constant −1 instead of zero.                                        |
+| `Line3.applyMatrix4`                         | Both endpoints refer to the same vector at x = 1. Translating by +1 transforms it twice, yielding 3 instead of 2.                                                       |
+| `MathUtils.smootherstep`                     | With x = 0.999999, min = 0, max = 1, RattleScript refuted `result <= 1` and returned 1.0000000000000018.                                                                |
 
-## Repairs after the counterexamples
+## Repairs for those counterexamples
 
-[Three.js 5533c77](https://github.com/bhouston/three.js/commit/5533c7782393d1eb88f0c6d4f1e2ce5dbe19459c) incorporates the following changes on the annotated fork. The preceding table preserves the status at the revision that exhibited the failures.
+[Three.js 5533c77](https://github.com/bhouston/three.js/commit/5533c7782393d1eb88f0c6d4f1e2ce5dbe19459c) incorporates the following changes on the annotated fork.
 
 | Methods                                                             | Change and checked guarantee                                                                                                                                                                                                                                                                                                        |
 | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Box2` and `Box3` setters, copies, translation, expansion and union | Save the maximum, offset or expansion before modifying the minimum. Copies delegate to the setter. RattleScript checked the original-input component guarantees without the restrictions on source overlap. The two destination vectors must still be distinct.                                                                     |
-| Both boxes' `clampPoint`                                            | Evaluate each clamped coordinate before writing the target. Both bounds are read through `old` in the contract. Either bound can now receive the result.                                                                                                                                                                            |
-| `Triangle.set`, `copy`, `getMidpoint`                               | Snapshot the second and third vectors for set, delegate copy, and evaluate the three sums before writing the centroid. The centroid proof now allows any vertex as output.                                                                                                                                                          |
+| Both boxes' `clampPoint`                                            | Evaluate each clamped coordinate before writing the target. Both bounds are read through `old` in the contract. Either bound can receive the result.                                                                                                                                                                                |
+| `Triangle.set`, `copy`, `getMidpoint`                               | Snapshot the second and third vectors for set, delegate copy, and evaluate the three sums before writing the centroid. The centroid proof allows any vertex as output.                                                                                                                                                              |
 | `Plane.setFromNormalAndCoplanarPoint`, `projectPoint`               | Compute the constant or distance first and evaluate projection coordinates before writing. The proofs allow the old normal as the supplied point or destination.                                                                                                                                                                    |
 | `Line3.applyMatrix4`                                                | Transform the start, then transform the end only if it is a different object. The first component equations also cover the shared endpoint.                                                                                                                                                                                         |
-| `Sphere.clampPoint`                                                 | With radius 1, center (0, 0, 0), point (2, 0, 0) and the center as output, the original outside branch returned x = 0 instead of 1. RattleScript confirmed the error. Compute the displacement before writing and set all coordinates together. The new proof covers both branches and the shared target.                           |
+| `Sphere.clampPoint`                                                 | With radius 1, center (0, 0, 0), point (2, 0, 0) and the center as output, the original outside branch returned x = 0 instead of 1. RattleScript confirmed the error. Compute the displacement before writing and set all coordinates together. The proof covers both branches and the shared target.                               |
 | `Matrix3.transposeIntoArray`                                        | When the array is the matrix storage and cells 1 and 3 hold 1 and 2, the first write destroyed the 1 needed later. RattleScript found that cell 3 became 2. Saving the three coordinates that would be overwritten proves every transposed cell for shared and separate storage. Separate storage also leaves the source unchanged. |
 | `MathUtils.smootherstep`                                            | Clamp the rounded polynomial to [0, 1]. RattleScript checked the exact clamped formula and the independent range guarantee for every non-NaN result. An infinite difference can still make normalization produce NaN.                                                                                                               |
 
-## Harmonic sampling and angle conversions at 654a2c3
+## Harmonic sampling and angle conversions
 
-The [harmonic sampling change](https://github.com/bhouston/three.js/commit/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) addresses the output overlap previously found on the separate math branch. Both `SphericalHarmonics3.getAt` and `getIrradianceAt` wrote to the target while still reading coefficients. Reusing any of coefficients 1 through 8 could corrupt the sum. The fork computes the weights and evaluates all three weighted sums before the single write. RattleScript checked the rounded expressions against the original coefficients with no target exclusions. This establishes the evaluation order and preservation of inputs until their last read. It does not establish the physical accuracy of the coefficients.
+The [harmonic sampling change](https://github.com/bhouston/three.js/commit/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) addresses an output overlap. Both `SphericalHarmonics3.getAt` and `getIrradianceAt` wrote to the target while still reading coefficients. Reusing any of coefficients 1 through 8 could corrupt the sum. The fork computes the weights and evaluates all three weighted sums before the single write. RattleScript checked the rounded expressions against the original coefficients with no target exclusions. This establishes the evaluation order and preservation of inputs until their last read. It does not establish the physical accuracy of the coefficients.
 
-This pass also added 77 postconditions across 11 matrix methods, including element equations and guarantees that input arrays remain unchanged where required. The degree and radian conversions check signed zero, the half-turn conversion and the rounded scaling expression. `Quaternion.angleTo`, `Vector3.applyNormalMatrix`, `Vector3.transformDirection`, `Ray.applyMatrix4` and `Sphere.applyMatrix4` now have checked contracts. For expensive preconditions the checker first tries a concrete satisfying input. That input is used only to establish that the preconditions admit a solution. All postconditions are checked with symbolic inputs.
-
-## Solver measurements at a0914b2
-
-Run `pnpm exec tsx scripts/benchmark-solver.ts` for three fresh processes per workload, each checking once cold and once in the same verification session. Concurrency is one. For individual attempts use `pnpm rts check --trace-solver --isolated --float64 submodules/three.js/src/math/Box3.js`. The JSON lines on stderr include the arguments, lowered location, declaration, goal ordinal, strategy, timeout and outcome. A sample or retry can find a witness only. A Boolean fallback requires the full solver check. An inconclusive full query cannot establish a proof.
-
-Local medians before and after simplifying isolated formulas and trying Boolean contradictions for trigonometric calls, with unchanged timeout budgets. The mixed control does not use either optimization. Host load varies, so these are observations from this run.
-
-| Workload          | Cold ms     | Cold attempt p50 / p95 ms     | Warm ms   | Peak MiB through warm run | Proofs reused |
-| ----------------- | ----------- | ----------------------------- | --------- | ------------------------- | ------------- |
-| Box3 and Sphere   | 6941 → 5150 | 1.62 / 16.82 → 1.31 / 9.36    | 293 → 189 | 608 → 597                 | 30/30         |
-| Mixed samples.rts | 650 → 511   | 2.52 / 216.92 → 2.38 / 186.63 | 82 → 48   | 420 → 411                 | 2/2           |
-
-No final inconclusive queries, new direct proofs or new bugs were observed. Warm runs made no solver attempts. The benchmarks cover the annotated methods in these two fork files and the mixed array sample only.
+The matrix contracts include element equations and, where required, a guarantee that input arrays stay unchanged. The degree and radian conversions check signed zero, the half-turn conversion and the rounded scaling expression. `Quaternion.angleTo`, `Vector3.applyNormalMatrix`, `Vector3.transformDirection`, `Ray.applyMatrix4` and `Sphere.applyMatrix4` have checked contracts. For expensive preconditions the checker first tries a concrete satisfying input. That input is used only to establish that the preconditions admit a solution. All postconditions are checked with symbolic inputs.
 
 ## Active camera counts
 
-`FrustumArray.containsPoint` and `intersectsSphere` now have verified contracts for a pool of two six-plane frustums with zero, one or two active views. The result must agree with the disjunction of the active views’ plane tests. A cached inactive view cannot change it. A negative verifier fixture deliberately scans the whole pool and fails this guarantee. No Three.js defect was found in these two methods. Larger pools and initialization from cameras remain outside these contracts.
+`FrustumArray.containsPoint` and `intersectsSphere` have verified contracts for a pool of two six-plane frustums with zero, one or two active views. The result must agree with the disjunction of the active views’ plane tests. A cached inactive view cannot change it. A negative verifier fixture deliberately scans the whole pool and fails this guarantee. No Three.js defect was found in these two methods. Larger pools and initialization from cameras remain outside these contracts.
 
 ## Quaternion notifications
 
-Ten more quaternion methods, including multiplication in both orders, are verified subject to `@requires preservesState( this._onChangeCallback )`. The callback must return normally and preserve the modeled fields and method bindings. The empty prototype alone cannot establish this requirement because applications can replace it. The checker rejects wrappers that fail to carry the same obligation. These proofs say nothing about the correctness of arbitrary user callbacks.
+Ten quaternion methods, including multiplication in both orders, are verified subject to `@requires preservesState( this._onChangeCallback )`. The callback must return normally and preserve the modeled fields and method bindings. The empty prototype alone cannot establish this requirement because applications can replace it. The checker rejects wrappers that fail to carry the same obligation. These proofs say nothing about the correctness of arbitrary user callbacks.
 
 ### Notification permissions (#115)
 
-`tests/effect-permissions.test.ts` extracts the pinned Quaternion setter into an adapted class with a callback authorized to write only `this.count`. Its component postconditions hold even with an arbitrary new count. A replacement writing `_x` through a captured receiver is rejected. Running the unmodified fork with both replacements confirms that the second changes the requested x value from 1 to 9. This violates the notification assumption and is not a new fork bug. No additional fork declarations are counted.
+`tests/effect-permissions.test.ts` extracts the pinned Quaternion setter into an adapted class with a callback authorized to write only `this.count`. Its component postconditions hold even with an arbitrary new count. A replacement writing `_x` through a captured receiver is rejected. Running the unmodified fork with both replacements confirms that the second changes the requested x value from 1 to 9. This violates the notification assumption and is not a new fork bug.
 
 ## Box construction and Bézier slopes
 
@@ -307,7 +182,7 @@ For a line from the origin to `(x, 0, 0)`, projecting the end onto the segment s
 | 1e200  | NaN       | (NaN, NaN, NaN) | The projection and squared length both overflow, giving Infinity / Infinity. |
 | 1e-200 | 0         | (0, 0, 0)       | The squared length rounds to zero, selecting the degenerate segment branch.  |
 
-These runtime failures are independent of the earlier alias fix. The clamped parameter contract excludes a NaN quotient for nonzero squared length. The zero-length branch describes the computed squared length, which can vanish for a nonzero displacement. The regression script exercises all three cases.
+The clamped parameter contract excludes a NaN quotient for nonzero squared length. The zero-length branch describes the computed squared length, which can vanish for a nonzero displacement. The regression script exercises all three cases.
 
 ### Flat time tangents in Bézier interpolation
 
@@ -317,7 +192,7 @@ The initial parameter estimate equals the query time. Its time derivative is `3 
 
 ## Branches, early returns and fixed loops
 
-RattleScript now follows each branch with its own record of writes and merges values through object aliases. An early return bypasses subsequent writes. The `@snapshot` tag names an expression evaluated at method entry. Snapshots can refer to earlier snapshots, so matrix contracts can name minors and cofactors without repeating them or assuming their values.
+RattleScript follows each branch with its own record of writes and merges values through object aliases. An early return bypasses subsequent writes. The `@snapshot` tag names an expression evaluated at method entry. Snapshots can refer to earlier snapshots, so matrix contracts can name minors and cofactors without repeating them or assuming their values.
 
 - **Box intersection.** In `Box2.intersect` and `Box3.intersect`, let `this.min` and `box.max` be the same vector with x = −0. Give `box.min` x = +0 and `this.max` x = 1. The first update computes max(−0, +0), changing the second input to +0. The upper bound then becomes +0 instead of −0. The geometric extent is unchanged, but `Object.is` detects the lost sign. The fork reads the incoming maximum before either update. RattleScript checked both the component equations and the empty-box fallback for non-NaN bounds and distinct destination vectors.
 - **Matrix inversion.** The contracts for `Matrix3.invert`, `Matrix4.invert` and `Matrix3.getNormalMatrix` check each output cell against the rounded cofactor calculation. When the computed determinant is zero, the result must be the zero matrix. These checks do not establish that a floating-point product with the original matrix is exactly the identity or bound error for ill-conditioned inputs.
@@ -336,7 +211,7 @@ Run `pnpm exec vitest run tests/strides.test.ts tests/inferred-loops.test.ts`. S
 
 ## Euler angle and order preservation
 
-RattleScript now treats explicitly declared string fields and parameters as opaque values. It can check strict equality, copying and entry values without enumerating the six standard orders. The contracts for `Euler.set`, `copy` and `setFromVector3` check the returned receiver, each angle with `Object.is`, and the order. They assume the change callback preserves state. The supplied or defaulted order is the parameter value at entry. The proof of `equals` requires agreement on all three angles and the order, using JavaScript strict equality.
+RattleScript treats explicitly declared string fields and parameters as opaque values. It can check strict equality, copying and entry values without enumerating the six standard orders. The contracts for `Euler.set`, `copy` and `setFromVector3` check the returned receiver, each angle with `Object.is`, and the order. They assume the change callback preserves state. The supplied or defaulted order is the parameter value at entry. The proof of `equals` requires agreement on all three angles and the order, using JavaScript strict equality.
 
 A deliberately incomplete equality check in a checker fixture admits a counterexample with matching angles and unequal orders. The annotated Three.js implementation passed. These proofs do not establish that an order is valid or that rotation conversions are correct.
 
@@ -352,13 +227,13 @@ The [fork fix](https://github.com/bhouston/three.js/commit/9141713b4f1d) keeps t
 | 0      | 0.5                   |
 | 5e307  | 0.75                  |
 
-`pnpm check:three` runs these independent obligations on temporary copies of the pinned method with specialized JSDoc. The other components are unconstrained. Separate queries let the solver simplify exact inputs. A combined conditional formulation exceeded the solver budget. These checks add no declarations to the coverage count.
+`pnpm check:three` runs these independent obligations on temporary copies of the pinned method with specialized JSDoc. The other components are unconstrained. Separate queries let the solver simplify exact inputs. A combined conditional formulation exceeded the solver budget.
 
 The general contracts cover one interval between two three-component samples in stable, disjoint Float64Array views. They verify the returned buffer, exact component expressions and static index bounds. The checker expands the inherited call from `DiscreteInterpolant.interpolate_` to `Interpolant.copySampleValue_` and verifies its preconditions. Both passed. The linear formula proof gives no general error bound. Public `evaluate`, overlapping views, Float32Array rounding, other strides and arbitrary sample counts remain outside these proofs.
 
 ## Related fixes on separate Three.js branches
 
-The following changes were located in parallel Three.js work. They have earlier runtime evidence or code-review evidence. They are excluded from the count of defects discovered by RattleScript unless a formal counterexample is described above.
+The following changes were located in parallel Three.js work. They have runtime or code-review evidence. They are excluded from the count of defects discovered by RattleScript unless a formal counterexample is described above.
 
 - [Line and ray patch](https://github.com/bhouston/three.js/commit/8c6e6b6407f8f69f46aac02c0a8f051d8c28eb74) also delegates the optional ray output in `Ray.distanceSqToSegment` to `at`. Copying the origin first can overwrite a direction used as output.
 - [Math target patch](https://github.com/bhouston/three.js/commit/2bcde1b8493b2924dda60e1e34d0c52b3cc2ed08) contains the remaining changes in this table.
@@ -383,53 +258,11 @@ The following changes were located in parallel Three.js work. They have earlier 
 
 Array transfers cover supplied dense numeric arrays at the declared width and zero offset. Default array allocation and arbitrary offsets remain outside these proofs. Frustum contracts assume six stable plane references. The checker expands fixed-size scans, checks valid numeric component selectors and tracks guarded writes. A formula involving abstract trigonometric results should be read under the library assumptions.
 
-## Coverage by file at 9141713
-
-| Source under `src/math`                       | Verified / total | Postconditions |
-| --------------------------------------------- | ---------------: | -------------: |
-| `Box2.js`                                     |          18 / 22 |             61 |
-| `Box3.js`                                     |          18 / 34 |             81 |
-| `Color.js`                                    |          15 / 37 |             57 |
-| `ColorManagement.js`                          |            0 / 3 |              0 |
-| `Cylindrical.js`                              |            4 / 5 |             18 |
-| `Euler.js`                                    |           4 / 13 |             16 |
-| `Frustum.js`                                  |            2 / 9 |              2 |
-| `FrustumArray.js`                             |            2 / 9 |              2 |
-| `Interpolant.js`                              |            1 / 5 |              4 |
-| `Line3.js`                                    |           9 / 13 |             38 |
-| `MathUtils.js`                                |           8 / 23 |             27 |
-| `Matrix2.js`                                  |            3 / 3 |             19 |
-| `Matrix3.js`                                  |          19 / 25 |            201 |
-| `Matrix4.js`                                  |          26 / 37 |            417 |
-| `Plane.js`                                    |          14 / 21 |             48 |
-| `Quaternion.js`                               |          17 / 32 |             67 |
-| `Ray.js`                                      |           7 / 20 |             37 |
-| `Sphere.js`                                   |          12 / 20 |             33 |
-| `Spherical.js`                                |            5 / 6 |             20 |
-| `SphericalHarmonics3.js`                      |           5 / 14 |             65 |
-| `Triangle.js`                                 |           5 / 22 |             26 |
-| `Vector2.js`                                  |          46 / 51 |            123 |
-| `Vector3.js`                                  |          59 / 74 |            217 |
-| `Vector4.js`                                  |          44 / 49 |            202 |
-| `interpolants/BezierInterpolant.js`           |            2 / 4 |              6 |
-| `interpolants/CubicInterpolant.js`            |            0 / 2 |              0 |
-| `interpolants/DiscreteInterpolant.js`         |            1 / 1 |              4 |
-| `interpolants/LinearInterpolant.js`           |            1 / 1 |              4 |
-| `interpolants/QuaternionLinearInterpolant.js` |            0 / 1 |              0 |
-
-The remaining gaps include callbacks with unknown effects, Euler rotation conversions, overloaded arguments, escaping or reentrant temporary objects, branches returning different objects, general typed buffer access and loops without a proven bound. The two verified declarations in BezierInterpolant.js are internal helpers. The three new interpolation proofs cover internal methods. Public interval selection in `evaluate` remains unverified.
+The remaining gaps include callbacks with unknown effects, Euler rotation conversions, overloaded arguments, escaping or reentrant temporary objects, branches returning different objects, general typed buffer access and loops without a proven bound. The two verified declarations in BezierInterpolant.js are internal helpers. The interpolation proofs cover internal methods. Public interval selection in `evaluate` remains unverified.
 
 ## Beyond math
 
-At [8a84c36](https://github.com/bhouston/three.js/tree/8a84c36a6b02), the first pass outside math verified **17 of 3,241 functions and methods** with 53 postconditions. The scanner counts top-level JavaScript functions and methods of top-level classes throughout `src`. The math tally stays separate. A verified method can have a narrow input domain.
-
-| File                           | Verified / total | Postconditions | What was checked                                                               |
-| ------------------------------ | ---------------- | -------------- | ------------------------------------------------------------------------------ |
-| `core/Layers.js`               | 8 / 8            | 11             | Membership, intersection, changing one bit and preserving unrelated bits       |
-| `cameras/PerspectiveCamera.js` | 3 / 12           | 5              | Film dimensions, landscape width, portrait height and the focal-length formula |
-| `animation/AnimationAction.js` | 3 / 30           | 5              | Scheduling preserves local time, plus effective weight and time scale reads    |
-| `animation/KeyframeTrack.js`   | 1 / 16           | 2              | Two times and six values give a value size of three                            |
-| `animation/PropertyMixer.js`   | 2 / 13           | 30             | All writes and untouched components for two three-component mixing layouts     |
+The scanner counts top-level JavaScript functions and methods of top-level classes throughout `src`, with math counted separately. A verified method can have a narrow input domain. Among the checked methods are layer masks, camera film dimensions, buffer attribute access, spline endpoints, light power conversions, object translation and timers. `pnpm check:three` lists them all.
 
 ### Layer 31 has two numeric representations
 
@@ -441,25 +274,15 @@ At [a0914b2](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7
 
 Run `pnpm exec vitest run tests/async.test.ts`. The runtime test calls the actual loader with controlled fetch and decoder promises. It aborts after decoder entry and before resolving the decoder, without timers or rendering. A separate adapted task checks the stronger rule that publication must stop after abort. Rechecking the captured signal after suspension verifies, while a pre-suspension check alone fails. A deterministic cancellation test confirms that cleanup runs and no publication occurs. The model assumes one event loop with interference only at suspension, monotone cancellation and no shared memory. No loader method gains direct proof coverage.
 
-### Limits of camera and animation proofs
+### Limits of camera and keyframe proofs
 
 RattleScript reads the imported angle conversion constant and treats tangent as a deterministic abstract function. The focal-length proof checks the expression and the call to `getFilmHeight`. It gives no accuracy bound for tangent. Proving the arctangent precondition for effective field of view exceeded the solver budget.
 
-For `startAt` the checker models numeric fields, excluding an initially null start time. Wider symbolic length claims for `getValueSize` timed out. The checked case describes a two-key vector track. Both mixer proofs assume a stable 15-cell Float64Array and source offset zero. The destination begins at 3 for ordinary mixing and 12 for additive mixing. Each contract checks three updated cells and twelve unchanged cells. An overlapping copy in a negative checker fixture violated the original-value contract. This establishes that the checker observes write order. We found no corresponding violation in the two checked mixer layouts.
+Wider symbolic length claims for `KeyframeTrack.getValueSize` exceed the solver budget. The checked case describes a two-key vector track.
 
-### Second wave outside math
+### Limits of buffer attribute proofs
 
-At [fe7b821](https://github.com/bhouston/three.js/tree/fe7b82131b5d96c7e8052ec08293e0cfb0b95b2b), the combined non-math coverage reached **40 of 3,241 functions and methods** with 183 postconditions, plus **6 of 359 accessors** with 8 postconditions. Accessors have a separate denominator so that the earlier method counts remain comparable.
-
-| New file                        | Verified / total  | Postconditions | What was checked                                                                |
-| ------------------------------- | ----------------- | -------------- | ------------------------------------------------------------------------------- |
-| `core/BufferAttribute.js`       | 13 / 31 methods   | 117            | Selected values, receiver identity and all eight cells after each operation     |
-| `extras/core/Interpolations.js` | 10 / 10 functions | 13             | Exact endpoints of three exported curves and formulas for seven basis functions |
-| `lights/PointLight.js`          | 2 / 2 accessors   | 2              | Power and intensity conversion formulas                                         |
-| `lights/SpotLight.js`           | 2 / 2 accessors   | 2              | Power and intensity conversion formulas                                         |
-| `lights/RectAreaLight.js`       | 2 / 2 accessors   | 4              | Overflow handling and preservation of both dimensions                           |
-
-The original attribute contracts assumed a stable Float64Array with two four-component vertices, index 1 and normalization disabled. Generic component access selects component 2. The checks cover reads, scalar writes, and XY, XYZ and XYZW writes. No neighboring component was corrupted under those assumptions. The six multi-component write proofs now cover symbolic layouts as described above. The read and scalar write checks retain their fixed layouts.
+Reads and scalar writes on `BufferAttribute` are checked for a stable Float64Array with two four-component vertices, index 1 and normalization disabled. The multi-component writes cover any complete row in stable, unnormalized Float64Array storage. Each contract also checks that the other cells keep their values. Float32 storage and normalized conversions are outside these proofs.
 
 ### Spline cancellation and signed zero
 
@@ -494,21 +317,11 @@ This is a runtime reproduction. The [mutual induction tests](../../tests/recursi
 
 ### Geometry indices, scene transforms and animation timing
 
-At [f69644d](https://github.com/bhouston/three.js/tree/f69644dc618a70d2472602839940cf3d5a24660d), the non-math tally reached **55 of 3,241 functions and methods** with 241 postconditions. The six light accessors and math coverage were unchanged. No Three.js behavior change was required by this wave.
-
-| File                           | New proofs | New postconditions | Guarantee                                                                                          |
-| ------------------------------ | ---------- | ------------------ | -------------------------------------------------------------------------------------------------- |
-| `utils.js`                     | 3          | 3                  | Index-width threshold and the first minimum and maximum                                            |
-| `core/BufferGeometry.js`       | 1          | 2                  | Both draw-range fields receive their supplied values                                               |
-| `core/Object3D.js`             | 4          | 32                 | Local translations return the receiver, preserve its quaternion and apply the rotated displacement |
-| `core/Timer.js`                | 5          | 15                 | Millisecond-to-second conversion, timescale and step state                                         |
-| `animation/AnimationAction.js` | 2          | 6                  | Synchronization and stopping an inactive warp                                                      |
-
 **Index scans.** For a stable dense numeric array, `arrayNeedsUint32` returns true exactly when some element is at least 65,535. Three.js reserves that boundary for primitive restart. The checker matches the complete loop structure, including the empty case, initial index, bounds and unit step. The solver checks the comparison against the specification for an arbitrary element. For `arrayMin` and `arrayMax` it checks the update of an arbitrary accumulator. This induction rule covers all ordinary array lengths. The extrema require no NaNs, return the corresponding infinity on empty input and retain the first of tied signed zeros. Negative fixtures changing `>=` to `>` or `<` to `<=` exposed the missing boundary and the changed zero sign respectively. Neither deliberate change is in Three.js. The draw-range proof does not validate caller-supplied bounds against the index buffer.
 
 **Local transforms.** The checker expands the vector operations in `translateOnAxis`, `translateX`, `translateY` and `translateZ`. The generic axis can be the position vector. The proof uses entry coordinates, distinct position and quaternion objects, stable quaternion reads, a private temporary and immutable private basis vectors. It checks the binary64 formula. Unit quaternion validity, normalization, parent transforms and arbitrary overrides remain open.
 
-**Timing.** The proof of `Timer.update` assumes a numeric timestamp and a null page-visibility handler. It checks the previous and current timestamps, scaled delta, accumulated elapsed time, and preservation of start time and scale. The browser clock and hidden-page path remain unchecked. The two new action proofs require null time-scale interpolation and restoration fields. They cover `syncWith` and `stopWarping` without an active warp. They make no monotonicity claim for arbitrary time inputs.
+**Timing.** The proof of `Timer.update` assumes a numeric timestamp and a null page-visibility handler. It checks the previous and current timestamps, scaled delta, accumulated elapsed time, and preservation of start time and scale. The browser clock and hidden-page path remain unchecked.
 
 ### Update-range stability across calls (#120)
 
@@ -516,27 +329,17 @@ At [f69644d](https://github.com/bhouston/three.js/tree/f69644dc618a70d2472602839
 
 ### Symbolic component writes (#111)
 
-Run `pnpm exec vitest run tests/component-store.test.ts` against the pinned fork. A width-one strided store contract, `stridedFloat64(view, stride, offset + component, 1, index)`, checks the actual `BufferAttribute.setComponent` and `InterleavedBufferAttribute.setComponent` bodies for every complete row and legal component in the unnormalized case. It proves safe integer arithmetic, the destination address and preservation at arbitrary other backing-store positions. Both methods already had fixed-layout contracts, so this strengthens two proofs without adding declarations. An off-by-one address, a transient overflowing addition and a second write fail.
+Run `pnpm exec vitest run tests/component-store.test.ts` against the pinned fork. A width-one strided store contract, `stridedFloat64(view, stride, offset + component, 1, index)`, checks the actual `BufferAttribute.setComponent` and `InterleavedBufferAttribute.setComponent` bodies for every complete row and legal component in the unnormalized case. It proves safe integer arithmetic, the destination address and preservation at arbitrary other backing-store positions. An off-by-one address, a transient overflowing addition and a second write fail.
 
 Runtime comparisons cover three (length, stride, offset, width) layouts (1, 1, 0, 1), (12, 6, 1, 3), and (35, 7, 5, 2), including nonzero byte offsets, Float32 rounding and normalized integer stores. Independent typed-array tests compare overlapping bulk copies with Node. These checks found no new fork bug.
 
 ### GPU buffer layout, interleaving and update ranges
 
-At [5fbb93e](https://github.com/bhouston/three.js/tree/5fbb93e4050c13fc874f58dea9d743870955c57e), coverage outside math reached **77 of 3,241 functions and methods** with 427 postconditions, plus six accessors with eight postconditions. The complete scan covers **430 declarations and 2,230 postconditions** including math. The following rows describe additions since f69644d.
-
-| File                                 | New proofs | New postconditions | Property                                                                                       |
-| ------------------------------------ | ---------- | ------------------ | ---------------------------------------------------------------------------------------------- |
-| `renderers/common/BufferUtils.js`    | 3          | 11                 | Stride and total length alignment, sufficient space in the supplied units, and minimal padding |
-| `core/InterleavedBufferAttribute.js` | 13         | 169                | Each read or write targets the intended component and preserves adjacent data                  |
-| `core/BufferAttribute.js`            | 2          | 2                  | Append and clear update ranges in place                                                        |
-| `core/InterleavedBuffer.js`          | 2          | 2                  | Append and clear update ranges in place                                                        |
-| `textures/Texture.js`                | 2          | 2                  | Append and clear update ranges in place                                                        |
-
-**Vector length units.** The previous description of `getVectorLength` promised a byte count without specifying the input unit. We asked RattleScript whether the result always covers `count * vectorLength * 4` bytes if vector length counts 32-bit components. The checker rejected it with one vector of length five. A separate proof established that `getVectorLength(2, 4)` returns 16. Two four-component float32 vectors need 32 bytes. The function rounds each input length to a multiple of four and the total to a multiple of sixteen. It performs no component-to-byte conversion. The fork now states that the input and output use the same units. We found no renderer call site using this helper to allocate from component counts, so we retained the arithmetic. This is a documentation ambiguity with a possible allocation consequence, not an observed GPU overwrite.
+**Vector length units.** The upstream description of `getVectorLength` promises a byte count without specifying the input unit. We asked RattleScript whether the result always covers `count * vectorLength * 4` bytes if vector length counts 32-bit components. The checker rejected it with one vector of length five. A separate proof established that `getVectorLength(2, 4)` returns 16. Two four-component float32 vectors need 32 bytes. The function rounds each input length to a multiple of four and the total to a multiple of sixteen. It performs no component-to-byte conversion. The fork now states that the input and output use the same units. We found no renderer call site using this helper to allocate from component counts, so we retained the arithmetic. This is a documentation ambiguity with a possible allocation consequence, not an observed GPU overwrite.
 
 **Alignment domain.** The direct length functions accept integers from zero through 4,294,967,295 in these proofs. The vector calculation covers counts through 4,000,000 and lengths through 1,024. These conservative bounds let the checker discharge both helper preconditions and prove that every intermediate is a safe integer. RattleScript verifies minimal four-unit stride padding and sixteen-unit total padding. This does not certify a complete GPU layout standard or the size limits of a particular device.
 
-**Interleaved storage.** The original checked layout was a stable 12-cell Float64Array with stride six, offset one and four components per vertex, with normalization disabled. Index one selects the second vertex. Generic component access selects component two. Every contract checks the return value and all twelve cells, including padding on each side. Dropping or shifting the offset in checker fixtures failed the contract.
+**Interleaved storage.** The checked layout is a stable 12-cell Float64Array with stride six, offset one and four components per vertex, with normalization disabled. Index one selects the second vertex. Generic component access selects component two. Every contract checks the return value and all twelve cells, including padding on each side. Dropping or shifting the offset in checker fixtures failed the contract.
 
 **Update ranges.** A structural rule checks the exact array operation. The symbolic proof checks the stored start and count. Existing entries survive a push, and clearing sets the same list's length to zero. This assumes a writable ordinary dense array and room to append. A fixture swapping the two parameters failed. The checked Three.js methods passed. Validation of user-supplied offsets and counts, texture row packing and actual GPU transfers remain open.
 
@@ -566,7 +369,7 @@ To reproduce the centroid failure at 0152311, copy the math source directory to 
 
 For the smootherstep witness at 0152311, add `@requires x === 0.999999 && min === 0 && max === 1` and `@ensures result <= 1` to that function in a temporary copy of MathUtils.js. Both experiments deliberately ask for a property that fails on the indicated revision.
 
-## Runtime counterexamples from the numeric migration
+## Runtime counterexamples
 
 The [regression script](scripts/check-three-regressions.ts) reproduces both problems on the pinned fork with ordinary JavaScript. These checks characterize the current behavior. A fix will need to change the implementation and update the expected results.
 
@@ -593,7 +396,7 @@ The arithmetic contract passes. A fixed-input guarantee requiring a hit fails on
 
 ## Open midpoint failures in MathUtils
 
-The endpoint repairs leave four interior cases open. We checked the functions from [the annotated fork at 5fbb93e](https://github.com/bhouston/three.js/blob/5fbb93e4050c13fc874f58dea9d743870955c57e/src/math/MathUtils.js) in isolated float64 mode. Direct calls in Node reproduced the same results at that revision and at [ff0605d](https://github.com/bhouston/three.js/blob/ff0605da02af57a01fc83eaff344f43d4eef6f9c/src/math/MathUtils.js).
+Four interior cases are open. We checked the functions from [the annotated fork at 5fbb93e](https://github.com/bhouston/three.js/blob/5fbb93e4050c13fc874f58dea9d743870955c57e/src/math/MathUtils.js) in isolated float64 mode. Direct calls in Node reproduced the same results at that revision and at [ff0605d](https://github.com/bhouston/three.js/blob/ff0605da02af57a01fc83eaff344f43d4eef6f9c/src/math/MathUtils.js).
 
 | Call                                   | Expected |  Observed |
 | -------------------------------------- | -------: | --------: |
@@ -630,7 +433,7 @@ The command executes trusted fixture code. Export a `properties` array with uniq
 
 ## Sequence contracts and stronger checks on the fork
 
-The [sequence patch](https://github.com/bhouston/three.js/pull/381) changes annotations only. `BufferAttribute`, `InterleavedBuffer` and `Texture` now specify the entire appended record with `appended(this.updateRanges, {start, count})`. A valid push preserves the identity and order of the previous entries. The checker rejects an unmodeled write through an alias. [Sequence tests](../../tests/sequence.test.ts) also exercise a two-push variant derived from the fork. The [bounded queue](../../examples/isolated/queue.js) is a separate model. Three.js exposes its arrays publicly, so the queue's exclusive ownership assumption would need additional justification there.
+The [sequence patch](https://github.com/bhouston/three.js/pull/381) changes annotations only. `BufferAttribute` and `InterleavedBuffer` specify the entire appended record with `appended(this.updateRanges, {start, count})`. A valid push preserves the identity and order of the previous entries. The checker rejects an unmodeled write through an alias. [Sequence tests](../../tests/sequence.test.ts) also exercise a two-push variant derived from the fork. The [bounded queue](../../examples/isolated/queue.js) is a separate model. Three.js exposes its arrays publicly, so the queue's exclusive ownership assumption would need additional justification there.
 
 | Feature                                                 | What was checked                                                                                                                                                            | Scope                                                                                                                                                                                                 |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -643,7 +446,7 @@ The [sequence patch](https://github.com/bhouston/three.js/pull/381) changes anno
 
 Run `pnpm exec tsx packages/three/scripts/audit-bounds.ts` to compare ten matched arithmetic checks and exercise the pinned fork at a0914b2. The script reproduces both point-box failures below on Box2 and Box3. Both preserve the least positive and negative subnormal in the same test. The adapted correction computes the sum first and halves each operand separately only if the sum is nonfinite. The interval checker proves the corrected center equals the sole coordinate at all four inputs. Always halving first would round the least subnormal to zero.
 
-Two more adapted checks use Vector3 arithmetic. For x in [3, 3.000000000000001], y = 4 and z = 0, the length after normalization differs from 1 by at most 2⁻⁴⁰. For x in [1, 2], y in [2, 3] and z = 0, squared distance from the origin stays in [0, 16], sufficient for containment by a radius-4 sphere. The script also calls the fork at sample points. These are expression proofs and runtime tests, with no change to direct method coverage.
+Two more adapted checks use Vector3 arithmetic. For x in [3, 3.000000000000001], y = 4 and z = 0, the length after normalization differs from 1 by at most 2⁻⁴⁰. For x in [1, 2], y in [2, 3] and z = 0, squared distance from the origin stays in [0, 16], sufficient for containment by a radius-4 sphere. The script also calls the fork at sample points. These are expression proofs and runtime tests.
 
 | Local run with Node 26   | Elapsed | Proved | Refuted | Inconclusive |
 | ------------------------ | ------: | -----: | ------: | -----------: |
@@ -670,12 +473,12 @@ The vector sum overflows before multiplication by one half. A repair could halve
 
 ## Conditional center writes and defaults (#109)
 
-Run `pnpm exec vitest run tests/js-branches.test.ts` with the pinned submodule initialized. Five wrapper contracts now pass in float64 mode against unmodified fork bodies. These are caller proofs and add no annotations to the fork.
+Run `pnpm exec vitest run tests/js-branches.test.ts` with the pinned submodule initialized. Five wrapper contracts pass in float64 mode against unmodified fork bodies. These are caller proofs and add no annotations to the fork.
 
 - Four wrappers call `Box2.getCenter` and `Box3.getCenter`, each with an arbitrary target that may alias a bound and with a freshly allocated vector. Under the non-NaN requirements of `isEmpty`, the proofs check target identity or freshness and every coordinate against the entry bounds. Empty boxes yield zero. Otherwise the expected operation is addition followed by multiplication by 0.5, which still permits the overflow above.
 - A fifth wrapper checks that `Vector3.clone().set(3, 2)` returns a distinct vector with x set to 3 and the original z. Separate synthetic tests reject a different returned target and a reordered write.
 
-The original `Box3.getBoundingSphere` caller still stops at the assignment to `target.radius`. The shared-center bug above remains a runtime finding. The conditional model requires both arms to return the same object or two scalars. Allocation covers plain numeric constructors and assumes static dispatch, including for `new this.constructor(...)`. Boolean defaults alone do not establish a proof of `Quaternion.setFromEuler`.
+The `Box3.getBoundingSphere` caller stops at the assignment to `target.radius`. The shared-center bug above remains a runtime finding. The conditional model requires both arms to return the same object or two scalars. Allocation covers plain numeric constructors and assumes static dispatch, including for `new this.constructor(...)`. Boolean defaults alone do not establish a proof of `Quaternion.setFromEuler`.
 
 ## Pairwise alias exploration (#108)
 
