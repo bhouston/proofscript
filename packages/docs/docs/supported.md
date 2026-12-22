@@ -20,6 +20,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Unsupported or untyped code elsewhere | Reported, and can reject the whole file | Ignored                                                                    |
 | Calling helpers in the same file      | Yes                                     | From a function, only if the helper has a contract                         |
 | Calling imported helpers              | Yes, by named relative import           | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
+| Readonly array parameters             | Yes                                     | Only in functions, and not with `--float64`                                |
 | `invariant(...)` for loops            | Yes                                     | No. Simple loops work without one                                          |
 | `--gen-tests`                         | Exported functions                      | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                               | 10 seconds                                                                 |
