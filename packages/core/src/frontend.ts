@@ -15,6 +15,7 @@ import {
   type Typed,
 } from './scalar.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
+import { fail, location, Unsupported } from './unsupported.js';
 import { isNative, isLemma, proofOnly, refinement } from './syntax.js';
 import { parseRegex } from './regex.js';
 import { dirname, resolve } from 'node:path';
@@ -46,25 +47,6 @@ function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   const source = clause.parent.moduleSpecifier;
   if (clause.isTypeOnly || !ts.isStringLiteral(source) || source.text !== '@rattlescript/core') return;
   return (binding.propertyName ?? binding.name).text;
-}
-
-function location(node: ts.Node): Location {
-  const source = node.getSourceFile();
-  const { line, character } = source.getLineAndCharacterOfPosition(node.getStart());
-  return { file: source.fileName, line: line + 1, column: character + 1 };
-}
-
-class Unsupported extends Error {
-  constructor(
-    readonly node: ts.Node,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-function fail(node: ts.Node, message: string): never {
-  throw new Unsupported(node, message);
 }
 
 function primitive(type: ts.Type, node: ts.Node): Sort {
