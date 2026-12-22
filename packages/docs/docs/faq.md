@@ -27,9 +27,7 @@ Yes, and it has been, more than once.
 
 - [Issue #191](https://github.com/bhouston/rattlescript/issues/191) was a false postcondition that verified because of how negative zero was handled. It is fixed.
 - [Issue #209](https://github.com/bhouston/rattlescript/issues/209) was an annotation, `@fixed`, that the checker trusted without checking, so code that broke it was accepted. The requirement was documented, and it is now checked.
-- A review before launch found four more false results in the handling of classes and isolated mode. One treated a getter as a stored field.
-
-<!-- TODO(maintainer): state the final status of the four pre-launch findings before publishing. -->
+- Reviews before launch found more false results. A getter was treated as a stored field. A constructor could replace a method without the checker noticing. A module could redefine `String`, a checked function or the contract function `implies`, and the checker kept the original meaning. These are fixed, and the fixes lowered our own [Three.js count](case-studies/threejs.md#how-much-of-threejs-was-checked) from 635 to 515.
 
 The test suite compares results with Node and includes adversarial cases, but the checker as a whole is not verified. If you find a wrong "verified" result, please [report it](https://github.com/bhouston/rattlescript/blob/main/SECURITY.md).
 
@@ -76,7 +74,7 @@ No. Z3 runs locally as WebAssembly. `rts check` does not execute your code or co
 
 On some functions. RattleScript handles a subset of JavaScript and rejects the rest with an error. Async code, exceptions, `null` and most object mutation are outside it. Use `--isolated` on existing files so that unrelated code does not stop the check. See [Will it work on my code?](supported.md)
 
-As one data point, 635 of 3,909 eligible declarations in Three.js verify (16.2%), including 369 of 556 in its math code (66.4%). Those contracts were written for this project on a fork, not inferred by RattleScript, and many of them restate the formula. No fix has been accepted upstream. The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
+As one data point, 515 of 3,909 eligible declarations in Three.js verify (13.2%), including 369 of 556 in its math code (66.4%). Those contracts were written for this project on a fork, not inferred by RattleScript, and many of them restate the formula. No fix has been accepted upstream. The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 
 ## Why not Dafny?
 

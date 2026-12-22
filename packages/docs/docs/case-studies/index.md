@@ -9,7 +9,7 @@ Four uses of RattleScript, from a small constructed example to a large existing 
 | Study                                            | Code                                                           | Result                                                                                                         |
 | ------------------------------------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | [Checkout](checkout.md)                          | Five small functions written for this site                     | Five planted bugs that a few ordinary tests miss, each with a counterexample and a verified fix                |
-| [Three.js](threejs.md)                           | An annotated fork of a real library                            | Wrong results when a method writes into its own input, and 635 of 3,909 eligible declarations (16.2%) verified |
+| [Three.js](threejs.md)                           | An annotated fork of a real library                            | Wrong results when a method writes into its own input, and 515 of 3,909 eligible declarations (13.2%) verified |
 | [A fixed library sample](#a-fixed-sample)        | Twelve functions from d3-ease, simple-statistics and lodash-es | Four verified, seven used unsupported constructs, no new upstream bugs                                         |
 | [RattleScript itself](#checking-its-own-helpers) | Arithmetic and validation helpers in this project              | 31 of 434 declarations verified                                                                                |
 

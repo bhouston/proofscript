@@ -135,7 +135,9 @@ The expected result is `5 1`. Upstream copies the new start first, which overwri
 
 ## How much of Three.js was checked
 
-RattleScript verifies **635 of 3,909 eligible declarations (16.2%)** on the fork. Of these, 369 are among the 556 functions and methods in `src/math` (66.4%). Outside math, it verifies 232 of 3,241 functions and methods and 34 of 383 accessors. Constructors and static members are not counted.
+RattleScript verifies **515 of 3,909 eligible declarations (13.2%)** on the fork. Of these, 369 are among the 556 functions and methods in `src/math` (66.4%). Outside math, it verifies 113 of 3,241 functions and methods. It also verifies 33 of 383 accessors. Constructors and static members are not counted.
+
+An earlier count of 635 included 120 declarations that verified only because the checker assumed too much about classes: that getters were stored fields, and that no code replaced a method. It now rejects classes where it cannot confirm that. All 120 are outside the math functions.
 
 Read those figures with these limits in mind:
 
@@ -143,11 +145,11 @@ Read those figures with these limits in mind:
 - **Many contracts restate the formula.** The contract for `addVectors` says that `x` is the sum of the two `x` values. Such a proof shows that the original inputs are used, even when objects are shared. It does not show that the formula is the right one.
 - **Some proofs need extra conditions.** Several require distinct objects. `Line3.set`, for example, requires its own start and end to be different vectors.
 - **The arithmetic is modeled.** Rounding, NaN and infinities follow 64-bit floating point. Square root is assumed to be correctly rounded, and sine and cosine are abstract functions with no accuracy claim.
-- **The object model is simplified.** It leaves out proxies, getters with side effects and arbitrary callbacks.
+- **The object model is simplified.** Getters that only return an expression over fields are expanded, and other getters are rejected. The model assumes that there are no proxies, that code in other modules does not replace methods or redefine fields, and that callbacks behave as declared.
 
 ## What was not proved
 
-- The other 3,274 eligible declarations, which include most of the code outside math.
+- The other 3,394 eligible declarations, which include most of the code outside math.
 - That anything renders correctly.
 - That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
 - That the fork is free of the remaining problems. The Bézier error and the scene graph cycle are still open there.
