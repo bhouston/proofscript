@@ -8,7 +8,7 @@ A search that always reports “no match” can pass a weak contract. Try `pnpm 
 
 | Study                       | Done | Partial | Open |
 | --------------------------- | ---: | ------: | ---: |
-| [Rattle](rattle.md)         |    7 |       1 |    2 |
+| [Rattle](rattle.md)         |    7 |       2 |    1 |
 | [TheoremTS](theoremts.md)   |    3 |       0 |    0 |
 | [formver-ts](formver-ts.md) |    3 |       0 |    0 |
 | [RefScript](refscript.md)   |    1 |       1 |    1 |
@@ -16,7 +16,7 @@ A search that always reports “no match” can pass a weak contract. Try `pnpm 
 | [JaVerT](javert.md)         |    3 |       0 |    0 |
 | [Dafny](dafny.md)           |    3 |       0 |    0 |
 | [Verus](verus.md)           |    3 |       0 |    0 |
-| **Total**                   |   26 |       2 |    3 |
+| **Total**                   |   26 |       3 |    2 |
 
 The latest changes cover [record results, proof imports and bounded queues](rattle.md), [generic callbacks with readonly context](esverify.md) and [per-goal evidence](../../tests/evidence.test.ts). These milestones cover the specific examples in each action. The [Rattle capability tables](rattle.md) describe where support is still narrower.
 
