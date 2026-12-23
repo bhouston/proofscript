@@ -72,11 +72,11 @@ The other files in [native/](native) cover records, callbacks, refinements and s
 
 ## Classes and platform APIs
 
-| Example                                                | What it shows                                                               | Command                                                          |
-| ------------------------------------------------------ | --------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| [classes/counter.ts](classes/counter.ts)               | A class invariant that every method must keep.                              | `pnpm rts check examples/classes/counter.ts`                     |
-| [isolated/queue.js](isolated/queue.js)                 | A bounded queue class, checked in isolated mode.                            | `pnpm rts check --isolated examples/isolated/queue.js`           |
-| [isolated/strided-write.js](isolated/strided-write.js) | A write into one row of an interleaved buffer.                              | `pnpm rts check --isolated examples/isolated/strided-write.js`   |
-| [platform/](platform)                                  | Node buffers, canvas, WebGL and WebGPU, using trusted models of those APIs. | `pnpm rts check --contracts es,dom,node examples/platform/*.rts` |
+| Example                                                | What it shows                                                               | Command                                                                |
+| ------------------------------------------------------ | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [classes/counter.ts](classes/counter.ts)               | A class invariant that every method must keep.                              | `pnpm rts check examples/classes/counter.ts`                           |
+| [isolated/queue.js](isolated/queue.js)                 | A bounded queue class, checked in isolated mode.                            | `pnpm rts check --isolated examples/isolated/queue.js`                 |
+| [isolated/strided-write.js](isolated/strided-write.js) | A write into one row of an interleaved buffer.                              | `pnpm rts check --isolated examples/isolated/strided-write.js`         |
+| [platform/](platform)                                  | Node buffers, canvas, WebGL and WebGPU, using trusted models of those APIs. | `pnpm rts check --lib es2022,dom --types node examples/platform/*.rts` |
 
 For the reasoning behind the checkout bugs, and a larger codebase, read the [case studies](../packages/docs/docs/case-studies/index.md).

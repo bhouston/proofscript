@@ -1,3 +1,4 @@
+import { node } from './platforms.js';
 /* oxlint-disable unicorn/consistent-function-scoping -- replay helpers stay next to their fixtures */
 // Mutation suite for isolated typed-buffer projections and DataView reads (#174).
 import { readFileSync } from 'node:fs';
@@ -219,7 +220,7 @@ describe('single float64View store', () => {
 });
 
 describe('DataView reads', () => {
-  const es = { contracts: ['es'] };
+  const es = { compilerOptions: node };
   const spec = (requires: string, ensures: string, body: string) => `export function read(v: DataView): number
   requires ${requires};
   ensures result === ${ensures};

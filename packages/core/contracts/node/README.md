@@ -1,7 +1,7 @@
 # Node.js contracts
 
-Load the [Node pack](index.d.ts) with `--contracts node` or
-`{ contracts: ['node'] }`. Use the interface names below on parameters.
+The [Node pack](index.d.ts) is loaded when `types` in `tsconfig.json` or
+`--types` includes `node`, which needs the `@types/node` package. Use the interface names below on parameters.
 Pass the actual Node objects from your JavaScript or TypeScript caller.
 
 ## Selecting a byte

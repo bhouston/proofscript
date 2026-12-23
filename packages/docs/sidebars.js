@@ -10,7 +10,7 @@ module.exports = {
       type: 'category',
       label: 'Guides',
       collapsed: false,
-      items: ['jsdoc', 'rts', 'diagnostics', 'ai-agents', 'numbers', 'strings', 'classes'],
+      items: ['jsdoc', 'rts', 'tsconfig', 'diagnostics', 'ai-agents', 'numbers', 'strings', 'classes'],
     },
     {
       type: 'category',

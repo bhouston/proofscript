@@ -2,14 +2,34 @@ import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { styleText } from 'node:util';
 import type { Argv } from 'yargs';
-import type { ContractSummary, Options, Report, ReviewCase, Diagnostic } from '@rattlescript/core';
+import {
+  loadProject,
+  type ContractSummary,
+  type Diagnostic,
+  type Options,
+  type ProjectSettings,
+  type Report,
+  type ReviewCase,
+} from '@rattlescript/core';
 
 export function sourceOptions(parser: Argv, describe: string) {
-  return parser.positional('files', { type: 'string', array: true, demandOption: true, describe }).options({
+  return parser.positional('files', { type: 'string', array: true, default: [] as string[], describe }).options({
+    project: {
+      alias: 'p',
+      type: 'string',
+      requiresArg: true,
+      describe: 'Check the project of this tsconfig.json, or of the folder that contains it',
+    },
+    lib: {
+      type: 'string',
+      requiresArg: true,
+      describe: 'Override lib, e.g. es2022,dom. DOM loads the browser contracts',
+    },
+    types: { type: 'string', requiresArg: true, describe: 'Override types, e.g. node, which loads the Node contracts' },
     float64: {
       type: 'boolean',
       conflicts: 'mixed',
-      describe: 'Use float64 mode with the ES pack (the isolated default without array parameters)',
+      describe: 'Use float64 mode (the isolated default without array parameters)',
     },
     mixed: { type: 'boolean', describe: 'Use binary64 numbers with integer support (the module default)' },
     'safe-integer': {
@@ -17,11 +37,10 @@ export function sourceOptions(parser: Argv, describe: string) {
       conflicts: ['mixed', 'float64'],
       describe: 'Use legacy safe-integer semantics for unannotated functions',
     },
-    contracts: { type: 'string', requiresArg: true, describe: 'Load comma-separated contract packs, e.g. es,dom,node' },
     'approved-contracts': {
       type: 'string',
       requiresArg: true,
-      describe: 'Allow only these comma-separated packs, including implicit es, or none',
+      describe: 'Trust only these comma-separated contracts: es, dom, node, .d.ts paths, or none',
     },
     'require-postconditions': {
       type: 'boolean',
@@ -48,13 +67,18 @@ function packs(value: string) {
   return names;
 }
 
-export function verificationOptions(args: Awaited<ReturnType<typeof sourceOptions>['argv']>) {
+type SourceArguments = Awaited<ReturnType<typeof sourceOptions>['argv']>;
+
+/** Find the files and compiler options, as `tsc` does. `only` limits the files taken from a project. */
+export const projectOf = ({ files, project, lib, types }: SourceArguments, only?: ProjectSettings['only']) =>
+  loadProject(files, { project, lib, types, only });
+
+export function verificationOptions(args: SourceArguments) {
   const summaries: ContractSummary[] = [];
   const options: Options = {
     requirePostconditions: args.requirePostconditions,
     onSummary: (summary) => summaries.push(summary),
     numericMode: args.safeInteger ? 'safe-integer' : args.mixed ? 'mixed' : args.float64 ? 'float64' : undefined,
-    contracts: args.contracts === undefined ? [] : packs(args.contracts),
     approvedContracts:
       args.approvedContracts === undefined
         ? undefined
@@ -109,7 +133,7 @@ function annotation(d: Diagnostic) {
 }
 
 export function printReport(
-  report: Report & { review?: ReviewCase[]; summaries?: ContractSummary[] },
+  report: Report & { review?: ReviewCase[]; summaries?: ContractSummary[]; skippedFiles?: string[] },
   json = false,
   github = false,
 ) {
@@ -158,6 +182,8 @@ export function printReport(
       `${report.verified.length} verified, ${report.diagnostics.length} diagnostics` +
         (report.unchecked ? `, ${report.unchecked} not checked` : ''),
     );
+    if (report.skippedFiles?.length)
+      console.log(`Not checked: ${count(report.skippedFiles.length, 'other project file')}`);
   }
   if (report.diagnostics.length) process.exitCode = 1;
 }

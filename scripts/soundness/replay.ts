@@ -24,7 +24,7 @@ export interface Failure {
   file: string;
   problem: string;
   call: string;
-  /** Contract packs were loaded, so a trusted declaration may be at fault. */
+  /** Platform types were chosen, so a trusted declaration may be at fault. */
   packs: boolean;
 }
 export interface Replay {
@@ -644,7 +644,7 @@ const limits = /call stack|Invalid string length|Maximum BigInt size|Invalid arr
 /** Execute every verified function of one successful check. */
 export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<Replay> {
   const report: Replay = { replayed: [], skipped: [], failures: [] };
-  const packs = !!checked.options?.contracts?.length;
+  const packs = !!checked.options?.compilerOptions;
   const modules = new Map<string, Module>();
   const before = builtins();
   const directory = mkdtempSync(join(tmpdir(), 'rattle-replay-'));
