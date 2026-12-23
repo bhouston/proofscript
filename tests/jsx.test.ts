@@ -299,3 +299,51 @@ test('imports of .tsx files mean the file that TypeScript loads', async () => {
     expect(rival.problems.join()).toMatch(/Ambiguous relative import/);
   }
 });
+
+test('contracts in .jsx and .tsx cannot call a function of the program', async () => {
+  const isolated = { only: '.js', isolated: true } as const;
+  const own = (name: string) =>
+    `Contracts cannot call ${name}, because the program declares or imports a value with that name`;
+  const range = `/** @param {number} n
+ * @returns {number}
+ * @requires uintRange(n, 1000)
+ * @ensures result <= 1000 */
+export function f(n) { return n; }
+`;
+  const cls = (call: string) => `export class C {
+  x: number = 0;
+  /** @ensures result === ${call} */
+  get(): number { return this.x; }
+  render() { return <p />; }
+}
+`;
+  expect((await check({ 'a.jsx': view + range }, {}, isolated)).verified).toEqual(['f']);
+  expect(
+    (await check({ 'a.tsx': cls('old(this.x)').replace('result === ', 'Object.is(result, ').replace(' */', ') */') }))
+      .verified,
+  ).toEqual(['C.get']);
+  // A component also binds its name.
+  for (const body of ['return true;', 'return <p />;'])
+    for (const [name, code] of [
+      ['uintRange', cls('uintRange(this.x, 1000)')],
+      ['old', cls('old(this.x)')],
+    ] as const) {
+      const report = await check({ 'a.tsx': `export function ${name}() { ${body} }\n` + code });
+      expect(report.verified).not.toContain('C.get');
+      expect(report.problems.join('\n')).toContain(own(name));
+      if (name === 'old') continue;
+      const jsx = await check({ 'a.jsx': `export function ${name}() { ${body} }\n` + range }, {}, isolated);
+      expect(jsx.verified).toEqual([]);
+      expect(jsx.problems.join('\n')).toContain(own(name));
+    }
+  // A global that a declaration file adds.
+  const globals = { 'g.d.ts': 'declare function uintRange(...args: unknown[]): boolean;' };
+  for (const [name, code, settings] of [
+    ['a.jsx', range, isolated],
+    ['a.tsx', cls('uintRange(this.x, 1000)'), {}],
+  ] as const) {
+    const report = await check({ [name]: code, ...globals }, {}, settings);
+    expect(report.verified).toEqual([]);
+    expect(report.problems.join('\n')).toContain(own('uintRange'));
+  }
+}, 60_000);
