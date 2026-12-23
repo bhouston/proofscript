@@ -9,6 +9,8 @@ interface Readable {
   readonly readableObjectMode: boolean;
   readonly destroyed: boolean;
   readonly closed: boolean;
+  readonly readableEncoding: string | null;
+  readonly readableFlowing: boolean | null;
 }
 
 interface Writable {
@@ -44,4 +46,6 @@ interface Duplex {
   readonly destroyed: boolean;
   readonly closed: boolean;
   readonly allowHalfOpen: boolean;
+  readonly readableEncoding: string | null;
+  readonly readableFlowing: boolean | null;
 }

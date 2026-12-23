@@ -108,4 +108,5 @@ interface LargestContentfulPaint {
   readonly url: string;
   readonly name: string;
   readonly entryType: string;
+  readonly element: Element | null;
 }

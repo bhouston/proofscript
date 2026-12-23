@@ -1,7 +1,7 @@
 // The numeric, boolean, string and object attributes and constants of the interfaces in the DOM pack, with their Web IDL types.
 // Generated from @webref/idl 3.88.3, which collects the IDL of each specification. Typedefs are
 // resolved, and members inherited from other interfaces and mixins are included. `=n` is a constant.
-// `string` is any string type or enumeration.
+// `string` is any string type or enumeration. `?` marks an attribute that can be null.
 // An object attribute is listed under an interface of the pack, which can be a parent of its type.
 // Several types mean that more than one specification declares the member.
 export const webIdl: Record<string, Record<string, string>> = {
@@ -22,6 +22,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   AudioBuffer: { float: 'sampleRate', double: 'duration', 'unsigned long': 'length numberOfChannels' },
   AudioBufferSourceNode: {
+    'AudioBuffer?': 'buffer',
     AudioParam: 'playbackRate detune',
     BaseAudioContext: 'context',
     string: 'channelCountMode channelInterpretation',
@@ -31,6 +32,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   AudioContext: { AudioDestinationNode: 'destination', string: 'state', float: 'sampleRate', double: 'baseLatency' },
   AudioData: {
+    'string?': 'format',
     'long long': 'timestamp',
     'unsigned long long': 'duration',
     float: 'sampleRate',
@@ -80,6 +82,9 @@ export const webIdl: Record<string, Record<string, string>> = {
   CanvasRenderingContext2D: { HTMLCanvasElement: 'canvas' },
   CaretPosition: { 'unsigned long': 'offset' },
   CharacterData: {
+    'Element?': 'previousElementSibling nextElementSibling parentElement',
+    'Document?': 'ownerDocument',
+    'string?': 'nodeValue textContent',
     NodeList: 'childNodes',
     string: 'data nodeName baseURI',
     boolean: 'isConnected',
@@ -107,6 +112,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   DOMRectReadOnly: { 'unrestricted double': 'x y width height top right bottom left' },
   DOMStringList: { 'unsigned long': 'length' },
   DOMTokenList: { 'unsigned long': 'length' },
+  DataTransfer: { string: 'dropEffect effectAllowed', FileList: 'files', DataTransferItemList: 'items' },
   DataTransferItemList: { 'unsigned long': 'length' },
   DeviceMotionEvent: {
     string: 'type',
@@ -114,6 +120,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'interval timeStamp',
   },
   Document: {
+    'Element?':
+      'documentElement scrollingElement fullscreenElement activeElement pictureInPictureElement pointerLockElement firstElementChild lastElementChild parentElement',
+    'Location?': 'location',
+    'HTMLElement?': 'body head',
+    'Window?': 'defaultView',
+    'string?': 'nodeValue',
     HTMLCollection: 'images embeds plugins links forms scripts children',
     StyleSheetList: 'styleSheets',
     NodeList: 'childNodes',
@@ -123,6 +135,9 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'childElementCount',
   },
   DocumentFragment: {
+    'Element?': 'firstElementChild lastElementChild parentElement',
+    'Document?': 'ownerDocument',
+    'string?': 'nodeValue textContent',
     HTMLCollection: 'children',
     NodeList: 'childNodes',
     string: 'nodeName baseURI',
@@ -130,6 +145,8 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'childElementCount',
   },
   DragEvent: {
+    'Window?': 'view',
+    'DataTransfer?': 'dataTransfer',
     string: 'type',
     boolean: 'ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     short: 'button',
@@ -138,6 +155,11 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'pageX pageY offsetX offsetY movementX movementY x y timeStamp',
   },
   Element: {
+    'string?': 'namespaceURI prefix nodeValue textContent',
+    'ShadowRoot?': 'shadowRoot',
+    'Element?': 'firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     DOMTokenList: 'classList part',
     NamedNodeMap: 'attributes',
     HTMLCollection: 'children',
@@ -148,11 +170,13 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight',
   },
   EncodedAudioChunk: {
+    'unsigned long long?': 'duration',
     string: 'type',
     'long long': 'timestamp',
     'unsigned long': 'byteLength',
   },
   EncodedVideoChunk: {
+    'unsigned long long?': 'duration',
     string: 'type',
     'long long': 'timestamp',
     'unsigned long': 'byteLength',
@@ -198,7 +222,10 @@ export const webIdl: Record<string, Record<string, string>> = {
     boolean: 'pressed',
     double: 'value',
   },
-  GeolocationCoordinates: { double: 'latitude longitude accuracy' },
+  GeolocationCoordinates: {
+    'double?': 'altitude altitudeAccuracy heading speed',
+    double: 'latitude longitude accuracy',
+  },
   GeolocationPosition: { GeolocationCoordinates: 'coords', 'unsigned long long': 'timestamp' },
   GeolocationPositionError: {
     string: 'message',
@@ -208,6 +235,13 @@ export const webIdl: Record<string, Record<string, string>> = {
     '=3': 'TIMEOUT',
   },
   HTMLAudioElement: {
+    'MediaError?': 'error',
+    'string?': 'crossOrigin popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     TextTrackList: 'textTracks',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
@@ -230,6 +264,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLCanvasElement: {
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
     NamedNodeMap: 'attributes',
@@ -242,6 +282,12 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   HTMLCollection: { 'unsigned long': 'length' },
   HTMLElement: {
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
     NamedNodeMap: 'attributes',
@@ -254,6 +300,12 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   HTMLFormControlsCollection: { 'unsigned long': 'length' },
   HTMLImageElement: {
+    'string?': 'crossOrigin popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
     NamedNodeMap: 'attributes',
@@ -266,6 +318,15 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'x y clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLInputElement: {
+    'HTMLElement?': 'form list assignedSlot',
+    'FileList?': 'files',
+    'NodeList?': 'labels',
+    'unsigned long?': 'selectionStart selectionEnd',
+    'string?': 'selectionDirection popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'popoverTargetElement offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'Document?': 'ownerDocument',
     ValidityState: 'validity',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
@@ -281,6 +342,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'size childElementCount',
   },
   HTMLLIElement: {
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
     NamedNodeMap: 'attributes',
@@ -292,6 +359,13 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'childElementCount',
   },
   HTMLMediaElement: {
+    'MediaError?': 'error',
+    'string?': 'crossOrigin popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     TextTrackList: 'textTracks',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
@@ -314,6 +388,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLMeterElement: {
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     NodeList: 'labels childNodes',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
@@ -326,6 +406,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLOListElement: {
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
     NamedNodeMap: 'attributes',
@@ -338,6 +424,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'childElementCount',
   },
   HTMLOptionElement: {
+    'HTMLElement?': 'form assignedSlot',
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'Document?': 'ownerDocument',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
     NamedNodeMap: 'attributes',
@@ -352,6 +444,12 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   HTMLOptionsCollection: { 'unsigned long': 'length', long: 'selectedIndex' },
   HTMLProgressElement: {
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     NodeList: 'labels childNodes',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
@@ -364,6 +462,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLSelectElement: {
+    'HTMLElement?': 'form assignedSlot',
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'Document?': 'ownerDocument',
     HTMLOptionsCollection: 'options',
     HTMLCollection: 'selectedOptions children',
     ValidityState: 'validity',
@@ -379,6 +483,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'selectedIndex clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTableCellElement: {
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
     NamedNodeMap: 'attributes',
@@ -391,6 +501,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'colSpan rowSpan childElementCount',
   },
   HTMLTableColElement: {
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
     NamedNodeMap: 'attributes',
@@ -402,6 +518,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTableRowElement: {
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     HTMLCollection: 'cells children',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
@@ -413,6 +535,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'childElementCount',
   },
   HTMLTextAreaElement: {
+    'HTMLElement?': 'form assignedSlot',
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'Document?': 'ownerDocument',
     ValidityState: 'validity',
     NodeList: 'labels childNodes',
     CSSStyleDeclaration: 'style',
@@ -427,6 +555,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'maxLength minLength clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTrackElement: {
+    'string?': 'popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
     NamedNodeMap: 'attributes',
@@ -444,6 +578,13 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLVideoElement: {
+    'MediaError?': 'error',
+    'string?': 'crossOrigin popover namespaceURI prefix nodeValue textContent',
+    'Element?':
+      'offsetParent firstElementChild lastElementChild previousElementSibling nextElementSibling parentElement',
+    'ShadowRoot?': 'shadowRoot',
+    'HTMLElement?': 'assignedSlot',
+    'Document?': 'ownerDocument',
     TextTrackList: 'textTracks',
     CSSStyleDeclaration: 'style',
     DOMTokenList: 'classList part',
@@ -469,6 +610,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   IDBDatabase: { DOMStringList: 'objectStoreNames', string: 'name', 'unsigned long long': 'version' },
   IDBVersionChangeEvent: {
+    'unsigned long long?': 'newVersion',
     string: 'type',
     boolean: 'bubbles cancelable composed isTrusted',
     'unsigned long long': 'oldVersion',
@@ -478,12 +620,14 @@ export const webIdl: Record<string, Record<string, string>> = {
   ImageData: { 'unsigned long': 'width height' },
   IntersectionObserver: { string: 'rootMargin' },
   IntersectionObserverEntry: {
+    'DOMRectReadOnly?': 'rootBounds',
     DOMRectReadOnly: 'boundingClientRect intersectionRect',
     Element: 'target',
     boolean: 'isIntersecting',
     double: 'intersectionRatio time',
   },
   KeyboardEvent: {
+    'Window?': 'view',
     string: 'key code type',
     boolean: 'ctrlKey shiftKey altKey metaKey repeat isComposing bubbles cancelable composed isTrusted',
     'unsigned long': 'location keyCode',
@@ -495,6 +639,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'timeStamp',
   },
   LargestContentfulPaint: {
+    'Element?': 'element',
     string: 'id url name entryType',
     double: 'renderTime loadTime startTime duration',
     'unsigned long': 'size',
@@ -522,6 +667,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     boolean: 'enabled muted',
   },
   MouseEvent: {
+    'Window?': 'view',
     string: 'type',
     boolean: 'ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     short: 'button',
@@ -537,7 +683,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'maxTouchPoints',
   },
   NodeList: { 'unsigned long': 'length' },
-  OfflineAudioContext: { AudioDestinationNode: 'destination', string: 'state', float: 'sampleRate' },
+  OfflineAudioContext: {
+    'unsigned long?': 'length',
+    AudioDestinationNode: 'destination',
+    string: 'state',
+    float: 'sampleRate',
+  },
   OffscreenCanvas: { 'unsigned long long': 'width height' },
   OffscreenCanvasRenderingContext2D: { OffscreenCanvas: 'canvas' },
   PannerNode: {
@@ -581,6 +732,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   PictureInPictureWindow: { long: 'width height' },
   PointerEvent: {
+    'Window?': 'view',
     string: 'pointerType type',
     boolean: 'isPrimary ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     long: 'pointerId tiltX tiltY twist clientX clientY screenX screenY detail',
@@ -595,6 +747,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'loaded total timeStamp',
   },
   RTCDataChannel: {
+    'unsigned short?': 'maxPacketLifeTime maxRetransmits id',
     string: 'label protocol readyState binaryType',
     boolean: 'ordered negotiated',
     'unsigned long': 'bufferedAmount bufferedAmountLowThreshold',
@@ -628,6 +781,10 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'anchorOffset focusOffset rangeCount',
   },
   ShadowRoot: {
+    'Element?':
+      'fullscreenElement activeElement pictureInPictureElement pointerLockElement firstElementChild lastElementChild parentElement',
+    'Document?': 'ownerDocument',
+    'string?': 'nodeValue textContent',
     Element: 'host',
     StyleSheetList: 'styleSheets',
     HTMLCollection: 'children',
@@ -650,6 +807,10 @@ export const webIdl: Record<string, Record<string, string>> = {
   Storage: { 'unsigned long': 'length' },
   StyleSheetList: { 'unsigned long': 'length' },
   Text: {
+    'HTMLElement?': 'assignedSlot',
+    'Element?': 'previousElementSibling nextElementSibling parentElement',
+    'Document?': 'ownerDocument',
+    'string?': 'nodeValue textContent',
     NodeList: 'childNodes',
     string: 'wholeText data nodeName baseURI',
     boolean: 'isConnected',
@@ -680,6 +841,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'elapsedTime timeStamp',
   },
   UIEvent: {
+    'Window?': 'view',
     string: 'type',
     boolean: 'bubbles cancelable composed isTrusted',
     long: 'detail',
@@ -709,7 +871,13 @@ export const webIdl: Record<string, Record<string, string>> = {
     string: 'state',
     'unsigned long': 'encodeQueueSize',
   },
-  VideoFrame: { 'long long': 'timestamp', 'unsigned long': 'codedWidth codedHeight displayWidth displayHeight' },
+  VideoFrame: {
+    'string?': 'format',
+    'DOMRectReadOnly?': 'codedRect visibleRect',
+    'unsigned long long?': 'duration',
+    'long long': 'timestamp',
+    'unsigned long': 'codedWidth codedHeight displayWidth displayHeight',
+  },
   VideoPlaybackQuality: { double: 'creationTime', 'unsigned long': 'totalVideoFrames droppedVideoFrames' },
   VisualViewport: { double: 'width height offsetLeft offsetTop pageLeft pageTop scale' },
   WebSocket: {
@@ -722,6 +890,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     '=3': 'CLOSED',
   },
   WheelEvent: {
+    'Window?': 'view',
     string: 'type',
     boolean: 'ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     double: 'deltaX deltaY deltaZ pageX pageY offsetX offsetY movementX movementY x y timeStamp',
@@ -734,6 +903,8 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientX clientY screenX screenY detail',
   },
   Window: {
+    'Element?': 'frameElement',
+    'VisualViewport?': 'visualViewport',
     Document: 'document',
     Location: 'location',
     History: 'history',

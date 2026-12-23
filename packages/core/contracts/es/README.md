@@ -121,13 +121,13 @@ The model assumes valid attached buffers, stable sizes and offsets, and ordinary
 
 ## Typed array methods
 
-The [typed array methods](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-properties-of-the-%typedarray%-prototype-object) below take one argument. An index is a safe integer. A search value is a safe integer for integer arrays, a number for floating-point arrays and a bigint for BigInt arrays. Use them in executable code. The verifier checks the argument and assumes the result satisfies the method's contract.
+The [typed array methods](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-properties-of-the-%typedarray%-prototype-object) below take one argument, and searches also take an optional start index. An index is a safe integer. A search value is a safe integer for integer arrays, a number for floating-point arrays and a bigint for BigInt arrays. Use them in executable code. The verifier checks the argument and assumes the result satisfies the method's contract.
 
-| Call                               | What RattleScript checks or proves                                                                                                                        |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `a.at(i)`                          | Requires `-a.length <= i && i < a.length`. The result is in the array's element range.                                                                    |
-| `a.indexOf(x)`, `a.lastIndexOf(x)` | Returns −1 or a valid index. An empty array, NaN, or a value outside an integer or BigInt element range gives −1.                                         |
-| `a.includes(x)`                    | A match implies that the array is nonempty and, for integer and BigInt arrays, that `x` is in the element range. NaN can match in a floating-point array. |
+| Call                               | What RattleScript checks or proves                                                                                                                                                                                                                 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `a.at(i)`                          | Requires `-a.length <= i && i < a.length`. The result is in the array's element range.                                                                                                                                                             |
+| `a.indexOf(x)`, `a.lastIndexOf(x)` | Returns −1 or a valid index. An empty array, NaN, or a value outside an integer or BigInt element range gives −1. With a start index `s`, a match from `indexOf` is not before `s`, and a match from `lastIndexOf` is not after a nonnegative `s`. |
+| `a.includes(x)`                    | A match implies that the array is nonempty and, for integer and BigInt arrays, that `x` is in the element range. NaN can match in a floating-point array.                                                                                          |
 
 For example, a negative index counts from the end. The precondition rules out an `undefined` result.
 

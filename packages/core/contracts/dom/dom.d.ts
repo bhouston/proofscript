@@ -27,6 +27,20 @@ interface Document {
   readonly styleSheets: StyleSheetList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly documentElement: Element | null;
+  readonly scrollingElement: Element | null;
+  readonly location: Location | null;
+  readonly body: HTMLElement | null;
+  readonly head: HTMLElement | null;
+  readonly defaultView: Window | null;
+  readonly fullscreenElement: Element | null;
+  readonly activeElement: Element | null;
+  readonly pictureInPictureElement: Element | null;
+  readonly pointerLockElement: Element | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
   /** @requires true */
   hasFocus(): boolean;
 }
@@ -38,6 +52,12 @@ interface DocumentFragment {
   readonly baseURI: string;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
 }
 
 interface Element {
@@ -68,6 +88,18 @@ interface Element {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
 
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
@@ -127,6 +159,20 @@ interface HTMLElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
 
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
@@ -142,6 +188,12 @@ interface CharacterData {
   readonly nodeName: string;
   readonly baseURI: string;
   readonly childNodes: NodeList;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
 
   /**
    * @requires offset <= this.length
@@ -158,6 +210,13 @@ interface Text {
   readonly nodeName: string;
   readonly baseURI: string;
   readonly childNodes: NodeList;
+  readonly assignedSlot: HTMLElement | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
 
   /**
    * @requires offset <= this.length
@@ -210,6 +269,16 @@ interface ShadowRoot {
   readonly styleSheets: StyleSheetList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly fullscreenElement: Element | null;
+  readonly activeElement: Element | null;
+  readonly pictureInPictureElement: Element | null;
+  readonly pointerLockElement: Element | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
 }
 
 interface AbstractRange {

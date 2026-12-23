@@ -6,7 +6,7 @@ interface NodePath {
   readonly win32: NodePath;
 
   /** @ensures result.length <= path.length */
-  basename(path: string): string;
+  basename(path: string, suffix?: string): string;
 
   // An empty path has the directory '.'.
   /** @ensures 0 < result.length && (result.length <= path.length || result === '.') */

@@ -18,7 +18,7 @@ import {
   type ArraySort,
   type CollectionSort,
 } from './ir.js';
-import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
+import type { Expr, ExternalCall, Fn, Guard, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import {
   init,
   type Context,
@@ -854,14 +854,7 @@ class Execution {
         return source.sort === 'float64' ? source : { ...fp.floating(value), integer: source };
       }
       case 'var': {
-        if (e.guard) {
-          const ok = predicate(env.get(e.guard) as Term, loc);
-          this.queries.push({
-            loc,
-            message: 'Record payload requires a successful result',
-            formula: path.and(ok.not()),
-          });
-        }
+        this.guard(e, env, path);
         const value = env.get(e.name);
         if (!value || value.sort === 'cells' || value.sort === 'collection')
           throw new Unsupported(loc, 'Unknown variable ' + e.name);
@@ -1289,6 +1282,7 @@ class Execution {
         return result;
       }
       case 'read': {
+        this.guard(e, env, path);
         const length = env.get(e.name + '.' + (e.spec.lengthField ?? 'length'));
         const offset = evaluate(e.offset);
         const endian = e.littleEndian && predicate(evaluate(e.littleEndian), e.littleEndian.loc);
@@ -1639,12 +1633,30 @@ class Execution {
     return path;
   }
 
+  // A read through a null object throws, and a missing value has no meaning in a proof.
+  private guard({ guard = [], loc }: { guard?: Guard; loc: Location }, env: Env, path: Bool) {
+    for (const name of guard) {
+      const [, value, missing] = /^(.*) !== (null|undefined)$/.exec(name) ?? [];
+      this.queries.push({
+        loc,
+        message: value ? `${value} can be ${missing}` : 'Record payload requires a successful result',
+        formula: path.and(predicate(env.get(name) as Term, loc).not()),
+      });
+    }
+  }
+
   private external(call: ExternalCall, caller: Env, path: Bool): Term | undefined {
     const { spec, receiver, loc } = call;
+    this.guard(call, caller, path);
     const env: Env = new Map();
     // Bind actuals once, in caller scope. Receiver fields and backing bytes
     // are stable by the pack contract, even across void commands.
-    call.args.forEach((arg, i) => env.set(spec.params[i]!.name, this.expr(arg, caller, path)));
+    spec.params.forEach(({ name, sort, optional }, i) => {
+      const arg = call.args[i];
+      // A clause can read an omitted argument only after it compares it with undefined.
+      env.set(name, arg ? this.expr(arg, caller, path) : this.symbol(this.termSort(sort), 'omitted' + this.fresh++));
+      if (optional) env.set(name + ' !== undefined', { sort: 'boolean', z: this.ctx.Bool.val(!!arg) });
+    });
     for (const field of spec.fields) {
       const value = caller.get(receiver + '.' + field);
       if (!value) throw new Unsupported(loc, 'Unknown receiver field ' + field);
