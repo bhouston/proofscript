@@ -2,16 +2,15 @@ import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import type { Piece } from './mutation.js';
-import { singleExpression } from './contract-expression.js';
+import { clauseText, singleExpression } from './contract-expression.js';
 
 const path = /^this(?:\.[A-Za-z_]\w*){1,3}$/;
 const literal = /^(0|[1-9]\d*)$/;
 const safe = '9007199254740991n';
 
 function clause(tag: ts.JSDocTag) {
-  const text = typeof tag.comment === 'string' ? tag.comment.trim() : '';
-  if (!singleExpression(text) || !tag.getSourceFile().text.slice(tag.tagName.end, tag.end).trimStart().startsWith(text))
-    throw new Error('Expected a single range contract');
+  const text = clauseText(tag);
+  if (!singleExpression(text)) throw new Error('Expected a single range contract');
   return text;
 }
 function args(text: string, operation: string) {
