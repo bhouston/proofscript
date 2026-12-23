@@ -9,12 +9,13 @@ export type Special = 'NaN or infinite' | 'NaN, infinite or -0';
 const small = Array.from({ length: 10 }, (_, i) => [i + 1, -i - 1]).flat();
 
 /**
- * Look for a violation with easier numbers, starting from one that was found. Every model returned comes from the
- * failing query itself with extra facts, so it is always one complete violation. An unanswered probe keeps the
- * current model.
+ * Look for a violation with easier numbers than the values that were found. Every model returned comes from the
+ * failing query itself with extra facts, so it is always one complete violation. An unanswered probe changes nothing.
+ * There is no model when the values found are kept.
  */
-export async function simplestModel(start: Model, inputs: FP[], probe: Probe) {
-  let model = start;
+export async function simplestModel(inputs: FP[], start: FP[], probe: Probe) {
+  let values = start;
+  let model: Model | undefined;
   let special: Special | undefined;
   if (!inputs.length) return { model, special };
   const ctx = inputs[0]!.ctx;
@@ -34,13 +35,14 @@ export async function simplestModel(start: Model, inputs: FP[], probe: Probe) {
   const normal = between(2 ** -1022, Number.MAX_VALUE);
   const ordinary = (x: FP) => finite(x).and(x.isZero().and(x.isNegative()).not());
 
-  const holds = (facts: Bool[]) => ctx.isTrue(model.eval(ctx.And(...facts), true));
   const attempt = async (facts: Bool[]) => {
-    if (holds(facts)) return 'sat';
+    const known = ctx.substitute(ctx.And(...facts), ...inputs.map((x, i): [FP, FP] => [x, values[i]!]));
+    if (ctx.isTrue(await ctx.simplify(known))) return 'sat';
     const { outcome, model: found } = await probe(facts);
     if (!found) return outcome;
-    model.release();
+    model?.release();
     model = found;
+    values = inputs.map((x) => found.eval(x, true));
     return outcome;
   };
   const all = (level: (x: FP) => Bool) => attempt(inputs.map(level));
@@ -55,12 +57,11 @@ export async function simplestModel(start: Model, inputs: FP[], probe: Probe) {
     }
   }
   // Then one input at a time, with the others fixed.
-  for (const x of inputs) {
-    const others = inputs.filter((y) => y !== x);
-    for (const level of [unit, integers, everyday, normal]) {
-      const fixed = others.map((y) => y.eq(model.eval(y, true)));
-      if ((await attempt([level(x), ...fixed])) === 'sat') break;
-    }
+  for (const [i, x] of inputs.entries()) {
+    const others = inputs.flatMap((y, k) => (k === i ? [] : [y.eq(values[k]!)]));
+    for (const level of [unit, integers, everyday, normal]) if ((await attempt([level(x), ...others])) === 'sat') break;
   }
+  // The advice for special values needs a model to look at.
+  if (special && !model) ({ model } = await probe(inputs.map((x, i) => x.eq(values[i]!))));
   return { model, special };
 }
