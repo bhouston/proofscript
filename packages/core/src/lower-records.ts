@@ -22,7 +22,7 @@ export function recordPath(lowering: Lowering, node: ts.Expression): Shape[numbe
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const parent = recordPath(lowering, node.expression);
   if (!parent) return;
-  // TypeScript has already checked the field names. A string leaf is read by text(lowering).
+  // TypeScript has already checked the field names. A string leaf is read by text().
   if (node.questionDotToken || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === node.name.text)!;

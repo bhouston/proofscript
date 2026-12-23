@@ -1,9 +1,8 @@
 import { checkArrayReads } from './array-reads.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { lostType } from './jsdoc-numeric.js';
-import { errorChecks } from './error-budget.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
-import { contextField, contextValue, genericStep } from './callback-context.js';
+import { genericStep } from './callback-context.js';
 import { trigArity } from './float64.js';
 import { standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
@@ -37,10 +36,11 @@ import {
 } from './lower-objects.js';
 import { text } from './lower-strings.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
-import { bindRecord, recordArgument, recordPath } from './lower-records.js';
+import { bindRecord, recordPath } from './lower-records.js';
 import { arrayValue, iterate, push, reduce } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
+import { call } from './lower-calls.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -101,79 +101,12 @@ function complete(loc: Location): Stmt {
   return { kind: 'return', loc, expr: { kind: 'literal', loc, value: true } };
 }
 
-// Admit a small syntactic subset whose runtime behaviour cannot depend on
-// captures, exceptions, calls or writes. The solver still has to prove growth.
-function checkCallback(
-  arg: ts.Expression,
-  candidate: Signature | undefined,
-  checker: ts.TypeChecker,
-  generic: boolean,
-) {
-  if (!candidate || candidate.declaration.getSourceFile() !== arg.getSourceFile())
-    fail(arg, 'Expected a named callback declared in this module');
-  const { declaration, fn } = candidate;
-  const [input, context] = declaration.parameters;
-  const field = contextField(context?.type);
-  if (
-    fn.spec ||
-    fn.lemma ||
-    declaration.parameters.length !== (generic ? 2 : 1) ||
-    (generic && context?.type?.kind !== ts.SyntaxKind.BigIntKeyword && !field) ||
-    input.type?.kind !== ts.SyntaxKind.BigIntKeyword ||
-    fn.sort !== 'bigint' ||
-    candidate.objects.size
-  )
-    fail(
-      arg,
-      generic ? 'Expected a bigint step with a bigint or readonly record context' : 'Expected a unary bigint callback',
-    );
-  const body = declaration.body!;
-  const statements = ts.isBlock(body) ? body.statements : [];
-  for (const stmt of statements.slice(0, -1)) {
-    if (ts.isExpressionStatement(stmt) && ts.isCallExpression(stmt.expression)) {
-      const kind = marker(checker, stmt.expression);
-      if (kind === 'requires') fail(arg, 'Callback obligation failed: preconditions are unsupported');
-      if (kind === 'ensures') continue;
-    }
-    fail(arg, 'Unsupported callback body: expected a single pure arithmetic return');
-  }
-  function arithmetic(node: ts.Expression): boolean {
-    if (ts.isParenthesizedExpression(node)) return arithmetic(node.expression);
-    if (ts.isIdentifier(node)) {
-      const binding = checker.getSymbolAtLocation(node)?.valueDeclaration;
-      return binding === input || (!!context && !field && binding === context);
-    }
-    if (
-      field &&
-      ts.isPropertyAccessExpression(node) &&
-      !node.questionDotToken &&
-      ts.isIdentifier(node.expression) &&
-      checker.getSymbolAtLocation(node.expression)?.valueDeclaration === context
-    )
-      return node.name.text === field;
-    if (ts.isBigIntLiteral(node)) return true;
-    if (ts.isPrefixUnaryExpression(node)) return node.operator === ts.SyntaxKind.MinusToken && arithmetic(node.operand);
-    return (
-      ts.isBinaryExpression(node) &&
-      ['+', '-', '*'].includes(node.operatorToken.getText()) &&
-      arithmetic(node.left) &&
-      arithmetic(node.right)
-    );
-  }
-  const last = statements.at(-1);
-  const result = ts.isBlock(body) ? last && ts.isReturnStatement(last) && last.expression : body;
-  if (!result || !arithmetic(result)) fail(arg, 'Unsupported callback body: expected a single pure arithmetic return');
-  const loc = location(arg);
-  fn.growthObligation ??= loc;
-  return { name: fn.name, loc, field };
-}
-
 function lowerBody(signature: Signature, environment: Environment) {
   checkArrayReads(signature.declaration, environment.checker, environment.functions);
   const lowering = new Lowering(signature, environment, expression, statement);
   const { checker, libs, constants, functions } = environment;
   const { declaration, fn, objects, returnsVoid, mixed, float64 } = lowering;
-  const { tails, quotients, ghosts, mutable, fieldsRead, records } = lowering;
+  const { tails, quotients, ghosts, fieldsRead, records } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters) lowering.introduce(parameterName(parameter, true), params);
   function expression(node: ts.Expression, scope: Scope, mode: Mode, use: Use = {}): Typed {
@@ -507,144 +440,7 @@ function lowerBody(signature: Signature, environment: Environment) {
       };
     }
     if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken) {
-      const op = marker(checker, node);
-      if (op && errorChecks.includes(op)) {
-        if (!float64 || !lowering.proofContext(mode)) fail(node, 'Expected a binary64 proof context');
-        const budget = node.arguments.at(-1);
-        if (
-          node.arguments.length !== (op === 'withinMidpoint' ? 4 : 3) ||
-          !budget ||
-          !ts.isNumericLiteral(budget) ||
-          !Number.isFinite(Number(budget.text)) ||
-          (op === 'withinUlps' && !Number.isSafeInteger(Number(budget.text)))
-        )
-          fail(node, 'Expected explicit nonnegative finite literal tolerance (safe integer for ULP)');
-        const args = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
-        return { sort: 'boolean', expr: { kind: 'math', loc, method: op, args } };
-      }
-      if (op === 'forall' || op === 'exists') {
-        if (float64 && !mixed) fail(node, 'Quantifiers need integer bounds and are unsupported in float64 mode');
-        if (!lowering.proofContext(mode)) fail(node, 'Quantifiers are proof-only');
-        const [lo, hi, predicate] = node.arguments;
-        if (
-          node.arguments.length !== 3 ||
-          !ts.isArrowFunction(predicate) ||
-          predicate.parameters.length !== 1 ||
-          predicate.modifiers?.length ||
-          predicate.typeParameters ||
-          ts.isBlock(predicate.body)
-        )
-          return fail(node, 'Expected a bounded quantifier with a one-parameter expression predicate');
-        const param = parameterName(predicate.parameters[0]);
-        if (primitive(checker.getTypeAtLocation(param), param) !== 'number')
-          fail(param, 'Expected a numeric quantifier index');
-        const range = new Map(scope);
-        const index = lowering.introduce(param, range);
-        const every: Mode = { ...mode, quantified: true };
-        const start = lowering.expected(lo, scope, every, 'number');
-        const upper = lowering.expected(hi, scope, every, 'number');
-        const body = lowering.expected(predicate.body, range.set(index, 'number'), every, 'boolean');
-        return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: index, lower: start, upper, body } };
-      }
-      if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0]) {
-        if (fn.callbackContext) {
-          const context = node.arguments[1];
-          if (
-            !context ||
-            !ts.isIdentifier(context) ||
-            checker.getSymbolAtLocation(context)?.valueDeclaration !== declaration.parameters[2]
-          )
-            fail(node, 'Forward the unchanged callback context');
-        }
-        if (lowering.proofContext(mode) || mode.loopTest || node.arguments.length !== (fn.callbackContext ? 2 : 1))
-          fail(node, 'Expected one bigint callback argument in executable code');
-        return {
-          sort: 'bigint',
-          expr: { kind: 'increase', loc, operand: lowering.expected(node.arguments[0], scope, mode, 'bigint') },
-        };
-      }
-      const target = lowering.signatureOf(node.expression);
-      if (!target) return fail(node, 'Only direct calls to verified functions are supported');
-      if (target.fn.lemma) {
-        if (!use.lemma) fail(node, 'Call a lemma only as a standalone proof statement');
-      } else if (target.returnsVoid) fail(node, 'Void functions cannot be used as values');
-      else if (target.fn.spec) {
-        if (!lowering.proofContext(mode)) fail(node, 'Specification functions are proof-only');
-        if (
-          fn.spec &&
-          target.declaration.getSourceFile() === declaration.getSourceFile() &&
-          target.declaration.getStart() >= declaration.getStart()
-        )
-          fail(node, 'Specifications can only reference earlier specifications');
-      } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
-      else if (mode.inContract || mode.quantified || fn.spec || fn.lemma)
-        fail(node, 'Calls inside contracts are unsupported');
-      if (target.fn.arrayResult && !use.array) fail(node, 'Bind an array result directly to a const or return it');
-      if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
-      const generic = !!target.fn.callbackContext;
-      const offset = target.fn.callback ? 1 : 0;
-      // Record parameters are flattened into one input per field.
-      const inputs = [...new Set(target.fn.params.map((p) => p.name.split('.')[0]!))];
-      // Omitted trailing arguments take their constant defaults.
-      const defaults = inputs.map(
-        (input) => target.declaration.parameters.find((p) => p.name.getText() === input)?.initializer,
-      );
-      const given = node.arguments.length - offset - Number(generic);
-      if (
-        given > inputs.length ||
-        (given < inputs.length && (offset || generic || defaults.slice(given).some((d) => !d)))
-      )
-        fail(node, 'Wrong argument count');
-      const callback = target.fn.callback
-        ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)
-        : undefined;
-      if (generic) {
-        const context = node.arguments[2];
-        const value = callback?.field ? contextValue(context, callback.field) : context;
-        if (!value) fail(context, 'Expected a fresh record literal for the callback context');
-        // The step was proved for every context. Erasure is safe only for
-        // arguments with no calls, checks, side effects or partial arithmetic.
-        if (!ts.isBigIntLiteral(value) && !(ts.isIdentifier(value) && scope.get(lowering.irName(value)) === 'bigint'))
-          fail(value, 'Expected a bigint literal or binding for the callback context');
-        lowering.expected(value, scope, mode, 'bigint');
-      }
-      const args = inputs.flatMap((input, i): Expr[] => {
-        const arg = node.arguments[offset + i];
-        const shape = target.fn.records?.find((r) => r.name === input);
-        if (shape) return recordArgument(lowering, arg!, shape.sort as Shape, scope, mode);
-        // Defaults are closed scalars, so a record input is never omitted.
-        const sort = target.fn.params.find((p) => p.name === input)!.sort;
-        if (!arg) return [lowering.expected(defaults[i]!, new Map(), mode, sort as Sort)];
-        if (isCollection(sort)) {
-          if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
-            fail(arg, `Expected a ${sort} binding`);
-          return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
-        }
-        if (isArray(sort)) {
-          if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
-            fail(arg, `Expected the name of a ${sort} array`);
-          // The callee reads the current state. Only an array result could keep a reference to it.
-          if (mutable.has(lowering.irName(arg)) && target.fn.arrayResult)
-            fail(
-              arg,
-              'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',
-            );
-          return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
-        }
-        return [lowering.expected(arg, scope, mode, sort)];
-      });
-      if (target.fn.fields && !use.bind) fail(node, 'Bind a record call directly to a const');
-      return {
-        sort: target.fn.sort,
-        expr: {
-          loc,
-          kind: 'call',
-          name: target.fn.name,
-          args,
-          ...(target.fn.fields && { bind: use.bind }),
-          ...(callback && { callback }),
-        },
-      };
+      return call(lowering, node, scope, mode, use);
     }
     return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
   }
