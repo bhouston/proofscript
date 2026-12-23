@@ -16,7 +16,7 @@ export const command = defineCommand({
   builder: (parser) =>
     sourceOptions(
       parser,
-      '.js, .ts or .rts files. Without files, check the project of the nearest tsconfig.json',
+      'JavaScript, TypeScript or .rts files. Without files, check the project of the nearest tsconfig.json',
     ).options({
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
       'trace-solver': { type: 'boolean', describe: 'Write solver attempts as JSON lines on stderr' },
