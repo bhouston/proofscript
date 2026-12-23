@@ -52,21 +52,53 @@ function shadowed(name: string) {
   );
 }
 
-// An isolated projection drops imports, classes and typedefs. Reject a
-// projection that mentions a name they bind before a user-defined type can
-// be mistaken for a numeric type. Bindings the projection never mentions
-// cannot be confused with one.
-// The same holds for the types that contract packs describe.
+// An isolated projection drops imports, classes and typedefs. Reject one that
+// uses a name they bind before a user-defined type can be mistaken for a
+// numeric type or for a type that a contract pack describes. The projection
+// must already hold its contract clauses as code, since comments are ignored
+// apart from their JSDoc types.
 export function checkNumericBindings(
+  file: string,
   projection: string,
   sources: Iterable<ts.SourceFile>,
   packTypes: ReadonlySet<string> = new Set(),
 ): void {
-  const used = new Set(projection.match(numericWord));
-  // Match whole identifiers. The projection of Range.end is named Range$end.
-  if (packTypes.size) for (const word of projection.match(/[\w$]+/g) ?? []) if (packTypes.has(word)) used.add(word);
-  if (!used.size) return;
-  for (const source of sources) for (const name of boundTypes(source)) if (used.has(name)) throw shadowed(name);
+  const bound = new Set<string>();
+  for (const source of sources)
+    for (const name of boundTypes(source)) if (names.has(name) || packTypes.has(name)) bound.add(name);
+  if (!bound.size) return;
+  const parse = (text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true);
+  const docs: string[] = [];
+  function comment(pos: number, end: number) {
+    if (projection.startsWith('/**', pos)) docs.push(projection.slice(pos, end));
+  }
+  function visit(node: ts.Node, prose: boolean) {
+    if (ts.isJSDoc(node)) prose = true;
+    else if (ts.isTypeNode(node)) prose = false;
+    // Numeric names exist only as types. A pack can also declare a value, such
+    // as a constructor, so every identifier with the name of a pack type counts.
+    if (
+      ts.isIdentifier(node) &&
+      bound.has(node.text) &&
+      (packTypes.has(node.text) ? !prose : ts.isTypeReferenceNode(node.parent))
+    )
+      throw shadowed(node.text);
+    for (const child of node.getChildren()) visit(child, prose);
+  }
+  function collect(node: ts.Node) {
+    if (ts.isJSDoc(node)) return;
+    if (ts.isToken(node)) {
+      ts.forEachLeadingCommentRange(projection, node.pos, comment);
+      ts.forEachTrailingCommentRange(projection, node.end, comment);
+    }
+    for (const child of node.getChildren()) collect(child);
+  }
+  const code = parse(projection);
+  visit(code, false);
+  // TypeScript leaves JSDoc on the same line as the preceding token unattached.
+  // Parsed on their own, all the comments attach to the end of the file.
+  collect(code);
+  visit(parse(docs.join('\n')), true);
 }
 
 // Module-local types keep ordinary TS files and their diagnostics untouched.
