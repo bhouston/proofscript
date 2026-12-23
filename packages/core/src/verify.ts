@@ -20,6 +20,7 @@ import {
   ambientContracts,
   approvals,
   contractFiles,
+  libraryMembers,
   loadLibraries,
   PackError,
   packForChecker,
@@ -680,6 +681,14 @@ async function analyze(
     return native.has(file) || !!classes?.has(file) || ts.sys.fileExists(file);
   };
   const read = host.getSourceFile.bind(host);
+  // TypeScript's own library, read before the packs because they add to it.
+  const libraryFiles = new Map<string, ts.SourceFile | undefined>();
+  let declared: ReturnType<typeof libraryMembers> | undefined;
+  const readLibrary = (name: string) => {
+    const path = resolve(host.getDefaultLibLocation!(), name);
+    if (!libraryFiles.has(path)) libraryFiles.set(path, read(path, ts.ScriptTarget.ES2022));
+    return libraryFiles.get(path);
+  };
   const originals = new Map<string, string>();
   const targets = new Map<Diagnostic, Fn[]>();
   const usage = (assumptions || evidence || pass) && config.isolated ? new Map<string, MethodFields>() : undefined;
@@ -698,6 +707,7 @@ async function analyze(
     // TypeScript normalizes Windows paths to forward slashes. The roots and
     // virtual-source maps use node:path, so use one spelling at this boundary.
     path = resolve(path);
+    if (libraryFiles.has(path)) return libraryFiles.get(path);
     let parsed = native.get(path);
     if (!parsed) {
       const generated = classes?.get(path)?.text;
@@ -706,10 +716,9 @@ async function analyze(
           ? read(path, format, ...args)
           : ts.createSourceFile(path, generated, format, true, ts.ScriptKind.JS);
       if (original && definitions.includes(path)) {
-        const pack = packForChecker(original);
-        if (projectPacks.has(path)) return annotateDeclarations(pack, format);
+        if (projectPacks.has(path)) return annotateDeclarations(packForChecker(original), format);
         packSources.set(path, original);
-        return pack;
+        return packForChecker(original, (declared ??= libraryMembers(options, readLibrary)));
       }
       if (!config.isolated && original && implementationFile(path) && original.statements.some(contractClass))
         classFiles.set(path, original);

@@ -5,6 +5,11 @@ The `es` pack is always loaded. As in TypeScript, `lib` selects `dom` and
 `types` selects `node`. The verifier assumes the ranges and
 read behavior you declare. It cannot check that the host honors them.
 
+A bundled pack does not change the types of your program. Where TypeScript's own
+library declares the same field, your code keeps that type. The pack only says
+what a checked function can rely on. Code that assigns `element.textContent` has
+no type error, but a checked function cannot contain such an assignment.
+
 Install the CLI with `npm install -g @rattlescript/cli`. The `node` pack also needs
 `npm install --save-dev @types/node` in your project.
 

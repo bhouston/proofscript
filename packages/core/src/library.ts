@@ -133,14 +133,52 @@ export class PackError extends Error {
   }
 }
 
-// Supply plain numbers to TypeScript without introducing global type aliases.
-// Keep the original tree for contract validation and evidence.
-export function packForChecker(source: ts.SourceFile) {
+/**
+ * Which members of a bundled pack TypeScript already knows, from its own library. This includes inherited members
+ * and every index signature. `read` supplies the library files that `options` select.
+ */
+export function libraryMembers(options: ts.CompilerOptions, read: (name: string) => ts.SourceFile | undefined) {
+  const interfaces = new Map<string, { members: Set<string>; bases: string[] }>();
+  const names = new Set(options.lib ?? [ts.getDefaultLibFileName(options)]);
+  // Files added during the loop are visited too.
+  for (const file of names) {
+    const source = read(file);
+    for (const { fileName } of source?.libReferenceDirectives ?? []) names.add(`lib.${fileName.toLowerCase()}.d.ts`);
+    for (const node of source?.statements ?? []) {
+      if (!ts.isInterfaceDeclaration(node)) continue;
+      const entry = interfaces.get(node.name.text) ?? { members: new Set(), bases: [] };
+      interfaces.set(node.name.text, entry);
+      for (const member of node.members)
+        // The `@requires` clauses of a pack exclude an undefined result, as in `Float64Array.at`.
+        if (!ts.isMethodSignature(member) || !/\bundefined$/.test(member.type?.getText(source) ?? ''))
+          entry.members.add(memberName(member));
+      for (const base of node.heritageClauses?.flatMap((clause) => clause.types) ?? [])
+        entry.bases.push(base.expression.getText(source));
+    }
+  }
+  return function declares(name: string, member: ts.TypeElement): boolean {
+    if (ts.isIndexSignatureDeclaration(member)) return true;
+    const entry = interfaces.get(name);
+    return !!entry && (entry.members.has(memberName(member)) || entry.bases.some((base) => declares(base, member)));
+  };
+}
+
+const memberName = (member: ts.TypeElement) => (member.name && ts.isIdentifier(member.name) ? member.name.text : '');
+
+/**
+ * The part of a pack that TypeScript reads. A member that its own library declares is left out, so that a pack
+ * never changes the types of a program. Numeric types become plain numbers, without global type aliases.
+ * Keep the original tree for contract validation and evidence.
+ */
+export function packForChecker(source: ts.SourceFile, declared?: ReturnType<typeof libraryMembers>) {
   let text = '',
     start = 0;
   function visit(node: ts.Node) {
     if (ts.isTypeReferenceNode(node) && packType(node)) {
       text += source.text.slice(start, node.getStart(source)) + 'number';
+      start = node.end;
+    } else if (ts.isTypeElement(node) && declared?.((node.parent as ts.InterfaceDeclaration).name.text, node)) {
+      text += source.text.slice(start, node.pos);
       start = node.end;
     } else if (!ambientModule(node)) ts.forEachChild(node, visit);
   }
