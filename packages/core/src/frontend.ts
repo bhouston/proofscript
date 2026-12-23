@@ -14,7 +14,6 @@ import {
   binary as scalarBinary,
   compoundOperator,
   convert as convertScalar,
-  toText,
   type Typed,
 } from './scalar.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
@@ -45,6 +44,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { text } from './lower-strings.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -76,21 +76,8 @@ import {
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
-import { parseRegex } from './regex.js';
 import { collectionParts, declaredName, isArray, isCollection } from './ir.js';
-import type {
-  ArrayMethod,
-  ArraySort,
-  Diagnostic,
-  Expr,
-  Fn,
-  Location,
-  Param,
-  Shape,
-  Sort,
-  Stmt,
-  StringMethod,
-} from './ir.js';
+import type { ArrayMethod, ArraySort, Diagnostic, Expr, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
 import { platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
@@ -119,24 +106,6 @@ function aliasing(operation: string) {
     operation +
     ' is supported only on a local array initialized with an array literal in this function. Parameters and other bindings may be aliased'
   );
-}
-
-// Supported String.prototype methods and the sorts of their arguments. The
-// trailing argument of the two-argument search and slice methods is optional.
-const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: number; result: Sort }>> = {
-  charAt: { args: ['number'], required: 1, result: 'string' },
-  charCodeAt: { args: ['number'], required: 1, result: 'number' },
-  indexOf: { args: ['string', 'number'], required: 1, result: 'number' },
-  includes: { args: ['string', 'number'], required: 1, result: 'boolean' },
-  startsWith: { args: ['string', 'number'], required: 1, result: 'boolean' },
-  endsWith: { args: ['string', 'number'], required: 1, result: 'boolean' },
-  slice: { args: ['number', 'number'], required: 1, result: 'string' },
-  substring: { args: ['number', 'number'], required: 1, result: 'string' },
-  replace: { args: ['string', 'string'], required: 2, result: 'string' },
-};
-
-function stringType(type: ts.Type): boolean {
-  return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
 }
 
 // A void entry point has a single internal completion value. It is
@@ -234,128 +203,13 @@ function lowerBody(signature: Signature, environment: Environment) {
     if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
     const parent = recordPath(node.expression);
     if (!parent) return;
-    // TypeScript has already checked the field names. A string leaf is read by text().
+    // TypeScript has already checked the field names. A string leaf is read by text(lowering).
     if (node.questionDotToken || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
       return fail(node, 'Read record fields by name, as in p.x');
     const field = parent.sort.find((f) => f.name === node.name.text)!;
     return { name: parent.name + '.' + field.name, sort: field.sort };
   }
   for (const parameter of declaration.parameters) lowering.introduce(parameterName(parameter, true), params);
-  // Integer results of string operations keep the numeric sort of the mode.
-  function integer(expr: Expr): Typed {
-    if (!float64 || mixed) return { sort: 'number', expr };
-    return { sort: 'float64', expr: { kind: 'convert', target: 'float64', operand: expr, loc: expr.loc } };
-  }
-
-  function text(node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
-    const loc = location(node);
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
-      return { sort: 'string', expr: { kind: 'literal', loc, value: node.text } };
-    if (ts.isTemplateExpression(node)) {
-      let expr: Expr = { kind: 'literal', loc, value: node.head.text };
-      for (const span of node.templateSpans) {
-        const part = toText(expression(span.expression, scope, mode), span.expression, fail);
-        expr = { kind: 'binary', op: '+', loc, left: expr, right: part };
-        expr = { kind: 'binary', op: '+', loc, left: expr, right: { kind: 'literal', loc, value: span.literal.text } };
-      }
-      return { sort: 'string', expr };
-    }
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === 'String' &&
-      !lowering.signatureOf(node.expression)
-    ) {
-      const [arg] = node.arguments;
-      if (
-        !checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib ||
-        node.questionDotToken ||
-        node.typeArguments ||
-        node.arguments.length !== 1 ||
-        ts.isSpreadElement(arg!)
-      )
-        fail(node, 'Expected String(x) with the global String and one argument');
-      return { sort: 'string', expr: toText(expression(arg!, scope, mode), arg!, fail) };
-    }
-    const access =
-      ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
-        ? node
-        : ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-          ? node.expression
-          : undefined;
-    if (!access) return;
-    const call = access === node ? undefined : (node as ts.CallExpression);
-    if (ts.isRegularExpressionLiteral(access.expression)) {
-      if (
-        !call ||
-        !ts.isPropertyAccessExpression(access) ||
-        access.name.text !== 'test' ||
-        access.questionDotToken ||
-        call.questionDotToken ||
-        call.typeArguments ||
-        call.arguments.length !== 1
-      )
-        fail(node, 'Only regex.test(s) with a regular expression literal and a string argument is supported');
-      const regex = access.expression.text;
-      try {
-        parseRegex(regex);
-      } catch (error) {
-        fail(access.expression, (error as Error).message);
-      }
-      const args = [lowering.expected(call.arguments[0]!, scope, mode, 'string')];
-      return { sort: 'boolean', expr: { kind: 'string', loc, method: 'test', regex, args } };
-    }
-    if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString' && !call.arguments.length)
-      if (!stringType(checker.getTypeAtLocation(access.expression)))
-        fail(node, 'toString() is unsupported. Use String(x)');
-    if (!stringType(checker.getTypeAtLocation(access.expression))) {
-      // Report the unsupported method in `s.split(',')[0]`, not the outer access.
-      const inner = access.expression;
-      if (
-        ts.isCallExpression(inner) &&
-        ts.isPropertyAccessExpression(inner.expression) &&
-        stringType(checker.getTypeAtLocation(inner.expression.expression))
-      )
-        expression(inner, scope, mode);
-      return;
-    }
-    if (access.questionDotToken || call?.questionDotToken) fail(node, 'Optional chaining on strings is unsupported');
-    if (ts.isElementAccessExpression(access)) {
-      const args = [
-        lowering.expected(access.expression, scope, mode, 'string'),
-        lowering.expected(access.argumentExpression, scope, mode, 'number'),
-      ];
-      return { sort: 'string', expr: { kind: 'string', loc, method: 'index', args } };
-    }
-    const name = access.name.text;
-    if (!call) {
-      if (name !== 'length') fail(node, `String property ${name} is unsupported`);
-      return integer({
-        kind: 'string',
-        loc,
-        method: 'length',
-        args: [lowering.expected(access.expression, scope, mode, 'string')],
-      });
-    }
-    const shape = Object.hasOwn(stringMethods, name) ? stringMethods[name as StringMethod] : undefined;
-    if (!shape) return fail(node, `String method ${name} is unsupported`);
-    if (call.typeArguments || call.arguments.length < shape.required || call.arguments.length > shape.args.length)
-      fail(node, `Invalid argument count for String method ${name}`);
-    if (name === 'replace') {
-      // A `$` in the replacement selects a GetSubstitution pattern, which is not modeled.
-      const replacement = call.arguments[1]!;
-      if (
-        !(ts.isStringLiteral(replacement) || ts.isNoSubstitutionTemplateLiteral(replacement)) ||
-        replacement.text.includes('$')
-      )
-        fail(replacement, 'String method replace needs a string literal replacement without $');
-    }
-    const receiver = lowering.expected(access.expression, scope, mode, 'string');
-    const args = call.arguments.map((arg, i) => lowering.expected(arg, scope, mode, shape.args[i]!));
-    const expr: Expr = { kind: 'string', loc, method: name as StringMethod, args: [receiver, ...args] };
-    return shape.result === 'number' ? integer(expr) : { sort: shape.result, expr };
-  }
-
   function arrayOf(sort: Sort, node: ts.Node): ArraySort {
     if (sort === 'boolean' || sort === 'string') return fail(node, 'Array elements must be bigint or numeric');
     return (sort + '[]') as ArraySort;
@@ -701,7 +555,7 @@ function lowerBody(signature: Signature, environment: Environment) {
     }
     const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope, mode), fail);
     if (simple) return simple;
-    const string = text(node, scope, mode);
+    const string = text(lowering, node, scope, mode);
     if (string) return string;
     if (
       float64 &&
