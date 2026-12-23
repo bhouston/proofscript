@@ -70,7 +70,7 @@ export function diagnostic(error: ts.Diagnostic): Diagnostic {
     line: (position?.line ?? 0) + 1,
     column: (position?.character ?? 0) + 1,
     message:
-      error.code === 2304 && error.file?.text.startsWith('old', error.start)
+      error.code === 2304 && error.length === 3 && error.file?.text.startsWith('old', error.start)
         ? 'old() is available only in @ensures of class methods'
         : 'TS' + error.code + ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'),
   };

@@ -2064,7 +2064,7 @@ async function solveAlone(
       await discardContext();
       const goal = answering?.current;
       const message = inconclusive(goal) + '. The solver ran out of memory. A smaller function may help';
-      const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message };
+      const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message, kind: 'other' as const };
       return { diagnostic, refuted: execution?.refuted };
     }
   };
