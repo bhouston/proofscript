@@ -42,8 +42,8 @@ test('reports proof inputs, goals and alternative returns', async () => {
     refund,
     '--evidence',
     '--trace-solver',
-    '--contracts',
-    'es',
+    '--lib',
+    'es2022,dom',
     '--approved-contracts',
     'es',
   ]);
@@ -55,8 +55,9 @@ test('reports proof inputs, goals and alternative returns', async () => {
 
 test('usage and command errors return status 2', async () => {
   for (const [args, pattern] of [
-    [['check'], /Usage/],
-    [['check', refund, '--contracts', 'es,,dom'], /comma-separated/],
+    [['check', '--nope'], /Usage/],
+    [['check', refund, '--approved-contracts', 'es,,dom'], /comma-separated/],
+    [['check', refund, '--lib', 'es2022,mod'], /Argument for '--lib' option must be/],
     [['check', refund, '--gen-tests', 'bad.js'], /\.mjs/],
     [['build', refund, '--outDir='], /output directory/],
   ] as const) {

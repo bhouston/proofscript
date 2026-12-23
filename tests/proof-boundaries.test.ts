@@ -29,21 +29,27 @@ test('an inconclusive removal leaves the premise in the support set', async () =
   }
 });
 
-test('exhausted resources leave every premise in the support set', async () => {
+test('premises that were not tried within the resource limit stay in the support set', async () => {
   const ctx = await getContext();
-  const [a, b, c] = ['a', 'b', 'c'].map((name) => ctx.Int.const(name));
-  const cube = (x: typeof a) => x.mul(x).mul(x);
-  const violation = cube(a).add(cube(b)).eq(cube(c)).and(a.gt(0)).and(b.gt(0)).and(c.gt(0));
-  // Without these contradictory premises the solver cannot settle the violation.
-  const names = ['a', 'b', 'c', 'd', 'e', 'f'];
-  const assumptions = names.map((name) => ({ source: { ...source, name }, assume: ctx.Bool.val(true) }));
-  const check = vi.spyOn(ctx.Solver.prototype, 'check');
+  const x = ctx.Int.const('size');
+  const names = ['a', 'b', 'c', 'd', 'e'];
+  const assumptions = names.map((name) => ({ source: { ...source, name }, assume: x.ge(0) }));
+  expect(await support(x.lt(0), assumptions)).toEqual({ minimal: true, used: [{ ...source, name: 'e' }] });
+  // Each read of the counter reports more work, so only three removals are tried.
+  let value = 0;
+  const statistics = vi
+    .spyOn(ctx.Solver.prototype, 'statistics')
+    .mockImplementation((() => [{ key: 'rlimit count', value: (value += 300_000) }]) as never);
   try {
-    expect(await support(violation, assumptions)).toEqual({ minimal: false, used: assumptions.map((x) => x.source) });
-    // Four checks use up the total, so the last groups are never tried.
-    expect(check).toHaveBeenCalledTimes(4);
+    expect(await support(x.lt(0), assumptions)).toEqual({
+      minimal: false,
+      used: [
+        { ...source, name: 'd' },
+        { ...source, name: 'e' },
+      ],
+    });
   } finally {
-    check.mockRestore();
+    statistics.mockRestore();
   }
 });
 

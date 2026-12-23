@@ -13,7 +13,6 @@ import {
 
 test('checks binary64 decisions against the ES intrinsics used in implementations and contracts', async () => {
   const report = await verifyWithEvidence(['packages/core/src/verified-es.js'], {
-    contracts: ['es'],
     approvedContracts: ['es'],
     numericMode: 'float64',
   });

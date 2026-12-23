@@ -1,6 +1,6 @@
 # DOM contracts
 
-Use `--contracts dom` or `{ contracts: ['dom'] }` for the [browser declarations](index.d.ts). Pass each platform object as a parameter. Keep the modeled fields stable for the duration of the call, including live collections, layout measurements and network state. Only use fields available in the target browser. Another tab can change `localStorage` at any time, so read `Storage.length` once and pass the number.
+The [browser declarations](index.d.ts) are loaded when `lib` in `tsconfig.json` or `--lib` includes `dom`. Pass each platform object as a parameter. Keep the modeled fields stable for the duration of the call, including live collections, layout measurements and network state. Only use fields available in the target browser. Another tab can change `localStorage` at any time, so read `Storage.length` once and pass the number.
 
 ## Fields
 

@@ -16,6 +16,8 @@ export const resourceLimits = {
   sample: 1_000_000,
   /** The check that treats every predicate as an independent Boolean. */
   boolean: 100_000,
+  /** The check that relies on unit bounds in place of rounded comparisons. */
+  unit: 1_000_000,
   /** The removal of one premise group from the recorded support. */
   premise: 250_000,
   /** All premise removals for one goal. */

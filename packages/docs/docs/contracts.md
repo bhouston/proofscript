@@ -1,10 +1,12 @@
 # Library contracts
 
-Like type declarations in DefinitelyTyped, [contract packs](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md) describe libraries separately from their implementation. They give the verifier trusted facts about library behavior. Opt in explicitly.
+Like type declarations in DefinitelyTyped, [contract packs](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md) describe libraries separately from their implementation. They give the verifier trusted facts about library behavior.
+
+The same settings that select types in TypeScript select the packs. The `es` pack is always loaded. The `dom` pack is loaded when `lib` includes the DOM, which is the default of `tsc`. The `node` pack is loaded when `types` includes `node`, which needs `@types/node`. Set both in [`tsconfig.json`](tsconfig.md), or on the command line:
 
 ```sh
-pnpm rts check --contracts es,dom,node examples/platform/*.rts
-pnpm rts build --contracts es,dom,node --outDir build/platform examples/platform/*.rts
+pnpm rts check --lib es2022,dom --types node examples/platform/*.rts
+pnpm rts build --lib es2022,dom --types node --outDir build/platform examples/platform/*.rts
 ```
 
 | Pack                                                                                               | Modeled subset                                                                          | Example                                                                                                    |
@@ -15,7 +17,16 @@ pnpm rts build --contracts es,dom,node --outDir build/platform examples/platform
 
 [Method contracts](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md#specify-allowed-method-arguments) let you declare allowed arguments with `@requires` and return guarantees with `@ensures`. The verifier checks each call using the caller's preconditions and control flow. For example, [drawTriangle](https://github.com/bhouston/rattlescript/blob/main/examples/platform/draw.rts) verifies the viewport dimensions and drawing mode before issuing WebGL commands.
 
-For your own API, pass a path such as `--contracts ./sensor.d.ts`. Only the documented declaration subset is supported. Review these assumptions as carefully as the code. An inaccurate pack can invalidate a proof.
+For your own API, write the contracts in an ordinary `.d.ts` file, such as `sensor.d.ts`. The project includes it like any other declaration file, or you can name it: `rts check read.ts sensor.d.ts`. The file must declare globals, so it has no top-level `import` or `export`. Contracts inside `declare global` are not read.
+
+```ts
+interface Sensor {
+  /** @ensures 0 <= result && result <= 100 */
+  read(): int;
+}
+```
+
+A declaration is read as a contract if it has a contract tag such as `@ensures` or `@range`, or uses a numeric type such as `int`. All other declarations are ordinary types. Only the documented subset is supported in contract declarations. A declaration cannot vouch for a function that you implement: its own contract is still checked. Review these assumptions as carefully as the code. An inaccurate declaration can invalidate a proof.
 
 ## Numeric declarations
 
@@ -41,7 +52,7 @@ Use mixed mode for floating fields or methods that combine integers with floatin
 ## Audit the inputs to a proof
 
 ```sh
-pnpm rts check --assumptions --contracts node examples/platform/buffer.rts
+pnpm rts check --assumptions --types node examples/platform/buffer.rts
 ```
 
 The JSON report adds an `assumptions` entry for each verified function. For `readUInt24LE`, inspect the declarations for `Buffer.readUInt16LE` and `Buffer.readUInt8`, the length bound and the indexed byte range. A change from little-endian to big-endian in a pack changes this report even if emitted JavaScript stays identical. Use `verifyWithAssumptions(paths, options)` from `@rattlescript/core` for the same data in memory.

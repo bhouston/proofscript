@@ -233,6 +233,52 @@ test('an unanswered feasibility check does not claim that the preconditions conf
   }
 });
 
+// A solver that has not run yet gives Z3's own error for a missing model.
+test.each([
+  ['input sample', 'float32', 2, ': could not confirm that any input satisfies the preconditions'],
+  ['feasibility check', 'float64', 1, ': could not confirm that any input satisfies the preconditions'],
+  ['violation', 'number', 1, ' for Postcondition failed'],
+] as const)('a satisfiable %s without a model is inconclusive', async (_, sort, requests, subject) => {
+  const ctx = await getContext();
+  const empty = new ctx.Solver();
+  const getModel = ctx.Solver.prototype.model;
+  const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => getModel.call(empty));
+  try {
+    const candidate = fn(variable, {
+      params: [{ name: 'x', sort }],
+      sort: sort === 'number' ? sort : 'float64',
+      requires: sort === 'number' ? [] : [{ kind: 'binary', op: '===', left: variable, right: float, loc }],
+      ensures: sort === 'number' ? [{ result: 'r', expr: { ...bool, value: false } as Expr }] : [],
+    });
+    expect(await solve([candidate])).toEqual({
+      verified: [],
+      diagnostics: [
+        {
+          ...loc,
+          message: `Inconclusive solver result${subject}. The solver gave up. Tighter bounds may help`,
+        },
+      ],
+    });
+    expect(model).toHaveBeenCalledTimes(requests);
+  } finally {
+    model.mockRestore();
+    empty.release();
+  }
+});
+
+test('an unexpected error while reading a model is not hidden', async () => {
+  const ctx = await getContext();
+  const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => {
+    throw new Error('Z3 module aborted');
+  });
+  try {
+    const candidate = fn(zero, { ensures: [{ result: 'r', expr: { ...bool, value: false } as Expr }] });
+    await expect(solve([candidate])).rejects.toThrow('Z3 module aborted');
+  } finally {
+    model.mockRestore();
+  }
+});
+
 // Only the unrestricted retry may prove a goal after an incremental query without an answer.
 test.each([false, true])('an unrestricted retry decides a timed-out goal (holds: %s)', async (holds) => {
   const ctx = await getContext();

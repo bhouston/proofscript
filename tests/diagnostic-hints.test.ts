@@ -34,10 +34,6 @@ test.each([
     'Declare Map and Set parameters as ReadonlyMap or ReadonlySet. The caller may hold another reference',
   ],
   [
-    fn('number', 'number', 'result === x', 'return Math.trunc(x);'),
-    'Unsupported library method Math.trunc. Try --contracts es',
-  ],
-  [
     fn('number', 'number', 'result >= 0', 'return x << 1;'),
     'Unsupported binary operator <<. This operator is only supported in some class methods checked with --isolated',
   ],
@@ -62,9 +58,7 @@ test('suggests a .ts or .js file for a class in a .rts file', async () => {
 });
 
 test('the suggested flags accept the same input', async () => {
-  const math = fixture(fn('number', 'number', 'result === x', 'return Math.trunc(x);'));
   const epsilon = fixture(fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'));
-  expect((await verify([math], { numericMode: 'safe-integer', contracts: ['es'] })).diagnostics).toEqual([]);
   expect((await verify([epsilon], { numericMode: 'float64' })).diagnostics).toEqual([]);
 });
 
@@ -169,9 +163,15 @@ export function f(x: number): { readonly start: number; readonly end: number } {
   expect((await messages(callable))[0]).toMatch(/^Expected bigint, number, boolean or string/);
 });
 
-test('suggests a timestamp for Date', async () => {
+test('suggests a timestamp for a Date result', async () => {
   const message = 'Date is unsupported. Use a timestamp number instead, such as date.getTime()';
-  expect(await messages(fixture(fn('Date', 'boolean', 'result', 'return true;')))).toEqual([message]);
+  // Date parameters have getters in the ES contracts, but a Date result is unsupported.
+  expect(
+    await messages(fixture(fn('Date', 'number', 'result !== result || result <= 6', 'return x.getDay();'))),
+  ).toEqual([]);
+  expect(
+    await messages(fixture(fn('Date', 'number', 'result !== result || result <= 5', 'return x.getDay();'))),
+  ).toEqual([expect.stringMatching(/^Postcondition failed/)]);
   expect(await messages(fixture(fn('number', 'Date', 'true', 'return new Date(x);')))).toEqual([message]);
 });
 

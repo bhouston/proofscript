@@ -39,7 +39,7 @@ await build({
   legalComments: 'none',
   platform: 'browser',
   target: 'es2022',
-  alias: { 'node:fs': node, 'node:path': node, 'node:url': node, 'node:util': node },
+  alias: { 'node:fs': node, 'node:module': node, 'node:path': node, 'node:url': node, 'node:util': node },
   define: { global: 'globalThis', 'import.meta.url': '"file:///core/dist/index.js"', FILES: JSON.stringify(files) },
   logLevel: 'warning',
 });

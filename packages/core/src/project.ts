@@ -1,0 +1,360 @@
+import { dirname, join, relative, resolve } from 'node:path';
+import { isBuiltin } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+import { markers } from './emit.js';
+import { annotate } from './jsdoc.js';
+import { globalTypes, knownNumericType } from './jsdoc-numeric.js';
+import { platformFile } from './library.js';
+import { contractClass } from './methods.js';
+
+// `include` patterns also match .rts files.
+const extraFileExtensions = [{ extension: '.rts', isMixedContent: false, scriptKind: ts.ScriptKind.Deferred }];
+
+export const declarationFile = /\.d\.[cm]?ts$/;
+
+// Used when no tsconfig.json applies.
+const defaults: ts.CompilerOptions = {
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  types: [],
+  lib: ['lib.es2022.d.ts'],
+};
+
+// Options that choose declarations and resolve imports. Nothing else is read
+// from a project, so a new or loose option can never weaken a check.
+const honoured = [
+  'target',
+  'lib',
+  'types',
+  'typeRoots',
+  'module',
+  'moduleResolution',
+  'moduleSuffixes',
+  'baseUrl',
+  'paths',
+  'rootDirs',
+  'customConditions',
+  'resolvePackageJsonExports',
+  'resolvePackageJsonImports',
+  'preserveSymlinks',
+  'allowImportingTsExtensions',
+  'rewriteRelativeImportExtensions',
+  'ignoreDeprecations',
+  'configFilePath',
+  // Set by TypeScript's parser. Paths are relative to it.
+  'pathsBasePath',
+];
+
+/** The options of one checker run. A proof relies on every fixed option. */
+export function checkerOptions(project: ts.CompilerOptions = {}, isolated = false): ts.CompilerOptions {
+  // An isolated projection holds only checked functions, so project types must
+  // not stand in for the imports and local types that it leaves out.
+  const chosen = isolated
+    ? {}
+    : Object.fromEntries(honoured.flatMap((key) => (project[key] === undefined ? [] : [[key, project[key]]])));
+  return {
+    // A tsconfig.json that omits an option gets the default of tsc.
+    ...(chosen.configFilePath ? {} : defaults),
+    ...chosen,
+    strict: true,
+    allowJs: true,
+    checkJs: true,
+    noEmit: true,
+    skipLibCheck: true,
+    libReplacement: false,
+    moduleDetection: ts.ModuleDetectionKind.Force,
+  };
+}
+
+/** The bundled packs that describe the platform types selected by `lib` and `types`. */
+export function platformPacks(project: ts.CompilerOptions = {}): string[] {
+  const options = checkerOptions(project);
+  const libs = options.lib ?? [ts.getDefaultLibFileName(options)];
+  const types = options.types ?? ts.getAutomaticTypeDirectiveNames(options, ts.sys);
+  return [
+    'es',
+    // The default library of every target includes the DOM.
+    ...(libs.some((name) => /^lib\.(?:dom\.|es6\.|.+\.full\.)?d\.ts$/.test(name)) ? ['dom'] : []),
+    ...(types.includes('node') ? ['node'] : []),
+  ];
+}
+
+/** Where to find a project and which of its files to return. All settings are optional. */
+export interface ProjectSettings {
+  /** A tsconfig.json, or a folder that contains one, as in `tsc --project`. Cannot be combined with files. */
+  project?: string;
+  /** Overrides `lib`, in the form of `tsc --lib`, such as `es2022,dom`. */
+  lib?: string;
+  /** Overrides `types`, in the form of `tsc --types`, such as `node`. */
+  types?: string;
+  /** Return only project files with this extension. */
+  only?: '.js' | '.rts';
+}
+
+/** Files and options read by {@link loadProject}. */
+export interface Project {
+  /** Files to check, followed by the declaration files of the project. */
+  files: string[];
+  /** Options for {@link Options.compilerOptions}. */
+  compilerOptions: ts.CompilerOptions;
+  /** Project files that were left out because they have no contracts or another extension. */
+  skipped: string[];
+  /** The tsconfig.json and every file it extends. Empty when no project applies. */
+  configFiles: string[];
+}
+
+const describe = (errors: readonly ts.Diagnostic[]) =>
+  ts
+    .formatDiagnostics(errors, {
+      getCurrentDirectory: () => process.cwd(),
+      getCanonicalFileName: (name) => name,
+      getNewLine: () => '\n',
+    })
+    .trimEnd();
+
+/** Whether a file states a contract or uses a contract helper or numeric type. */
+function hasContract(file: string): boolean {
+  if (file.endsWith('.rts')) return true;
+  const text = ts.sys.readFile(file) ?? '';
+  // A misspelled or misplaced tag also counts, so that it is reported.
+  if (annotate(file, text)) return true;
+  if (!/@(?:rattlescript|snapshot|reads|writes|preserves|requires|ensures|invariant)\b/.test(text)) return false;
+  return ts
+    .createSourceFile(file, text, ts.ScriptTarget.ES2022, true)
+    .statements.some(
+      (node) =>
+        contractClass(node) ||
+        (ts.isImportDeclaration(node) &&
+          ts.isStringLiteral(node.moduleSpecifier) &&
+          node.moduleSpecifier.text === '@rattlescript/core' &&
+          !!node.importClause?.namedBindings &&
+          ts.isNamedImports(node.importClause.namedBindings) &&
+          node.importClause.namedBindings.elements.some((e) => markers.has((e.propertyName ?? e.name).text))),
+    );
+}
+
+function read(path: string, overrides: ts.CompilerOptions, named: boolean) {
+  const errors: ts.Diagnostic[] = [];
+  const parsed = ts.getParsedCommandLineOfConfigFile(
+    path,
+    overrides,
+    { ...ts.sys, onUnRecoverableConfigFileDiagnostic: (error) => errors.push(error) },
+    undefined,
+    undefined,
+    extraFileExtensions,
+  );
+  // An empty file list does not matter when the files are named.
+  errors.push(
+    ...(parsed ? ts.getConfigFileParsingDiagnostics(parsed) : []).filter(
+      (e) => !named || (e.code !== 18002 && e.code !== 18003),
+    ),
+  );
+  if (errors.length) throw new Error(describe(errors));
+  return parsed!;
+}
+
+/** The referenced projects of a tsconfig.json that has no files of its own. */
+function references({ fileNames, projectReferences = [] }: ts.ParsedCommandLine): string[] {
+  return fileNames.length ? [] : projectReferences.map((reference) => ts.resolveProjectReferencePath(reference));
+}
+
+function locate(files: string[], project: string | undefined): string | undefined {
+  if (project !== undefined) {
+    if (files.length) throw new Error("Option 'project' cannot be mixed with source files on a command line");
+    const path = resolve(project);
+    if (!ts.sys.directoryExists(path)) {
+      if (!ts.sys.fileExists(path)) throw new Error(`The specified path does not exist: '${project}'`);
+      return path;
+    }
+    const config = join(path, 'tsconfig.json');
+    if (!ts.sys.fileExists(config))
+      throw new Error(`Cannot find a tsconfig.json file at the specified directory: '${project}'`);
+    return config;
+  }
+  const find = (directory: string) => ts.findConfigFile(directory, ts.sys.fileExists);
+  if (!files.length) {
+    const config = find(process.cwd());
+    if (!config) throw new Error('Name the files to check, or add a tsconfig.json to check a project');
+    return config;
+  }
+  const owner = (file: string) => {
+    const config = find(dirname(resolve(file)));
+    if (!config) return;
+    const others = references(read(config, {}, true));
+    // Editors also look for the file in the projects that an empty one references.
+    return (
+      others.find((path) => read(path, {}, true).fileNames.some((name) => resolve(name) === resolve(file))) ?? config
+    );
+  };
+  const configs = new Map(files.map((file) => [owner(file), file]));
+  if (configs.size > 1)
+    throw new Error(
+      'These files belong to different projects. Check each project separately:\n' +
+        [...configs].map(([config, file]) => `  ${file}: ${config ?? 'no tsconfig.json'}`).join('\n'),
+    );
+  return [...configs.keys()][0];
+}
+
+/**
+ * Read the tsconfig.json that applies, as TypeScript does.
+ *
+ * Without files, this is the nearest one from the working directory upwards, and the project
+ * decides which files to check. With files, it is the nearest one from their folder upwards,
+ * and supplies the compiler options and declaration files only.
+ *
+ * @param files - Files to check. Leave it empty to check the project.
+ * @param settings - Overrides from the command line.
+ * @returns The files and options to pass to {@link verify}.
+ * @throws Error for an invalid configuration, or for files that belong to different projects.
+ * @example
+ * ```ts
+ * import { loadProject, verify } from '@rattlescript/core';
+ *
+ * const { files, compilerOptions } = loadProject();
+ * const report = await verify(files, { compilerOptions });
+ * ```
+ */
+export function loadProject(files: string[] = [], settings: ProjectSettings = {}): Project {
+  const flags = (['lib', 'types'] as const).flatMap((name) =>
+    settings[name] === undefined ? [] : ['--' + name, settings[name]],
+  );
+  const { options: overrides, errors } = ts.parseCommandLine(flags);
+  if (errors.length) throw new Error(describe(errors));
+  const config = locate(files, settings.project);
+  if (!config) return { files, compilerOptions: overrides, skipped: [], configFiles: [] };
+  const parsed = read(config, overrides, files.length > 0);
+  const others = references(parsed);
+  if (others.length)
+    throw new Error(
+      `${relative(process.cwd(), config)} only references other projects. Check each one with --project: ` +
+        others.map((path) => relative(process.cwd(), path)).join(', '),
+    );
+  const { configFile, ...compilerOptions } = parsed.options;
+  const configFiles = [config, ...((configFile as ts.TsConfigSourceFile).extendedSourceFiles ?? [])].map((path) =>
+    resolve(path),
+  );
+  const names = parsed.fileNames.map((name) => resolve(name));
+  const declarations = names.filter((name) => declarationFile.test(name));
+  if (files.length) return { files: [...files, ...declarations], compilerOptions, skipped: [], configFiles };
+  const checked: string[] = [];
+  const skipped: string[] = [];
+  for (const name of names) {
+    if (declarationFile.test(name)) continue;
+    const wanted = !settings.only || name.endsWith(settings.only);
+    (wanted && hasContract(name) ? checked : skipped).push(name);
+  }
+  if (!checked.length)
+    throw new Error(
+      `No ${settings.only ? settings.only + ' ' : ''}file with contracts in ${relative(process.cwd(), config)}. ` +
+        `It includes ${skipped.length} source file${skipped.length === 1 ? '' : 's'}`,
+    );
+  return { files: [...checked, ...declarations], compilerOptions, skipped, configFiles };
+}
+
+const core = '@rattlescript/core';
+
+/**
+ * Resolve imports as TypeScript does, except that this package always means the running verifier and an
+ * import between .rts files always means the checked source. No project setting can replace either.
+ */
+export function resolveImports(
+  host: ts.CompilerHost,
+  options: ts.CompilerOptions,
+  native: ReadonlyMap<string, unknown>,
+) {
+  const annotations = fileURLToPath(new URL('./annotations', import.meta.url));
+  const found = (path: string, extension: ts.Extension) => ({
+    resolvedModule: { resolvedFileName: path.replaceAll('\\', '/'), extension },
+  });
+  const cache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
+  host.resolveModuleNameLiterals = (literals, from, redirected, _, source) =>
+    literals.map((literal) => {
+      if (literal.text === core)
+        return host.fileExists(annotations + '.d.ts')
+          ? found(annotations + '.d.ts', ts.Extension.Dts)
+          : found(annotations + '.ts', ts.Extension.Ts);
+      const proof = resolve(dirname(from), literal.text + '.ts');
+      if (native.has(resolve(from)) && native.has(proof)) return found(proof, ts.Extension.Ts);
+      const mode = ts.getModeForUsageLocation(source, literal, options);
+      return ts.resolveModuleName(literal.text, from, options, host, cache, redirected, mode);
+    });
+  host.resolveTypeReferenceDirectiveReferences = (references, from, redirected, _, source) =>
+    references.map((reference) => {
+      const name = typeof reference === 'string' ? reference : reference.fileName;
+      if (name === core + '/jsdoc')
+        return { resolvedTypeReferenceDirective: { primary: true, resolvedFileName: globalTypes } };
+      const mode =
+        typeof reference === 'string' ? undefined : ts.getModeForFileReference(reference, source?.impliedNodeFormat);
+      return ts.resolveTypeReferenceDirective(name, from, options, host, redirected, undefined, mode);
+    });
+}
+
+/**
+ * Explain why an import that is not relative may load another file than the one TypeScript reads.
+ * `paths` and `baseUrl` only describe what a bundler does, so a name that also resolves without
+ * them, or that has a second implementation beside its target, is ambiguous.
+ */
+export function aliasProblem(
+  specifier: ts.StringLiteral,
+  source: ts.SourceFile,
+  target: string,
+  options: ts.CompilerOptions,
+  host: ts.CompilerHost,
+): string | undefined {
+  const name = specifier.text;
+  const plain = { ...options, paths: undefined, baseUrl: undefined };
+  const mode = ts.getModeForUsageLocation(source, specifier, options);
+  const direct = isBuiltin(name)
+    ? 'a Node.js module'
+    : ts.resolveModuleName(name, source.fileName, plain, host, undefined, undefined, mode).resolvedModule
+        ?.resolvedFileName;
+  if (direct)
+    return options.paths || options.baseUrl
+      ? `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`
+      : 'Only @rattlescript/core and relative imports or path aliases of source files are supported';
+  const stem = target.replace(/\.[jt]s$/, '');
+  const rival = ['.js', '.ts', '.mjs', '.cjs', '.jsx', '.tsx', '.mts', '.cts']
+    .map((extension) => stem + extension)
+    .find((path) => path !== target && !(target.endsWith('.ts') && name.endsWith('.ts')) && host.fileExists(path));
+  return rival && `Ambiguous import. '${name}' can mean ${target} or ${rival}`;
+}
+
+/**
+ * Find declarations that change what the checker assumes about the platform or about this package.
+ * TypeScript merges global declarations, and a later one can take precedence.
+ */
+export function redeclarations(program: ts.Program, bundled: readonly string[], contracts: boolean): ts.Node[] {
+  const checker = program.getTypeChecker();
+  const found: ts.Node[] = [];
+  const library = dirname(ts.getDefaultLibFilePath({}));
+  const files = program.getSourceFiles();
+  const own = (file: ts.SourceFile) => !platformFile(file) && !bundled.includes(resolve(file.fileName));
+  const foreign = (node: ts.Node) => own(node.getSourceFile());
+  const standard = (node: ts.Node) => /[\\/]lib\.(?:es|decorators)[^\\/]*$/.test(node.getSourceFile().fileName);
+  // Globals are recognised by this directive, which any file can contain.
+  for (const file of files)
+    if (file.hasNoDefaultLib && resolve(dirname(file.fileName)) !== resolve(library)) found.push(file);
+  for (const file of files)
+    for (const node of file.statements)
+      if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name) && node.name.text === core) found.push(node);
+  if (found.length || !files.some((file) => file.isDeclarationFile && own(file))) return found;
+  const scope = files.find((file) => file.hasNoDefaultLib);
+  const kinds = ts.SymbolFlags.Interface | ts.SymbolFlags.Function | ts.SymbolFlags.Type;
+  for (const symbol of scope ? checker.getSymbolsInScope(scope, kinds) : []) {
+    const declarations = symbol.declarations ?? [];
+    const added = declarations.filter(foreign);
+    if (!added.length) continue;
+    // Contracts read these names as numeric types.
+    if (contracts && knownNumericType(symbol.name))
+      found.push(...added.filter((node) => resolve(node.getSourceFile().fileName) !== globalTypes));
+    if (!declarations.some(standard)) continue;
+    if (symbol.flags & ts.SymbolFlags.Function) found.push(...added);
+    symbol.members?.forEach((member) => {
+      if (!(member.flags & ts.SymbolFlags.TypeParameter) && member.declarations?.some(standard))
+        found.push(...member.declarations.filter(foreign));
+    });
+  }
+  return found;
+}

@@ -1,17 +1,18 @@
 # Platform contracts
 
 A contract pack gives RattleScript a small, trusted model of an external API.
-Load only the declarations you need. The verifier assumes the ranges and
+The `es` pack is always loaded. As in TypeScript, `lib` selects `dom` and
+`types` selects `node`. The verifier assumes the ranges and
 read behavior you declare. It cannot check that the host honors them.
 
 ```sh
-pnpm rts check --contracts es,dom,node examples/platform/*.rts
+pnpm rts check --lib es2022,dom --types node examples/platform/*.rts
 ```
 
 ```ts
 import { verify } from '@rattlescript/core';
 
-const report = await verify(['examples/platform/buffer.rts'], { contracts: ['node'] });
+const report = await verify(['examples/platform/buffer.rts'], { compilerOptions: { types: ['node'] } });
 ```
 
 ## JavaScript standard library
@@ -60,7 +61,7 @@ Other supported fields include the following.
 Use the same `dom` pack for both APIs.
 
 ```sh
-pnpm rts check --contracts dom examples/platform/draw.rts examples/platform/webgpu.rts
+pnpm rts check --lib es2022,dom examples/platform/draw.rts examples/platform/webgpu.rts
 ```
 
 [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and
@@ -140,8 +141,8 @@ Swapping LE and BE breaks the proof. Reads on the same receiver share stable byt
 
 ## Add a local pack
 
-Save an ambient interface in `./sensor.d.ts` and pass its path in
-`{ contracts: ['./sensor.d.ts'] }`.
+Save an ambient interface in a `.d.ts` file of your project, such as
+`sensor.d.ts`. You can also pass its path with the files to check.
 
 ```ts
 interface Sensor {

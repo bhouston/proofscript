@@ -12,20 +12,21 @@ See [common functions](common-functions.md) for complete examples that verify as
 
 - **For an existing JavaScript file,** start with `npx rts check --isolated file.js`. It ignores functions without contracts.
 - **For a new module, or TypeScript,** use `npx rts check file.ts`. Every function in the file should be typed and supported.
+- **For a [TypeScript project](tsconfig.md),** run `npx rts check` without files. It checks each project file that has contracts.
 
 The difference matters. One `async` function that calls `fetch` can stop a default check from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
-|                                       | Default                                 | `--isolated`                                                               |
-| ------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------- |
-| Files                                 | `.js`, `.ts`, `.rts`                    | `.js`                                                                      |
-| What is checked                       | Every function in the file              | Only functions and methods with contracts                                  |
-| Unsupported or untyped code elsewhere | Reported, and can reject the whole file | Ignored                                                                    |
-| Calling helpers in the same file      | Yes                                     | From a function, only if the helper has a contract                         |
-| Calling imported helpers              | Yes, by named relative import           | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
-| Array parameters                      | Yes                                     | Only in functions, and not with `--float64`                                |
-| `invariant(...)` for loops            | Yes                                     | No. Simple loops work without one                                          |
-| `--gen-tests`                         | Exported functions                      | Exported class methods                                                     |
-| Solver time per query                 | 3 seconds                               | 10 seconds                                                                 |
+|                                       | Default                                                                 | `--isolated`                                                               |
+| ------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Files                                 | `.js`, `.ts`, `.rts`                                                    | `.js`                                                                      |
+| What is checked                       | Every function in the file                                              | Only functions and methods with contracts                                  |
+| Unsupported or untyped code elsewhere | Reported, and can reject the whole file                                 | Ignored                                                                    |
+| Calling helpers in the same file      | Yes                                                                     | From a function, only if the helper has a contract                         |
+| Calling imported helpers              | Yes, by named relative import or [path alias](tsconfig.md#path-aliases) | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
+| Array parameters                      | Yes                                                                     | Only in functions, and not with `--float64`                                |
+| `invariant(...)` for loops            | Yes                                                                     | No. Simple loops work without one                                          |
+| `--gen-tests`                         | Exported functions                                                      | Exported class methods                                                     |
+| Solver time per query                 | 3 seconds                                                               | 10 seconds                                                                 |
 
 `.mjs`, `.cjs` and `.jsx` files are not accepted in either mode.
 
@@ -62,25 +63,25 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 
 ## Statements and functions
 
-| Feature                             | Status      | Notes                                                                                                                                          |
-| ----------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `if`, `else`, ternary, early return | Supported   | Conditions must be booleans. `if (n)` on a number reports `Expected boolean, got number`.                                                      |
-| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](rts.md#loop-with-for-and-forof) from you.                                             |
-| `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                           |
-| `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                                       |
-| `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                                        |
-| Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                                    |
-| Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises.                                                                                     |
-| `throw`, `try`, `catch`             | Unsupported | `Unsupported statement: ThrowStatement`. Tracked in [#268](https://github.com/bhouston/rattlescript/issues/268).                               |
-| `async`, `await` and generators     | Unsupported | A separate API, [`verifyAsync`](verification.md#check-an-async-task), checks a small fixed protocol.                                           |
-| Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported.          |
-| Destructured or rest parameters     | Unsupported | Name the parameter and read its fields.                                                                                                        |
-| Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                                      |
-| Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                               |
-| `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Add `--contracts es` for others, such as `sqrt`, `sin`, `pow` and `random`. |
-| Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                                 |
-| `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                               |
-| Bitwise operators                   | Partial     | `&` with a literal mask, `>>` and `>>>` by a literal count. Others work only in some [class methods](classes.md) in isolated mode.             |
+| Feature                             | Status      | Notes                                                                                                                                 |
+| ----------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `if`, `else`, ternary, early return | Supported   | Conditions must be booleans. `if (n)` on a number reports `Expected boolean, got number`.                                             |
+| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](rts.md#loop-with-for-and-forof) from you.                                    |
+| `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                  |
+| `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                              |
+| `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                               |
+| Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                           |
+| Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises.                                                                            |
+| `throw`, `try`, `catch`             | Unsupported | `Unsupported statement: ThrowStatement`. Tracked in [#268](https://github.com/bhouston/rattlescript/issues/268).                      |
+| `async`, `await` and generators     | Unsupported | A separate API, [`verifyAsync`](verification.md#check-an-async-task), checks a small fixed protocol.                                  |
+| Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported. |
+| Destructured or rest parameters     | Unsupported | Name the parameter and read its fields.                                                                                               |
+| Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
+| Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |
+| `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.            |
+| Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
+| `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
+| Bitwise operators                   | Partial     | `&` with a literal mask, `>>` and `>>>` by a literal count. Others work only in some [class methods](classes.md) in isolated mode.    |
 
 ## Classes
 
