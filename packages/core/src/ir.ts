@@ -65,6 +65,14 @@ export interface Diagnostic extends Location {
   /** What to change when only unusual floating-point values fail. */
   hint?: string;
 }
+/** What failed, for code that treats some failures differently. Never decide that from the message. */
+export type FailureKind = 'postcondition' | 'assertion' | 'inferred-integer';
+/** The wording of the kinds that an isolated projection can turn into another. */
+export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
+/** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
+export interface ProofDiagnostic extends Diagnostic {
+  kind?: FailureKind;
+}
 export interface Param {
   refinement?: string;
   range?: Range;
@@ -88,6 +96,7 @@ export type Guard = string[];
 export type Expr = { loc: Location } & (
   | ExternalCall
   | { kind: 'literal'; value: bigint | boolean | number | string; floating?: boolean; intrinsic?: string }
+  // `message` explains that a variable was inferred as an integer.
   | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr; message?: string }
   | { kind: 'var'; name: string; guard?: Guard }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
@@ -149,6 +158,80 @@ export type Expr = { loc: Location } & (
   | { kind: 'collection'; sort: CollectionSort }
   | { kind: 'update'; name: string; method: 'set' | 'add' | 'delete' | 'clear'; key?: Expr; value?: Expr }
 );
+/**
+ * Rebuild an expression with `f` applied to each expression directly inside it, in the order that
+ * `children` returns them. Every traversal of `Expr` depends on this function. A nested call that
+ * it leaves out is not checked for a verified callee.
+ */
+export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
+  switch (e.kind) {
+    case 'literal':
+    case 'var':
+    case 'length':
+    case 'array':
+    case 'size':
+    case 'collection':
+      return e;
+    case 'external':
+    case 'math':
+    case 'string':
+    case 'call':
+      return { ...e, args: e.args.map((x) => f(x)) };
+    case 'elements':
+    case 'fresh':
+    case 'push':
+      return { ...e, values: e.values.map((x) => f(x)) };
+    case 'convert':
+    case 'unary':
+    case 'increase':
+      return { ...e, operand: f(e.operand) };
+    case 'binary':
+      return { ...e, left: f(e.left), right: f(e.right) };
+    case 'conditional':
+      return { ...e, test: f(e.test), yes: f(e.yes), else: f(e.else) };
+    case 'binding':
+      return {
+        ...e,
+        value: f(e.value),
+        ...(e.check && { check: { ...e.check, expr: f(e.check.expr) } }),
+        body: f(e.body),
+      };
+    case 'index':
+      return { ...e, index: f(e.index) };
+    case 'read':
+      return { ...e, offset: f(e.offset), ...(e.littleEndian && { littleEndian: f(e.littleEndian) }) };
+    case 'quantifier':
+      return { ...e, lower: f(e.lower), upper: f(e.upper), body: f(e.body) };
+    case 'iterate':
+      return { ...e, body: f(e.body) };
+    case 'reduce':
+      return { ...e, init: f(e.init), body: f(e.body), invariants: e.invariants.map((x) => f(x)) };
+    case 'store':
+      return { ...e, index: f(e.index), value: f(e.value) };
+    case 'has':
+      return { ...e, key: f(e.key) };
+    case 'get':
+      return { ...e, key: f(e.key), ...(e.fallback && { fallback: f(e.fallback) }) };
+    case 'update':
+      return { ...e, ...(e.key && { key: f(e.key) }), ...(e.value && { value: f(e.value) }) };
+    default: {
+      // A new kind is a compile error here until it has a case above.
+      const missing: never = e;
+      return missing;
+    }
+  }
+}
+
+/** The expressions directly inside an expression. */
+export function children(e: Expr): Expr[] {
+  const found: Expr[] = [];
+  mapChildren(e, (child) => {
+    found.push(child);
+    return child;
+  });
+  return found;
+}
+
 export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
 export type Stmt = { loc: Location } & (
   | ExternalCall
@@ -223,4 +306,7 @@ export interface Report {
   diagnostics: Diagnostic[];
   /** Top-level functions that were not checked: components without a contract, and all of a module group that could not be checked. */
   unchecked?: number;
+}
+export interface ProofReport extends Report {
+  diagnostics: ProofDiagnostic[];
 }

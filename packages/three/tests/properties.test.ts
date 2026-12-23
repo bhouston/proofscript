@@ -137,6 +137,7 @@ test('a labeled probe counterexample refutes its own proposal and avoids a full 
             file: 'probe.js',
             line: 5,
             column: 1,
+            kind: 'postcondition',
             message: 'Postcondition failed',
             clause: 'suggestedProperty_',
             counterexample,

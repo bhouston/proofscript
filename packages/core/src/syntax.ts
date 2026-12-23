@@ -1,7 +1,7 @@
 import { confusedLimit, contractEdits } from './contract-expression.js';
 import { ownLimit } from './module-writes.js';
 import ts from 'typescript';
-import type { Diagnostic } from './ir.js';
+import type { Diagnostic, ProofDiagnostic } from './ir.js';
 
 interface Token {
   start: number;
@@ -37,7 +37,7 @@ export interface Parsed {
   dependencyCalls?: string[];
   bind(file: ts.SourceFile): void;
   text: string;
-  original(d: Diagnostic): Diagnostic;
+  original(d: ProofDiagnostic): ProofDiagnostic;
   /** The label and native text of the clause between two positions of the rewritten text. */
   written?(start: number, end: number): { clause?: string; text: string };
 }

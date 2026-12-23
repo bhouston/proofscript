@@ -1,14 +1,13 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
-import { expandLimits } from './numeric-limits.js';
 import { nullField, absentGuard, Nullable, nullLiteral, nullableEquals } from './null-guard.js';
 import type { Accessor } from './accessors.js';
 import { StringToken, stringDefault, literalUnion, isStringType } from './string-tokens.js';
 import { notification, notificationTag, isNotification } from './notifications.js';
 import { componentSwitch } from './component-switch.js';
 import ts from 'typescript';
-import { expressionExpected, singleExpression } from './contract-expression.js';
+import { clauseExpression, expressionExpected } from './contract-expression.js';
 import { MatrixStorage, unrollLoop } from './matrix.js';
 import { ObjectArrays } from './object-arrays.js';
 import { Scratch } from './scratch.js';
@@ -78,18 +77,10 @@ function changesState(node: ts.Node): boolean {
 const branchStatements = (node?: ts.Statement) => (!node ? [] : ts.isBlock(node) ? node.statements : [node]);
 
 function contract(tag: ts.JSDocTag) {
-  const value = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
-  const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
-  // A complete one-line string literal is inert text. Its value is read from
-  // the parsed expression below, never pasted into the generated source.
-  const inert = value.replaceAll(/"[^"\\\r\n@*]*"|'[^'\\\r\n@*]*'/g, '0');
-  if (!singleExpression(inert) || /\$/.test(value) || !/^[ \t]+/.test(raw) || !raw.trimStart().startsWith(value))
-    throw new Error(expressionExpected(tag.tagName.text));
-  const parsed = ts.createSourceFile('contract.js', '(' + expandLimits(value) + ')', ts.ScriptTarget.ES2022, true);
-  const { parseDiagnostics } = parsed as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
-  if (parseDiagnostics.length || parsed.statements.length !== 1 || !ts.isExpressionStatement(parsed.statements[0]!))
-    throw new Error(expressionExpected(tag.tagName.text));
-  return parsed.statements[0].expression;
+  const message = expressionExpected(tag.tagName.text);
+  if (!/[ \t]/.test(tag.getSourceFile().text.charAt(tag.tagName.end))) throw new Error(message);
+  // The value of a string literal is read from the parsed expression.
+  return clauseExpression(tag, message, message, true);
 }
 
 // Inline straight-line methods into a single scalar procedure. Each call
@@ -731,7 +722,7 @@ export function mutationSource(
         for (const tag of ts.getJSDocTags(target)) {
           if (tag.tagName.text !== 'requires' || notificationTag(tag)) continue;
           const predicate = contract(tag);
-          const field = ts.isParenthesizedExpression(predicate) && nullField(predicate.expression);
+          const field = nullField(predicate.expression);
           if (field) {
             if (receiver.root !== 'this' || !absent.has(field))
               throw new Error('Missing null precondition on receiver');
@@ -1280,7 +1271,7 @@ export function mutationSource(
       if (tag.tagName.text === 'requires') {
         if (notificationTag(tag)) continue;
         const predicate = contract(tag);
-        const field = ts.isParenthesizedExpression(predicate) && nullField(predicate.expression);
+        const field = nullField(predicate.expression);
         if (field) {
           if (
             !ts.isMethodDeclaration(method) ||
@@ -1321,8 +1312,7 @@ export function mutationSource(
     for (const tag of tags) {
       if (tag.tagName.text !== 'snapshot') continue;
       origin = tag.getStart();
-      const parsed = contract(tag);
-      const def = ts.isParenthesizedExpression(parsed) ? parsed.expression : parsed;
+      const def = contract(tag).expression;
       if (
         !ts.isBinaryExpression(def) ||
         def.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||

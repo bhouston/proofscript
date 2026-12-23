@@ -1,6 +1,5 @@
-import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
-import { singleExpression } from './contract-expression.js';
+import { clauseExpression } from './contract-expression.js';
 import type { Piece } from './mutation.js';
 
 const operators = new Set(['&', '|', '^', '<<', '>>>', '&=', '|=', '^=']);
@@ -172,29 +171,13 @@ export function bitwiseSource(
     write = { field: 'this$' + left.name.text, value: op === '=' ? rhs : combine(before, op[0]!, rhs) };
   } else throw new Error('Expected a mask assignment or return');
   for (const tag of tags) {
-    const text = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
-    const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
-    if (
-      tag.tagName.text !== 'ensures' ||
-      !singleExpression(text) ||
-      text.includes('$') ||
-      !/^\s+/.test(raw) ||
-      !raw.trimStart().startsWith(text)
-    )
-      throw new Error('Expected a single mask postcondition expression');
-    const file = ts.createSourceFile('mask.js', '(' + expandLimits(text) + ')', ts.ScriptTarget.ES2022, true);
-    const stmt = file.statements[0];
-    if (
-      (file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length ||
-      !stmt ||
-      !ts.isExpressionStatement(stmt) ||
-      !ts.isParenthesizedExpression(stmt.expression)
-    )
-      throw new Error('Invalid mask postcondition');
+    const malformed = 'Expected a single mask postcondition expression';
+    if (tag.tagName.text !== 'ensures') throw new Error(malformed);
+    const predicate = clauseExpression(tag, malformed, 'Invalid mask postcondition');
     pieces.push({
       origin: tag.getStart(),
       postcondition: true,
-      text: 'post$$assert(' + bool(read(stmt.expression, 'post')) + ');\n',
+      text: 'post$$assert(' + bool(read(predicate, 'post')) + ');\n',
     });
   }
   return [

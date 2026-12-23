@@ -1,5 +1,6 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
+import { clauseText } from './contract-expression.js';
 import type { Piece } from './mutation.js';
 
 const max = 4294967295;
@@ -8,10 +9,10 @@ const invariant = new RegExp('^boundedSequence\\(\\s*this\\.' + field + '\\s*,\\
 
 function clause(tag: ts.JSDocTag | undefined, kind: string) {
   if (!tag || tag.tagName.text !== kind || typeof tag.comment !== 'string') throw Error('Expected @' + kind);
-  const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
-  if (!/^\s+/.test(raw) || !raw.trimStart().startsWith(tag.comment)) throw Error('Malformed sequence clause');
-  if (/\w\s+\w/.test(tag.comment)) throw Error('Split word in sequence contract');
-  return tag.comment.trim();
+  const text = clauseText(tag);
+  if (!text) throw Error('Malformed sequence clause');
+  if (/\w\s+\w/.test(text)) throw Error('Split word in sequence contract');
+  return text;
 }
 
 function parameters(method: ts.MethodDeclaration | ts.ConstructorDeclaration) {
