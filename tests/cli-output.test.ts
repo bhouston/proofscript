@@ -245,7 +245,7 @@ test('commands without files use the nearest tsconfig.json', () => {
   });
   const built = run('build', '--project', '.');
   expect(built.stdout).toMatch(
-    /Wrote build\/two\.js[^]*1 verified, 0 diagnostics\nNot checked: 2 other project files\n$/,
+    /Wrote build[\\/]two\.js[^]*1 verified, 0 diagnostics\nNot checked: 2 other project files\n$/,
   );
   expect(existsSync(join(cwd, 'build/two.js'))).toBe(true);
   expect(run('check', 'one.js').stdout).toMatch(/1 verified, 0 diagnostics\n$/);
