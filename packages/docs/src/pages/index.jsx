@@ -69,7 +69,7 @@ export default function Home() {
               JSDoc contracts are comments and add nothing at runtime.
             </p>
             <CodeBlock language="bash" className={styles.install}>
-              npm install --save-dev @rattlescript/cli
+              npm install -g @rattlescript/cli
             </CodeBlock>
             <div className={styles.actions}>
               <Link className="button button--primary button--lg" to="/playground">
@@ -88,7 +88,7 @@ export default function Home() {
             <CodeBlock language="js" title="checkout.js" metastring="{8}">
               {contract}
             </CodeBlock>
-            <Terminal label="Failing check" command="npx rts check checkout.js">
+            <Terminal label="Failing check" command="rts check checkout.js">
               <span className={styles.fail}>checkout.js:8:13{'  '}Postcondition failed</span>
               {'\n  8 |  * @ensures result >= 0n\n    |             '}
               <span className={styles.fail}>^</span>
@@ -115,7 +115,7 @@ export default function Home() {
               <CodeBlock language="js" title="checkout.js">
                 {fix}
               </CodeBlock>
-              <Terminal label="Passing check" command="npx rts check checkout.js">
+              <Terminal label="Passing check" command="rts check checkout.js">
                 <span className={styles.pass}>✓ amountDue</span>
                 {
                   '\n  2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64\n1 verified, 0 diagnostics'
@@ -126,8 +126,8 @@ export default function Home() {
             <div>
               <h3>.rts modules, for new code</h3>
               <p>
-                Write contracts as part of the function signature. <code>npx rts build checkout.rts</code> checks them,
-                then emits plain JavaScript and a <code>.d.ts</code> file.
+                Write contracts as part of the function signature. <code>rts build checkout.rts</code> checks them, then
+                emits plain JavaScript and a <code>.d.ts</code> file.
               </p>
               <CodeBlock language="ts" title="checkout.rts">
                 {nativeModule}

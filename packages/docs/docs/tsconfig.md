@@ -3,10 +3,10 @@
 `rts` finds and reads `tsconfig.json` the way `tsc` does.
 
 ```sh
-npx rts check                      # check the project of the nearest tsconfig.json
-npx rts check --project packages/a # check another project, by file or folder
-npx rts check src/price.ts         # check one file with the options of its project
-npx rts build                      # compile the .rts files of the project
+rts check                      # check the project of the nearest tsconfig.json
+rts check --project packages/a # check another project, by file or folder
+rts check src/price.ts         # check one file with the options of its project
+rts build                      # compile the .rts files of the project
 ```
 
 Comments, `extends` and error messages work as in TypeScript.
