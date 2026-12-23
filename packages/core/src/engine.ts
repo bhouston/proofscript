@@ -23,6 +23,8 @@ import {
 import type { Expr, ExternalCall, Fn, Guard, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import {
   init,
+  Z3_error_code,
+  type Z3_context,
   type Context,
   type Bool,
   type Arith,
@@ -36,8 +38,10 @@ import { parseRegex, regexTerm } from './regex.js';
 import { stringLiteral, stringOperation, showString, type StringTerm } from './strings.js';
 
 let context: Promise<Context> | undefined;
+let release: (() => Promise<void>) | undefined;
 export function getContext() {
-  return (context ??= init().then(({ Context, setParam, Z3 }) => {
+  return (context ??= init().then(({ Context, setParam, Z3, em }) => {
+    release = () => releaseHeap(em);
     // Handles release their terms when JavaScript collects them. Term ids then
     // depend on when that happens, and with them the search and its resource
     // count. Keep all terms, so that the same run always gives the same
@@ -49,10 +53,71 @@ export function getContext() {
     // included. Every string term, fresh or derived, has this invariant.
     setParam('encoding', 'bmp');
     // The WASM heap stops at 2 GB, and hitting that aborts the whole process.
-    // Below it, Z3 gives up on the query, which is reported as inconclusive.
+    // Below it, Z3 gives up on the call with an error, and solveAlone reports
+    // the function as inconclusive.
     setParam('memory_max_size', 1500);
-    return new Context('main');
+    const ctx = new Context('main');
+    // The bindings ignore an error in these calls, and the next call clears it.
+    // A lost pop would keep an old goal among the premises of the next one.
+    const check = (c: Z3_context, only?: Z3_error_code) => {
+      const code = Z3.get_error_code(c);
+      if (code !== Z3_error_code.Z3_OK && (!only || code === only)) throw new Error(Z3.get_error_msg(c, code));
+    };
+    const calls = Z3 as unknown as Record<string, (c: Z3_context, ...rest: unknown[]) => unknown>;
+    for (const [name, call] of Object.entries(calls))
+      if (/^(?:mk_|solver_(?:push|pop)$)/.test(name))
+        calls[name] = (c, ...rest) => {
+          const result = call(c, ...rest);
+          check(c);
+          return result;
+        };
+    // Without memory the answer is unknown, and only the error tells why.
+    const { solver_check_assumptions: solverCheck } = Z3;
+    Z3.solver_check_assumptions = async (c, ...rest) => {
+      const answer = await solverCheck(c, ...rest);
+      check(c, Z3_error_code.Z3_MEMOUT_FAIL);
+      return answer;
+    };
+    return ctx;
   }));
+}
+
+// From Z3's own limit, its allocator, or the engine when a new heap does not fit.
+const outOfMemory = (error: unknown) =>
+  error instanceof Error &&
+  /out of memory|memory allocation failed|cannot enlarge memory|could not allocate memory/i.test(error.message);
+
+// A module holds up to 2 GB, so drop everything that refers to its heap. Its
+// threads do. V8 also keeps a heap alive while Atomics.waitAsync waits on it,
+// and Emscripten waits again whenever a wait ends. End that wait, and never
+// settle the next one. It is on the field of the main thread's record that
+// holds the record's own address, in the static data at the start of the heap.
+async function releaseHeap({ PThread, HEAPU32 }: { PThread: Record<string, Worker[]>; HEAPU32: Uint32Array }) {
+  for (const worker of [...PThread.runningWorkers!, ...PThread.unusedWorkers!]) worker.terminate();
+  const atomics = Atomics as { waitAsync?: (array: Int32Array, ...rest: number[]) => unknown };
+  const { waitAsync } = atomics;
+  if (!waitAsync) return;
+  const heap = new Int32Array(HEAPU32.buffer);
+  await new Promise<void>((resolve) => {
+    // Nothing waits in a module that failed to start.
+    setTimeout(resolve, 100);
+    atomics.waitAsync = (array, ...rest) => {
+      if (array.buffer !== heap.buffer) return waitAsync(array, ...rest);
+      resolve();
+      return { async: true, value: new Promise(() => {}) };
+    };
+    for (let i = 0; i < 2 ** 24; i++) if (heap[i] === i * 4) Atomics.notify(heap, i);
+  });
+  atomics.waitAsync = waitAsync;
+}
+
+/** Start the next check with a fresh module. */
+async function discardContext() {
+  context = undefined;
+  // These closures hold terms of the discarded context.
+  failures = new WeakMap();
+  await release?.();
+  release = undefined;
 }
 
 // Mixed mode parses plain integer tokens as safe integers. Preserve literal
@@ -73,6 +138,10 @@ const lengthBound = (term: StringTerm) => term.z.length().le(Number.MAX_SAFE_INT
 function bounded(term: { sort: string; z: unknown }, path: Bool): Bool {
   return term.sort === 'string' ? path.and(lengthBound(term as StringTerm)) : path;
 }
+
+const inconclusive = (q?: Query) =>
+  'Inconclusive solver result' +
+  (!q ? '' : q.expectSat ? ': could not confirm that any input satisfies the preconditions' : ' for ' + q.message);
 
 // Without a model, a satisfiable query is reported as inconclusive.
 function modelOf(solver: Solver): Model | undefined {
@@ -300,6 +369,8 @@ class Execution {
 
   // Candidate invariants refuted (or not proved) in this Houdini round.
   readonly refuted = new Map<Expr, Loop>();
+  /** The goal being checked, for the report when the solver fails. */
+  current?: Query;
 
   constructor(
     private ctx: Context,
@@ -2020,6 +2091,7 @@ class Execution {
         // Once a candidate falls, only other candidates matter in this round.
         if (this.refuted.size && !q.candidate) continue;
         goal++;
+        this.current = q;
         // A solver left by an earlier query has no model of this one.
         retry?.release();
         retry = undefined;
@@ -2195,9 +2267,6 @@ class Execution {
         }
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
-          const subject = q.expectSat
-            ? ': could not confirm that any input satisfies the preconditions'
-            : ' for ' + q.message;
           // An accumulator with the wrong type needs its annotation, not a rerun.
           const advice = q.message.includes(inferredInteger)
             ? ''
@@ -2206,7 +2275,7 @@ class Execution {
               : limit === 'time'
                 ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
                 : '. The solver gave up. Tighter bounds may help';
-          return { ...q.loc, message: 'Inconclusive solver result' + subject + advice };
+          return { ...q.loc, message: inconclusive(q) + advice };
         }
         if (found) {
           const describe = (model: Model) => {
@@ -2465,16 +2534,16 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
 // Failures of the current run, by the counterexample first found. Extra solver
 // work renumbers later terms, which can change whether a hard query is
 // answered. So look for simpler values only once every verdict is known.
-const failures = new WeakMap<Record<string, string>, () => Promise<Omit<Diagnostic, 'message' | keyof Location>>>();
+let failures = new WeakMap<Record<string, string>, () => Promise<Omit<Diagnostic, 'message' | keyof Location>>>();
 
 // Every run shares one Z3 context, and Z3 is not thread safe: while a check
 // runs on its worker thread, terms built by another run corrupt its memory. Run
 // one at a time. An unexpected error can leave that memory in any state, so
-// later runs start with a fresh module.
+// later checks start with a fresh module.
 let last: Promise<unknown> = Promise.resolve();
 export function solve(...args: Parameters<typeof solveAlone>): Promise<Report> {
   const run = last.then(() => solveAlone(...args));
-  last = run.catch(() => (context = undefined));
+  last = run.catch(discardContext);
   return run;
 }
 
@@ -2497,7 +2566,7 @@ async function solveAlone(
     unsupported?: Set<string>;
   } = {},
 ): Promise<Report> {
-  const ctx = await getContext();
+  await getContext();
   const report: Report = { verified: [], diagnostics: [] };
   const calls = new Map(functions.map((fn) => [fn, dependencies(fn)]));
   const ordered = callGroups(functions, calls);
@@ -2505,6 +2574,23 @@ async function solveAlone(
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
   const dropped = new WeakSet<Expr>();
   const certify = !!tape || !!options.requireCertificates;
+  // Running out of memory leaves this function without an answer. Nothing from
+  // that context is used again, so the others are checked in a new one.
+  const execute = async (fn: Fn, settings: Options, houdini?: boolean, items?: GoalEvidence[], proof?: ProofTape) => {
+    let execution: Execution | undefined;
+    try {
+      execution = new Execution(await getContext(), functions, settings, groups, dropped, houdini);
+      const diagnostic = await execution.check(fn, items, proof);
+      return { diagnostic, refuted: execution.refuted };
+    } catch (error) {
+      if (!outOfMemory(error)) throw error;
+      await discardContext();
+      const goal = execution?.current;
+      const message = inconclusive(goal) + '. The solver ran out of memory. A smaller function may help';
+      const diagnostic: Diagnostic = { ...(goal ?? fn).loc, message };
+      return { diagnostic, refuted: execution?.refuted };
+    }
+  };
   // Houdini: each round drops the loop candidates it could not prove
   // inductive, until a round refutes none. Dropping is always sound, and the
   // last round checks every survivor exactly like an explicit invariant.
@@ -2512,17 +2598,16 @@ async function solveAlone(
   const prove = async (fn: Fn, items?: GoalEvidence[]): Promise<Diagnostic | undefined> => {
     let guessing = false;
     forEachLoop(fn.body, (loop) => (guessing ||= !!loop.candidates?.length));
-    if (certify && !guessing) return new Execution(ctx, functions, options, groups, dropped).check(fn, items, tape);
+    if (certify && !guessing) return (await execute(fn, options, false, items, tape)).diagnostic;
     const plain = certify ? { ...options, requireCertificates: false } : options;
     // Loops that lost a guess, named when the proof still fails.
     const lines = new Set<number>();
     let clean = false;
     for (let round = 0; round < maxRounds; round++) {
-      const execution = new Execution(ctx, functions, plain, groups, dropped, true);
       const goals = certify ? undefined : items && [];
-      const diagnostic = await execution.check(fn, goals, certify ? undefined : tape);
-      if (execution.refuted.size) {
-        for (const [inv, loop] of execution.refuted) {
+      const { diagnostic, refuted } = await execute(fn, plain, true, goals, certify ? undefined : tape);
+      if (refuted?.size) {
+        for (const [inv, loop] of refuted) {
           dropped.add(inv);
           lines.add(loop.loc.line);
         }
@@ -2542,7 +2627,7 @@ async function solveAlone(
     }
     // Over budget: give up on the remaining guesses.
     if (!clean) forEachLoop(fn.body, (loop) => loop.candidates?.forEach((c) => dropped.add(c)));
-    return new Execution(ctx, functions, options, groups, dropped).check(fn, items, tape);
+    return (await execute(fn, options, false, items, tape)).diagnostic;
   };
   const proofs = new Map<Fn[], Proof>();
   const verified = new Set<Fn[]>();
@@ -2606,7 +2691,7 @@ async function solveAlone(
       if (fn.trusted || (options.isolated && declaredName(fn.name).includes('$'))) continue;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
-          return await new Execution(ctx, functions, options, groups, dropped).check(variant);
+          return (await execute(variant, options)).diagnostic;
         } catch (error) {
           if (!(error instanceof Unsupported)) throw error;
           return { ...error.loc, message: error.message };
@@ -2617,7 +2702,14 @@ async function solveAlone(
   }
   for (const [i, { abstract: _, ...diagnostic }] of report.diagnostics.entries()) {
     const simplify = diagnostic.counterexample && failures.get(diagnostic.counterexample);
-    if (simplify) report.diagnostics[i] = { ...diagnostic, ...(await simplify()) };
+    if (!simplify) continue;
+    try {
+      report.diagnostics[i] = { ...diagnostic, ...(await simplify()) };
+    } catch (error) {
+      if (!outOfMemory(error)) throw error;
+      // The violation found first still stands.
+      await discardContext();
+    }
   }
   return report;
 }

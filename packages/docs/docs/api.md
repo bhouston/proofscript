@@ -84,6 +84,8 @@ Use `queryResourceLimit` to give a hard query more work, or to fail faster. It a
 
 `queryTimeoutMs` applies to every attempt and stops a solver that hangs. A low value makes the result depend on the machine.
 
+The solver can also run out of memory, at about 1.5 GB. That function is then inconclusive, and the others are still checked. Counterexamples found before that point are reported without the search for simpler values.
+
 `onQuery` and `rts check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
 
 ## Inspect proof evidence and restrict trusted contracts
