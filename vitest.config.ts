@@ -5,7 +5,7 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, 'submodules/**'],
     testTimeout: 30000,
     // Keep Vitest's defaults (#214): one worker fewer than the CPU count, so
-    // fixed wall-clock solver budgets are not starved, and per-file isolation.
+    // test timeouts are not starved, and per-file isolation.
     // The verifier shares one Z3 context per module instance; reusing it
     // across files makes solver time depend on which files ran before.
     coverage: {

@@ -60,7 +60,7 @@ The exit code is 0 when everything verifies, 1 when a check fails and 2 for a us
 | `counterexample`, without `abstract`     | These inputs break the contract                      | Run the function on them, then fix the code or correct the contract      |
 | `counterexample` with `"abstract": true` | A state the model allows, perhaps unreachable        | Strengthen a loop invariant or a helper's contract, or find a real input |
 | `Precondition failed calling ...`        | A caller does not guarantee what the helper requires | Handle the case in the caller                                            |
-| `Inconclusive solver result for ...`     | No answer. Neither a proof nor a bug                 | Rerun once, then simplify the function or tighten realistic bounds       |
+| `Inconclusive solver result for ...`     | No answer. Neither a proof nor a bug                 | Simplify the function or tighten realistic bounds. Rerun only if it ran out of time |
 | `Unsupported ...` or `Expected ...`      | The code is outside the [subset](supported.md)       | Move the logic into a small pure function, or say it was not checked     |
 | `unchecked`                              | Number of functions that were not checked            | Never describe these as verified                                         |
 
