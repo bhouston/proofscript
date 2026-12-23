@@ -76,13 +76,20 @@ export interface ExternalCall {
   loc: Location;
   receiver: string;
   spec: ExternalMethod;
+  /** Can be shorter than the parameters, if the others are optional. */
   args: Expr[];
+  guard?: Guard;
 }
+/**
+ * Boolean inputs that must be true before a value can be read: the `ok` of a record result, or a
+ * flag named after its meaning, such as `node.parentNode !== null`.
+ */
+export type Guard = string[];
 export type Expr = { loc: Location } & (
   | ExternalCall
   | { kind: 'literal'; value: bigint | boolean | number | string; floating?: boolean; intrinsic?: string }
   | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr; message?: string }
-  | { kind: 'var'; name: string; guard?: string }
+  | { kind: 'var'; name: string; guard?: Guard }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'unary'; op: string; operand: Expr }
   | { kind: 'conditional'; test: Expr; yes: Expr; else: Expr }
@@ -90,7 +97,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'binding'; name: string; value: Expr; body: Expr; check?: { expr: Expr; refinement: string } }
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
-  | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod }
+  | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod; guard?: Guard }
   // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division.
   | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }

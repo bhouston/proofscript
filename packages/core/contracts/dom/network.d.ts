@@ -20,7 +20,7 @@ interface URL {
 interface URLSearchParams {
   readonly size: uint32;
   /** @requires true */
-  has(name: string): boolean;
+  has(name: string, value?: string): boolean;
 }
 
 // 64-bit fields are restricted to JavaScript safe integers.
@@ -122,6 +122,12 @@ interface RTCDataChannel {
   readonly protocol: string;
   readonly readyState: string;
   readonly binaryType: string;
+  /** @range 0 Uint16.MAX_VALUE */
+  readonly maxPacketLifeTime: uint32 | null;
+  /** @range 0 Uint16.MAX_VALUE */
+  readonly maxRetransmits: uint32 | null;
+  /** @range 0 Uint16.MAX_VALUE */
+  readonly id: uint32 | null;
 }
 
 interface CountQueuingStrategy {

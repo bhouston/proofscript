@@ -27,6 +27,14 @@ test.each([
   ['interface A { readonly a: A; readonly a: int }', 'Duplicate member a'],
   ['interface A { readonly a: A[] }', 'Expected a numeric, boolean, string or library object field, or a read method'],
   ['interface A { readonly a: B }', 'Expected a numeric, boolean, string or library object field, or a read method'],
+  [
+    'interface A { readonly a: null | A }',
+    'Expected a numeric, boolean, string or library object field, or a read method',
+  ],
+  [
+    'interface A { readonly a: A | null | undefined }',
+    'Expected a numeric, boolean, string or library object field, or a read method',
+  ],
   ['interface A { a(): A }', 'Expected a numeric, boolean, string or library object field, or a read method'],
   [
     'interface A { readonly m: Math }\ninterface Math {\n/** @intrinsic */ abs(x:number):number }',
@@ -42,7 +50,7 @@ test.each([
   ['interface A {\n/** @range 0 1 */ readonly on: boolean }', 'Expected readonly boolean field without range tags'],
   ['interface A { on(): boolean }', 'Expected a numeric, boolean, string or library object field, or a read method'],
   [
-    'interface A { readonly on: boolean | null }',
+    'interface A { readonly on: boolean | undefined }',
     'Expected a numeric, boolean, string or library object field, or a read method',
   ],
   ['interface A { readonly x: number }', 'Expected @range min max'],
@@ -117,10 +125,25 @@ test('a field can hold an object of any interface in the pack or an earlier one'
   const pack = load('interface A { readonly b: B; readonly a: A }\ninterface B { readonly n: int }');
   expect(pack.get('A')!.objects).toEqual(
     new Map([
-      ['b', 'B'],
-      ['a', 'A'],
+      ['b', { type: 'B' }],
+      ['a', { type: 'A' }],
     ]),
   );
   const later = ts.createSourceFile('c.d.ts', 'interface C { readonly b: B }', ts.ScriptTarget.ES2022, true);
-  expect(loadLibraries([later], pack).get('C')!.objects).toEqual(new Map([['b', 'B']]));
+  expect(loadLibraries([later], pack).get('C')!.objects).toEqual(new Map([['b', { type: 'B' }]]));
+});
+
+test('a field of any supported type can be null', () => {
+  const text = `interface A {
+    readonly a: A | null; readonly s: string | null; readonly b: boolean | null; readonly f: float64 | null;
+    /** @range 1 3 */ readonly n: uint8 | null
+  }`;
+  const lib = load(text).get('A')!;
+  expect(lib.objects.get('a')).toEqual({ type: 'A', nullable: true });
+  expect([...lib.fields.values()].map((f) => [f.sort, f.nullable, f.range])).toEqual([
+    ['string', true, undefined],
+    ['boolean', true, undefined],
+    ['float64', true, undefined],
+    ['number', true, { min: 1, max: 3 }],
+  ]);
 });

@@ -36,4 +36,6 @@ interface ReadStream {
   readonly destroyed: boolean;
   readonly closed: boolean;
   readonly pending: boolean;
+  readonly readableEncoding: string | null;
+  readonly readableFlowing: boolean | null;
 }

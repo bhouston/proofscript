@@ -280,6 +280,7 @@ test('contracts hold for the host on boundary and random inputs', () => {
         const params = ts.isMethodSignature(member) ? member.parameters : [];
         const names = params.map((p) => p.name.getText());
         const types = params.map((p) => p.type!.getText());
+        const required = params.filter((p) => !p.questionToken).length;
         const result = domains[(member as ts.PropertySignature).type!.getText()]!;
         expect(result, name).toBeDefined();
         const clauses = (kind: string) =>
@@ -293,12 +294,16 @@ test('contracts hold for the host on boundary and random inputs', () => {
         let calls = 0;
         for (const receiver of receivers[node.name.text]! as Record<string, (...args: unknown[]) => number>[])
           for (let i = 0; i < (node.name.text === 'Date' ? 1 : params.length ? 3000 : 50); i++) {
-            const args = types.map(sample);
+            const args = types.map(sample).slice(0, i % 2 ? required : undefined);
             if (!args.every((x, j) => domains[types[j]!]!(x as number))) continue;
             if (!requires.every((clause) => clause.apply(receiver, args))) continue;
             calls++;
             const value = ts.isMethodSignature(member) ? receiver[key]!(...args) : (receiver[key] as unknown as number);
-            const holds = result(value) && ensures.every((clause) => clause.apply(receiver, [...args, value]));
+            const holds =
+              result(value) &&
+              ensures.every((clause) =>
+                clause.apply(receiver, [...args, ...Array(params.length - args.length), value]),
+              );
             if (!holds || (range && !(min! <= value && value <= max!)))
               throw new Error(`${name}(${args.join(', ')}) returned ${value}`);
           }

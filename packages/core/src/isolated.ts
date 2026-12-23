@@ -78,20 +78,29 @@ function checkPaths(
   methods: Methods,
   getters = false,
 ) {
-  const paths = new Map<string, { type?: ClassRef; keys: string[] }>([['this', { type: owner, keys: [] }]]);
+  type Path = { root: string; type?: ClassRef; keys: string[] };
+  const paths = new Map<string, Path>([['this', { root: 'this', type: owner, keys: [] }]]);
+  // A layout contract states that these paths hold a container, whose length is data.
+  const views = new Set<string>();
+  const spell = (path: Path) => [path.root, ...path.keys].join('.');
   for (const param of method.parameters)
-    paths.set(param.name.getText(), { type: namedType(ts.getJSDocType(param)), keys: [] });
-  function resolve(node: ts.Expression): { type?: ClassRef; keys: string[] } | undefined {
+    paths.set(param.name.getText(), {
+      root: param.name.getText(),
+      type: namedType(ts.getJSDocType(param)),
+      keys: [],
+    });
+  function resolve(node: ts.Expression): Path | undefined {
     if (ts.isParenthesizedExpression(node)) return resolve(node.expression);
     if (!ts.isPropertyAccessExpression(node)) return paths.get(node.getText());
     const base = resolve(node.expression);
-    return base && { type: base.type, keys: [...base.keys, node.name.text] };
+    return base && { ...base, keys: [...base.keys, node.name.text] };
   }
   function visit(node: ts.Node, strict: boolean): void {
     if (strict && ts.isCallExpression(node))
       for (const [i, expected] of (layouts.get(node.expression.getText()) ?? []).entries()) {
         const path = node.arguments[i] && resolve(node.arguments[i]);
         const key = path?.keys.at(-1);
+        if (path) views.add(spell(path));
         if (path && key) methods.checkContainer(methods.holder(path.type, path.keys.slice(0, -1)), key, expected);
       }
     if (ts.isVariableDeclaration(node) && node.initializer) {
@@ -109,7 +118,9 @@ function checkPaths(
         mayWrite(moduleWrites(owner.file).properties, name)
       )
         throw new Error('The array method ' + name + ' may be replaced in this file');
-      methods.plain(path.type, called ? path.keys.slice(0, -1) : path.keys, strict);
+      const keys = called ? path.keys.slice(0, -1) : path.keys;
+      const sized = keys.at(-1) === 'length' && views.has(spell({ ...path, keys: keys.slice(0, -1) }));
+      methods.plain(path.type, keys, strict, sized);
     } else ts.forEachChild(node, (child) => visit(child, strict));
   }
   for (const tag of tags)
@@ -324,12 +335,15 @@ function methodSource(
         let ref = head === 'this' ? { file: source, name: owner } : namedType(type);
         let union = type && ts.isUnionTypeNode(type) ? type.types.map(namedType) : [];
         let holder: ClassRef | undefined;
+        let holders: (ClassRef | undefined)[] = [];
         let numeric: string | undefined;
         for (const [i, key] of keys.entries()) {
           if (numeric) throw new Error('Cannot read a field on a scalar');
           // The typed model expands a getter, or explains why it cannot.
           if (methods.accessor(ref, key) || union.some((member) => methods.accessor(member, key))) nullable = true;
+          for (const owner of holders) methods.through(owner, keys[i - 1]!, key);
           if (i === keys.length - 1) for (const member of union) methods.checkNumber(member, key);
+          holders = [ref, ...union];
           union = union.map((member) => {
             const next = member && methods.field(member, key);
             return typeof next === 'string' ? undefined : next;
@@ -787,9 +801,6 @@ function project(
         " } from '@rattlescript/core';\n",
     });
   const input = pieces.map((p) => p.text).join('');
-  // ponytail: a textual match also rejects a shadowed name that the projection
-  // only mentions in a comment or as a value. Resolve identifiers if that bites.
-  checkNumericBindings(input, [source, ...methods.sources()], packTypes);
   const parsed = annotate(input);
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
@@ -849,6 +860,7 @@ function project(
     return d;
   }
   if ('message' in parsed) return original(parsed);
+  checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
   const dependencyCalls = [...methods.sources()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));
   return { ...parsed, isolatedTags, dependencyCalls, original: (d) => original(parsed.original(d)) };
 }
