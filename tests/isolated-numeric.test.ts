@@ -131,6 +131,35 @@ test('only numeric names that reach a selected declaration count as shadowed', a
     expect((await check(source)).diagnostics[0]?.message).toMatch(/^Shadowed numeric type int /);
 });
 
+test('a shadowed numeric name in prose or a string is not a type', async () => {
+  const source = (doc: string, body: string) => `import { int } from './tsl.js';
+export class Model {
+  /**
+   * ${doc}
+   * @returns {boolean}
+   * @ensures result === true
+   */
+  isRequired(x) { ${body} }
+  build() { return int(1); }
+}`;
+  const prose = 'Unlike an int, see {@link int}.\n   * @param {number} x an int counter';
+  for (const comment of ['// an int counter is unrelated\n', '/* int */', '/** an int */', 'const s = "int";']) {
+    expect(await check(source(prose, comment + ' return true;'))).toEqual({
+      verified: ['Model.isRequired'],
+      diagnostics: [],
+    });
+    expect((await check(source(prose, comment + ' return false;'))).diagnostics[0]?.message).toBe(
+      'Postcondition failed',
+    );
+  }
+  for (const [doc, body] of [
+    ['@param {int} x', 'return true;'],
+    [prose, '/** @type {int} */ const y = x; return true;'],
+  ])
+    expect((await check(source(doc!, body!))).diagnostics[0]?.message).toMatch(/^Shadowed numeric type int /);
+  expect((await check(source(prose, 'return int(1);'))).verified).toEqual([]);
+});
+
 test('getter, setter, and field annotations agree at a byte boundary', async () => {
   const source = `class Channel {
     /** @type {uint8} */

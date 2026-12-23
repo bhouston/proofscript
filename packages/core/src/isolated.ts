@@ -785,9 +785,6 @@ function project(
         " } from '@rattlescript/core';\n",
     });
   const input = pieces.map((p) => p.text).join('');
-  // ponytail: a textual match also rejects a shadowed name that the projection
-  // only mentions in a comment or as a value. Resolve identifiers if that bites.
-  checkNumericBindings(input, [source, ...methods.sources()], packTypes);
   const parsed = annotate(input);
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
@@ -839,6 +836,7 @@ function project(
     return d;
   }
   if ('message' in parsed) return original(parsed);
+  checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
   const dependencyCalls = [...methods.sources()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));
   return { ...parsed, isolatedTags, dependencyCalls, original: (d) => original(parsed.original(d)) };
 }
