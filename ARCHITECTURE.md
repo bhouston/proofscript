@@ -44,7 +44,7 @@ clamp.js:7:22  Postcondition failed [inRange]
 0 verified, 1 diagnostics
 ```
 
-Here is how the source becomes that diagnostic. Every step is driven by `analyze` in [verify.ts](packages/core/src/verify.ts), which all the public entry points except the separate protocol and interval checkers call.
+Here is how the source becomes that diagnostic. Every step is driven by `analyze` in [pipeline.ts](packages/core/src/pipeline.ts). All the public entry points in [verify.ts](packages/core/src/verify.ts) call it, except the separate protocol and interval checkers. `analyze` only connects the stages: `loadProgram` (steps 1 and 2), `checkGroup` for each group of modules (steps 2 to 5), the mapping of results to the original source and `emitOutputs` (step 6).
 
 ### 1. Rewrite contracts as calls
 
@@ -67,7 +67,7 @@ Two other rewriters produce the same `Parsed` shape. `parse` in [syntax.ts](pack
 
 ### 2. Type check
 
-`analyze` serves the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error. Files connected by relative imports and re-exports or by path aliases to source are checked together as a group. The host also gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. A comment such as `@ts-ignore` can hide a wrong type, so `untrustedStatements` in [untrusted.ts](packages/core/src/untrusted.ts) finds every top-level statement that depends on one. `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
+`loadProgram` in [load-program.ts](packages/core/src/load-program.ts) serves the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error. Files connected by relative imports and re-exports or by path aliases to source are checked together as a group by `checkGroup`. The host also gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. A comment such as `@ts-ignore` can hide a wrong type, so `untrustedStatements` in [untrusted.ts](packages/core/src/untrusted.ts) finds every top-level statement that depends on one. `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
 
 ### 3. Lower to the intermediate representation
 
@@ -108,7 +108,7 @@ At a call, the caller must prove the callee's `requires` clauses and may then as
 
 ### 6. Report
 
-The failing formula has the location of the `ensures` expression in the rewritten text, on the function's line. `analyze` passes it through `original`, giving `clamp.js:7:22` and `[inRange]`. [cli-shared.ts](packages/cli/src/cli-shared.ts) prints the report and sets the exit code to 1.
+The failing formula has the location of the `ensures` expression in the rewritten text, on the function's line. `checkProgram` passes it through `original`, giving `clamp.js:7:22` and `[inRange]`. [cli-shared.ts](packages/cli/src/cli-shared.ts) prints the report and sets the exit code to 1.
 
 For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in [emit.ts](packages/core/src/emit.ts) erases contracts and proof-only code from the `.rts` module and prints JavaScript and declarations. [contract-docs.ts](packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs. With `--checked-exports`, `guardExports` in [guards.ts](packages/core/src/guards.ts) adds runtime checks on exported functions.
 
@@ -118,7 +118,8 @@ For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in
 
 | Group                       | Files                                                                                                                                                                                                                               | Role                                                                                                                                         |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public API                  | `index`, `verify`, `project`, `annotations`                                                                                                                                                                                         | Entry points, the pipeline and the marker functions users import                                                                             |
+| Public API                  | `index`, `verify`, `project`, `annotations`                                                                                                                                                                                         | Entry points and the marker functions users import                                                                                           |
+| Pipeline                    | `pipeline`, `load-program`                                                                                                                                                                                                          | Load the program, check each module group, map results to the original source and produce outputs                                            |
 | Contract syntax             | `syntax`, `jsdoc`, `contract-expression`, `jsdoc-numeric`, `numeric-limits`, `proof-imports`                                                                                                                                        | Turn `.rts` clauses and JSDoc tags into typed calls and keep the position map                                                                |
 | Lowering                    | `frontend`, `untrusted`, `module-scope`, `declared-sorts`, `loop-inference`, `unsupported`, `ir`, `scalar`, `records`, `callback-context`, `numeric-refinement`, `array-reads`                                                      | Translate typed TypeScript syntax into the intermediate representation                                                                       |
 | Solving                     | `engine`, `float64`, `strings`, `regex`, `bytes`, `error-budget`, `call-groups`                                                                                                                                                     | Symbolic execution and the Z3 encodings of numbers, strings and buffers                                                                      |
@@ -132,7 +133,7 @@ For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in
 
 Two files hold most of the logic. In `frontend.ts`, start at `lower` near the end, then read `statement` and `expression` inside `lowerBody`. Its neighbours check top-level declarations and imports (`module-scope.ts`), map type annotations to IR sorts (`declared-sorts.ts`) and guess loop bounds and invariants (`loop-inference.ts`). In `engine.ts`, start at `solve` near the end, then read `check`, `invoke`, `block` and `expr` in `Execution`.
 
-A class in an ordinary module takes a second pass. The first pass skips it, then `analyze` calls itself with isolated checking for the files that contain contract classes. `classesAsJavaScript` first converts TypeScript classes to JavaScript with JSDoc types.
+A class in an ordinary module takes a second pass. The first pass skips it, then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
 
 ## What is trusted
 
@@ -175,7 +176,7 @@ Add a program that verifies, a wrong program that must fail, and a neighbouring 
 - An unsupported IR shape in the engine: throw its `Unsupported` with a location.
 - A contract tag problem: return a `Diagnostic` from `jsdoc.ts` or `syntax.ts`. Isolated rewriters use the `error` callback or throw an `Error`.
 
-Say what was found and what to write instead. Report the position in the text you were given, and `analyze` maps it back. Exact messages are asserted in [diagnostic-hints.test.ts](tests/diagnostic-hints.test.ts) and other tests, so search for the old text before changing it.
+Say what was found and what to write instead. Report the position in the text you were given, and `checkProgram` maps it back. Exact messages are asserted in [diagnostic-hints.test.ts](tests/diagnostic-hints.test.ts) and other tests, so search for the old text before changing it.
 
 ## Tests
 

@@ -1,0 +1,417 @@
+import { resolve } from 'node:path';
+import ts from 'typescript';
+import type { MethodFields } from './field-access.js';
+import {
+  ambientContracts,
+  approvals,
+  contractFiles,
+  type Libraries,
+  libraryMembers,
+  loadLibraries,
+  PackError,
+  packForChecker,
+  platformFile,
+  unreadContracts,
+} from './library.js';
+import { checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
+import { annotateDeclarations } from './library-imports.js';
+import { declarationFile, implementationFile, javascriptFile } from './extensions.js';
+import type { Parsed } from './syntax.js';
+import { nativeSources } from './proof-imports.js';
+import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
+import { annotate } from './jsdoc.js';
+import { contractClass, hasContractTag } from './methods.js';
+import { confusedLimit, limitName } from './contract-expression.js';
+import { contractCalls, globalValues, ownCall } from './module-writes.js';
+import {
+  noReplacement,
+  fileSuppression,
+  uncheckedFile,
+  untrustedNames,
+  untrustedStatements,
+  type Untrusted,
+} from './untrusted.js';
+import type { Diagnostic } from './ir.js';
+import type { Options } from './verify.js';
+
+/** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
+export interface ClassInputs {
+  roots: string[];
+  /** Rewritten TypeScript classes, by the path of the generated .js file. */
+  generated: ReadonlyMap<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>;
+  /** The global values of that run, whose declaration files the second pass leaves out. */
+  globals: readonly ts.Identifier[];
+  /** The classes of each file that no proof may rely on. */
+  distrusted: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+/** What a caller of {@link loadProgram} needs besides the program itself. */
+interface LoadRequest {
+  classes?: ClassInputs;
+  /** Text to check in place of the first root. */
+  proposal?: string;
+  /** Record the fields that isolated methods use. */
+  trackFields?: boolean;
+  /** Keep the text of isolated files for generated tests. */
+  keepOriginals?: boolean;
+}
+
+/** A program with rewritten contracts, which TypeScript has bound but not yet checked. */
+export type LoadedProgram = Exclude<ReturnType<typeof loadProgram>, { rejected: Diagnostic[] }>;
+
+export function numericMode(config: Options) {
+  return config.numericMode ?? (config.isolated ? 'float64' : 'mixed');
+}
+
+export function diagnostic(error: ts.Diagnostic): Diagnostic {
+  const position = error.file?.getLineAndCharacterOfPosition(error.start ?? 0);
+  return {
+    file: error.file?.fileName ?? '<program>',
+    line: (position?.line ?? 0) + 1,
+    column: (position?.character ?? 0) + 1,
+    message:
+      error.code === 2304 && error.file?.text.startsWith('old', error.start)
+        ? 'old() is available only in @ensures of class methods'
+        : 'TS' + error.code + ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'),
+  };
+}
+
+// The contracts of a project declaration file, with a diagnostic for a block that nothing reads.
+function readDeclarations(path: string) {
+  const text = ts.sys.readFile(path);
+  const source = text ? ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true) : undefined;
+  const unread = source && unreadContracts(source);
+  const diagnostics: Diagnostic[] = [];
+  if (unread)
+    diagnostics.push({
+      file: path,
+      line: source.getLineAndCharacterOfPosition(unread.getStart()).line + 1,
+      column: 1,
+      message:
+        'Nothing reads the contracts in this block. Write them on a global interface or on a function of an ambient module',
+    });
+  return { missing: text === undefined, source, contracts: source && ambientContracts(source), diagnostics };
+}
+
+// Choose the contract packs of the platform and of the project's declaration files.
+function selectPacks(ambient: string[], config: Options) {
+  const approved = config.approvedContracts && approvals(config.approvedContracts);
+  const bundled = platformPacks(config.compilerOptions).flatMap(contractFiles);
+  // The contracts of project declaration files, by path.
+  const projectPacks = new Map<string, ts.SourceFile>();
+  const projectDeclarations = new Set(ambient.flatMap(contractFiles));
+  const globals: ts.Identifier[] = [];
+  const diagnostics: Diagnostic[] = [];
+  for (const path of projectDeclarations) {
+    const read = readDeclarations(path);
+    diagnostics.push(...read.diagnostics);
+    if (read.missing && ambient.includes(path))
+      diagnostics.push({ file: path, line: 1, column: 1, message: 'Cannot read input file' });
+    // An isolated program leaves these files out.
+    if (read.source && config.isolated) globals.push(...globalValues(read.source));
+    if (read.contracts) projectPacks.set(path, read.contracts);
+  }
+  // An unapproved pack is not loaded, so no proof can depend on it.
+  const trusted = (path: string) => !approved || approved.has(path);
+  const definitions = [...bundled.filter(trusted), ...projectPacks.keys()];
+  return { approved, trusted, bundled, projectPacks, projectDeclarations, definitions, globals, diagnostics };
+}
+type Packs = ReturnType<typeof selectPacks>;
+
+// Create the program from rewritten sources. TypeScript asks the host for files
+// while it creates the program, so the maps are complete only on return.
+function rewriteProgram(
+  inputs: { files: string[]; ambient: string[]; proposed?: string; native: ReadonlyMap<string, Parsed> },
+  options: ts.CompilerOptions,
+  { projectPacks, definitions }: Packs,
+  config: Options,
+  { classes, proposal, trackFields, keepOriginals }: LoadRequest,
+) {
+  const { native } = inputs;
+  const float64 = numericMode(config) === 'float64';
+  // Types described by a pack, which an isolated projection must not confuse
+  // with a type of the same name in the checked file.
+  let packNames: Set<string> | undefined;
+  const packTypes = () =>
+    (packNames ??= new Set(
+      definitions.flatMap((path) =>
+        ts
+          .createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022)
+          .statements.flatMap((s) =>
+            'name' in s && ts.isIdentifier(s.name as ts.Node) ? [(s.name as ts.Identifier).text] : [],
+          ),
+      ),
+    ));
+  const host = ts.createCompilerHost(options, true);
+  resolveImports(host, options, native);
+  // Files that exist only in memory.
+  const virtual = (path: string) => native.has(resolve(path)) || !!classes?.generated.has(resolve(path));
+  host.fileExists = (path) => virtual(path) || ts.sys.fileExists(resolve(path));
+  const read = host.getSourceFile.bind(host);
+  // TypeScript's own library, read before the packs because they add to it.
+  const libraryFiles = new Map<string, ts.SourceFile | undefined>();
+  let declared: ReturnType<typeof libraryMembers> | undefined;
+  const readLibrary = (name: string) => {
+    const path = resolve(host.getDefaultLibLocation!(), name);
+    if (!libraryFiles.has(path)) libraryFiles.set(path, read(path, ts.ScriptTarget.ES2022));
+    return libraryFiles.get(path);
+  };
+  // Functions that contracts call by name. Native clauses read only `implies` that way.
+  const calls = new Set(native.size ? ['implies'] : []);
+  const originals = new Map<string, string>();
+  const usage = trackFields && config.isolated ? new Map<string, MethodFields>() : undefined;
+  const packSources = new Map<string, ts.SourceFile>();
+  // Project classes from the original source before inserting function contracts.
+  const classFiles = new Map<string, ts.SourceFile>();
+  const annotations = new Map<string, Parsed>();
+  const annotationErrors = new Map<string, Diagnostic>();
+  // Hidden type errors, by their position in the original file.
+  const suppressions = new Map<string, Diagnostic[]>();
+  const rejectedSources = new Map<string, ts.SourceFile>();
+  host.getSourceFile = (path, version, ...args) => {
+    // Syntax does not depend on the target of the project.
+    const format = { ...(version as ts.CreateSourceFileOptions), languageVersion: ts.ScriptTarget.ES2022 };
+    // TypeScript normalizes Windows paths to forward slashes. The roots and
+    // virtual-source maps use node:path, so use one spelling at this boundary.
+    path = resolve(path);
+    if (libraryFiles.has(path)) return libraryFiles.get(path);
+    let parsed = native.get(path);
+    if (!parsed) {
+      const generated = classes?.generated.get(path)?.text;
+      const original =
+        generated === undefined
+          ? read(path, format, ...args)
+          : ts.createSourceFile(path, generated, format, true, ts.ScriptKind.JS);
+      if (original && definitions.includes(path)) {
+        if (projectPacks.has(path)) return annotateDeclarations(packForChecker(original), format);
+        packSources.set(path, original);
+        return packForChecker(original, (declared ??= libraryMembers(options, readLibrary)));
+      }
+      if (!config.isolated && original && implementationFile(path) && original.statements.some(contractClass))
+        classFiles.set(path, original);
+      if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);
+      if (!original || original.isDeclarationFile || !implementationFile(path)) return original;
+      if (config.isolated && !javascriptFile.test(path)) return original;
+      if (keepOriginals && config.isolated) originals.set(path, original.text);
+      for (const { name } of contractCalls(original, !!config.isolated)) calls.add(name);
+      const fields: MethodFields | undefined = usage && new Map();
+      // An isolated program has no other code of the file, so read the comments here.
+      const untrusted = config.isolated && !classes ? untrustedNames(original) : undefined;
+      let annotated = annotate(
+        path,
+        proposal !== undefined && path === inputs.proposed ? proposal : original.text,
+        classes ? 'classes' : config.isolated,
+        float64,
+        fields,
+        packTypes(),
+        false,
+        classes?.distrusted.get(path) ?? (untrusted && new Set(untrusted.keys())),
+      );
+      if (untrusted?.size) {
+        const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));
+        const problems = uncheckedFile(original) < 0 ? checked.map((u) => u.problem) : [fileSuppression(original)];
+        if (!annotated || 'message' in annotated) annotated = problems.shift() ?? annotated;
+        suppressions.set(path, problems);
+      }
+      if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
+      if (!annotated) return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
+      if ('message' in annotated) {
+        annotationErrors.set(path, annotated);
+        if (config.isolated) {
+          rejectedSources.set(path, original);
+          return ts.createSourceFile(path, '', format, true);
+        }
+        return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
+      }
+      for (const name of annotated.dependencyCalls ?? []) calls.add(name);
+      annotations.set(path, annotated);
+      parsed = annotated;
+    }
+    // A comment copied into a projection must not hide an error there.
+    const text = config.isolated ? parsed.text.replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_') : parsed.text;
+    const ast = ts.createSourceFile(path, text, format, true);
+    const source = javascriptFile.test(path) ? withNumericTypes(ast, format) : ast;
+    parsed.bind(source);
+    return source;
+  };
+  const program = ts.createProgram(
+    // checkTypes reports a missing file.
+    [...inputs.files, ...definitions, ...(config.isolated ? [] : inputs.ambient)].filter(host.fileExists),
+    options,
+    host,
+  );
+  return {
+    program,
+    host,
+    virtual,
+    calls,
+    originals,
+    usage,
+    packSources,
+    classFiles,
+    annotations,
+    annotationErrors,
+    suppressions,
+    rejectedSources,
+  };
+}
+
+// Find problems in the types that every check relies on, and the statements that no proof may rely on.
+function inspectProgram(
+  program: ts.Program,
+  options: ts.CompilerOptions,
+  ambient: string[],
+  { bundled, projectPacks }: Packs,
+  taken: ts.Identifier[],
+  isolated: boolean,
+) {
+  const overloads = new Set<ts.Declaration>();
+  const problems = [...redeclarations(program, bundled, projectPacks.size > 0, overloads), ...taken].map(
+    (node): Diagnostic => {
+      const file = node.getSourceFile();
+      const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
+      const message = ts.isSourceFile(node)
+        ? 'The no-default-lib reference is unsupported'
+        : ts.isIdentifier(node)
+          ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
+          : noReplacement;
+      return { file: file.fileName, line: line + 1, column: character + 1, message };
+    },
+  );
+  if (!problems.length)
+    for (const error of [
+      ...program.getOptionsDiagnostics(),
+      ...program.getGlobalDiagnostics(),
+      ...ambient
+        .flatMap((path) => program.getSourceFile(path) ?? [])
+        .flatMap((source) => program.getSyntacticDiagnostics(source)),
+    ])
+      problems.push({
+        ...diagnostic(error),
+        ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
+      });
+  const untrusted: Untrusted = isolated ? new Map() : untrustedStatements(program, overloads);
+  // An augmentation changes the types of other files, so every proof may depend on it.
+  for (const [node, distrust] of untrusted)
+    if (
+      ts.isModuleDeclaration(node) &&
+      (ts.isStringLiteral(node.name) || node.flags & ts.NodeFlags.GlobalAugmentation) &&
+      !node.getSourceFile().isDeclarationFile
+    )
+      problems.push(distrust(node.name.getText()));
+  return { problems, untrusted };
+}
+
+// Read the models of the packs.
+function loadContracts(
+  packSources: ReadonlyMap<string, ts.SourceFile>,
+  { trusted, projectPacks, definitions }: Packs,
+): { libs: Libraries; declarations: ts.SourceFile[]; diagnostics: Diagnostic[] } {
+  const diagnostics: Diagnostic[] = [];
+  const declarations = definitions.flatMap((path) => packSources.get(path) ?? []);
+  const libs = loadLibraries(declarations);
+  for (const [path, pack] of projectPacks) {
+    const reject = (line: number, message: string) => diagnostics.push({ file: path, line, column: 1, message });
+    if (!trusted(path)) {
+      reject(1, 'Unapproved contract pack');
+      continue;
+    }
+    try {
+      for (const [name, lib] of loadLibraries([pack], libs)) libs.set(name, lib);
+      declarations.push(pack);
+    } catch (e) {
+      if (!(e instanceof PackError)) throw e;
+      reject(e.line, e.reason);
+    }
+  }
+  return { libs, declarations, diagnostics };
+}
+
+// Find declaration files with contracts that the program reached but no input names.
+function unlistedContracts(program: ts.Program, { bundled, projectDeclarations }: Packs) {
+  const diagnostics: Diagnostic[] = [];
+  // A file that only a reference comment or `types` names is not part of the project.
+  const external = (source: ts.SourceFile) =>
+    program.isSourceFileFromExternalLibrary(source) || /[\\/]node_modules[\\/]/.test(source.fileName);
+  for (const source of program.getSourceFiles()) {
+    const path = resolve(source.fileName);
+    if (!source.isDeclarationFile || platformFile(source) || external(source)) continue;
+    if (path === globalTypes || bundled.includes(path) || projectDeclarations.has(path)) continue;
+    const { contracts, diagnostics: unread } = readDeclarations(path);
+    diagnostics.push(...unread);
+    if (contracts)
+      diagnostics.push({
+        file: path,
+        line: 1,
+        column: 1,
+        message: 'This file has contracts but is not part of the check. Name it, or include it in tsconfig.json',
+      });
+  }
+  return diagnostics;
+}
+
+/**
+ * Rewrite the contracts of the inputs as typed calls and create one program from them.
+ * The result is `rejected` when the types that every check relies on are wrong, so nothing can be checked.
+ */
+export function loadProgram(paths: string[], config: Options, request: LoadRequest) {
+  const { classes } = request;
+  const inputs = [...new Set(paths.map((path) => resolve(path)))];
+  const roots = inputs.filter((path) => !declarationFile.test(path));
+  const ambient = inputs.filter((path) => declarationFile.test(path));
+  const diagnostics: Diagnostic[] = [];
+  const { files, native } = nativeSources(roots, diagnostics);
+  const options = checkerOptions(config.compilerOptions, config.isolated);
+  const packs = selectPacks(ambient, config);
+  diagnostics.push(...packs.diagnostics);
+  const { program, calls, packSources, annotations, ...rewritten } = rewriteProgram(
+    { files, ambient, proposed: roots[0], native },
+    options,
+    packs,
+    config,
+    request,
+  );
+  // Bind declarations before reading JSDoc contract tags.
+  const checker = program.getTypeChecker();
+  const globals = [...(classes?.globals ?? []), ...packs.globals];
+  if (!config.isolated)
+    globals.push(
+      ...program
+        .getSourceFiles()
+        .filter((file) => !platformFile(file))
+        .flatMap(globalValues),
+    );
+  const taken = globals.filter(({ text }) => limitName.test(text) || calls.has(text));
+  const { problems, untrusted } = inspectProgram(program, options, ambient, packs, taken, !!config.isolated);
+  if (problems.length) return { rejected: [...diagnostics, ...problems] };
+  const contracts = loadContracts(packSources, packs);
+  diagnostics.push(...contracts.diagnostics);
+  if (!classes) diagnostics.push(...unlistedContracts(program, packs));
+  return {
+    ...rewritten,
+    program,
+    checker,
+    options,
+    files,
+    native,
+    approved: packs.approved,
+    /** Bundled packs that this run may not use. */
+    unapproved: packs.bundled.filter((path) => !packs.trusted(path)),
+    /** Declaration files that the program read, without those of the platform. */
+    declarationFiles: program
+      .getSourceFiles()
+      .filter(
+        (source) =>
+          source.isDeclarationFile && !platformFile(source) && !packs.bundled.includes(resolve(source.fileName)),
+      )
+      .map((source) => source.fileName),
+    globals,
+    untrusted,
+    libs: contracts.libs,
+    /** The sources of the packs that proofs may use. */
+    contracts: contracts.declarations,
+    /** The rewritten form of a file, which maps positions back to the original. */
+    parsedSource: (file: string) => native.get(resolve(file)) ?? annotations.get(resolve(file)),
+    diagnostics,
+  };
+}
