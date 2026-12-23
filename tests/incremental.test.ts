@@ -16,7 +16,8 @@ function edits(...files: string[]) {
   const session = createVerificationSession();
   return async (checked: number, reused: number, options: Options = {}) => {
     const result = await session.verify(files, options);
-    expect(result).toEqual({ ...(await verify(files, options)), checked, reused });
+    const declarations = files.filter((path) => path.endsWith('.d.ts'));
+    expect(result).toEqual({ ...(await verify(files, options)), checked, reused, declarations });
     return result;
   };
 }

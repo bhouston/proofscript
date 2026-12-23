@@ -20,7 +20,9 @@ test('erases numeric types, keeps explicit rounding and runs the mixed array exa
   expect(result.diagnostics).toEqual([]);
   const { javascript, declarations } = result.outputs[0];
   expect(declarations).toContain('values: readonly number[], index: number, gain: number');
-  expect(declarations + javascript).not.toMatch(/\b(int|float32|float64|rattlescript)\b/);
+  expect((declarations + javascript).replace(/\/\*\*.*?\*\//gs, '')).not.toMatch(
+    /\b(int|float32|float64|rattlescript)\b/,
+  );
   expect(javascript).toContain('Math.fround');
   const { sample, sum } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
   const values = [-0, NaN, Infinity, Number.MIN_VALUE, 2 ** -149, 1 + 2 ** -24, 16777217, Number.MAX_VALUE];

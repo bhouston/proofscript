@@ -289,3 +289,37 @@ test('watch follows the files and options of a project', async () => {
     process.exitCode = exitCode;
   }
 }, 90000);
+
+test('watch follows the declarations of an imported package', async () => {
+  const contract = (tag: string) => `/** ${tag} */\nexport declare function leaf(): bigint;\n`;
+  const path = project('package', {
+    'package.json': '{"name":"app","type":"module"}',
+    'main.ts': `import { leaf } from 'acme';\n/** @ensures result === 1n */\nexport function f(): bigint { return leaf(); }\n`,
+  });
+  mkdirSync(join(path, 'node_modules/acme'), { recursive: true });
+  const write = (name: string, text: string) => writeFileSync(join(path, 'node_modules/acme', name), text);
+  write('package.json', '{"name":"acme","types":"./index.d.ts"}');
+  // The declaration is one step away from the file that the import names.
+  write('index.d.ts', "export * from './leaf.js';\n");
+  write('leaf.d.ts', contract('@ensures result === 1n'));
+  const exitCode = process.exitCode;
+  const stop = new AbortController();
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using _error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const lines = () => log.mock.calls.map(([line]) => String(line));
+  const run = (n: number) =>
+    vi.waitFor(() => expect(lines().filter((line) => line.startsWith('Watching'))).toHaveLength(n), 20000);
+  const load = () => loadProject([join(path, 'main.ts')]);
+  const done = expect(watch(load, {}, [], stop.signal)).rejects.toThrow('aborted');
+  try {
+    await run(1);
+    expect(lines()).toContain('1 verified, 0 diagnostics');
+    write('leaf.d.ts', contract('@ensures result === 2n'));
+    await run(2);
+    expect(lines()).toContain('0 verified, 1 diagnostics');
+  } finally {
+    stop.abort();
+    await done;
+    process.exitCode = exitCode;
+  }
+}, 60000);

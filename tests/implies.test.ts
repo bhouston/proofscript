@@ -20,7 +20,7 @@ test('guards nested reads and erases implication from executable code', async ()
     { return xs.length > 0 ? xs[0] : 0n; }`);
   const { diagnostics, outputs } = await compile([file]);
   expect(diagnostics).toEqual([]);
-  expect(outputs[0].javascript).not.toContain('implies');
+  expect(outputs[0].javascript.replace(/\/\*\*.*?\*\//gs, '')).not.toContain('implies');
   const { head } = await import('data:text/javascript,' + encodeURIComponent(outputs[0].javascript));
   expect(head([])).toBe(0n);
   expect(head([3n])).toBe(3n);
@@ -140,7 +140,7 @@ export function f(x) { return x; }
       const report = await verify([fixture(own + '\n' + contract, '.js')], { isolated });
       expect(report.verified, own).toEqual([]);
       expect(report.diagnostics[0]!.message, own).toBe(
-        'The name implies would be confused with the contract function implies',
+        'Contracts cannot call implies, because the program declares or imports a value with that name',
       );
     }
   // Other declarations and unrelated imports leave the contract function alone.

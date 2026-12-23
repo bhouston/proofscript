@@ -1,13 +1,19 @@
+import { resolve } from 'node:path';
 import ts from 'typescript';
 import { expect, test } from 'vitest';
-import { contractPath, loadLibraries } from '../packages/core/src/library.js';
+import { approvals, loadLibraries } from '../packages/core/src/library.js';
 
 function load(text: string) {
   return loadLibraries([ts.createSourceFile('custom.d.ts', text, ts.ScriptTarget.ES2022, true)]);
 }
 
-test('custom packs must use a declaration file', () => {
-  expect(() => contractPath('custom.ts')).toThrow('Expected es, dom, node or a .d.ts path');
+test('approved contracts are packs, packages, ambient modules or declaration files', () => {
+  for (const name of ['./custom.ts', '/custom', '../acme', '@acme', '@/acme', 'two words', '', 'a\\b'])
+    expect(() => approvals([name]), name).toThrow('Expected es, dom, node, a package name or a .d.ts path');
+  const names = ['acme', '@acme/math', 'acme/math', 'node:crypto', 'big.js'];
+  expect([...approvals(names)]).toEqual(names);
+  expect([...approvals(['./a.d.ts', './b.d.mts'])]).toEqual([resolve('a.d.ts'), resolve('b.d.mts')]);
+  expect([...approvals(['node'])]).toContainEqual(expect.stringMatching(/node.index\.d\.ts$/));
 });
 
 test.each([

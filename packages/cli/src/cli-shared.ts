@@ -40,7 +40,7 @@ export function sourceOptions(parser: Argv, describe: string) {
     'approved-contracts': {
       type: 'string',
       requiresArg: true,
-      describe: 'Trust only these comma-separated contracts: es, dom, node, .d.ts paths, or none',
+      describe: 'Trust only these comma-separated contracts: es, dom, node, package names, .d.ts paths, or none',
     },
     'require-postconditions': {
       type: 'boolean',

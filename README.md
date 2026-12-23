@@ -21,8 +21,8 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```console
-$ npm install --save-dev @rattlescript/cli
-$ npx rts check checkout.js
+$ npm install -g @rattlescript/cli
+$ rts check checkout.js
 checkout.js:8:13  Postcondition failed
   8 |  * @ensures result >= 0n
     |             ^
@@ -40,13 +40,21 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```console
-$ npx rts check checkout.js
+$ rts check checkout.js
 ✓ amountDue
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
 ```
 
 RattleScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the [Z3](https://github.com/Z3Prover/z3) solver locally, and `rts check` does not execute your code. JSDoc contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
+
+You can also install it in a project and add it to the `package.json` scripts:
+
+```sh
+npm install --save-dev @rattlescript/cli
+npm pkg set scripts.verify="rts check"
+npm run verify -- checkout.js
+```
 
 [Playground](https://bhouston.github.io/rattlescript/playground) · [Tutorial](packages/docs/docs/tutorial.md) · [Case studies](packages/docs/docs/case-studies/index.md) · [Documentation](https://bhouston.github.io/rattlescript/) · [FAQ](packages/docs/docs/faq.md)
 
@@ -81,11 +89,11 @@ export function discount(price: bigint, coupon: bigint): bigint {
 
 Plain `number` means a real JavaScript number, including fractions, NaN and infinities. Use [`int`](packages/docs/docs/numbers.md) for safe integers. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even when a function has no `@ensures`.
 
-In an existing JavaScript file, `npx rts check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `npx rts check` without files uses your [`tsconfig.json`](https://bhouston.github.io/rattlescript/docs/tsconfig). Add `--watch` to check again whenever a file changes. Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
+In an existing JavaScript file, `rts check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `rts check` without files uses your [`tsconfig.json`](https://bhouston.github.io/rattlescript/docs/tsconfig). Add `--watch` to check again whenever a file changes. Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
 
 ## Or write a `.rts` module
 
-RattleScript modules put the clauses in the syntax. `npx rts build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the clauses removed. It writes nothing if a check fails.
+RattleScript modules put the clauses in the syntax. `rts build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the contracts as JSDoc comments. It writes nothing if a check fails.
 
 ```ts
 export function amountDue(
@@ -102,12 +110,12 @@ export function amountDue(
 }
 ```
 
-Callers outside the module are not checked unless you turn on [runtime validation](packages/docs/docs/rts.md#validate-callers-of-a-native-module). See the [`.rts` guide](packages/docs/docs/rts.md).
+RattleScript also reads contracts from the type declarations of [packages you import](packages/docs/docs/contracts.md#contracts-of-packages), so a project that installs the built module gets checked calls. Other callers are not checked unless you turn on [runtime validation](packages/docs/docs/rts.md#validate-callers-of-a-native-module). See the [`.rts` guide](packages/docs/docs/rts.md).
 
 ## What it can check today
 
 - **Works on:** synchronous functions using numbers, bigints, booleans, strings, readonly records, arrays that the function only reads, and local `Map` and `Set` values. Branches, loops, recursion and calls between checked functions are supported. Some loops need an invariant that you write, which in JavaScript and TypeScript is a [runtime import with a cost](packages/docs/docs/supported.md#what-invariant-costs).
-- **Does not work on:** general async code, JSDoc functions that return objects (TypeScript ones can), most mutation of shared objects, arbitrary library calls, and much of everyday application code. Unsupported code is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](SECURITY.md).
+- **Does not work on:** general async code, JSDoc functions that return objects (TypeScript ones can), most mutation of shared objects, calls to libraries without contracts, and much of everyday application code. Unsupported code is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](SECURITY.md).
 - **Can give up:** hard arithmetic, especially floating point, can exhaust the solver's time budget. That is reported as inconclusive and fails the check.
 
 [Supported JavaScript](packages/docs/docs/supported.md) has the full list. The [Three.js case study](packages/docs/docs/case-studies/threejs.md) shows what happens on a large codebase.

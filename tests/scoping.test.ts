@@ -28,7 +28,10 @@ function project(files: Record<string, string>) {
   });
 }
 async function check(files: Record<string, string>, options = {}) {
-  const { verified, diagnostics } = await verify(project(files), options);
+  const { verified, diagnostics } = await verify(
+    project(files).filter((path) => !path.includes('node_modules')),
+    options,
+  );
   return { verified: verified.toSorted(), messages: diagnostics.map((d) => d.message) };
 }
 const claim = (name: string, body: string, ensures: string, parameters = '') =>
@@ -423,4 +426,82 @@ export function f(xs, x) { ${body} }`;
     expect(report, body).toMatchObject({ verified: [], messages: [expect.stringContaining('in isolated mode')] });
     expect((await check({ 'a.js': source(body) })).verified, body).toEqual(['f']);
   }
+});
+
+test('a package function never swaps with a function of the project or of another package', async () => {
+  const pack = (n: number) => `/** @ensures result === ${n} */\nexport declare function value(): number;`;
+  const packages = { 'node_modules/acme/index.d.ts': pack(3), 'node_modules/zeta/index.d.ts': pack(4) };
+  const files = ([own, renamed, other, imported]: number[]) => ({
+    ...packages,
+    'a.ts': `import { value as other } from 'acme';\n${one}
+${claim('f', 'return value();', `result === ${own}`)}${claim('g', 'return other();', `result === ${renamed}`)}`,
+    // This file means zeta by the names of a project function and of acme's function.
+    'b.ts': `import { value as g } from 'zeta';\nimport { value } from 'acme';\nimport { f } from './a.js';
+${claim('h', 'return g();', `result === ${other}`)}${claim('k', 'return value() + 0 * f();', `result === ${imported}`)}`,
+    'c.ts': two,
+  });
+  const values = ['value (a.ts)', 'value (c.ts)'];
+  expect(await check(files([1, 3, 4, 3]))).toEqual({ verified: ['f', 'g', 'h', 'k', ...values], messages: [] });
+  for (const wrong of [
+    [2, 4, 3, 4],
+    [3, 1, 1, 1],
+    [4, 2, 2, 2],
+  ]) {
+    const report = await check(files(wrong));
+    expect(report.verified).toEqual(values);
+    expect(report.messages).toHaveLength(4);
+  }
+});
+
+test('a skipped component never stands for a checked function of the same name', async () => {
+  const jsx = `export namespace JSX { interface Element { type: string } interface IntrinsicElements { [name: string]: object } }`;
+  const files = (from: string) => ({
+    'node_modules/react/jsx-runtime.d.ts': jsx,
+    'a.tsx': `export function Total() { return <p />; }
+export const Row = () => <p />;
+${claim('part', 'return 1;', 'result === 1')}`,
+    'b.ts': `import { part } from './a.js';
+${claim('Total', 'return 1;', 'result === 1')}${claim('Row', 'return part();', 'result === 1')}`,
+    'c.ts': `import { Total } from './${from}.js';\nimport { part } from './a.js';
+${claim('f', 'return part() * Total();', 'result === 1')}`,
+  });
+  const options = { compilerOptions: { jsx: 4, types: [] } };
+  const good = await check(files('b'), options);
+  expect(good).toEqual({ verified: ['Row (b.ts)', 'Total (b.ts)', 'f', 'part'], messages: [] });
+  expect((await check(files('a'), options)).verified).not.toContain('f');
+});
+
+test('built files keep the contracts and numeric types of their own functions', async () => {
+  const files = project({
+    'a.rts': `export spec function linked(): boolean { return true; }
+export function step(x: int): int requires x < 5; ensures result === x + 1; { return x + 1; }`,
+    'b.rts': `import { linked } from './a.rts';
+export function step(x: bigint): bigint requires x > 7n; ensures result === x - 1n; { return x - 1n; }`,
+  });
+  const { diagnostics, outputs } = await compile(files, { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const [a, b] = outputs.map((o) => o.declarations);
+  expect(a).toContain('@requires x < 5');
+  expect(a).toContain('{int}');
+  expect(a).not.toContain('7n');
+  expect(b).toContain('@requires x > 7n');
+  expect(b).not.toMatch(/x < 5|\{int\}/);
+  const [first, second] = await Promise.all(
+    outputs.map((o) => import('data:text/javascript,' + encodeURIComponent(o.javascript))),
+  );
+  expect([first.step(4), second.step(8n)]).toEqual([5, 7n]);
+  expect(() => first.step(5)).toThrow('step precondition failed');
+  expect(() => second.step(7n)).toThrow('step precondition failed');
+});
+
+test('a built plain number gets the numeric mode of its own function', async () => {
+  const files = project({
+    'a.rts': `export spec function linked(): boolean { return true; }
+export function same(x: number): number { return x; }`,
+    'b.rts': `import { linked } from './a.rts';
+export function same(x: number, y: float64): number { return x; }`,
+  });
+  const { diagnostics, outputs } = await compile(files, { numericMode: 'safe-integer' });
+  expect(diagnostics).toEqual([]);
+  expect(outputs.map((o) => /@param \{int\} x/.test(o.declarations))).toEqual([true, false]);
 });

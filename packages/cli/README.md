@@ -18,8 +18,8 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```console
-$ npm install --save-dev @rattlescript/cli
-$ npx rts check checkout.js
+$ npm install -g @rattlescript/cli
+$ rts check checkout.js
 checkout.js:8:13  Postcondition failed
   8 |  * @ensures result >= 0n
     |             ^
@@ -37,7 +37,7 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```console
-$ npx rts check checkout.js
+$ rts check checkout.js
 ✓ amountDue
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -50,13 +50,13 @@ RattleScript is an **experimental** static verifier for a subset of JavaScript a
 ## Commands
 
 ```sh
-npx rts check                          # check the project of the nearest tsconfig.json
-npx rts check file.js                  # check a JavaScript, TypeScript or .rts file
-npx rts check --isolated file.js       # check only the annotated functions in an existing .js file
-npx rts check --watch file.js          # check again whenever a file changes
-npx rts check --format github file.js  # also annotate failures in GitHub Actions
-npx rts check --json file.js           # print the report as JSON
-npx rts build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files to build/
+rts check                          # check the project of the nearest tsconfig.json
+rts check file.js                  # check a JavaScript, TypeScript or .rts file
+rts check --isolated file.js       # check only the annotated functions in an existing .js file
+rts check --watch file.js          # check again whenever a file changes
+rts check --format github file.js  # also annotate failures in GitHub Actions
+rts check --json file.js           # print the report as JSON
+rts build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files with its contracts to build/
 ```
 
 With a `tsconfig.json`, `rts` uses your `paths`, `lib`, `types` and other settings. See [TypeScript projects](https://bhouston.github.io/rattlescript/docs/tsconfig).
@@ -65,7 +65,9 @@ The exit code is 0 when everything passes, 1 for a failed, unsupported or inconc
 
 Use `@requires` for what callers must provide and `@ensures` for what the function guarantees. The [JSDoc guide](https://bhouston.github.io/rattlescript/docs/jsdoc) covers loops, arrays and TypeScript. The [`.rts` guide](https://bhouston.github.io/rattlescript/docs/rts) covers modules that compile to JavaScript.
 
-General async code, most mutation of shared objects and arbitrary library calls are not supported. Read [what is supported](https://bhouston.github.io/rattlescript/docs/supported) before starting on a large file.
+Calls to a package are checked against the JSDoc contracts in its type declarations. `rts build` writes these contracts for your own modules. See [library contracts](https://bhouston.github.io/rattlescript/docs/contracts).
+
+General async code, most mutation of shared objects and calls to libraries without contracts are not supported. Read [what is supported](https://bhouston.github.io/rattlescript/docs/supported) before starting on a large file.
 
 To call the verifier from Node.js, use [`@rattlescript/core`](https://www.npmjs.com/package/@rattlescript/core).
 
