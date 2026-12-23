@@ -182,6 +182,13 @@ test('explains imports in isolated functions', async () => {
   expect(await messages(path, { isolated: true })).toEqual([
     'invariant is imported, and isolated functions cannot use imports. Try checking this file without --isolated',
   ]);
+  // TypeScript uses another code when it knows a similar name.
+  const similar = fixture(
+    `import { Mathx } from 'mathx';\n${fn('number', 'number', 'result === x', 'return Mathx.abs(x);')}`,
+  );
+  expect(await messages(similar, { isolated: true })).toEqual([
+    'Mathx is imported, and isolated functions cannot use imports. Try checking this file without --isolated',
+  ]);
   const local = fixture(fn('number', 'number', 'result === x', 'return missing(x);'));
   expect(await messages(local, { isolated: true })).toEqual([expect.stringMatching(/^TS2304 .*'missing'/)]);
 });
