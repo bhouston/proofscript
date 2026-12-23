@@ -1,0 +1,138 @@
+import ts from 'typescript';
+import type { Expr, ExternalCall, Location, Param } from './ir.js';
+import type { Library } from './library.js';
+import type { Scope } from './loop-inference.js';
+import type { Lowering, Mode } from './lowering.js';
+import type { Typed } from './scalar.js';
+import { fail, location } from './unsupported.js';
+
+// Every field with a scalar type is an input of the function.
+export function libraryInputs(name: string, library: Library, mixed: boolean, at: ts.Node): Param[] {
+  return [...library.fields].flatMap(([field, { nullable, ...info }]) => {
+    if (info.sort.startsWith('float') && !mixed) fail(at, 'Floating library fields require mixed mode');
+    const path = name + '.' + field;
+    return [{ name: path, ...info }, ...(nullable ? [{ name: path + ' !== null', sort: 'boolean' as const }] : [])];
+  });
+}
+
+// A library object is never a value. A path such as `event.target` names its fields, which become
+// inputs when the path is first used, because types such as Node contain themselves.
+export function objectPath(lowering: Lowering, node: ts.Expression): string | undefined {
+  const { libs, fn, objects, mixed, guards } = lowering;
+  // Every read through the path checks that it is not null.
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return objectPath(lowering, node.expression);
+  if (ts.isIdentifier(node)) {
+    const name = lowering.irName(node);
+    return objects.has(name) ? name : undefined;
+  }
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  const owner = objectPath(lowering, node.expression);
+  if (!owner) return;
+  const { fields, objects: nested } = objects.get(owner)!;
+  const field = nested.get(node.name.text);
+  if (!field) return fields.has(node.name.text) ? undefined : fail(node, 'Expected a declared library field');
+  const name = owner + '.' + node.name.text;
+  if (!objects.has(name)) {
+    const library = libs.get(field.type)!;
+    objects.set(name, library);
+    const inputs = libraryInputs(name, library, mixed, node);
+    fn.params.push(...inputs);
+    if (field.nullable) fn.params.push({ name: name + ' !== null', sort: 'boolean' });
+    guards.set(name, [...guardOf(lowering, owner), ...(field.nullable ? [name + ' !== null'] : [])]);
+    lowering.refine(inputs);
+  }
+  return name;
+}
+
+export function guardOf(lowering: Lowering, path: string) {
+  const { fieldsRead, guards } = lowering;
+  const flags = guards.get(path) ?? [];
+  for (const flag of flags) fieldsRead.add(flag);
+  return flags;
+}
+
+// A field with a scalar type, as the path of its object and its name. A const can name one that can be null.
+export function fieldPath(lowering: Lowering, node: ts.Expression): [owner: string, key: string] | undefined {
+  const { objects } = lowering;
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return fieldPath(lowering, node.expression);
+  if (ts.isIdentifier(node)) {
+    const name = lowering.irName(node);
+    const dot = name.lastIndexOf('.');
+    return dot > 0 && !objects.has(name) ? [name.slice(0, dot), name.slice(dot + 1)] : undefined;
+  }
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  const owner = objectPath(lowering, node.expression);
+  return owner && objects.get(owner)!.fields.has(node.name.text) ? [owner, node.name.text] : undefined;
+}
+
+export function input(lowering: Lowering, loc: Location, name: string, guard: string[]): Expr {
+  const { fieldsRead } = lowering;
+  for (const key of [name, ...guard]) fieldsRead.add(key);
+  return { loc, kind: 'var', name, ...(guard.length && { guard }) };
+}
+
+export function fieldValue(lowering: Lowering, loc: Location, [owner, key]: [string, string]): Typed {
+  const { objects } = lowering;
+  const { sort, nullable } = objects.get(owner)!.fields.get(key)!;
+  const name = owner + '.' + key;
+  return {
+    sort,
+    expr: input(lowering, loc, name, [...guardOf(lowering, owner), ...(nullable ? [name + ' !== null'] : [])]),
+  };
+}
+
+// Whether an object or a field is there, for one that can be null.
+export function presence(lowering: Lowering, node: ts.Expression): Expr | undefined {
+  const { objects } = lowering;
+  const object = objectPath(lowering, node);
+  const field = object ? undefined : fieldPath(lowering, node);
+  if (object) {
+    const flags = guardOf(lowering, object);
+    return flags.at(-1) === object + ' !== null'
+      ? input(lowering, location(node), flags.at(-1)!, flags.slice(0, -1))
+      : undefined;
+  }
+  if (field && objects.get(field[0])!.fields.get(field[1])!.nullable)
+    return input(lowering, location(node), field.join('.') + ' !== null', guardOf(lowering, field[0]));
+}
+
+export function whole(lowering: Lowering, node: ts.Expression): never {
+  const hint = presence(lowering, node) ? '. Compare this one with null' : '';
+  return fail(node, 'Whole library objects cannot be used as values' + hint);
+}
+
+export function external(
+  lowering: Lowering,
+  call: ts.CallExpression,
+  scope: Scope,
+  mode: Mode,
+): ExternalCall | undefined {
+  const { checker, libs, fn, objects, mixed, float64, fieldsRead } = lowering;
+  const access = call.expression;
+  if (call.questionDotToken || !ts.isPropertyAccessExpression(access) || access.questionDotToken) return;
+  const path = objectPath(lowering, access.expression);
+  const object = path ? objects.get(path) : undefined;
+  const receiver = path ?? access.expression.getText();
+  const global = receiver === 'Math' ? 'Math' : receiver === 'Number' ? 'NumberConstructor' : undefined;
+  const spec = (object ?? (global && libs.get(global)))?.external.get(access.name.text);
+  if (!spec) return;
+  if (!object && !checker.getSymbolAtLocation(access.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+    fail(call, 'Expected the global ' + receiver + ' object');
+  if (!mixed && spec.float64 !== float64)
+    fail(call, spec.name + ' requires ' + (spec.float64 ? 'float64' : 'safe-integer') + ' mode');
+  if (mode.inContract || mode.inAssertion || mode.quantified || fn.spec || fn.lemma)
+    fail(call, 'External methods are only supported in executable code');
+  const required = spec.params.filter((p) => !p.optional).length;
+  if (call.typeArguments || call.arguments.length < required || call.arguments.length > spec.params.length)
+    fail(call, 'Invalid argument count for ' + spec.name);
+  for (const key of [...spec.fields].map((field) => receiver + '.' + field)) fieldsRead.add(key);
+  const args = call.arguments.map((arg, i) => lowering.expected(arg, scope, mode, spec.params[i]!.sort));
+  return {
+    kind: 'external',
+    loc: location(call),
+    receiver,
+    spec,
+    args,
+    ...(path && { guard: guardOf(lowering, path) }),
+  };
+}

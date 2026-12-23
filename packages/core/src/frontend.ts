@@ -34,6 +34,17 @@ import {
   type Signature,
   type Use,
 } from './lowering.js';
+import {
+  external,
+  fieldPath,
+  fieldValue,
+  guardOf,
+  input,
+  libraryInputs,
+  objectPath,
+  presence,
+  whole,
+} from './lower-objects.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -72,7 +83,6 @@ import type {
   ArraySort,
   Diagnostic,
   Expr,
-  ExternalCall,
   Fn,
   Location,
   Param,
@@ -81,7 +91,7 @@ import type {
   Stmt,
   StringMethod,
 } from './ir.js';
-import { platformFile, type Libraries, type Library } from './library.js';
+import { platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import ts from 'typescript';
@@ -207,8 +217,7 @@ function lowerBody(signature: Signature, environment: Environment) {
   const lowering = new Lowering(signature, environment, expression, statement);
   const { signatures, checker, libs, constants, functions, projected } = environment;
   const { declaration, fn, objects, returnsVoid, policy, mixed, float64 } = lowering;
-  const { tails, quotients, ghosts, mutated, mutable, collections, fieldsRead, records, recordParams, guards } =
-    lowering;
+  const { tails, quotients, ghosts, mutated, mutable, collections, fieldsRead, records, recordParams } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   function bindRecord(id: ts.Identifier, fields: NonNullable<Fn['fields']>) {
     const binding = checker.getSymbolAtLocation(id);
@@ -231,100 +240,7 @@ function lowerBody(signature: Signature, environment: Environment) {
     const field = parent.sort.find((f) => f.name === node.name.text)!;
     return { name: parent.name + '.' + field.name, sort: field.sort };
   }
-  // A library object is never a value. A path such as `event.target` names its fields, which become
-  // inputs when the path is first used, because types such as Node contain themselves.
-  function objectPath(node: ts.Expression): string | undefined {
-    // Every read through the path checks that it is not null.
-    if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return objectPath(node.expression);
-    if (ts.isIdentifier(node)) {
-      const name = lowering.irName(node);
-      return objects.has(name) ? name : undefined;
-    }
-    if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
-    const owner = objectPath(node.expression);
-    if (!owner) return;
-    const { fields, objects: nested } = objects.get(owner)!;
-    const field = nested.get(node.name.text);
-    if (!field) return fields.has(node.name.text) ? undefined : fail(node, 'Expected a declared library field');
-    const name = owner + '.' + node.name.text;
-    if (!objects.has(name)) {
-      const library = libs.get(field.type)!;
-      objects.set(name, library);
-      const inputs = libraryInputs(name, library, mixed, node);
-      fn.params.push(...inputs);
-      if (field.nullable) fn.params.push({ name: name + ' !== null', sort: 'boolean' });
-      guards.set(name, [...guardOf(owner), ...(field.nullable ? [name + ' !== null'] : [])]);
-      lowering.refine(inputs);
-    }
-    return name;
-  }
-  function guardOf(path: string) {
-    const flags = guards.get(path) ?? [];
-    for (const flag of flags) fieldsRead.add(flag);
-    return flags;
-  }
-  // A field with a scalar type, as the path of its object and its name. A const can name one that can be null.
-  function fieldPath(node: ts.Expression): [owner: string, key: string] | undefined {
-    if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return fieldPath(node.expression);
-    if (ts.isIdentifier(node)) {
-      const name = lowering.irName(node);
-      const dot = name.lastIndexOf('.');
-      return dot > 0 && !objects.has(name) ? [name.slice(0, dot), name.slice(dot + 1)] : undefined;
-    }
-    if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
-    const owner = objectPath(node.expression);
-    return owner && objects.get(owner)!.fields.has(node.name.text) ? [owner, node.name.text] : undefined;
-  }
-  function input(loc: Location, name: string, guard: string[]): Expr {
-    for (const key of [name, ...guard]) fieldsRead.add(key);
-    return { loc, kind: 'var', name, ...(guard.length && { guard }) };
-  }
-  function fieldValue(loc: Location, [owner, key]: [string, string]): Typed {
-    const { sort, nullable } = objects.get(owner)!.fields.get(key)!;
-    const name = owner + '.' + key;
-    return { sort, expr: input(loc, name, [...guardOf(owner), ...(nullable ? [name + ' !== null'] : [])]) };
-  }
-  // Whether an object or a field is there, for one that can be null.
-  function presence(node: ts.Expression): Expr | undefined {
-    const object = objectPath(node);
-    const field = object ? undefined : fieldPath(node);
-    if (object) {
-      const flags = guardOf(object);
-      return flags.at(-1) === object + ' !== null'
-        ? input(location(node), flags.at(-1)!, flags.slice(0, -1))
-        : undefined;
-    }
-    if (field && objects.get(field[0])!.fields.get(field[1])!.nullable)
-      return input(location(node), field.join('.') + ' !== null', guardOf(field[0]));
-  }
-  function whole(node: ts.Expression): never {
-    const hint = presence(node) ? '. Compare this one with null' : '';
-    return fail(node, 'Whole library objects cannot be used as values' + hint);
-  }
   for (const parameter of declaration.parameters) lowering.introduce(parameterName(parameter, true), params);
-  function external(call: ts.CallExpression, scope: Scope, mode: Mode): ExternalCall | undefined {
-    const access = call.expression;
-    if (call.questionDotToken || !ts.isPropertyAccessExpression(access) || access.questionDotToken) return;
-    const path = objectPath(access.expression);
-    const object = path ? objects.get(path) : undefined;
-    const receiver = path ?? access.expression.getText();
-    const global = receiver === 'Math' ? 'Math' : receiver === 'Number' ? 'NumberConstructor' : undefined;
-    const spec = (object ?? (global && libs.get(global)))?.external.get(access.name.text);
-    if (!spec) return;
-    if (!object && !checker.getSymbolAtLocation(access.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
-      fail(call, 'Expected the global ' + receiver + ' object');
-    if (!mixed && spec.float64 !== float64)
-      fail(call, spec.name + ' requires ' + (spec.float64 ? 'float64' : 'safe-integer') + ' mode');
-    if (mode.inContract || mode.inAssertion || mode.quantified || fn.spec || fn.lemma)
-      fail(call, 'External methods are only supported in executable code');
-    const required = spec.params.filter((p) => !p.optional).length;
-    if (call.typeArguments || call.arguments.length < required || call.arguments.length > spec.params.length)
-      fail(call, 'Invalid argument count for ' + spec.name);
-    for (const key of [...spec.fields].map((field) => receiver + '.' + field)) fieldsRead.add(key);
-    const args = call.arguments.map((arg, i) => lowering.expected(arg, scope, mode, spec.params[i]!.sort));
-    return { kind: 'external', loc: location(call), receiver, spec, args, ...(path && { guard: guardOf(path) }) };
-  }
-
   // Integer results of string operations keep the numeric sort of the mode.
   function integer(expr: Expr): Typed {
     if (!float64 || mixed) return { sort: 'number', expr };
@@ -753,10 +669,10 @@ function lowerBody(signature: Signature, environment: Environment) {
       const call = ts.isNonNullExpression(inner) ? inner.expression : inner.left;
       const read = collectionRead(call, scope, mode, ts.isNonNullExpression(inner) ? null! : inner.right);
       if (read) return read;
-      const field = fieldPath(call);
-      const test = field && presence(call);
+      const field = fieldPath(lowering, call);
+      const test = field && presence(lowering, call);
       if (field && test) {
-        const value = fieldValue(loc, field);
+        const value = fieldValue(lowering, loc, field);
         if (ts.isNonNullExpression(inner)) return value;
         const other = lowering.expected(inner.right, scope, mode, value.sort);
         return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
@@ -772,7 +688,11 @@ function lowerBody(signature: Signature, environment: Environment) {
     }
     if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
       const nil = (side: ts.Expression) => side.kind === ts.SyntaxKind.NullKeyword;
-      const present = nil(node.right) ? presence(node.left) : nil(node.left) ? presence(node.right) : undefined;
+      const present = nil(node.right)
+        ? presence(lowering, node.left)
+        : nil(node.left)
+          ? presence(lowering, node.right)
+          : undefined;
       if (present)
         return {
           sort: 'boolean',
@@ -802,9 +722,9 @@ function lowerBody(signature: Signature, environment: Environment) {
       return { sort: path.sort, expr: { loc, kind: 'var', name: path.name } };
     }
     if (ts.isIdentifier(node)) {
-      if (objectPath(node)) whole(node);
-      const named = fieldPath(node);
-      if (named) return fieldValue(loc, named);
+      if (objectPath(lowering, node)) whole(lowering, node);
+      const named = fieldPath(lowering, node);
+      if (named) return fieldValue(lowering, loc, named);
       const binding = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
         : checker.getSymbolAtLocation(node);
@@ -832,7 +752,7 @@ function lowerBody(signature: Signature, environment: Environment) {
     }
     const accessed =
       (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !node.questionDotToken
-        ? objectPath(node.expression)
+        ? objectPath(lowering, node.expression)
         : undefined;
     if (accessed) {
       const object = objects.get(accessed)!;
@@ -847,14 +767,14 @@ function lowerBody(signature: Signature, environment: Environment) {
             offset,
             method: 'indexed read',
             spec: { ...object.elements, width: 1 },
-            guard: guardOf(accessed),
+            guard: guardOf(lowering, accessed),
           },
         };
       }
       const key = ts.isPropertyAccessExpression(node) ? node.name.text : '';
-      if (object.objects.has(key)) whole(node);
+      if (object.objects.has(key)) whole(lowering, node);
       if (!object.fields.has(key)) return fail(node, 'Expected a declared library field');
-      return fieldValue(loc, [accessed, key]);
+      return fieldValue(lowering, loc, [accessed, key]);
     }
     if (
       (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) &&
@@ -929,11 +849,11 @@ function lowerBody(signature: Signature, environment: Environment) {
       !node.questionDotToken &&
       ts.isPropertyAccessExpression(node.expression) &&
       !node.expression.questionDotToken &&
-      (ts.isIdentifier(node.expression.expression) || objectPath(node.expression.expression))
+      (ts.isIdentifier(node.expression.expression) || objectPath(lowering, node.expression.expression))
     ) {
       const receiver = node.expression.expression;
       const name = receiver.getText();
-      const bound = objectPath(receiver) ?? lowering.irName(receiver as ts.Identifier);
+      const bound = objectPath(lowering, receiver) ?? lowering.irName(receiver as ts.Identifier);
       const method = node.expression.name.text;
       const receiverSort = scope.get(bound);
       if (isCollection(receiverSort)) return collectionRead(node, scope, mode)!;
@@ -1045,7 +965,7 @@ function lowerBody(signature: Signature, environment: Environment) {
           expr: { kind: 'math', loc, method, args },
         };
       }
-      const call = external(node, scope, mode);
+      const call = external(lowering, node, scope, mode);
       if (call) {
         if (call.spec.sort === 'void') return fail(node, 'Void method requires a standalone statement');
         return { sort: call.spec.sort, expr: call };
@@ -1063,7 +983,7 @@ function lowerBody(signature: Signature, environment: Environment) {
       const littleEndian = node.arguments[1] && lowering.expected(node.arguments[1], scope, mode, 'boolean');
       return {
         sort: 'number',
-        expr: { loc, kind: 'read', name: bound, method, offset, littleEndian, spec, guard: guardOf(bound) },
+        expr: { loc, kind: 'read', name: bound, method, offset, littleEndian, spec, guard: guardOf(lowering, bound) },
       };
     }
     if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken) {
@@ -1495,7 +1415,7 @@ function lowerBody(signature: Signature, environment: Environment) {
       if (updated) return updated;
       const pushed = push(call, scope);
       if (pushed) return pushed;
-      const method = external(call, scope, executable);
+      const method = external(lowering, call, scope, executable);
       if (method) return [method];
       if (!call.questionDotToken && marker(checker, call) === 'assert' && call.arguments.length === 1) {
         const expr = lowering.expected(call.arguments[0]!, scope, assertion, 'boolean');
@@ -1513,14 +1433,14 @@ function lowerBody(signature: Signature, environment: Environment) {
       if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
       // A const can name a library object. Reads through it use the same inputs.
       if (!ghost && flags === ts.NodeFlags.Const) {
-        const object = objectPath(d.initializer);
-        const field = object || d.type || ts.getJSDocType(d) ? undefined : fieldPath(d.initializer);
-        const path = object ?? (field && presence(d.initializer) && field.join('.'));
+        const object = objectPath(lowering, d.initializer);
+        const field = object || d.type || ts.getJSDocType(d) ? undefined : fieldPath(lowering, d.initializer);
+        const path = object ?? (field && presence(lowering, d.initializer) && field.join('.'));
         if (path) {
           lowering.introduce(d.name, scope, false, path);
           // The path itself can be null, but not the objects before it.
-          const guard = guardOf(path.slice(0, path.lastIndexOf('.')));
-          const checked = guard.length && input(location(d), guard.at(-1)!, guard);
+          const guard = guardOf(lowering, path.slice(0, path.lastIndexOf('.')));
+          const checked = guard.length && input(lowering, location(d), guard.at(-1)!, guard);
           return checked ? [{ loc: location(d), kind: 'const', name: '#checked', expr: checked }] : [];
         }
       }
@@ -1941,15 +1861,6 @@ function lowerBody(signature: Signature, environment: Environment) {
     ({ name, sort }) =>
       (sort !== 'string' && sort !== 'boolean') || fieldsRead.has(name) || !objects.has(name.split('.')[0]!),
   );
-}
-
-// Every field with a scalar type is an input of the function.
-function libraryInputs(name: string, library: Library, mixed: boolean, at: ts.Node): Param[] {
-  return [...library.fields].flatMap(([field, { nullable, ...info }]) => {
-    if (info.sort.startsWith('float') && !mixed) fail(at, 'Floating library fields require mixed mode');
-    const path = name + '.' + field;
-    return [{ name: path, ...info }, ...(nullable ? [{ name: path + ' !== null', sort: 'boolean' as const }] : [])];
-  });
 }
 
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
