@@ -281,8 +281,6 @@ export interface HeapField {
   /** Whether a reference can be null. */
   nullable?: boolean;
 }
-/** 'scalars' gives each entry value a symbol. 'arrays' has one SMT array for each field. */
-export type Encoding = 'scalars' | 'selects' | 'arrays';
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
 export type Shape = { name: string; sort: Sort | Shape; refinement?: string }[];
@@ -309,7 +307,7 @@ export interface Fn {
   spec?: boolean;
   lemma?: boolean;
   // The fields of the objects that a method uses, shared with its callees.
-  heap?: { fields: HeapField[]; encoding: Encoding };
+  heap?: HeapField[];
   // A method that is only a callee. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
   // Declared by a library. Calls assume its contract, and the empty body is never checked.

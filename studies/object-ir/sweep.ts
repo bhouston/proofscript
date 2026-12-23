@@ -1,11 +1,10 @@
 // Checks every method of a file that has a postcondition, and prints one line
 // for each with its verdict and solver resources.
-//   pnpm exec tsx studies/object-ir/sweep.ts file.js current|scalars|selects|arrays
+//   pnpm exec tsx studies/object-ir/sweep.ts file.js current|ir
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { solve } from '../../packages/core/src/engine.js';
-import type { Encoding } from '../../packages/core/src/ir.js';
 import { lowerMethod } from '../../packages/core/src/method-lowering.js';
 import { Unsupported } from '../../packages/core/src/unsupported.js';
 import { verify, type QueryTiming } from '../../packages/core/src/verify.js';
@@ -36,7 +35,7 @@ if (path === 'current') {
       const name = cls.name!.text + '.' + member.name.getText();
       const queries: QueryTiming[] = [];
       try {
-        const functions = lowerMethod(source, name, path as Encoding);
+        const functions = lowerMethod(source, name);
         const { diagnostics } = await solve(functions, { isolated: true, onQuery: (q) => queries.push(q) });
         print(name, diagnostics[0]?.message ?? 'verified', queries);
       } catch (error) {

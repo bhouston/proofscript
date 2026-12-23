@@ -86,7 +86,7 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 ### 4. Execute symbolically
 
-`solve` in [engine.ts](packages/core/src/engine.ts) orders functions so that callees come first ([call-groups.ts](packages/core/src/call-groups.ts)), then creates an `Execution` for each one. `Execution.check` replaces the parameters with symbols, and `invoke` walks both sides of every branch, recording assumptions and queries. A query is a formula describing a violation. For `clamp` there are three:
+`solve` in [engine.ts](packages/core/src/engine.ts) orders functions so that callees come first ([call-groups.ts](packages/core/src/call-groups.ts)), then creates an `Execution` for each one. `Execution.build` replaces the parameters with symbols, and `invoke` walks both sides of every branch, recording assumptions and queries. A query is a formula describing a violation. For `clamp` there are three:
 
 | Query                       | Question for Z3                                                       | Answer  |
 | --------------------------- | --------------------------------------------------------------------- | ------- |
@@ -100,7 +100,7 @@ At a call, the caller must prove the callee's `requires` clauses and may then as
 
 ### 5. Ask Z3
 
-`Execution.check` sends the queries in order and stops at the first one that fails, so each function produces at most one solver diagnostic per run. The answers mean:
+`Execution.build` returns a `Problem`: the assumptions and queries in order, with what is needed to explain a failure. `Answering.check` in [answer.ts](packages/core/src/answer.ts) sends the queries in that order and stops at the first one that fails, so each function produces at most one solver diagnostic per run. The answers mean:
 
 - `unsat` on a violation: no permitted input causes it, within the model.
 - `sat` on a violation: the model is a counterexample. `display` prints its values.
@@ -121,8 +121,8 @@ For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in
 | Public API                  | `index`, `verify`, `project`, `annotations`                                                                                                                                                                                                            | Entry points and the marker functions users import                                                                                           |
 | Pipeline                    | `pipeline`, `load-program`                                                                                                                                                                                                                             | Load the program, check each module group, map results to the original source and produce outputs                                            |
 | Contract syntax             | `syntax`, `jsdoc`, `contract-expression`, `jsdoc-numeric`, `numeric-limits`, `proof-imports`                                                                                                                                                           | Turn `.rts` clauses and JSDoc tags into typed calls and keep the position map                                                                |
-| Lowering                    | `frontend`, `untrusted`, `module-scope`, `declared-sorts`, `loop-inference`, `unsupported`, `ir`, `scalar`, `records`, `callback-context`, `numeric-refinement`, `array-reads`                                                                         | Translate typed TypeScript syntax into the intermediate representation                                                                       |
-| Solving                     | `engine`, `float64`, `strings`, `regex`, `bytes`, `error-budget`, `call-groups`, `heap`                                                                                                                                                                | Symbolic execution and the Z3 encodings of numbers, strings and buffers                                                                      |
+| Lowering                    | `frontend`, `lowering`, `lower-*`, `untrusted`, `module-scope`, `declared-sorts`, `loop-inference`, `unsupported`, `ir`, `scalar`, `records`, `callback-context`, `numeric-refinement`, `array-reads`                                                  | Translate typed TypeScript syntax into the intermediate representation                                                                       |
+| Solving                     | `engine`, `answer`, `simplest-model`, `solver-limits`, `terms`, `float64`, `arrays`, `collections`, `strings`, `regex`, `bytes`, `error-budget`, `call-groups`, `heap`                                                                                 | Symbolic execution, the Z3 encodings of numbers, arrays, maps, sets, strings and buffers, and the solver attempts and counterexamples        |
 | Evidence and reuse          | `certificates`, `premises`, `assumptions`, `incremental`                                                                                                                                                                                               | Linear certificates, the facts each proof used, trusted declarations and proof reuse in a session                                            |
 | Library contracts           | `library-imports`, `library`, `external` and the [contract packs](packages/core/contracts)                                                                                                                                                             | Read contracts from the declarations of packages, and load the `.d.ts` models of built-in APIs                                               |
 | Classes and isolated checks | `isolated`, `methods`, `module-writes`, `mutation`, `accessors`, `ts-classes`, `field-access`, `alias`, `scratch`, `null-guard`, `component-switch`, `notifications`, `string-tokens`, `matrix`, `object-arrays`, `array-stability`, `method-lowering` | Rewrite a method into a plain function over the fields it uses, including writes and possible aliases. The result goes back through lowering |
@@ -131,7 +131,9 @@ For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in
 | Separate checkers           | `async`, `cleanup`, `bounds`, `typed-view`                                                                                                                                                                                                             | Self-contained APIs that do not use the pipeline above                                                                                       |
 | Checked helpers             | `verified-*.js`                                                                                                                                                                                                                                        | Small production helpers whose contracts RattleScript checks in CI                                                                           |
 
-Two files hold most of the logic. In `frontend.ts`, start at `lower` near the end, then read `statement` and `expression` inside `lowerBody`. Its neighbours check top-level declarations and imports (`module-scope.ts`), map type annotations to IR sorts (`declared-sorts.ts`) and guess loop bounds and invariants (`loop-inference.ts`). In `engine.ts`, start at `solve` near the end, then read `check`, `invoke`, `block` and `expr` in `Execution`.
+Lowering starts at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each function, which lowers the contract and the body. `statement` and `expression` lower the simple forms and pass every other form to the module of its feature: `lower-loops`, `lower-locals` (declarations and assignments), `lower-arrays` (arrays and their callbacks), `lower-collections` (`Map` and `Set`), `lower-strings`, `lower-records`, `lower-objects` (library objects), `lower-calls` or `lower-math`. The functions in these modules take the `Lowering` of the current function, defined in `lowering.ts`, which holds the names, locals and other state that the features share. They lower a nested expression through it. A `Mode` passed with each expression says whether it is in a contract, an assertion, a loop test, a quantifier or an array callback, and so what it may contain. Other modules check top-level declarations and imports (`module-scope.ts`), map type annotations to IR sorts (`declared-sorts.ts`) and guess loop bounds and invariants (`loop-inference.ts`).
+
+In `engine.ts`, start at `solve` near the end, then read `build`, `invoke`, `block` and `expr` in `Execution`. Its neighbours send the queries to Z3 and describe counterexamples (`answer.ts`) and encode floating-point numbers (`float64.ts`), arrays (`arrays.ts`), maps and sets (`collections.ts`) and strings (`strings.ts`).
 
 `method-lowering.ts` and `heap.ts` are a prototype that lowers methods to the intermediate representation directly. Only tests and [studies/object-ir](studies/object-ir) use it. [The design](docs/design/object-ir.md) explains it.
 
@@ -156,7 +158,7 @@ The following can be wrong without making a false proof: guessed loop invariants
 
 ### Accept a new syntax form
 
-1. Prefer an existing IR form. A plain block, for example, becomes `if (true)` in `statement`, and `for` loops share the lowering of `while`. Such a change stays in `lowerBody` in `frontend.ts`.
+1. Prefer an existing IR form. A plain block, for example, becomes `if (true)` in `statement`, and `for` loops share the lowering of `while`. Such a change stays in `statement` or `expression` in `frontend.ts`, or in the `lower-*` module of the feature. For an expression, decide which of the modes in `lowering.ts` may contain it, pass the mode on to the expressions inside it and add the rejected ones to [lowering-modes.test.ts](tests/lowering-modes.test.ts).
 2. If the meaning is new, add a kind to `Expr` or `Stmt` in `ir.ts`, then evaluate it in `Execution.expr` or `Execution.block`. Push a query for every way it can fail at runtime.
 3. For a new `Expr` kind, list the expressions inside it in `mapChildren` in `ir.ts` and in the table in [expression-tree.test.ts](tests/expression-tree.test.ts). The compiler reports a missing kind in both. A `Stmt` kind that contains expressions needs a case in `dependencies` in `engine.ts`, which finds the callees of a function. The compiler will not report an expression that either function leaves out, and a call inside it is not checked for a verified callee.
 4. Consider `predicate` in `guards.ts` and `render` in `regression.ts`. They print contracts as JavaScript and return `undefined` for kinds they do not handle.
@@ -167,14 +169,14 @@ Add a program that verifies, a wrong program that must fail, and a neighbouring 
 ### Add a contract pack or declaration
 
 1. Edit the file for the area in `packages/core/contracts/<pack>/`. A new file needs a line in the pack's `index.d.ts`. Fields, ranges, reads and methods with `@requires` and `@ensures` need no TypeScript changes. The [pack guide](packages/core/contracts/README.md) describes the format, and `loadLibraries` in `library.ts` rejects declarations it cannot model.
-2. An `@intrinsic` has its meaning in the verifier. Extend `validIntrinsic` in `library.ts`, the lowering in `frontend.ts` and the model in `engine.ts` or `float64.ts`.
+2. An `@intrinsic` has its meaning in the verifier. Extend `validIntrinsic` in `library.ts`, the lowering in `lower-math.ts` and the model in `engine.ts` or an encoding such as `float64.ts`.
 3. A new bundled pack needs its name in `approvals` in `library.ts` and a rule in `platformPacks` in `project.ts` that says which `lib` or `types` selects it. A project can also have contracts in its own `.d.ts` files, which need none of this. A pack can span several files: its `index.d.ts` lists them with `/// <reference path="..." />`, as TypeScript's own libraries do.
 4. Link the upstream specification. Test boundary values and a call that must be rejected, and compare with the real API in Node when you can. See `es-coverage`, `node-coverage` and `dom-coverage` in [tests](tests).
 
 ### Add or improve a diagnostic
 
-- Unsupported syntax in a function: call `fail(node, message)` in `frontend.ts`. It never returns.
-- A failed runtime condition: push a query with `loc`, `message` and the violating `formula` in `engine.ts`. If other code must recognize the failure, give the query a `kind`. Never match the message.
+- Unsupported syntax in a function: call `fail(node, message)` in `frontend.ts` or a `lower-*` module. It never returns.
+- A failed runtime condition: push a query with `loc`, `message` and the violating `formula` in `engine.ts`. The text added to a failed query, such as the advice after an inconclusive answer, is in `answer.ts`. If other code must recognize the failure, give the query a `kind`. Never match the message.
 - An unsupported IR shape in the engine: throw its `Unsupported` with a location.
 - A contract tag problem: return a `Diagnostic` from `jsdoc.ts` or `syntax.ts`. Isolated rewriters use the `error` callback or throw an `Error`.
 

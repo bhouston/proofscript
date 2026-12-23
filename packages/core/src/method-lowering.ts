@@ -2,7 +2,7 @@
 // and its callees from the syntax tree to the IR, without source text in
 // between. Only tests and the study in studies/object-ir use it.
 import ts from 'typescript';
-import type { Encoding, Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
+import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import { type ClassRef, hasMethodCall, isNumberArray, Methods, namedType, stable } from './methods.js';
 import { moduleWrites } from './module-writes.js';
@@ -55,16 +55,16 @@ function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
 }
 
 /** Lower a method with a contract. The callees follow it, and calls run their bodies. */
-export function lowerMethod(source: ts.SourceFile, name: string, encoding: Encoding = 'scalars'): Fn[] {
+export function lowerMethod(source: ts.SourceFile, name: string): Fn[] {
   // As for functions, integer literals are integers if any numeric type is in use.
-  const plain = lowerWith(source, name, encoding, false);
-  return plain.numeric ? lowerWith(source, name, encoding, true).functions : plain.functions;
+  const plain = lowerWith(source, name, false);
+  return plain.numeric ? lowerWith(source, name, true).functions : plain.functions;
 }
 
-function lowerWith(source: ts.SourceFile, name: string, encoding: Encoding, mixed: boolean) {
+function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
   const methods = new Methods([source]);
   moduleWrites(source);
-  const heap = { fields: [] as HeapField[], encoding };
+  const heap: HeapField[] = [];
   const lowered = new Map<ts.MethodDeclaration, Fn>();
   // The width of an array is known for the array that a path leads to at entry.
   let storesReference = false;
@@ -75,8 +75,8 @@ function lowerWith(source: ts.SourceFile, name: string, encoding: Encoding, mixe
   function field(name: string, declared: Declared, node: ts.Node) {
     const { sort, refinement, nullable } = declared;
     numeric ||= !!declared.numeric;
-    const known = heap.fields.find((other) => other.name === name);
-    if (!known) heap.fields.push({ name, sort, ...(refinement && { refinement }), ...(nullable && { nullable }) });
+    const known = heap.find((other) => other.name === name);
+    if (!known) heap.push({ name, sort, ...(refinement && { refinement }), ...(nullable && { nullable }) });
     else if (known.sort !== sort || known.refinement !== refinement || !!known.nullable !== !!nullable)
       fail(node, 'Conflicting declared types for the field ' + name);
   }

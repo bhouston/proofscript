@@ -2,16 +2,15 @@
 import ts from 'typescript';
 import { describe, expect, test } from 'vitest';
 import { solve } from '../packages/core/src/engine.js';
-import type { Encoding, Expr, Fn, Stmt } from '../packages/core/src/ir.js';
+import type { Expr, Fn, Stmt } from '../packages/core/src/ir.js';
 import { lowerMethod } from '../packages/core/src/method-lowering.js';
 
-async function check(source: string, name: string, encoding: Encoding = 'scalars') {
+async function check(source: string, name: string) {
   const file = ts.createSourceFile('model.js', source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-  const { verified, diagnostics } = await solve(lowerMethod(file, name, encoding), { isolated: true });
+  const { verified, diagnostics } = await solve(lowerMethod(file, name), { isolated: true });
   expect(verified).toEqual(diagnostics.length ? [] : [name]);
   return diagnostics[0];
 }
-const encodings: Encoding[] = ['scalars', 'arrays'];
 
 const point = (contract: string, body: string, returns = 'Point') => `class Point {
   constructor(x, y) {
@@ -39,7 +38,7 @@ const point = (contract: string, body: string, returns = 'Point') => `class Poin
   }
 }`;
 
-describe.each(encodings)('two parameters that can be aliases, with %s', (encoding) => {
+describe('two parameters that can be aliases', () => {
   const sum = '@ensures result === this\n@ensures Object.is(this.x, old(a.x) + old(b.x))';
   const swap = '@ensures Object.is(this.x, old(a.y))\n@ensures Object.is(this.y, old(a.x))';
   const larger = '@requires a !== b\n@ensures Object.is(a.x, old(b.x))\n@ensures Object.is(b.x, old(b.x))';
@@ -56,7 +55,7 @@ describe.each(encodings)('two parameters that can be aliases, with %s', (encodin
     ],
     ['a called method', '@requires a !== this\n@ensures Object.is(this.y, old(a.y))', 'return this.copyFrom(a);'],
   ])('verifies %s', async (_, contract, body) => {
-    expect(await check(point(contract, body), 'Point.change', encoding)).toBeUndefined();
+    expect(await check(point(contract, body), 'Point.change')).toBeUndefined();
   });
 
   test.each([
@@ -82,17 +81,13 @@ describe.each(encodings)('two parameters that can be aliases, with %s', (encodin
       { 'alias.this.b': 'true' },
     ],
   ])('rejects %s', async (_, contract, body, aliases) => {
-    const failure = await check(point(contract, body), 'Point.change', encoding);
+    const failure = await check(point(contract, body), 'Point.change');
     expect(failure).toMatchObject({ file: 'model.js', message: 'Postcondition failed' });
     expect(failure!.counterexample).toMatchObject(aliases);
   });
 
   test('a call must meet the precondition of the method', async () => {
-    const failure = await check(
-      point('@ensures result === this', 'return this.copyFrom(a);'),
-      'Point.change',
-      encoding,
-    );
+    const failure = await check(point('@ensures result === this', 'return this.copyFrom(a);'), 'Point.change');
     expect(failure).toMatchObject({ line: 23, message: 'Precondition failed calling Point.copyFrom' });
   });
 });
@@ -126,7 +121,7 @@ class Holder {
   }
 }`;
 
-describe.each(encodings)('a reference field, with %s', (encoding) => {
+describe('a reference field', () => {
   test.each([
     // Nothing compares third.f. See issue 410.
     ['equal owners', 'this !== third || this.f !== a || third.f.g === a.g', undefined],
@@ -139,7 +134,7 @@ describe.each(encodings)('a reference field, with %s', (encoding) => {
       'this.f.g.v = 7; return this;',
     ],
   ])('verifies %s', async (_, contract, body) => {
-    expect(await check(holder(contract, body), 'Holder.touch', encoding)).toBeUndefined();
+    expect(await check(holder(contract, body), 'Holder.touch')).toBeUndefined();
   });
 
   test.each([
@@ -147,7 +142,7 @@ describe.each(encodings)('a reference field, with %s', (encoding) => {
     ['a possible alias', 'third.f === old(third.f)', 'this.f = a; return this;'],
     ['a nested alias', 'Object.is(third.f.g.v, old(third.f.g.v))', 'this.f.g.v = 7; return this;'],
   ])('rejects %s', async (_, contract, body) => {
-    expect(await check(holder(contract, body), 'Holder.touch', encoding)).toMatchObject({
+    expect(await check(holder(contract, body), 'Holder.touch')).toMatchObject({
       message: 'Postcondition failed',
     });
   });
@@ -155,11 +150,11 @@ describe.each(encodings)('a reference field, with %s', (encoding) => {
   test('a field that can be null needs a check', async () => {
     const contract = 'this.f === null || Object.is(this.f.g.v, 1)';
     const guarded = 'if (this.f !== null) this.f.g.v = 1; return this;';
-    expect(await check(holder(contract, guarded, 'Attr|null'), 'Holder.touch', encoding)).toBeUndefined();
+    expect(await check(holder(contract, guarded, 'Attr|null'), 'Holder.touch')).toBeUndefined();
     const plain = holder(contract, 'this.f.g.v = 1; return this;', 'Attr|null');
-    expect(await check(plain, 'Holder.touch', encoding)).toMatchObject({ message: 'The object can be null' });
+    expect(await check(plain, 'Holder.touch')).toMatchObject({ message: 'The object can be null' });
     const cleared = holder('this !== third || third.f === null', 'this.f = null; return this;', 'Attr|null');
-    expect(await check(cleared, 'Holder.touch', encoding)).toBeUndefined();
+    expect(await check(cleared, 'Holder.touch')).toBeUndefined();
   });
 });
 
@@ -262,12 +257,10 @@ describe('agreement with execution on every heap of four objects', () => {
 }`;
       const expected = holds(program);
       outcomes.add(expected);
-      for (const encoding of encodings) {
-        const failure = await check(source, 'Item.run', encoding);
-        // No input meets some of the preconditions.
-        const vacuous = failure?.message === 'Unsatisfiable preconditions';
-        expect({ source, encoding, verified: !failure || vacuous }).toEqual({ source, encoding, verified: expected });
-      }
+      const failure = await check(source, 'Item.run');
+      // No input meets some of the preconditions.
+      const vacuous = failure?.message === 'Unsatisfiable preconditions';
+      expect({ source, verified: !failure || vacuous }).toEqual({ source, verified: expected });
     }
     expect(outcomes.size).toBe(2);
   });
@@ -316,7 +309,7 @@ const pair = (contract: string, body: string, params = '@param {number} k\n@para
   }
 }`;
 
-describe.each(encodings)('locals, array elements and snapshots, with %s', (encoding) => {
+describe('locals, array elements and snapshots', () => {
   const swapped =
     '@snapshot first = old(this.elements[0]);\n@ensures Object.is(this.elements[1], first)\n@ensures Object.is(this.elements[0], old(this.elements[1]))';
   const own = '@requires other !== this && other.elements !== this.elements\n@requires other.elements.length === 2';
@@ -376,8 +369,8 @@ describe.each(encodings)('locals, array elements and snapshots, with %s', (encod
       'other.scale = k; return this;',
     ],
   ])('checks %s', async (_, contract, body, wrong) => {
-    expect(await check(pair(contract, body), 'Pair.change', encoding)).toBeUndefined();
-    expect(await check(pair(contract, wrong), 'Pair.change', encoding)).toMatchObject({
+    expect(await check(pair(contract, body), 'Pair.change')).toBeUndefined();
+    expect(await check(pair(contract, wrong), 'Pair.change')).toMatchObject({
       message: 'Postcondition failed',
     });
   });
@@ -414,7 +407,7 @@ describe('the engine rejects IR that no lowering produces', () => {
     requires: [],
     ensures: [],
     body: [{ kind: 'return', expr: yes, loc }],
-    heap: { fields: [{ name: 'x', sort: 'float64' }], encoding: 'scalars' },
+    heap: [{ name: 'x', sort: 'float64' }],
     ...change,
   });
   const read = (object: Expr, field: string): Expr => ({ kind: 'field', object, field, loc });

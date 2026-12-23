@@ -11,10 +11,10 @@ import { basename, resolve } from 'node:path';
 import type ts from 'typescript';
 import { declarationFile, javascriptFile } from './extensions.js';
 import { analyze } from './pipeline.js';
-import type { GoalEvidence } from './engine.js';
+import type { GoalEvidence } from './answer.js';
 import type { ReviewCase } from './review.js';
 import type { Location, Report } from './ir.js';
-export type { GoalEvidence } from './engine.js';
+export type { GoalEvidence } from './answer.js';
 export { verifyAsync, type AsyncOutcome, type AsyncReport, type AsyncOptions } from './async.js';
 /** Proof inputs and successful solver queries for one verified function. */
 export type Evidence = Assumptions & {
