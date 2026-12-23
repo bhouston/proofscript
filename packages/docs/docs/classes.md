@@ -2,7 +2,7 @@
 
 ## Check a class in an ordinary module
 
-A top-level class in a `.js` or `.ts` file can carry JSDoc contracts on its methods. `npx rts check` checks them without `--isolated`. In [counter.ts](https://github.com/bhouston/rattlescript/blob/main/examples/classes/counter.ts), `old(this.count)` is the field value on entry.
+A top-level class in a JavaScript or TypeScript file can carry JSDoc contracts on its methods. `npx rts check` checks them without `--isolated`. In [counter.ts](https://github.com/bhouston/rattlescript/blob/main/examples/classes/counter.ts), `old(this.count)` is the field value on entry.
 
 ```ts
 import type { int } from '@rattlescript/core';

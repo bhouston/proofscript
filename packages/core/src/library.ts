@@ -3,6 +3,7 @@ import { knownNumericType, packType } from './jsdoc-numeric.js';
 import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
+import { declarationFile } from './extensions.js';
 import { externalMethod, type ExternalMethod } from './external.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +33,7 @@ export type Libraries = Map<string, Library>;
 export function contractPath(name: string) {
   if (name === 'es' || name === 'dom' || name === 'node')
     return fileURLToPath(new URL('../contracts/' + name + '/index.d.ts', import.meta.url));
-  if (!name.endsWith('.d.ts')) throw new Error('Expected es, dom, node or a .d.ts path');
+  if (!declarationFile.test(name)) throw new Error('Expected es, dom, node or a .d.ts path');
   return resolve(name);
 }
 
@@ -45,7 +46,7 @@ export function contractFiles(name: string) {
   // Files added during the loop are visited too.
   for (const file of files)
     for (const { fileName } of ts.preProcessFile(ts.sys.readFile(file) ?? '', false).referencedFiles)
-      if (fileName.endsWith('.d.ts')) files.add(resolve(dirname(file), fileName));
+      if (declarationFile.test(fileName)) files.add(resolve(dirname(file), fileName));
   return [...files];
 }
 

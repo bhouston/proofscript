@@ -538,6 +538,17 @@ export function isolate(
   }
 }
 
+// A .cjs file states its exports and imports in code that the projection leaves out.
+function commonJs(node: ts.Node): ts.Node | undefined {
+  if (
+    ts.isIdentifier(node) &&
+    ['require', 'module', 'exports'].includes(node.text) &&
+    !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
+  )
+    return node;
+  return ts.forEachChild(node, commonJs);
+}
+
 function project(
   source: ts.SourceFile,
   unbound: Set<number>,
@@ -554,6 +565,9 @@ function project(
   } catch (e) {
     return error(0, (e as Error).message);
   }
+  // The ordinary checker reports these in a class-only pass.
+  const form = !classesOnly && source.fileName.endsWith('.cjs') && commonJs(source);
+  if (form) return error(form.getStart(), 'CommonJS require and module.exports are unsupported');
   const pieces: Piece[] = [];
   // Some projections turn postconditions into assertions. Retain the source
   // tags so reporting counts clauses, even for methods with several exits.
