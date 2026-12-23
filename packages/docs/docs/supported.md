@@ -74,6 +74,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises.                                                                            |
 | `throw`, `try`, `catch`             | Unsupported | `Unsupported statement: ThrowStatement`. Tracked in [#268](https://github.com/bhouston/rattlescript/issues/268).                      |
 | `async`, `await` and generators     | Unsupported | A separate API, [`verifyAsync`](verification.md#check-an-async-task), checks a small fixed protocol.                                  |
+| Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                  |
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported. |
 | Destructured or rest parameters     | Unsupported | Name the parameter and read its fields.                                                                                               |
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |

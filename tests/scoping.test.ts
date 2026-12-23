@@ -92,7 +92,7 @@ test.each<[string, (result: number) => Record<string, string>]>([
   expect(right.messages).toEqual([]);
   expect(right.verified).toContain('f');
   const wrong = await check(files(1));
-  expect(wrong.messages[0]).toBe('Postcondition failed');
+  expect(wrong.messages[0]).toContain('Postcondition failed');
   expect(wrong.verified).not.toContain('f');
 });
 const cc = `import { value } from './a.js';\n${claim('g', 'return value();', 'result === 1')}`;
@@ -153,6 +153,19 @@ function g(x: bigint): bigint requires valid(x); { return f(x); }`,
 spec function valid(x: bigint): boolean { return x > 0n; }
 function f(valid: Age): bigint ensures result > 0n; { return valid; }`;
   expect((await check({ 'c.rts': local })).verified).toContain('f');
+});
+
+test('a library function never takes the contract of a function in another file', async () => {
+  const library = (call: string) => ({
+    'a.ts': `${one}/** @ensures result === 1 */\nexport function parseInt(x: string): number { return 1; }
+/** @ensures result === 'a' */\nexport function String(x: number): string { return 'a'; }
+/** @ensures result === 'a' */\nexport function own(): string { return String(1); }`,
+    'b.ts': `import { value } from './a.js';\n/** @ensures result */\nexport function f(): boolean { return value() === 1 && ${call}; }`,
+  });
+  const verified = ['String', 'own', 'parseInt', 'value'];
+  expect((await check(library('true'))).verified).toEqual([...verified, 'f'].toSorted());
+  for (const call of ["parseInt('2') === 1", "String(1) === 'a'"])
+    expect((await check(library(call))).verified).toEqual(verified);
 });
 
 test('a repeated name in one scope is an error', async () => {
@@ -313,6 +326,18 @@ export class C {
   const classes = await verify(project({ 'a.ts': typed, 'b.js': plain }));
   expect(classes).toMatchObject({ diagnostics: [] });
   expect(classes.verified.toSorted()).toEqual(['C.get (a.ts)', 'C.get (b.js)', 'value']);
+});
+
+test('a $ in a path does not make a function look like a method', async () => {
+  const js = (parameter: string, body: string) =>
+    `/** @param {${parameter}} x\n * @returns {number}\n * @ensures result === ${body} */\nexport function value(x) { return ${body}; }`;
+  const array = js('readonly number[]', 'x.length + 1');
+  const names = ['value ($a.js)', 'value (b.js)'];
+  const options = { isolated: true };
+  expect(await check({ '$a.js': array, 'b.js': array }, options)).toEqual({ verified: names, messages: [] });
+  const scalar = js('boolean', '1');
+  const { review } = await reviewContracts(project({ '$a.js': scalar, 'b.js': scalar }), options);
+  expect(new Set(review.map((r) => r.name))).toEqual(new Set(names));
 });
 
 test('isolated mode rechecks a method when only its field permissions change', async () => {

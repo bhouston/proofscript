@@ -228,7 +228,7 @@ export function advance(a: readonly bigint[], i: int): int
 
 Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules. The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
 
-Use unique function names throughout a connected group. Cycles, aliases, default imports and importing executable functions are unsupported.
+Files can [repeat function names](tsconfig.md), and an import can rename a function. Cycles, default imports and importing executable functions are unsupported.
 
 ### Prove mutually recursive calls
 
