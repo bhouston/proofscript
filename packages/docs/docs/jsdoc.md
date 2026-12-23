@@ -75,7 +75,7 @@ rts check discount.js lookup.js
 
 Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript and TypeScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. In `.rts` files, use native clauses. JSDoc contract tags there are an error. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply. A parameter documented as optional, such as `@param {number} [b]`, needs a constant default such as `b = 1`. The [checked subset](verification.md#what-is-checked) also covers top-level constants, parameter reassignment, block shadowing, `??` on non-nullable values and the built-in `Math` and `Number` members listed there.
 
-Contract tags can contain single-line string literals, for example `@ensures result.startsWith("v")`. A literal cannot contain `@`. See [Strings](strings.md) for the supported operations. For methods that read or write fields, see [Class methods](classes.md).
+Contract tags can contain string, template and regular expression literals on one line, for example `@ensures result.startsWith("v")`. A literal cannot contain `@`. Tags can also use `forall` and `exists` without an import, as in `@ensures forall(0, result, (i) => a[i] !== 0n)`, unless the file has its own function with that name. See [Strings](strings.md) for the supported operations. For methods that read or write fields, see [Class methods](classes.md).
 
 ## Loop over an array
 
@@ -200,6 +200,6 @@ Remove the `requires` line and the check reports `Unsafe integer arithmetic` at 
 
 | Source       | How contracts are written                      | Runtime behavior                                                                                                                  |
 | ------------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `.rts`       | Native clauses before function and loop bodies | RattleScript erases every proof clause, including proof-only `assert`                                                             |
+| `.rts`       | Native clauses before function and loop bodies | RattleScript erases every proof clause and keeps function contracts as JSDoc comments                                             |
 | `.ts`, `.js` | JSDoc contract tags                            | Comments only. No runtime checks or imports                                                                                       |
 | `.ts`, `.js` | Imported helpers, with JSDoc types for JS      | Your build retains calls. `requires`, `assert` and `invariant` throw on failure. `ensures` and `decreases` do no runtime checking |

@@ -30,12 +30,10 @@ export interface Library {
 }
 export type Libraries = Map<string, Library>;
 
-export function contractPath(name: string) {
-  if (name === 'es' || name === 'dom' || name === 'node')
-    return fileURLToPath(new URL('../contracts/' + name + '/index.d.ts', import.meta.url));
-  if (!declarationFile.test(name)) throw new Error('Expected es, dom, node or a .d.ts path');
-  return resolve(name);
-}
+const contractPath = (name: string) =>
+  declarationFile.test(name)
+    ? resolve(name)
+    : fileURLToPath(new URL('../contracts/' + name + '/index.d.ts', import.meta.url));
 
 /**
  * List a pack's files, following `/// <reference path="..." />` as TypeScript does.
@@ -50,6 +48,19 @@ export function contractFiles(name: string) {
   return [...files];
 }
 
+/** The approved contracts: files of the packs and names of the packages. Approving a pack approves the files it references. */
+export function approvals(names: string[]) {
+  return new Set(
+    names.flatMap((name) => {
+      if (['es', 'dom', 'node'].includes(name) || declarationFile.test(name)) return contractFiles(name);
+      // An ambient module can have a longer name than a package, such as node:crypto or acme/math.
+      if (!/^(?:@[^\s/]+\/)?[^\s./@\\][^\s\\]*$/.test(name))
+        throw new Error('Expected es, dom, node, a package name or a .d.ts path');
+      return [name];
+    }),
+  );
+}
+
 /** Whether a file declares the platform: the default library or @types/node. */
 export const platformFile = (source: ts.SourceFile) =>
   source.hasNoDefaultLib || /[\\/]node_modules[\\/]@types[\\/]node[\\/]/.test(source.fileName);
@@ -57,9 +68,40 @@ export const platformFile = (source: ts.SourceFile) =>
 const contractTag =
   /@(?:(?:requires|ensures|reads\s+\d+|encoding\s+(?:le|be|view)|intrinsic|float64)\b|(?:range|elements)\s+([^@*\r\n]+))/g;
 
+// Whether a comment of a statement states a contract.
+function tagged(text: string, onInterface: boolean) {
+  return [...text.matchAll(/\/\*\*[^]*?\*\//g)].some(([comment]) =>
+    [...comment.matchAll(contractTag)].some(
+      // Prose after another tool's @range tag is not a contract.
+      ([tag, bounds]) => /^@(?:requires|ensures)/.test(tag) || (onInterface && (!bounds || !!rangePair(bounds.trim()))),
+    ),
+  );
+}
+
+/** `declare module 'acme' { ... }`, which describes a package from any script file. */
+export const ambientModule = (node: ts.Node): node is ts.ModuleDeclaration & { body: ts.ModuleBlock } =>
+  ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name) && !!node.body && ts.isModuleBlock(node.body);
+
+/**
+ * A block with contracts that neither `ambientContracts` nor an import can read: `declare global`, a module
+ * augmentation, or anything but a function in an ambient module.
+ */
+export function unreadContracts(source: ts.SourceFile): ts.Node | undefined {
+  const augments = ts.isExternalModule(source);
+  return source.statements.find((node) => {
+    if (!ambientModule(node) && !(ts.isModuleDeclaration(node) && node.name.getText(source) === 'global')) return false;
+    let text = node.getFullText(source);
+    if (!augments && ambientModule(node))
+      for (const fn of node.body.statements.filter(ts.isFunctionDeclaration).toReversed())
+        text = text.slice(0, fn.pos - node.pos) + text.slice(fn.end - node.pos);
+    return tagged(text, true);
+  });
+}
+
 /**
  * The contracts of an ordinary ambient `.d.ts` file, or undefined when it has none. Other declarations
  * are blanked, so positions stay valid. A kept statement must follow the rules for packs.
+ * The functions of an ambient module are read where they are imported.
  */
 export function ambientContracts(source: ts.SourceFile): ts.SourceFile | undefined {
   if (!source.isDeclarationFile || ts.isExternalModule(source)) return;
@@ -68,16 +110,9 @@ export function ambientContracts(source: ts.SourceFile): ts.SourceFile | undefin
   const numeric = (node: ts.Node): boolean =>
     (ts.isTypeReferenceNode(node) && !!packType(node)) || !!ts.forEachChild(node, numeric);
   for (const node of source.statements) {
-    const comments = node.getFullText(source).match(/\/\*\*[^]*?\*\//g) ?? [];
-    const tagged = comments.some((comment) =>
-      [...comment.matchAll(contractTag)].some(
-        // Prose after another tool's @range tag is not a contract.
-        ([tag, bounds]) =>
-          /^@(?:requires|ensures)/.test(tag) ||
-          (ts.isInterfaceDeclaration(node) && (!bounds || rangePair(bounds.trim()))),
-      ),
-    );
-    if (tagged || (ts.isInterfaceDeclaration(node) && numeric(node))) found = true;
+    const onInterface = ts.isInterfaceDeclaration(node);
+    if (!ambientModule(node) && (tagged(node.getFullText(source), onInterface) || (onInterface && numeric(node))))
+      found = true;
     else
       text = text.slice(0, node.pos) + text.slice(node.pos, node.end).replace(/[^\r\n]/g, ' ') + text.slice(node.end);
   }
@@ -104,7 +139,7 @@ export function packForChecker(source: ts.SourceFile) {
     if (ts.isTypeReferenceNode(node) && packType(node)) {
       text += source.text.slice(start, node.getStart(source)) + 'number';
       start = node.end;
-    } else ts.forEachChild(node, visit);
+    } else if (!ambientModule(node)) ts.forEachChild(node, visit);
   }
   visit(source);
   return start

@@ -69,9 +69,9 @@ console.log(report.checked, report.reused); // 0 1 for an unchanged scan
 
 Each call rereads the sources and contract packs, checks types and rebuilds the verification input. A successful proof from the previous completed call is reusable when the settings, lowered function (including locations and library assumptions) and all its dependencies match. Even an implementation edit that preserves a callee’s public contract can trigger a fresh proof of its callers. Moving code to a new line can also invalidate a proof. The session keeps this data in memory and discards failed results.
 
-The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count.
+The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count. The `declarations` list names the declaration files that the check read, so that a watcher can follow them.
 
-## Inspect proof evidence and restrict trusted packs
+## Inspect proof evidence and restrict trusted contracts
 
 ```sh
 rts check --evidence --require-certificates clamp.rts
@@ -84,7 +84,7 @@ For an `unsat` goal, inspect `support.used` to see which groups of assumptions s
 
 This audit uses the solver even for certified proofs. The certificate covers the original query. Entry requirements, path conditions and the semantics of primitives such as byte decoding remain fixed. An empty list therefore does not imply freedom from trusted code. The enclosing function's `trusted` declarations and `callees` still enumerate conservative transitive dependencies. A method's preconditions generate caller obligations. Its declared guarantees remain trusted even when the caller's goals have certificates.
 
-By default all [packs that `lib` and `types` select](contracts.md) are allowed, and so are contracts in the `.d.ts` files of the project. Set `approvedContracts` to a list of allowed names or paths, or use `--approved-contracts es,node`. To reject all packs use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. An unapproved bundled pack is not loaded, so code that needs it fails. An unapproved contract declaration in the project always fails the check. Approving a pack also approves the files it references. Approval compares resolved paths only. Review pack contents and any changes separately.
+By default all [packs that `lib` and `types` select](contracts.md) are allowed, and so are contracts in the `.d.ts` files of the project and of the [packages you import](contracts.md#limit-what-is-trusted). Set `approvedContracts` to a list of pack names, package names or `.d.ts` paths, or use `--approved-contracts es,node`. To reject all of them use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. An unapproved bundled pack is not loaded, so code that needs it fails. An unapproved contract declaration in the project always fails the check, and so does an import from an unapproved package. Approving a pack also approves the files it references. Approval compares names and resolved paths only. Review pack contents and any changes separately.
 
 ## Save and replay a linear proof
 

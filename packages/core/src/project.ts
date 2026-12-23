@@ -19,6 +19,7 @@ const defaults: ts.CompilerOptions = {
   moduleResolution: ts.ModuleResolutionKind.Bundler,
   types: [],
   lib: ['lib.es2022.d.ts'],
+  jsx: ts.JsxEmit.ReactJSX,
 };
 
 // Options that choose declarations and resolve imports. Nothing else is read
@@ -38,6 +39,11 @@ const honoured = [
   'resolvePackageJsonExports',
   'resolvePackageJsonImports',
   'preserveSymlinks',
+  'jsx',
+  'jsxFactory',
+  'jsxFragmentFactory',
+  'jsxImportSource',
+  'reactNamespace',
   'allowImportingTsExtensions',
   'rewriteRelativeImportExtensions',
   'ignoreDeprecations',
@@ -61,7 +67,8 @@ export function checkerOptions(project: ts.CompilerOptions = {}, isolated = fals
     allowJs: true,
     checkJs: true,
     noEmit: true,
-    skipLibCheck: true,
+    // A library function that a checked file imports is checked too.
+    skipLibCheck: false,
     libReplacement: false,
     moduleDetection: ts.ModuleDetectionKind.Force,
   };
@@ -88,7 +95,7 @@ export interface ProjectSettings {
   lib?: string;
   /** Overrides `types`, in the form of `tsc --types`, such as `node`. */
   types?: string;
-  /** Return only the `.rts` files, or only the JavaScript files: `.js`, `.mjs` and `.cjs`. */
+  /** Return only the `.rts` files, or only the JavaScript files: `.js`, `.mjs`, `.cjs` and `.jsx`. */
   only?: '.js' | '.rts';
 }
 
@@ -290,6 +297,19 @@ export function resolveImports(
     });
 }
 
+/** The file that an import means to a tool that ignores `paths` and `baseUrl`, as Node.js does. */
+export function withoutAliases(
+  specifier: ts.StringLiteral,
+  source: ts.SourceFile,
+  options: ts.CompilerOptions,
+  host: ts.CompilerHost,
+) {
+  const plain = { ...options, paths: undefined, baseUrl: undefined };
+  const mode = ts.getModeForUsageLocation(source, specifier, options);
+  return ts.resolveModuleName(specifier.text, source.fileName, plain, host, undefined, undefined, mode).resolvedModule
+    ?.resolvedFileName;
+}
+
 /**
  * Explain why an import that is not relative may load another file than the one TypeScript reads.
  * `paths` and `baseUrl` only describe what a bundler does, so a name that also resolves without
@@ -303,16 +323,11 @@ export function aliasProblem(
   host: ts.CompilerHost,
 ): string | undefined {
   const name = specifier.text;
-  const plain = { ...options, paths: undefined, baseUrl: undefined };
-  const mode = ts.getModeForUsageLocation(source, specifier, options);
-  const direct = isBuiltin(name)
-    ? 'a Node.js module'
-    : ts.resolveModuleName(name, source.fileName, plain, host, undefined, undefined, mode).resolvedModule
-        ?.resolvedFileName;
+  const direct = isBuiltin(name) ? 'a Node.js module' : withoutAliases(specifier, source, options, host);
   if (direct)
-    return options.paths || options.baseUrl
-      ? `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`
-      : 'Only @rattlescript/core and relative imports or path aliases of source files are supported';
+    return direct === target
+      ? `Cannot import '${name}': this is the package being checked. Import it by its relative path, so that it is checked`
+      : `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`;
   const stem = target.replace(/\.\w+$/, '');
   const exact = typescriptFile.test(name) && extensionOf(name) === extensionOf(target);
   const rival = ['.js', '.ts', '.mjs', '.cjs', '.jsx', '.tsx', '.mts', '.cts']

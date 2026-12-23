@@ -1,5 +1,122 @@
-import { isLemma, proofOnly } from './syntax.js';
+import { contractDocs, type ContractSource } from './contract-docs.js';
+import { isLemma, isNative, proofOnly } from './syntax.js';
 import ts from 'typescript';
+
+// Statements that both the module and its compiled text contain, in the same order.
+const documented = (source: ts.SourceFile) =>
+  source.statements.filter(
+    (s) =>
+      (ts.isFunctionDeclaration(s) ||
+        ts.isInterfaceDeclaration(s) ||
+        ts.isTypeAliasDeclaration(s) ||
+        ts.isVariableStatement(s)) &&
+      !proofOnly(s),
+  );
+
+const comments = (node: ts.Node) => node.getChildren().filter(ts.isJSDoc);
+function comment(lines: string[]) {
+  if (lines.length < 2) return lines.length ? `/** ${lines[0]} */\n` : '';
+  return ['/**', ...lines.map((line) => (line ? ' * ' + line : ' *')), ' */\n'].join('\n');
+}
+
+// The lines of a JSDoc comment, with a new text for some of its tags.
+function docLines(doc: ts.JSDoc, tags: Map<ts.JSDocTag, { end: number; text: string }>) {
+  const { text } = doc.getSourceFile();
+  let output = '';
+  let cursor = doc.getStart() + 3;
+  for (const [tag, edit] of tags) {
+    if (tag.parent !== doc) continue;
+    output += text.slice(cursor, tag.getStart()) + edit.text;
+    cursor = edit.end;
+  }
+  const lines = (output + text.slice(cursor, doc.end - 2))
+    .split(/\r?\n/)
+    .map((l, i) => (i ? l.replace(/^\s*\*? ?/, '') : l.trimStart()).trimEnd());
+  while (lines.length && !lines[0]) lines.shift();
+  while (lines.length && !lines.at(-1)) lines.pop();
+  return lines;
+}
+
+// One comment for a function: its own text, with the types and clauses of the native signature.
+function functionDoc(
+  node: ts.FunctionDeclaration,
+  docs: ReturnType<typeof contractDocs>,
+  declarations: boolean,
+  safeInteger: boolean,
+) {
+  const own = comments(node);
+  const tags = own.flatMap((doc) => [...(doc.tags ?? [])]);
+  const edits = new Map<ts.JSDocTag, { end: number; text: string }>();
+  const added: string[] = [];
+  for (const type of node.typeParameters ?? [])
+    if (!tags.some((t) => ts.isJSDocTemplateTag(t))) added.push('@template ' + type.name.text);
+  for (const p of node.parameters) {
+    const name = p.name.getText();
+    const text = `@param {${docs.typeText(p.type!, safeInteger)}} ${name}`;
+    const tag = tags.find((t): t is ts.JSDocParameterTag => ts.isJSDocParameterTag(t) && t.name.getText() === name);
+    if (!tag) {
+      added.push(text);
+      continue;
+    }
+    const end = Math.max(tag.name.end, tag.typeExpression?.end ?? 0);
+    edits.set(tag, { end: tag.isBracketed ? node.getSourceFile().text.indexOf(']', end) + 1 : end, text });
+  }
+  const result = `@returns {${docs.typeText(node.type!, safeInteger)}}`;
+  const returns = tags.find(ts.isJSDocReturnTag);
+  if (returns) edits.set(returns, { end: returns.typeExpression?.end ?? returns.tagName.end, text: result });
+  else added.push(result);
+  const ordered = new Map([...edits].toSorted(([a], [b]) => a.pos - b.pos));
+  const clauses = docs.clauses(node, declarations);
+  // A checked function is safe to call. Without a clause its declaration would not say so.
+  if (declarations && !clauses.some((c) => !c.startsWith('@decreases'))) clauses.push('@requires true');
+  return comment([...own.flatMap((doc) => docLines(doc, ordered)), ...added, ...clauses]);
+}
+
+/** Put JSDoc into the comment-free text of a compiled module. */
+function document(
+  text: string,
+  source: ts.SourceFile,
+  contracts: ContractSource,
+  docs: ReturnType<typeof contractDocs>,
+  declarations: boolean,
+) {
+  const printed = ts.createSourceFile('module.ts', text, ts.ScriptTarget.ES2022, true);
+  const originals = documented(source);
+  const inserts: { at: number; text: string }[] = [];
+  documented(printed).forEach((target, i) => {
+    const node = originals[i]!;
+    const add = (at: ts.Node, doc: string) => doc && inserts.push({ at: at.getStart(), text: doc });
+    if (ts.isFunctionDeclaration(node)) {
+      const safeInteger = contracts.policy(node).defaultSort === 'number';
+      add(target, functionDoc(node, docs, declarations, safeInteger));
+      return;
+    }
+    add(target, comment(comments(node).flatMap((doc) => docLines(doc, new Map()))));
+    // The fields of a record keep numeric types that the emitted type no longer names.
+    const fields = (root: ts.Node) => {
+      const found: ts.PropertySignature[] = [];
+      (function visit(child: ts.Node) {
+        if (ts.isPropertySignature(child)) found.push(child);
+        ts.forEachChild(child, visit);
+      })(root);
+      return found;
+    };
+    const targets = fields(target);
+    fields(node).forEach((field, k) => {
+      const lines = comments(field).flatMap((doc) => docLines(doc, new Map()));
+      const type = docs.typeText(field.type!, false);
+      if (/^(?:int|float32|float64)$/.test(type)) lines.push(`@type {${type}}`);
+      add(targets[k]!, comment(lines));
+    });
+  });
+  let output = '';
+  let cursor = 0;
+  for (const { at, text: doc } of inserts.toSorted((a, b) => a.at - b.at)) {
+    output += text.slice(cursor, at) + doc;
+    cursor = at;
+  }
+  return output + text.slice(cursor);
+}
 
 export const markers = new Set([
   'IncreasingBigInt',
@@ -17,7 +134,11 @@ export const markers = new Set([
 ]);
 
 /** Emit a verified standalone module. The checker must own the original AST. */
-export function emit(source: ts.SourceFile, checker: ts.TypeChecker): { javascript: string; declarations: string } {
+export function emit(
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  contracts?: ContractSource,
+): { javascript: string; declarations: string } {
   // Collect local import symbols before visiting bodies. The normalizer appends
   // its import, and a spelling alone cannot distinguish an alias or shadow.
   const imports = new Set<ts.ImportDeclaration>();
@@ -25,6 +146,8 @@ export function emit(source: ts.SourceFile, checker: ts.TypeChecker): { javascri
   for (const node of source.statements) {
     if (!ts.isImportDeclaration(node)) continue;
     const names = node.importClause?.namedBindings;
+    // The compiled module still calls its packages.
+    if (isNative(source) && /^['"](?!@rattlescript\/core['"])[^.]/.test(node.moduleSpecifier.getText())) continue;
     if (!ts.isStringLiteral(node.moduleSpecifier) || !names || !ts.isNamedImports(names) || node.importClause?.name) {
       throw new Error('Only named contract imports can be erased');
     }
@@ -86,8 +209,10 @@ export function emit(source: ts.SourceFile, checker: ts.TypeChecker): { javascri
     },
     reportDiagnostics: true,
   };
-  const js = ts.transpileModule(text, options);
-  const dts = ts.transpileDeclaration(text, options);
+  const docs = contracts && contractDocs(source, checker, contracts);
+  const commented = (declarations: boolean) => (docs ? document(text, source, contracts, docs, declarations) : text);
+  const js = ts.transpileModule(commented(false), options);
+  const dts = ts.transpileDeclaration(commented(true), options);
   for (const output of [js, dts]) {
     const error = output.diagnostics?.find((d) => d.category === ts.DiagnosticCategory.Error);
     if (error) throw new Error(ts.flattenDiagnosticMessageText(error.messageText, '\n'));

@@ -1,0 +1,221 @@
+import ts from 'typescript';
+import { tagExpression } from './contract-expression.js';
+import { dependencies } from './engine.js';
+import type { Policy } from './declared-sorts.js';
+import type { Fn, Location } from './ir.js';
+import { resolveSymbol } from './module-scope.js';
+import { proofOnly, refinement, type Parsed } from './syntax.js';
+import { location } from './unsupported.js';
+
+// Contracts of compiled functions as JSDoc. The text has the meaning of the
+// native clause when it is read again in the default numeric mode.
+
+/** A clause that has no equivalent JSDoc tag. */
+export class Inexpressible extends Error {
+  constructor(
+    readonly loc: Location,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface ContractSource {
+  parsed: Parsed;
+  policy: (fn: ts.FunctionDeclaration) => Policy;
+  functions: Fn[];
+}
+
+type Replace = (node: ts.Node) => string | undefined;
+
+// Print tokens with single spaces, which drops comments and line breaks.
+function print(node: ts.Node, replace: Replace): string {
+  const replaced = replace(node);
+  if (replaced !== undefined) return replaced;
+  const children = node.getChildren().filter((child) => !ts.isJSDoc(child));
+  if (!children.length) return node.getText();
+  return children
+    .map((child, i) => (i && child.getFullStart() < child.getStart() ? ' ' : '') + print(child, replace))
+    .join('');
+}
+
+// An arrow parameter gets its type from the context, and JavaScript has no place to write one.
+const arrow = (node: ts.ArrowFunction, body: Replace) =>
+  `(${node.parameters.map((p) => p.name.getText()).join(', ')}) => ${print(node.body, body)}`;
+
+const written: Replace = (node) => (ts.isArrowFunction(node) ? arrow(node, written) : literal(node));
+
+// An @ would start a tag and */ would end the comment. Both have an equivalent spelling inside a literal.
+const literal: Replace = (node) => {
+  if (!ts.isStringLiteral(node) && !ts.isRegularExpressionLiteral(node) && !ts.isTemplateLiteralToken(node)) return;
+  let text = node.getText().replace(/(\\*)@/g, (_, slashes: string) => slashes.slice(slashes.length % 2) + '\\x40');
+  if (ts.isRegularExpressionLiteral(node))
+    text = text.replace(/(\\*)\*(?=\/\w*$)/, (_, slashes: string) =>
+      slashes.length % 2 ? slashes.slice(1) + '[*]' : slashes + '{0,}',
+    );
+  return text.replaceAll('*/', '*\\/');
+};
+
+const markers = new Map([
+  ['__rattlescript_requires', 'requires'],
+  ['__rattlescript_ensures', 'ensures'],
+  ['__rattlescript_decreases', 'decreases'],
+]);
+
+export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, input: ContractSource) {
+  const { parsed, policy } = input;
+  // Where lowering converted a value between numeric sorts, by source position.
+  const conversions = new Map<string, string>();
+  const key = (loc: Location) => [loc.file, loc.line, loc.column].join(':');
+  for (const fn of input.functions)
+    dependencies(fn, (e) => {
+      if (e.kind === 'convert') conversions.set(key(e.loc), e.target);
+    });
+
+  // A type as it can be written in a comment of either output, where the
+  // module's own type declarations are missing or have lost their numeric names.
+  function typeText(node: ts.Node, safeInteger: boolean): string {
+    const record = (members: readonly ts.TypeElement[]) =>
+      '{ ' + members.map((m) => typeText(m, safeInteger).replace(/[;,]$/, '')).join('; ') + ' }';
+    return print(node, (child) => {
+      if (child.kind === ts.SyntaxKind.NumberKeyword && safeInteger) return 'int';
+      if (ts.isTypeLiteralNode(child)) return record(child.members);
+      if (!ts.isTypeReferenceNode(child) || !ts.isIdentifier(child.typeName)) return;
+      const binding = checker.getSymbolAtLocation(child.typeName)?.declarations?.[0];
+      if (binding && ts.isImportSpecifier(binding)) {
+        const name = (binding.propertyName ?? binding.name).text;
+        const module = (binding.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
+        if (module !== '@rattlescript/core') return `import('${module}').${name}`;
+        if (name !== 'IncreasingBigInt' && name !== 'GrowingStep') return name;
+        const args = child.typeArguments ? `<${child.typeArguments.map((a) => typeText(a, false)).join(', ')}>` : '';
+        return `import('${module}').${name}${args}`;
+      }
+      if (binding && ts.isInterfaceDeclaration(binding) && binding.getSourceFile() === source)
+        return record(binding.members);
+      if (binding && ts.isTypeAliasDeclaration(binding) && binding.getSourceFile() === source)
+        return typeText(binding.type, safeInteger);
+    });
+  }
+
+  function clauses(node: ts.FunctionDeclaration, declarations: boolean): string[] {
+    const { floating, mixed } = policy(node);
+    const pure = floating && !mixed;
+    let expanded = false;
+    const names = new Set<string>();
+    (function collect(child: ts.Node) {
+      if (ts.isIdentifier(child)) names.add(child.text);
+      ts.forEachChild(child, collect);
+    })(node);
+
+    // Specifications are erased, so their definitions replace their calls.
+    function expression(root: ts.Expression, bound: Map<ts.Symbol, string>, at: Location): string {
+      return print(root, (child) => {
+        if (ts.isCallExpression(child) && ts.isIdentifier(child.expression)) {
+          const spec = resolveSymbol(child.expression, checker)?.declarations?.[0];
+          if (spec && ts.isFunctionDeclaration(spec) && proofOnly(spec))
+            return inline(
+              spec,
+              spec.parameters.map((_, i) =>
+                converted(expression(child.arguments[i]!, bound, at), child.arguments[i]!, at),
+              ),
+              at,
+            );
+        }
+        if (ts.isArrowFunction(child)) {
+          const inner = new Map(bound);
+          const parameters = child.parameters.map((p) => {
+            let name = p.name.getText();
+            // The binder of an expanded definition must not capture a name of this function.
+            const taken = () =>
+              names.has(name) || [...inner.values()].some((text) => text.split(/[^\w$]+/).includes(name));
+            if (ts.findAncestor(child, ts.isFunctionDeclaration) !== node) while (taken()) name += '_';
+            inner.set(checker.getSymbolAtLocation(p.name)!, name);
+            return name;
+          });
+          return `(${parameters.join(', ')}) => ${expression(child.body as ts.Expression, inner, at)}`;
+        }
+        if (ts.isIdentifier(child)) {
+          const symbol = checker.getSymbolAtLocation(child);
+          const replacement = symbol && bound.get(symbol);
+          if (replacement !== undefined) return replacement;
+          const constant = symbol?.valueDeclaration;
+          if (
+            constant &&
+            ts.isVariableDeclaration(constant) &&
+            constant.initializer &&
+            ts.isSourceFile(constant.parent.parent.parent) &&
+            (declarations || constant.getSourceFile() !== source)
+          ) {
+            expanded = true;
+            return '(' + expression(constant.initializer, new Map(), at) + ')';
+          }
+        }
+        // Without int, whole number literals are binary64 in this mode too.
+        if (
+          pure &&
+          ts.isNumericLiteral(child) &&
+          (!Number.isSafeInteger(Number(child.text)) ||
+            (ts.isBinaryExpression(child.parent) && ['+', '-', '*'].includes(child.parent.operatorToken.getText())))
+        ) {
+          expanded = true;
+          return child.text.replace(/^\d+$/, '$&.0');
+        }
+        return literal(child);
+      });
+    }
+    function converted(text: string, from: ts.Node, at: Location) {
+      let inner = from;
+      while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
+      const target = conversions.get(key(location(inner)));
+      if (target && target !== 'float64')
+        throw new Inexpressible(at, `A conversion to ${target === 'number' ? 'int' : target} has no JSDoc form`);
+      if (target || pure) if (/^-?\d+$/.test(text)) return `(${text}.0)`;
+      if (target) return `((${text}) * 1.0)`;
+      return /^[\w$.]+$/.test(text) ? text : '(' + text + ')';
+    }
+    function inline(spec: ts.FunctionDeclaration, args: string[], at: Location) {
+      expanded = true;
+      const bound = new Map(spec.parameters.map((p, i) => [checker.getSymbolAtLocation(p.name)!, args[i]!]));
+      const { expression: value } = spec.body!.statements[0] as ts.ReturnStatement;
+      return converted(expression(value!, bound, at), value!, at);
+    }
+
+    const lines: string[] = [];
+    function add(tag: string, text: string, at: Location) {
+      if (!tagExpression(text.replace(/^[A-Za-z_]\w*: /, '')))
+        throw new Inexpressible(at, `This ${tag} clause has no JSDoc form`);
+      lines.push(`@${tag} ${text}`);
+    }
+    // A refined type is its base type and a clause for the predicate.
+    function refined(type: ts.TypeNode | undefined, tag: string, value: string, at: ts.Node) {
+      if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
+      const name = refinement(source, type.typeName.text);
+      if (!name) return;
+      const spec = source.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === name);
+      add(
+        tag,
+        inline(spec as ts.FunctionDeclaration, [converted(value, at, location(at))], location(at)),
+        location(at),
+      );
+    }
+    for (const p of node.parameters) refined(p.type, 'requires', p.name.getText(), p);
+    refined(node.type, 'ensures', 'result', node.type!);
+    for (const statement of node.body!.statements) {
+      const call = ts.isExpressionStatement(statement) && statement.expression;
+      const tag = call && ts.isCallExpression(call) && markers.get(call.expression.getText());
+      if (!call || !ts.isCallExpression(call) || !tag) break;
+      const [argument] = call.arguments;
+      const value = tag === 'ensures' ? ((argument as ts.ArrowFunction).body as ts.Expression) : argument!;
+      const at = location(value);
+      const { clause, text } = parsed.written!(value.getStart(), call.end - 1);
+      expanded = false;
+      const rewritten = expression(value, new Map(), at);
+      // Keep the author's spelling, such as implies(a, b), unless a definition had to be expanded.
+      const tree = ts.createSourceFile('clause.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
+      const own = ((tree.statements[0] as ts.ExpressionStatement).expression as ts.ParenthesizedExpression).expression;
+      add(tag, (clause ? clause + ': ' : '') + (expanded ? rewritten : print(own, written)), at);
+    }
+    return lines;
+  }
+  return { clauses, typeText };
+}

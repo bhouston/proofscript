@@ -1,7 +1,7 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import { mayWrite, memberKey, moduleWrites, returnsOnly } from './module-writes.js';
 import { declaredType, stringFields } from './string-tokens.js';
-import { extensionOf } from './extensions.js';
+import { extensionOf, javascriptFile } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
@@ -59,12 +59,11 @@ function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined
 // A top-level inert class whose JSDoc carries contract tags. Ordinary checks
 // hand such a class to the isolated method checker.
 export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
-  return (
-    ts.isClassDeclaration(node) &&
-    inert(node) &&
-    /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText())
-  );
+  return ts.isClassDeclaration(node) && inert(node) && hasContractTag(node);
 }
+
+export const hasContractTag = (node: ts.ClassDeclaration) =>
+  /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText());
 
 // Declarations that run no code when the module loads, so no proof can
 // depend on them. They are reported but do not stop other functions.
@@ -142,7 +141,7 @@ function describeWrite(source: ts.SourceFile, names: ReadonlySet<string>, key: s
   const file = source.fileName
     .split('/')
     .at(-1)!
-    .replace(/(\.[cm]?ts)\.js$/, '$1');
+    .replace(/(\.(?:[cm]?ts|tsx))\.js$/, '$1');
   return file + ' writes ' + (names.has(key) ? 'a property ' + key : 'a property whose name is known only at run time');
 }
 
@@ -289,7 +288,7 @@ function contradiction(file: ts.SourceFile, key: string) {
   return values.every(notNumber) ? values[0] : undefined;
 }
 
-const relativeModule = /^\.\.?\/.*\.[cm]?js$/;
+const relativeModule = { test: (path: string) => /^\.\.?\//.test(path) && javascriptFile.test(path) };
 
 // The module and exported name behind a named import from a relative file.
 function importedName(file: ts.SourceFile, name: string) {
@@ -475,7 +474,7 @@ export class Methods {
     if (!cls && /^\w+$/.test(type.name) && !this.bound(type)) {
       // A JSDoc-only type can name a class in a sibling module.
       const { fileName } = type.file;
-      const path = [extensionOf(fileName), '.js', '.mjs', '.cjs']
+      const path = [extensionOf(fileName), '.js', '.mjs', '.cjs', '.jsx']
         .map((extension) => resolve(dirname(fileName), type.name + extension))
         .find(ts.sys.fileExists);
       if (path) cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);

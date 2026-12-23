@@ -116,14 +116,14 @@ test.each<[string, Record<string, string>, object, RegExp]>([
       'other.ts': 'export function id(x: number): number { return 0; }',
     },
     { customConditions: ['dev'] },
-    /Only @rattlescript\/core and relative imports or path aliases/,
+    /Cannot import '#id': this is the package being checked/,
   ],
   ['rootDirs', { 'a/a.ts': use('./id.js'), 'b/id.ts': id1 }, { rootDirs: ['a', 'b'] }, /Ambiguous relative import/],
   [
     'a declaration of project code',
     { 'a.ts': use('@/id.js'), 'types/id.d.ts': id1.replace(/\{.*/, ';').replace('function', 'declare function') },
     { paths: { '@/*': ['./types/*'] } },
-    /Only @rattlescript\/core and relative imports or path aliases/,
+    /paths and baseUrl cannot name a declaration file/,
   ],
   [
     'a declaration beside JavaScript',

@@ -25,6 +25,7 @@ import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
+import { findJsx, jsxUnsupported } from './unsupported.js';
 import { errorChecks } from './error-budget.js';
 
 type ErrorAt = (offset: number, message: string) => Diagnostic;
@@ -508,7 +509,7 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
 // property of that name may have replaced it on a built-in prototype. A key
 // known only at run time is not counted: `counts[key] = 1` is ordinary code.
-function standardCalls(node: ts.Node, written: ReadonlySet<string>): void {
+export function standardCalls(node: ts.Node, written: ReadonlySet<string>): void {
   if (
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
@@ -582,6 +583,11 @@ function project(
   // The ordinary checker reports these in a class-only pass.
   const form = !classesOnly && source.fileName.endsWith('.cjs') && commonJs(source);
   if (form) return error(form.getStart(), 'CommonJS require and module.exports are unsupported');
+  for (const statement of source.statements)
+    for (const node of ts.isClassDeclaration(statement) ? statement.members : classesOnly ? [] : [statement]) {
+      const jsx = ts.getJSDocTags(node).some((tag) => unbound.has(tag.getStart())) && findJsx(node);
+      if (jsx) return error(jsx.getStart(), jsxUnsupported);
+    }
   const pieces: Piece[] = [];
   // Some projections turn postconditions into assertions. Retain the source
   // tags so reporting counts clauses, even for methods with several exits.

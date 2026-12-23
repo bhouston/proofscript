@@ -18,11 +18,12 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 
 |                                       | Default                                                                 | `--isolated`                                                               |
 | ------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Files                                 | `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.rts`                    | `.js`, `.mjs`, `.cjs`                                                      |
-| What is checked                       | Every function in the file                                              | Only functions and methods with contracts                                  |
+| Files                                 | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.rts`    | `.js`, `.mjs`, `.cjs`, `.jsx`                                              |
+| What is checked                       | Every function in the file, except [components](#jsx)                   | Only functions and methods with contracts                                  |
 | Unsupported or untyped code elsewhere | Reported, and can reject the whole file                                 | Ignored                                                                    |
 | Calling helpers in the same file      | Yes                                                                     | From a function, only if the helper has a contract                         |
 | Calling imported helpers              | Yes, by named relative import or [path alias](tsconfig.md#path-aliases) | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
+| Calling functions of a package        | Yes, if they have [contracts](contracts.md#contracts-of-packages)       | No                                                                         |
 | Array parameters                      | Yes                                                                     | Only in functions, and not with `--float64`                                |
 | `invariant(...)` for loops            | Yes                                                                     | No. Simple loops work without one                                          |
 | `--gen-tests`                         | Exported functions                                                      | Exported class methods                                                     |
@@ -30,7 +31,16 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 
 Only `import` and `export` declarations are modelled. In a `.cjs` file, `require`, `module` and `exports` are errors in both modes. In a `.cts` file, `import x = require(...)` and `export =` are errors.
 
-`.tsx` and `.jsx` files are not accepted in either mode. `rts build` compiles only `.rts` files. Use `tsc` to compile TypeScript.
+`rts build` compiles only `.rts` files. Use `tsc` to compile TypeScript.
+
+## JSX
+
+Functions with contracts are checked in `.tsx` and `.jsx` files as in other files. JSX itself is not modelled:
+
+- A function with a contract that contains JSX is an error, reported at the JSX expression. Move the calculation to its own function.
+- A top-level function or class that contains JSX and has no contract is skipped. The report counts it as not checked, and checked functions cannot call it.
+
+Other code in the file follows the rules of the mode. In default mode, an unsupported import or a hook is reported, as in any other file. For a `.jsx` file with such code, use `--isolated`. In TypeScript, move the calculation to its own `.ts` file.
 
 ## Values and types
 
@@ -81,6 +91,7 @@ Only `import` and `export` declarations are modelled. In a `.cjs` file, `require
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
 | Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |
 | `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.            |
+| Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
 | Bitwise operators                   | Partial     | `&` with a literal mask, `>>` and `>>>` by a literal count. Others work only in some [class methods](classes.md) in isolated mode.    |
