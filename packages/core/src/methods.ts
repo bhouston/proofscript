@@ -1,6 +1,7 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import { mayWrite, memberKey, moduleWrites, returnsOnly } from './module-writes.js';
 import { declaredType, stringFields } from './string-tokens.js';
+import { extensionOf } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
@@ -141,7 +142,7 @@ function describeWrite(source: ts.SourceFile, names: ReadonlySet<string>, key: s
   const file = source.fileName
     .split('/')
     .at(-1)!
-    .replace(/\.ts\.js$/, '.ts');
+    .replace(/(\.[cm]?ts)\.js$/, '$1');
   return file + ' writes ' + (names.has(key) ? 'a property ' + key : 'a property whose name is known only at run time');
 }
 
@@ -288,7 +289,7 @@ function contradiction(file: ts.SourceFile, key: string) {
   return values.every(notNumber) ? values[0] : undefined;
 }
 
-const relativeModule = /^\.\.?\/.*\.js$/;
+const relativeModule = /^\.\.?\/.*\.[cm]?js$/;
 
 // The module and exported name behind a named import from a relative file.
 function importedName(file: ts.SourceFile, name: string) {
@@ -469,9 +470,11 @@ export class Methods {
     let cls = this.declaration(type, ts.isClassDeclaration);
     if (!cls && /^\w+$/.test(type.name) && !this.bound(type)) {
       // A JSDoc-only type can name a class in a sibling module.
-      const path = resolve(dirname(type.file.fileName), type.name + '.js');
-      if (ts.sys.fileExists(path))
-        cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
+      const { fileName } = type.file;
+      const path = [extensionOf(fileName), '.js', '.mjs', '.cjs']
+        .map((extension) => resolve(dirname(fileName), type.name + extension))
+        .find(ts.sys.fileExists);
+      if (path) cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
     }
     return cls;
   }

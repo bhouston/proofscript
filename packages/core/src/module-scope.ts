@@ -1,5 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
+import { compiledPath, typescriptFile } from './extensions.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { recordDeclaration } from './records.js';
 import { isNative, proofOnly } from './syntax.js';
@@ -198,10 +199,11 @@ export function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[]
     // Only accept extension substitution when the JS is still to be built.
     const resolved = target && resolve(target.fileName);
     const tsBuild =
-      source.fileName.endsWith('.ts') &&
-      requested.endsWith('.js') &&
+      typescriptFile.test(source.fileName) &&
+      !!resolved &&
+      typescriptFile.test(resolved) &&
       !ts.sys.fileExists(requested) &&
-      resolved === requested.slice(0, -3) + '.ts';
+      compiledPath(resolved) === requested;
     if (isNative(source)) {
       if (!target || !isNative(target) || resolved !== requested + '.ts' || !clause.namedBindings.elements.length)
         fail(node, 'Expected a named native proof import');

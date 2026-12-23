@@ -8,7 +8,7 @@ title: 'Checkout: money that has to add up'
 
 A checkout does simple arithmetic with rules that are easy to state: the shares add up to the total, a refund never exceeds the payment, a reservation is never negative. The five functions here are each one to three lines long. Each buggy version passes the unit tests shown beside it.
 
-The code is in [examples/checkout](https://github.com/bhouston/rattlescript/tree/main/examples/checkout), with the buggy versions in `failing/`. Run the commands from a [checkout of the repository](https://github.com/bhouston/rattlescript) after `pnpm install` and `pnpm build`. In your own project, use `npx rts check`. The solver may print different inputs from the ones below.
+The code is in [examples/checkout](https://github.com/bhouston/rattlescript/tree/main/examples/checkout), with the buggy versions in `failing/`. To try one, [install the CLI](../tutorial.md#1-install), save the file and run the command shown. The solver may print different inputs from the ones below.
 
 Money is held in whole cents as `bigint`, so nothing here is about floating-point rounding.
 
@@ -37,8 +37,8 @@ expect(splitInTwo(0n)).toEqual({ first: 0n, second: 0n });
 ```
 
 ```console
-$ pnpm rts check examples/checkout/failing/split.ts
-examples/checkout/failing/split.ts:6:21  Postcondition failed [addsUp]
+$ rts check split.ts
+split.ts:6:21  Postcondition failed [addsUp]
   6 |  * @ensures addsUp: result.first + result.second === total
     |                     ^
   Counterexample  total = 1, $result.first = 0, $result.second = 0
@@ -79,8 +79,8 @@ expect(percentOff(5000n, 100n)).toBe(0n);
 ```
 
 ```console
-$ pnpm rts check examples/checkout/failing/percent-off.js
-examples/checkout/failing/percent-off.js:11:28  Postcondition failed [withinOneCent]
+$ rts check percent-off.js
+percent-off.js:11:28  Postcondition failed [withinOneCent]
   11 |  * @ensures withinOneCent: price * percent < (price - result + 1n) * 100n
      |                            ^
   Counterexample  price = 2, percent = 51, $result = 2
@@ -121,8 +121,8 @@ expect(discountShare(100n, 100n, 300n)).toBe(33n);
 ```
 
 ```console
-$ pnpm rts check examples/checkout/failing/discount-share.js
-examples/checkout/failing/discount-share.js:15:10  Division by zero
+$ rts check discount-share.js
+discount-share.js:15:10  Division by zero
   15 |   return (discount * line) / order;
      |          ^
   Counterexample  discount = 0, line = 0, order = 0
@@ -164,8 +164,8 @@ expect(refundable(5000n, 2000n, 1000n)).toBe(1000n);
 ```
 
 ```console
-$ pnpm rts check examples/checkout/failing/refundable.js
-examples/checkout/failing/refundable.js:10:28  Postcondition failed [neverOverpays]
+$ rts check refundable.js
+refundable.js:10:28  Postcondition failed [neverOverpays]
   10 |  * @ensures neverOverpays: refunded + result <= paid
      |                            ^
   Counterexample  paid = 1, refunded = 1, requested = 1, $result = 1
@@ -207,8 +207,8 @@ expect(reserve(10, 10, 1)).toBe(0);
 ```
 
 ```console
-$ pnpm rts check examples/checkout/failing/reserve.js
-examples/checkout/failing/reserve.js:10:22  Postcondition failed [bounded]
+$ rts check reserve.js
+reserve.js:10:22  Postcondition failed [bounded]
   10 |  * @ensures bounded: 0 <= result && result <= wanted
      |                      ^
   Counterexample  onHand = 1, held = 2, wanted = 0, $result = -1
@@ -225,7 +225,7 @@ return Math.min(wanted, available);
 ## Check the fixes
 
 ```console
-$ pnpm rts check examples/checkout/checkout.js examples/checkout/split.ts
+$ rts check checkout.js split.ts
 ✓ percentOff
   1 precondition, 3 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
 ✓ discountShare
