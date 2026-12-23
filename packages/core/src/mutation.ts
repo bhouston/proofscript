@@ -156,6 +156,8 @@ export function mutationSource(
   }
 
   const numericFields = new Map<string, string>();
+  // Fields read as numbers for want of a declaration.
+  const undeclared = new Set<string>();
   // Checked last, since a more specific error may explain the same field.
   const numbers: (() => void)[] = [];
   function capture(value: Value, numeric?: string): Bound {
@@ -448,6 +450,7 @@ export function mutationSource(
     // A declared nullable field is a tag, plus a number if it can hold one.
     const domain = ref.type && methods.nullable(ref.type, key);
     if (!token && !domain && !numericFields.has(ref.root + '$' + key)) {
+      undeclared.add(ref.root + '$' + key);
       const [types, at] = [ref.union ?? [ref.type], origin];
       numbers.push(() => {
         origin = at;
@@ -1378,11 +1381,16 @@ export function mutationSource(
     return error(origin, (e as Error).message);
   }
   if (!statements.some((p) => p.postcondition)) return error(start, 'Expected a method postcondition');
+  const booleans = new Set<string>();
+  for (const [id, type] of numericFields) if (type === 'boolean') booleans.add(id.slice(id.lastIndexOf('$') + 1));
   for (const obj of roots)
     for (const field of fields) {
       const id = obj + '$' + field;
       if (tokens.has(field)) stringInputs.add(id);
-      params.set(id, tokens.has(field) ? 'bigint' : (numericFields.get(id) ?? 'number'));
+      // An object whose field is never read matters only as an alias of one
+      // whose field is, so it takes the same type.
+      const unread = booleans.has(field) && !undeclared.has(id) ? 'boolean' : 'number';
+      params.set(id, tokens.has(field) ? 'bigint' : (numericFields.get(id) ?? unread));
     }
   for (const obj of roots) for (const kind of kinds) params.set(obj + '$' + kind, 'bigint');
   if (usage) accesses?.save(usage, name);
@@ -1399,9 +1407,7 @@ export function mutationSource(
       for (const other of roots) if (root !== other) assumptions.push('!' + aliases.identity(root, other));
     for (const id of aliases.params()) params.set(id, 'boolean');
     // Like string tokens, aliased booleans agree by strict equality.
-    const exact = new Set(tokens);
-    for (const [id, type] of numericFields) if (type === 'boolean') exact.add(id.slice(id.lastIndexOf('$') + 1));
-    for (const kind of kinds) exact.add(kind);
+    const exact = new Set([...tokens, ...booleans, ...kinds]);
     assumptions.push(...aliases.constraints([...fields, ...kinds], exact), ...matrix.constraints(roots, aliases));
   }
   const header = [
