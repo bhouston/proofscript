@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 
@@ -30,8 +31,8 @@ const intrinsics = new Set(
   ).split(' '),
 );
 
-// A name introduced for code: a variable, parameter, import, function or
-// class. Property names and labels introduce none.
+// A name introduced for code: a variable, parameter, import, function, class,
+// enum or namespace. Property names, labels and types introduce none.
 function bindingName(node: ts.Identifier) {
   const parent = node.parent;
   return (
@@ -41,6 +42,9 @@ function bindingName(node: ts.Identifier) {
       ts.isFunctionDeclaration(parent) ||
       ts.isFunctionExpression(parent) ||
       ts.isClassLike(parent) ||
+      ts.isEnumDeclaration(parent) ||
+      ts.isModuleDeclaration(parent) ||
+      ts.isImportEqualsDeclaration(parent) ||
       ts.isImportClause(parent) ||
       ts.isNamespaceImport(parent) ||
       ts.isImportSpecifier(parent)) &&
@@ -167,6 +171,35 @@ export function contractName(file: ts.SourceFile, names: ReadonlySet<string> = c
           : [];
     for (const name of declared) if (name && ts.isIdentifier(name) && names.has(name.text)) return name.text;
   }
+}
+
+/**
+ * A binding in any scope that has the name of a contract limit, in a file whose contracts may use limits.
+ * Limits are replaced by name, so a contract would read the user's own `Int32` as the limit.
+ */
+export function ownLimit(file: ts.SourceFile, text = file.text): ts.Identifier | undefined {
+  if (!text.includes('_VALUE')) return;
+  const visit = (node: ts.Node): ts.Identifier | undefined =>
+    ts.isIdentifier(node) && limitName.test(node.text) && bindingName(node) ? node : ts.forEachChild(node, visit);
+  return visit(file);
+}
+
+/** Global values with the name of a contract limit. They are in scope in every file. */
+export function globalLimits(file: ts.SourceFile): ts.Identifier[] {
+  const found: ts.Identifier[] = [];
+  const add = (name: ts.Node | undefined) => {
+    if (name && ts.isIdentifier(name) && limitName.test(name.text) && bindingName(name)) found.push(name);
+  };
+  const scan = (statements: readonly ts.Statement[], global: boolean) => {
+    for (const node of statements) {
+      if (ts.isModuleDeclaration(node) && node.flags & ts.NodeFlags.GlobalAugmentation && node.body)
+        scan((node.body as ts.ModuleBlock).statements, true);
+      else if (global && ts.isVariableStatement(node)) for (const d of node.declarationList.declarations) add(d.name);
+      else if (global) add((node as ts.DeclarationStatement).name);
+    }
+  };
+  scan(file.statements, !ts.isExternalModule(file));
+  return found;
 }
 
 function importNames(node: ts.ImportDeclaration) {
@@ -477,6 +510,8 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   const taken = contractName(file);
   if (taken) throw new Error(confused(taken));
+  const limit = ownLimit(file);
+  if (limit) throw new Error(confusedLimit(limit.text));
   visit(file);
   cache.set(file, writes);
   return writes;

@@ -36,6 +36,8 @@ import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import { solve, type GoalEvidence } from './engine.js';
 import { contractClass } from './methods.js';
+import { confusedLimit } from './contract-expression.js';
+import { globalLimits } from './module-writes.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import type { ReviewCase } from './review.js';
 import type { Diagnostic, Fn, Location, Report } from './ir.js';
@@ -592,11 +594,16 @@ async function analyze(
   const bundled = platformPacks(config.compilerOptions).flatMap(contractFiles);
   // The contracts of project declaration files, by path.
   const projectPacks = new Map<string, ts.SourceFile>();
+  const globals: ts.Identifier[] = [];
   for (const path of new Set(ambient.flatMap(contractFiles))) {
     const text = ts.sys.readFile(path);
     if (text === undefined && ambient.includes(path))
       report.diagnostics.push({ file: path, line: 1, column: 1, message: 'Cannot read input file' });
-    const pack = text && ambientContracts(ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true));
+    if (!text) continue;
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true);
+    // An isolated program leaves these files out.
+    if (config.isolated) globals.push(...globalLimits(source));
+    const pack = ambientContracts(source);
     if (pack) projectPacks.set(path, pack);
   }
   // Approving a pack approves the files it references. An unapproved pack is
@@ -690,12 +697,15 @@ async function analyze(
   );
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
-  const problems = redeclarations(program, bundled, projectPacks.size > 0).map((node): Diagnostic => {
+  if (!config.isolated) globals.push(...program.getSourceFiles().flatMap(globalLimits));
+  const problems = [...redeclarations(program, bundled, projectPacks.size > 0), ...globals].map((node): Diagnostic => {
     const file = node.getSourceFile();
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
     const message = ts.isSourceFile(node)
       ? 'The no-default-lib reference is unsupported'
-      : 'Declarations cannot replace a member of the standard library or @rattlescript/core';
+      : ts.isIdentifier(node)
+        ? confusedLimit(node.text)
+        : 'Declarations cannot replace a member of the standard library or @rattlescript/core';
     return { file: file.fileName, line: line + 1, column: character + 1, message };
   });
   if (!problems.length)
