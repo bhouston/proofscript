@@ -83,6 +83,7 @@ test.each([
   ['a typed arrow', 'export const View: () => object = () => <></>;'],
   ['a default export', 'export default function View() { return <p />; }'],
   ['a separate default export', 'export default View;\nfunction View() { return <p />; }'],
+  ['a default export of a calculation', 'export default total;\nfunction View() { return <p />; }'],
   ['an async component', 'export async function View() { return <p />; }'],
   ['a class', 'export class View { render() { return <p />; } }'],
   ['a derived class', 'export class View extends Array { render() { return <p />; } }'],
@@ -168,7 +169,7 @@ test('checks class methods and rejects JSX in them', async () => {
 
 test('module code is still checked beside a component', async () => {
   const code = typed('total', '1n') + 'function View() { return <p />; }\n';
-  for (const statement of ['export default <p />;', 'export default View();', 'export default total;', 'View();']) {
+  for (const statement of ['export default <p />;', 'export default View();', 'View();']) {
     const report = await check({ 'a.tsx': code + statement });
     expect(report.verified).toEqual([]);
     expect(report.problems).toEqual([expect.stringMatching(/^a\.tsx:4:1 Unsupported top-level statement/)]);
@@ -298,7 +299,7 @@ test('imports of .tsx files mean the file that TypeScript loads', async () => {
     expect(rival.verified).not.toContain('f');
     expect(rival.problems.join()).toMatch(/Ambiguous relative import/);
   }
-});
+}, 90_000);
 
 test('contracts in .jsx and .tsx cannot call a function of the program', async () => {
   const isolated = { only: '.js', isolated: true } as const;

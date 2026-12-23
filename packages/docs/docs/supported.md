@@ -4,7 +4,7 @@ RattleScript works best on small synchronous functions that compute a value, suc
 
 Unsupported code in a checked function is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](https://github.com/bhouston/rattlescript/blob/main/SECURITY.md).
 
-For a sense of scale, a [small study](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Four verified, and seven used something unsupported.
+For a sense of scale, a [small study](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Four verified, and seven used something unsupported. A [larger study](case-studies/open-source.md) added contracts to 50 small functions inside five TypeScript projects. None verified in its original file, and 4 did in a file of their own.
 
 See [common functions](common-functions.md) for complete examples that verify as written.
 
@@ -16,20 +16,48 @@ See [common functions](common-functions.md) for complete examples that verify as
 
 The difference matters. One `async` function that calls `fetch` can stop a default check from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
-|                                       | Default                                                                 | `--isolated`                                                               |
-| ------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Files                                 | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.rts`    | `.js`, `.mjs`, `.cjs`, `.jsx`                                              |
-| What is checked                       | Every function in the file, except [components](#jsx)                   | Only functions and methods with contracts                                  |
-| Unsupported or untyped code elsewhere | Reported, and can reject the whole file                                 | Ignored                                                                    |
-| Calling helpers in the same file      | Yes                                                                     | From a function, only if the helper has a contract                         |
-| Calling imported helpers              | Yes, by named relative import or [path alias](tsconfig.md#path-aliases) | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
-| Calling functions of a package        | Yes, if they have [contracts](contracts.md#contracts-of-packages)       | No                                                                         |
-| Array parameters                      | Yes                                                                     | Only in functions, and not with `--float64`                                |
-| `invariant(...)` for loops            | Yes                                                                     | No. Simple loops work without one                                          |
-| `--gen-tests`                         | Exported functions                                                      | Exported class methods                                                     |
-| Solver time per query                 | 3 seconds                                                               | 10 seconds                                                                 |
+|                                       | Default                                                              | `--isolated`                                                               |
+| ------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Files                                 | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.rts` | `.js`, `.mjs`, `.cjs`, `.jsx`                                              |
+| What is checked                       | Every function in the file, except [components](#jsx)                | Only functions and methods with contracts                                  |
+| Unsupported or untyped code elsewhere | Reported, and can reject the whole file                              | Ignored                                                                    |
+| Calling helpers in the same file      | Yes                                                                  | From a function, only if the helper has a contract                         |
+| Calling imported helpers              | Yes, with [every form of import](#imports-and-exports)               | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
+| Calling functions of a package        | Yes, if they have [contracts](contracts.md#contracts-of-packages)    | No                                                                         |
+| Array parameters                      | Yes                                                                  | Only in functions, and not with `--float64`                                |
+| `invariant(...)` for loops            | Yes                                                                  | No. Simple loops work without one                                          |
+| `--gen-tests`                         | Exported functions                                                   | Exported class methods                                                     |
+| Solver time per query                 | 3 seconds                                                            | 10 seconds                                                                 |
 
-Only `import` and `export` declarations are modelled. In a `.cjs` file, `require`, `module` and `exports` are errors in both modes. In a `.cts` file, `import x = require(...)` and `export =` are errors.
+## Imports and exports
+
+A call means the function that TypeScript resolves it to, through any number of re-exports. In default mode, these forms name a function of another file or of a [package](contracts.md#contracts-of-packages):
+
+```ts
+import { unit, unit as u } from './math.js';
+import unit from './math.js';
+import * as m from './math.js'; // m.unit(x)
+
+export { unit, unit as u };
+export { unit } from './math.js';
+export * from './math.js';
+export * as m from './math.js';
+export default unit;
+export default function unit(x: number): number {
+  /* ... */
+}
+```
+
+- A file that is imported or re-exported by a relative path or a [path alias](tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
+- An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, package functions with contracts and readonly record types. Any other name is an error where the function uses it.
+- Importing a package is assumed to leave JavaScript's built-ins as they are.
+- A namespace can only be used to name its exports, as in `m.unit(x)`. It cannot be passed, copied or indexed.
+- `export default` needs a name. Expressions and functions without a name are unsupported.
+- `import './setup.js'`, which has no name, is unsupported.
+- Import from `@rattlescript/core` by name, in the file that uses it.
+- [`.rts` files](rts.md) use named imports, and `export` before a declaration.
+
+Other module systems are not modelled. In a `.cjs` file, `require`, `module` and `exports` are errors in both modes. In a `.cts` file, `import x = require(...)` and `export =` are errors.
 
 `rts build` compiles only `.rts` files. Use `tsc` to compile TypeScript.
 
@@ -40,7 +68,7 @@ Functions with contracts are checked in `.tsx` and `.jsx` files as in other file
 - A function with a contract that contains JSX is an error, reported at the JSX expression. Move the calculation to its own function.
 - A top-level function or class that contains JSX and has no contract is skipped. The report counts it as not checked, and checked functions cannot call it.
 
-Other code in the file follows the rules of the mode. In default mode, an unsupported import or a hook is reported, as in any other file. For a `.jsx` file with such code, use `--isolated`. In TypeScript, move the calculation to its own `.ts` file.
+Other code in the file follows the rules of the mode. Imports such as `import React from 'react'` are accepted, and components can use them. In default mode, a function without JSX that calls a hook is reported, as in any other file. For a `.jsx` file with such code, use `--isolated`. In TypeScript, move the calculation to its own `.ts` file.
 
 ## Values and types
 

@@ -489,13 +489,11 @@ export function f(): bigint { return half(next); }`,
       (
         await check({
           'acme/index.d.ts': type,
-          'main.ts': "import type { T } from 'acme';\nexport function f(): bigint { return 1n; }",
+          'main.ts': "import type { T } from 'acme';\nexport function f(x: T): bigint { return 1n; }",
         })
       ).messages;
     expect(await run('export interface T { readonly a: bigint }')).toEqual([]);
-    expect(await run('export interface T { a: bigint }')).toEqual([
-      'Type imports are unsupported, except readonly record types',
-    ]);
+    expect(await run('export type T = number')).toEqual(['Type imports are unsupported, except readonly record types']);
   });
 
   test('calls from class methods and isolated functions', async () => {
@@ -665,7 +663,7 @@ describe('a contract on checked code is never trusted', () => {
       'main.ts':
         "import { Math } from 'acme';\n/** @ensures result >= 0 */\nexport function f(x: number): number { return Math.abs(x); }",
     };
-    await rejected(files, 'only function declarations');
+    await rejected(files, 'Cannot use abs from');
     const posing = { 'acme/index.d.ts': '/// <reference no-default-lib="true"/>\n' + files['acme/index.d.ts'] };
     await rejected({ ...files, ...posing }, 'The no-default-lib reference is unsupported');
   });

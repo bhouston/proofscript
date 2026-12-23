@@ -3,7 +3,6 @@ import ts from 'typescript';
 import { compilesTo, typescriptFile } from './extensions.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import type { LibraryImports } from './library-imports.js';
-import { recordDeclaration } from './records.js';
 import { isNative, proofOnly } from './syntax.js';
 import { fail } from './unsupported.js';
 
@@ -201,51 +200,44 @@ export function constant(
     });
 }
 
-export function resolveSymbol(name: ts.Identifier, checker: ts.TypeChecker) {
-  const symbol = checker.getSymbolAtLocation(name);
-  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+const unalias = (symbol: ts.Symbol | undefined, checker: ts.TypeChecker) =>
+  symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+
+export function resolveSymbol(name: ts.Node, checker: ts.TypeChecker) {
+  return unalias(checker.getSymbolAtLocation(name), checker);
 }
 
-export function checkImport(
-  node: ts.ImportDeclaration,
+/** The module that a statement imports or re-exports from. */
+export function moduleSpecifier(node: ts.Node) {
+  const module = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier : undefined;
+  return module && ts.isStringLiteral(module) ? module : undefined;
+}
+
+/** Check that an import or re-export can only mean the module that TypeScript reads. */
+export function checkModule(
+  node: ts.ImportDeclaration | ts.ExportDeclaration,
   sources: ts.SourceFile[],
   checker: ts.TypeChecker,
   library?: LibraryImports,
-): ts.ImportSpecifier[] {
-  const clause = node.importClause;
-  if (
-    !ts.isStringLiteral(node.moduleSpecifier) ||
-    !clause ||
-    clause.name ||
-    !clause.namedBindings ||
-    !ts.isNamedImports(clause.namedBindings)
-  )
-    fail(node, 'Only named value imports are supported');
-  const path = node.moduleSpecifier.text;
+) {
+  const module = moduleSpecifier(node);
+  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+  if (!module || (ts.isImportDeclaration(node) && !clause))
+    fail(node, 'An import without a name is unsupported, because it only runs the code of the module');
+  const path = module.text;
   const contracts = path === '@rattlescript/core';
   const source = node.getSourceFile();
-  const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
+  const bindings = clause?.namedBindings;
+  const named = !clause?.name && bindings && ts.isNamedImports(bindings) ? bindings.elements : undefined;
+  if ((contracts || isNative(source)) && !named)
+    fail(node, 'Only named value imports are supported from @rattlescript/core and in .rts files');
+  const target = checker.getSymbolAtLocation(module)?.declarations?.find(ts.isSourceFile);
   const relative = path.startsWith('./') || path.startsWith('../');
   // Its target is one of the sources only after `aliasProblem` accepted it.
   const alias =
     !contracts && !relative && !isNative(source) && !!target && !isNative(target) && sources.includes(target);
-  const external = !contracts && !relative && !alias;
-  if (external && (!library || path.startsWith('/')))
+  if (!contracts && !relative && !alias && (!library || path.startsWith('/')))
     fail(node, 'Only @rattlescript/core, packages and relative imports are supported');
-  if (external) {
-    const typeOnly = (specifier: ts.ImportSpecifier) => clause.isTypeOnly || specifier.isTypeOnly;
-    for (const specifier of clause.namedBindings.elements.filter(typeOnly)) {
-      let declaration;
-      try {
-        declaration = library!.declaration(specifier);
-      } catch (e) {
-        return fail(specifier, (e as Error).message);
-      }
-      if (!recordDeclaration(declaration, checker))
-        fail(specifier, 'Type imports are unsupported, except readonly record types');
-    }
-    return clause.namedBindings.elements.filter((specifier) => !typeOnly(specifier));
-  }
   if (relative) {
     const requested = resolve(dirname(source.fileName), path);
     // TypeScript can prefer foo.ts even when an explicit ./foo.js exists.
@@ -257,37 +249,97 @@ export function checkImport(
       !ts.sys.fileExists(requested) &&
       compilesTo(resolved, requested);
     if (isNative(source)) {
-      if (!target || !isNative(target) || resolved !== requested + '.ts' || !clause.namedBindings.elements.length)
+      if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
         fail(node, 'Expected a named native proof import');
     } else if ((target && isNative(target)) || !resolved || (!tsBuild && resolved !== requested))
       fail(node, 'Ambiguous relative import. Use the exact implementation path');
   }
-  for (const specifier of clause.namedBindings.elements) {
-    if (clause.isTypeOnly || specifier.isTypeOnly) {
+  for (const specifier of (contracts || (relative && isNative(source)) ? named : undefined) ?? []) {
+    if (clause!.isTypeOnly || specifier.isTypeOnly) {
       const imported = (specifier.propertyName ?? specifier.name).text;
-      if (contracts && (knownNumericType(imported) || imported === 'IncreasingBigInt' || imported === 'GrowingStep'))
-        continue;
-      // A record type declared in a supplied module carries no runtime code.
-      const declaration = resolveSymbol(specifier.name, checker)?.declarations?.[0];
-      if (
-        !contracts &&
-        declaration &&
-        sources.includes(declaration.getSourceFile()) &&
-        recordDeclaration(declaration, checker)
-      )
-        continue;
-      fail(specifier, 'Type imports are unsupported, except readonly record types from a supplied module');
+      if (contracts && !knownNumericType(imported) && imported !== 'IncreasingBigInt' && imported !== 'GrowingStep')
+        fail(specifier, typeImport);
+    } else if (!contracts) {
+      const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
+      if (!declaration || !proofOnly(declaration)) fail(specifier, 'Native imports require a specification or lemma');
     }
-    if (contracts) continue;
-    const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
-    if (
-      !declaration ||
-      (!ts.isFunctionDeclaration(declaration) && !inertArrowBinding(declaration)) ||
-      !sources.includes(declaration.getSourceFile())
-    )
-      fail(specifier, 'Import must resolve to a supplied function declaration');
-    if (isNative(node.getSourceFile()) && !proofOnly(declaration))
-      fail(specifier, 'Native imports require a specification or lemma');
   }
-  return [];
+}
+
+export const typeImport = 'Type imports are unsupported, except readonly record types';
+
+/** A use of an imported name in the code of a function. */
+export interface ImportUse {
+  /** The name, or the whole `m.f` for a member of a namespace. */
+  node: ts.Node;
+  /** What TypeScript resolves it to. */
+  symbol: ts.Symbol | undefined;
+  /** The import or re-export that leaves the checked files. A checked declaration has none. */
+  module?: ts.StringLiteral;
+  /** The exported name in that module, or `*` for the module itself. */
+  name: string;
+}
+
+type Origin = Pick<ImportUse, 'module' | 'name'>;
+
+/**
+ * Follow an imported name to the import that brings it into `sources`, or to its declaration there.
+ * The names of this package are read where they are imported, so they are no use of another function.
+ */
+export function importUse(id: ts.Identifier, sources: ts.SourceFile[], checker: ts.TypeChecker): ImportUse | undefined {
+  // `seen` stops at modules that re-export each other.
+  function exported(module: ts.StringLiteral, name: string, seen: Set<ts.Symbol>): Origin | undefined {
+    const symbol = checker.getSymbolAtLocation(module)!;
+    const file = symbol.declarations?.find(ts.isSourceFile);
+    if (name === '*' || !file || !sources.includes(file)) return { module, name };
+    if (seen.has(symbol)) return;
+    // An export of the module itself hides the same name in `export *`.
+    const own = symbol.exports?.get(ts.escapeLeadingUnderscores(name));
+    if (own) return follow(own, name, seen);
+    seen.add(symbol);
+    for (const node of file.statements) {
+      const star = ts.isExportDeclaration(node) && !node.exportClause && moduleSpecifier(node);
+      const from = star && checker.getSymbolAtLocation(star);
+      if (!from || !checker.getExportsOfModule(from).some((e) => e.name === name)) continue;
+      const found = exported(star, name, seen);
+      if (found) return found;
+    }
+  }
+  function follow(symbol: ts.Symbol | undefined, name: string, seen: Set<ts.Symbol>): Origin | undefined {
+    for (const d of symbol?.declarations ?? []) {
+      const from = (node: ts.Node, imported: string) => exported(moduleSpecifier(node)!, imported, seen);
+      if (ts.isImportSpecifier(d)) return from(d.parent.parent.parent, (d.propertyName ?? d.name).text);
+      if (ts.isImportClause(d)) return from(d.parent, 'default');
+      if (ts.isNamespaceImport(d)) return from(d.parent.parent, '*');
+      if (ts.isNamespaceExport(d)) return from(d.parent, '*');
+      if (ts.isExportSpecifier(d))
+        return d.parent.parent.moduleSpecifier
+          ? from(d.parent.parent, (d.propertyName ?? d.name).text)
+          : follow(checker.getExportSpecifierLocalTargetSymbol(d), name, seen);
+      if (ts.isExportAssignment(d)) return follow(checker.getSymbolAtLocation(d.expression), name, seen);
+    }
+    return { name };
+  }
+  const binding = ts.isShorthandPropertyAssignment(id.parent)
+    ? checker.getShorthandAssignmentValueSymbol(id.parent)
+    : checker.getSymbolAtLocation(id);
+  const statement = binding?.declarations?.map((d) => ts.findAncestor(d, ts.isImportDeclaration)).find(Boolean);
+  if (statement?.getSourceFile() !== id.getSourceFile() || moduleSpecifier(statement)?.text === '@rattlescript/core')
+    return;
+  let node: ts.Node = id;
+  let symbol = unalias(binding, checker);
+  let origin = follow(binding, id.text, new Set());
+  while (
+    origin?.module &&
+    symbol &&
+    symbol.flags & ts.SymbolFlags.Module &&
+    ((ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node) ||
+      (ts.isQualifiedName(node.parent) && node.parent.left === node))
+  ) {
+    node = node.parent;
+    const { text } = ts.isQualifiedName(node) ? node.right : (node as ts.PropertyAccessExpression).name;
+    symbol = resolveSymbol(node, checker);
+    origin = exported(origin.module, text, new Set());
+  }
+  return { node, symbol, name: id.text, ...origin };
 }

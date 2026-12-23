@@ -40,11 +40,11 @@ A `tsconfig.json` that only lists `references` has no files to check. `rts check
 
 ## Relative imports
 
-An import names the compiled file, as in TypeScript: `./math.js` means `math.ts`, `./math.mjs` means `math.mts` and `./math.cjs` means `math.cts`. `./math.js` and `./math.jsx` can also mean `math.tsx`. With `allowImportingTsExtensions` or `rewriteRelativeImportExtensions` it can also name the source file. The import is rejected as ambiguous if the compiled file is next to the source file, because TypeScript and Node.js would then load different files.
+An import or re-export names the compiled file, as in TypeScript: `./math.js` means `math.ts`, `./math.mjs` means `math.mts` and `./math.cjs` means `math.cts`. `./math.js` and `./math.jsx` can also mean `math.tsx`. With `allowImportingTsExtensions` or `rewriteRelativeImportExtensions` it can also name the source file. The import is rejected as ambiguous if the compiled file is next to the source file, because TypeScript and Node.js would then load different files.
 
 ## Path aliases
 
-A named import can use an alias from `paths`, `baseUrl` or `rootDirs` if it leads to a source file that is also being checked. The import is rejected when the alias is ambiguous:
+An import or re-export can use an alias from `paths`, `baseUrl` or `rootDirs` if it leads to a source file that is also being checked. The import is rejected when the alias is ambiguous:
 
 - the name also resolves without `paths` and `baseUrl`, for example to a Node.js module or a package
 - another implementation is next to the target, such as `price.js` next to `price.ts`
