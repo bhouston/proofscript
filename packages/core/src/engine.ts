@@ -2054,7 +2054,9 @@ class Execution {
         else if (status === 'sat' && q.expectSat) {
           witness?.release();
           witness = modelOf(solver);
-          if (!witness) status = 'unknown';
+          // The answer alone rules out a contradiction in a library contract.
+          if (!witness && q.library) skipped = true;
+          else if (!witness) status = 'unknown';
         }
         if (this.houdini && q.candidate && status !== 'unsat') {
           this.refuted.set(...q.candidate);
