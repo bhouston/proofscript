@@ -3,7 +3,7 @@
 // Only the .rts clause syntax is read with the checker's own parser.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inspect } from 'node:util';
 import ts from 'typescript';
@@ -683,8 +683,12 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
       }
     // Some tests replace a method of Math or Object. That would also break this process.
     if (restore(before)) return abandon('module changes a built-in');
-    for (const name of new Set(checked.verified)) {
-      const owners = [...modules.values()].filter((m) => m.targets.some((t) => t.name === name));
+    for (const entry of new Set(checked.verified)) {
+      // A name that several files have also gives the end of its path.
+      const [, name, file] = /^(\S+)(?: \((.+)\))?$/.exec(entry)!;
+      const owners = [...modules.values()].filter(
+        (m) => m.targets.some((t) => t.name === name) && (!file || m.path.endsWith(sep + file.replaceAll('/', sep))),
+      );
       if (owners.length !== 1) {
         const reason = name.endsWith('.constructor') ? 'constructor' : 'no matching declaration';
         report.skipped.push({ name, reason: owners.length ? 'ambiguous name' : reason });

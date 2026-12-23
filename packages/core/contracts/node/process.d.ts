@@ -1,6 +1,12 @@
 interface Process {
   /** @range 1 Uint32.MAX_VALUE */
   readonly pid: uint32;
+  readonly arch: string;
+  readonly argv0: string;
+  readonly execPath: string;
+  readonly platform: string;
+  readonly version: string;
+  readonly hrtime: HRTime;
 
   /** @ensures result >= 0 */
   uptime(): FiniteNumber;

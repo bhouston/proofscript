@@ -29,7 +29,69 @@ interface HTMLInputElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly defaultChecked: boolean;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly formNoValidate: boolean;
+  readonly indeterminate: boolean;
+  readonly multiple: boolean;
+  readonly readOnly: boolean;
+  readonly required: boolean;
+  readonly willValidate: boolean;
+  readonly webkitdirectory: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
+  readonly accept: string;
+  readonly alt: string;
+  readonly autocomplete: string;
+  readonly dirName: string;
+  readonly formAction: string;
+  readonly formEnctype: string;
+  readonly formMethod: string;
+  readonly formTarget: string;
+  readonly max: string;
+  readonly min: string;
+  readonly name: string;
+  readonly pattern: string;
+  readonly placeholder: string;
+  readonly src: string;
+  readonly step: string;
+  readonly type: string;
+  readonly defaultValue: string;
+  readonly value: string;
+  readonly validationMessage: string;
+  readonly popoverTargetAction: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
+  readonly validity: ValidityState;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLTextAreaElement {
@@ -65,7 +127,54 @@ interface HTMLTextAreaElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly disabled: boolean;
+  readonly readOnly: boolean;
+  readonly required: boolean;
+  readonly willValidate: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
+  readonly autocomplete: string;
+  readonly dirName: string;
+  readonly name: string;
+  readonly placeholder: string;
+  readonly wrap: string;
+  readonly type: string;
+  readonly defaultValue: string;
+  readonly value: string;
+  readonly validationMessage: string;
+  readonly selectionDirection: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
+  readonly validity: ValidityState;
+  readonly labels: NodeList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 // selectedIndex is -1 when no option is selected.
@@ -95,7 +204,51 @@ interface HTMLSelectElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly disabled: boolean;
+  readonly multiple: boolean;
+  readonly required: boolean;
+  readonly willValidate: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
+  readonly autocomplete: string;
+  readonly name: string;
+  readonly type: string;
+  readonly value: string;
+  readonly validationMessage: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
+  readonly options: HTMLOptionsCollection;
+  readonly selectedOptions: HTMLCollection;
+  readonly validity: ValidityState;
+  readonly labels: NodeList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLOptionElement {
@@ -122,7 +275,44 @@ interface HTMLOptionElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly disabled: boolean;
+  readonly defaultSelected: boolean;
+  readonly selected: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
+  readonly label: string;
+  readonly value: string;
+  readonly text: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLProgressElement {
@@ -150,7 +340,39 @@ interface HTMLProgressElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
+  readonly labels: NodeList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLMeterElement {
@@ -181,7 +403,39 @@ interface HTMLMeterElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
+  readonly labels: NodeList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLOptionsCollection {
@@ -196,4 +450,20 @@ interface HTMLFormControlsCollection {
 
 interface RadioNodeList {
   readonly length: uint32;
+  readonly value: string;
+}
+
+// The constraint validation state of a form control.
+interface ValidityState {
+  readonly valueMissing: boolean;
+  readonly typeMismatch: boolean;
+  readonly patternMismatch: boolean;
+  readonly tooLong: boolean;
+  readonly tooShort: boolean;
+  readonly rangeUnderflow: boolean;
+  readonly rangeOverflow: boolean;
+  readonly stepMismatch: boolean;
+  readonly badInput: boolean;
+  readonly customError: boolean;
+  readonly valid: boolean;
 }

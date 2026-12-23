@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { dependencies } from './engine.js';
 import type { Signature } from './frontend.js';
-import { isArray, type Location } from './ir.js';
+import { declaredName, isArray, type Location } from './ir.js';
 import type { Libraries } from './library.js';
 
 /** An external declaration the verifier relied on without checking its implementation. */
@@ -106,8 +106,11 @@ export function collectAssumptions(
     const trusted = new Set<string>();
     // Every range becomes a premise at function entry, even for a field
     // that the implementation never reads explicitly.
-    for (const lib of objects.values()) {
+    for (const [path, lib] of objects) {
       for (const field of lib.fields.keys()) trusted.add(types.get(lib) + '.' + field);
+      // The field that holds a nested object also states its type.
+      const dot = path.lastIndexOf('.');
+      if (dot > 0) trusted.add(types.get(objects.get(path.slice(0, dot))!) + path.slice(dot));
     }
     const calls = dependencies(fn, (expr) => {
       if (expr.kind === 'literal' && expr.intrinsic) trusted.add(expr.intrinsic);
@@ -140,8 +143,8 @@ export function collectAssumptions(
       for (const callee of use.calls) reachable.add(callee);
     }
     reachable.delete(name);
-    const fields = usage?.get(resolve(fn.loc.file))?.get(name);
-    const permissions = usage?.get(resolve(fn.loc.file))?.permissions?.get(name);
+    const fields = usage?.get(resolve(fn.loc.file))?.get(declaredName(name));
+    const permissions = usage?.get(resolve(fn.loc.file))?.permissions?.get(declaredName(name));
     return {
       ...fn.loc,
       ...(fields && { fields }),

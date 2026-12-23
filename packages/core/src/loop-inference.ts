@@ -1,4 +1,4 @@
-import type { Expr, Fn, Param, Sort, Stmt } from './ir.js';
+import { sourceNames, type Expr, type Fn, type Param, type Sort, type Stmt } from './ir.js';
 
 export type Scope = Map<string, Param['sort']>;
 
@@ -72,9 +72,9 @@ export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
     sort,
     limit: right,
     invariant,
-    bounds,
+    bounds: sourceNames(bounds),
     decreases: binary('-', right, left),
-    distance: bound + ' - ' + left.name,
+    distance: sourceNames(bound + ' - ' + left.name),
   };
 }
 

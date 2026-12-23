@@ -199,3 +199,13 @@ test('distinguishes branch unions, empty accesses and unavailable descriptor lis
   expect(proof.diagnostics).toEqual([]);
   expect(proof.evidence.map(({ fields }) => fields)).toEqual(report.assumptions.map(({ fields }) => fields));
 });
+
+test('lists the declarations of a nested library object that a function reads', async () => {
+  const file = join(dir, 'nested.rts');
+  writeFileSync(file, 'export function size(url: URL): int ensures result >= 0; { return url.searchParams.size; }');
+  const { assumptions } = await verifyWithAssumptions([file], { compilerOptions: dom });
+  const names = assumptions[0]!.trusted.map((d) => d.name);
+  expect(names).toContain('URL.searchParams');
+  expect(names).toContain('URLSearchParams.size');
+  expect(assumptions[0]!.parameters.map((p) => p.name)).toEqual(['url.searchParams.size']);
+});

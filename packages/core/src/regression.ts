@@ -1,6 +1,6 @@
 import { dirname, relative, sep, isAbsolute } from 'node:path';
 import ts from 'typescript';
-import type { Diagnostic, Expr, Fn } from './ir.js';
+import { declaredName, type Diagnostic, type Expr, type Fn } from './ir.js';
 
 // Substitute concrete literals so parameter names cannot shadow the test harness.
 function render(expr: Expr, bindings: Map<string, string>): string | undefined {
@@ -75,10 +75,11 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
   if (!d.counterexample) return { reason: 'missing-model' };
   for (const fn of functions) {
     if (fn.loc.file !== d.file) continue;
+    const name = declaredName(fn.name);
     const post = fn.ensures.find(({ expr: { loc } }) => loc.line === d.line && loc.column === d.column);
     if (!post) continue;
     const declaration = source.statements.find(
-      (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === fn.name,
+      (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name,
     );
     if (!declaration) return { reason: 'unsupported-declaration' };
     const flags = ts.getCombinedModifierFlags(declaration);
@@ -96,8 +97,8 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
     const specifier = replayPath(file, d.file);
     if (!specifier) return { reason: 'unreachable-module' };
     return {
-      code: `import { ${JSON.stringify(fn.name)} as subject${index} } from ${JSON.stringify(specifier)};
-test(${JSON.stringify(fn.name + '(' + args + ')')}, () => {
+      code: `import { ${JSON.stringify(name)} as subject${index} } from ${JSON.stringify(specifier)};
+test(${JSON.stringify(name + '(' + args + ')')}, () => {
   const result = subject${index}(${args});
   assert.ok(${check});
 });

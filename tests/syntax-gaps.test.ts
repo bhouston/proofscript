@@ -298,39 +298,61 @@ test('a block-scoped local can shadow an outer local, which stays unchanged', as
   ).toEqual({ verified: ['outer', 'inner', 'param'], messages: ['Postcondition failed'] });
 });
 
-test('defaults on proof-only functions and record shadowing stay rejected', async () => {
+test('defaults on proof-only functions are rejected', async () => {
   const spec = join(dir, 'spec.rts');
   writeFileSync(spec, 'spec function valid(x: number, y: number = 1): boolean { return x >= y; }\n');
   expect((await verify([spec], { numericMode: 'safe-integer' })).diagnostics.map((d) => d.message)).toEqual([
     'Defaults are supported only on parameters of first-order executable functions',
   ]);
-  expect(
-    (
-      await check(`
-        function pair(): { readonly a: number; readonly b: number } { return { a: 1, b: 2 }; }
-        export function f(r: number): number { { const r = pair(); return r.a; } }`)
-    ).messages,
-  ).toEqual(['Shadowing is supported only for scalar locals']);
 });
 
-test('shadowing arrays and loop variables stays rejected', async () => {
-  expect(
-    (await check('export function f(xs: readonly number[]): number { { const xs = [1]; return xs[0]; } }')).messages,
-  ).toEqual(['Shadowing is supported only for scalar locals']);
-  expect((await check('export function f(x: number): number { { const x = [1]; return x[0]; } }')).messages).toEqual([
-    'Shadowing is supported only for scalar locals',
-  ]);
-  expect(
-    (await check('export function f(x: number): number { { const x: number[] = []; x.push(1); return x[0]; } }'))
-      .messages,
-  ).toEqual(['Shadowing is supported only for scalar locals']);
-  expect(
-    (
-      await check(
-        'export function f(xs: readonly number[]): number { const x = 1; { const x = 2; for (const x of xs) { return x; } } return 0; }',
-      )
-    ).messages,
-  ).toEqual(['Shadowing is unsupported']);
+// Each body returns 5 when every name means what JavaScript resolves it to.
+test.each([
+  ['a record', 'r: number', '{ const r = pair(); const s = r.a; { const r = 4; return r + s; } }'],
+  ['an array by an array', 'xs: readonly number[]', '{ const xs = [5]; return xs[0]; }'],
+  ['a number by an array', 'x: number', '{ const x = [5]; return x[0]; }'],
+  ['a number by a mutable array', 'x: number', '{ const x: number[] = []; x.push(5); return x[0]; }'],
+  [
+    'a mutable array by a mutable array',
+    'x: number',
+    'const xs: number[] = [5]; { const xs: number[] = [7]; xs.push(8); xs[0] = 9; } return xs[0];',
+  ],
+  ['a mutable array by a number', 'x: number', 'const xs: number[] = [5]; { let xs = 7; xs = 8; } return xs[0];'],
+  [
+    'a mutable array after a number of the same name',
+    'x: number',
+    '{ let y = 7; y = 8; } const y: number[] = [5]; return y[0];',
+  ],
+  [
+    'a number after a mutable array of the same name',
+    'x: number',
+    '{ const y: number[] = [7]; y.push(8); } let y = 4; y = y + 1; return y;',
+  ],
+  ['a parameter by a Map', 'm: number', 'const n = 5; { const m = new Map<number, number>(); m.set(1, 7); } return n;'],
+  [
+    'loop variables',
+    'xs: readonly number[]',
+    'requires(xs.every((x) => x === 5)); const x = 1; { const x = 2; for (const x of xs) { return x; } } return 5;',
+  ],
+  [
+    'a loop variable by a local of the loop',
+    'x: number',
+    'let n = 0; for (let i = 0; i < 5; i++) { invariant(0 <= i && i <= 5 && n === i); { let i = 7; i = 8; } n = n + 1; } return n;',
+  ],
+  [
+    'a reducer',
+    'xs: readonly number[]',
+    'requires(xs.length === 5); return xs.reduce((xs, x) => { invariant(xs === 5); return x - x + xs; }, 5);',
+  ],
+])('shadows %s like JavaScript', async (_name, parameter, body) => {
+  const source = (result: number) => `
+    function pair(): { readonly a: number; readonly b: number } {
+      ensures((r: { readonly a: number; readonly b: number }) => r.a === 1);
+      return { a: 1, b: 2 };
+    }
+    export function f(${parameter}): number { ${body.startsWith('requires') ? body.replace(';', `; ensures((r: number) => r === ${result});`) : `ensures((r: number) => r === ${result}); ${body}`} }`;
+  expect(await check(source(5))).toEqual({ verified: ['pair', 'f'], messages: [] });
+  expect((await check(source(6))).verified).toEqual(['pair']);
 });
 
 test('JSDoc optional parameters with a default check like TypeScript defaults', async () => {

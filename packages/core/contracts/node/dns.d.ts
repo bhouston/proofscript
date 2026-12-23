@@ -2,6 +2,7 @@
 interface MxRecord {
   /** @range 0 Uint16.MAX_VALUE */
   readonly priority: uint32;
+  readonly exchange: string;
 }
 
 interface SrvRecord {
@@ -11,4 +12,5 @@ interface SrvRecord {
   readonly weight: uint32;
   /** @range 0 Uint16.MAX_VALUE */
   readonly port: uint32;
+  readonly name: string;
 }

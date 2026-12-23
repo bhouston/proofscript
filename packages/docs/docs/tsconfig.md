@@ -24,7 +24,7 @@ Not checked: 14 other project files
 
 With `--json`, `skippedFiles` lists them. A file that is not checked is never reported as verified. If no file in the project has a contract, the command fails with exit code 2.
 
-Files that import each other are checked together, and every function in such a group needs its own name. Two functions with the same name are reported as `Duplicate function`, and nothing in the group is verified.
+Files that import each other are checked together. Names follow the scoping rules of TypeScript, so each file can have its own `clamp`, constants and types, and a call means the function that TypeScript resolves it to. When a function name appears more than once in a run, reports add the end of the path, as in `clamp (volume.ts)`. Two functions with the same name in one file are reported as `Duplicate function`.
 
 `--isolated` takes only the `.js`, `.mjs`, `.cjs` and `.jsx` files of the project. `rts build` takes only the `.rts` files.
 
