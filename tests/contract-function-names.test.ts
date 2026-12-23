@@ -191,6 +191,72 @@ export class D {
   await rejects('implies', [user(dependency('class implies {}'))]);
 });
 
+test('a global value takes the name in the contracts of an imported file', async () => {
+  const globals = fixture('declare function implies(a: boolean, b: boolean): boolean;', '.d.ts');
+  const load = (source: string) => './' + fixture(source).split(/[\\/]/).at(-1);
+  const invariant = (path: string) => `import { B } from '${path}';
+export class D {
+  /** @param {B} b
+   * @returns {number}
+   * @ensures result <= 5 */
+  n(b) { return b.x; }
+}`;
+  const helper = (path: string) => `import { h } from '${path}';
+export class D {
+  /** @type {number} */ x = 0;
+  /** @param {number} v
+   * @requires v <= 5
+   * @ensures Object.is(this.x, v) */
+  n(v) { this.x = h(v); return this; }
+}`;
+  const field = `/** @invariant implies(true, this.x <= 5) */
+export class B {
+  /** @type {number} */ x = 0;
+}`;
+  const files = [
+    invariant(load(field)),
+    helper(
+      load(`/** @param {number} v
+ * @returns {number}
+ * @requires implies(true, v <= 5) */
+export function h(v) { return v; }`),
+    ),
+  ];
+  for (const source of files) {
+    expect(await verified([fixture(source)])).toEqual(['D.n']);
+    for (const isolated of [true, false]) await rejects('implies', [fixture(source), globals], isolated);
+  }
+  // TypeScript reads the declaration beside a module, and the class checker reads the module.
+  const path = load(field);
+  writeFileSync(join(dir, path.replace('.js', '.d.ts')), 'export declare class B { x: number; }');
+  expect(await verified([fixture(invariant(path))], false)).toEqual(['D.n']);
+  await rejects('implies', [fixture(invariant(path)), globals], false);
+});
+
+test('no spelling of a call hides the name', async () => {
+  for (const [name, source] of [
+    ['uintRange', range],
+    ['old', sources.old!],
+  ] as const)
+    for (const call of [
+      `${name}\n * (`,
+      `${name}\n (`,
+      `${name} // note\n * (`,
+      `(${name})(`,
+      `${name}?.(`,
+      `${name} (`,
+      `\n * ${name}(`,
+    ])
+      for (const isolated of [true, false]) {
+        const text = `function ${name}() { return true; }\n` + source.replace(name + '(', () => call);
+        const checked = await verified([fixture(text)], isolated);
+        expect(
+          checked.filter((item) => item !== name),
+          call,
+        ).toEqual([]);
+      }
+});
+
 test('a global implies does not take the meaning of the native contract function', async () => {
   const native = fixture(
     'export function f(x: int): int ensures implies(x === 1, result === 1); { return x; }',

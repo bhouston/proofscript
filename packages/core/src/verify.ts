@@ -574,6 +574,8 @@ async function analyze(
   // Set for the pass that checks the classes of an ordinary run with the
   // isolated method checker. It maps generated .js paths to rewritten TypeScript classes.
   classes?: Map<string, { text: string }>,
+  // The global values of that run, whose declaration files this pass leaves out.
+  outer?: readonly ts.Identifier[],
 ): Promise<CompileReport> {
   const timeout = config.queryTimeoutMs;
   if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647))
@@ -594,7 +596,7 @@ async function analyze(
   const bundled = platformPacks(config.compilerOptions).flatMap(contractFiles);
   // The contracts of project declaration files, by path.
   const projectPacks = new Map<string, ts.SourceFile>();
-  const globals: ts.Identifier[] = [];
+  const globals = [...(outer ?? [])];
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
   for (const path of new Set(ambient.flatMap(contractFiles))) {
@@ -684,6 +686,7 @@ async function analyze(
         }
         return path.endsWith('.js') ? withNumericTypes(original, format) : original;
       }
+      for (const name of annotated.dependencyCalls ?? []) calls.add(name);
       annotations.set(path, annotated);
       parsed = annotated;
     }
@@ -970,6 +973,7 @@ async function analyze(
       { ...config, isolated: true, numericMode: config.numericMode === 'safe-integer' ? 'safe-integer' : 'float64' },
       { tape, tests: replay, pass, review, assumptions, evidence },
       generated,
+      globals,
     );
     // Report positions in the TypeScript source, not the generated JavaScript.
     const lines = new Map<string, ts.SourceFile>();
