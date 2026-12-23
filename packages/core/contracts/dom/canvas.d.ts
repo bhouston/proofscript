@@ -6,7 +6,7 @@ interface OffscreenCanvas {
 interface CanvasRenderingContext2D {
   readonly canvas: HTMLCanvasElement;
   /** @requires radius >= 0 */
-  arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise: boolean): void;
+  arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise?: boolean): void;
 
   /** @requires radius >= 0 */
   arcTo(x1: int, y1: int, x2: int, y2: int, radius: NonNegativeInteger): void;
@@ -20,7 +20,7 @@ interface CanvasRenderingContext2D {
     rotation: int,
     startAngle: int,
     endAngle: int,
-    counterclockwise: boolean,
+    counterclockwise?: boolean,
   ): void;
 
   moveTo(x: float64, y: float64): void;
@@ -28,8 +28,8 @@ interface CanvasRenderingContext2D {
   quadraticCurveTo(cpx: float64, cpy: float64, x: float64, y: float64): void;
   bezierCurveTo(cp1x: float64, cp1y: float64, cp2x: float64, cp2y: float64, x: float64, y: float64): void;
   rect(x: float64, y: float64, w: float64, h: float64): void;
-  /** @requires radii >= 0 */
-  roundRect(x: float64, y: float64, w: float64, h: float64, radii: float64): void;
+  /** @requires radii === undefined || radii >= 0 */
+  roundRect(x: float64, y: float64, w: float64, h: float64, radii?: float64): void;
   /** @requires true */
   closePath(): void;
   clearRect(x: float64, y: float64, w: float64, h: float64): void;
@@ -37,12 +37,12 @@ interface CanvasRenderingContext2D {
   strokeRect(x: float64, y: float64, w: float64, h: float64): void;
   /** @requires true */
   beginPath(): void;
-  /** @requires true */
-  fill(): void;
+  /** @requires fillRule === undefined || fillRule === 'nonzero' || fillRule === 'evenodd' */
+  fill(fillRule?: string): void;
   /** @requires true */
   stroke(): void;
-  /** @requires true */
-  clip(): void;
+  /** @requires fillRule === undefined || fillRule === 'nonzero' || fillRule === 'evenodd' */
+  clip(fillRule?: string): void;
   /** @requires true */
   save(): void;
   /** @requires true */
@@ -54,14 +54,15 @@ interface CanvasRenderingContext2D {
   rotate(angle: float64): void;
   transform(a: float64, b: float64, c: float64, d: float64, e: float64, f: float64): void;
   setTransform(a: float64, b: float64, c: float64, d: float64, e: float64, f: float64): void;
-  isPointInPath(x: float64, y: float64): boolean;
+  /** @requires fillRule === undefined || fillRule === 'nonzero' || fillRule === 'evenodd' */
+  isPointInPath(x: float64, y: float64, fillRule?: string): boolean;
   isPointInStroke(x: float64, y: float64): boolean;
 }
 
 interface OffscreenCanvasRenderingContext2D {
   readonly canvas: OffscreenCanvas;
   /** @requires radius >= 0 */
-  arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise: boolean): void;
+  arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise?: boolean): void;
 
   /** @requires radius >= 0 */
   arcTo(x1: int, y1: int, x2: int, y2: int, radius: NonNegativeInteger): void;
@@ -75,7 +76,7 @@ interface OffscreenCanvasRenderingContext2D {
     rotation: int,
     startAngle: int,
     endAngle: int,
-    counterclockwise: boolean,
+    counterclockwise?: boolean,
   ): void;
 
   moveTo(x: float64, y: float64): void;
@@ -83,8 +84,8 @@ interface OffscreenCanvasRenderingContext2D {
   quadraticCurveTo(cpx: float64, cpy: float64, x: float64, y: float64): void;
   bezierCurveTo(cp1x: float64, cp1y: float64, cp2x: float64, cp2y: float64, x: float64, y: float64): void;
   rect(x: float64, y: float64, w: float64, h: float64): void;
-  /** @requires radii >= 0 */
-  roundRect(x: float64, y: float64, w: float64, h: float64, radii: float64): void;
+  /** @requires radii === undefined || radii >= 0 */
+  roundRect(x: float64, y: float64, w: float64, h: float64, radii?: float64): void;
   /** @requires true */
   closePath(): void;
   clearRect(x: float64, y: float64, w: float64, h: float64): void;
@@ -92,12 +93,12 @@ interface OffscreenCanvasRenderingContext2D {
   strokeRect(x: float64, y: float64, w: float64, h: float64): void;
   /** @requires true */
   beginPath(): void;
-  /** @requires true */
-  fill(): void;
+  /** @requires fillRule === undefined || fillRule === 'nonzero' || fillRule === 'evenodd' */
+  fill(fillRule?: string): void;
   /** @requires true */
   stroke(): void;
-  /** @requires true */
-  clip(): void;
+  /** @requires fillRule === undefined || fillRule === 'nonzero' || fillRule === 'evenodd' */
+  clip(fillRule?: string): void;
   /** @requires true */
   save(): void;
   /** @requires true */
@@ -109,13 +110,14 @@ interface OffscreenCanvasRenderingContext2D {
   rotate(angle: float64): void;
   transform(a: float64, b: float64, c: float64, d: float64, e: float64, f: float64): void;
   setTransform(a: float64, b: float64, c: float64, d: float64, e: float64, f: float64): void;
-  isPointInPath(x: float64, y: float64): boolean;
+  /** @requires fillRule === undefined || fillRule === 'nonzero' || fillRule === 'evenodd' */
+  isPointInPath(x: float64, y: float64, fillRule?: string): boolean;
   isPointInStroke(x: float64, y: float64): boolean;
 }
 
 interface Path2D {
   /** @requires radius >= 0 */
-  arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise: boolean): void;
+  arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise?: boolean): void;
 
   /** @requires radius >= 0 */
   arcTo(x1: int, y1: int, x2: int, y2: int, radius: NonNegativeInteger): void;
@@ -129,7 +131,7 @@ interface Path2D {
     rotation: int,
     startAngle: int,
     endAngle: int,
-    counterclockwise: boolean,
+    counterclockwise?: boolean,
   ): void;
 
   moveTo(x: float64, y: float64): void;
@@ -137,8 +139,8 @@ interface Path2D {
   quadraticCurveTo(cpx: float64, cpy: float64, x: float64, y: float64): void;
   bezierCurveTo(cp1x: float64, cp1y: float64, cp2x: float64, cp2y: float64, x: float64, y: float64): void;
   rect(x: float64, y: float64, w: float64, h: float64): void;
-  /** @requires radii >= 0 */
-  roundRect(x: float64, y: float64, w: float64, h: float64, radii: float64): void;
+  /** @requires radii === undefined || radii >= 0 */
+  roundRect(x: float64, y: float64, w: float64, h: float64, radii?: float64): void;
   /** @requires true */
   closePath(): void;
 }
@@ -195,6 +197,27 @@ interface HTMLCanvasElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;

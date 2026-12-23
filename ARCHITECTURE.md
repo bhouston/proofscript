@@ -104,7 +104,7 @@ At a call, the caller must prove the callee's `requires` clauses and may then as
 
 - `unsat` on a violation: no permitted input causes it, within the model.
 - `sat` on a violation: the model is a counterexample. `display` prints its values.
-- `unknown`: the check fails with `Inconclusive solver result`. A timeout is never treated as a proof. The engine first retries some queries, sometimes with extra restrictions that can find a counterexample but cannot establish a proof.
+- `unknown`: the check fails with `Inconclusive solver result`. An exhausted limit is never treated as a proof. Each attempt has a deterministic resource limit from [solver-limits.ts](packages/core/src/solver-limits.ts) and a wall-clock backstop, and the message says which one was reached. The engine first retries some queries, sometimes with extra restrictions that can find a counterexample but cannot establish a proof.
 
 ### 6. Report
 
@@ -191,4 +191,4 @@ Vitest runs the files in [tests](tests) and [packages/three/tests](packages/thre
 | `self-*`, `core-contracts`, `core-certificate-contracts`       | Runtime behaviour and mutations of the `verified-*.js` helpers                    |
 | `packages/three/tests`                                         | Three.js reports and suggesters                                                   |
 
-Solver budgets are wall-clock time. On a busy machine a test can fail with `Inconclusive solver result` and pass when rerun alone ([#308](https://github.com/bhouston/rattlescript/issues/308)). Run single files while you work. CI also builds the examples, checks the helpers and the Three.js fork, and installs the packed packages in an empty project.
+Solver budgets count Z3's steps, so they do not depend on machine load. Vitest's test timeouts do. Run single files while you work. CI also builds the examples, checks the helpers and the Three.js fork, and installs the packed packages in an empty project.

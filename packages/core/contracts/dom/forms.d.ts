@@ -87,6 +87,35 @@ interface HTMLInputElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly form: HTMLElement | null;
+  readonly files: FileList | null;
+  readonly list: HTMLElement | null;
+  readonly labels: NodeList | null;
+  readonly selectionStart: uint32 | null;
+  readonly selectionEnd: uint32 | null;
+  readonly selectionDirection: string | null;
+  readonly popoverTargetElement: Element | null;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -170,6 +199,28 @@ interface HTMLTextAreaElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly form: HTMLElement | null;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -244,6 +295,28 @@ interface HTMLSelectElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly form: HTMLElement | null;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -308,6 +381,28 @@ interface HTMLOptionElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly form: HTMLElement | null;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -368,6 +463,27 @@ interface HTMLProgressElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -431,6 +547,27 @@ interface HTMLMeterElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;

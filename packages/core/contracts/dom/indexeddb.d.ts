@@ -14,6 +14,7 @@ interface IDBVersionChangeEvent {
   readonly composed: boolean;
   readonly isTrusted: boolean;
   readonly type: string;
+  readonly newVersion: NonNegativeInteger | null;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */

@@ -193,10 +193,10 @@ interface GPUSupportedLimits {
 interface GPUComputePassEncoder {
   /**
    * @requires x <= Uint16.MAX_VALUE
-   * @requires y <= Uint16.MAX_VALUE
-   * @requires z <= Uint16.MAX_VALUE
+   * @requires y === undefined || y <= Uint16.MAX_VALUE
+   * @requires z === undefined || z <= Uint16.MAX_VALUE
    */
-  dispatchWorkgroups(x: NonNegativeInteger, y: NonNegativeInteger, z: NonNegativeInteger): void;
+  dispatchWorkgroups(x: NonNegativeInteger, y?: NonNegativeInteger, z?: NonNegativeInteger): void;
 
   /** @requires true */
   end(): void;
@@ -226,31 +226,31 @@ interface GPURenderPassEncoder {
   /** @requires true */
   end(): void;
 
-  draw(vertexCount: uint32, instanceCount: uint32, firstVertex: uint32, firstInstance: uint32): void;
+  draw(vertexCount: uint32, instanceCount?: uint32, firstVertex?: uint32, firstInstance?: uint32): void;
 
   /**
-   * @requires Int32.MIN_VALUE <= baseVertex && baseVertex <= Int32.MAX_VALUE
+   * @requires baseVertex === undefined || (Int32.MIN_VALUE <= baseVertex && baseVertex <= Int32.MAX_VALUE)
    */
   drawIndexed(
     indexCount: uint32,
-    instanceCount: uint32,
-    firstIndex: uint32,
-    baseVertex: int,
-    firstInstance: uint32,
+    instanceCount?: uint32,
+    firstIndex?: uint32,
+    baseVertex?: int,
+    firstInstance?: uint32,
   ): void;
 }
 
 interface GPURenderBundleEncoder {
-  draw(vertexCount: uint32, instanceCount: uint32, firstVertex: uint32, firstInstance: uint32): void;
+  draw(vertexCount: uint32, instanceCount?: uint32, firstVertex?: uint32, firstInstance?: uint32): void;
 
   /**
-   * @requires Int32.MIN_VALUE <= baseVertex && baseVertex <= Int32.MAX_VALUE
+   * @requires baseVertex === undefined || (Int32.MIN_VALUE <= baseVertex && baseVertex <= Int32.MAX_VALUE)
    */
   drawIndexed(
     indexCount: uint32,
-    instanceCount: uint32,
-    firstIndex: uint32,
-    baseVertex: int,
-    firstInstance: uint32,
+    instanceCount?: uint32,
+    firstIndex?: uint32,
+    baseVertex?: int,
+    firstInstance?: uint32,
   ): void;
 }

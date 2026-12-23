@@ -104,7 +104,10 @@ const isolated = { isolated: true, numericMode: 'float64' } as const;
 test('isolated mode checks only annotated declarations and models stable numeric paths', async () => {
   const path = fixture(`import { ignored } from './missing.js';
 class Box {
-  constructor() { this.min = ignored(); }
+  constructor() {
+    /** @type {Vector} */
+    this.min = ignored();
+  }
   /** @param {Vector} p
    * @return {boolean}
    * @ensures !result || p.x >= this.min.x

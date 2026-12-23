@@ -1220,7 +1220,7 @@ export class Q {
     return this.size;
   }
 }`,
-    message: 'External methods are only supported in executable code',
+    message: 'Getter C.size is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'getter random twice',
@@ -1232,7 +1232,7 @@ export class Q {
     return this.size === this.size;
   }
 }`,
-    message: 'Postcondition failed',
+    message: 'Getter C.size is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'getter cond',
@@ -4811,6 +4811,35 @@ export function count(files) { return files.length; }`,
   const report = await verify([file], { isolated: true, compilerOptions: dom });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toBe('Shadowed library type FileList is unsupported in isolated mode');
+});
+
+test('an imported library name counts in types, code and contracts but not in prose', async () => {
+  const file = join(directory, 'library-uses.js');
+  writeFileSync(join(directory, 'uses-other.js'), 'export class FileList {}');
+  const run = async (type: string, clause: string, body: string) => {
+    writeFileSync(
+      file,
+      `import { FileList } from './uses-other.js';
+/** Takes a FileList.
+ * @param {${type}} n
+ * @returns {number}
+ * @ensures ${clause} */
+export function f(n) { ${body} }`,
+    );
+    return verify([file], { isolated: true, compilerOptions: dom });
+  };
+  expect((await run('number', 'result === 0', '// FileList\n return 0;')).verified).toEqual(['f']);
+  expect((await run('number', 'result === 0', '// FileList\n return 1;')).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+  for (const [type, clause, body] of [
+    ['typeof FileList', 'result === 0', 'return 0;'],
+    ['number', 'result === FileList.length', 'return 0;'],
+    ['number', 'result === 0', 'return FileList.length;'],
+  ] as const)
+    expect((await run(type, clause, body)).diagnostics[0]?.message).toBe(
+      'Shadowed library type FileList is unsupported in isolated mode',
+    );
 });
 
 test.each([

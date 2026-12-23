@@ -32,6 +32,7 @@ interface UIEvent {
   readonly composed: boolean;
   readonly isTrusted: boolean;
   readonly type: string;
+  readonly view: Window | null;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -71,6 +72,7 @@ interface MouseEvent {
   readonly composed: boolean;
   readonly isTrusted: boolean;
   readonly type: string;
+  readonly view: Window | null;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -124,6 +126,7 @@ interface PointerEvent {
   readonly isTrusted: boolean;
   readonly pointerType: string;
   readonly type: string;
+  readonly view: Window | null;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -171,6 +174,7 @@ interface WheelEvent {
   readonly composed: boolean;
   readonly isTrusted: boolean;
   readonly type: string;
+  readonly view: Window | null;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -208,6 +212,8 @@ interface DragEvent {
   readonly composed: boolean;
   readonly isTrusted: boolean;
   readonly type: string;
+  readonly view: Window | null;
+  readonly dataTransfer: DataTransfer | null;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -243,6 +249,7 @@ interface KeyboardEvent {
   readonly key: string;
   readonly code: string;
   readonly type: string;
+  readonly view: Window | null;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -268,6 +275,13 @@ interface Touch {
 
 interface TouchList {
   readonly length: uint32;
+}
+
+interface DataTransfer {
+  readonly dropEffect: string;
+  readonly effectAllowed: string;
+  readonly files: FileList;
+  readonly items: DataTransferItemList;
 }
 
 interface DataTransferItemList {

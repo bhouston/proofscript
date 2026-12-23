@@ -71,6 +71,21 @@ Each call rereads the sources and contract packs, checks types and rebuilds the 
 
 The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count. The `declarations` list names the declaration files that the check read, so that a watcher can follow them.
 
+## Limit the solver
+
+Every solver attempt has two limits. Reaching either one can make a check inconclusive, never verified, and the diagnostic says which one it was.
+
+| Option               | Default                                   | Unit                    | Depends on the machine |
+| -------------------- | ----------------------------------------- | ----------------------- | ---------------------- |
+| `queryResourceLimit` | 8,000,000, or 12,000,000 in isolated mode | Z3 resource units       | No                     |
+| `queryTimeoutMs`     | 60,000                                    | Wall-clock milliseconds | Yes                    |
+
+Use `queryResourceLimit` to give a hard query more work, or to fail faster. It applies to the main attempt at each query. Sampling and retries have fixed limits. Z3 counts a resource unit for each internal step, so checking the same files with the same options in a new process stops at the same point, however fast or busy the machine is. The count for a query can change if other files are checked first in the same process, if several checks run at the same time in one process, or with another Z3 version.
+
+`queryTimeoutMs` applies to every attempt and stops a solver that hangs. A low value makes the result depend on the machine.
+
+`onQuery` and `rts check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
+
 ## Inspect proof evidence and restrict trusted contracts
 
 ```sh
@@ -80,7 +95,7 @@ rts build --types node --approved-contracts es,node buffer.rts
 
 Use `verifyWithEvidence(paths, options)` from `@rattlescript/core` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
 
-For an `unsat` goal, inspect `support.used` to see which groups of assumptions suffice to prove it. These groups cover external return contracts, receiver field bounds, abstract reads, the growth contract and callee summaries. For example, a goal can depend on `Meter.sample` while another in the same function needs only the lower bound on `m.capacity`. The audit removes one group at a time and asks a separate solver whether the violation remains impossible. If `support.minimal` is true, removing any remaining group admits a violation. Other sufficient sets may exist. If a query is inconclusive or the audit reaches its time budget, the remaining set is conservative. Witnesses have no support report.
+For an `unsat` goal, inspect `support.used` to see which groups of assumptions suffice to prove it. These groups cover external return contracts, receiver field bounds, abstract reads, the growth contract and callee summaries. For example, a goal can depend on `Meter.sample` while another in the same function needs only the lower bound on `m.capacity`. The audit removes one group at a time and asks a separate solver whether the violation remains impossible. If `support.minimal` is true, removing any remaining group admits a violation. Other sufficient sets may exist. If a query is inconclusive or the audit reaches its limits, the remaining set is conservative. Witnesses have no support report.
 
 This audit uses the solver even for certified proofs. The certificate covers the original query. Entry requirements, path conditions and the semantics of primitives such as byte decoding remain fixed. An empty list therefore does not imply freedom from trusted code. The enclosing function's `trusted` declarations and `callees` still enumerate conservative transitive dependencies. A method's preconditions generate caller obligations. Its declared guarantees remain trusted even when the caller's goals have certificates.
 

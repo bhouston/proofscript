@@ -17,10 +17,8 @@ function fixture(text: string, ext = 'ts') {
 }
 const prelude =
   "import { ensures, requires } from '@rattlescript/core';\nimport type { int } from '@rattlescript/core';\n";
-// A generous budget keeps these semantic tests stable on a loaded machine.
-const budget = { queryTimeoutMs: 20_000 };
 async function check(body: string, numericMode?: 'safe-integer' | 'float64' | 'mixed') {
-  const report = await verify([fixture(prelude + body)], { ...budget, ...(numericMode && { numericMode }) });
+  const report = await verify([fixture(prelude + body)], { ...(numericMode && { numericMode }) });
   return {
     verified: report.verified,
     messages: report.diagnostics.map((d) => d.message),
@@ -73,7 +71,7 @@ test('the model agrees with Node on boundary and random integers and bigints', a
   };
   for (const n of ints) add('int', Object.is(n, -0) ? '-0' : String(n), String(n));
   for (const n of bigints) add('bigint', `${n}n`, String(n));
-  const report = await verify([fixture(prelude + lines.join('\n'))], budget);
+  const report = await verify([fixture(prelude + lines.join('\n'))]);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual(names.toSorted());
 }, 120_000);
@@ -173,7 +171,7 @@ test('checked exports convert integers at runtime', async () => {
 `,
     'rts',
   );
-  const { diagnostics, outputs } = await compile([file], { ...budget, checkedExports: true });
+  const { diagnostics, outputs } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);
   const module = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
   expect(module.label(42)).toBe('#42');
@@ -185,7 +183,7 @@ test('generated regression tests print String(n)', async () => {
   const file = fixture(
     prelude + `export function f(n: int): string { ensures((r: string) => r === String(n)); return '0'; }`,
   );
-  const { tests, diagnostics } = await verifyWithTests([file], join(dir, 'regression.test.mjs'), budget);
+  const { tests, diagnostics } = await verifyWithTests([file], join(dir, 'regression.test.mjs'));
   expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
   expect(tests).toContain('(result === String(');
 });

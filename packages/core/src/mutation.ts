@@ -61,6 +61,20 @@ function callsFunction(node: ts.Node): boolean {
   return !!ts.forEachChild(node, callsFunction);
 }
 
+// Evaluating the expression twice may give two values.
+function changesState(node: ts.Node): boolean {
+  return (
+    (ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) ||
+    ts.isPostfixUnaryExpression(node) ||
+    (ts.isPrefixUnaryExpression(node) &&
+      [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator)) ||
+    (ts.isCallExpression(node) && node.expression.getText() === 'Math.random') ||
+    !!ts.forEachChild(node, changesState)
+  );
+}
+
 const branchStatements = (node?: ts.Statement) => (!node ? [] : ts.isBlock(node) ? node.statements : [node]);
 
 function contract(tag: ts.JSDocTag) {
@@ -362,6 +376,7 @@ export function mutationSource(
       !ts.isReturnStatement(line) ||
       !line.expression ||
       callsFunction(line.expression) ||
+      changesState(line.expression) ||
       /[$\\]/.test(getter.getText()) ||
       ts.getJSDocTags(getter).some((t) => ['requires', 'numeric'].includes(t.tagName.text))
     )

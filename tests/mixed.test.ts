@@ -295,8 +295,7 @@ test('checks concise JSDoc numbers across arrays, calls, returns, and local writ
   `,
     'js',
   );
-  // Finding a binary64 value that changes on conversion to float32 can exceed the default budget under load.
-  const result = await verify([file], { queryTimeoutMs: 10000 });
+  const result = await verify([file]);
   expect(result.verified).toEqual(['sample', 'widen']);
   expect(result.diagnostics.map((d) => d.message)).toEqual([
     'Conversion to float32 loses precision. Use Math.fround',

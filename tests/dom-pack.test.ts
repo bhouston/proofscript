@@ -25,7 +25,13 @@ const libraries = loadLibraries(sources);
 const flag: Domain = { plain: 'boolean', integer: false, min: 0, max: 1, nan: false };
 const text: Domain = { ...flag, plain: 'string' };
 const fields = [...libraries].flatMap(([type, lib]) =>
-  [...lib.fields].map(([name, info]) => ({ type, name, id: type + '.' + name, ...domain(info) })),
+  [...lib.fields].map(([name, info]) => ({
+    type,
+    name,
+    id: type + '.' + name,
+    nullable: !!info.nullable,
+    ...domain(info),
+  })),
 );
 // The scalar and the object fields.
 const members = [...libraries].flatMap(([type, lib]) =>
@@ -109,21 +115,27 @@ const narrower: Record<string, string> = {
   'AnalyserNode.smoothingTimeConstant': audio + '#dom-analysernode-smoothingtimeconstant',
   'PannerNode.coneOuterGain': audio + '#dom-pannernode-coneoutergain',
 };
+for (const [type, groups] of Object.entries(webIdl))
+  if (groups['unsigned short']?.includes('nodeType'))
+    narrower[type + '.nodeType'] = 'https://dom.spec.whatwg.org/#dom-node-nodetype';
 
 test('each field allows every value of its Web IDL type, unless the specification rules some out', () => {
   const checked = new Set<string>();
   const tight: string[] = [];
   for (const [type, groups] of Object.entries(webIdl)) {
-    for (const [idl, names] of Object.entries(groups)) {
+    for (const [key, names] of Object.entries(groups)) {
+      const nullable = key.endsWith('?');
+      const idl = nullable ? key.slice(0, -1) : key;
       for (const name of names.split(' ')) {
         const id = type + '.' + name;
         if (libraries.has(idl)) {
-          expect(libraries.get(type)!.objects.get(name), id).toBe(idl);
+          expect(libraries.get(type)!.objects.get(name), id).toEqual({ type: idl, ...(nullable && { nullable }) });
           checked.add(id);
           continue;
         }
         const field = fields.find((f) => f.id === id);
         expect(field, id).toBeDefined();
+        expect(field!.nullable, id).toBe(nullable);
         checked.add(id);
         for (const part of idl.split(' / ')) {
           const value = Number(part.slice(1));
@@ -147,14 +159,16 @@ test('fields, constants and methods agree with the DOM types of TypeScript', () 
   const lines: string[] = [];
   let count = 0;
   for (const [type, lib] of libraries) {
-    for (const { name, min, max, integer, plain } of fields.filter((f) => f.type === type)) {
+    for (const { name, min, max, integer, plain, nullable } of fields.filter((f) => f.type === type)) {
       const result = plain ?? (integer && min === max ? min : 'number');
-      lines.push(`export const v${count++} = (x: ${type}): ${result} => x.${name};`);
+      lines.push(`export const v${count++} = (x: ${type}): ${result}${nullable ? ' | null' : ''} => x.${name};`);
     }
     for (const [name, target] of lib.objects)
-      lines.push(`export const v${count++} = (x: ${type}): ${target} => x.${name};`);
+      lines.push(
+        `export const v${count++} = (x: ${type}): ${target.type}${target.nullable ? ' | null' : ''} => x.${name};`,
+      );
     for (const [name, spec] of lib.external) {
-      const args = spec.params.map((p) => (p.sort === 'boolean' ? 'true' : p.sort === 'string' ? "'a'" : '1'));
+      const args = spec.params.map((p) => argument(p, '1'));
       const result = ['void', 'boolean', 'string'].includes(spec.sort) ? spec.sort : 'number';
       lines.push(`export const v${count++} = (x: ${type}): ${result} => x.${name}(${args.join(', ')});`);
     }
@@ -172,6 +186,12 @@ test('fields, constants and methods agree with the DOM types of TypeScript', () 
   expect(errors).toEqual([]);
   expect(count).toBeGreaterThan(800);
 });
+
+function argument({ name, sort }: { name: string; sort: string }, number: string) {
+  if (sort === 'boolean') return 'true';
+  if (sort === 'string') return name === 'fillRule' ? "'evenodd'" : "'a'";
+  return number;
+}
 
 // The strongest claim the declared domain supports, and one that is slightly too strong.
 function claims({ plain, integer, min, max, nan }: Domain, x: string) {
@@ -195,15 +215,23 @@ describe('field domains reach the caller', () => {
       for (const type of names) {
         const own = fields.filter((f) => f.type === type);
         // One conjunction covers the true claims of an interface.
-        const good = own.map((f) => '(' + claims(f, 'x.' + f.name)[0] + ')').join(' && ');
+        const or = (f: (typeof own)[number], i: number) =>
+          (f.nullable ? `x.${f.name} === null || ` : '') + claims(f, 'x.' + f.name)[i];
+        const good = own.map((f) => '(' + or(f, 0) + ')').join(' && ');
         if (good) {
           accepted.push('good' + type);
           code.push(`function good${type}(x: ${type}): boolean ensures result; { return ${good}; }`);
         }
-        // Any fact about one of the plain fields would prove this disjunction.
+        // Any fact about one of the fields would prove these disjunctions.
         const plain = own.filter((f) => f.plain);
-        const wrong = own.filter((f) => !f.plain).map((f) => claims(f, 'x.' + f.name)[1]!);
-        if (plain.length) wrong.push(plain.map((f) => claims(f, 'x.' + f.name)[1]).join(' || '));
+        const wrong = own.filter((f) => !f.plain).map((f) => or(f, 1));
+        if (plain.length) wrong.push(plain.map((f) => or(f, 1)).join(' || '));
+        const nullable = [
+          ...own.filter((f) => f.nullable).map((f) => f.name),
+          ...[...libraries.get(type)!.objects].flatMap(([name, target]) => (target.nullable ? [name] : [])),
+        ];
+        for (const op of nullable.length ? ['===', '!=='] : [])
+          wrong.push(nullable.map((name) => `x.${name} ${op} null`).join(' || '));
         for (const claim of wrong)
           code.push(`function bad${rejected++}(x: ${type}): boolean ensures result; { return ${claim}; }`);
       }
@@ -228,9 +256,7 @@ test('every method can be called, and its argument rules are enforced', { timeou
   for (const [type, lib] of libraries as Map<string, Library>) {
     for (const [method, spec] of lib.external) {
       const id = type + '_' + method;
-      const args = spec.params.map(
-        (p): string => ({ boolean: 'true', number: '0', string: "'a'" })[p.sort as string] ?? '0.5',
-      );
+      const args = spec.params.map((p) => argument(p, p.sort === 'number' ? '0' : '0.5'));
       const guard = preconditions[method] ? 'if (x.length === 0) return 0;' : '';
       accepted.push(id);
       code.push(`function ${id}(x: ${type}): int { ${guard} ${`x.${method}(${args.join(', ')});`} return 1; }`);
@@ -309,7 +335,7 @@ test('contracts hold for the classes that Node implements', () => {
         // Node leaves this browser-only field out.
         if (type === 'Navigator') continue;
         checked.push(type + '.' + name);
-        expect(object[name], type + '.' + name).toBeInstanceOf(globalThis[target as 'URLSearchParams']);
+        expect(object[name], type + '.' + name).toBeInstanceOf(globalThis[target.type as 'URLSearchParams']);
       }
       for (const [method, spec] of lib.external) {
         const before = fields.filter((f) => f.type === type).map((f) => object[f.name]);
@@ -371,7 +397,7 @@ const changes: Record<string, [types: RegExp, fields: string]> = {
   ],
 };
 const unchanging =
-  'cancelAnimationFrame cancelIdleCallback clearInterval clearTimeout clearWatch close disconnect now start end has ' +
+  'hasChildNodes cancelAnimationFrame cancelIdleCallback clearInterval clearTimeout clearWatch close disconnect now start end has ' +
   'hasAttribute hasAttributes hasFocus hasPointerCapture contains substringData getPropertyValue getPropertyPriority ' +
   'isPointInPath isPointInStroke arc arcTo beginPath bezierCurveTo clearRect clip closePath ellipse fill fillRect lineTo ' +
   'moveTo quadraticCurveTo rect resetTransform rotate roundRect save scale setTransform stroke strokeRect transform translate';
@@ -606,4 +632,80 @@ test('one parameter name has a type of its own in each file', async () => {
   expect(report.diagnostics.map((d) => [d.file, d.message])).toEqual(
     [first, second].map((file) => [file, 'Postcondition failed']),
   );
+});
+
+test('a Node parameter has the fields of any node', async () => {
+  const report = await check(`
+    export function kids(n: Node): int
+      ensures result === n.childNodes.length;
+    { return n.childNodes.length; }
+    export function depth(n: Node): int
+      ensures 0 <= result && result <= 2;
+      ensures (result === 0) === (n.parentNode === null);
+    { const parent = n.parentNode; if (parent === null) return 0; return parent.parentNode === null ? 1 : 2; }
+    export function text(n: Node): string
+      ensures n.nodeType !== 3 || result === (n.nodeValue ?? "");
+    { return n.nodeType === n.TEXT_NODE ? n.nodeValue ?? "" : ""; }
+    export function start(range: Range): boolean
+      ensures !result || range.startContainer.nodeType === 1;
+    { return range.startContainer.nodeType === range.startContainer.ELEMENT_NODE; }
+    export function siblings(e: HTMLElement): int
+    { const next = e.nextSibling; return next === null ? 0 : next.childNodes.length; }
+    function orphan(n: Node): int { return n.parentNode!.childNodes.length; }
+    function empty(n: Node): boolean ensures result === (n.childNodes.length > 0); { return n.hasChildNodes(); }
+    function first(n: Node): boolean ensures result; { return (n.firstChild === null) === (n.childNodes.length === 0); }
+    function same(a: Node, b: Node): boolean ensures result; { return a.nodeType === b.nodeType; }
+    function other(a: Node, b: Node): boolean ensures result; { return a.childNodes.length !== b.childNodes.length; }
+    function known(n: Node): boolean ensures result; { return n.nodeType === 1; }
+  `);
+  expect(report.verified).toEqual(['kids', 'depth', 'text', 'start', 'siblings']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'n.parentNode can be null',
+    ...Array(5).fill('Postcondition failed'),
+  ]);
+});
+
+test("a user's own Node keeps its meaning", async () => {
+  // The DOM type would prove the first claim and has no field named size.
+  const claims = `
+/** @ensures result >= 1 */
+export function kind(n: Node): number { return n.nodeType; }
+/** @ensures Object.is(result, n.size) */
+export function size(n: Node): number { return n.size; }`;
+  const type = 'interface Node { readonly nodeType: number; readonly size: number }';
+  const own = 'class Node { constructor(readonly nodeType: number, readonly size: number) {} }';
+  const file = join(dir, 'own.ts');
+  const lib = join(dir, 'node.ts');
+  const run = async (declaration: string, exported = '') => {
+    writeFileSync(file, declaration + claims);
+    writeFileSync(lib, 'export ' + exported);
+    return verify(exported ? [file, lib] : [file], { compilerOptions: dom });
+  };
+  for (const report of [await run(type), await run("import type { Node } from './node.js';", type)]) {
+    expect(report.verified).toEqual(['size']);
+    expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  }
+  // Functions cannot take an instance of a class, with or without the DOM type.
+  for (const report of [await run(own), await run("import { Node } from './node.js';", own)]) {
+    expect(report.verified).toEqual([]);
+    const found = report.diagnostics.map((d) => d.message);
+    expect(found.filter((message) => message.endsWith('string, found Node'))).toHaveLength(2);
+  }
+  const script = join(dir, 'own.js');
+  writeFileSync(
+    script,
+    `export class Node {
+  /** @param {number} nodeType @param {number} size */
+  constructor(nodeType, size) { this.nodeType = nodeType; this.size = size; }
+  /** @param {Node} n @returns {number}
+   * @ensures result >= 1 */
+  kind(n) { return n.nodeType; }
+  /** @param {Node} n @returns {number}
+   * @ensures Object.is(result, n.size) */
+  length(n) { return n.size; }
+}`,
+  );
+  const report = await verify([script], { compilerOptions: dom });
+  expect(report.verified).toEqual(['Node.length']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });

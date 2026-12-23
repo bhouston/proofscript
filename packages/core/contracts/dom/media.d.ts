@@ -66,6 +66,28 @@ interface HTMLImageElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly crossOrigin: string | null;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -165,6 +187,29 @@ interface HTMLVideoElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly error: MediaError | null;
+  readonly crossOrigin: string | null;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -262,6 +307,29 @@ interface HTMLMediaElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly error: MediaError | null;
+  readonly crossOrigin: string | null;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -358,6 +426,29 @@ interface HTMLAudioElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly error: MediaError | null;
+  readonly crossOrigin: string | null;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -451,6 +542,27 @@ interface HTMLTrackElement {
   readonly part: DOMTokenList;
   readonly children: HTMLCollection;
   readonly childNodes: NodeList;
+  readonly popover: string | null;
+  readonly offsetParent: Element | null;
+  readonly namespaceURI: string | null;
+  readonly prefix: string | null;
+  readonly shadowRoot: ShadowRoot | null;
+  readonly firstElementChild: Element | null;
+  readonly lastElementChild: Element | null;
+  readonly previousElementSibling: Element | null;
+  readonly nextElementSibling: Element | null;
+  readonly assignedSlot: HTMLElement | null;
+  readonly ownerDocument: Document | null;
+  readonly parentElement: Element | null;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;

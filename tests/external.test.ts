@@ -275,8 +275,7 @@ test('mixed functions retain integer method bounds and floating-point static res
     { return Math.sqrt(b.readUIntLE(i, 2)); }
   `,
   );
-  // Binary64 proof that can exceed the default per-query budget on a loaded CI runner (#214).
-  expect(await verify([file], { compilerOptions: node, queryTimeoutMs: 10000 })).toEqual({
+  expect(await verify([file], { compilerOptions: node })).toEqual({
     verified: ['rootOfValue'],
     diagnostics: [],
   });
@@ -284,7 +283,19 @@ test('mixed functions retain integer method bounds and floating-point static res
 
 test.each([
   ['read<T>(): number;', 'simple method signature'],
-  ['read(value?: number): number;', 'simple required scalar parameter'],
+  ['read(...value: number[]): number;', 'simple scalar parameter'],
+  [
+    '/** @ensures value !== undefined */\nread(value: number): number;',
+    'Expected an optional parameter before undefined',
+  ],
+  [
+    '/** @ensures this === undefined */\nread(value?: number): number;',
+    'Expected an optional parameter before undefined',
+  ],
+  [
+    'readonly text: string | null;\n/** @requires this.text.length > 0 */\nread(): number;',
+    'Unsupported expression in @requires: this.text',
+  ],
   ['read(result: number): number;', 'Reserved or duplicate parameter'],
   ['read(): symbol;', 'scalar or void return type'],
   ['/** @float64 @requires true */\nread(): number;', 'single @float64 marker'],
@@ -293,7 +304,7 @@ test.each([
   ['/** @ensures result?.length > 0 */\nread(): string;', 'Unsupported expression in @ensures: result?.length'],
   ['/** @ensures result.size > 0 */\nread(): string;', 'Unsupported expression in @ensures: result.size'],
 ])('rejects invalid contract pack signature %s', async (signature, message) => {
-  const method = signature.startsWith('/**') ? signature : '/** @requires true */\n' + signature;
+  const method = signature.includes('/**') ? signature : '/** @requires true */\n' + signature;
   const path = fixture('signature.d.ts', 'interface Meter {\n' + method + '\n}');
   expect(await packErrors(path)).toMatch(message);
 });

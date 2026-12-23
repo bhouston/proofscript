@@ -25,9 +25,9 @@ export interface Library {
   file: string;
   elements?: Range;
   intrinsics?: Set<string>;
-  fields: Map<string, { sort: Exclude<Sort, 'bigint'>; range?: Range; refinement?: string }>;
-  /** Fields that hold another library object, by the name of its interface. */
-  objects: Map<string, string>;
+  fields: Map<string, { sort: Exclude<Sort, 'bigint'>; range?: Range; refinement?: string; nullable?: true }>;
+  /** Fields that hold another library object, with the name of its interface. */
+  objects: Map<string, { type: string; nullable?: true }>;
   methods: Map<string, ReadMethod>;
   external: Map<string, ExternalMethod>;
 }
@@ -323,8 +323,17 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
           lib.intrinsics.add(key);
           continue;
         }
-        const alias = packType(member.type);
-        const plain = ts.isPropertySignature(member) && plainSorts.get(member.type?.kind);
+        // A field can add `| null` to its type.
+        const union = ts.isPropertySignature(member) && member.type && ts.isUnionTypeNode(member.type) && member.type;
+        const nullable =
+          union &&
+          union.types.length === 2 &&
+          ts.isLiteralTypeNode(union.types[1]!) &&
+          union.types[1].literal.kind === ts.SyntaxKind.NullKeyword &&
+          ({ nullable: true } as const);
+        const type = nullable ? union.types[0]! : member.type;
+        const alias = packType(type);
+        const plain = ts.isPropertySignature(member) && plainSorts.get(type?.kind);
         const sort = plain || numericSort(alias);
         if (sort && sort !== 'number') {
           if (
@@ -333,20 +342,18 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
             !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
           )
             reject(member, `Expected readonly ${plain || 'floating'} field without range tags`);
-          lib.fields.set(key, { sort, ...(alias && { refinement: alias }) });
+          lib.fields.set(key, { sort, ...(alias && { refinement: alias }), ...nullable });
           continue;
         }
         const target =
-          !alias && ts.isPropertySignature(member) && member.type && ts.isTypeReferenceNode(member.type)
-            ? member.type
-            : undefined;
-        if (target && interfaces.has(target.getText(source))) {
+          !alias && ts.isPropertySignature(member) && type && ts.isTypeReferenceNode(type) && type.getText(source);
+        if (target && interfaces.has(target)) {
           if (tags.length || !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword))
             reject(member, 'Expected readonly object field without range tags');
-          lib.objects.set(key, target.getText(source));
+          lib.objects.set(key, { type: target, ...nullable });
           continue;
         }
-        if (!alias && member.type?.kind !== ts.SyntaxKind.NumberKeyword)
+        if (!alias && type?.kind !== ts.SyntaxKind.NumberKeyword)
           reject(member, 'Expected a numeric, boolean, string or library object field, or a read method');
         const domain = integerDomain(alias);
         const rangeTag = tags.find((tag) => tag.tagName.text === 'range');
@@ -361,7 +368,12 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
         if (ts.isPropertySignature(member)) {
           if (tags.length !== rangeCount || !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword))
             reject(member, 'Expected readonly property with only @range');
-          lib.fields.set(key, { sort: 'number', range: { min, max }, ...(alias && { refinement: alias }) });
+          lib.fields.set(key, {
+            sort: 'number',
+            range: { min, max },
+            ...(alias && { refinement: alias }),
+            ...nullable,
+          });
         } else {
           const reads = tags.find((tag) => tag.tagName.text === 'reads')?.comment;
           const width = Number(reads);

@@ -99,7 +99,7 @@ integer range. Only use fields exposed by the target browser.
 draws one triangle. RattleScript checks signed 32-bit coordinates and nonnegative
 signed 32-bit sizes for `viewport` and `scissor`. For `drawArrays`, it checks
 the seven primitive modes and nonnegative signed 32-bit values for `first` and
-`count`. For `GPUComputePassEncoder.dispatchWorkgroups(x, y, z)`, supply all
+`count`. `GPUComputePassEncoder.dispatchWorkgroups(x, y, z)` takes one to
 three dimensions. The pack uses 0 through 65,535 per dimension, a portable
 subset of the [WebGPU limits](https://www.w3.org/TR/webgpu/#limits).
 
@@ -157,6 +157,7 @@ interface Sensor {
 - Use `int`, `NonNegativeInteger`, `uint8` or `uint32` for safe integer fields, indexed element results and integer reads. A narrower inclusive `@range min max` must fit the declared type. A plain `number` field or read still needs an explicit range. Use `readonly [index: number]: uint8` for byte elements with a nonnegative `length`, or specify `@elements min max` on the interface.
 - A `readonly` field of type `boolean` or `string` takes no tags. It can have any value of its type.
 - A `readonly` field can hold an object of another contract interface in the same file, in a bundled pack or in a contract file that is loaded earlier. Each path, such as `url.searchParams`, has its own inputs. Two paths or two parameters can hold the same object, and the checker assumes neither that they do nor that they do not.
+- Add `| null` to the type of a field that can be null. Compare the field with `null` before you use it, or give a default with `??`. `!` is an obligation: the checker proves that the value is not null. Tests such as `if (node.parentElement)` and `?.` are unsupported, as are fields that can be `undefined`.
 - In mixed mode, floating fields can use `float64`, `float32`, `FiniteNumber` or `NormalizedFloat`. The verifier assumes these domains on entry. Annotations never round, wrap or clamp values.
 - A reader also needs a nonnegative `length` field and a method with one
   required numeric offset and a numeric result. Put `@reads width` and any additional range on separate JSDoc lines as in [the Node pack](node/index.d.ts).
@@ -165,7 +166,7 @@ interface Sensor {
   For exact integer reads, add `@encoding le` or `@encoding be` with a width of 1, 2 or 4
   and the matching signed or unsigned range. DataView uses `@encoding view`.
   Encoded reads and indexed elements are also available in proof expressions.
-  A `const` can name a nested object, as in `const nodes = element.childNodes`. Comparing objects,
+  A `const` can name a nested object or a field that can be null, as in `const nodes = element.childNodes`. Comparing objects,
   `let` and forwarding an object to another function are unsupported.
 
 ### Specify allowed method arguments
@@ -202,9 +203,9 @@ export function remaining(reader: WindowReader, start: number): number
 Removing the caller's `requires` makes the check fail at `reader.span`.
 The verifier reports a counterexample when it finds one.
 
-- Use named, required numeric, `boolean`, `string` or `bigint` parameters. A numeric parameter type is a caller obligation. A result type is a trusted guarantee. Instance methods with explicit numeric types such as `setStencilReference(reference: uint32): void` can omit additional clauses. Otherwise put at least one clause on the method, one expression per JSDoc line. Overloads are unsupported.
+- Use named numeric, `boolean`, `string` or `bigint` parameters. A numeric parameter type is a caller obligation. An optional parameter, as in `end?: uint32`, is `undefined` when the caller omits it. Compare it with `undefined` before a clause uses it, as in `@requires end === undefined || end > 0`. A caller cannot pass `undefined` itself. A result type is a trusted guarantee. Instance methods with explicit numeric types such as `setStencilReference(reference: uint32): void` can omit additional clauses. Otherwise put at least one clause on the method, one expression per JSDoc line. Overloads are unsupported.
 - Refer to parameters by name, fields as `this.field`, and the return value as
-  `result` in postconditions. Scalar literals, arithmetic, comparisons, boolean
+  `result` in postconditions. Clauses cannot read a field that can be null. Scalar literals, arithmetic, comparisons, boolean
   operators and conditional expressions follow RattleScript's usual rules.
   A string has `.length` and can be compared with a string literal.
   Calls and indexing inside these clauses are unsupported.
