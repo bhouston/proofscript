@@ -18,7 +18,22 @@ import {
   type Typed,
 } from './scalar.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
-import { assertion, contract, executable, loopTest, type Mode, type Use } from './lowering.js';
+import {
+  assertion,
+  contract,
+  convert,
+  declaredFunction,
+  elementSort,
+  executable,
+  Lowering,
+  loopTest,
+  marker,
+  parameterName,
+  type Environment,
+  type Mode,
+  type Signature,
+  type Use,
+} from './lowering.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -32,7 +47,6 @@ import {
   importUse,
   inertArrowBinding,
   namedConstant,
-  resolveSymbol,
   typeImport,
   type CheckedFunction,
   type Constants,
@@ -67,23 +81,10 @@ import type {
   Stmt,
   StringMethod,
 } from './ir.js';
-import type { TrustedDeclaration } from './assumptions.js';
 import { platformFile, type Libraries, type Library } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import ts from 'typescript';
-
-// Recognize the local binding (including import aliases), never the spelling
-// of a call. A shadowing parameter called "requires" is not a contract.
-function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
-  if (!ts.isIdentifier(call.expression)) return;
-  const binding = checker.getSymbolAtLocation(call.expression)?.declarations?.[0];
-  if (!binding || !ts.isImportSpecifier(binding) || binding.isTypeOnly) return;
-  const clause = binding.parent.parent;
-  const source = clause.parent.moduleSpecifier;
-  if (clause.isTypeOnly || !ts.isStringLiteral(source) || source.text !== '@rattlescript/core') return;
-  return (binding.propertyName ?? binding.name).text;
-}
 
 const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
   (ts.isCallExpression(node) && !!marker(checker, node)) ||
@@ -103,31 +104,11 @@ function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeCheck
   );
 }
 
-function parameterName(param: ts.ParameterDeclaration, defaults = false) {
-  if (param.questionToken && !param.initializer && defaults)
-    fail(param, 'Optional parameters without a default are unsupported. Give the parameter a constant default');
-  if (
-    !ts.isIdentifier(param.name) ||
-    param.dotDotDotToken ||
-    param.questionToken ||
-    (param.initializer && !defaults) ||
-    param.modifiers?.length ||
-    param.name.text === 'this'
-  ) {
-    return fail(param, 'Only simple required parameters are supported');
-  }
-  return param.name;
-}
-
 function aliasing(operation: string) {
   return (
     operation +
     ' is supported only on a local array initialized with an array literal in this function. Parameters and other bindings may be aliased'
   );
-}
-
-function elementSort(sort: ArraySort): Sort {
-  return sort.slice(0, -2) as Sort;
 }
 
 // Supported String.prototype methods and the sorts of their arguments. The
@@ -148,28 +129,10 @@ function stringType(type: ts.Type): boolean {
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
 }
 
-// Signatures are keyed by the name that functionNames gives each function.
-export interface Signature {
-  policy: Policy;
-  returnsVoid: boolean;
-  // Set for a function of a package. Its declaration has a contract and no code.
-  trusted?: TrustedDeclaration;
-  preconditions: number;
-  declaration: CheckedFunction;
-  fn: Fn;
-  // Library parameters retain their original names here, even though the
-  // solver sees only the individual scalar fields.
-  objects: Libraries;
-}
-
 // A void entry point has a single internal completion value. It is
 // never visible to the source program or emitted into JavaScript.
 function complete(loc: Location): Stmt {
   return { kind: 'return', loc, expr: { kind: 'literal', loc, value: true } };
-}
-
-function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
-  return convertScalar(value, sort, node, fail);
 }
 
 // Admit a small syntactic subset whose runtime behaviour cannot depend on
@@ -239,81 +202,18 @@ function checkCallback(
   return { name: fn.name, loc, field };
 }
 
-function lowerBody(
-  signature: Signature,
-  signatures: Map<string, Signature>,
-  checker: ts.TypeChecker,
-  libs: Libraries,
-  constants: Constants,
-  functions: Map<ts.Declaration, string>,
-  predicates: Map<ts.Declaration, string>,
-  projected: boolean,
-) {
-  const { declaration, fn, objects, returnsVoid, policy } = signature;
-  const { mixed, floating: float64 } = policy;
-  checkArrayReads(declaration, checker, functions);
+function lowerBody(signature: Signature, environment: Environment) {
+  checkArrayReads(signature.declaration, environment.checker, environment.functions);
+  const lowering = new Lowering(signature, environment, expression, statement);
+  const { signatures, checker, libs, constants, functions, projected } = environment;
+  const { declaration, fn, objects, returnsVoid, policy, mixed, float64 } = lowering;
+  const { tails, quotients, ghosts, mutated, mutable, collections, fieldsRead, records, recordParams, guards } =
+    lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
-  // The update of each enclosing loop, innermost last, replayed before a continue.
-  const tails: Stmt[][] = [];
-  const identifiers = new Set<string>();
-  (function collectIdentifiers(node: ts.Node) {
-    if (ts.isIdentifier(node)) identifiers.add(node.text);
-    ts.forEachChild(node, collectIdentifiers);
-  })(declaration);
-  // Constants whose initializer divides two safe integers, with the divisor.
-  const quotients = new Map<ts.Symbol, Expr>();
-  function noteQuotient(name: ts.Identifier, { expr }: Typed) {
-    // Division converts each safe-integer operand to binary64.
-    if (expr.kind !== 'binary' || expr.op !== '/') return;
-    const { left, right } = expr;
-    const symbol = checker.getSymbolAtLocation(name);
-    if (symbol && left.kind === 'convert' && right.kind === 'convert') quotients.set(symbol, right.operand);
-  }
-  let callbackBinding = 0;
-  function freshCallbackBinding() {
-    let name: string;
-    do name = '__rts_callback_' + ++callbackBinding;
-    while (identifiers.has(name));
-    identifiers.add(name);
-    return name;
-  }
-  const ghosts = new Set<ts.Symbol>();
-  // Locals written by `x.push(...)` or `x[i] = e`. Such a local must be a
-  // fresh literal that never escapes, so its state can live in the environment.
-  const mutated = new Set<ts.Symbol>();
-  const mutable = new Set<string>();
-  const collections = new Set<string>();
-  (function scan(node: ts.Node) {
-    const target =
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === 'push'
-        ? node.expression.expression
-        : ts.isBinaryExpression(node) &&
-            node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-            node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-            ts.isElementAccessExpression(node.left)
-          ? node.left.expression
-          : undefined;
-    const binding = target && ts.isIdentifier(target) && checker.getSymbolAtLocation(target);
-    if (binding) mutated.add(binding);
-    ts.forEachChild(node, scan);
-  })(declaration);
-  // The library fields that the function or a method contract mentions.
-  const fieldsRead = new Set<string>();
-  // Record values cannot escape. Only a direct field read on a known binding
-  // can use one, including in the result parameter of a postcondition.
-  const records = new Map<ts.Symbol, NonNullable<Fn['fields']>>();
   function bindRecord(id: ts.Identifier, fields: NonNullable<Fn['fields']>) {
     const binding = checker.getSymbolAtLocation(id);
     if (!binding) fail(id, 'Unbound record');
     records.set(binding, fields);
-  }
-  // Record parameters are never values. A field path names one scalar input.
-  const recordParams = new Map<ts.Symbol, Shape[number]>();
-  for (const entry of fn.records ?? []) {
-    const param = declaration.parameters.find((p) => p.name.getText() === entry.name)!;
-    recordParams.set(checker.getSymbolAtLocation(param.name)!, entry);
   }
   function recordPath(node: ts.Expression): Shape[number] | undefined {
     if (ts.isIdentifier(node)) {
@@ -337,7 +237,7 @@ function lowerBody(
     // Every read through the path checks that it is not null.
     if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return objectPath(node.expression);
     if (ts.isIdentifier(node)) {
-      const name = irName(node);
+      const name = lowering.irName(node);
       return objects.has(name) ? name : undefined;
     }
     if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
@@ -354,12 +254,10 @@ function lowerBody(
       fn.params.push(...inputs);
       if (field.nullable) fn.params.push({ name: name + ' !== null', sort: 'boolean' });
       guards.set(name, [...guardOf(owner), ...(field.nullable ? [name + ' !== null'] : [])]);
-      refine(inputs);
+      lowering.refine(inputs);
     }
     return name;
   }
-  // The flags that must hold before a field of an object can be read.
-  const guards = new Map<string, string[]>();
   function guardOf(path: string) {
     const flags = guards.get(path) ?? [];
     for (const flag of flags) fieldsRead.add(flag);
@@ -369,7 +267,7 @@ function lowerBody(
   function fieldPath(node: ts.Expression): [owner: string, key: string] | undefined {
     if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return fieldPath(node.expression);
     if (ts.isIdentifier(node)) {
-      const name = irName(node);
+      const name = lowering.irName(node);
       const dot = name.lastIndexOf('.');
       return dot > 0 && !objects.has(name) ? [name.slice(0, dot), name.slice(dot + 1)] : undefined;
     }
@@ -403,88 +301,7 @@ function lowerBody(
     const hint = presence(node) ? '. Compare this one with null' : '';
     return fail(node, 'Whole library objects cannot be used as values' + hint);
   }
-  // Assume the numeric type of each input.
-  function refine(inputs: Param[]) {
-    for (const input of inputs) {
-      if (!input.refinement || input.range) continue;
-      const requirement = numericRefinement(input.refinement, input.name, fn.loc, false);
-      if (requirement) fn.requires.push(requirement);
-    }
-  }
-  function proofContext(mode: Mode) {
-    return !mode.loopTest && (mode.inContract || mode.inAssertion || fn.spec || fn.lemma);
-  }
-  // Scopes are keyed by IR name. `introduce` is the only way a source binding gets
-  // one, and `irName` the only way to look one up, so a name always means the
-  // binding TypeScript resolved. Globals, module bindings and locals that are
-  // not declared yet have no IR name and are never found in a scope.
-  // A binding that shadows an outer one gets a fresh name. The entry `#name` of a
-  // scope says that `name` is taken there.
-  // A const that names a library object has the path of the object as its IR name.
-  const names = new Map<ts.Symbol, string>();
-  let renamed = 0;
-  function introduce(id: ts.Identifier, scope: Scope, allowed = false, path?: string) {
-    let name = id.text;
-    // Projections move code between scopes by text, so a shadowed name there could mean another binding.
-    if (projected && !allowed && scope.has('#' + name)) fail(id, 'Shadowing is unsupported in isolated mode');
-    while (scope.has('#' + name)) name = id.text + '#' + ++renamed;
-    scope.set('#' + name, 'boolean');
-    // These describe a binding of the same name in a scope that has ended.
-    mutable.delete(name);
-    collections.delete(name);
-    names.set(checker.getSymbolAtLocation(id)!, path ?? name);
-    return name;
-  }
-  function irName(id: ts.Identifier) {
-    const binding = ts.isShorthandPropertyAssignment(id.parent)
-      ? checker.getShorthandAssignmentValueSymbol(id.parent)
-      : checker.getSymbolAtLocation(id);
-    return (binding && names.get(binding)) ?? '#unbound:' + id.text;
-  }
-  for (const parameter of declaration.parameters) introduce(parameterName(parameter, true), params);
-  // The function that a name means. A name that is not a checked function has none.
-  function signatureOf(node: ts.Node | undefined) {
-    const name =
-      node &&
-      (ts.isIdentifier(node)
-        ? declaredFunction(resolveSymbol(node, checker), functions)
-        : functions.get(node as ts.PropertyAccessExpression));
-    return name ? signatures.get(name) : undefined;
-  }
-
-  // A scalar refinement is a named predicate. Translate it into ordinary
-  // obligations so calls, local writes and returns all use the same solver.
-  function obligation(type: ts.TypeNode | undefined, name: string, at: ts.Node) {
-    const inner =
-      type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
-    const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
-    const numericType = numericAnnotationName(array ? array.elementType : type, checker);
-    if (numericType) {
-      const expr = numericRefinement(numericType, name, location(at), !!array);
-      if (expr) return { expr, refinement: array ? numericType + '[]' : numericType };
-    }
-    if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
-    const alias = resolveSymbol(type.typeName, checker)?.declarations?.[0];
-    if (!alias || !ts.isTypeAliasDeclaration(alias) || !refinement(alias.getSourceFile(), alias.name.text)) return;
-    if (fn.spec) fail(type, 'Specifications must use unrefined primitive types');
-    const loc = location(at);
-    const predicate = predicates.get(alias);
-    const target = predicate && signatures.get(predicate)?.fn.params[0]?.sort;
-    if (!target || isArray(target) || isCollection(target)) fail(type, 'Invalid refinement parameter');
-    const actual = declared(primitive(checker.getTypeAtLocation(type), type), type, checker, policy);
-    const input = convert({ sort: actual, expr: { kind: 'var', name, loc } }, target, type);
-    const expr: Expr = { kind: 'call', name: predicate, args: [input], loc };
-    return { expr, refinement: type.typeName.text };
-  }
-  function write(stmt: Stmt, type: ts.TypeNode | undefined, name: string, at: ts.Node): Stmt[] {
-    const check = obligation(type, name, at);
-    return check ? [stmt, { kind: 'assert', loc: location(at), ...check }] : [stmt];
-  }
-
-  function expected(node: ts.Expression, scope: Scope, mode: Mode, sort: Sort): Expr {
-    return convert(expression(node, scope, mode), sort, node);
-  }
-
+  for (const parameter of declaration.parameters) lowering.introduce(parameterName(parameter, true), params);
   function external(call: ts.CallExpression, scope: Scope, mode: Mode): ExternalCall | undefined {
     const access = call.expression;
     if (call.questionDotToken || !ts.isPropertyAccessExpression(access) || access.questionDotToken) return;
@@ -504,7 +321,7 @@ function lowerBody(
     if (call.typeArguments || call.arguments.length < required || call.arguments.length > spec.params.length)
       fail(call, 'Invalid argument count for ' + spec.name);
     for (const key of [...spec.fields].map((field) => receiver + '.' + field)) fieldsRead.add(key);
-    const args = call.arguments.map((arg, i) => expected(arg, scope, mode, spec.params[i]!.sort));
+    const args = call.arguments.map((arg, i) => lowering.expected(arg, scope, mode, spec.params[i]!.sort));
     return { kind: 'external', loc: location(call), receiver, spec, args, ...(path && { guard: guardOf(path) }) };
   }
 
@@ -531,7 +348,7 @@ function lowerBody(
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
       node.expression.text === 'String' &&
-      !signatureOf(node.expression)
+      !lowering.signatureOf(node.expression)
     ) {
       const [arg] = node.arguments;
       if (
@@ -569,7 +386,7 @@ function lowerBody(
       } catch (error) {
         fail(access.expression, (error as Error).message);
       }
-      const args = [expected(call.arguments[0]!, scope, mode, 'string')];
+      const args = [lowering.expected(call.arguments[0]!, scope, mode, 'string')];
       return { sort: 'boolean', expr: { kind: 'string', loc, method: 'test', regex, args } };
     }
     if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString' && !call.arguments.length)
@@ -589,8 +406,8 @@ function lowerBody(
     if (access.questionDotToken || call?.questionDotToken) fail(node, 'Optional chaining on strings is unsupported');
     if (ts.isElementAccessExpression(access)) {
       const args = [
-        expected(access.expression, scope, mode, 'string'),
-        expected(access.argumentExpression, scope, mode, 'number'),
+        lowering.expected(access.expression, scope, mode, 'string'),
+        lowering.expected(access.argumentExpression, scope, mode, 'number'),
       ];
       return { sort: 'string', expr: { kind: 'string', loc, method: 'index', args } };
     }
@@ -601,7 +418,7 @@ function lowerBody(
         kind: 'string',
         loc,
         method: 'length',
-        args: [expected(access.expression, scope, mode, 'string')],
+        args: [lowering.expected(access.expression, scope, mode, 'string')],
       });
     }
     const shape = Object.hasOwn(stringMethods, name) ? stringMethods[name as StringMethod] : undefined;
@@ -617,8 +434,8 @@ function lowerBody(
       )
         fail(replacement, 'String method replace needs a string literal replacement without $');
     }
-    const receiver = expected(access.expression, scope, mode, 'string');
-    const args = call.arguments.map((arg, i) => expected(arg, scope, mode, shape.args[i]!));
+    const receiver = lowering.expected(access.expression, scope, mode, 'string');
+    const args = call.arguments.map((arg, i) => lowering.expected(arg, scope, mode, shape.args[i]!));
     const expr: Expr = { kind: 'string', loc, method: name as StringMethod, args: [receiver, ...args] };
     return shape.result === 'number' ? integer(expr) : { sort: shape.result, expr };
   }
@@ -661,7 +478,7 @@ function lowerBody(
       if (ts.isReturnStatement(first) && first.expression) return expression(first.expression, scope, inner);
       if (ts.isBlock(first)) return lowerCallback([...first.statements, ...rest], locals);
       if (ts.isIfStatement(first)) {
-        const test = expected(first.expression, scope, inner, 'boolean');
+        const test = lowering.expected(first.expression, scope, inner, 'boolean');
         const yes = lowerCallback([first.thenStatement, ...rest], locals);
         const no = lowerCallback(first.elseStatement ? [first.elseStatement, ...rest] : rest, locals);
         const sort = yes.sort === no.sort ? yes.sort : numeric(yes.sort) && numeric(no.sort) ? 'float64' : undefined;
@@ -708,9 +525,9 @@ function lowerBody(
           }
           const symbol = checker.getSymbolAtLocation(d.name);
           if (!symbol) return fail(d, 'Unbound array callback local');
-          noteQuotient(d.name, value);
-          const name = freshCallbackBinding();
-          const check = obligation(annotation, name, d);
+          lowering.noteQuotient(d.name, value);
+          const name = lowering.freshCallbackBinding();
+          const check = lowering.obligation(annotation, name, d);
           const next = new Map(env).set(symbol, { sort: value.sort, expr: { kind: 'var', loc: location(d), name } });
           const result = bind(index + 1, next);
           const loc = location(d);
@@ -765,7 +582,7 @@ function lowerBody(
       );
     const body = arrow.body;
     const inner = new Map(scope);
-    const [element, position] = arrow.parameters.map((p) => introduce(parameterName(p), inner));
+    const [element, position] = arrow.parameters.map((p) => lowering.introduce(parameterName(p), inner));
     inner.set(element!, elementSort(sort));
     if (position) inner.set(position, 'number');
     const wanted = method === 'map' ? target : 'boolean';
@@ -814,7 +631,7 @@ function lowerBody(
       return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
     const init = expression(initial, scope, mode);
     const state = new Map(scope);
-    const [acc, element, position] = arrow.parameters.map((p) => introduce(parameterName(p), state));
+    const [acc, element, position] = arrow.parameters.map((p) => lowering.introduce(parameterName(p), state));
     state.set(acc!, init.sort);
     if (position) state.set(position, 'number');
     const callback: Mode = { ...mode, quantified: true, inCallback: true };
@@ -830,7 +647,7 @@ function lowerBody(
         if (!call || marker(checker, call) !== 'invariant') break;
         if (call.questionDotToken || call.arguments.length !== 1)
           return fail(annotation, 'Expected invariant with one argument');
-        invariants.push(expected(call.arguments[0]!, state, { ...callback, inContract: true }, 'boolean'));
+        invariants.push(lowering.expected(call.arguments[0]!, state, { ...callback, inContract: true }, 'boolean'));
         count++;
       }
       statements = arrow.body.statements.slice(count);
@@ -874,13 +691,13 @@ function lowerBody(
     while (ts.isParenthesizedExpression(node)) node = node.expression;
     const loc = location(node);
     let result: { sort: ArraySort; expr: Expr } | undefined;
-    const callee = ts.isCallExpression(node) ? signatureOf(node.expression) : undefined;
+    const callee = ts.isCallExpression(node) ? lowering.signatureOf(node.expression) : undefined;
     if (callee) {
       const sort = callee.fn.arrayResult;
       if (!sort) return;
       result = { sort, expr: expression(node, scope, mode, { array: true }).expr };
     } else if (ts.isIdentifier(node)) {
-      const name = irName(node);
+      const name = lowering.irName(node);
       const sort = scope.get(name);
       if (!isArray(sort)) return;
       if (mutable.has(name) && !returning)
@@ -904,7 +721,7 @@ function lowerBody(
       ts.isIdentifier(node.expression.expression) &&
       (node.expression.name.text === 'map' || node.expression.name.text === 'filter')
     ) {
-      const name = irName(node.expression.expression);
+      const name = lowering.irName(node.expression.expression);
       const method = node.expression.name.text;
       const sort = scope.get(name);
       if (!isArray(sort)) return;
@@ -941,7 +758,7 @@ function lowerBody(
       if (field && test) {
         const value = fieldValue(loc, field);
         if (ts.isNonNullExpression(inner)) return value;
-        const other = expected(inner.right, scope, mode, value.sort);
+        const other = lowering.expected(inner.right, scope, mode, value.sort);
         return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
       }
     }
@@ -994,7 +811,7 @@ function lowerBody(
       const callbackLocal = binding && mode.callbackLocals?.get(binding);
       if (callbackLocal) return callbackLocal;
       if (binding && mode.callbackDeclared?.has(binding)) fail(node, 'Callback local used before its declaration');
-      if (binding && ghosts.has(binding) && !proofContext(mode))
+      if (binding && ghosts.has(binding) && !lowering.proofContext(mode))
         fail(node, 'Ghost values cannot affect executable code');
       if (
         float64 &&
@@ -1005,7 +822,7 @@ function lowerBody(
           sort: 'float64',
           expr: { kind: 'literal', loc, floating: true, value: node.text === 'NaN' ? NaN : Infinity },
         };
-      const name = irName(node);
+      const name = lowering.irName(node);
       const sort = scope.get(name);
       if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
       if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
@@ -1020,7 +837,7 @@ function lowerBody(
     if (accessed) {
       const object = objects.get(accessed)!;
       if (ts.isElementAccessExpression(node) && object.elements) {
-        const offset = expected(node.argumentExpression, scope, mode, 'number');
+        const offset = lowering.expected(node.argumentExpression, scope, mode, 'number');
         return {
           sort: 'number',
           expr: {
@@ -1044,7 +861,7 @@ function lowerBody(
       !node.questionDotToken &&
       ts.isIdentifier(node.expression)
     ) {
-      const name = irName(node.expression);
+      const name = lowering.irName(node.expression);
       const spelling = node.expression.text;
       if (isCollection(scope.get(name))) {
         if (ts.isPropertyAccessExpression(node) && node.name.text === 'size')
@@ -1098,7 +915,7 @@ function lowerBody(
         if (node.name.text !== 'length') fail(node, 'Unsupported array property');
         return { sort: 'number', expr: { loc, kind: 'length', name } };
       }
-      const index = expected(node.argumentExpression, scope, mode, 'number');
+      const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
       return {
         sort: elementSort(sort),
         expr: { loc, kind: 'index', name, index },
@@ -1116,7 +933,7 @@ function lowerBody(
     ) {
       const receiver = node.expression.expression;
       const name = receiver.getText();
-      const bound = objectPath(receiver) ?? irName(receiver as ts.Identifier);
+      const bound = objectPath(receiver) ?? lowering.irName(receiver as ts.Identifier);
       const method = node.expression.name.text;
       const receiverSort = scope.get(bound);
       if (isCollection(receiverSort)) return collectionRead(node, scope, mode)!;
@@ -1129,18 +946,18 @@ function lowerBody(
       }
       // Specifications can refer to deterministic results. Executable calls still
       // go through the ES pack's domain obligation.
-      if (float64 && proofContext(mode) && name === 'Math' && (method === 'sqrt' || trigArity(method))) {
+      if (float64 && lowering.proofContext(mode) && name === 'Math' && (method === 'sqrt' || trigArity(method))) {
         if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
           fail(node, 'Expected the global Math object');
         if (node.arguments.length !== (trigArity(method) || 1)) fail(node, 'Incorrect arity for Math.' + method);
-        const args = node.arguments.map((arg) => expected(arg, scope, mode, 'float64'));
+        const args = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
         return { sort: 'float64', expr: { kind: 'math', loc, method, args } };
       }
       if (float64 && name === 'Object' && method === 'is') {
         if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
           fail(node, 'Expected the global Object object');
         if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
-        const [left, right] = node.arguments.map((arg) => expected(arg, scope, mode, 'float64'));
+        const [left, right] = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
         return { sort: 'boolean', expr: { kind: 'binary', op: 'is', loc, left, right } };
       }
       if (
@@ -1242,8 +1059,8 @@ function lowerBody(
         fail(node, 'Unmodeled library reads inside contracts are unsupported');
       if (node.arguments.length !== 1 && !(spec.littleEndian && node.arguments.length === 2))
         fail(node, 'Invalid argument count for ' + method);
-      const offset = expected(node.arguments[0]!, scope, mode, 'number');
-      const littleEndian = node.arguments[1] && expected(node.arguments[1], scope, mode, 'boolean');
+      const offset = lowering.expected(node.arguments[0]!, scope, mode, 'number');
+      const littleEndian = node.arguments[1] && lowering.expected(node.arguments[1], scope, mode, 'boolean');
       return {
         sort: 'number',
         expr: { loc, kind: 'read', name: bound, method, offset, littleEndian, spec, guard: guardOf(bound) },
@@ -1252,7 +1069,7 @@ function lowerBody(
     if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken) {
       const op = marker(checker, node);
       if (op && errorChecks.includes(op)) {
-        if (!float64 || !proofContext(mode)) fail(node, 'Expected a binary64 proof context');
+        if (!float64 || !lowering.proofContext(mode)) fail(node, 'Expected a binary64 proof context');
         const budget = node.arguments.at(-1);
         if (
           node.arguments.length !== (op === 'withinMidpoint' ? 4 : 3) ||
@@ -1262,12 +1079,12 @@ function lowerBody(
           (op === 'withinUlps' && !Number.isSafeInteger(Number(budget.text)))
         )
           fail(node, 'Expected explicit nonnegative finite literal tolerance (safe integer for ULP)');
-        const args = node.arguments.map((arg) => expected(arg, scope, mode, 'float64'));
+        const args = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
         return { sort: 'boolean', expr: { kind: 'math', loc, method: op, args } };
       }
       if (op === 'forall' || op === 'exists') {
         if (float64 && !mixed) fail(node, 'Quantifiers need integer bounds and are unsupported in float64 mode');
-        if (!proofContext(mode)) fail(node, 'Quantifiers are proof-only');
+        if (!lowering.proofContext(mode)) fail(node, 'Quantifiers are proof-only');
         const [lo, hi, predicate] = node.arguments;
         if (
           node.arguments.length !== 3 ||
@@ -1282,11 +1099,11 @@ function lowerBody(
         if (primitive(checker.getTypeAtLocation(param), param) !== 'number')
           fail(param, 'Expected a numeric quantifier index');
         const range = new Map(scope);
-        const index = introduce(param, range);
+        const index = lowering.introduce(param, range);
         const every: Mode = { ...mode, quantified: true };
-        const start = expected(lo, scope, every, 'number');
-        const upper = expected(hi, scope, every, 'number');
-        const body = expected(predicate.body, range.set(index, 'number'), every, 'boolean');
+        const start = lowering.expected(lo, scope, every, 'number');
+        const upper = lowering.expected(hi, scope, every, 'number');
+        const body = lowering.expected(predicate.body, range.set(index, 'number'), every, 'boolean');
         return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: index, lower: start, upper, body } };
       }
       if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0]) {
@@ -1299,20 +1116,20 @@ function lowerBody(
           )
             fail(node, 'Forward the unchanged callback context');
         }
-        if (proofContext(mode) || mode.loopTest || node.arguments.length !== (fn.callbackContext ? 2 : 1))
+        if (lowering.proofContext(mode) || mode.loopTest || node.arguments.length !== (fn.callbackContext ? 2 : 1))
           fail(node, 'Expected one bigint callback argument in executable code');
         return {
           sort: 'bigint',
-          expr: { kind: 'increase', loc, operand: expected(node.arguments[0], scope, mode, 'bigint') },
+          expr: { kind: 'increase', loc, operand: lowering.expected(node.arguments[0], scope, mode, 'bigint') },
         };
       }
-      const target = signatureOf(node.expression);
+      const target = lowering.signatureOf(node.expression);
       if (!target) return fail(node, 'Only direct calls to verified functions are supported');
       if (target.fn.lemma) {
         if (!use.lemma) fail(node, 'Call a lemma only as a standalone proof statement');
       } else if (target.returnsVoid) fail(node, 'Void functions cannot be used as values');
       else if (target.fn.spec) {
-        if (!proofContext(mode)) fail(node, 'Specification functions are proof-only');
+        if (!lowering.proofContext(mode)) fail(node, 'Specification functions are proof-only');
         if (
           fn.spec &&
           target.declaration.getSourceFile() === declaration.getSourceFile() &&
@@ -1339,7 +1156,7 @@ function lowerBody(
       )
         fail(node, 'Wrong argument count');
       const callback = target.fn.callback
-        ? checkCallback(node.arguments[0], signatureOf(node.arguments[0]), checker, generic)
+        ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)
         : undefined;
       if (generic) {
         const context = node.arguments[2];
@@ -1347,9 +1164,9 @@ function lowerBody(
         if (!value) fail(context, 'Expected a fresh record literal for the callback context');
         // The step was proved for every context. Erasure is safe only for
         // arguments with no calls, checks, side effects or partial arithmetic.
-        if (!ts.isBigIntLiteral(value) && !(ts.isIdentifier(value) && scope.get(irName(value)) === 'bigint'))
+        if (!ts.isBigIntLiteral(value) && !(ts.isIdentifier(value) && scope.get(lowering.irName(value)) === 'bigint'))
           fail(value, 'Expected a bigint literal or binding for the callback context');
-        expected(value, scope, mode, 'bigint');
+        lowering.expected(value, scope, mode, 'bigint');
       }
       const args = inputs.flatMap((input, i): Expr[] => {
         const arg = node.arguments[offset + i];
@@ -1357,23 +1174,24 @@ function lowerBody(
         if (shape) return recordArgument(arg!, shape.sort as Shape, scope, mode);
         // Defaults are closed scalars, so a record input is never omitted.
         const sort = target.fn.params.find((p) => p.name === input)!.sort;
-        if (!arg) return [expected(defaults[i]!, new Map(), mode, sort as Sort)];
+        if (!arg) return [lowering.expected(defaults[i]!, new Map(), mode, sort as Sort)];
         if (isCollection(sort)) {
-          if (!ts.isIdentifier(arg) || scope.get(irName(arg)) !== sort) fail(arg, `Expected a ${sort} binding`);
-          return [{ loc: location(arg), kind: 'var', name: irName(arg) }];
+          if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
+            fail(arg, `Expected a ${sort} binding`);
+          return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
         }
         if (isArray(sort)) {
-          if (!ts.isIdentifier(arg) || scope.get(irName(arg)) !== sort)
+          if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
             fail(arg, `Expected the name of a ${sort} array`);
           // The callee reads the current state. Only an array result could keep a reference to it.
-          if (mutable.has(irName(arg)) && target.fn.arrayResult)
+          if (mutable.has(lowering.irName(arg)) && target.fn.arrayResult)
             fail(
               arg,
               'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',
             );
-          return [{ loc: location(arg), kind: 'var', name: irName(arg) }];
+          return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
         }
-        return [expected(arg, scope, mode, sort)];
+        return [lowering.expected(arg, scope, mode, sort)];
       });
       if (target.fn.fields && !use.bind) fail(node, 'Bind a record call directly to a const');
       return {
@@ -1418,7 +1236,7 @@ function lowerBody(
       values.set(
         name,
         typeof field.sort === 'string'
-          ? [expected(value, scope, mode, field.sort)]
+          ? [lowering.expected(value, scope, mode, field.sort)]
           : recordArgument(value, field.sort, scope, mode),
       );
     }
@@ -1439,7 +1257,7 @@ function lowerBody(
   }
 
   function condition(node: ts.Expression, scope: Scope): Expr {
-    return expected(node, scope, loopTest, 'boolean');
+    return lowering.expected(node, scope, loopTest, 'boolean');
   }
 
   // Every loop form lowers to the same checked while. `head` runs after the
@@ -1467,7 +1285,7 @@ function lowerBody(
         decreases = measure(arg, scope);
         break;
       }
-      invariants.push(expected(arg, scope, contract, 'boolean'));
+      invariants.push(lowering.expected(arg, scope, contract, 'boolean'));
     }
     const annotations = invariants.length + (decreases ? 1 : 0);
     const first = statements[annotations];
@@ -1553,16 +1371,16 @@ function lowerBody(
       source = source.expression.expression;
     } else if (ts.isIdentifier(binding)) element = binding;
     else fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-    const array = ts.isIdentifier(source) ? scope.get(irName(source)) : undefined;
+    const array = ts.isIdentifier(source) ? scope.get(lowering.irName(source)) : undefined;
     if (!isArray(array) || !ts.isIdentifier(source))
       fail(
         node.expression,
         'for...of is only supported over a readonly array parameter or const array local. Strings, Maps, Sets and other iterables are unsupported',
       );
-    const name = irName(source);
+    const name = lowering.irName(source);
     const inner = new Map(scope);
-    const first = index && introduce(index, inner);
-    const item = introduce(element, inner);
+    const first = index && lowering.introduce(index, inner);
+    const item = lowering.introduce(element, inner);
     const k = first ?? item + '#index';
     const kLoc = index ? location(index) : loc;
     const at = location(element);
@@ -1619,10 +1437,10 @@ function lowerBody(
       return { loc, kind: 'return', expr: array.expr };
     }
     if (fn.fields) {
-      const fields = recordValues(value, fn.fields, (e, sort) => expected(e, scope, executable, sort), fail);
+      const fields = recordValues(value, fn.fields, (e, sort) => lowering.expected(e, scope, executable, sort), fail);
       return { loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields };
     }
-    return { loc, kind: 'return', expr: expected(value, scope, executable, fn.sort) };
+    return { loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) };
   }
 
   function statement(node: ts.Statement, scope: Scope): Stmt[] {
@@ -1652,7 +1470,7 @@ function lowerBody(
         {
           loc,
           kind: 'if',
-          test: expected(node.expression, scope, executable, 'boolean'),
+          test: lowering.expected(node.expression, scope, executable, 'boolean'),
           yes: branch(node.thenStatement, scope),
           else: node.elseStatement ? branch(node.elseStatement, scope) : [],
         },
@@ -1669,7 +1487,7 @@ function lowerBody(
     if (assigned) return assigned;
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
-      if (!call.questionDotToken && signatureOf(call.expression)?.fn.lemma) {
+      if (!call.questionDotToken && lowering.signatureOf(call.expression)?.fn.lemma) {
         const { expr } = expression(call, scope, contract, { lemma: true });
         return [{ kind: 'lemma', expr, loc }];
       }
@@ -1680,7 +1498,7 @@ function lowerBody(
       const method = external(call, scope, executable);
       if (method) return [method];
       if (!call.questionDotToken && marker(checker, call) === 'assert' && call.arguments.length === 1) {
-        const expr = expected(call.arguments[0]!, scope, assertion, 'boolean');
+        const expr = lowering.expected(call.arguments[0]!, scope, assertion, 'boolean');
         return [{ loc, kind: 'assert', expr }];
       }
     }
@@ -1699,7 +1517,7 @@ function lowerBody(
         const field = object || d.type || ts.getJSDocType(d) ? undefined : fieldPath(d.initializer);
         const path = object ?? (field && presence(d.initializer) && field.join('.'));
         if (path) {
-          introduce(d.name, scope, false, path);
+          lowering.introduce(d.name, scope, false, path);
           // The path itself can be null, but not the objects before it.
           const guard = guardOf(path.slice(0, path.lastIndexOf('.')));
           const checked = guard.length && input(location(d), guard.at(-1)!, guard);
@@ -1713,7 +1531,7 @@ function lowerBody(
           fail(d.name, 'Shadowing is supported only for scalar locals in isolated mode');
       };
       scalarOnly(!!outer && !isArray(outer) && !isCollection(outer));
-      const name = introduce(d.name, scope, true);
+      const name = lowering.introduce(d.name, scope, true);
       const symbol = checker.getSymbolAtLocation(d.name);
       if (symbol && mutated.has(symbol)) {
         scalarOnly(false);
@@ -1746,14 +1564,14 @@ function lowerBody(
         ? declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy)
         : initial.sort;
       const expr = convert(initial, sort, d);
-      if (flags === ts.NodeFlags.Const) noteQuotient(d.name, { sort, expr });
+      if (flags === ts.NodeFlags.Const) lowering.noteQuotient(d.name, { sort, expr });
       if (ghost) {
         const binding = checker.getSymbolAtLocation(d.name);
         if (!binding) fail(d, 'Unbound ghost local');
         ghosts.add(binding);
       }
       scope.set(name, sort);
-      return write(
+      return lowering.write(
         { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr },
         annotation,
         name,
@@ -1786,7 +1604,7 @@ function lowerBody(
   function collectionUpdate(call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
     const callee = call.expression;
     if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
-    const name = irName(callee.expression);
+    const name = lowering.irName(callee.expression);
     const sort = scope.get(name);
     if (!isCollection(sort)) return;
     const method = callee.name.text;
@@ -1806,8 +1624,8 @@ function lowerBody(
       loc,
       name,
       method: method as 'set',
-      ...(k && { key: expected(k, scope, executable, key) }),
-      ...(v && { value: expected(v, scope, executable, value!) }),
+      ...(k && { key: lowering.expected(k, scope, executable, key) }),
+      ...(v && { value: lowering.expected(v, scope, executable, value!) }),
     };
     return [{ loc, kind: 'assign', name, expr }];
   }
@@ -1816,9 +1634,9 @@ function lowerBody(
   function collectionRead(node: ts.Expression, scope: Scope, mode: Mode, fallback?: ts.Expression): Typed | undefined {
     const callee = ts.isCallExpression(node) ? node.expression : node;
     const receiver = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
-    const sort = ts.isIdentifier(receiver) ? scope.get(irName(receiver)) : undefined;
+    const sort = ts.isIdentifier(receiver) ? scope.get(lowering.irName(receiver)) : undefined;
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(callee) || !isCollection(sort)) return;
-    const name = irName(receiver as ts.Identifier);
+    const name = lowering.irName(receiver as ts.Identifier);
     const method = callee.name.text;
     const { key, value } = collectionParts(sort);
     const loc = location(node);
@@ -1833,7 +1651,7 @@ function lowerBody(
       );
     if (node.questionDotToken || callee.questionDotToken || node.arguments.length !== 1)
       fail(node, `Expected ${name}.${method}(key)`);
-    const k = expected(node.arguments[0]!, scope, mode, key);
+    const k = lowering.expected(node.arguments[0]!, scope, mode, key);
     if (method === 'has') return { sort: 'boolean', expr: { kind: 'has', loc, name, key: k } };
     if (fallback === undefined)
       fail(
@@ -1845,7 +1663,7 @@ function lowerBody(
       loc,
       name,
       key: k,
-      ...(fallback && { fallback: expected(fallback, scope, mode, value!) }),
+      ...(fallback && { fallback: lowering.expected(fallback, scope, mode, value!) }),
     };
     return { sort: value!, expr };
   }
@@ -1883,7 +1701,7 @@ function lowerBody(
     const callee = call.expression;
     if (!ts.isPropertyAccessExpression(callee)) return;
     const receiver = callee.expression;
-    const name = ts.isIdentifier(receiver) ? irName(receiver) : '';
+    const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
     if (objects.has(name)) return;
     if (callee.name.text !== 'push') {
       if (isArray(scope.get(name)))
@@ -1894,7 +1712,7 @@ function lowerBody(
     const sort = scope.get(name) as ArraySort;
     const values = call.arguments.map((arg) => {
       if (ts.isSpreadElement(arg)) fail(arg, 'Spread arguments to push are unsupported');
-      return expected(arg, scope, executable, elementSort(sort));
+      return lowering.expected(arg, scope, executable, elementSort(sort));
     });
     const loc = location(call);
     return [{ loc, kind: 'assign', name, expr: { kind: 'push', loc, name, values } }];
@@ -1917,18 +1735,18 @@ function lowerBody(
     const left = assignment ? assignment.left : step!.operand;
     if (ts.isElementAccessExpression(left)) {
       const receiver = left.expression;
-      const name = ts.isIdentifier(receiver) ? irName(receiver) : '';
+      const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
       if (!mutable.has(name)) fail(left, aliasing('Index assignment'));
       if (assignment?.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
         fail(update, 'Only r[i] = e is supported on a local array. Write r[i] = r[i] + e instead');
       const sort = scope.get(name) as ArraySort;
-      const index = expected(left.argumentExpression, scope, executable, 'number');
-      const value = expected(assignment.right, scope, executable, elementSort(sort));
+      const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
+      const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
       return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value } }];
     }
     if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals and parameters');
     const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
-    const name = irName(left);
+    const name = lowering.irName(left);
     const sort = scope.get(name);
     if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
     if (isCollection(sort)) fail(left, 'A Map or Set cannot be reassigned. Use its update methods');
@@ -1945,7 +1763,7 @@ function lowerBody(
       fail(left, 'Assignment only supported for let locals and parameters');
     let expr: Expr;
     if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-      expr = expected(assignment.right, scope, executable, sort);
+      expr = lowering.expected(assignment.right, scope, executable, sort);
     else {
       // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
       const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator)!;
@@ -1986,13 +1804,13 @@ function lowerBody(
         message: `Conversion to int requires a safe integer. ${left.text} was inferred as an integer because it starts at ${binding.initializer.getText()}. To let it hold any number, write ${line}`,
       };
     }
-    return write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
+    return lowering.write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
   }
 
-  refine(fn.params);
+  lowering.refine(fn.params);
   for (const parameter of declaration.parameters) {
     const name = parameterName(parameter, true).text;
-    const required = obligation(parameter.type ?? ts.getJSDocType(parameter), name, parameter);
+    const required = lowering.obligation(parameter.type ?? ts.getJSDocType(parameter), name, parameter);
     if (required) {
       fn.requires.push(required.expr);
       const input = fn.params.find((p) => p.name === name);
@@ -2000,7 +1818,7 @@ function lowerBody(
     }
   }
   const resultName = '#return';
-  const guarantee = obligation(
+  const guarantee = lowering.obligation(
     declaration.type ?? ts.getJSDocReturnType(declaration),
     resultName,
     declaration.type ?? declaration,
@@ -2030,12 +1848,12 @@ function lowerBody(
   for (const [i, parameter] of declaration.parameters.entries())
     if (parameter.initializer)
       fn.body.push(
-        ...write(
+        ...lowering.write(
           {
             loc: location(parameter.initializer),
             kind: 'const',
             name: '#default:' + i,
-            expr: expected(
+            expr: lowering.expected(
               parameter.initializer,
               new Map(),
               contract,
@@ -2063,7 +1881,7 @@ function lowerBody(
         const arg = call.arguments[0]!;
         if (kind === 'requires') {
           signature.preconditions++;
-          fn.requires.push(expected(arg, params, contract, 'boolean'));
+          fn.requires.push(lowering.expected(arg, params, contract, 'boolean'));
         } else if (kind === 'decreases') {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
           fn.decreases = measure(arg, params);
@@ -2083,7 +1901,7 @@ function lowerBody(
           const generated = call.expression.getText().startsWith('__rattlescript_');
           if (generated && params.has('#' + parameterName(param).text)) fail(param, 'Result cannot shadow a parameter');
           const inner = new Map(params);
-          const result = introduce(parameterName(param), inner);
+          const result = lowering.introduce(parameterName(param), inner);
           if (fn.fields) bindRecord(parameterName(param), fn.fields);
           const resultType = checker.getTypeAtLocation(param);
           // An unannotated callback can infer unknown. Its value here always
@@ -2098,7 +1916,7 @@ function lowerBody(
             fail(param, 'Result type does not match function return type');
           fn.ensures.push({
             result,
-            expr: expected(
+            expr: lowering.expected(
               arg.body,
               fn.lemma || fn.fields ? inner : inner.set(result, fn.arrayResult ?? fn.sort),
               contract,
@@ -2141,12 +1959,6 @@ const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'floa
 function foreign(node: ts.Declaration, libs: Libraries) {
   const source = node.getSourceFile();
   return !platformFile(source) && ![...libs.values()].some((lib) => lib.file === source.fileName);
-}
-
-function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<ts.Declaration, string>) {
-  const found = symbol?.declarations?.flatMap((d) => functions.get(d) ?? []);
-  // Scripts share one scope, so a name can have a function in each. Which one runs depends on their order.
-  return found?.length === 1 ? found[0] : undefined;
 }
 
 export function lower(
@@ -2545,6 +2357,7 @@ export function lower(
         fail(node, (e as Error).message);
       }
     });
+  const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
   for (const entry of signatures.values()) {
     // An import that the function uses was already rejected.
     if (unsupported.has(entry.fn.name)) continue;
@@ -2558,7 +2371,7 @@ export function lower(
       // In TypeScript code the type annotations decide, not the JSDoc types.
       const lost = javascriptFile.test(entry.declaration.getSourceFile().fileName) && lostType(entry.declaration);
       if (lost) fail(lost.node, lost.message);
-      lowerBody(entry, signatures, checker, libs, constants, names, predicates, projected);
+      lowerBody(entry, environment);
     }, externals.get(entry.declaration));
   }
   if (sources[0] && !signatures.size && !diagnostics.length && !classes)
