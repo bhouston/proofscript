@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -51,6 +51,8 @@ function contracts(functions: Fn[]) {
       if (e.kind === 'unary')
         return { ...constant, value: constant.floating && !constant.value ? '-0' : -constant.value };
     }
+    const one = e.op === '*' && (e.right as { floating?: boolean; value?: unknown });
+    if (one && one.floating && one.value === 1) return normal(e.left, env);
     if (typeof e.regex === 'string')
       return { ...e, loc: undefined, args: normal(e.args, env), regex: e.regex.replaceAll('\\/', '/') };
     const inner = new Map(env);
@@ -262,6 +264,18 @@ spec function bounded(ys: readonly bigint[], n: int): boolean {
     expect(declarations).toContain('(i_) =>');
   });
 
+  test('integer arguments of a binary64 specification', async () => {
+    const { declarations } = await same(
+      f(
+        '  requires i > 0 && i < 9;\n  requires near(i + 1, 2) && near(x, i);',
+        'i: int, x: float64): float64',
+        'x',
+        'spec function near(y: float64, z: float64): boolean { return y < z || y >= z; }',
+      ),
+    );
+    expect(declarations).toContain('@requires (((i + 1) * 1.0) < (2.0) || ((i + 1) * 1.0) >= (2.0))');
+  });
+
   test('numeric types of parameters, records and results', async () => {
     const source = `/** A sample. */
 export interface Sample {
@@ -403,6 +417,18 @@ export `);
     expect(javascript).not.toMatch(/assert|why|@requires true/);
     // Without a clause a caller could not use it. The build has proved that it needs nothing.
     expect(declarations).toContain(' * @requires true\n */\nexport declare function plain');
+  });
+
+  test('joins several comments and keeps a type parameter that is documented', async () => {
+    const step = readFileSync('examples/native/growing-step.rts', 'utf8');
+    const { javascript } = await native(
+      step.replace(
+        'function twiceWith',
+        '/** Calls twice. */\n/**\n * @template T the context\n * @param n the start\n */\nfunction twiceWith',
+      ),
+    );
+    expect(javascript).toContain(' * Calls twice.\n * @template T the context\n * @param {bigint} n the start\n');
+    expect(javascript.match(/@template/g)).toHaveLength(1);
   });
 
   test('a package function and type in a native module', async () => {

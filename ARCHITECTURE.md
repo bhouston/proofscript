@@ -67,7 +67,7 @@ Two other rewriters produce the same `Parsed` shape. `parse` in [syntax.ts](pack
 
 ### 2. Type check
 
-`analyze` serves the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error. Files connected by relative imports are checked together as a group. The host also gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
+`analyze` serves the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error. Files connected by relative imports or by path aliases to source are checked together as a group. The host also gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
 
 ### 3. Lower to the intermediate representation
 
@@ -165,7 +165,7 @@ Add a program that verifies, a wrong program that must fail, and a neighbouring 
 
 1. Edit the file for the area in `packages/core/contracts/<pack>/`. A new file needs a line in the pack's `index.d.ts`. Fields, ranges, reads and methods with `@requires` and `@ensures` need no TypeScript changes. The [pack guide](packages/core/contracts/README.md) describes the format, and `loadLibraries` in `library.ts` rejects declarations it cannot model.
 2. An `@intrinsic` has its meaning in the verifier. Extend `validIntrinsic` in `library.ts`, the lowering in `frontend.ts` and the model in `engine.ts` or `float64.ts`.
-3. A new bundled pack needs its name in `contractPath` in `library.ts` and a rule in `platformPacks` in `project.ts` that says which `lib` or `types` selects it. A project can also have contracts in its own `.d.ts` files, which need none of this. A pack can span several files: its `index.d.ts` lists them with `/// <reference path="..." />`, as TypeScript's own libraries do.
+3. A new bundled pack needs its name in `approvals` in `library.ts` and a rule in `platformPacks` in `project.ts` that says which `lib` or `types` selects it. A project can also have contracts in its own `.d.ts` files, which need none of this. A pack can span several files: its `index.d.ts` lists them with `/// <reference path="..." />`, as TypeScript's own libraries do.
 4. Link the upstream specification. Test boundary values and a call that must be rejected, and compare with the real API in Node when you can. See `es-coverage`, `node-coverage` and `dom-coverage` in [tests](tests).
 
 ### Add or improve a diagnostic

@@ -152,7 +152,7 @@ export function parts(n: bigint): bigint { ensures((r: bigint) => r === n); cons
 
   test('reads a plain number as any number in every mode of the run', async () => {
     const files = {
-      'acme/index.d.ts': '/** @ensures result <= x */\nexport declare function low(x: number): number;',
+      'acme/index.d.ts': '/** @ensures result >= 0 */\nexport declare function low(x: number): number;',
       'main.ts': `import { low } from 'acme';
 import type { int } from '@rattlescript/core';
 export function f(x: int): int { return low(x); }`,
@@ -297,6 +297,7 @@ describe('unreadable contracts are errors', () => {
     ['', 'it has no contract'],
     ['Just text. @param {bigint} x a number', 'it has no contract'],
     ['@decreases x', 'it has no contract'],
+    ['@license MIT', 'it has no contract'],
     ['@require x > 0n\n * @ensures true', 'Did you mean @requires'],
     ['@Requires x > 0n\n * @ensures true', 'Did you mean @requires'],
     ['@requires x > 0n and more', 'Expected one expression'],
@@ -336,6 +337,7 @@ describe('unreadable contracts are errors', () => {
   });
   test('a declaration that does not parse', async () => {
     expect(await run(typed('@ensures true') + '\nexport declare function (')).toContain('TS');
+    expect(await run(typed('@ensures true') + '\n}')).toContain('TS1128');
   });
   test('numeric types that disagree, hide in an alias or sit in another comment', async () => {
     const number = async (doc: string, signature: string, extra = '') => {
@@ -365,6 +367,7 @@ describe('unreadable contracts are errors', () => {
     ],
     ['comes after it', '\nreadonly n: number; /** @type {int} */\n', "not assignable to type 'never'"],
     ['fits', '\n/** @type {int} */\nreadonly n: number', 'Conversion to int'],
+    ['repeats its type', '\n/** @type {int} */\nreadonly n: int', 'Conversion to int'],
   ])('a record field whose tag %s', async (_, field, message) => {
     const { verified, messages } = await check({
       'acme/index.d.ts': `export interface R {${field} }\n/** @ensures true */\nexport declare function g(r: R): bigint;`,
@@ -441,6 +444,21 @@ describe('unsupported declarations', () => {
     expect(verified).toEqual(['ok']);
     expect(messages[0]).toContain(message);
     expect(messages[0]).toMatch(/^Cannot use half from 'acme': .*index\.d\.ts:\d+\)$/s);
+  });
+
+  test('a proof callback in an ambient module', async () => {
+    const { verified, messages } = await check({
+      'a.d.ts': `declare module 'zeta' {
+import type { IncreasingBigInt } from '@rattlescript/core';
+/** @ensures true */
+function half(step: IncreasingBigInt): bigint; }`,
+      'main.ts': `/// <reference path="./a.d.ts" />
+import { half } from 'zeta';
+function next(x: bigint): bigint { return x + 1n; }
+export function f(): bigint { return half(next); }`,
+    });
+    expect(verified).not.toContain('f');
+    expect(messages[0]).toContain('must be the first parameter of a private');
   });
 
   test('types other than readonly records', async () => {
@@ -538,6 +556,8 @@ describe('a contract on checked code is never trusted', () => {
       'Expected a .ts or .js implementation file',
     );
     await rejected({ 'next.d.ts': lie, 'main.ts': main('./next.d.ts') }, 'Expected a .ts or .js implementation file');
+    const absolute = join(project({ 'next.js': js, 'next.d.ts': lie }), 'next.js');
+    await rejected({ 'main.ts': main(absolute) }, 'packages and relative imports are supported');
     const files = { 'acme/index.js': js, 'acme/index.d.ts': lie, 'main.ts': main('acme') };
     expect((await check(files)).verified).toEqual(['f']);
     const both = ['main.ts', 'node_modules/acme/index.js'];
@@ -576,6 +596,19 @@ describe('a contract on checked code is never trusted', () => {
     const both = await verify([join(built, 'app/main.ts'), join(built, 'lib/src/index.ts')]);
     expect(both.verified).toEqual([]);
     expect(both.diagnostics.map((d) => d.message).join('\n')).toContain('this is the package being checked');
+  });
+  test('a native file that is a link into the package', async () => {
+    const dir = project({
+      'app/package.json': '{"name":"app"}',
+      'app/node_modules/lib/package.json': '{"types":"./index.d.ts"}',
+      'app/node_modules/lib/index.d.ts': lie,
+      'app/node_modules/lib/main.rts':
+        "import { next } from 'lib';\nexport function f(x: bigint): bigint\n  ensures result > x;\n{ return next(x); }",
+    });
+    symlinkSync(join(dir, 'app/node_modules/lib/main.rts'), join(dir, 'app/main.rts'));
+    const { verified, diagnostics } = await verify([join(dir, 'app/main.rts')]);
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message).join()).toContain('belongs to a package being checked');
   });
   test('a merged or augmented declaration', async () => {
     const augment = (body: string) => `import 'acme';\ndeclare module 'acme' { ${body} }`;

@@ -248,6 +248,10 @@ declare module 'acme' {
     expect((await check({ ...files, 'types/all.d.ts': sensor() + ambient() })).messages).toEqual([
       expect.stringContaining('is not part of the check'),
     ]);
+    const global = `export {};\ndeclare global {\n${sensor()}}\n`;
+    expect((await check({ ...files, ...installed(), 'types/all.d.ts': global })).messages).toEqual([
+      expect.stringContaining(unread),
+    ]);
     // Packages use these tags for their own purposes.
     const typed = {
       'node_modules/@types/extra/index.d.ts': sensor(),

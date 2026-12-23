@@ -72,10 +72,6 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       if (e.kind === 'convert') conversions.set(key(e.loc), e.target);
     });
 
-  function declarationOf(name: ts.Node) {
-    return ts.isIdentifier(name) ? resolveSymbol(name, checker)?.declarations?.[0] : undefined;
-  }
-
   // A type as it can be written in a comment of either output, where the
   // module's own type declarations are missing or have lost their numeric names.
   function typeText(node: ts.Node, safeInteger: boolean): string {
@@ -115,7 +111,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
     function expression(root: ts.Expression, bound: Map<ts.Symbol, string>, at: Location): string {
       return print(root, (child) => {
         if (ts.isCallExpression(child) && ts.isIdentifier(child.expression)) {
-          const spec = declarationOf(child.expression);
+          const spec = resolveSymbol(child.expression, checker)?.declarations?.[0];
           if (spec && ts.isFunctionDeclaration(spec) && proofOnly(spec))
             return inline(
               spec,
@@ -203,7 +199,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       );
     }
     for (const p of node.parameters) refined(p.type, 'requires', p.name.getText(), p);
-    refined(node.type, 'ensures', 'result', node.type ?? node);
+    refined(node.type, 'ensures', 'result', node.type!);
     for (const statement of node.body!.statements) {
       const call = ts.isExpressionStatement(statement) && statement.expression;
       const tag = call && ts.isCallExpression(call) && markers.get(call.expression.getText());
