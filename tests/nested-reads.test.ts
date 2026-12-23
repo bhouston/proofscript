@@ -171,6 +171,8 @@ test.each<[string, string, string?]>([
   ['described object', '/** @typedef {Object} Options\n * @property {number} count */\n' + outer('Options', 'input')],
   ['field that the class never mentions', 'export class Outer {' + read('this.data.count')],
   ['copy of a declared view', outer('TypedArray', 'new input.constructor(input)', 'length')],
+  ['stored set size', outer('', 'new Set()', 'size')],
+  ['declared map size', outer('Map<string, number>', 'new Map()', 'size')],
   ['stored array length', outer('', '[]', 'length')],
   ['declared array length', outer('number[]', '[]', 'length')],
 ])('verifies a nested read of plain data: %s', async (_, source, name) => {

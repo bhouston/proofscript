@@ -356,6 +356,10 @@ const declareClass = 'Declare the field with a class that can be found';
 // Built-in containers whose length is data.
 const container = /^(?:(?:Readonly)?Array|(?:Uint8Clamped|(?:Big)?(?:Ui|I)nt(?:8|16|32|64)|Float(?:32|64))Array)$/;
 
+// The size of a built-in collection changes only when the collection does.
+const holdsSize = (name: string, key: string) =>
+  key === 'length' ? container.test(name) : key === 'size' && /^(?:Readonly)?(?:Map|Set)$/.test(name);
+
 export class Methods {
   private files = new Map<string, ts.SourceFile>();
 
@@ -654,7 +658,7 @@ export class Methods {
       for (const value of this.stored(type.field.owner, type.field.key)) this.plainValue(value, key, false);
     if (type?.record) return;
     if (inherited.has(key)) throw new Error('Expected a data field, but every object inherits ' + key);
-    if (type && key === 'length' && container.test(type.name)) return;
+    if (type && holdsSize(type.name, key)) return;
     const cls = type && this.classDeclaration(type);
     if (!cls) {
       if (type && (type.generic || this.imported(type) || this.bound(type)))
@@ -695,7 +699,7 @@ export class Methods {
     for (const node of results(value)) {
       const text = node.getText();
       const absent = node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && text === 'undefined');
-      if (absent || (key === 'length' && container.test(containerOf(node) ?? ''))) continue;
+      if (absent || holdsSize(containerOf(node) ?? '', key)) continue;
       const param = ts.isIdentifier(node) ? enclosingParameter(node) : undefined;
       const declared = param && ts.getJSDocType(param);
       const type =
