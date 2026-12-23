@@ -1,4 +1,61 @@
 // DOM tree positions and collection sizes. Live values must stay stable during the call.
+interface Node {
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly isConnected: boolean;
+  readonly nodeName: string;
+  readonly baseURI: string;
+  readonly nodeValue: string | null;
+  readonly textContent: string | null;
+  /** @range 1 1 */
+  readonly ELEMENT_NODE: uint32;
+  /** @range 2 2 */
+  readonly ATTRIBUTE_NODE: uint32;
+  /** @range 3 3 */
+  readonly TEXT_NODE: uint32;
+  /** @range 4 4 */
+  readonly CDATA_SECTION_NODE: uint32;
+  /** @range 5 5 */
+  readonly ENTITY_REFERENCE_NODE: uint32;
+  /** @range 6 6 */
+  readonly ENTITY_NODE: uint32;
+  /** @range 7 7 */
+  readonly PROCESSING_INSTRUCTION_NODE: uint32;
+  /** @range 8 8 */
+  readonly COMMENT_NODE: uint32;
+  /** @range 9 9 */
+  readonly DOCUMENT_NODE: uint32;
+  /** @range 10 10 */
+  readonly DOCUMENT_TYPE_NODE: uint32;
+  /** @range 11 11 */
+  readonly DOCUMENT_FRAGMENT_NODE: uint32;
+  /** @range 12 12 */
+  readonly NOTATION_NODE: uint32;
+  /** @range 1 1 */
+  readonly DOCUMENT_POSITION_DISCONNECTED: uint32;
+  /** @range 2 2 */
+  readonly DOCUMENT_POSITION_PRECEDING: uint32;
+  /** @range 4 4 */
+  readonly DOCUMENT_POSITION_FOLLOWING: uint32;
+  /** @range 8 8 */
+  readonly DOCUMENT_POSITION_CONTAINS: uint32;
+  /** @range 16 16 */
+  readonly DOCUMENT_POSITION_CONTAINED_BY: uint32;
+  /** @range 32 32 */
+  readonly DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: uint32;
+  readonly ownerDocument: Document | null;
+  readonly parentNode: Node | null;
+  readonly parentElement: Element | null;
+  readonly childNodes: NodeList;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
+
+  /** @requires true */
+  hasChildNodes(): boolean;
+}
+
 interface Document {
   readonly childElementCount: uint32;
   readonly fullscreenEnabled: boolean;
@@ -41,6 +98,14 @@ interface Document {
   readonly lastElementChild: Element | null;
   readonly parentElement: Element | null;
   readonly nodeValue: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly doctype: Node | null;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   /** @requires true */
   hasFocus(): boolean;
 }
@@ -58,6 +123,13 @@ interface DocumentFragment {
   readonly parentElement: Element | null;
   readonly nodeValue: string | null;
   readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
 }
 
 interface Element {
@@ -100,6 +172,13 @@ interface Element {
   readonly parentElement: Element | null;
   readonly nodeValue: string | null;
   readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
 
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
@@ -173,6 +252,13 @@ interface HTMLElement {
   readonly parentElement: Element | null;
   readonly nodeValue: string | null;
   readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
 
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
@@ -194,6 +280,13 @@ interface CharacterData {
   readonly parentElement: Element | null;
   readonly nodeValue: string | null;
   readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
 
   /**
    * @requires offset <= this.length
@@ -217,6 +310,13 @@ interface Text {
   readonly parentElement: Element | null;
   readonly nodeValue: string | null;
   readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
 
   /**
    * @requires offset <= this.length
@@ -239,12 +339,17 @@ interface Range {
   readonly startOffset: uint32;
   readonly endOffset: uint32;
   readonly collapsed: boolean;
+  readonly commonAncestorContainer: Node;
+  readonly startContainer: Node;
+  readonly endContainer: Node;
 }
 
 interface StaticRange {
   readonly startOffset: uint32;
   readonly endOffset: uint32;
   readonly collapsed: boolean;
+  readonly startContainer: Node;
+  readonly endContainer: Node;
 }
 
 interface NodeList {
@@ -279,6 +384,13 @@ interface ShadowRoot {
   readonly parentElement: Element | null;
   readonly nodeValue: string | null;
   readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
 }
 
 interface AbstractRange {
@@ -294,10 +406,13 @@ interface Selection {
   readonly isCollapsed: boolean;
   readonly type: string;
   readonly direction: string;
+  readonly anchorNode: Node | null;
+  readonly focusNode: Node | null;
 }
 
 interface CaretPosition {
   readonly offset: uint32;
+  readonly offsetNode: Node;
 }
 
 interface DOMStringList {

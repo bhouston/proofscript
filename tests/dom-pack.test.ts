@@ -115,6 +115,9 @@ const narrower: Record<string, string> = {
   'AnalyserNode.smoothingTimeConstant': audio + '#dom-analysernode-smoothingtimeconstant',
   'PannerNode.coneOuterGain': audio + '#dom-pannernode-coneoutergain',
 };
+for (const [type, groups] of Object.entries(webIdl))
+  if (groups['unsigned short']?.includes('nodeType'))
+    narrower[type + '.nodeType'] = 'https://dom.spec.whatwg.org/#dom-node-nodetype';
 
 test('each field allows every value of its Web IDL type, unless the specification rules some out', () => {
   const checked = new Set<string>();
@@ -394,7 +397,7 @@ const changes: Record<string, [types: RegExp, fields: string]> = {
   ],
 };
 const unchanging =
-  'cancelAnimationFrame cancelIdleCallback clearInterval clearTimeout clearWatch close disconnect now start end has ' +
+  'hasChildNodes cancelAnimationFrame cancelIdleCallback clearInterval clearTimeout clearWatch close disconnect now start end has ' +
   'hasAttribute hasAttributes hasFocus hasPointerCapture contains substringData getPropertyValue getPropertyPriority ' +
   'isPointInPath isPointInStroke arc arcTo beginPath bezierCurveTo clearRect clip closePath ellipse fill fillRect lineTo ' +
   'moveTo quadraticCurveTo rect resetTransform rotate roundRect save scale setTransform stroke strokeRect transform translate';
@@ -629,4 +632,80 @@ test('one parameter name has a type of its own in each file', async () => {
   expect(report.diagnostics.map((d) => [d.file, d.message])).toEqual(
     [first, second].map((file) => [file, 'Postcondition failed']),
   );
+});
+
+test('a Node parameter has the fields of any node', async () => {
+  const report = await check(`
+    export function kids(n: Node): int
+      ensures result === n.childNodes.length;
+    { return n.childNodes.length; }
+    export function depth(n: Node): int
+      ensures 0 <= result && result <= 2;
+      ensures (result === 0) === (n.parentNode === null);
+    { const parent = n.parentNode; if (parent === null) return 0; return parent.parentNode === null ? 1 : 2; }
+    export function text(n: Node): string
+      ensures n.nodeType !== 3 || result === (n.nodeValue ?? "");
+    { return n.nodeType === n.TEXT_NODE ? n.nodeValue ?? "" : ""; }
+    export function start(range: Range): boolean
+      ensures !result || range.startContainer.nodeType === 1;
+    { return range.startContainer.nodeType === range.startContainer.ELEMENT_NODE; }
+    export function siblings(e: HTMLElement): int
+    { const next = e.nextSibling; return next === null ? 0 : next.childNodes.length; }
+    function orphan(n: Node): int { return n.parentNode!.childNodes.length; }
+    function empty(n: Node): boolean ensures result === (n.childNodes.length > 0); { return n.hasChildNodes(); }
+    function first(n: Node): boolean ensures result; { return (n.firstChild === null) === (n.childNodes.length === 0); }
+    function same(a: Node, b: Node): boolean ensures result; { return a.nodeType === b.nodeType; }
+    function other(a: Node, b: Node): boolean ensures result; { return a.childNodes.length !== b.childNodes.length; }
+    function known(n: Node): boolean ensures result; { return n.nodeType === 1; }
+  `);
+  expect(report.verified).toEqual(['kids', 'depth', 'text', 'start', 'siblings']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'n.parentNode can be null',
+    ...Array(5).fill('Postcondition failed'),
+  ]);
+});
+
+test("a user's own Node keeps its meaning", async () => {
+  // The DOM type would prove the first claim and has no field named size.
+  const claims = `
+/** @ensures result >= 1 */
+export function kind(n: Node): number { return n.nodeType; }
+/** @ensures Object.is(result, n.size) */
+export function size(n: Node): number { return n.size; }`;
+  const type = 'interface Node { readonly nodeType: number; readonly size: number }';
+  const own = 'class Node { constructor(readonly nodeType: number, readonly size: number) {} }';
+  const file = join(dir, 'own.ts');
+  const lib = join(dir, 'node.ts');
+  const run = async (declaration: string, exported = '') => {
+    writeFileSync(file, declaration + claims);
+    writeFileSync(lib, 'export ' + exported);
+    return verify(exported ? [file, lib] : [file], { compilerOptions: dom });
+  };
+  for (const report of [await run(type), await run("import type { Node } from './node.js';", type)]) {
+    expect(report.verified).toEqual(['size']);
+    expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  }
+  // Functions cannot take an instance of a class, with or without the DOM type.
+  for (const report of [await run(own), await run("import { Node } from './node.js';", own)]) {
+    expect(report.verified).toEqual([]);
+    const found = report.diagnostics.map((d) => d.message);
+    expect(found.filter((message) => message.endsWith('string, found Node'))).toHaveLength(2);
+  }
+  const script = join(dir, 'own.js');
+  writeFileSync(
+    script,
+    `export class Node {
+  /** @param {number} nodeType @param {number} size */
+  constructor(nodeType, size) { this.nodeType = nodeType; this.size = size; }
+  /** @param {Node} n @returns {number}
+   * @ensures result >= 1 */
+  kind(n) { return n.nodeType; }
+  /** @param {Node} n @returns {number}
+   * @ensures Object.is(result, n.size) */
+  length(n) { return n.size; }
+}`,
+  );
+  const report = await verify([script], { compilerOptions: dom });
+  expect(report.verified).toEqual(['Node.length']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });

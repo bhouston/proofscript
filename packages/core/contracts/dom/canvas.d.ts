@@ -211,6 +211,13 @@ interface HTMLCanvasElement {
   readonly parentElement: Element | null;
   readonly nodeValue: string | null;
   readonly textContent: string | null;
+  /** @range 1 11 */
+  readonly nodeType: uint32;
+  readonly parentNode: Node | null;
+  readonly firstChild: Node | null;
+  readonly lastChild: Node | null;
+  readonly previousSibling: Node | null;
+  readonly nextSibling: Node | null;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
