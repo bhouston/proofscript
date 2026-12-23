@@ -18,12 +18,8 @@ function fixture(text: string, ext = 'ts') {
 const prelude =
   "import { ensures, requires } from '@rattlescript/core';\nimport type { int } from '@rattlescript/core';\n";
 type Mode = 'float64' | 'mixed';
-// A generous budget keeps these semantic tests stable on a loaded machine.
-// Unknown results are still failures; see the inconclusive test below.
-const budget = { queryTimeoutMs: 20_000 };
 async function check(body: string, numericMode?: Mode) {
   const report = await verify([fixture(prelude + body)], {
-    queryTimeoutMs: 20_000,
     numericMode: numericMode ?? 'safe-integer',
   });
   return {
@@ -265,7 +261,7 @@ test('model agrees with Node on random inputs, including surrogates', async () =
       );
     }
   });
-  const report = await verify([fixture(prelude + lines.join('\n'))], budget);
+  const report = await verify([fixture(prelude + lines.join('\n'))]);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual(expected.toSorted());
 }, 60_000);
@@ -353,7 +349,7 @@ test('strings work in float64 and mixed modes; inconclusive answers never verify
   for (const mode of ['float64', 'mixed'] as const) expect((await check(pure, mode)).verified).toEqual(['f']);
   const indexed = `export function f(s: string, i: int): number { requires(0 <= i && i < s.length); ensures((r: number) => r <= 65535); return s.charCodeAt(i); }`;
   expect((await check(indexed, 'mixed')).verified).toEqual(['f']);
-  // A quantified string query that Z3 cannot settle in 100 ms is reported, not verified.
+  // A quantified string query that Z3 cannot settle within the limit is reported, not verified.
   const report = await verify(
     [
       fixture(
@@ -362,7 +358,7 @@ test('strings work in float64 and mixed modes; inconclusive answers never verify
            export function f(s: string): boolean { requires(forall(0, s.length, (i: number) => s[i] === 'a')); ensures((r: boolean) => r); return !s.includes('b'); }`,
       ),
     ],
-    { queryTimeoutMs: 100 },
+    { queryResourceLimit: 100_000 },
   );
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/^Inconclusive solver result for /)]);
@@ -382,7 +378,7 @@ export function wrap(s) {
 `,
     'js',
   );
-  expect(await verify([ok], budget)).toEqual({ verified: ['wrap'], diagnostics: [] });
+  expect(await verify([ok])).toEqual({ verified: ['wrap'], diagnostics: [] });
   const tag = fixture(
     `/**
  * @param {string} s
@@ -395,7 +391,7 @@ export function wrap(s) {
 `,
     'js',
   );
-  expect((await verify([tag], budget)).diagnostics.map((d) => d.message)).toEqual([
+  expect((await verify([tag])).diagnostics.map((d) => d.message)).toEqual([
     'Expected one expression on one line after @ensures. Put notes above the tags, and split a long condition into several @ensures tags',
   ]);
 });
@@ -413,7 +409,7 @@ test('native modules emit string code unchanged and guard exported string argume
 `,
     'rts',
   );
-  const { diagnostics, outputs } = await compile([file], { ...budget, checkedExports: true });
+  const { diagnostics, outputs } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);
   const { javascript } = outputs[0]!;
   expect(javascript).toContain('const greeting = `Hi, ${name}`;');
@@ -441,14 +437,14 @@ export function initial(name: Name): string
 `,
     'rts',
   );
-  expect(await verify([file], budget)).toEqual({ verified: ['nonEmpty', 'initial'], diagnostics: [] });
+  expect(await verify([file])).toEqual({ verified: ['nonEmpty', 'initial'], diagnostics: [] });
 });
 
 test('generated regression tests pass string counterexamples as literals', async () => {
   const file = fixture(
     prelude + `export function f(s: string): string { ensures((r: string) => r.length === 2); return s.slice(-2); }`,
   );
-  const { tests } = await verifyWithTests([file], join(dir, 'regression.test.mjs'), budget);
+  const { tests } = await verifyWithTests([file], join(dir, 'regression.test.mjs'));
   expect(tests).toMatch(/subject0\("[^"]*"\)/);
   expect(tests).toContain('(result.length === 2)');
 });
@@ -459,7 +455,7 @@ test('generated tests render string operations and skip unprintable witnesses', 
       `export function f(s: string): string { requires(s.length > 0); ensures((r: string) => r.length < s.length && r[0] === s.slice(0, 1)); return s; }
        export function g(s: string): boolean { requires(s.length > 5000); ensures((r: boolean) => r); return s.length < 5000; }`,
   );
-  const { tests, diagnostics, generation } = await verifyWithTests([file], join(dir, 'regression2.test.mjs'), budget);
+  const { tests, diagnostics, generation } = await verifyWithTests([file], join(dir, 'regression2.test.mjs'));
   expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
   expect(diagnostics[1]!.counterexample!.s).toBe('<string of length 5001>');
   expect(tests).toContain('((result.length < "');
@@ -473,7 +469,7 @@ test('contract review proposes string replacements', async () => {
     prelude +
       `export function f(s: string): string { ensures((r: string) => r.length <= s.length); return s.slice(1); }`,
   );
-  const report = await reviewContracts([file], budget);
+  const report = await reviewContracts([file]);
   expect(report.review.map((c) => [c.replacement, c.status])).toEqual([
     ['""', 'allowed'],
     ['"a"', 'rejected'],
@@ -490,7 +486,7 @@ export function tail(xs: readonly int[]): string {
   return (xs.every((x) => x < x) ? "ab" : "a-vip").slice(1);
 }`);
   writeFileSync(file, "import type { int } from '@rattlescript/core';\n" + readFileSync(file, 'utf8'));
-  const report = await verify([file], { ...budget, numericMode: 'float64' });
+  const report = await verify([file], { numericMode: 'float64' });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics).toMatchObject([
     { message: 'Postcondition failed', counterexample: { $result: expect.stringMatching(/^(<string.*>|"-vip")$/) } },

@@ -19,7 +19,6 @@ const prelude = "import { ensures, requires } from '@rattlescript/core';\n";
 async function check(body: string, numericMode?: 'float64' | 'mixed', ext = 'ts') {
   const report = await verify([fixture((ext === 'ts' ? prelude : '') + body, ext)], {
     numericMode: numericMode ?? 'safe-integer',
-    queryTimeoutMs: numericMode === 'float64' ? 15000 : undefined,
   });
   return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
 }

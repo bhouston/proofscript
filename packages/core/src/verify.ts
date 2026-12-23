@@ -132,7 +132,11 @@ export interface QueryTiming extends Location {
   message: string;
   /** Procedure used for this attempt. */
   strategy: 'boolean' | 'sample' | 'solver' | 'retry';
-  /** Time budget in milliseconds. */
+  /** Deterministic limit in Z3 resource units. */
+  resourceLimit: number;
+  /** Z3 resource units used. Includes the work of other checks running in this process. */
+  resources: number;
+  /** Wall-clock limit in milliseconds, a backstop for a solver that hangs. */
   timeoutMs: number;
   /** Elapsed time in milliseconds. */
   elapsedMs: number;
@@ -186,7 +190,16 @@ function contractSummary(signature: Signature, parsed: Parsed | undefined, name:
 
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
-  /** Millisecond limit per main solver query. Defaults to 3000 or 10000 in isolated mode. */
+  /**
+   * Limit per main solver query in Z3 resource units. Defaults to 8000000, or 12000000 in isolated mode. It counts
+   * solver steps, not time, so the same run in a new process always stops at the same point. Earlier checks in the
+   * process and other Z3 versions can change the count.
+   */
+  queryResourceLimit?: number;
+  /**
+   * Wall-clock limit per solver attempt in milliseconds. Defaults to 60000. This is a backstop for a solver that
+   * hangs. A low value makes the result depend on the machine, so use `queryResourceLimit` to limit work.
+   */
   queryTimeoutMs?: number;
   /** Optional solver attempt telemetry, including unsuccessful probes. */
   onQuery?: (timing: QueryTiming) => void;
@@ -377,6 +390,7 @@ export function createVerificationSession() {
     async verify(paths: string[], config: Options = {}): Promise<SessionReport> {
       // Capture the settings before the first await, including the pack list.
       const options: Options = {
+        queryResourceLimit: config.queryResourceLimit,
         queryTimeoutMs: config.queryTimeoutMs,
         numericMode: config.numericMode,
         isolated: config.isolated,
@@ -586,9 +600,11 @@ async function analyze(
   // The global values of that run, whose declaration files this pass leaves out.
   outer?: readonly ts.Identifier[],
 ): Promise<CompileReport> {
-  const timeout = config.queryTimeoutMs;
-  if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647))
-    throw new Error('Expected queryTimeoutMs in the range 1 to 2147483647');
+  for (const name of ['queryResourceLimit', 'queryTimeoutMs'] as const) {
+    const limit = config[name];
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 2147483647))
+      throw new Error('Expected ' + name + ' in the range 1 to 2147483647');
+  }
   const mode = config.numericMode ?? (config.isolated ? 'float64' : 'mixed');
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
   const float64 = mode === 'float64';

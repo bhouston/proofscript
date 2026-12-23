@@ -230,7 +230,7 @@ test('never refutes the damp weight over a binary64 product', async () => {
       ensures 0 <= result && result <= 1;
     { return 1 - Math.exp(-lambda * dt); }
   `);
-  const full = await verify([damp], { numericMode: 'float64', queryTimeoutMs: 1000 });
+  const full = await verify([damp], { numericMode: 'float64', queryResourceLimit: 1_000_000 });
   const messages = full.diagnostics.map((d) => d.message);
   for (const message of messages) expect(message).toMatch(/^Inconclusive solver result for /);
   expect(full.verified).toHaveLength(messages.length === 0 ? 1 : 0);
