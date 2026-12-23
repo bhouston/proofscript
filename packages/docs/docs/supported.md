@@ -18,7 +18,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 
 |                                       | Default                                                                 | `--isolated`                                                               |
 | ------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Files                                 | `.js`, `.ts`, `.rts`                                                    | `.js`                                                                      |
+| Files                                 | `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.rts`                    | `.js`, `.mjs`, `.cjs`                                                      |
 | What is checked                       | Every function in the file                                              | Only functions and methods with contracts                                  |
 | Unsupported or untyped code elsewhere | Reported, and can reject the whole file                                 | Ignored                                                                    |
 | Calling helpers in the same file      | Yes                                                                     | From a function, only if the helper has a contract                         |
@@ -29,7 +29,9 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | `--gen-tests`                         | Exported functions                                                      | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                                                               | 10 seconds                                                                 |
 
-`.mjs`, `.cjs` and `.jsx` files are not accepted in either mode.
+Only `import` and `export` declarations are modelled. In a `.cjs` file, `require`, `module` and `exports` are errors in both modes. In a `.cts` file, `import x = require(...)` and `export =` are errors.
+
+`.tsx` and `.jsx` files are not accepted in either mode. `rts build` compiles only `.rts` files. Use `tsc` to compile TypeScript.
 
 ## Values and types
 

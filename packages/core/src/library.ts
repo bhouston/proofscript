@@ -3,6 +3,7 @@ import { knownNumericType, packType } from './jsdoc-numeric.js';
 import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
+import { declarationFile } from './extensions.js';
 import { externalMethod, type ExternalMethod } from './external.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,8 +29,6 @@ export interface Library {
   external: Map<string, ExternalMethod>;
 }
 export type Libraries = Map<string, Library>;
-
-export const declarationFile = /\.d\.[cm]?ts$/;
 
 const contractPath = (name: string) =>
   declarationFile.test(name)

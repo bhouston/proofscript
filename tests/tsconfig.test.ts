@@ -133,7 +133,7 @@ test.each<[string, Record<string, string>, object, RegExp]>([
       'id.d.ts': 'export function id(x: number): number;',
     },
     {},
-    /Ambiguous relative import|Expected a \.ts or \.js implementation file/,
+    /Ambiguous relative import|Expected a TypeScript or JavaScript implementation file/,
   ],
 ])('rejects an import that may load another file: %s', async (_, files, options, message) => {
   const report = await check({ ...files, 'tsconfig.json': config(options) });

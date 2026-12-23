@@ -51,7 +51,7 @@ RattleScript is an **experimental** static verifier for a subset of JavaScript a
 
 ```sh
 npx rts check                          # check the project of the nearest tsconfig.json
-npx rts check file.js                  # check a .js, .ts or .rts file
+npx rts check file.js                  # check a JavaScript, TypeScript or .rts file
 npx rts check --isolated file.js       # check only the annotated functions in an existing .js file
 npx rts check --watch file.js          # check again whenever a file changes
 npx rts check --format github file.js  # also annotate failures in GitHub Actions

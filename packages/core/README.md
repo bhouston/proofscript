@@ -51,7 +51,7 @@ export function amountDue(price, coupon, credit) {
 
 ## What is in the package
 
-- `verify(files)` checks `.js`, `.ts` and `.rts` files.
+- `verify(files)` checks JavaScript (`.js`, `.mjs`, `.cjs`), TypeScript (`.ts`, `.mts`, `.cts`) and `.rts` files.
 - `loadProject()` reads the nearest `tsconfig.json` and returns the files and options for `verify`.
 - `compile(files)` verifies `.rts` modules and returns JavaScript and declarations in memory, with the contracts as JSDoc comments. It returns no output if a check fails.
 - Contracts in the type declarations of [packages you import](https://bhouston.github.io/rattlescript/docs/contracts) are read automatically.

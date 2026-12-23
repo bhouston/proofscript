@@ -152,7 +152,7 @@ describe('an alias never makes project code a library', () => {
     const files = { 'types/a.d.ts': pick(5), 'main.ts': main('./a.js') };
     await rejected(
       { ...files, 'tsconfig.json': config({ rootDirs: ['.', './types'] }) },
-      'Expected a .ts or .js implementation file',
+      'Expected a TypeScript or JavaScript implementation file',
     );
   });
 

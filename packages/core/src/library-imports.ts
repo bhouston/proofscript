@@ -2,6 +2,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
 import { confusedLimit } from './contract-expression.js';
+import { typescriptFile } from './extensions.js';
 import { annotate, contractImports, declaredNames } from './jsdoc.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { ambientModule as ambient } from './library.js';
@@ -267,7 +268,7 @@ export function libraryImports(
     if (ts.findAncestor(found, ambient)) {
       if (ts.isExternalModule(source)) reject('a module augmentation cannot add a contract', found);
       // TypeScript prefers this declaration to the module itself, which may be checked code.
-      if (target && (own(target) || /(?<!\.d)\.[cm]?tsx?$/.test(target)))
+      if (target && (own(target) || typescriptFile.test(target) || target.endsWith('.tsx')))
         reject(`it hides the source code in ${relative(process.cwd(), target)}` + relativePath, found);
     } else {
       const direct = withoutAliases(literal, from, options, host);

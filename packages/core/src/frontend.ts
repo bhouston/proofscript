@@ -39,7 +39,8 @@ import {
   primitive,
   type Policy,
 } from './declared-sorts.js';
-import { isLemma, proofOnly, refinement } from './syntax.js';
+import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
+import { javascriptFile } from './extensions.js';
 import { parseRegex } from './regex.js';
 import { collectionParts, isArray, isCollection } from './ir.js';
 import type {
@@ -687,7 +688,7 @@ function lowerBody(
   // `@numeric int`, only float64 has that meaning.
   function numericDeclaration(keyword: 'let' | 'const', name: string, value: ts.Expression) {
     const type = policy.defaultSort === 'float64' ? 'number' : 'float64';
-    return /\.[cm]?jsx?$/.test(value.getSourceFile().fileName)
+    return javascriptFile.test(value.getSourceFile().fileName)
       ? `/** @type {${type}} */ ${keyword} ${name} = ${value.getText()}; on its own line`
       : `${keyword} ${name}: ${type} = ${value.getText()}`;
   }
@@ -2125,7 +2126,7 @@ export function lower(
           return;
         }
         // The isolated method checker verifies these classes in a separate pass.
-        if (contractClass(node) && /(?<!\.rts)\.[jt]s$/.test(file.fileName)) {
+        if (contractClass(node) && !isNative(file)) {
           classes = true;
           return;
         }
@@ -2144,7 +2145,7 @@ export function lower(
           return fail(
             node,
             ts.isClassDeclaration(node)
-              ? file.fileName.endsWith('.rts.ts')
+              ? isNative(file)
                 ? 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file'
                 : 'Unsupported top-level class. Add JSDoc contracts to its methods to check them'
               : 'Unsupported top-level statement. Expected a named synchronous function, named import or const',

@@ -13,7 +13,7 @@ Comments, `extends` and error messages work as in TypeScript.
 
 ## Which files are checked
 
-**Without files,** `rts check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.rts` files. As in `tsc`, they match `.js` files only if `allowJs` or `checkJs` is on.
+**Without files,** `rts check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.rts` files. As in `tsc`, they match `.js`, `.mjs` and `.cjs` files only if `allowJs` or `checkJs` is on.
 
 Only files with contracts of their own are checked. A file that only calls functions with contracts is left out too, unless you name it. The report counts the rest:
 
@@ -26,9 +26,9 @@ With `--json`, `skippedFiles` lists them. A file that is not checked is never re
 
 Files that import each other are checked together, and every function in such a group needs its own name. Two functions with the same name are reported as `Duplicate function`, and nothing in the group is verified.
 
-`--isolated` takes only the `.js` files of the project. `rts build` takes only the `.rts` files.
+`--isolated` takes only the `.js`, `.mjs` and `.cjs` files of the project. `rts build` takes only the `.rts` files.
 
-**With files,** `rts` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its `.d.ts` files, even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
+**With files,** `rts` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts` and `.d.cts`), even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
 
 **Without a `tsconfig.json`,** name the files. The options are then `target` and `lib` ES2022, `module` ESNext, `moduleResolution` Bundler and no `types`.
 
@@ -37,6 +37,10 @@ Files that import each other are checked together, and every function in such a 
 ## Project references
 
 A `tsconfig.json` that only lists `references` has no files to check. `rts check` names the referenced projects so that you can check each one with `--project`. When you name a file, `rts` uses the referenced project that includes it.
+
+## Relative imports
+
+An import names the compiled file, as in TypeScript: `./math.js` means `math.ts`, `./math.mjs` means `math.mts` and `./math.cjs` means `math.cts`. With `allowImportingTsExtensions` or `rewriteRelativeImportExtensions` it can also name the source file. The import is rejected as ambiguous if the compiled file is next to the source file, because TypeScript and Node.js would then load different files.
 
 ## Path aliases
 
@@ -60,7 +64,7 @@ These options are used as written:
 | `types`, `typeRoots`                                                                                                                             | Choose the ambient type packages. If they include `node`, the [Node contracts](contracts.md) are loaded. `--types` overrides `types`. |
 | `module`, `moduleResolution`, `moduleSuffixes`, `customConditions`, `resolvePackageJsonExports`, `resolvePackageJsonImports`, `preserveSymlinks` | Resolve imports.                                                                                                                      |
 | `paths`, `baseUrl`, `rootDirs`                                                                                                                   | Resolve [path aliases](#path-aliases).                                                                                                |
-| `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`                                                                                  | Allow imports that end in `.ts`.                                                                                                      |
+| `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`                                                                                  | Allow imports that end in `.ts`, `.mts` or `.cts`.                                                                                    |
 | `ignoreDeprecations`                                                                                                                             | Silences TypeScript's deprecation errors.                                                                                             |
 
 These options are fixed, because proofs rely on them:

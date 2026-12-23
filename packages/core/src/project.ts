@@ -3,9 +3,10 @@ import { isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { markers } from './emit.js';
+import { declarationFile, extensionOf, javascriptFile, typescriptFile } from './extensions.js';
 import { annotate } from './jsdoc.js';
 import { globalTypes, knownNumericType } from './jsdoc-numeric.js';
-import { declarationFile, platformFile } from './library.js';
+import { platformFile } from './library.js';
 import { contractClass } from './methods.js';
 
 // `include` patterns also match .rts files.
@@ -88,7 +89,7 @@ export interface ProjectSettings {
   lib?: string;
   /** Overrides `types`, in the form of `tsc --types`, such as `node`. */
   types?: string;
-  /** Return only project files with this extension. */
+  /** Return only the `.rts` files, or only the JavaScript files: `.js`, `.mjs` and `.cjs`. */
   only?: '.js' | '.rts';
 }
 
@@ -241,7 +242,7 @@ export function loadProject(files: string[] = [], settings: ProjectSettings = {}
   const skipped: string[] = [];
   for (const name of names) {
     if (declarationFile.test(name)) continue;
-    const wanted = !settings.only || name.endsWith(settings.only);
+    const wanted = settings.only === '.js' ? javascriptFile.test(name) : name.endsWith(settings.only ?? '');
     (wanted && hasContract(name) ? checked : skipped).push(name);
   }
   if (!checked.length)
@@ -321,10 +322,11 @@ export function aliasProblem(
     return direct === target
       ? `Cannot import '${name}': this is the package being checked. Import it by its relative path, so that it is checked`
       : `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`;
-  const stem = target.replace(/\.[jt]s$/, '');
+  const stem = target.replace(/\.\w+$/, '');
+  const exact = typescriptFile.test(name) && extensionOf(name) === extensionOf(target);
   const rival = ['.js', '.ts', '.mjs', '.cjs', '.jsx', '.tsx', '.mts', '.cts']
     .map((extension) => stem + extension)
-    .find((path) => path !== target && !(target.endsWith('.ts') && name.endsWith('.ts')) && host.fileExists(path));
+    .find((path) => path !== target && !exact && host.fileExists(path));
   return rival && `Ambiguous import. '${name}' can mean ${target} or ${rival}`;
 }
 

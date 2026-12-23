@@ -184,6 +184,14 @@ describe('resolution is that of TypeScript', () => {
       'acme/deep',
       { 'acme/package.json': '{"name":"acme","exports":{"./deep":{"types":"./t.d.ts"}}}', 'acme/t.d.ts': contract },
     ],
+    ...['mts', 'cts'].map((extension): [string, string, object] => [
+      `.d.${extension} declarations`,
+      'acme',
+      {
+        'acme/package.json': `{"name":"acme","exports":{".":"./index.${extension.replace('t', 'j')}"}}`,
+        [`acme/index.d.${extension}`]: contract,
+      },
+    ]),
     ['a re-export', 'acme', { 'acme/index.d.ts': "export * from './t.js';", 'acme/t.d.ts': contract }],
     ['@types', 'other', { 'node_modules/@types/other/index.d.ts': contract, 'node_modules/other/index.js': '' }],
     [
@@ -557,9 +565,12 @@ describe('a contract on checked code is never trusted', () => {
     const js = source.replaceAll(': bigint', '').replace('/**', '/** @param {bigint} x\n @returns {bigint}\n');
     await rejected(
       { 'next.js': js, 'next.d.ts': lie, 'main.ts': main('./next.js') },
-      'Expected a .ts or .js implementation file',
+      'Expected a TypeScript or JavaScript implementation file',
     );
-    await rejected({ 'next.d.ts': lie, 'main.ts': main('./next.d.ts') }, 'Expected a .ts or .js implementation file');
+    await rejected(
+      { 'next.d.ts': lie, 'main.ts': main('./next.d.ts') },
+      'Expected a TypeScript or JavaScript implementation file',
+    );
     const absolute = join(project({ 'next.js': js, 'next.d.ts': lie }), 'next.js');
     await rejected({ 'main.ts': main(absolute) }, 'packages and relative imports are supported');
     const files = { 'acme/index.js': js, 'acme/index.d.ts': lie, 'main.ts': main('acme') };

@@ -135,7 +135,7 @@ pnpm rts build --lib es2022,dom --types node --outDir build/platform examples/pl
 
 [Method contracts](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md#specify-allowed-method-arguments) let you declare allowed arguments with `@requires` and return guarantees with `@ensures`. The verifier checks each call using the caller's preconditions and control flow. For example, [drawTriangle](https://github.com/bhouston/rattlescript/blob/main/examples/platform/draw.rts) verifies the viewport dimensions and drawing mode before issuing WebGL commands.
 
-For your own API, write the contracts in an ordinary `.d.ts` file, such as `sensor.d.ts`. The project includes it like any other declaration file, or you can name it: `rts check read.ts sensor.d.ts`. The file must declare globals, so it has no top-level `import` or `export`. The same file can also contain [`declare module`](#where-contracts-come-from) blocks. Contracts inside `declare global`, in a module augmentation, or on anything but a function in a `declare module` block are reported as errors, because no import reads them.
+For your own API, write the contracts in an ordinary `.d.ts`, `.d.mts` or `.d.cts` file, such as `sensor.d.ts`. The project includes it like any other declaration file, or you can name it: `rts check read.ts sensor.d.ts`. The file must declare globals, so it has no top-level `import` or `export`. The same file can also contain [`declare module`](#where-contracts-come-from) blocks. Contracts inside `declare global`, in a module augmentation, or on anything but a function in a `declare module` block are reported as errors, because no import reads them.
 
 ```ts
 interface Sensor {
