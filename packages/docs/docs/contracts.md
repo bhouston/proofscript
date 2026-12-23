@@ -2,11 +2,11 @@
 
 Like type declarations in DefinitelyTyped, [contract packs](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md) describe libraries separately from their implementation. They give the verifier trusted facts about library behavior.
 
-The same settings that select types in TypeScript select the packs. The `es` pack is always loaded. The `dom` pack is loaded when `lib` includes the DOM, which is the default of `tsc`. The `node` pack is loaded when `types` includes `node`, which needs `@types/node`. Set both in [`tsconfig.json`](tsconfig.md), or on the command line:
+The same settings that select types in TypeScript select the packs. The `es` pack is always loaded. The `dom` pack is loaded when `lib` includes the DOM, which is the default of `tsc`. The `node` pack is loaded when `types` includes `node`, which needs `@types/node`. Set both in [`tsconfig.json`](tsconfig.md), or on the command line. These commands use two of the examples linked below:
 
 ```sh
-pnpm rts check --lib es2022,dom --types node examples/platform/*.rts
-pnpm rts build --lib es2022,dom --types node --outDir build/platform examples/platform/*.rts
+rts check --lib es2022,dom --types node webgpu.rts buffer.rts
+rts build --lib es2022,dom --types node --outDir build webgpu.rts buffer.rts
 ```
 
 | Pack                                                                                               | Modeled subset                                                                          | Example                                                                                                    |
@@ -52,7 +52,7 @@ Use mixed mode for floating fields or methods that combine integers with floatin
 ## Audit the inputs to a proof
 
 ```sh
-pnpm rts check --assumptions --types node examples/platform/buffer.rts
+rts check --assumptions --types node buffer.rts
 ```
 
 The JSON report adds an `assumptions` entry for each verified function. For `readUInt24LE`, inspect the declarations for `Buffer.readUInt16LE` and `Buffer.readUInt8`, the length bound and the indexed byte range. A change from little-endian to big-endian in a pack changes this report even if emitted JavaScript stays identical. Use `verifyWithAssumptions(paths, options)` from `@rattlescript/core` for the same data in memory.

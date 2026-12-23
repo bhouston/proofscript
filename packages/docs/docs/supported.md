@@ -10,9 +10,9 @@ See [common functions](common-functions.md) for complete examples that verify as
 
 ## Default and isolated mode
 
-- **For an existing JavaScript file,** start with `npx rts check --isolated file.js`. It ignores functions without contracts.
-- **For a new module, or TypeScript,** use `npx rts check file.ts`. Every function in the file should be typed and supported.
-- **For a [TypeScript project](tsconfig.md),** run `npx rts check` without files. It checks each project file that has contracts.
+- **For an existing JavaScript file,** start with `rts check --isolated file.js`. It ignores functions without contracts.
+- **For a new module, or TypeScript,** use `rts check file.ts`. Every function in the file should be typed and supported.
+- **For a [TypeScript project](tsconfig.md),** run `rts check` without files. It checks each project file that has contracts.
 
 The difference matters. One `async` function that calls `fetch` can stop a default check from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
@@ -122,7 +122,7 @@ export function shareOrThrow(cents, people) {
 }
 ```
 
-`npx rts check --isolated share.js` verifies `share` and leaves `shareOrThrow` unchecked. The same split works for `async` code: await the data in one function and compute in another.
+`rts check --isolated share.js` verifies `share` and leaves `shareOrThrow` unchecked. The same split works for `async` code: await the data in one function and compute in another.
 
 ### `Expected bigint, number, boolean or string`
 
