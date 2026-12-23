@@ -14,6 +14,7 @@ interface Event {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -30,6 +31,7 @@ interface UIEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -68,6 +70,7 @@ interface MouseEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -119,6 +122,8 @@ interface PointerEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly pointerType: string;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -165,6 +170,7 @@ interface WheelEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -201,6 +207,7 @@ interface DragEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -233,6 +240,9 @@ interface KeyboardEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly key: string;
+  readonly code: string;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -273,6 +283,7 @@ interface ProgressEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -290,6 +301,8 @@ interface CloseEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly reason: string;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -306,6 +319,9 @@ interface ErrorEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly message: string;
+  readonly filename: string;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -321,6 +337,9 @@ interface AnimationEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly animationName: string;
+  readonly pseudoElement: string;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -336,6 +355,9 @@ interface TransitionEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly propertyName: string;
+  readonly pseudoElement: string;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */

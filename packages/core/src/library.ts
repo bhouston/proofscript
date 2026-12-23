@@ -5,6 +5,7 @@ import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
 import { declarationFile } from './extensions.js';
 import { externalMethod, type ExternalMethod } from './external.js';
+import type { Sort } from './ir.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -24,7 +25,7 @@ export interface Library {
   file: string;
   elements?: Range;
   intrinsics?: Set<string>;
-  fields: Map<string, { sort: 'number' | 'float64' | 'float32' | 'boolean'; range?: Range; refinement?: string }>;
+  fields: Map<string, { sort: Exclude<Sort, 'bigint'>; range?: Range; refinement?: string }>;
   methods: Map<string, ReadMethod>;
   external: Map<string, ExternalMethod>;
 }
@@ -195,6 +196,12 @@ function validIntrinsic(receiver: string, key: string, member: ts.MethodSignatur
   );
 }
 
+// Field types that take no tags.
+const plainSorts = new Map<ts.SyntaxKind | undefined, 'boolean' | 'string'>([
+  [ts.SyntaxKind.BooleanKeyword, 'boolean'],
+  [ts.SyntaxKind.StringKeyword, 'string'],
+]);
+
 // A deliberately small, data-only vocabulary. Invalid definitions must never
 // turn into assumptions by silently dropping unknown or misspelled tags.
 export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new Map()): Libraries {
@@ -298,20 +305,20 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
           continue;
         }
         const alias = packType(member.type);
-        const flag = ts.isPropertySignature(member) && member.type?.kind === ts.SyntaxKind.BooleanKeyword;
-        const sort = flag ? 'boolean' : numericSort(alias);
+        const plain = ts.isPropertySignature(member) && plainSorts.get(member.type?.kind);
+        const sort = plain || numericSort(alias);
         if (sort && sort !== 'number') {
           if (
             !ts.isPropertySignature(member) ||
             tags.length ||
             !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
           )
-            reject(member, `Expected readonly ${flag ? 'boolean' : 'floating'} field without range tags`);
+            reject(member, `Expected readonly ${plain || 'floating'} field without range tags`);
           lib.fields.set(key, { sort, ...(alias && { refinement: alias }) });
           continue;
         }
         if (!alias && member.type?.kind !== ts.SyntaxKind.NumberKeyword)
-          reject(member, 'Expected a numeric or boolean field, or a read method');
+          reject(member, 'Expected a numeric, boolean or string field, or a read method');
         const domain = integerDomain(alias);
         const rangeTag = tags.find((tag) => tag.tagName.text === 'range');
         const range = rangeTag?.comment;

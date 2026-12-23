@@ -22,13 +22,14 @@ const sources = contractFiles(pack)
   .filter((file) => !basename(file).startsWith('webg'))
   .map((file) => ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true));
 const libraries = loadLibraries(sources);
-const flag: Domain = { boolean: true, integer: false, min: 0, max: 1, nan: false };
+const flag: Domain = { plain: 'boolean', integer: false, min: 0, max: 1, nan: false };
+const text: Domain = { ...flag, plain: 'string' };
 const fields = [...libraries].flatMap(([type, lib]) =>
   [...lib.fields].map(([name, info]) => ({ type, name, id: type + '.' + name, ...domain(info) })),
 );
 
 interface Domain {
-  boolean?: true;
+  plain?: 'boolean' | 'string';
   integer: boolean;
   min: number;
   max: number;
@@ -36,6 +37,7 @@ interface Domain {
 }
 function domain(info: { sort: string; range?: { min: number; max: number }; refinement?: string }): Domain {
   if (info.sort === 'boolean') return flag;
+  if (info.sort === 'string') return text;
   if (info.range) return { integer: true, ...info.range, nan: false };
   if (info.refinement === 'NormalizedFloat') return { integer: false, min: 0, max: 1, nan: false };
   if (info.refinement === 'FiniteNumber')
@@ -55,6 +57,7 @@ const idlDomains: Record<string, Domain> = {
   float: finite,
   double: finite,
   boolean: flag,
+  string: text,
   'unrestricted double': { integer: false, min: -Infinity, max: Infinity, nan: true },
 };
 
@@ -118,7 +121,7 @@ test('each field allows every value of its Web IDL type, unless the specificatio
           const wide = part.startsWith('=') ? { integer: true, min: value, max: value, nan: false } : idlDomains[part]!;
           expect(wide, id + ' ' + part).toBeDefined();
           if (part.startsWith('=')) expect(field, id).toMatchObject(wide);
-          expect(field!.boolean, id).toBe(wide.boolean);
+          expect(field!.plain, id).toBe(wide.plain);
           // An integer model of a fractional attribute would be wrong.
           if (!wide.integer) expect(field!.integer, id).toBe(false);
           if (field!.min > wide.min || field!.max < wide.max || (wide.nan && !field!.nan)) tight.push(id);
@@ -135,13 +138,13 @@ test('fields, constants and methods agree with the DOM types of TypeScript', () 
   const lines: string[] = [];
   let count = 0;
   for (const [type, lib] of libraries) {
-    for (const { name, min, max, integer, boolean } of fields.filter((f) => f.type === type)) {
-      const result = boolean ? 'boolean' : integer && min === max ? min : 'number';
+    for (const { name, min, max, integer, plain } of fields.filter((f) => f.type === type)) {
+      const result = plain ?? (integer && min === max ? min : 'number');
       lines.push(`export const v${count++} = (x: ${type}): ${result} => x.${name};`);
     }
     for (const [name, spec] of lib.external) {
-      const args = spec.params.map((p) => (p.sort === 'boolean' ? 'true' : '1'));
-      const result = spec.sort === 'void' || spec.sort === 'boolean' ? spec.sort : 'number';
+      const args = spec.params.map((p) => (p.sort === 'boolean' ? 'true' : p.sort === 'string' ? "'a'" : '1'));
+      const result = ['void', 'boolean', 'string'].includes(spec.sort) ? spec.sort : 'number';
       lines.push(`export const v${count++} = (x: ${type}): ${result} => x.${name}(${args.join(', ')});`);
     }
   }
@@ -160,8 +163,9 @@ test('fields, constants and methods agree with the DOM types of TypeScript', () 
 });
 
 // The strongest claim the declared domain supports, and one that is slightly too strong.
-function claims({ boolean, integer, min, max, nan }: Domain, x: string) {
-  if (boolean) return [`${x} === true || ${x} === false`, x];
+function claims({ plain, integer, min, max, nan }: Domain, x: string) {
+  if (plain === 'boolean') return [`${x} === true || ${x} === false`, x];
+  if (plain) return [`${x}.length >= 0`, `${x}.length > 0`];
   if (nan) return [`${x} === ${x} || !(${x} >= 0)`, `Number.isFinite(${x})`];
   if (integer) return [`${min} <= ${x} && ${x} <= ${max}`, min === max ? `${x} !== ${min}` : `${x} < ${max}`];
   if (max === 1) return [`0 <= ${x} && ${x} <= 1`, `${x} < 1`];
@@ -185,10 +189,12 @@ describe('field domains reach the caller', () => {
           accepted.push('good' + type);
           code.push(`function good${type}(x: ${type}): boolean ensures result; { return ${good}; }`);
         }
-        for (const field of own)
-          code.push(
-            `function bad${rejected++}(x: ${type}): boolean ensures result; { return ${claims(field, 'x.' + field.name)[1]}; }`,
-          );
+        // Any fact about one of the plain fields would prove this disjunction.
+        const plain = own.filter((f) => f.plain);
+        const wrong = own.filter((f) => !f.plain).map((f) => claims(f, 'x.' + f.name)[1]!);
+        if (plain.length) wrong.push(plain.map((f) => claims(f, 'x.' + f.name)[1]).join(' || '));
+        for (const claim of wrong)
+          code.push(`function bad${rejected++}(x: ${type}): boolean ensures result; { return ${claim}; }`);
       }
       const report = await check(code.join('\n'));
       expect(report.verified).toEqual(accepted);
@@ -211,7 +217,9 @@ test('every method can be called, and its argument rules are enforced', { timeou
   for (const [type, lib] of libraries as Map<string, Library>) {
     for (const [method, spec] of lib.external) {
       const id = type + '_' + method;
-      const args = spec.params.map((p): string => ({ boolean: 'true', number: '0' })[p.sort as string] ?? '0.5');
+      const args = spec.params.map(
+        (p): string => ({ boolean: 'true', number: '0', string: "'a'" })[p.sort as string] ?? '0.5',
+      );
       const guard = preconditions[method] ? 'if (x.length === 0) return 0;' : '';
       accepted.push(id);
       code.push(`function ${id}(x: ${type}): int { ${guard} ${`x.${method}(${args.join(', ')});`} return 1; }`);
@@ -229,7 +237,9 @@ test('every method can be called, and its argument rules are enforced', { timeou
     }
   }
   // A result expression cannot be discarded.
-  const source = code.join('\n').replace(/x\.(has\w+|isPoint\w+|now|start|end)\(/g, 'const r = x.$1(');
+  const source = code
+    .join('\n')
+    .replace(/x\.(has\w*|isPoint\w+|now|start|end|contains|substringData|getProperty\w+)\(/g, 'const r = x.$1(');
   const report = await check(source);
   expect(report.verified).toEqual(accepted);
   expect(report.diagnostics.map((d) => d.message)).toEqual(failures);
@@ -251,6 +261,7 @@ const instances: Record<string, (i: number) => object> = {
   CloseEvent: (i) => new CloseEvent('close', { code: [0, 1, 1000, 4999, 65535][i % 5] }),
   Blob: () => new Blob(['x'.repeat(int(1000))]),
   File: (i) => new File(['x'.repeat(int(1000))], 'f', { lastModified: [0, -1, 1, int(2 ** 40)][i % 4] }),
+  URL: (i) => new URL(['https://u:p@a.test:81/b?c#d', 'about:blank', 'file:///x'][i % 3]!),
   URLSearchParams: () => new URLSearchParams(Array.from({ length: int(20) }, (_, i) => ['k' + i, 'v'])),
   Response: (i) => (i === 0 ? Response.error() : new Response(null, { status: 200 + int(400) })),
   Performance: () => performance,
@@ -277,17 +288,19 @@ test('contracts hold for the classes that Node implements', () => {
         // Node defines the constants on the constructor only.
         const value = (object[field.name] ?? (object.constructor as never)[field.name]) as number;
         checked.push(field.id);
-        expect(typeof value, field.id).toBe(field.boolean ? 'boolean' : 'number');
-        if (field.boolean) continue;
+        expect(typeof value, field.id).toBe(field.plain ?? 'number');
+        if (field.plain) continue;
         if (field.integer) expect(Number.isSafeInteger(value), field.id).toBe(true);
         if (Number.isNaN(value)) expect(field.nan, field.id).toBe(true);
         else expect(field.min <= value && value <= field.max, field.id + ' ' + value).toBe(true);
       }
       for (const [method, spec] of lib.external) {
         const before = fields.filter((f) => f.type === type).map((f) => object[f.name]);
-        const result = (object[method] as (...args: never[]) => unknown).call(object);
+        const args = spec.params.map(() => 'k1');
+        const result = (object[method] as (...args: string[]) => unknown).apply(object, args);
         checked.push(type + '.' + method);
         if (spec.sort === 'void') expect(result).toBeUndefined();
+        else if (spec.sort === 'boolean') expect(typeof result).toBe('boolean');
         else expect(Number.isFinite(result), type + '.' + method).toBe(true);
         // A call must not change a modeled field.
         expect(fields.filter((f) => f.type === type).map((f) => object[f.name])).toEqual(before);
@@ -326,38 +339,39 @@ test('checks typical handlers, and finds the missing guards', async () => {
   ]);
 });
 
-// Each method in the pack, with the modeled or omitted fields of any object that a call can change.
-// None of them runs script synchronously. A new method needs an entry here.
-const changes: Record<string, string> = {
-  preventDefault: 'defaultPrevented returnValue',
-  stopPropagation: 'cancelBubble',
-  stopImmediatePropagation: 'cancelBubble',
-  restore:
-    'imageSmoothingEnabled lineWidth miterLimit lineDashOffset shadowBlur shadowOffsetX shadowOffsetY globalAlpha',
-  now: '',
-  hasPointerCapture: '',
-  isPointInPath: '',
-  isPointInStroke: '',
-  start: '',
-  end: '',
-  stop: 'readyState',
-  close: '',
-  disconnect: '',
+// The fields of any object that a method of the pack can change, by type. None of these methods runs script.
+const changes: Record<string, [types: RegExp, fields: string]> = {
+  preventDefault: [/Event/, 'defaultPrevented returnValue'],
+  stopPropagation: [/Event/, 'cancelBubble'],
+  stopImmediatePropagation: [/Event/, 'cancelBubble'],
+  stop: [/^MediaStreamTrack$/, 'readyState'],
+  // The canvas drawing state.
+  restore: [
+    /CanvasRenderingContext2D/,
+    'direction fillStyle filter font fontKerning fontStretch fontVariantCaps globalAlpha globalCompositeOperation ' +
+      'imageSmoothingEnabled imageSmoothingQuality letterSpacing lineCap lineDashOffset lineJoin lineWidth miterLimit ' +
+      'shadowBlur shadowColor shadowOffsetX shadowOffsetY strokeStyle textAlign textBaseline textRendering wordSpacing',
+  ],
 };
 const unchanging =
-  'cancelAnimationFrame cancelIdleCallback clearInterval clearTimeout clearWatch arc arcTo beginPath bezierCurveTo ' +
-  'clearRect clip closePath ellipse fill fillRect lineTo moveTo quadraticCurveTo rect resetTransform rotate roundRect ' +
-  'save scale setTransform stroke strokeRect transform translate';
-for (const method of unchanging.split(' ')) changes[method] = '';
+  'cancelAnimationFrame cancelIdleCallback clearInterval clearTimeout clearWatch close disconnect now start end has ' +
+  'hasAttribute hasAttributes hasFocus hasPointerCapture contains substringData getPropertyValue getPropertyPriority ' +
+  'isPointInPath isPointInStroke arc arcTo beginPath bezierCurveTo clearRect clip closePath ellipse fill fillRect lineTo ' +
+  'moveTo quadraticCurveTo rect resetTransform rotate roundRect save scale setTransform stroke strokeRect transform translate';
 
 test('no method in the pack changes a modeled field', () => {
+  // A new method belongs in one of the lists above.
   const methods = new Set([...libraries.values()].flatMap((lib) => [...lib.external.keys()]));
-  expect([...methods].toSorted()).toEqual(Object.keys(changes).toSorted());
-  for (const [method, names] of Object.entries(changes))
-    for (const [type, lib] of libraries)
-      // Only a track has a stop method, and only its own state changes.
-      if (method === 'stop' ? type === 'MediaStreamTrack' : names)
-        for (const name of names.split(' ')) expect(lib.fields.has(name), `${method} and ${type}.${name}`).toBe(false);
+  expect([...methods].toSorted()).toEqual([...Object.keys(changes), ...unchanging.split(' ')].toSorted());
+  for (const [method, [types, names]] of Object.entries(changes)) {
+    const changed = [...libraries.keys()].filter((type) => types.test(type));
+    expect(changed, method).not.toEqual([]);
+    for (const id of changed.flatMap((type) => names.split(' ').map((name) => type + '.' + name)))
+      expect(
+        fields.map((f) => f.id),
+        method + ' changes ' + id,
+      ).not.toContain(id);
+  }
 });
 
 test('a field read before an await proves nothing after it', async () => {
@@ -420,6 +434,50 @@ test('boolean fields have either value, and those that can change during a call 
     ['Window', 'closed'],
   ];
   for (const [type, field] of omitted) expect(libraries.get(type!)!.fields.has(field!), field).toBe(false);
+});
+
+test('string fields and methods', async () => {
+  const report = await check(`
+    export function heading(doc: Document, fallback: string): string
+      ensures doc.title === "" || result === doc.title;
+      ensures doc.title !== "" || result === fallback;
+    { return doc.title === "" ? fallback : doc.title; }
+    export function isPng(file: File): boolean
+      ensures !result || file.name.length >= 4;
+    { return file.type === "image/png" && file.name.endsWith(".png"); }
+    export function preview(node: Text): string
+      ensures result.length <= 10;
+    { return node.substringData(0, 10); }
+    export function rest(node: Text, offset: int): string
+      requires 0 <= offset && offset <= node.length;
+      ensures result.length === node.length - offset;
+    { return node.substringData(offset, node.length); }
+    export function priority(style: CSSStyleDeclaration, name: string): boolean
+      ensures result;
+    { const p = style.getPropertyPriority(name); return p === "" || p === "important"; }
+    function beyond(node: Text): string { return node.substringData(node.length + 1, 1); }
+    function named(doc: Document): string ensures result.length > 0; { return doc.title; }
+    function sameTitle(a: Document, b: Document): boolean ensures result; { return a.title === b.title; }
+    function otherTitle(a: Document, b: Document): boolean ensures result; { return a.title !== b.title; }
+    function twoReads(style: CSSStyleDeclaration): boolean ensures result;
+    { const a = style.getPropertyValue("color"); const b = style.getPropertyValue("color"); return a === b; }
+    function loaded(request: XMLHttpRequest): string { return request.responseText; }
+    function session(doc: Document): string { return doc.cookie; }
+  `);
+
+  expect(report.verified).toEqual(['heading', 'isPng', 'preview', 'rest', 'priority']);
+  expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
+    ...Array(2).fill('Expected a declared library field'),
+    ...Array(4).fill('Postcondition failed'),
+    'Precondition failed calling Text.substringData',
+  ]);
+});
+
+test('unused string fields stay out of a proof, so it can still have a certificate', async () => {
+  const file = join(dir, 'certificate.rts');
+  writeFileSync(file, 'function wide(c: HTMLCanvasElement): int ensures result >= 0; { return c.width; }');
+  const options = { compilerOptions: dom, numericMode: 'safe-integer', requireCertificates: true } as const;
+  expect(await verify([file], options)).toEqual({ verified: ['wide'], diagnostics: [] });
 });
 
 test('the textarea example runs on structural inputs', async () => {

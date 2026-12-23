@@ -33,7 +33,24 @@ interface HTMLTableRowElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLTableCellElement {
@@ -72,7 +89,27 @@ interface HTMLTableCellElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly headers: string;
+  readonly scope: string;
+  readonly abbr: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLTableColElement {
@@ -107,7 +144,24 @@ interface HTMLTableColElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLOListElement {
@@ -143,7 +197,25 @@ interface HTMLOListElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly type: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLLIElement {
@@ -178,5 +250,22 @@ interface HTMLLIElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }

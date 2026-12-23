@@ -287,6 +287,8 @@ function lowerBody(
     if (binding) mutated.add(binding);
     ts.forEachChild(node, scan);
   })(declaration);
+  // The library fields that the function or a method contract mentions.
+  const fieldsRead = new Set<string>();
   // Record values cannot escape. Only a direct field read on a known binding
   // can use one, including in the result parameter of a postcondition.
   const records = new Map<ts.Symbol, NonNullable<Fn['fields']>>();
@@ -393,6 +395,7 @@ function lowerBody(
       fail(call, 'External methods are only supported in executable code');
     if (call.typeArguments || call.arguments.length !== spec.params.length)
       fail(call, 'Invalid argument count for ' + spec.name);
+    for (const field of spec.fields) fieldsRead.add(receiver + '.' + field);
     const args = call.arguments.map((arg, i) => expected(arg, scope, spec.params[i]!.sort));
     return { kind: 'external', loc: location(call), receiver, spec, args };
   }
@@ -975,10 +978,9 @@ function lowerBody(
         }
         if (!ts.isPropertyAccessExpression(node) || !object.fields.has(node.name.text))
           fail(node, 'Expected a declared library field');
-        return {
-          sort: object.fields.get(node.name.text)!.sort,
-          expr: { loc, kind: 'var', name: name + '.' + node.name.text },
-        };
+        const field = name + '.' + node.name.text;
+        fieldsRead.add(field);
+        return { sort: object.fields.get(node.name.text)!.sort, expr: { loc, kind: 'var', name: field } };
       }
       const sort = scope.get(name);
       if (spelling === 'Number' && !sort && ts.isPropertyAccessExpression(node))
@@ -2023,6 +2025,12 @@ function lowerBody(
   // The engine checks direct induction for lemmas and executable functions alike.
   if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
   if (returnsVoid) fn.body.push(complete(fn.loc));
+  // Leave out the strings and booleans that nothing mentions. Every string input brings its length
+  // limit into each query, which no linear certificate covers.
+  fn.params = fn.params.filter(
+    ({ name, sort }) =>
+      (sort !== 'string' && sort !== 'boolean') || fieldsRead.has(name) || !objects.has(name.split('.')[0]!),
+  );
 }
 
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };

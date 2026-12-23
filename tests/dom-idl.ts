@@ -1,6 +1,7 @@
-// The numeric and boolean attributes and constants of the interfaces in the DOM pack, with their Web IDL types.
+// The numeric, boolean and string attributes and constants of the interfaces in the DOM pack, with their Web IDL types.
 // Generated from @webref/idl 3.88.3, which collects the IDL of each specification. Typedefs are
 // resolved, and members inherited from other interfaces and mixins are included. `=n` is a constant.
+// `string` is any string type or enumeration.
 // Several types mean that more than one specification declares the member.
 export const webIdl: Record<string, Record<string, string>> = {
   AbstractRange: {
@@ -8,47 +9,82 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'startOffset endOffset',
   },
   AnalyserNode: {
+    string: 'channelCountMode channelInterpretation',
     'unsigned long': 'fftSize frequencyBinCount channelCount numberOfInputs numberOfOutputs',
     double: 'smoothingTimeConstant minDecibels maxDecibels',
   },
   AnimationEvent: {
+    string: 'animationName pseudoElement type',
     boolean: 'bubbles cancelable composed isTrusted',
     double: 'elapsedTime timeStamp',
   },
   AudioBuffer: { float: 'sampleRate', double: 'duration', 'unsigned long': 'length numberOfChannels' },
   AudioBufferSourceNode: {
+    string: 'channelCountMode channelInterpretation',
     boolean: 'loop',
     double: 'loopStart loopEnd',
     'unsigned long': 'channelCount numberOfInputs numberOfOutputs',
   },
-  AudioContext: { float: 'sampleRate', double: 'baseLatency' },
+  AudioContext: {
+    string: 'state',
+    float: 'sampleRate',
+    double: 'baseLatency',
+  },
   AudioData: {
     'long long': 'timestamp',
     'unsigned long long': 'duration',
     float: 'sampleRate',
     'unsigned long': 'numberOfFrames numberOfChannels',
   },
-  AudioDecoder: { 'unsigned long': 'decodeQueueSize' },
-  AudioDestinationNode: { 'unsigned long': 'maxChannelCount channelCount numberOfInputs numberOfOutputs' },
-  AudioEncoder: { 'unsigned long': 'encodeQueueSize' },
-  AudioNode: { 'unsigned long': 'channelCount numberOfInputs numberOfOutputs' },
+  AudioDecoder: {
+    string: 'state',
+    'unsigned long': 'decodeQueueSize',
+  },
+  AudioDestinationNode: {
+    string: 'channelCountMode channelInterpretation',
+    'unsigned long': 'maxChannelCount channelCount numberOfInputs numberOfOutputs',
+  },
+  AudioEncoder: {
+    string: 'state',
+    'unsigned long': 'encodeQueueSize',
+  },
+  AudioNode: {
+    string: 'channelCountMode channelInterpretation',
+    'unsigned long': 'channelCount numberOfInputs numberOfOutputs',
+  },
   AudioParam: { float: 'defaultValue minValue maxValue' },
-  BaseAudioContext: { float: 'sampleRate' },
-  Blob: { 'unsigned long long': 'size' },
+  BaseAudioContext: {
+    string: 'state',
+    float: 'sampleRate',
+  },
+  Blob: {
+    string: 'type',
+    'unsigned long long': 'size',
+  },
   BlobEvent: {
+    string: 'type',
     boolean: 'bubbles cancelable composed isTrusted',
     double: 'timecode timeStamp',
   },
+  BroadcastChannel: { string: 'name' },
   ByteLengthQueuingStrategy: { 'unrestricted double': 'highWaterMark' },
   CSSRuleList: { 'unsigned long': 'length' },
-  CSSStyleDeclaration: { 'unsigned long': 'length' },
-  CSSUnitValue: { double: 'value' },
+  CSSStyleDeclaration: {
+    string: 'cssText',
+    'unsigned long': 'length',
+  },
+  CSSUnitValue: {
+    string: 'unit',
+    double: 'value',
+  },
   CaretPosition: { 'unsigned long': 'offset' },
   CharacterData: {
+    string: 'data nodeName baseURI',
     boolean: 'isConnected',
     'unsigned long': 'length',
   },
   CloseEvent: {
+    string: 'reason type',
     boolean: 'wasClean bubbles cancelable composed isTrusted',
     'unsigned short': 'code',
     double: 'timeStamp',
@@ -71,18 +107,23 @@ export const webIdl: Record<string, Record<string, string>> = {
   DOMTokenList: { 'unsigned long': 'length' },
   DataTransferItemList: { 'unsigned long': 'length' },
   DeviceMotionEvent: {
+    string: 'type',
     boolean: 'bubbles cancelable composed isTrusted',
     double: 'interval timeStamp',
   },
   Document: {
-    boolean: 'fullscreenEnabled pictureInPictureEnabled isConnected',
+    string:
+      'URL documentURI compatMode characterSet contentType referrer readyState title dir designMode visibilityState nodeName baseURI',
+    boolean: 'fullscreenEnabled pictureInPictureEnabled hidden isConnected',
     'unsigned long': 'childElementCount',
   },
   DocumentFragment: {
+    string: 'nodeName baseURI',
     boolean: 'isConnected',
     'unsigned long': 'childElementCount',
   },
   DragEvent: {
+    string: 'type',
     boolean: 'ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     short: 'button',
     'unsigned short': 'buttons',
@@ -90,18 +131,29 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'pageX pageY offsetX offsetY movementX movementY x y timeStamp',
   },
   Element: {
+    string: 'localName tagName id className slot nodeName baseURI',
     boolean: 'isConnected',
     'unsigned long': 'childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight',
   },
-  EncodedAudioChunk: { 'long long': 'timestamp', 'unsigned long': 'byteLength' },
-  EncodedVideoChunk: { 'long long': 'timestamp', 'unsigned long': 'byteLength' },
+  EncodedAudioChunk: {
+    string: 'type',
+    'long long': 'timestamp',
+    'unsigned long': 'byteLength',
+  },
+  EncodedVideoChunk: {
+    string: 'type',
+    'long long': 'timestamp',
+    'unsigned long': 'byteLength',
+  },
   ErrorEvent: {
+    string: 'message filename type',
     boolean: 'bubbles cancelable composed isTrusted',
     'unsigned long': 'lineno colno',
     double: 'timeStamp',
   },
   Event: {
+    string: 'type',
     boolean: 'bubbles cancelable composed isTrusted',
     'unsigned short': 'eventPhase',
     '=0': 'NONE',
@@ -111,16 +163,22 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'timeStamp',
   },
   EventSource: {
+    string: 'url',
     boolean: 'withCredentials',
     'unsigned short': 'readyState',
     '=0': 'CONNECTING',
     '=1': 'OPEN',
     '=2': 'CLOSED',
   },
-  File: { 'unsigned long long': 'size', 'long long': 'lastModified' },
+  File: {
+    string: 'name type',
+    'unsigned long long': 'size',
+    'long long': 'lastModified',
+  },
   FileList: { 'unsigned long': 'length' },
   FileReader: { 'unsigned short': 'readyState', '=0': 'EMPTY', '=1': 'LOADING', '=2': 'DONE' },
   Gamepad: {
+    string: 'id mapping',
     boolean: 'connected',
     long: 'index',
     double: 'timestamp',
@@ -132,12 +190,15 @@ export const webIdl: Record<string, Record<string, string>> = {
   GeolocationCoordinates: { double: 'latitude longitude accuracy' },
   GeolocationPosition: { 'unsigned long long': 'timestamp' },
   GeolocationPositionError: {
+    string: 'message',
     'unsigned short': 'code',
     '=1': 'PERMISSION_DENIED',
     '=2': 'POSITION_UNAVAILABLE',
     '=3': 'TIMEOUT',
   },
   HTMLAudioElement: {
+    string:
+      'src currentSrc preload title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
       'seeking paused preservesPitch ended autoplay loop controls muted defaultMuted translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'volume currentTime playbackRate defaultPlaybackRate',
@@ -152,23 +213,29 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLCanvasElement: {
+    string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'width height childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLCollection: { 'unsigned long': 'length' },
   HTMLElement: {
+    string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLFormControlsCollection: { 'unsigned long': 'length' },
   HTMLImageElement: {
+    string:
+      'alt src srcset sizes useMap currentSrc referrerPolicy decoding loading fetchPriority title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'isMap translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'width height naturalWidth naturalHeight childElementCount',
     long: 'x y clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLInputElement: {
+    string:
+      'accept alt autocomplete dirName formAction formEnctype formMethod formTarget max min name pattern placeholder src step type defaultValue value validationMessage popoverTargetAction title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
       'defaultChecked checked disabled formNoValidate indeterminate multiple readOnly required willValidate webkitdirectory translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unrestricted double': 'valueAsNumber',
@@ -176,11 +243,14 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'size childElementCount',
   },
   HTMLLIElement: {
+    string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'value clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'childElementCount',
   },
   HTMLMediaElement: {
+    string:
+      'src currentSrc preload title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
       'seeking paused preservesPitch ended autoplay loop controls muted defaultMuted translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'volume currentTime playbackRate defaultPlaybackRate',
@@ -195,17 +265,22 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLMeterElement: {
+    string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'value min max low high optimum',
     'unsigned long': 'childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLOListElement: {
+    string:
+      'type title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'reversed translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'start clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'childElementCount',
   },
   HTMLOptionElement: {
+    string:
+      'label value text title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
       'disabled defaultSelected selected translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'index clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
@@ -213,39 +288,50 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   HTMLOptionsCollection: { 'unsigned long': 'length', long: 'selectedIndex' },
   HTMLProgressElement: {
+    string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'value max position',
     'unsigned long': 'childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLSelectElement: {
+    string:
+      'autocomplete name type value validationMessage title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
       'disabled multiple required willValidate translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'length size childElementCount',
     long: 'selectedIndex clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTableCellElement: {
+    string:
+      'headers scope abbr title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'cellIndex clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'colSpan rowSpan childElementCount',
   },
   HTMLTableColElement: {
+    string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'span childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTableRowElement: {
+    string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'rowIndex sectionRowIndex clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'childElementCount',
   },
   HTMLTextAreaElement: {
+    string:
+      'autocomplete dirName name placeholder wrap type defaultValue value validationMessage selectionDirection title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
       'disabled readOnly required willValidate translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'cols rows textLength selectionStart selectionEnd childElementCount',
     long: 'maxLength minLength clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTrackElement: {
+    string:
+      'kind src srclang label title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'default translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned short': 'readyState',
     '=0': 'NONE',
@@ -256,6 +342,8 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLVideoElement: {
+    string:
+      'poster src currentSrc preload title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
       'disablePictureInPicture seeking paused preservesPitch ended autoplay loop controls muted defaultMuted translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'width height videoWidth videoHeight childElementCount',
@@ -267,20 +355,29 @@ export const webIdl: Record<string, Record<string, string>> = {
     '=4': 'HAVE_ENOUGH_DATA',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
-  History: { 'unsigned long': 'length' },
-  IDBDatabase: { 'unsigned long long': 'version' },
+  History: {
+    string: 'scrollRestoration',
+    'unsigned long': 'length',
+  },
+  IDBDatabase: {
+    string: 'name',
+    'unsigned long long': 'version',
+  },
   IDBVersionChangeEvent: {
+    string: 'type',
     boolean: 'bubbles cancelable composed isTrusted',
     'unsigned long long': 'oldVersion',
     double: 'timeStamp',
   },
   ImageBitmap: { 'unsigned long': 'width height' },
   ImageData: { 'unsigned long': 'width height' },
+  IntersectionObserver: { string: 'rootMargin' },
   IntersectionObserverEntry: {
     boolean: 'isIntersecting',
     double: 'intersectionRatio time',
   },
   KeyboardEvent: {
+    string: 'key code type',
     boolean: 'ctrlKey shiftKey altKey metaKey repeat isComposing bubbles cancelable composed isTrusted',
     'unsigned long': 'location keyCode',
     '=0': 'DOM_KEY_LOCATION_STANDARD',
@@ -290,8 +387,13 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'detail',
     double: 'timeStamp',
   },
-  LargestContentfulPaint: { double: 'renderTime loadTime startTime duration', 'unsigned long': 'size' },
+  LargestContentfulPaint: {
+    string: 'id url name entryType',
+    double: 'renderTime loadTime startTime duration',
+    'unsigned long': 'size',
+  },
   MediaError: {
+    string: 'message',
     'unsigned short': 'code',
     '=1': 'MEDIA_ERR_ABORTED',
     '=2': 'MEDIA_ERR_NETWORK',
@@ -299,10 +401,20 @@ export const webIdl: Record<string, Record<string, string>> = {
     '=4': 'MEDIA_ERR_SRC_NOT_SUPPORTED',
   },
   MediaList: { 'unsigned long': 'length' },
-  MediaRecorder: { 'unsigned long': 'audioBitsPerSecond videoBitsPerSecond' },
-  MediaSource: { 'unrestricted double': 'duration' },
-  MediaStreamTrack: { boolean: 'enabled muted' },
+  MediaRecorder: {
+    string: 'mimeType state',
+    'unsigned long': 'audioBitsPerSecond videoBitsPerSecond',
+  },
+  MediaSource: {
+    string: 'readyState',
+    'unrestricted double': 'duration',
+  },
+  MediaStreamTrack: {
+    string: 'kind id label',
+    boolean: 'enabled muted',
+  },
   MouseEvent: {
+    string: 'type',
     boolean: 'ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     short: 'button',
     'unsigned short': 'buttons',
@@ -311,31 +423,48 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   NamedNodeMap: { 'unsigned long': 'length' },
   Navigator: {
+    string: 'userAgent',
     'unsigned long long': 'hardwareConcurrency',
     long: 'maxTouchPoints',
   },
   NodeList: { 'unsigned long': 'length' },
-  OfflineAudioContext: { float: 'sampleRate' },
+  OfflineAudioContext: {
+    string: 'state',
+    float: 'sampleRate',
+  },
   OffscreenCanvas: { 'unsigned long long': 'width height' },
   PannerNode: {
+    string: 'panningModel distanceModel channelCountMode channelInterpretation',
     double: 'coneOuterGain coneInnerAngle coneOuterAngle maxDistance refDistance rolloffFactor',
     'unsigned long': 'channelCount numberOfInputs numberOfOutputs',
   },
   Performance: { double: 'timeOrigin' },
-  PerformanceEntry: { double: 'startTime duration' },
+  PerformanceEntry: {
+    string: 'name entryType',
+    double: 'startTime duration',
+  },
   PerformanceEventTiming: {
+    string: 'name entryType',
     boolean: 'cancelable',
     double: 'processingStart processingEnd startTime duration',
   },
-  PerformanceMark: { double: 'startTime duration' },
-  PerformanceMeasure: { double: 'startTime duration' },
+  PerformanceMark: {
+    string: 'name entryType',
+    double: 'startTime duration',
+  },
+  PerformanceMeasure: {
+    string: 'name entryType',
+    double: 'startTime duration',
+  },
   PerformanceNavigationTiming: {
+    string: 'type initiatorType nextHopProtocol name entryType',
     double:
       'unloadEventStart unloadEventEnd domInteractive domContentLoadedEventStart domContentLoadedEventEnd domComplete loadEventStart loadEventEnd workerStart redirectStart redirectEnd fetchStart domainLookupStart domainLookupEnd connectStart connectEnd secureConnectionStart requestStart responseStart responseEnd startTime duration',
     'unsigned short': 'redirectCount responseStatus',
     'unsigned long long': 'transferSize encodedBodySize decodedBodySize',
   },
   PerformanceResourceTiming: {
+    string: 'initiatorType nextHopProtocol name entryType',
     double:
       'workerStart redirectStart redirectEnd fetchStart domainLookupStart domainLookupEnd connectStart connectEnd secureConnectionStart requestStart responseStart responseEnd startTime duration',
     'unsigned long long': 'transferSize encodedBodySize decodedBodySize',
@@ -343,6 +472,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   PictureInPictureWindow: { long: 'width height' },
   PointerEvent: {
+    string: 'pointerType type',
     boolean: 'isPrimary ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     long: 'pointerId tiltX tiltY twist clientX clientY screenX screenY detail',
     double: 'width height altitudeAngle azimuthAngle pageX pageY offsetX offsetY movementX movementY x y timeStamp',
@@ -351,34 +481,46 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned short': 'buttons',
   },
   ProgressEvent: {
+    string: 'type',
     boolean: 'lengthComputable bubbles cancelable composed isTrusted',
     double: 'loaded total timeStamp',
   },
   RTCDataChannel: {
+    string: 'label protocol readyState binaryType',
     boolean: 'ordered negotiated',
     'unsigned long': 'bufferedAmount bufferedAmountLowThreshold',
   },
-  RadioNodeList: { 'unsigned long': 'length' },
+  RadioNodeList: {
+    string: 'value',
+    'unsigned long': 'length',
+  },
   Range: {
     boolean: 'collapsed',
     'unsigned long': 'startOffset endOffset',
   },
   ResizeObserverSize: { 'unrestricted double': 'inlineSize blockSize' },
   Response: {
+    string: 'type url statusText',
     boolean: 'redirected ok bodyUsed',
     'unsigned short': 'status',
   },
   Screen: { long: 'width height availWidth availHeight', 'unsigned long': 'colorDepth pixelDepth' },
-  ScreenOrientation: { 'unsigned short': 'angle' },
+  ScreenOrientation: {
+    string: 'type',
+    'unsigned short': 'angle',
+  },
   Selection: {
+    string: 'type direction',
     boolean: 'isCollapsed',
     'unsigned long': 'anchorOffset focusOffset rangeCount',
   },
   ShadowRoot: {
+    string: 'mode slotAssignment nodeName baseURI',
     boolean: 'delegatesFocus serializable clonable isConnected',
     'unsigned long': 'childElementCount',
   },
   SourceBuffer: {
+    string: 'mode',
     boolean: 'updating',
     double: 'timestampOffset appendWindowStart',
     'unrestricted double': 'appendWindowEnd',
@@ -391,6 +533,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   Storage: { 'unsigned long': 'length' },
   StyleSheetList: { 'unsigned long': 'length' },
   Text: {
+    string: 'wholeText data nodeName baseURI',
     boolean: 'isConnected',
     'unsigned long': 'length',
   },
@@ -399,6 +542,7 @@ export const webIdl: Record<string, Record<string, string>> = {
       'width actualBoundingBoxLeft actualBoundingBoxRight actualBoundingBoxAscent actualBoundingBoxDescent fontBoundingBoxAscent fontBoundingBoxDescent hangingBaseline alphabeticBaseline ideographicBaseline',
   },
   TextTrackCue: {
+    string: 'id',
     boolean: 'pauseOnExit',
     double: 'startTime',
     'unrestricted double': 'endTime',
@@ -413,26 +557,38 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   TouchList: { 'unsigned long': 'length' },
   TransitionEvent: {
+    string: 'propertyName pseudoElement type',
     boolean: 'bubbles cancelable composed isTrusted',
     double: 'elapsedTime timeStamp',
   },
   UIEvent: {
+    string: 'type',
     boolean: 'bubbles cancelable composed isTrusted',
     long: 'detail',
     double: 'timeStamp',
   },
+  Location: { string: 'hash host hostname href origin pathname port protocol search' },
+  URL: { string: 'hash host hostname href origin password pathname port protocol search username' },
   URLSearchParams: { 'unsigned long': 'size' },
   VTTCue: {
+    string: 'vertical align text id',
     boolean: 'snapToLines pauseOnExit',
     double: 'size startTime',
     'unrestricted double': 'endTime',
   },
-  VideoDecoder: { 'unsigned long': 'decodeQueueSize' },
-  VideoEncoder: { 'unsigned long': 'encodeQueueSize' },
+  VideoDecoder: {
+    string: 'state',
+    'unsigned long': 'decodeQueueSize',
+  },
+  VideoEncoder: {
+    string: 'state',
+    'unsigned long': 'encodeQueueSize',
+  },
   VideoFrame: { 'long long': 'timestamp', 'unsigned long': 'codedWidth codedHeight displayWidth displayHeight' },
   VideoPlaybackQuality: { double: 'creationTime', 'unsigned long': 'totalVideoFrames droppedVideoFrames' },
   VisualViewport: { double: 'width height offsetLeft offsetTop pageLeft pageTop scale' },
   WebSocket: {
+    string: 'url extensions protocol binaryType',
     'unsigned short': 'readyState',
     'unsigned long long': 'bufferedAmount',
     '=0': 'CONNECTING',
@@ -441,6 +597,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     '=3': 'CLOSED',
   },
   WheelEvent: {
+    string: 'type',
     boolean: 'ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     double: 'deltaX deltaY deltaZ pageX pageY offsetX offsetY movementX movementY x y timeStamp',
     'unsigned long': 'deltaMode',
@@ -452,11 +609,13 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientX clientY screenX screenY detail',
   },
   Window: {
+    string: 'name origin',
     boolean: 'originAgentCluster isSecureContext crossOriginIsolated',
     long: 'innerWidth innerHeight outerWidth outerHeight screenX screenY screenLeft screenTop',
     'unsigned long': 'length',
   },
   XMLHttpRequest: {
+    string: 'responseURL statusText responseType',
     boolean: 'withCredentials',
     'unsigned short': 'status readyState',
     'unsigned long': 'timeout',

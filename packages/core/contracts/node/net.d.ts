@@ -1,12 +1,16 @@
 interface SocketAddress {
   /** @range 0 Uint16.MAX_VALUE */
   readonly port: uint32;
+  readonly address: string;
+  readonly family: string;
 }
 
 // The object that server.address() returns for an IP socket.
 interface AddressInfo {
   /** @range 0 Uint16.MAX_VALUE */
   readonly port: uint32;
+  readonly address: string;
+  readonly family: string;
 }
 
 // net.Socket, not dgram.Socket.

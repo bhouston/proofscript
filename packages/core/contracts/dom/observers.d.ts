@@ -11,6 +11,7 @@ interface ResizeObserverSize {
 }
 
 interface IntersectionObserver {
+  readonly rootMargin: string;
   /** @requires true */
   disconnect(): void;
 }

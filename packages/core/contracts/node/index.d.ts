@@ -6,6 +6,7 @@
 /// <reference path="./http.d.ts" />
 /// <reference path="./net.d.ts" />
 /// <reference path="./os.d.ts" />
+/// <reference path="./path.d.ts" />
 /// <reference path="./perf_hooks.d.ts" />
 /// <reference path="./process.d.ts" />
 /// <reference path="./stream.d.ts" />

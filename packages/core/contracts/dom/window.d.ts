@@ -4,6 +4,7 @@ interface Storage {
 
 interface History {
   readonly length: uint32;
+  readonly scrollRestoration: string;
 }
 
 interface Window {
@@ -28,6 +29,8 @@ interface Window {
   readonly originAgentCluster: boolean;
   readonly isSecureContext: boolean;
   readonly crossOriginIsolated: boolean;
+  readonly name: string;
+  readonly origin: string;
   clearTimeout(id: int): void;
   clearInterval(id: int): void;
   cancelAnimationFrame(handle: uint32): void;
@@ -47,16 +50,30 @@ interface Screen {
   readonly pixelDepth: uint32;
 }
 
+interface Location {
+  readonly hash: string;
+  readonly host: string;
+  readonly hostname: string;
+  readonly href: string;
+  readonly origin: string;
+  readonly pathname: string;
+  readonly port: string;
+  readonly protocol: string;
+  readonly search: string;
+}
+
 interface Navigator {
   /** @range 1 Number.MAX_SAFE_INTEGER */
   readonly hardwareConcurrency: NonNegativeInteger;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly maxTouchPoints: int;
+  readonly userAgent: string;
 }
 
 interface ScreenOrientation {
   /** @range 0 Uint16.MAX_VALUE */
   readonly angle: uint32;
+  readonly type: string;
 }
 
 interface VisualViewport {

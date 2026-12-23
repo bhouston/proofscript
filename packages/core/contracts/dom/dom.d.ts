@@ -3,12 +3,30 @@ interface Document {
   readonly childElementCount: uint32;
   readonly fullscreenEnabled: boolean;
   readonly pictureInPictureEnabled: boolean;
+  readonly hidden: boolean;
   readonly isConnected: boolean;
+  readonly URL: string;
+  readonly documentURI: string;
+  readonly compatMode: string;
+  readonly characterSet: string;
+  readonly contentType: string;
+  readonly referrer: string;
+  readonly readyState: string;
+  readonly title: string;
+  readonly dir: string;
+  readonly designMode: string;
+  readonly visibilityState: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
+  /** @requires true */
+  hasFocus(): boolean;
 }
 
 interface DocumentFragment {
   readonly childElementCount: uint32;
   readonly isConnected: boolean;
+  readonly nodeName: string;
+  readonly baseURI: string;
 }
 
 interface Element {
@@ -27,8 +45,19 @@ interface Element {
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly scrollHeight: int;
   readonly isConnected: boolean;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
 
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLElement {
@@ -63,22 +92,60 @@ interface HTMLElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
 
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface CharacterData {
   readonly length: uint32;
   readonly isConnected: boolean;
+  readonly data: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
+
+  /**
+   * @requires offset <= this.length
+   * @ensures result.length === (count < this.length - offset ? count : this.length - offset)
+   */
+  substringData(offset: uint32, count: uint32): string;
 }
 
 interface Text {
   readonly length: uint32;
   readonly isConnected: boolean;
+  readonly wholeText: string;
+  readonly data: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
+
+  /**
+   * @requires offset <= this.length
+   * @ensures result.length === (count < this.length - offset ? count : this.length - offset)
+   */
+  substringData(offset: uint32, count: uint32): string;
 }
 
 interface DOMTokenList {
   readonly length: uint32;
+  /** @requires true */
+  contains(token: string): boolean;
 }
 
 interface NamedNodeMap {
@@ -111,6 +178,10 @@ interface ShadowRoot {
   readonly serializable: boolean;
   readonly clonable: boolean;
   readonly isConnected: boolean;
+  readonly mode: string;
+  readonly slotAssignment: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
 }
 
 interface AbstractRange {
@@ -124,6 +195,8 @@ interface Selection {
   readonly focusOffset: uint32;
   readonly rangeCount: uint32;
   readonly isCollapsed: boolean;
+  readonly type: string;
+  readonly direction: string;
 }
 
 interface CaretPosition {

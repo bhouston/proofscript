@@ -144,4 +144,4 @@ Searches compare the input directly, so a `Uint8Array` cannot match 256 even tho
 
 ## Regular expression matches
 
-`RegExpExecArray` exposes [`index`](https://tc39.es/ecma262/multipage/text-processing.html#sec-regexpbuiltinexec), the nonnegative position of the match. The matched text is not modeled. The object must come from a match and stay unchanged.
+`RegExpExecArray` exposes [`index`](https://tc39.es/ecma262/multipage/text-processing.html#sec-regexpbuiltinexec), the nonnegative position of the match, and `input`, the string that was searched. The matched text is not modeled. The object must come from a match and stay unchanged.

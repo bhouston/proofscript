@@ -37,7 +37,34 @@ interface HTMLImageElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly alt: string;
+  readonly src: string;
+  readonly srcset: string;
+  readonly sizes: string;
+  readonly useMap: string;
+  readonly currentSrc: string;
+  readonly referrerPolicy: string;
+  readonly decoding: string;
+  readonly loading: string;
+  readonly fetchPriority: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 // The floating fields of HTMLMediaElement are left out, because safe-integer mode rejects an interface
@@ -108,7 +135,28 @@ interface HTMLVideoElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly poster: string;
+  readonly src: string;
+  readonly currentSrc: string;
+  readonly preload: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 // currentTime reads the official playback position, which HTML keeps stable while scripts run.
@@ -178,7 +226,27 @@ interface HTMLMediaElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly src: string;
+  readonly currentSrc: string;
+  readonly preload: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface HTMLAudioElement {
@@ -247,7 +315,27 @@ interface HTMLAudioElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly src: string;
+  readonly currentSrc: string;
+  readonly preload: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface TimeRanges {
@@ -269,6 +357,7 @@ interface MediaError {
   readonly MEDIA_ERR_DECODE: uint32;
   /** @range 4 4 */
   readonly MEDIA_ERR_SRC_NOT_SUPPORTED: uint32;
+  readonly message: string;
 }
 
 interface HTMLTrackElement {
@@ -312,13 +401,35 @@ interface HTMLTrackElement {
   readonly isContentEditable: boolean;
   readonly autofocus: boolean;
   readonly isConnected: boolean;
+  readonly kind: string;
+  readonly src: string;
+  readonly srclang: string;
+  readonly label: string;
+  readonly title: string;
+  readonly lang: string;
+  readonly dir: string;
+  readonly accessKey: string;
+  readonly innerText: string;
+  readonly contentEditable: string;
+  readonly localName: string;
+  readonly tagName: string;
+  readonly id: string;
+  readonly className: string;
+  readonly slot: string;
+  readonly nodeName: string;
+  readonly baseURI: string;
   hasPointerCapture(pointerId: int): boolean;
+  /** @requires true */
+  hasAttribute(qualifiedName: string): boolean;
+  /** @requires true */
+  hasAttributes(): boolean;
 }
 
 interface TextTrackCue {
   readonly startTime: FiniteNumber;
   readonly endTime: float64;
   readonly pauseOnExit: boolean;
+  readonly id: string;
 }
 
 interface VTTCue {
@@ -327,6 +438,10 @@ interface VTTCue {
   readonly endTime: float64;
   readonly snapToLines: boolean;
   readonly pauseOnExit: boolean;
+  readonly vertical: string;
+  readonly align: string;
+  readonly text: string;
+  readonly id: string;
 }
 
 interface TextTrackCueList {
@@ -345,6 +460,7 @@ interface VideoPlaybackQuality {
 
 interface MediaSource {
   readonly duration: float64;
+  readonly readyState: string;
 }
 
 interface SourceBuffer {
@@ -352,6 +468,7 @@ interface SourceBuffer {
   readonly appendWindowStart: FiniteNumber;
   readonly appendWindowEnd: float64;
   readonly updating: boolean;
+  readonly mode: string;
 }
 
 interface SourceBufferList {
@@ -361,6 +478,8 @@ interface SourceBufferList {
 interface MediaRecorder {
   readonly audioBitsPerSecond: uint32;
   readonly videoBitsPerSecond: uint32;
+  readonly mimeType: string;
+  readonly state: string;
 }
 
 interface BlobEvent {
@@ -370,6 +489,7 @@ interface BlobEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -381,6 +501,9 @@ interface BlobEvent {
 interface MediaStreamTrack {
   readonly enabled: boolean;
   readonly muted: boolean;
+  readonly kind: string;
+  readonly id: string;
+  readonly label: string;
   /** @requires true */
   stop(): void;
 }

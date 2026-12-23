@@ -3,6 +3,8 @@ interface Gamepad {
   readonly index: int;
   readonly timestamp: FiniteNumber;
   readonly connected: boolean;
+  readonly id: string;
+  readonly mapping: string;
 }
 
 interface GamepadButton {
@@ -33,6 +35,7 @@ interface GeolocationPositionError {
   readonly POSITION_UNAVAILABLE: uint32;
   /** @range 3 3 */
   readonly TIMEOUT: uint32;
+  readonly message: string;
 }
 
 interface DeviceMotionEvent {
@@ -42,6 +45,7 @@ interface DeviceMotionEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */

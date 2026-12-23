@@ -1,5 +1,6 @@
 interface IDBDatabase {
   readonly version: NonNegativeInteger;
+  readonly name: string;
   /** @requires true */
   close(): void;
 }
@@ -11,6 +12,7 @@ interface IDBVersionChangeEvent {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly isTrusted: boolean;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */

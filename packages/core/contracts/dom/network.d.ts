@@ -2,18 +2,37 @@ interface FileList {
   readonly length: uint32;
 }
 
+interface URL {
+  readonly hash: string;
+  readonly host: string;
+  readonly hostname: string;
+  readonly href: string;
+  readonly origin: string;
+  readonly password: string;
+  readonly pathname: string;
+  readonly port: string;
+  readonly protocol: string;
+  readonly search: string;
+  readonly username: string;
+}
+
 interface URLSearchParams {
   readonly size: uint32;
+  /** @requires true */
+  has(name: string): boolean;
 }
 
 // 64-bit fields are restricted to JavaScript safe integers.
 interface Blob {
   readonly size: NonNegativeInteger;
+  readonly type: string;
 }
 
 interface File {
   readonly size: NonNegativeInteger;
   readonly lastModified: int;
+  readonly name: string;
+  readonly type: string;
 }
 
 interface WebSocket {
@@ -29,6 +48,10 @@ interface WebSocket {
   readonly CLOSING: uint32;
   /** @range 3 3 */
   readonly CLOSED: uint32;
+  readonly url: string;
+  readonly extensions: string;
+  readonly protocol: string;
+  readonly binaryType: string;
 }
 
 interface Response {
@@ -37,6 +60,9 @@ interface Response {
   readonly redirected: boolean;
   readonly ok: boolean;
   readonly bodyUsed: boolean;
+  readonly type: string;
+  readonly url: string;
+  readonly statusText: string;
 }
 
 interface XMLHttpRequest {
@@ -57,6 +83,9 @@ interface XMLHttpRequest {
   /** @range 4 4 */
   readonly DONE: uint32;
   readonly withCredentials: boolean;
+  readonly responseURL: string;
+  readonly statusText: string;
+  readonly responseType: string;
 }
 
 interface EventSource {
@@ -69,6 +98,7 @@ interface EventSource {
   /** @range 2 2 */
   readonly CLOSED: uint32;
   readonly withCredentials: boolean;
+  readonly url: string;
 }
 
 interface FileReader {
@@ -87,6 +117,10 @@ interface RTCDataChannel {
   readonly bufferedAmountLowThreshold: uint32;
   readonly ordered: boolean;
   readonly negotiated: boolean;
+  readonly label: string;
+  readonly protocol: string;
+  readonly readyState: string;
+  readonly binaryType: string;
 }
 
 interface CountQueuingStrategy {
@@ -98,6 +132,7 @@ interface ByteLengthQueuingStrategy {
 }
 
 interface BroadcastChannel {
+  readonly name: string;
   /** @requires true */
   close(): void;
 }

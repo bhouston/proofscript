@@ -2,15 +2,18 @@
 // rendering thread can change them between two reads in the same task.
 interface BaseAudioContext {
   readonly sampleRate: FiniteNumber;
+  readonly state: string;
 }
 
 interface AudioContext {
   readonly sampleRate: FiniteNumber;
   readonly baseLatency: FiniteNumber;
+  readonly state: string;
 }
 
 interface OfflineAudioContext {
   readonly sampleRate: FiniteNumber;
+  readonly state: string;
 }
 
 interface AudioBuffer {
@@ -24,6 +27,8 @@ interface AudioNode {
   readonly channelCount: uint32;
   readonly numberOfInputs: uint32;
   readonly numberOfOutputs: uint32;
+  readonly channelCountMode: string;
+  readonly channelInterpretation: string;
   /** @requires true */
   disconnect(): void;
 }
@@ -33,6 +38,8 @@ interface AudioDestinationNode {
   readonly channelCount: uint32;
   readonly numberOfInputs: uint32;
   readonly numberOfOutputs: uint32;
+  readonly channelCountMode: string;
+  readonly channelInterpretation: string;
   /** @requires true */
   disconnect(): void;
 }
@@ -54,6 +61,8 @@ interface AnalyserNode {
   readonly channelCount: uint32;
   readonly numberOfInputs: uint32;
   readonly numberOfOutputs: uint32;
+  readonly channelCountMode: string;
+  readonly channelInterpretation: string;
   /** @requires true */
   disconnect(): void;
 }
@@ -68,6 +77,10 @@ interface PannerNode {
   readonly channelCount: uint32;
   readonly numberOfInputs: uint32;
   readonly numberOfOutputs: uint32;
+  readonly panningModel: string;
+  readonly distanceModel: string;
+  readonly channelCountMode: string;
+  readonly channelInterpretation: string;
   /** @requires true */
   disconnect(): void;
 }
@@ -79,6 +92,8 @@ interface AudioBufferSourceNode {
   readonly numberOfInputs: uint32;
   readonly numberOfOutputs: uint32;
   readonly loop: boolean;
+  readonly channelCountMode: string;
+  readonly channelInterpretation: string;
   /** @requires true */
   disconnect(): void;
 }

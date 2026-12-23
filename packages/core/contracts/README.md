@@ -152,7 +152,7 @@ interface Sensor {
 ```
 
 - Use `int`, `NonNegativeInteger`, `uint8` or `uint32` for safe integer fields, indexed element results and integer reads. A narrower inclusive `@range min max` must fit the declared type. A plain `number` field or read still needs an explicit range. Use `readonly [index: number]: uint8` for byte elements with a nonnegative `length`, or specify `@elements min max` on the interface.
-- A `readonly` field of type `boolean` takes no tags. It can have either value.
+- A `readonly` field of type `boolean` or `string` takes no tags. It can have any value of its type.
 - In mixed mode, floating fields can use `float64`, `float32`, `FiniteNumber` or `NormalizedFloat`. The verifier assumes these domains on entry. Annotations never round, wrap or clamp values.
 - A reader also needs a nonnegative `length` field and a method with one
   required numeric offset and a numeric result. Put `@reads width` and any additional range on separate JSDoc lines as in [the Node pack](node/index.d.ts).
@@ -197,10 +197,11 @@ export function remaining(reader: WindowReader, start: number): number
 Removing the caller's `requires` makes the check fail at `reader.span`.
 The verifier reports a counterexample when it finds one.
 
-- Use named, required numeric, `boolean` or `bigint` parameters. A numeric parameter type is a caller obligation. A result type is a trusted guarantee. Instance methods with explicit numeric types such as `setStencilReference(reference: uint32): void` can omit additional clauses. Otherwise put at least one clause on the method, one expression per JSDoc line. Overloads are unsupported.
+- Use named, required numeric, `boolean`, `string` or `bigint` parameters. A numeric parameter type is a caller obligation. A result type is a trusted guarantee. Instance methods with explicit numeric types such as `setStencilReference(reference: uint32): void` can omit additional clauses. Otherwise put at least one clause on the method, one expression per JSDoc line. Overloads are unsupported.
 - Refer to parameters by name, fields as `this.field`, and the return value as
   `result` in postconditions. Scalar literals, arithmetic, comparisons, boolean
   operators and conditional expressions follow RattleScript's usual rules.
+  A string has `.length` and can be compared with a string literal.
   Calls and indexing inside these clauses are unsupported.
 - Call methods directly in executable code. Each call gets a fresh result.
   Store it in a local to reuse it or check an assertion about it. A `void`

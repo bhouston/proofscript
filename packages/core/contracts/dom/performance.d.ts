@@ -7,16 +7,22 @@ interface Performance {
 interface PerformanceEntry {
   readonly startTime: FiniteNumber;
   readonly duration: FiniteNumber;
+  readonly name: string;
+  readonly entryType: string;
 }
 
 interface PerformanceMark {
   readonly startTime: FiniteNumber;
   readonly duration: FiniteNumber;
+  readonly name: string;
+  readonly entryType: string;
 }
 
 interface PerformanceMeasure {
   readonly startTime: FiniteNumber;
   readonly duration: FiniteNumber;
+  readonly name: string;
+  readonly entryType: string;
 }
 
 interface PerformanceResourceTiming {
@@ -39,6 +45,10 @@ interface PerformanceResourceTiming {
   readonly responseStatus: uint32;
   readonly startTime: FiniteNumber;
   readonly duration: FiniteNumber;
+  readonly initiatorType: string;
+  readonly nextHopProtocol: string;
+  readonly name: string;
+  readonly entryType: string;
 }
 
 interface PerformanceNavigationTiming {
@@ -71,6 +81,11 @@ interface PerformanceNavigationTiming {
   readonly responseStatus: uint32;
   readonly startTime: FiniteNumber;
   readonly duration: FiniteNumber;
+  readonly type: string;
+  readonly initiatorType: string;
+  readonly nextHopProtocol: string;
+  readonly name: string;
+  readonly entryType: string;
 }
 
 interface PerformanceEventTiming {
@@ -79,6 +94,8 @@ interface PerformanceEventTiming {
   readonly startTime: FiniteNumber;
   readonly duration: FiniteNumber;
   readonly cancelable: boolean;
+  readonly name: string;
+  readonly entryType: string;
 }
 
 interface LargestContentfulPaint {
@@ -87,4 +104,8 @@ interface LargestContentfulPaint {
   readonly size: uint32;
   readonly startTime: FiniteNumber;
   readonly duration: FiniteNumber;
+  readonly id: string;
+  readonly url: string;
+  readonly name: string;
+  readonly entryType: string;
 }
