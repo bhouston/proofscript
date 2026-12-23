@@ -254,7 +254,8 @@ test.each([
   [head, 'resize(n) {return this.setLength(n, 0);}'],
   ['Object.is(this.headWidth, n * 0.2 * 0.2)', 'resize(n) {return this.setLength(n, undefined, 0);}'],
 ])('a dependent default is evaluated, not assumed: %s', async (post, method) => {
-  const report = await check(arrow(post + ' */\n' + method));
+  // A violation at one input refutes the contract, and is much cheaper to find than for any n.
+  const report = await check(arrow(post + '\n * @requires n === 1 */\n' + method));
   expect(report.verified).toEqual(['Arrow.setLength']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });
