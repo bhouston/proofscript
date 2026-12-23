@@ -121,7 +121,7 @@ test('reports concrete and abstract models and review detail', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('inconclusive (timeout)'));
     expect(error).toHaveBeenCalledWith('  Counterexample  x = 0');
     expect(error).toHaveBeenCalledWith('  Solver model (may be abstract)  x = 0');
-    expect(error).toHaveBeenCalledWith(refund + ':2:3  failed [positive]');
+    expect(error).toHaveBeenCalledWith(join('examples', 'refund.js') + ':2:3  failed [positive]');
   } finally {
     process.exitCode = exitCode;
   }

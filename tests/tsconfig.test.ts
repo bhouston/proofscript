@@ -1,7 +1,8 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
+import ts from 'typescript';
 import { loadProject, type ProjectSettings } from '../packages/core/src/project.js';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
@@ -359,7 +360,7 @@ test('finds the files with contracts in a project', () => {
     'src/types.d.ts': 'declare const z: number;',
     'other.ts': id1,
   });
-  const names = (files: string[]) => files.map((file) => file.slice(dir.length + 1)).toSorted();
+  const names = (files: string[]) => files.map((file) => file.slice(dir.length + 1).replaceAll('\\', '/')).toSorted();
   const project = loadProject([], { project: join(dir, 'tsconfig.json') });
   expect(names(project.files)).toEqual(['src/a.ts', 'src/b.rts', 'src/c.js', 'src/d.ts', 'src/e.ts', 'src/types.d.ts']);
   expect(names(project.skipped)).toEqual(['src/plain.ts']);
@@ -398,8 +399,17 @@ test('explains configurations that cannot be used', () => {
   expect(project('bad')).toThrow(/TS5025.*Did you mean 'strict'/);
   expect(project('broken')).toThrow(/TS1005/);
   expect(project('empty')).toThrow(/TS18002/);
-  chmodSync(join(dir, 'broken/tsconfig.json'), 0);
-  expect(project('broken')).toThrow(/TS5083/);
+  {
+    const readFile = ts.sys.readFile;
+    using unreadable = vi
+      .spyOn(ts.sys, 'readFile')
+      .mockImplementation((path, encoding) =>
+        path.replaceAll('\\', '/') === join(dir, 'broken/tsconfig.json').replaceAll('\\', '/')
+          ? undefined
+          : readFile(path, encoding),
+      );
+    expect(project('broken')).toThrow(/TS5083/);
+  }
   expect(project('two')).toThrow(/No file with contracts in .*It includes 1 source file$/);
   expect(project('none')).toThrow(/The specified path does not exist/);
   expect(project('.')).toThrow(/Cannot find a tsconfig.json file at the specified directory/);

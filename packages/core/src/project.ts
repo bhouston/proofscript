@@ -144,7 +144,7 @@ function hasContract(file: string): boolean {
 function read(path: string, overrides: ts.CompilerOptions, named: boolean) {
   const errors: ts.Diagnostic[] = [];
   const parsed = ts.getParsedCommandLineOfConfigFile(
-    path,
+    path.replaceAll('\\', '/'),
     overrides,
     { ...ts.sys, onUnRecoverableConfigFileDiagnostic: (error) => errors.push(error) },
     undefined,
