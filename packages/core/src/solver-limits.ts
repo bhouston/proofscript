@@ -19,6 +19,10 @@ export const resourceLimits = {
   restricted: 1_000_000,
   /** The feasibility check at unit inputs. */
   sample: 1_000_000,
+  /** One attempt to find a violation with easier numbers, after one was found. */
+  simpler: 300_000,
+  /** All those attempts for one failure. */
+  simplest: 1_000_000,
   /** The check that treats every predicate as an independent Boolean. */
   boolean: 100_000,
   /** The check that relies on unit bounds in place of rounded comparisons. */
@@ -32,6 +36,9 @@ export const resourceLimits = {
 // Some steps, such as bit-blasting a square root, take long without being
 // counted. This only stops a solver that hangs, and depends on the machine.
 export const defaultTimeoutMs = 60_000;
+
+/** Backstop for the whole search for easier numbers. It can change the values shown, never the verdict. */
+export const simplerTimeoutMs = 2000;
 
 /** Limit each later check of this solver. Z3 starts both limits afresh for every check. */
 export function limitSolver(solver: Solver, resources: number, timeoutMs = defaultTimeoutMs) {

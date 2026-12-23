@@ -178,7 +178,7 @@ export function parseBalance(raw: bigint): { readonly ok: true; readonly value: 
 
 ### A counterexample with `NaN`
 
-Plain `number` includes NaN. If callers never pass it, say so with `@requires Number.isFinite(x)`, or use `int` when you mean whole numbers.
+Plain `number` includes NaN. A hint under the counterexample says when only NaN, an infinity or a negative zero can fail. If callers never pass it, say so with `@requires Number.isFinite(x)`, or use `int` when you mean whole numbers.
 
 ### `Unsafe integer arithmetic`
 

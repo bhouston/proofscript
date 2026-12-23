@@ -60,6 +60,10 @@ export interface Diagnostic extends Location {
   abstract?: boolean;
   /** Model values keyed by name and formatted as strings, when available. */
   counterexample?: Record<string, string>;
+  /** Names in `counterexample` that this failure does not depend on. It happens for every value of these inputs. */
+  irrelevant?: string[];
+  /** What to change when only unusual floating-point values fail. */
+  hint?: string;
 }
 export interface Param {
   refinement?: string;

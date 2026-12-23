@@ -96,9 +96,10 @@ const count = (n: number, label: string) => n + ' ' + label + (n === 1 ? '' : 's
 
 const model = (d: Diagnostic) =>
   (d.abstract ? 'Solver model (may be abstract)  ' : 'Counterexample  ') +
-  Object.entries(d.counterexample!)
+  (Object.entries(d.counterexample!)
+    .filter(([key]) => !d.irrelevant?.includes(key))
     .map(([key, value]) => key + ' = ' + value)
-    .join(', ');
+    .join(', ') || 'any input');
 
 const style = (format: 'dim' | 'red', value: string) => styleText(format, value, { stream: process.stderr });
 
@@ -128,7 +129,11 @@ const escapeProperty = (value: string) => escapeData(value).replaceAll(':', '%3A
 function annotation(d: Diagnostic) {
   // GitHub resolves paths from the repository root, which may not be the working directory.
   const file = relative(process.env.GITHUB_WORKSPACE || process.cwd(), resolve(d.file)).replaceAll('\\', '/');
-  const message = d.message + (d.clause ? ` [${d.clause}]` : '') + (d.counterexample ? '\n' + model(d) : '');
+  const message =
+    d.message +
+    (d.clause ? ` [${d.clause}]` : '') +
+    (d.counterexample ? '\n' + model(d) : '') +
+    (d.hint ? '\n' + d.hint : '');
   return `::error file=${escapeProperty(file)},line=${d.line},col=${d.column}::${escapeData(message)}`;
 }
 
@@ -176,6 +181,7 @@ export function printReport(
       const frame = codeFrame(d);
       if (frame) console.error(frame);
       if (d.counterexample) console.error('  ' + model(d));
+      if (d.hint) console.error('  ' + d.hint);
       if (github) console.log(annotation(d));
     }
     console.log(

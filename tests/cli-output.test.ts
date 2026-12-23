@@ -52,6 +52,14 @@ test('quotes the source line under a diagnostic', () => {
     expect(print(missing).err).toHaveLength(1);
 });
 
+test('leaves out inputs that do not matter and adds the hint', () => {
+  const some = { counterexample: { x: 'NaN', y: '1' }, irrelevant: ['y'], hint: 'Require finite inputs' };
+  expect(print(some).err.slice(1)).toEqual(['  Counterexample  x = NaN', '  Require finite inputs']);
+  expect(print(some, true).out[0]).toMatch(/failed%0ACounterexample  x = NaN%0ARequire finite inputs$/);
+  const none = { counterexample: { x: '0' }, irrelevant: ['x'] };
+  expect(print(none).err.slice(1)).toEqual(['  Counterexample  any input']);
+});
+
 test('escapes GitHub annotations and resolves them from the repository root', () => {
   vi.stubEnv('GITHUB_WORKSPACE', dir);
   try {

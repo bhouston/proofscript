@@ -32,6 +32,20 @@ Only `-1n` exposes this mistake. Change the condition to `x < 0n` and rerun the 
 
 A failure prints its location and message, then the source line with a caret. If the solver found a model, the last line is either a `Counterexample` or a `Solver model (may be abstract)`. The values can differ between runs. A counterexample lists concrete inputs, and `--gen-tests` can replay a failed postcondition in Node. An abstract model may involve an arbitrary loop iteration, a library or callee contract, or a quantifier. These states might be unreachable from any real input. `Inconclusive solver result for …` means the solver timed out or gave up without a model. It is neither a proof nor a bug.
 
+When inputs are `float64` or `float32`, the checker looks for a violation with simple values: 0 and 1, then integers up to 10 in magnitude, then other ordinary finite numbers. If it cannot find one within a fixed amount of work, it prints a violation with less simple values. This search never changes whether a check passes.
+
+```text
+total.rts:2:11  Postcondition failed
+  2 |   ensures result === x + y;
+    |           ^
+  Counterexample  x = 0, y = NaN, $result = NaN
+  This failure needs an input that is NaN or infinite. NaN === NaN is false, so compare with Object.is if NaN is intended, or require finite inputs
+```
+
+The last line appears only when the solver proves that this clause cannot fail with ordinary inputs. It says whether the failure needs NaN, an infinity or a negative zero, and suggests a change. JSON and API diagnostics carry it as `hint`.
+
+The CLI leaves out inputs that cannot affect the failure. An input that a precondition, the failing path or an aliasing choice uses is always shown, and so are arrays, maps and sets. JSON and API diagnostics keep every input in `counterexample` and list the names that do not matter in `irrelevant`.
+
 Strings print as JavaScript literals. An array of up to eight elements prints in full, as in `xs.length = 1, xs = [-1]`. A longer array lists only the cells read on the failing path, such as `xs[50] = 5`, and is always abstract. A failure inside a loop body also shows the loop variables at the start of that iteration. For a loop invariant or measure that fails, the model also shows the values at the end of the iteration.
 
 ```text
