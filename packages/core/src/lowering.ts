@@ -154,7 +154,9 @@ export class Lowering {
    * fresh literal that never escapes, so its state can live in the environment.
    */
   readonly mutated = new Set<ts.Symbol>();
+  /** The IR names of the mutated locals in scope. */
   readonly mutable = new Set<string>();
+  /** The IR names of the local Maps and Sets in scope. */
   readonly collections = new Set<string>();
   /** The library fields that the function or a method contract mentions. */
   readonly fieldsRead = new Set<string>();
