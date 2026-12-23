@@ -4,11 +4,12 @@ import type { Solver } from 'z3-solver';
 // speed or load of the machine. Checking other files first in the same process
 // renumbers terms and can change a count by some tens of percent, so leave at
 // least that much headroom. The limits were calibrated for z3-solver 5.5.0 on the test suite,
-// `pnpm check:core` and `pnpm check:three`. Recalibrate them from
+// `pnpm check:core` and `pnpm check:three`, where the largest proof takes about
+// 7.7 million steps. Recalibrate them from
 // `rts check --trace-solver` when upgrading it.
 export const resourceLimits = {
   /** The main query, unless Options.queryResourceLimit replaces it. */
-  query: 10_000_000,
+  query: 15_000_000,
   /** The last retry, which can still prove the goal. */
   retry: 5_000_000,
   /** A retry that can only find a counterexample. */
@@ -20,9 +21,9 @@ export const resourceLimits = {
   /** The check that relies on unit bounds in place of rounded comparisons. */
   unit: 1_000_000,
   /** The removal of one premise group from the recorded support. */
-  premise: 250_000,
+  premise: 500_000,
   /** All premise removals for one goal. */
-  support: 1_000_000,
+  support: 2_000_000,
 };
 
 // Some steps, such as bit-blasting a square root, take long without being

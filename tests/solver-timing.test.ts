@@ -32,7 +32,7 @@ test('Z3 takes a known number of steps on every platform', async () => {
   const [x, y] = ['x', 'y'].map((name) => ctx.Float.const(name, sort));
   const solver = new ctx.Solver();
   try {
-    limitSolver(solver, 10_000_000);
+    limitSolver(solver, 5_000_000);
     solver.add(x.gt(1), x.lt(1.5), y.gt(0), y.lt(0.5));
     solver.push();
     solver.add(x.add(rounding, y).ge(2));
@@ -75,7 +75,7 @@ test('explicit solver limits apply to main queries and invalidate session reuse'
     const result = await session.verify(paths, { ...options, onQuery: (e) => events.push(e) });
     expect(result.diagnostics).toEqual([]);
     expect(result.reused).toBe(0);
-    const { queryTimeoutMs: timeoutMs = 60000, queryResourceLimit: resourceLimit = 10000000 } = options as Options;
+    const { queryTimeoutMs: timeoutMs = 60000, queryResourceLimit: resourceLimit = 15000000 } = options as Options;
     expect(events).toContainEqual(expect.objectContaining({ strategy: 'solver', timeoutMs, resourceLimit }));
   }
   for (const name of ['queryTimeoutMs', 'queryResourceLimit'])
