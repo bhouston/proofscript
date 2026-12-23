@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { dependencies } from './engine.js';
 import type { Signature } from './frontend.js';
-import { isArray, type Location } from './ir.js';
+import { declaredName, isArray, type Location } from './ir.js';
 import type { Libraries } from './library.js';
 
 /** An external declaration the verifier relied on without checking its implementation. */
@@ -134,8 +134,8 @@ export function collectAssumptions(
       for (const callee of use.calls) reachable.add(callee);
     }
     reachable.delete(name);
-    const fields = usage?.get(resolve(fn.loc.file))?.get(name);
-    const permissions = usage?.get(resolve(fn.loc.file))?.permissions?.get(name);
+    const fields = usage?.get(resolve(fn.loc.file))?.get(declaredName(name));
+    const permissions = usage?.get(resolve(fn.loc.file))?.permissions?.get(declaredName(name));
     return {
       ...fn.loc,
       ...(fields && { fields }),

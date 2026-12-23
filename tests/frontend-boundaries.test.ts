@@ -89,7 +89,6 @@ test.each([
   ['function f():void{decreases(1); decreases(2);}', 'Only one decreases measure'],
   ['function f():void{ensures((r:number)=>true);}', 'Void functions have no result'],
   ['function f():number{ensures((r:boolean)=>r);return 0;}', 'Result type does not match'],
-  ['function f(x:number):number{ensures((x:number)=>true);return x;}', 'Result cannot shadow'],
   ['function g():void{} function f():number{return g();}', 'Void functions cannot be used'],
   ['function g(x:number):number{return x;} function f():number{return g();}', 'Wrong argument count'],
 ])('lowering rejects %s', (text, message) => {
@@ -155,7 +154,6 @@ test.each([
   ['function run():void{while(1<2){}}', 'Unsupported loop'],
   ['function run():void{requires(forall(0,1));}', 'Expected a bounded quantifier'],
   ['function run():void{requires(forall(0,1,(i:boolean)=>i));}', 'Expected a numeric quantifier index'],
-  ['function run(i:number):void{requires(forall(0,1,(i:number)=>i>0));}', 'Quantifier cannot shadow'],
   ['function run():boolean{return forall(0,1,(i:number)=>i>0);}', 'Quantifiers are proof-only'],
   ['function run():number{ensures(()=>true);return 0;}', 'Expected a synchronous one-parameter arrow'],
   ['function run(f:IncreasingBigInt,x:bigint):bigint{return f();}', 'Expected one bigint callback argument'],
@@ -225,10 +223,6 @@ test('ES contract dispatch checks external calls and intrinsic operand sorts', (
 });
 
 test.each([
-  [
-    'spec function positive(x:number):boolean{return x>0;} type Sensor = number where positive;',
-    'Refinement conflicts with a library type',
-  ],
   ['spec function f():void {}', 'Specifications require a scalar result'],
   ['spec function f():{readonly x:number}{return {x:1};}', 'Record results require an executable function'],
   ['spec function f():number{const x=1;return x;}', 'A specification must contain one return expression'],
@@ -314,10 +308,6 @@ test.each([
   ["function f(x:bigint,c:{readonly d:bigint}):bigint{return x+c['d'];}", 'Read record fields by name, as in p.x'],
   ['function f():boolean{return withinUlps(1,1,1);}', 'Expected a binary64 proof context'],
   ['function f():number{return [1,2];}', 'Unsupported expression: ArrayLiteralExpression'],
-  [
-    'function f(xs:readonly number[]):number{const x=0;for(const x of xs){return x;}return x;}',
-    'Shadowing is unsupported',
-  ],
 ])('checks restricted expressions and generic context forwarding: %s', (text, message) => {
   const prelude = "import {type GrowingStep,withinUlps} from '@rattlescript/core';";
   expect(lower(...checked(prelude + text)).diagnostics).toEqual([expect.objectContaining({ message })]);

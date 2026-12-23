@@ -228,6 +228,7 @@ function lowerBody(
   constants: Constants,
   functions: Map<ts.Declaration, string>,
   predicates: Map<ts.Declaration, string>,
+  projected: boolean,
 ) {
   const { declaration, fn, objects, returnsVoid, policy } = signature;
   const { mixed, floating: float64 } = policy;
@@ -321,8 +322,10 @@ function lowerBody(
   // scope says that `name` is taken there.
   const names = new Map<ts.Symbol, string>();
   let renamed = 0;
-  function introduce(id: ts.Identifier, scope: Scope) {
+  function introduce(id: ts.Identifier, scope: Scope, allowed = false) {
     let name = id.text;
+    // Projections move code between scopes by text, so a shadowed name there could mean another binding.
+    if (projected && !allowed && scope.has('#' + name)) fail(id, 'Shadowing is unsupported in isolated mode');
     while (scope.has('#' + name)) name = id.text + '#' + ++renamed;
     scope.set('#' + name, 'boolean');
     // These describe a binding of the same name in a scope that has ended.
@@ -340,11 +343,8 @@ function lowerBody(
   for (const parameter of declaration.parameters) introduce(parameterName(parameter, true), params);
   // The function that a name means. A name that is not a checked function has none.
   function signatureOf(node: ts.Node | undefined) {
-    if (!node || !ts.isIdentifier(node)) return;
-    const name = resolveSymbol(node, checker)
-      ?.declarations?.map((d) => functions.get(d))
-      .find((found) => found !== undefined);
-    return name === undefined ? undefined : signatures.get(name);
+    const name = node && ts.isIdentifier(node) && declaredFunction(resolveSymbol(node, checker), functions);
+    return name ? signatures.get(name) : undefined;
   }
 
   // A scalar refinement is a named predicate. Translate it into ordinary
@@ -360,11 +360,11 @@ function lowerBody(
     }
     if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
     const alias = resolveSymbol(type.typeName, checker)?.declarations?.[0];
-    const predicate = alias && predicates.get(alias);
-    if (!predicate) return;
+    if (!alias || !ts.isTypeAliasDeclaration(alias) || !refinement(alias.getSourceFile(), alias.name.text)) return;
     if (fn.spec) fail(type, 'Specifications must use unrefined primitive types');
     const loc = location(at);
-    const target = signatures.get(predicate)?.fn.params[0]?.sort;
+    const predicate = predicates.get(alias);
+    const target = predicate && signatures.get(predicate)?.fn.params[0]?.sort;
     if (!target || isArray(target) || isCollection(target)) fail(type, 'Invalid refinement parameter');
     const actual = declared(primitive(checker.getTypeAtLocation(type), type), type, checker, policy);
     const input = convert({ sort: actual, expr: { kind: 'var', name, loc } }, target, type);
@@ -574,6 +574,9 @@ function lowerBody(
           const d = bindings[index]!;
           if (!ts.isIdentifier(d.name) || !d.initializer)
             return fail(d, 'Array callback locals need a simple const initializer');
+          const outer = scope.get(d.name.text);
+          if (projected && scope.has('#' + d.name.text) && (!outer || isArray(outer) || isCollection(outer)))
+            return fail(d, 'Shadowing is supported only for scalar locals in isolated mode');
           callbackLocals = env;
           let value = expression(d.initializer, scope);
           const annotation = d.type ?? ts.getJSDocType(d);
@@ -1149,20 +1152,17 @@ function lowerBody(
         const param = parameterName(predicate.parameters[0]);
         if (primitive(checker.getTypeAtLocation(param), param) !== 'number')
           fail(param, 'Expected a numeric quantifier index');
-        const inner = new Map(scope);
-        const index = introduce(param, inner);
+        const range = new Map(scope);
+        const index = introduce(param, range);
         const saved = quantified;
         quantified = true;
         const start = expected(lo, scope, 'number');
         const upper = expected(hi, scope, 'number');
-        const body = expected(predicate.body, inner.set(index, 'number'), 'boolean');
+        const body = expected(predicate.body, range.set(index, 'number'), 'boolean');
         quantified = saved;
         return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: index, lower: start, upper, body } };
       }
-      if (
-        fn.callback &&
-        checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0]
-      ) {
+      if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0]) {
         if (fn.callbackContext) {
           const context = node.arguments[1];
           if (
@@ -1180,8 +1180,7 @@ function lowerBody(
         };
       }
       const target = signatureOf(node.expression);
-      if (!target)
-        return fail(node, 'Only direct calls to verified functions are supported');
+      if (!target) return fail(node, 'Only direct calls to verified functions are supported');
       if (target.fn.lemma) {
         if (!lemmaStatement) fail(node, 'Call a lemma only as a standalone proof statement');
       } else if (target.returnsVoid) fail(node, 'Void functions cannot be used as values');
@@ -1211,7 +1210,9 @@ function lowerBody(
         (given < inputs.length && (offset || generic || defaults.slice(given).some((d) => !d)))
       )
         fail(node, 'Wrong argument count');
-      const callback = target.fn.callback ? checkCallback(node.arguments[0], signatureOf(node.arguments[0]), checker, generic) : undefined;
+      const callback = target.fn.callback
+        ? checkCallback(node.arguments[0], signatureOf(node.arguments[0]), checker, generic)
+        : undefined;
       if (generic) {
         const context = node.arguments[2];
         const value = callback?.field ? contextValue(context, callback.field) : context;
@@ -1249,7 +1250,14 @@ function lowerBody(
       if (target.fn.fields && !bind) fail(node, 'Bind a record call directly to a const');
       return {
         sort: target.fn.sort,
-        expr: { loc, kind: 'call', name: target.fn.name, args, ...(target.fn.fields && { bind }), ...(callback && { callback }) },
+        expr: {
+          loc,
+          kind: 'call',
+          name: target.fn.name,
+          args,
+          ...(target.fn.fields && { bind }),
+          ...(callback && { callback }),
+        },
       };
     }
     return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
@@ -1540,10 +1548,7 @@ function lowerBody(
     if (assigned) return assigned;
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
-      if (
-        !call.questionDotToken &&
-        signatureOf(call.expression)?.fn.lemma
-      ) {
+      if (!call.questionDotToken && signatureOf(call.expression)?.fn.lemma) {
         inContract = true;
         const { expr } = expression(call, scope, true);
         inContract = false;
@@ -1571,14 +1576,28 @@ function lowerBody(
       fail(list, 'Only let and const declarations are supported');
     return list.declarations.flatMap((d) => {
       if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
-      const name = introduce(d.name, scope);
+      const shadowed = scope.has('#' + d.name.text);
+      const outer = scope.get(d.name.text);
+      const scalarOnly = (isScalar: boolean) => {
+        if (projected && shadowed && !isScalar)
+          fail(d.name, 'Shadowing is supported only for scalar locals in isolated mode');
+      };
+      scalarOnly(!!outer && !isArray(outer) && !isCollection(outer));
+      const name = introduce(d.name, scope, true);
       const symbol = checker.getSymbolAtLocation(d.name);
-      if (symbol && mutated.has(symbol)) return local(d, name, scope);
+      if (symbol && mutated.has(symbol)) {
+        scalarOnly(false);
+        return local(d, name, scope);
+      }
       const collection = !ghost && newCollection(d, name, scope);
-      if (collection) return collection;
+      if (collection) {
+        scalarOnly(false);
+        return collection;
+      }
       const array =
         !ghost && arrayValue(d.initializer, scope, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
       if (array) {
+        scalarOnly(false);
         if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
         scope.set(name, array.sort);
         return [{ loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
@@ -1591,6 +1610,7 @@ function lowerBody(
         !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
       );
       if (initial.expr.kind === 'call' && initial.expr.bind) {
+        scalarOnly(false);
         bindRecord(d.name, signatures.get(initial.expr.name)!.fn.fields!);
         return [{ loc: location(d), kind: 'const', name, expr: initial.expr } as Stmt];
       }
@@ -1934,12 +1954,12 @@ function lowerBody(
             fail(arg, 'Expected a synchronous one-parameter arrow with an expression body');
           }
           const param = arg.parameters[0]!;
+          // A JSDoc or .rts clause declares its result out of sight, so it must not hide a parameter.
+          const generated = call.expression.getText().startsWith('__rattlescript_');
+          if (generated && params.has('#' + parameterName(param).text)) fail(param, 'Result cannot shadow a parameter');
           const inner = new Map(params);
           const result = introduce(parameterName(param), inner);
           if (fn.fields) bindRecord(parameterName(param), fn.fields);
-          // A clause names the result without declaring it, so another meaning of the word must not be hidden.
-          if (generatedMarker(call) && namesResult(declaration, checker))
-            fail(param, 'The contract word result would hide another binding named result. Rename that binding');
           const resultType = checker.getTypeAtLocation(param);
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
@@ -1971,23 +1991,6 @@ function lowerBody(
   if (returnsVoid) fn.body.push(complete(fn.loc));
 }
 
-// JSDoc and .rts clauses are written into the body as calls of reserved names.
-const generatedMarker = (call: ts.CallExpression) => call.expression.getText().startsWith('__rattlescript_');
-
-// Whether a clause of this function sees another binding named result. Its own locals are not in scope there.
-const resultNames = new WeakMap<ts.SourceFile, boolean>();
-function namesResult(declaration: CheckedFunction, checker: ts.TypeChecker) {
-  const source = declaration.getSourceFile();
-  let outer = resultNames.get(source);
-  if (outer === undefined) {
-    outer = checker
-      .getSymbolsInScope(source, ts.SymbolFlags.Value | ts.SymbolFlags.Alias)
-      .some((symbol) => symbol.name === 'result');
-    resultNames.set(source, outer);
-  }
-  return outer || declaration.parameters.some((p) => p.name.getText() === 'result');
-}
-
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
@@ -1995,6 +1998,12 @@ const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'floa
 function foreign(node: ts.Declaration, libs: Libraries) {
   const source = node.getSourceFile();
   return !platformFile(source) && ![...libs.values()].some((lib) => lib.file === source.fileName);
+}
+
+function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<ts.Declaration, string>) {
+  const found = symbol?.declarations?.flatMap((d) => functions.get(d) ?? []);
+  // Scripts share one scope, so a name can have a function in each. Which one runs depends on their order.
+  return found?.length === 1 ? found[0] : undefined;
 }
 
 export function lower(
@@ -2007,6 +2016,8 @@ export function lower(
   // methods, whose names contain $, keep float64 mode.
   forceMixed: boolean | 'arrays' = false,
   names = functionNames(Array.isArray(source) ? source : [source]),
+  // The sources are projections of isolated mode.
+  projected = false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -2230,8 +2241,8 @@ export function lower(
         .getSymbolsInScope(alias, ts.SymbolFlags.Value | ts.SymbolFlags.Alias)
         .find((s) => s.name === word);
       const found = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-      const id = found?.declarations?.map((d) => names.get(d)).find((n) => n !== undefined);
-      const pred = id === undefined ? undefined : signatures.get(id)?.fn;
+      const id = declaredFunction(found, names);
+      const pred = id ? signatures.get(id)?.fn : undefined;
       if (
         !pred?.spec ||
         pred.params.length !== 1 ||
@@ -2258,7 +2269,7 @@ export function lower(
   for (const entry of signatures.values())
     attempt(() => {
       owner = entry.fn.name;
-      lowerBody(entry, signatures, checker, libs, constants, names, predicates);
+      lowerBody(entry, signatures, checker, libs, constants, names, predicates, projected);
     });
   if (sources[0] && !signatures.size && !diagnostics.length && !classes)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });

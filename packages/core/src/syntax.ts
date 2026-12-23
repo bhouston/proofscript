@@ -40,6 +40,39 @@ export interface Parsed {
 const clauses = new Set(['requires', 'ensures', 'invariant', 'decreases', 'assert']);
 const prefix = '__rattlescript_';
 
+/**
+ * Clauses are moved into the body, where a local could hide the name that a clause means. The body then needs a
+ * block of its own, and this returns its closing brace. A local that repeats a parameter stays an error.
+ */
+function hidingBlock(tokens: Token[], clause: Token, open: number, loop: boolean): Token | undefined {
+  const start = tokens.indexOf(clause);
+  let header = start;
+  while (header > 0 && tokens[header]!.text !== 'function') header--;
+  const params = new Set(loop ? [] : tokens.slice(header + 2, start).map((t) => t.text));
+  const names = new Set(tokens.slice(start, open).flatMap((t, i, all) => (all[i - 1]?.text === '.' ? [] : t.text)));
+  // The result is a parameter of its clause.
+  if (!loop) names.delete('result');
+  let hidden = false;
+  let braces = 0;
+  let nested = 0;
+  let declaring = false;
+  for (let i = open; i < tokens.length; i++) {
+    const { text } = tokens[i]!;
+    if (text === '}' && --braces === 0) return hidden ? tokens[i] : undefined;
+    if (text === '{') braces++;
+    if (text === '(' || text === '[') nested++;
+    if (text === ')' || text === ']') nested--;
+    if (braces !== 1 || nested) continue;
+    if (text === ';') declaring = false;
+    if (text === 'const' || text === 'let') declaring = true;
+    if (!declaring || !['const', 'let', ','].includes(text)) continue;
+    const name = tokens[i + 1]?.text ?? '';
+    if (params.has(name)) return;
+    hidden ||= names.has(name);
+  }
+  return;
+}
+
 // Read native contract clauses at token boundaries. Keep expressions in
 // TypeScript's grammar and track each edit for diagnostics in the original file.
 export function parse(file: string, input: string): Parsed | Diagnostic {
@@ -47,6 +80,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   const scanner = ts.createScanner(ts.ScriptTarget.ES2022, true, ts.LanguageVariant.Standard, input);
   const tokens: Token[] = [];
   const edits: Edit[] = [];
+  const closing: Edit[] = [];
   const erased = new Map<number, string>();
   const aliases = new Map<string, string>();
   const error = (offset: number, message: string): Diagnostic => {
@@ -233,9 +267,13 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     }
     const brace = tokens[i];
     if (brace?.text !== '{') return error(first.start, 'Expected a block following the contract');
-    edits.push({ start: brace.start, end: brace.end, text: ' ' });
+    const end = hidingBlock(tokens, first, i, loop);
+    edits.push({ start: brace.start, end: brace.end, text: end ? ' { ' : ' ' });
+    if (end) closing.push({ start: end.start, end: end.start, text: '} ' });
   }
 
+  edits.push(...closing);
+  edits.sort((a, b) => a.start - b.start);
   let text = '';
   let cursor = 0;
   const offsets: number[] = [];

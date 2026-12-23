@@ -54,7 +54,7 @@ export function inventory(path: string, text: string, proofs: Proof[], diagnosti
       const start = line(node.getStart());
       const errors = diagnostics.filter((d) => d.line >= line(node.getStart(source, true)) && d.line <= line(node.end));
       const blockers = [...new Set(errors.map(blocker))];
-      const verified = proofs.some((p) => p.name === name);
+      const verified = proofs.some((p) => p.name.split(' (')[0] === name);
       const status =
         kind === 'constructor' || isStatic || !node.name || !ts.isIdentifier(node.name)
           ? 'EXCLUDED'

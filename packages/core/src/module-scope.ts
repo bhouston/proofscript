@@ -134,7 +134,11 @@ export function functionNames(sources: Iterable<ts.SourceFile>, original = (file
     for (const [i, nodes] of [...files.values()].entries()) {
       const end = (path: string[], length: number) => path.slice(-length).join('/');
       let length = 1;
-      while (paths.some((path, j) => j !== i && end(path, length) === end(paths[i]!, length))) length++;
+      while (
+        length < paths[i]!.length &&
+        paths.some((path, j) => j !== i && end(path, length) === end(paths[i]!, length))
+      )
+        length++;
       const unique = files.size > 1 ? `${name} (${end(paths[i]!, length)})` : name;
       for (const node of nodes) names.set(node, unique);
     }

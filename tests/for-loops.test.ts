@@ -305,7 +305,6 @@ test.each([
   ['for (const [i] of xs.entries()) {}', 'Expected for (const [i, x] of xs.entries()) over a readonly array'],
   ['for (const x of xs) { invariant(x >= 0); }', "Unknown or unsupported variable 'x'"],
   ['for (const x of xs) invariant(x >= 0);', "Unknown or unsupported variable 'x'"],
-  ['for (const n of xs) {}', 'Shadowing is unsupported'],
   ['for (let i = 0; ; i++) {}', 'Unsupported for loop without a condition'],
   ['for (n = 0; n < 2; n++) {}', 'Expected a let declaration in the for initializer'],
   ['for (let i = 0; i < 2; f(xs)) {}', 'Expected an update such as i++, i--, i += c or i -= c'],

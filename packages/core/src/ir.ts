@@ -172,6 +172,9 @@ export type Shape = { name: string; sort: Sort | Shape; refinement?: string }[];
 /** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
 export const declaredName = (name: string) => name.split(' ')[0]!;
 
+/** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
+export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
+
 export interface Fn {
   effectKey?: string;
   // Record parameters by source name, in declaration order.
