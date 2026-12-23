@@ -553,9 +553,10 @@ export function isolate(
   usage?: MethodFields,
   classesOnly = false,
   packTypes: ReadonlySet<string> = new Set(),
+  untrusted: ReadonlySet<string> = new Set(),
 ): Parsed | Diagnostic {
   try {
-    return project(source, unbound, error, annotate, float64, usage, classesOnly, packTypes);
+    return project(source, unbound, error, annotate, float64, usage, classesOnly, packTypes, untrusted);
   } catch (e) {
     return error(0, (e as Error).message);
   }
@@ -581,6 +582,7 @@ function project(
   usage: MethodFields | undefined,
   classesOnly: boolean,
   packTypes: ReadonlySet<string>,
+  untrusted: ReadonlySet<string>,
 ): Parsed | Diagnostic {
   const methods = new Methods([source]);
   try {
@@ -616,6 +618,12 @@ function project(
   }
   for (const statement of source.statements) {
     const arrow = constArrow(statement)?.fn;
+    const cls = ts.isClassDeclaration(statement) ? statement : undefined;
+    const name = constArrow(statement)?.name ?? (ts.isFunctionDeclaration(statement) ? statement.name : cls?.name);
+    if (name && untrusted.has(name.text)) {
+      for (const node of [statement, ...(cls?.members ?? [])]) contracts(node);
+      continue;
+    }
     if (arrow || ts.isFunctionDeclaration(statement)) {
       const tags = contracts(statement);
       // The ordinary checker owns top-level functions in a class-only pass.

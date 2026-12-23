@@ -116,6 +116,8 @@ export function annotate(
   packTypes?: ReadonlySet<string>,
   // A projection drops a module's own forall, which must not become the quantifier.
   projected = false,
+  // Declarations that an isolated projection leaves out, because a comment hides a type error.
+  untrusted?: ReadonlySet<string>,
 ): Parsed | Diagnostic | undefined {
   if (!isolated && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, contractTags))) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
@@ -221,6 +223,7 @@ export function annotate(
       usage,
       isolated === 'classes',
       packTypes,
+      untrusted,
     );
     if ('message' in parsed) return labeled(parsed);
     return { ...parsed, original: (d) => labeled(parsed.original(d)) };

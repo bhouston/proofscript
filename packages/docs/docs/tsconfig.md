@@ -90,6 +90,17 @@ All other options have no effect. They fall into three groups:
 
 As in `tsc`, `bigint` literals such as `1n` in code or contracts need `target` ES2020 or later.
 
+## Suppressed type errors
+
+A `@ts-ignore` or `@ts-expect-error` comment hides a type error, so a type near it can be wrong. RattleScript rejects a function that contains such a comment or a line that it affects. It also rejects a function that uses such code, directly or through other functions, types, constants, classes and imports. The error points at the comment. The other functions of the file are checked.
+
+The comment stops more than that in these places:
+
+- On a constant with an operator or a call, on a re-export or on a relative import, it stops every file that is [checked together](#which-files-are-checked) with this one.
+- On `declare global` or a module augmentation, it stops the whole check.
+
+`@ts-nocheck` rejects the whole file.
+
 ## Declarations that are rejected
 
 Declaration files in a project can add global types. The check stops if one of them changes something that proofs rely on:

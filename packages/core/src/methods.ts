@@ -70,7 +70,7 @@ export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
   return ts.isClassDeclaration(node) && inert(node) && hasContractTag(node);
 }
 
-export const hasContractTag = (node: ts.ClassDeclaration) =>
+export const hasContractTag = (node: ts.Node) =>
   /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText());
 
 // Declarations that run no code when the module loads, so no proof can
