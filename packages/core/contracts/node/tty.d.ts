@@ -2,6 +2,7 @@
 interface WriteStream {
   readonly columns: NonNegativeInteger;
   readonly rows: NonNegativeInteger;
+  readonly isTTY: boolean;
 
   // Bits per color. The environment can change between calls.
   /** @ensures result === 1 || result === 4 || result === 8 || result === 24 */

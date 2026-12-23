@@ -117,6 +117,37 @@ export function functionBinding(fn: CheckedFunction) {
   return ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;
 }
 
+/**
+ * The name of every top-level function in a report and in the solver, by declaration. It identifies the function:
+ * functions that share a name also show the end of their path. Pass all the files of a run.
+ */
+export function functionNames(sources: Iterable<ts.SourceFile>, original = (file: string) => file) {
+  const found = new Map<string, Map<ts.SourceFile, ts.Declaration[]>>();
+  for (const source of sources)
+    for (const node of declarations(source)) {
+      const name = ts.isFunctionDeclaration(node) ? node.name : inertArrowBinding(node) ? node.name : undefined;
+      if (!name) continue;
+      const files = found.get(name.text) ?? new Map<ts.SourceFile, ts.Declaration[]>();
+      found.set(name.text, files.set(source, [...(files.get(source) ?? []), node as ts.Declaration]));
+    }
+  const names = new Map<ts.Declaration, string>();
+  for (const [name, files] of found) {
+    const paths = [...files.keys()].map((source) => original(source.fileName).split(/[\\/]/));
+    for (const [i, nodes] of [...files.values()].entries()) {
+      const end = (path: string[], length: number) => path.slice(-length).join('/');
+      let length = 1;
+      while (
+        length < paths[i]!.length &&
+        paths.some((path, j) => j !== i && end(path, length) === end(paths[i]!, length))
+      )
+        length++;
+      const unique = files.size > 1 ? `${name} (${end(paths[i]!, length)})` : name;
+      for (const node of nodes) names.set(node, unique);
+    }
+  }
+  return names;
+}
+
 export function* declarations(file: ts.SourceFile) {
   for (const node of file.statements) {
     if (!ts.isVariableStatement(node)) yield node;
@@ -248,7 +279,6 @@ export function checkImport(
       fail(specifier, 'Type imports are unsupported, except readonly record types from a supplied module');
     }
     if (contracts) continue;
-    if (specifier.propertyName) fail(specifier, 'Relative imports cannot use aliases');
     const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
     if (
       !declaration ||

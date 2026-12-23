@@ -285,11 +285,54 @@ test.each([
   ['read<T>(): number;', 'simple method signature'],
   ['read(value?: number): number;', 'simple required scalar parameter'],
   ['read(result: number): number;', 'Reserved or duplicate parameter'],
-  ['read(): string;', 'scalar or void return type'],
+  ['read(): symbol;', 'scalar or void return type'],
   ['/** @float64 @requires true */\nread(): number;', 'single @float64 marker'],
   ['/** @ensures true */\nread(): void;', 'Void methods only support'],
+  ['/** @ensures result.length > 0 */\nread(): number;', 'Unsupported expression in @ensures: result.length'],
+  ['/** @ensures result?.length > 0 */\nread(): string;', 'Unsupported expression in @ensures: result?.length'],
+  ['/** @ensures result.size > 0 */\nread(): string;', 'Unsupported expression in @ensures: result.size'],
 ])('rejects invalid contract pack signature %s', async (signature, message) => {
   const method = signature.startsWith('/**') ? signature : '/** @requires true */\n' + signature;
   const path = fixture('signature.d.ts', 'interface Meter {\n' + method + '\n}');
   expect(await packErrors(path)).toMatch(message);
+});
+
+test('string parameters, results and clauses constrain calls', async () => {
+  const local = fixture(
+    'names.d.ts',
+    `interface Names {
+  readonly prefix: string;
+  /** @requires key !== '' && key.length <= this.prefix.length
+   * @ensures result === key || result === 'none'
+   * @ensures result.length > 0 */
+  find(key: string): string;
+}`,
+  );
+  const file = fixture(
+    'names.rts',
+    `
+    function good(n: Names): boolean
+      requires n.prefix.length >= 1;
+      ensures result;
+    { const found = n.find("a"); return found === "a" || found === "none"; }
+    function empty(n: Names): string { return n.find(""); }
+    function long(n: Names): string requires n.prefix === "a"; { return n.find("ab"); }
+    function other(n: Names): boolean
+      requires n.prefix.length >= 1;
+      ensures result;
+    { return n.find("a") === "a"; }
+    function fresh(n: Names): boolean
+      requires n.prefix.length >= 1;
+      ensures result;
+    { const a = n.find("a"); const b = n.find("a"); return a === b; }
+  `,
+  );
+  const report = await verify([file, local]);
+  expect(report.verified).toEqual(['good']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Precondition failed calling Names.find',
+    'Precondition failed calling Names.find',
+    'Postcondition failed',
+    'Postcondition failed',
+  ]);
 });

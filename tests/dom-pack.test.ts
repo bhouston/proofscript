@@ -22,17 +22,26 @@ const sources = contractFiles(pack)
   .filter((file) => !basename(file).startsWith('webg'))
   .map((file) => ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true));
 const libraries = loadLibraries(sources);
+const flag: Domain = { plain: 'boolean', integer: false, min: 0, max: 1, nan: false };
+const text: Domain = { ...flag, plain: 'string' };
 const fields = [...libraries].flatMap(([type, lib]) =>
   [...lib.fields].map(([name, info]) => ({ type, name, id: type + '.' + name, ...domain(info) })),
 );
+// The scalar and the object fields.
+const members = [...libraries].flatMap(([type, lib]) =>
+  [...lib.fields.keys(), ...lib.objects.keys()].map((name) => type + '.' + name),
+);
 
 interface Domain {
+  plain?: 'boolean' | 'string';
   integer: boolean;
   min: number;
   max: number;
   nan: boolean;
 }
-function domain(info: { range?: { min: number; max: number }; refinement?: string }): Domain {
+function domain(info: { sort: string; range?: { min: number; max: number }; refinement?: string }): Domain {
+  if (info.sort === 'boolean') return flag;
+  if (info.sort === 'string') return text;
   if (info.range) return { integer: true, ...info.range, nan: false };
   if (info.refinement === 'NormalizedFloat') return { integer: false, min: 0, max: 1, nan: false };
   if (info.refinement === 'FiniteNumber')
@@ -51,6 +60,8 @@ const idlDomains: Record<string, Domain> = {
   'unsigned long long': { integer: true, min: 0, max: Number.MAX_SAFE_INTEGER, nan: false },
   float: finite,
   double: finite,
+  boolean: flag,
+  string: text,
   'unrestricted double': { integer: false, min: -Infinity, max: Infinity, nan: true },
 };
 
@@ -106,6 +117,11 @@ test('each field allows every value of its Web IDL type, unless the specificatio
     for (const [idl, names] of Object.entries(groups)) {
       for (const name of names.split(' ')) {
         const id = type + '.' + name;
+        if (libraries.has(idl)) {
+          expect(libraries.get(type)!.objects.get(name), id).toBe(idl);
+          checked.add(id);
+          continue;
+        }
         const field = fields.find((f) => f.id === id);
         expect(field, id).toBeDefined();
         checked.add(id);
@@ -114,6 +130,7 @@ test('each field allows every value of its Web IDL type, unless the specificatio
           const wide = part.startsWith('=') ? { integer: true, min: value, max: value, nan: false } : idlDomains[part]!;
           expect(wide, id + ' ' + part).toBeDefined();
           if (part.startsWith('=')) expect(field, id).toMatchObject(wide);
+          expect(field!.plain, id).toBe(wide.plain);
           // An integer model of a fractional attribute would be wrong.
           if (!wide.integer) expect(field!.integer, id).toBe(false);
           if (field!.min > wide.min || field!.max < wide.max || (wide.nan && !field!.nan)) tight.push(id);
@@ -121,7 +138,7 @@ test('each field allows every value of its Web IDL type, unless the specificatio
       }
     }
   }
-  expect(fields.map((f) => f.id).filter((id) => !checked.has(id))).toEqual([]);
+  expect(members.filter((id) => !checked.has(id))).toEqual([]);
   expect([...new Set(tight)].sort()).toEqual(Object.keys(narrower).sort());
 });
 
@@ -130,11 +147,15 @@ test('fields, constants and methods agree with the DOM types of TypeScript', () 
   const lines: string[] = [];
   let count = 0;
   for (const [type, lib] of libraries) {
-    for (const { name, min, max, integer } of fields.filter((f) => f.type === type))
-      lines.push(`export const v${count++} = (x: ${type}): ${integer && min === max ? min : 'number'} => x.${name};`);
+    for (const { name, min, max, integer, plain } of fields.filter((f) => f.type === type)) {
+      const result = plain ?? (integer && min === max ? min : 'number');
+      lines.push(`export const v${count++} = (x: ${type}): ${result} => x.${name};`);
+    }
+    for (const [name, target] of lib.objects)
+      lines.push(`export const v${count++} = (x: ${type}): ${target} => x.${name};`);
     for (const [name, spec] of lib.external) {
-      const args = spec.params.map((p) => (p.sort === 'boolean' ? 'true' : '1'));
-      const result = spec.sort === 'void' || spec.sort === 'boolean' ? spec.sort : 'number';
+      const args = spec.params.map((p) => (p.sort === 'boolean' ? 'true' : p.sort === 'string' ? "'a'" : '1'));
+      const result = ['void', 'boolean', 'string'].includes(spec.sort) ? spec.sort : 'number';
       lines.push(`export const v${count++} = (x: ${type}): ${result} => x.${name}(${args.join(', ')});`);
     }
   }
@@ -153,7 +174,9 @@ test('fields, constants and methods agree with the DOM types of TypeScript', () 
 });
 
 // The strongest claim the declared domain supports, and one that is slightly too strong.
-function claims({ integer, min, max, nan }: Domain, x: string) {
+function claims({ plain, integer, min, max, nan }: Domain, x: string) {
+  if (plain === 'boolean') return [`${x} === true || ${x} === false`, x];
+  if (plain) return [`${x}.length >= 0`, `${x}.length > 0`];
   if (nan) return [`${x} === ${x} || !(${x} >= 0)`, `Number.isFinite(${x})`];
   if (integer) return [`${min} <= ${x} && ${x} <= ${max}`, min === max ? `${x} !== ${min}` : `${x} < ${max}`];
   if (max === 1) return [`0 <= ${x} && ${x} <= 1`, `${x} < 1`];
@@ -177,10 +200,12 @@ describe('field domains reach the caller', () => {
           accepted.push('good' + type);
           code.push(`function good${type}(x: ${type}): boolean ensures result; { return ${good}; }`);
         }
-        for (const field of own)
-          code.push(
-            `function bad${rejected++}(x: ${type}): boolean ensures result; { return ${claims(field, 'x.' + field.name)[1]}; }`,
-          );
+        // Any fact about one of the plain fields would prove this disjunction.
+        const plain = own.filter((f) => f.plain);
+        const wrong = own.filter((f) => !f.plain).map((f) => claims(f, 'x.' + f.name)[1]!);
+        if (plain.length) wrong.push(plain.map((f) => claims(f, 'x.' + f.name)[1]).join(' || '));
+        for (const claim of wrong)
+          code.push(`function bad${rejected++}(x: ${type}): boolean ensures result; { return ${claim}; }`);
       }
       const report = await check(code.join('\n'));
       expect(report.verified).toEqual(accepted);
@@ -203,7 +228,9 @@ test('every method can be called, and its argument rules are enforced', { timeou
   for (const [type, lib] of libraries as Map<string, Library>) {
     for (const [method, spec] of lib.external) {
       const id = type + '_' + method;
-      const args = spec.params.map((p): string => ({ boolean: 'true', number: '0' })[p.sort as string] ?? '0.5');
+      const args = spec.params.map(
+        (p): string => ({ boolean: 'true', number: '0', string: "'a'" })[p.sort as string] ?? '0.5',
+      );
       const guard = preconditions[method] ? 'if (x.length === 0) return 0;' : '';
       accepted.push(id);
       code.push(`function ${id}(x: ${type}): int { ${guard} ${`x.${method}(${args.join(', ')});`} return 1; }`);
@@ -221,7 +248,9 @@ test('every method can be called, and its argument rules are enforced', { timeou
     }
   }
   // A result expression cannot be discarded.
-  const source = code.join('\n').replace(/x\.(has\w+|isPoint\w+|now|start|end)\(/g, 'const r = x.$1(');
+  const source = code
+    .join('\n')
+    .replace(/x\.(has\w*|isPoint\w+|now|start|end|contains|substringData|getProperty\w+)\(/g, 'const r = x.$1(');
   const report = await check(source);
   expect(report.verified).toEqual(accepted);
   expect(report.diagnostics.map((d) => d.message)).toEqual(failures);
@@ -243,6 +272,7 @@ const instances: Record<string, (i: number) => object> = {
   CloseEvent: (i) => new CloseEvent('close', { code: [0, 1, 1000, 4999, 65535][i % 5] }),
   Blob: () => new Blob(['x'.repeat(int(1000))]),
   File: (i) => new File(['x'.repeat(int(1000))], 'f', { lastModified: [0, -1, 1, int(2 ** 40)][i % 4] }),
+  URL: (i) => new URL(['https://u:p@a.test:81/b?c#d', 'about:blank', 'file:///x'][i % 3]!),
   URLSearchParams: () => new URLSearchParams(Array.from({ length: int(20) }, (_, i) => ['k' + i, 'v'])),
   Response: (i) => (i === 0 ? Response.error() : new Response(null, { status: 200 + int(400) })),
   Performance: () => performance,
@@ -269,16 +299,25 @@ test('contracts hold for the classes that Node implements', () => {
         // Node defines the constants on the constructor only.
         const value = (object[field.name] ?? (object.constructor as never)[field.name]) as number;
         checked.push(field.id);
-        expect(typeof value, field.id).toBe('number');
+        expect(typeof value, field.id).toBe(field.plain ?? 'number');
+        if (field.plain) continue;
         if (field.integer) expect(Number.isSafeInteger(value), field.id).toBe(true);
         if (Number.isNaN(value)) expect(field.nan, field.id).toBe(true);
         else expect(field.min <= value && value <= field.max, field.id + ' ' + value).toBe(true);
       }
+      for (const [name, target] of lib.objects) {
+        // Node leaves this browser-only field out.
+        if (type === 'Navigator') continue;
+        checked.push(type + '.' + name);
+        expect(object[name], type + '.' + name).toBeInstanceOf(globalThis[target as 'URLSearchParams']);
+      }
       for (const [method, spec] of lib.external) {
         const before = fields.filter((f) => f.type === type).map((f) => object[f.name]);
-        const result = (object[method] as (...args: never[]) => unknown).call(object);
+        const args = spec.params.map(() => 'k1');
+        const result = (object[method] as (...args: string[]) => unknown).apply(object, args);
         checked.push(type + '.' + method);
         if (spec.sort === 'void') expect(result).toBeUndefined();
+        else if (spec.sort === 'boolean') expect(typeof result).toBe('boolean');
         else expect(Number.isFinite(result), type + '.' + method).toBe(true);
         // A call must not change a modeled field.
         expect(fields.filter((f) => f.type === type).map((f) => object[f.name])).toEqual(before);
@@ -317,6 +356,144 @@ test('checks typical handlers, and finds the missing guards', async () => {
   ]);
 });
 
+// The fields of any object that a method of the pack can change, by type. None of these methods runs script.
+const changes: Record<string, [types: RegExp, fields: string]> = {
+  preventDefault: [/Event/, 'defaultPrevented returnValue'],
+  stopPropagation: [/Event/, 'cancelBubble'],
+  stopImmediatePropagation: [/Event/, 'cancelBubble'],
+  stop: [/^MediaStreamTrack$/, 'readyState'],
+  // The canvas drawing state.
+  restore: [
+    /CanvasRenderingContext2D/,
+    'direction fillStyle filter font fontKerning fontStretch fontVariantCaps globalAlpha globalCompositeOperation ' +
+      'imageSmoothingEnabled imageSmoothingQuality letterSpacing lineCap lineDashOffset lineJoin lineWidth miterLimit ' +
+      'shadowBlur shadowColor shadowOffsetX shadowOffsetY strokeStyle textAlign textBaseline textRendering wordSpacing',
+  ],
+};
+const unchanging =
+  'cancelAnimationFrame cancelIdleCallback clearInterval clearTimeout clearWatch close disconnect now start end has ' +
+  'hasAttribute hasAttributes hasFocus hasPointerCapture contains substringData getPropertyValue getPropertyPriority ' +
+  'isPointInPath isPointInStroke arc arcTo beginPath bezierCurveTo clearRect clip closePath ellipse fill fillRect lineTo ' +
+  'moveTo quadraticCurveTo rect resetTransform rotate roundRect save scale setTransform stroke strokeRect transform translate';
+
+test('no method in the pack changes a modeled field', () => {
+  // A new method belongs in one of the lists above.
+  const methods = new Set([...libraries.values()].flatMap((lib) => [...lib.external.keys()]));
+  expect([...methods].toSorted()).toEqual([...Object.keys(changes), ...unchanging.split(' ')].toSorted());
+  for (const [method, [types, names]] of Object.entries(changes)) {
+    const changed = [...libraries.keys()].filter((type) => types.test(type));
+    expect(changed, method).not.toEqual([]);
+    for (const id of changed.flatMap((type) => names.split(' ').map((name) => type + '.' + name)))
+      expect(members, method + ' changes ' + id).not.toContain(id);
+  }
+});
+
+test.each(['checked', 'classList.length'])('%s read before an await proves nothing after it', async (field) => {
+  const body = `{ const before = e.${field}; await null; return before === e.${field}; }`;
+  const file = join(dir, 'async.ts');
+  writeFileSync(
+    file,
+    `export async function declared(e: HTMLInputElement): Promise<boolean> ${body}
+export const arrow = async (e: HTMLInputElement): Promise<boolean> => ${body};
+/** @ensures true */
+export async function contract(e: HTMLInputElement): Promise<boolean> ${body}
+export function* generator(e: HTMLInputElement): Generator<boolean> ${body.replace('await null', 'yield true')}
+/** @ensures result */
+export function synchronous(e: HTMLInputElement): boolean ${body.replace(' await null;', '')}`,
+  );
+  const report = await verify([file], { compilerOptions: dom });
+  expect(report.verified).toEqual(['synchronous']);
+  expect(report.diagnostics.map((d) => d.line)).toEqual([1, 2, 4, 5]);
+  const script = join(dir, 'async.js');
+  writeFileSync(
+    script,
+    `export class Form {
+  /** @param {HTMLInputElement} e @returns {Promise<boolean>}
+   * @ensures true */
+  async method(e) ${body}
+}`,
+  );
+  for (const isolated of [false, true])
+    expect((await verify([script], { compilerOptions: dom, isolated })).verified).toEqual([]);
+});
+
+test('boolean fields have either value, and those that can change during a call are left out', async () => {
+  const report = await check(`
+    export function counts(input: HTMLInputElement): int
+      ensures (result === 1) === (input.checked && !input.disabled);
+    { return input.checked && !input.disabled ? 1 : 0; }
+    export function kept(event: KeyboardEvent): boolean
+      ensures result === event.ctrlKey;
+    { const before = event.ctrlKey; event.preventDefault(); return before && event.ctrlKey; }
+    function enabled(input: HTMLInputElement): boolean ensures result; { return !input.disabled; }
+    function same(a: HTMLInputElement, b: HTMLInputElement): boolean ensures result; { return a.checked === b.checked; }
+    function distinct(a: HTMLInputElement, b: HTMLInputElement): boolean ensures result; { return a.checked !== b.checked; }
+    function stale(event: Event): boolean ensures result;
+    { const before = event.defaultPrevented; event.preventDefault(); return before === event.defaultPrevented; }
+    function smooth(ctx: CanvasRenderingContext2D): boolean ensures result;
+    { const before = ctx.imageSmoothingEnabled; ctx.restore(); return before === ctx.imageSmoothingEnabled; }
+  `);
+  expect(report.verified).toEqual(['counts', 'kept']);
+  expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
+    ...Array(2).fill('Expected a declared library field'),
+    ...Array(3).fill('Postcondition failed'),
+  ]);
+  // Neither the Web IDL type nor the specification makes these stable booleans.
+  const omitted = [
+    ['HTMLElement', 'hidden'],
+    ['HTMLImageElement', 'complete'],
+    ['Event', 'cancelBubble'],
+    ['Event', 'returnValue'],
+    ['Navigator', 'onLine'],
+    ['Window', 'closed'],
+  ];
+  for (const [type, field] of omitted) expect(libraries.get(type!)!.fields.has(field!), field).toBe(false);
+});
+
+test('string fields and methods', async () => {
+  const report = await check(`
+    export function heading(doc: Document, fallback: string): string
+      ensures doc.title === "" || result === doc.title;
+      ensures doc.title !== "" || result === fallback;
+    { return doc.title === "" ? fallback : doc.title; }
+    export function isPng(file: File): boolean
+      ensures !result || file.name.length >= 4;
+    { return file.type === "image/png" && file.name.endsWith(".png"); }
+    export function preview(node: Text): string
+      ensures result.length <= 10;
+    { return node.substringData(0, 10); }
+    export function rest(node: Text, offset: int): string
+      requires 0 <= offset && offset <= node.length;
+      ensures result.length === node.length - offset;
+    { return node.substringData(offset, node.length); }
+    export function priority(style: CSSStyleDeclaration, name: string): boolean
+      ensures result;
+    { const p = style.getPropertyPriority(name); return p === "" || p === "important"; }
+    function beyond(node: Text): string { return node.substringData(node.length + 1, 1); }
+    function named(doc: Document): string ensures result.length > 0; { return doc.title; }
+    function sameTitle(a: Document, b: Document): boolean ensures result; { return a.title === b.title; }
+    function otherTitle(a: Document, b: Document): boolean ensures result; { return a.title !== b.title; }
+    function twoReads(style: CSSStyleDeclaration): boolean ensures result;
+    { const a = style.getPropertyValue("color"); const b = style.getPropertyValue("color"); return a === b; }
+    function loaded(request: XMLHttpRequest): string { return request.responseText; }
+    function session(doc: Document): string { return doc.cookie; }
+  `);
+
+  expect(report.verified).toEqual(['heading', 'isPng', 'preview', 'rest', 'priority']);
+  expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
+    ...Array(2).fill('Expected a declared library field'),
+    ...Array(4).fill('Postcondition failed'),
+    'Precondition failed calling Text.substringData',
+  ]);
+});
+
+test('unused string fields stay out of a proof, so it can still have a certificate', async () => {
+  const file = join(dir, 'certificate.rts');
+  writeFileSync(file, 'function wide(c: HTMLCanvasElement): int ensures result >= 0; { return c.width; }');
+  const options = { compilerOptions: dom, numericMode: 'safe-integer', requireCertificates: true } as const;
+  expect(await verify([file], options)).toEqual({ verified: ['wide'], diagnostics: [] });
+});
+
 test('the textarea example runs on structural inputs', async () => {
   const report = await compile(['examples/platform/textarea.rts'], { compilerOptions: dom });
   expect(report.diagnostics).toEqual([]);
@@ -330,4 +507,103 @@ test('the textarea example runs on structural inputs', async () => {
     [10, 12, 0],
   ];
   for (const [maxLength, textLength, left] of cases) expect(charactersLeft({ maxLength, textLength })).toBe(left);
+});
+
+test('nested objects have independent inputs, and a const can name one', async () => {
+  const report = await check(`
+    export function kids(n: HTMLElement): int
+      ensures result === n.childNodes.length;
+    { const nodes = n.childNodes; return nodes.length; }
+    export function filtered(url: URL): boolean
+      ensures !result || url.searchParams.size > 0;
+    { return url.searchParams.has("q") && url.searchParams.size > 0; }
+    export function secure(w: Window): boolean
+      ensures !result || w.location.protocol === "https:";
+    { return w.location.protocol === "https:" && w.document.title !== ""; }
+    export function located(position: GeolocationPosition): float64
+      ensures Number.isFinite(result);
+    { return position.coords.latitude; }
+    export function cancel(event: PointerEvent, box: HTMLElement): int
+      ensures result === box.style.length;
+    { const before = box.style.length; event.preventDefault(); return before; }
+    function sameClass(a: HTMLElement, b: HTMLElement): boolean ensures result;
+    { return a.classList.length === b.classList.length; }
+    function otherClass(a: HTMLElement, b: HTMLElement): boolean ensures result;
+    { return a.classList.length !== b.classList.length; }
+    function ownText(n: HTMLElement): boolean ensures result; { return n.children.length !== n.childNodes.length; }
+    function fits(n: HTMLElement): boolean ensures result; { return n.children.length <= n.childNodes.length; }
+    function whole(n: HTMLElement): boolean { return n.childNodes === n.childNodes; }
+    function moving(n: HTMLElement): int { let c = n.children; return c.length; }
+    function buffered(m: HTMLMediaElement): int { return m.buffered.length; }
+    function maybe(n: HTMLElement): int { return n.childNodes?.length; }
+    function chain(w: Window): int { return w.screen?.orientation.angle; }
+    function erased(n: HTMLElement): int { ghost const nodes = n.childNodes; return nodes.length; }
+  `);
+  expect(report.verified).toEqual(['kids', 'filtered', 'secure', 'located', 'cancel']);
+  expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
+    'Expected a declared library field',
+    ...Array(4).fill('Postcondition failed'),
+    ...Array(2).fill('Unsupported expression: PropertyAccessExpression'),
+    ...Array(3).fill('Whole library objects cannot be used as values'),
+  ]);
+});
+
+test('reads through a const that names a nested object run unchanged', async () => {
+  const file = join(dir, 'nested.rts');
+  writeFileSync(
+    file,
+    `export function host(w: Window): string
+      ensures result === w.location.host;
+    { const place = w.location; const same = place; return same.host; }`,
+  );
+  const { outputs, diagnostics } = await compile([file], { compilerOptions: dom });
+  expect(diagnostics).toEqual([]);
+  const { host } = await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
+  expect(host({ location: { host: 'a.test' } })).toBe('a.test');
+});
+
+test('names of nested objects follow TypeScript scoping', async () => {
+  const report = await check(`
+    export function shadowed(n: HTMLElement): int
+      ensures result === n.childNodes.length + 1;
+      requires n.childNodes.length < 100;
+    { const nodes = n.childNodes; { const nodes = 1; return nodes + n.childNodes.length; } }
+    export function restored(n: HTMLElement): int
+      ensures result === n.childNodes.length;
+    { const nodes = n.childNodes; if (nodes.length > 5) { const nodes = 7; assert(nodes === 7); } return nodes.length; }
+    export function hides(n: HTMLElement): int
+      ensures result === n.childNodes.length;
+    { const nodes = 1; if (nodes === 1) { const nodes = n.childNodes; return nodes.length; } return n.childNodes.length; }
+    export function rebound(n: HTMLElement): int
+      ensures result === n.children.length;
+    { const nodes = n.childNodes; if (nodes.length >= 0) { const nodes = n.children; return nodes.length; } return n.children.length; }
+    export function parameter(n: HTMLElement): int
+      ensures result === n.classList.length;
+    { if (n.isConnected || !n.isConnected) { const list = n.classList; { const n = list; return n.length; } } return n.classList.length; }
+    export function callback(xs: readonly int[], n: HTMLElement): boolean
+      requires n.childNodes.length > 0;
+      ensures !result || xs.every((x) => x > 0);
+    { const nodes = n.childNodes; return nodes.length > 0 && xs.every((nodes) => nodes > 0); }
+    function confused(xs: readonly int[], n: HTMLElement): boolean
+      ensures !result || xs.every((x) => x === n.childNodes.length);
+    { const nodes = n.childNodes; return xs.every((nodes) => nodes === nodes); }
+    function stale(n: HTMLElement): int ensures result === n.childNodes.length;
+    { const nodes = n.childNodes; { const nodes = n.children; return nodes.length; } }
+  `);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+  expect(report.verified).toEqual(['shadowed', 'restored', 'hides', 'rebound', 'parameter', 'callback']);
+});
+
+test('one parameter name has a type of its own in each file', async () => {
+  const [first, second] = ['first.rts', 'second.rts'].map((name) => join(dir, name)) as [string, string];
+  const source = (type: string, path: string) =>
+    `export function size(x: ${type}): int ensures result === x.${path}.length; { const y = x.${path}; return y.length; }
+     function wrong(x: ${type}): int ensures result > 0; { return x.${path}.length; }`;
+  writeFileSync(first, source('HTMLElement', 'classList'));
+  writeFileSync(second, source('HTMLSelectElement', 'options'));
+  const report = await verify([first, second], { compilerOptions: dom });
+  expect(report.verified).toHaveLength(2);
+  expect(report.diagnostics.map((d) => [d.file, d.message])).toEqual(
+    [first, second].map((file) => [file, 'Postcondition failed']),
+  );
 });

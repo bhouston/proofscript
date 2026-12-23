@@ -1,5 +1,7 @@
 interface IDBDatabase {
   readonly version: NonNegativeInteger;
+  readonly name: string;
+  readonly objectStoreNames: DOMStringList;
   /** @requires true */
   close(): void;
 }
@@ -7,6 +9,11 @@ interface IDBDatabase {
 interface IDBVersionChangeEvent {
   readonly oldVersion: NonNegativeInteger;
   readonly timeStamp: FiniteNumber;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
+  readonly type: string;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */

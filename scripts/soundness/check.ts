@@ -2,7 +2,7 @@
 // contract and its negation. The negation must never verify.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import ts from 'typescript';
 import { verify, type Options, type Report } from '../../packages/core/src/verify.js';
 import { declaration, type Program } from './generate.js';
@@ -193,7 +193,9 @@ export function render({ program, outcome }: Decided, id: number, claims: ('righ
     members === undefined
       ? checked.join('\n\n')
       : `export class Probe ${program.base ? 'extends Base ' : ''}{\n${members}\n${checked.join('\n\n')}\n}`;
-  return `${program.prelude}${text}\n${program.epilogue}\n`.replaceAll(/\/\*!.*?\*\/|[«»]/g, '');
+  // JavaScript imports of a TypeScript file name its output.
+  const link = program.decoy ? `import { decoy } from './decoy.${extension === 'rts' ? 'rts' : 'js'}';\n` : '';
+  return `${link}${program.prelude}${text}\n${program.epilogue}\n`.replaceAll(/\/\*!.*?\*\/|[«»]/g, '');
 }
 
 export interface Finding {
@@ -220,9 +222,14 @@ export interface Tally {
 const accepted = (verified: string[], claim: string, id: number) =>
   verified.some((name) => name === claim + id || name === `Probe.${claim}${id}`);
 
+function write(path: string, program: Program, source: string) {
+  if (program.decoy) writeFileSync(join(dirname(path), `decoy.${program.extension}`), program.decoy);
+  writeFileSync(path, source);
+}
+
 async function holds(decided: Decided, directory: string, claim: 'right' | 'wrong') {
   const path = join(directory, `single.${decided.program.extension}`);
-  writeFileSync(path, render(decided, 0, [claim]));
+  write(path, decided.program, render(decided, 0, [claim]));
   const report = await verify([path], decided.program.options).catch(() => undefined);
   return !!report && accepted(report.verified, claim, 0);
 }
@@ -241,6 +248,7 @@ async function shrink(start: Decided, directory: string, claim: 'right' | 'wrong
     const { program } = best;
     const smaller: Program[] = [];
     if (program.epilogue) smaller.push({ ...program, epilogue: '' });
+    if (program.decoy) smaller.push({ ...program, decoy: undefined });
     for (const key of ['facts', 'after'] as const)
       program[key].forEach((_x, i) => smaller.push({ ...program, [key]: program[key].toSpliced(i, 1) }));
     program.inputs.forEach((x, i) => {
@@ -293,12 +301,14 @@ async function shrink(start: Decided, directory: string, claim: 'right' | 'wrong
       break;
     }
   }
-  return render(best, 0, [claim]);
+  const { decoy, extension } = best.program;
+  return render(best, 0, [claim]) + (decoy ? `/* decoy.${extension}\n${decoy.replaceAll('*/', '* /')}*/\n` : '');
 }
 const size = (p: Program) =>
   p.body.length +
   p.prelude.length +
   p.epilogue.length +
+  (p.decoy?.length ?? 0) +
   (p.members?.length ?? 0) +
   [...p.facts, ...p.after].join('').length +
   p.inputs.reduce((sum, x) => sum + 20 + (x.pinned ? 0 : 1), 0);
@@ -342,7 +352,7 @@ export async function run(programs: Program[], tally = empty()): Promise<Tally> 
       mkdirSync(folder);
       const path = join(folder, `p.${program.extension}`);
       const source = render(decided, id);
-      writeFileSync(path, source);
+      write(path, program, source);
       const key = JSON.stringify(program.options);
       groups.set(key, [...(groups.get(key) ?? []), { decided, id, path, source }]);
     }

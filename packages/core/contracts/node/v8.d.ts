@@ -22,4 +22,5 @@ interface HeapSpaceInfo {
   readonly space_used_size: NonNegativeInteger;
   readonly space_available_size: NonNegativeInteger;
   readonly physical_space_size: NonNegativeInteger;
+  readonly space_name: string;
 }

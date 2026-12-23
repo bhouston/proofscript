@@ -28,6 +28,8 @@ function primitive(node: ts.TypeNode | undefined, float64: boolean): Sort | unde
       return 'boolean';
     case ts.SyntaxKind.BigIntKeyword:
       return 'bigint';
+    case ts.SyntaxKind.StringKeyword:
+      return 'string';
   }
 }
 
@@ -88,6 +90,7 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
     function expression(node: ts.Expression): Typed {
       const simple = scalar(node, loc, float64, mixed, expression, (_, message) => reject(tag, message));
       if (simple) return simple;
+      if (ts.isStringLiteral(node)) return { sort: 'string', expr: { kind: 'literal', value: node.text, loc } };
       if (ts.isIdentifier(node)) {
         const key = node.text;
         const type = key === 'result' && kind === 'ensures' ? sort : scope.get(key);
@@ -104,6 +107,11 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
           sort: lib.fields.get(node.name.text)!.sort,
           expr: { kind: 'var', name: 'this.' + node.name.text, loc },
         };
+      }
+      if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') {
+        const text = expression(node.expression);
+        if (text.sort === 'string')
+          return { sort: 'number', expr: { kind: 'string', method: 'length', args: [text.expr], loc } };
       }
       return reject(tag, 'Unsupported expression in @' + kind + ': ' + node.getText());
     }

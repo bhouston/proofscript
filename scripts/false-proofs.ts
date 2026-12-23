@@ -98,10 +98,9 @@ await execute('Examples', examples());
 if (values.corpus) await execute('Test fixtures', recorded(values.corpus));
 
 const seeds = Array.from({ length: count }, (_, k) => first + k);
-// Each of these programs caught a different check when it was removed from the
-// checker. Choose them again after a change to the generator.
-if (values.seed === undefined && values.count === undefined)
-  seeds.push(413, 495, 592, 613, 807, 955, 1151, 1439, 1722, 1966, 2188, 2391, 2858);
+// Each of these programs caught a removed check that no program above caught.
+// Choose them again after a change to the generator.
+if (values.seed === undefined && values.count === undefined) seeds.push(256, 895);
 const tally = empty();
 for (let i = 0; i < seeds.length; i += 40) await run(seeds.slice(i, i + 40).map(generate), tally);
 for (const { seed, extension, options, detail, source } of tally.findings)

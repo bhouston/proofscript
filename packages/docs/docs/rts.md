@@ -143,7 +143,7 @@ export function curve(scores: readonly int[], bonus: int): readonly int[]
 
 Remove the second precondition and the addition can overflow for some element. The checker reports `Unsafe integer arithmetic` inside the callback even though no contract mentions it.
 
-- A callback is an arrow with one or two simple parameters and either an expression body or a block with scalar `const` locals, `if` statements and returns on every path. Callback locals can shadow scalar outer bindings. It can read captured bindings, other arrays and call specification functions inside contracts. It cannot call executable functions or library methods. Callback parameters cannot shadow other bindings.
+- A callback is an arrow with one or two simple parameters and either an expression body or a block with scalar `const` locals, `if` statements and returns on every path. Its parameters and locals can shadow outer names. It can read captured bindings, other arrays and call specification functions inside contracts. It cannot call executable functions or library methods.
 - Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some` and `findIndex` at the first match.
 - Bind a `map` result or an array-returning call directly to a `const`, or return it. Contracts and callers can use `result.length`, `result[i]`, quantifiers and callbacks on the result. A literal such as `[a, b]` is also an array value. The emitted JavaScript keeps the original call.
 - `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
@@ -255,7 +255,7 @@ export function advance(a: readonly bigint[], i: int): int
 
 Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules. The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
 
-Use unique function names throughout a connected group. Cycles, aliases, default imports and importing executable functions are unsupported.
+Files can [repeat function names](tsconfig.md), and an import can rename a function. Cycles, default imports and importing executable functions are unsupported.
 
 ### Prove mutually recursive calls
 

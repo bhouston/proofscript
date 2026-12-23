@@ -1,10 +1,26 @@
 interface NodeOS {
+  readonly EOL: string;
+  readonly devNull: string;
   /** @ensures result > 0 */
   availableParallelism(): NonNegativeInteger;
 
   // Bytes. The two calls sample at different times, so neither bounds the other.
   totalmem(): NonNegativeInteger;
   freemem(): NonNegativeInteger;
+  /** @requires true */
+  arch(): string;
+  /** @requires true */
+  hostname(): string;
+  /** @requires true */
+  machine(): string;
+  /** @requires true */
+  release(): string;
+  /** @requires true */
+  type(): string;
+  /** @requires true */
+  version(): string;
+  /** @ensures result.length > 0 */
+  tmpdir(): string;
 }
 
 // os.constants.signals. Only signals with the same number on every platform:

@@ -169,6 +169,12 @@ export interface Field {
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
 export type Shape = { name: string; sort: Sort | Shape; refinement?: string }[];
+/** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
+export const declaredName = (name: string) => name.split(' ')[0]!;
+
+/** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
+export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
+
 export interface Fn {
   effectKey?: string;
   // Record parameters by source name, in declaration order.
@@ -188,6 +194,7 @@ export interface Fn {
   // Declared by a library. Calls assume its contract, and the empty body is never checked.
   trusted?: boolean;
   loc: Location;
+  // Unique in a run, and shown in reports. See functionNames.
   name: string;
   params: Param[];
   sort: Sort;

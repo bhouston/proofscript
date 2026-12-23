@@ -1,7 +1,17 @@
 import { errorChecks } from './error-budget.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { isArray, isCollection, type Diagnostic, type Expr, type Fn, type Location, type Shape } from './ir.js';
+import {
+  declaredName,
+  isArray,
+  isCollection,
+  sourceNames,
+  type Diagnostic,
+  type Expr,
+  type Fn,
+  type Location,
+  type Shape,
+} from './ir.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
@@ -28,12 +38,12 @@ function predicate(e: Expr): string | undefined {
       if (typeof e.value === 'string') return JSON.stringify(e.value);
       return String(e.value) + (typeof e.value === 'bigint' ? 'n' : '');
     case 'var':
-      return e.name;
+      return sourceNames(e.name);
     case 'length':
-      return e.name + '.length';
+      return sourceNames(e.name) + '.length';
     case 'index': {
       const i = predicate(e.index);
-      return i && `${e.name}[${i}]`;
+      return i && `${sourceNames(e.name)}[${i}]`;
     }
     case 'convert':
       return predicate(e.operand);
@@ -72,7 +82,8 @@ function predicate(e: Expr): string | undefined {
       const body = predicate(e.body);
       if (!body || e.method === 'map') return;
       const params = e.position ? `${e.element}, ${e.position}` : e.element;
-      return `globalThis.Array.prototype.${e.method}.call(${e.name}, (${params}) => ${body})`;
+      // The clause nests its scopes in the same way, so each name can shadow again.
+      return sourceNames(`globalThis.Array.prototype.${e.method}.call(${e.name}, (${params}) => `) + `${body})`;
     }
     case 'math': {
       if (errorChecks.includes(e.method)) return;
@@ -100,14 +111,14 @@ export function guardExports(javascript: string, functions: Fn[], parsed: Parsed
       !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
     )
       continue;
-    const fn = functions.find((f) => f.name === node.name!.text)!;
+    const fn = functions.find((f) => declaredName(f.name) === node.name!.text)!;
     const error = (loc: Location, message: string) => parsed.original({ ...loc, message });
     const failure = (loc: Location, message: string) => {
       const d = error(loc, message);
-      return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${fn.name} ${message}`)});`;
+      return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${node.name!.text} ${message}`)});`;
     };
     if (
-      functions.some((f) => f.name === 'globalThis') ||
+      functions.some((f) => declaredName(f.name) === 'globalThis') ||
       node.parameters.some((p) => p.name.getText() === 'globalThis') ||
       node.body.statements.some(
         (s) =>
@@ -154,7 +165,7 @@ export function guardExports(javascript: string, functions: Fn[], parsed: Parsed
       if (p.name.includes('.')) continue;
       const fail = failure(fn.loc, 'invalid argument ' + p.name);
       if (isArray(p.sort)) {
-        scans.push(fn.name + '.' + p.name);
+        scans.push(node.name.text + '.' + p.name);
         const check = scalar('__rattlescript_cell.value', p.sort.slice(0, -2));
         checks.push(
           `if (!globalThis.Array.isArray(${p.name})) ${fail}`,

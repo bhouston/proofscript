@@ -10,7 +10,15 @@ import * as fp from './float64.js';
 import type { Options, QueryTiming } from './verify.js';
 import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
-import { collectionParts, isArray, isCollection, type ArraySort, type CollectionSort } from './ir.js';
+import {
+  collectionParts,
+  declaredName,
+  isArray,
+  isCollection,
+  sourceNames,
+  type ArraySort,
+  type CollectionSort,
+} from './ir.js';
 import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
 import {
   init,
@@ -1673,6 +1681,11 @@ class Execution {
     this.fresh++;
     if (result.sort === 'number')
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
+    if (result.sort === 'string')
+      this.queries.push({
+        source: { kind: 'external', name: spec.name },
+        assume: path.implies(bounded(result, this.ctx.Bool.val(true))),
+      });
     if (spec.sort === 'float32' && result.sort === 'float64')
       this.queries.push({
         source: { kind: 'external', name: spec.name },
@@ -1873,7 +1886,7 @@ class Execution {
     const until = this.options.isolated
       ? 'between reduce steps'
       : 'until the reduce callback starts with invariant(...)';
-    return `. Nothing is known about ${name} ${until}`;
+    return `. Nothing is known about ${sourceNames(name)} ${until}`;
   }
 
   async check(fn: Fn, goals?: GoalEvidence[], tape?: ProofTape): Promise<Diagnostic | undefined> {
@@ -2161,7 +2174,8 @@ class Execution {
                 counterexample[name + '[' + k + ']'] = cell(k);
               if (cells.size > CELLS) counterexample[name + '[…]'] = '…';
             }
-            for (const [key, value] of q.state ?? []) counterexample[key] = display(this.ctx, model, value);
+            for (const [key, value] of q.state ?? [])
+              counterexample[sourceNames(key)] = display(this.ctx, model, value);
             q.fields?.forEach((value, i) => {
               const field = fn.fields![i];
               if (field.payload && counterexample['$result.ok'] === 'false') return;
@@ -2466,7 +2480,7 @@ async function solveAlone(
   if (review && !report.diagnostics.length) {
     for (const fn of functions) {
       // Isolated methods can encode writes as synthetic return values.
-      if (fn.trusted || (options.isolated && fn.name.includes('$'))) continue;
+      if (fn.trusted || (options.isolated && declaredName(fn.name).includes('$'))) continue;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
           return await new Execution(ctx, functions, options, groups, dropped).check(variant);

@@ -14,14 +14,16 @@ function check(code: string, isolated: boolean) {
   return verify([path], { isolated });
 }
 
-test.each([false, true])('rejects a Map or Set that shadows or is shadowed (isolated %s)', async (isolated) => {
-  const nested = (outer: string, inner: string) => `/** @param {string} code
+test.each([false, true])('keeps a Map or Set apart from one that shadows it (isolated %s)', async (isolated) => {
+  const nested = (outer: string, inner: string, ensures = 'result === !vip') => `/** @param {string} code
  * @param {boolean} vip
  * @returns {boolean}
- * @ensures result === !vip */
+ * @ensures ${ensures} */
 export function used(code, vip) {
   ${outer}
-  if (vip) { ${inner} }
+  if (vip) {
+    ${inner}
+  }
   return m.has(code);
 }
 `;
@@ -34,7 +36,11 @@ export function used(code, vip) {
   ]) {
     const report = await check(nested(outer!, inner!), isolated);
     expect(report.verified).toEqual([]);
-    expect(report.diagnostics[0]!.message).toBe('Shadowing is supported only for scalar locals');
+    expect(report.diagnostics[0]!.message).toBe(
+      isolated ? 'Shadowing is supported only for scalar locals in isolated mode' : 'Postcondition failed',
+    );
+    const right = await check(nested(outer!, inner!, 'result'), isolated);
+    expect(right.verified).toEqual(isolated ? [] : ['used']);
   }
   const scalar = await check(nested('const m = 1;', set).replace('m.has(code)', 'm === 1'), isolated);
   expect(scalar.verified).toEqual([]);

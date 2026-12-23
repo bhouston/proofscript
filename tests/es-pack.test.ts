@@ -67,7 +67,10 @@ const buffers: Row[] = [
   ],
   ['b: SharedArrayBuffer', '', 'int', 'b.byteLength', 'result >= 0', 'result > 0'],
   ['b: ArrayBufferView', '', 'int', 'b.byteLength', 'result >= 0', 'result === b.byteOffset'],
+  ['b: ArrayBufferView', '', 'int', 'b.buffer.byteLength', 'result >= 0', 'result === b.byteLength'],
+  ['v: DataView', '', 'int', 'v.buffer.byteLength', 'result === v.buffer.byteLength', 'result >= v.byteLength'],
   ['m: RegExpExecArray', '', 'int', 'm.index', 'result >= 0', 'result > 0'],
+  ['m: RegExpExecArray', '', 'string', 'm.input', 'result === m.input', 'result !== ""'],
 ];
 
 for (const [type, sort, key, bytes, max] of [
@@ -262,6 +265,8 @@ test('contracts hold for the host on boundary and random inputs', () => {
     FiniteNumber: Number.isFinite,
     boolean: (x: unknown) => typeof x === 'boolean',
     bigint: (x: unknown) => typeof x === 'bigint',
+    string: (x: unknown) => typeof x === 'string',
+    ArrayBuffer: (x: unknown) => x instanceof ArrayBuffer || x instanceof SharedArrayBuffer,
   };
   const checked: string[] = [];
   for (const file of contractFiles('es')) {

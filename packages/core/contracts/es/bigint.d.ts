@@ -1,4 +1,5 @@
 interface BigInt64Array {
+  readonly buffer: ArrayBuffer;
   /** @range 0 1125899906842623 */
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;
@@ -29,6 +30,7 @@ interface BigInt64Array {
 }
 
 interface BigUint64Array {
+  readonly buffer: ArrayBuffer;
   /** @range 0 1125899906842623 */
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;

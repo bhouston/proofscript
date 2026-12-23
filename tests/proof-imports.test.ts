@@ -106,7 +106,6 @@ test('proof imports cannot be circular', async () => {
 
 test.each([
   "import {run} from './lib.rts';",
-  "import {p as q} from './lib.rts';",
   "import {p} from './lib.rts'; function leak():boolean{return p();}",
   "import {p} from './lib.js';",
   "import {p} from './missing.rts';",
