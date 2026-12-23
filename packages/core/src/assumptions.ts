@@ -2,7 +2,7 @@ import type { Permissions, FieldAccess, MethodFields } from './field-access.js';
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { dependencies } from './engine.js';
-import type { Signature } from './frontend.js';
+import type { Signature } from './lowering.js';
 import { declaredName, isArray, type Location } from './ir.js';
 import type { Libraries } from './library.js';
 
