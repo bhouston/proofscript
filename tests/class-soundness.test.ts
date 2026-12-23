@@ -4826,7 +4826,7 @@ test('an imported library name counts in types, code and contracts but not in pr
  * @ensures ${clause} */
 export function f(n) { ${body} }`,
     );
-    return verify([file], { isolated: true, contracts: ['dom'] });
+    return verify([file], { isolated: true, compilerOptions: dom });
   };
   expect((await run('number', 'result === 0', '// FileList\n return 0;')).verified).toEqual(['f']);
   expect((await run('number', 'result === 0', '// FileList\n return 1;')).diagnostics[0]?.message).toBe(
