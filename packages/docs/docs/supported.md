@@ -220,7 +220,7 @@ Prefer a plain loop that verifies without an invariant, or write the function in
 
 ### `Inconclusive solver result`
 
-The solver reached a limit or gave up. This is neither a proof nor a bug, and it fails the check. The message says which. Rerun only if it ran out of time. Otherwise try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions.
+The solver reached a limit, ran out of memory or gave up. This is neither a proof nor a bug, and it fails the check. The message says which. Rerun only if it ran out of time. Otherwise try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions.
 
 ## Something missing?
 

@@ -1,0 +1,210 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { afterAll, beforeEach, expect, test, vi } from 'vitest';
+import type * as Z3Module from 'z3-solver';
+import { createVerificationSession, reviewContracts, verify, type QueryTiming } from '../packages/core/src/verify.js';
+
+type Low = Awaited<ReturnType<typeof Z3Module.init>>['Z3'];
+// Give each Z3 module a small memory limit, and let a test break its calls or its start.
+const control = vi.hoisted(() => ({
+  modules: 0,
+  heaps: [] as WeakRef<object>[],
+  start: () => {},
+  inject: undefined as ((z3: Low) => void) | undefined,
+}));
+vi.mock('z3-solver', async (original) => {
+  const actual = await original<typeof Z3Module>();
+  return {
+    ...actual,
+    init: async () => {
+      control.start();
+      control.modules++;
+      const api = await actual.init();
+      control.heaps.push(new WeakRef(api.em));
+      control.inject?.(api.Z3);
+      const setParam = (key: string, value: unknown) => api.setParam(key, key === 'memory_max_size' ? 60 : value);
+      return { ...api, setParam };
+    },
+  };
+});
+
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-memory-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+beforeEach(async () => {
+  control.start = () => {};
+  control.inject = undefined;
+  await discard();
+});
+let count = 0;
+function save(source: string) {
+  const file = join(directory, `f${count++}.js`);
+  writeFileSync(file, source);
+  return file;
+}
+const light = (name: string, ...ensures: string[]) => `/** @param {number} x
+ * @requires x >= 0 && x <= 10
+ * @returns {number}
+${ensures.map((e) => ` * @ensures ${e}\n`).join('')} */
+export function ${name}(x) { return x; }
+`;
+// An unexpected error discards the module, so that the next check starts one with the test's settings.
+async function discard() {
+  const stop = new Error('stop');
+  const onQuery = () => {
+    throw stop;
+  };
+  await expect(verify([save(light('f', 'result >= 0'))], { onQuery })).rejects.toBe(stop);
+  control.modules = 0;
+}
+// False at a = 2, b = c = 1 only just, and bit-blasting it needs more than the limit.
+const heavy = (name: string) => `/** @param {float64} a
+ * @param {float64} b
+ * @param {float64} c
+ * @requires a >= 1 && a <= 2 && b >= 1 && b <= 2 && c >= 1 && c <= 2
+ * @returns {float64}
+ * @ensures bound: result <= 0.8 */
+export function ${name}(a, b, c) { return a * (1 / (Math.sqrt(a * a + b * b + c * c) || 1)); }
+`;
+const exhausted =
+  'Inconclusive solver result for Postcondition failed. The solver ran out of memory. A smaller function may help';
+
+test('running out of memory leaves one function inconclusive and keeps the other results', async () => {
+  const file = save(
+    light('good', 'result >= 0') +
+      light('wrong', 'result >= 5') +
+      heavy('heavy') +
+      light('later', 'result >= 0') +
+      light('laterWrong', 'result >= 5'),
+  );
+  const session = createVerificationSession();
+  const report = await session.verify([file]);
+  expect(report.verified).toEqual(['good', 'later']);
+  expect(report.diagnostics).toEqual([
+    expect.objectContaining({ message: 'Postcondition failed', counterexample: expect.anything() }),
+    expect.objectContaining({ message: exhausted, clause: 'bound' }),
+    expect.objectContaining({ message: 'Postcondition failed', counterexample: expect.anything() }),
+  ]);
+  expect(report.diagnostics[1]).not.toHaveProperty('counterexample');
+  expect(control.modules).toBe(2);
+  // The session reuses the two proofs, never the inconclusive answer.
+  const again = await session.verify([file]);
+  expect(again).toMatchObject({ verified: ['good', 'later'], reused: 2, checked: 3 });
+  expect(again.diagnostics[1]!.message).toBe(exhausted);
+});
+
+test('a caller of the inconclusive function is not verified', async () => {
+  const caller = `/** @returns {float64}
+ * @ensures result <= 0.8 */
+export function caller() { return heavy(1, 1, 1); }
+`;
+  const report = await verify([save(heavy('heavy') + caller)]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([exhausted, 'Unverified callee heavy']);
+});
+
+// Fail one call as Z3 does: no result, an error code, and no error in later calls.
+function failOnce(z3: Low, name: 'solver_pop' | 'solver_push' | 'mk_fpa_sort_64', nth: number) {
+  const calls = z3 as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const { [name]: call, get_error_code: code } = calls;
+  let failed = false;
+  calls[name] = (...args) => {
+    if (--nth) return call!(...args);
+    failed = true;
+    return 0;
+  };
+  calls.get_error_code = (...args) => (failed ? 7 : code!(...args));
+  // Every other call clears the error.
+  for (const [other, run] of Object.entries(calls))
+    if (/^(?:solver_|mk_|model_)/.test(other) && other !== name)
+      calls[other] = (...args) => {
+        failed = false;
+        return run(...args);
+      };
+}
+
+test.each(['solver_pop', 'solver_push', 'mk_fpa_sort_64'] as const)(
+  'memory that runs out in %s never proves a false contract',
+  async (name) => {
+    for (const nth of [1, 2, 3]) {
+      await discard();
+      control.inject = (z3) => {
+        control.inject = undefined;
+        failOnce(z3, name, nth);
+      };
+      const report = await verify([save(light('f', 'result >= 0', 'result >= 5') + light('g', 'result >= 0'))]);
+      expect(report.verified).toEqual(['g']);
+      expect(report.diagnostics.map((d) => d.message)).toEqual([
+        expect.stringMatching(/^Inconclusive solver result.*The solver ran out of memory/),
+      ]);
+    }
+  },
+);
+
+test('functions stay inconclusive when no new heap fits', async () => {
+  const file = save(light('good', 'result >= 0') + heavy('heavy') + light('later', 'result >= 0'));
+  control.start = () => {
+    if (control.modules) throw new RangeError('WebAssembly.Memory(): could not allocate memory');
+  };
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['good']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    exhausted,
+    'Inconclusive solver result. The solver ran out of memory. A smaller function may help',
+  ]);
+});
+
+test('running out of memory while simplifying keeps the violations found', async () => {
+  const file = save(light('wrong', 'result >= 5') + light('other', 'result >= 7'));
+  const onQuery = (event: QueryTiming) => {
+    if (event.strategy === 'simplify') throw new Error('out of memory');
+  };
+  const { verified, diagnostics } = await verify([file], { onQuery });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => [d.message, Number(d.counterexample!.x) < 7])).toEqual([
+    ['Postcondition failed', true],
+    ['Postcondition failed', true],
+  ]);
+  await expect(
+    verify([file], {
+      onQuery: ({ strategy }) => {
+        if (strategy === 'simplify') throw new Error('other');
+      },
+    }),
+  ).rejects.toThrow('other');
+});
+
+test('a review case without memory is inconclusive', async () => {
+  let queries = 0;
+  const onQuery = () => {
+    if (++queries === 4) throw new Error('out of memory');
+  };
+  const { verified, review } = await reviewContracts([save(light('f', 'result >= 0'))], { onQuery });
+  expect(verified).toEqual(['f']);
+  expect(review.map((item) => item.status)).toEqual(['inconclusive', 'allowed', 'equivalent']);
+  expect(review[0]!.reason).toMatch(/The solver ran out of memory/);
+});
+
+test('a discarded module can be collected with its heap', async () => {
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc') as () => void;
+  await verify([save(light('f', 'result >= 0'))]);
+  const { waitAsync } = Atomics as { waitAsync?: unknown };
+  const heap = control.heaps.at(-1)!;
+  expect(heap.deref() === undefined).toBe(false);
+  await discard();
+  await expect
+    .poll(
+      async () => {
+        await sleep(50);
+        gc();
+        return heap.deref() === undefined;
+      },
+      { timeout: 10000 },
+    )
+    .toBe(true);
+  expect((Atomics as { waitAsync?: unknown }).waitAsync).toBe(waitAsync);
+});
