@@ -2,11 +2,21 @@ import ts from 'typescript';
 import { describe, expect, test } from 'vitest';
 import { solve } from '../packages/core/src/engine.js';
 import type { Expr, Fn, Stmt } from '../packages/core/src/ir.js';
+import { contractFiles, loadLibraries } from '../packages/core/src/library.js';
 import { lowerMethod } from '../packages/core/src/method-lowering.js';
+import { MethodSources } from '../packages/core/src/method-source.js';
+import { checkerOptions, resolveImports } from '../packages/core/src/project.js';
+
+const options = checkerOptions({}, true);
+const host = ts.createCompilerHost(options, true);
+resolveImports(host, options, new Map());
+const read = (path: string) => host.getSourceFile(path, ts.ScriptTarget.ES2022);
+const libs = loadLibraries(contractFiles('es').map((path) => read(path)!));
+const sources = new MethodSources(options, host, read, () => libs);
 
 async function check(source: string, name: string) {
   const file = ts.createSourceFile('model.js', source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-  const { verified, diagnostics } = await solve(lowerMethod(file, name).functions, { isolated: true });
+  const { verified, diagnostics } = await solve(lowerMethod(file, name, sources).functions, { isolated: true });
   expect(verified).toEqual(diagnostics.length ? [] : [name.replace('.', '$')]);
   return diagnostics[0] && { ...diagnostics[0], file: diagnostics[0].file.replace('#methods', '') };
 }
@@ -25,6 +35,10 @@ const point = (contract: string, body: string, returns = 'Point') => `class Poin
     this.x = p.x;
     this.y = p.y;
     return this;
+  }
+  /** @return {void} */
+  clear() {
+    this.x = 0;
   }
   /**
    * @param {Point} a
@@ -87,7 +101,7 @@ describe('two parameters that can be aliases', () => {
 
   test('a call must meet the precondition of the method', async () => {
     const failure = await check(point('@ensures result === this', 'return this.copyFrom(a);'), 'Point.change');
-    expect(failure).toMatchObject({ line: 23, message: 'Precondition failed calling Point.copyFrom' });
+    expect(failure).toMatchObject({ line: 27, message: 'Precondition failed calling Point.copyFrom' });
   });
 });
 
@@ -375,6 +389,14 @@ describe('locals, array elements and snapshots', () => {
   });
 });
 
+test('a local can have the name of a snapshot', async () => {
+  const contract = '@snapshot s = k\n@ensures Object.is(this.scale, s)';
+  expect(await check(pair(contract, 'const s = k; this.scale = s; return this;'), 'Pair.change')).toBeUndefined();
+  expect(await check(pair(contract, 'const s = 1; this.scale = s; return this;'), 'Pair.change')).toMatchObject({
+    message: 'Postcondition failed',
+  });
+});
+
 test('a parameter of a numeric type is in its domain', async () => {
   const source = (type: string) =>
     pair('@ensures this.scale >= 0', 'this.scale = k; return this;', `@param {${type}} k`);
@@ -642,7 +664,7 @@ test.each([
 });
 
 test.each([
-  ['a name that is used twice', same, 'const k = 1; return this;', 'Expected a name that nothing else here has'],
+  ['a name that is used twice', same, 'const k = 1; return this;', 'Expected valid declarations'],
   ['an index without a known length', same, 'other.elements[0] = 1; return this;', 'Expected a literal index below'],
   ['an index that is too large', same, 'this.elements[2] = 1; return this;', 'Expected a literal index below'],
   ['an array method', same, 'this.elements.fill = 1; return this;', 'Expected the length or an element of an array'],
@@ -663,29 +685,34 @@ test.each([
   ['a field of a number', same, 'this.scale.x = 1; return this;', 'Expected an object'],
   ['an accessor', same, 'this.scale = this.size; return this;', 'Accessors are unsupported here'],
   ['a string field', same, 'this.name = this.name; return this;', 'Unsupported type of the field name'],
-  ['an unknown name', same, 'this.scale = q; return this;', 'Unknown name q'],
+  ['an unknown name', same, 'this.scale = q; return this;', "Unknown or unsupported variable 'q'"],
   ['arithmetic on objects', same, 'if (this < other) this.scale = 1; return this;', 'Objects support only === and !=='],
   ['an optional call', same, 'this.rescale?.(1); return this;', 'Unsupported call'],
-  ['an unknown function', same, 'this.scale = Math.hypot(k); return this;', 'Unsupported Math.hypot'],
+  ['an unknown function', same, 'this.scale = Math.half(k); return this;', 'Unsupported library method Math.half'],
   ['a call in a contract', '@ensures this.rescale(1) === true', 'return this;', 'Unsupported call of this.rescale'],
   ['a call in an operand', same, 'const b = k > 0 && this.rescale(k); return this;', 'Conditional method calls'],
   ['a call of a number', same, 'this.scale.rescale(1); return this;', 'Expected an object with a known class'],
   ['a missing argument', same, 'this.rescale(); return this;', 'Expected every argument of this.rescale'],
   ['a value of another class', same, 'this.link = this.elements; return this;', 'Expected the declared class'],
   ['a returned null', same, 'return null;', 'Expected the declared class'],
-  ['a write of a const', same, 'const c = 1; c = 2; return this;', 'Expected a let local'],
-  ['a return without a value', same, 'return;', 'The returned value does not match the @return type'],
-  ['a var', same, 'var c = 1; return this;', 'Expected let or const'],
-  ['a local without a value', same, 'let c; return this;', 'Expected an initialized local without a @type'],
+  ['a write of a const', same, 'const c = 1; c = 2; return this;', 'Assignment only supported for let locals'],
+  ['a return without a value', same, 'return;', 'Return value does not match'],
+  ['a var', same, 'var c = 1; return this;', 'Only let and const declarations are supported'],
+  ['a local without a value', same, 'let c; return this;', 'Expected local with initializer'],
   ['a null local', same, 'const c = null; return this;', 'Expected an object of a known class'],
   ['a call in an assignment target', same, 'this.change(k, this).scale += 1; return this;', 'Unsupported call in'],
-  ['another statement', same, 'k; return this;', 'Unsupported statement: k'],
+  ['another statement', same, 'k; return this;', 'Unsupported statement: ExpressionStatement'],
   ['a permission', same + '\n@writes this.scale', 'return this;', '@writes is unsupported here'],
-  ['a snapshot without a name', '@snapshot old(k)\n' + same, 'return this;', 'Expected name = expression'],
-  ['a snapshot of a used name', '@snapshot k = 1\n' + same, 'return this;', 'Expected a name that nothing else here'],
-  ['two expressions', '@ensures true; false', 'return this;', 'Expected one expression'],
-  ['two groups', '@ensures true) + (false', 'return this;', 'Expected one expression'],
-  ['a clause without an expression', '@ensures', 'return this;', 'Expected a clause on one line'],
+  [
+    'a snapshot without a name',
+    '@snapshot old(k)\n' + same,
+    'return this;',
+    'Unsupported statement: ExpressionStatement',
+  ],
+  ['a snapshot of a used name', '@snapshot k = 1\n' + same, 'return this;', 'Expected valid declarations'],
+  ['two expressions', '@ensures true; false', 'return this;', 'Expected one contract argument'],
+  ['two groups', '@ensures true) + (false', 'return this;', 'Expected one contract argument'],
+  ['a clause without an expression', '@ensures', 'return this;', 'Expected one contract argument'],
   ['a missing postcondition', '', 'return this;', 'Expected a method postcondition'],
 ])('rejects %s', async (_, contract, body, message) => {
   await expect(check(pair(contract, body), 'Pair.change')).rejects.toThrow(message);
@@ -693,9 +720,11 @@ test.each([
 
 test.each([
   ['s', 'Expected a required parameter with a supported JSDoc type'],
-  ['{string} s', 'Expected a required parameter with a supported JSDoc type'],
   ['{Pair|null} s', 'Expected a required parameter with a supported JSDoc type'],
   ['{number|boolean} s', 'Expected a required parameter with a supported JSDoc type'],
+  ["{('a'|'b')} s", 'Expected a required parameter with a supported JSDoc type'],
+  // This can name a number.
+  ['{Unknown} s', 'Expected a required parameter with a supported JSDoc type'],
 ])('rejects a parameter %s', async (param, message) => {
   await expect(check(pair(same, 'return this;', '@param ' + param), 'Pair.change')).rejects.toThrow(message);
 });
@@ -703,9 +732,11 @@ test.each([
 test('a class and a method must be there and be supported', async () => {
   const source = pair(same, 'return this;');
   await expect(check(source, 'Other.change')).rejects.toThrow('No class Other');
-  await expect(check(source.replace('@return {Pair}', '@return {string}'), 'Pair.change')).rejects.toThrow(
-    'Expected a supported @return type',
-  );
+  // Nothing would check that a result is one of the literals.
+  for (const type of ['Pair|null', "'a'|'b'", 'any', '0|1'])
+    await expect(check(source.replace('@return {Pair}', `@return {(${type})}`), 'Pair.change')).rejects.toThrow(
+      'Expected a supported @return type',
+    );
   const mixed = `class Small {
   constructor() {
     /** @type {uint8} */
@@ -726,7 +757,16 @@ test('a parameter that is there does not take its default', async () => {
 
 test.each([
   ['an invariant', 'return this;', '@invariant this.x >= 0', 'Class invariants are unsupported here'],
-  ['a loop', 'for (let i = 0; i < 3; i++) this.x = 1; return this;', '', 'Unsupported statement: ForStatement'],
+  ['a loop', 'for (let i = 0; i < 3; i++) this.x = 1; return this;', '', 'Expected a loop with an invariant'],
+  ['an array', 'const xs = [a.x]; return this;', '', 'unsupported in a method that uses objects'],
+  [
+    'a field in a callback',
+    'const xs = [1]; if (xs.every((x) => a.x < x)) this.x = 1; return this;',
+    '',
+    'in a quantifier or a callback',
+  ],
+  ['the value of a void method', 'const v = this.clear(); return this;', '', 'A void method has no value'],
+  ['a literal type', "/** @type {'a'} */\nconst s = 'b'; return this;", '', 'Expected plain types of locals'],
   ['a conditional call', 'return a.x > 0 ? this.copyFrom(a) : this;', '', 'Conditional method calls'],
   ['a new object', 'return new Point(1, 2);', '', 'Unsupported expression: NewExpression'],
 ])('%s stays unsupported', async (_, body, tag, message) => {

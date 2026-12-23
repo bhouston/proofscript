@@ -4,13 +4,22 @@ import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
+import type { MethodSources } from './method-source.js';
 import { constArrow } from './module-scope.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
+/** In the order of their calls in the body. */
+const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
 const quantifiers = ['forall', 'exists'];
 const prefix = '__rattlescript_js_';
+/** A function or method with a contract, and the node that has its comment. */
+interface Contracted {
+  node: ts.Node;
+  name: string;
+  fn: ts.FunctionDeclaration | ts.ArrowFunction | ts.MethodDeclaration;
+}
 /** The names that inserted contract calls use. A module's own `forall` or `exists` wins. */
 export const contractImports = (bound: (name: string) => boolean) =>
   [...[...markers].map((name) => name + ' as ' + prefix + name), ...quantifiers.filter((name) => !bound(name))].join(
@@ -20,10 +29,10 @@ export const contractImports = (bound: (name: string) => boolean) =>
 const permissions = ['snapshot', 'reads', 'writes', 'preserves'];
 
 /** The names that the clauses of a function use, with the name of the function itself. */
-function contractNames(statement: ts.Statement, own: string) {
+function contractNames(node: ts.Node, own: string) {
   const names = new Set([own]);
-  for (const tag of ts.getJSDocTags(statement))
-    if (markers.has(tag.tagName.text) && typeof tag.comment === 'string')
+  for (const tag of ts.getJSDocTags(node))
+    if ((markers.has(tag.tagName.text) || methodMarkers.has(tag.tagName.text)) && typeof tag.comment === 'string')
       for (const [name] of tag.comment.matchAll(/(?<![\w$.])[\p{ID_Start}$_][\p{ID_Continue}$]*/gu)) names.add(name);
   // The result is a parameter of its clause.
   names.delete('result');
@@ -107,6 +116,153 @@ export function ignoredTag(source: ts.SourceFile): { offset: number; message: st
   return found;
 }
 
+/** Insert the clauses of each contract as calls at the start of the body, and map positions back. */
+function insertClauses(file: string, input: string, functions: readonly Contracted[]) {
+  const spans: {
+    start: number;
+    end: number;
+    tag: number;
+    expression: number;
+    origin: number;
+    length: number;
+    edits: ReturnType<typeof contractEdits>;
+  }[] = [];
+  let cursor = 0;
+  let text = '';
+  // Generated text around a concise arrow body maps to one source position.
+  function wrap(inserted: string, origin: number) {
+    const start = text.length;
+    text += inserted;
+    spans.push({ start, end: text.length, tag: origin, expression: start, origin, length: 0, edits: [] });
+  }
+  for (const { node, name, fn } of functions) {
+    const body = fn.body!;
+    const method = ts.isMethodDeclaration(fn);
+    const concise = ts.isBlock(body) ? undefined : body;
+    const params = new Set(fn.parameters.map((p) => p.name.getText()));
+    // Clauses are inserted into the body, where a local could hide the name that a clause means.
+    const block = ts.isBlock(body) && hides(body, params, contractNames(node, name)) ? body : undefined;
+    let wrapped = false;
+    const tags = ts.getJSDocTags(node).filter(({ tagName }) => (method ? methodMarkers : markers).has(tagName.text));
+    // A postcondition can use a snapshot that is declared after it, and a precondition can use none.
+    if (method) {
+      const order = [...methodMarkers];
+      tags.sort((a, b) => order.indexOf(a.tagName.text) - order.indexOf(b.tagName.text));
+    }
+    for (const tag of tags) {
+      const kind = tag.tagName.text;
+      const raw = input.slice(tag.tagName.end, tag.end);
+      const value = typeof tag.comment === 'string' ? tag.comment.trim() : '';
+      const assigned = kind === 'snapshot' ? (/^[A-Za-z_]\w*\s*=(?!=)\s*/.exec(value)?.[0] ?? '') : '';
+      let expr = value.slice(assigned.length).replace(/;$/, '').trimEnd();
+      const leading = /^[ \t]+/.exec(raw)?.[0] ?? '';
+      if (
+        !leading ||
+        !raw.startsWith(value, leading.length) ||
+        !tagExpression(expr) ||
+        (kind === 'snapshot' && !assigned)
+      ) {
+        if (!method) return { malformed: tag };
+        // Lowering rejects a call without an argument, and with it only this method.
+        expr = '';
+      }
+
+      const brace = body.getStart() + (concise ? 0 : 1);
+      text += input.slice(cursor, brace);
+      cursor = brace;
+      if (concise && !wrapped) wrap('{', brace);
+      wrapped = true;
+      const start = text.length;
+      text += (assigned && 'const ' + assigned) + prefix + kind + '(';
+      if (kind === 'ensures' && expr) {
+        // A parameter can hide the function itself.
+        const declared = (method || params.has(name)) && (fn.type ?? ts.getJSDocReturnType(node));
+        const resultType = declared ? declared.getText() : 'ReturnType<typeof ' + name + '>';
+        text += typescriptFile.test(file)
+          ? '(result: ' + resultType + ') => '
+          : '/** @param {' + resultType + '} result */ (result) => ';
+      }
+      const expression = text.length;
+      const edits = contractEdits(expr);
+      let from = 0;
+      for (const edit of edits) {
+        text += expr.slice(from, edit.start) + edit.text;
+        from = edit.end;
+      }
+      text += expr.slice(from) + ');';
+      spans.push({
+        start,
+        end: text.length,
+        tag: tag.getStart(),
+        expression,
+        origin: tag.tagName.end + leading.length + assigned.length,
+        length: text.length - expression - 2,
+        edits,
+      });
+    }
+    if (block && wrapped) {
+      wrap('{', cursor);
+      text += input.slice(cursor, block.end - 1);
+      cursor = block.end - 1;
+      wrap('}', cursor);
+    }
+    if (concise && wrapped) {
+      wrap('return ', cursor);
+      text += input.slice(cursor, concise.end);
+      cursor = concise.end;
+      wrap(';}', cursor);
+    }
+  }
+  text += input.slice(cursor);
+  const origin = (offset: number) => {
+    let origin = offset;
+    for (const span of spans) {
+      if (offset < span.start) break;
+      if (offset < span.end) {
+        let delta = offset - span.expression;
+        if (delta >= span.length) {
+          origin = span.tag;
+          break;
+        }
+        for (const edit of span.edits) {
+          if (delta < edit.start) break;
+          if (delta < edit.start + edit.text.length) {
+            delta = edit.start;
+            break;
+          }
+          delta += edit.end - edit.start - edit.text.length;
+        }
+        origin = delta >= 0 ? span.origin + delta : span.tag;
+        break;
+      }
+      origin -= span.end - span.start;
+    }
+    return origin;
+  };
+  return { text, count: spans.length, origin };
+}
+
+/**
+ * The text of a file with the contract of each method in its body, and the position in the file of each
+ * position in the text.
+ */
+export function methodContracts(source: ts.SourceFile) {
+  const functions = source.statements
+    .filter(ts.isClassDeclaration)
+    .flatMap((cls) =>
+      cls.members.flatMap((node): Contracted[] =>
+        ts.isMethodDeclaration(node) && node.body ? [{ node, name: node.name.getText(), fn: node }] : [],
+      ),
+    );
+  const inserted = insertClauses(source.fileName, source.text, functions);
+  // Only a function has a malformed clause.
+  if (inserted.malformed) throw new Error('Malformed contract');
+  const imports = contractImports((name) => source.statements.some((s) => declaredNames(s).has(name)));
+  const text =
+    inserted.text + '\nimport { snapshot as ' + prefix + 'snapshot, ' + imports + " } from '@rattlescript/core';\n";
+  return { text, origin: inserted.origin };
+}
+
 export function annotate(
   file: string,
   input: string,
@@ -118,6 +274,7 @@ export function annotate(
   projected = false,
   // Declarations that an isolated projection leaves out, because a comment hides a type error.
   untrusted?: ReadonlySet<string>,
+  methodSources?: MethodSources,
 ): Parsed | Diagnostic | undefined {
   if (!isolated && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, contractTags))) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
@@ -224,104 +381,29 @@ export function annotate(
       isolated === 'classes',
       packTypes,
       untrusted,
+      methodSources,
     );
     if ('message' in parsed) return labeled(parsed);
     return { ...parsed, labeled, original: (d) => labeled(parsed.original(d)) };
   }
   if (!unbound.size) return;
-  const spans: {
-    start: number;
-    end: number;
-    tag: number;
-    expression: number;
-    origin: number;
-    length: number;
-    edits: ReturnType<typeof contractEdits>;
-  }[] = [];
-  let cursor = 0;
-  let text = '';
-  // Generated text around a concise arrow body maps to one source position.
-  function wrap(inserted: string, origin: number) {
-    const start = text.length;
-    text += inserted;
-    spans.push({ start, end: text.length, tag: origin, expression: start, origin, length: 0, edits: [] });
-  }
-  for (const statement of source.statements) {
-    const { name, fn } = ts.isFunctionDeclaration(statement)
-      ? { name: statement.name, fn: statement }
-      : (constArrow(statement) ?? {});
-    if (!name || !fn?.body) continue;
-    const concise = ts.isBlock(fn.body) ? undefined : fn.body;
-    const params = new Set(fn.parameters.map((p) => p.name.getText()));
-    // Clauses are inserted into the body, where a local could hide the name that a clause means.
-    const block =
-      ts.isBlock(fn.body) && hides(fn.body, params, contractNames(statement, name.text)) ? fn.body : undefined;
-    let wrapped = false;
-    for (const tag of ts.getJSDocTags(statement)) {
-      const kind = tag.tagName.text;
-      if (!markers.has(kind)) continue;
-      unbound.delete(tag.getStart());
-      const raw = input.slice(tag.tagName.end, tag.end);
-      const value = typeof tag.comment === 'string' ? tag.comment.trim() : '';
-      const expr = value.replace(/;$/, '').trimEnd();
-      const leading = /^[ \t]+/.exec(raw)?.[0];
-      if (!leading || !raw.startsWith(value, leading.length) || !tagExpression(expr))
-        return diagnostic(tag.getStart(), expressionExpected(kind));
-
-      const brace = fn.body.getStart() + (concise ? 0 : 1);
-      text += input.slice(cursor, brace);
-      cursor = brace;
-      if (concise && !wrapped) wrap('{', brace);
-      wrapped = true;
-      const start = text.length;
-      text += prefix + kind + '(';
-      if (kind === 'ensures') {
-        // A parameter can hide the function itself.
-        const declared = params.has(name.text) && (fn.type ?? ts.getJSDocReturnType(statement));
-        const resultType = declared ? declared.getText() : 'ReturnType<typeof ' + name.text + '>';
-        text += typescriptFile.test(file)
-          ? '(result: ' + resultType + ') => '
-          : '/** @param {' + resultType + '} result */ (result) => ';
-      }
-      const expression = text.length;
-      const edits = contractEdits(expr);
-      let from = 0;
-      for (const edit of edits) {
-        text += expr.slice(from, edit.start) + edit.text;
-        from = edit.end;
-      }
-      text += expr.slice(from) + ');';
-      spans.push({
-        start,
-        end: text.length,
-        tag: tag.getStart(),
-        expression,
-        origin: tag.tagName.end + leading.length,
-        length: text.length - expression - 2,
-        edits,
-      });
-    }
-    if (block && wrapped) {
-      wrap('{', cursor);
-      text += input.slice(cursor, block.end - 1);
-      cursor = block.end - 1;
-      wrap('}', cursor);
-    }
-    if (concise && wrapped) {
-      wrap('return ', cursor);
-      text += input.slice(cursor, concise.end);
-      cursor = concise.end;
-      wrap(';}', cursor);
-    }
-  }
+  const functions = source.statements.flatMap((node): Contracted[] => {
+    const { name, fn } = ts.isFunctionDeclaration(node) ? { name: node.name, fn: node } : (constArrow(node) ?? {});
+    return name && fn?.body ? [{ node, name: name.text, fn }] : [];
+  });
+  const inserted = insertClauses(file, input, functions);
+  if (inserted.malformed)
+    return diagnostic(inserted.malformed.getStart(), expressionExpected(inserted.malformed.tagName.text));
+  for (const { node } of functions)
+    for (const tag of ts.getJSDocTags(node)) if (markers.has(tag.tagName.text)) unbound.delete(tag.getStart());
   // Class contracts are checked by a separate pass with the isolated method checker.
   for (const offset of unbound)
     if (!source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
       return diagnostic(offset, 'Expected a contract tag on a top-level function or const arrow function');
-  if (!spans.length) return;
-  text += input.slice(cursor);
-  const end = text.length;
-  text +=
+  if (!inserted.count) return;
+  const end = inserted.text.length;
+  const text =
+    inserted.text +
     '\nimport { ' +
     contractImports((name) => projected || source.statements.some((s) => declaredNames(s).has(name))) +
     " } from '@rattlescript/core';\n";
@@ -334,29 +416,7 @@ export function annotate(
     original(d) {
       generated ??= ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false);
       const offset = Math.min(end, generated.getPositionOfLineAndCharacter(d.line - 1, d.column - 1));
-      let origin = offset;
-      for (const span of spans) {
-        if (offset < span.start) break;
-        if (offset < span.end) {
-          let delta = offset - span.expression;
-          if (delta >= span.length) {
-            origin = span.tag;
-            break;
-          }
-          for (const edit of span.edits) {
-            if (delta < edit.start) break;
-            if (delta < edit.start + edit.text.length) {
-              delta = edit.start;
-              break;
-            }
-            delta += edit.end - edit.start - edit.text.length;
-          }
-          origin = delta >= 0 ? span.origin + delta : span.tag;
-          break;
-        }
-        origin -= span.end - span.start;
-      }
-      return labeled({ ...d, ...diagnostic(origin, d.message) });
+      return labeled({ ...d, ...diagnostic(inserted.origin(offset), d.message) });
     },
   };
 }

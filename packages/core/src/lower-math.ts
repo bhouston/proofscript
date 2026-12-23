@@ -77,7 +77,9 @@ export function mathCall(
     const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
     if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
     if (node.arguments.length !== 1) fail(node, 'Expected one argument to Number.' + method);
-    const args = [lowering.expression(node.arguments[0]!, scope, mode).expr];
+    const { sort, expr } = lowering.expression(node.arguments[0]!, scope, mode);
+    if (sort === 'object') fail(node, 'Expected a scalar argument to Number.' + method);
+    const args = [expr];
     return { sort: 'boolean', expr: { kind: 'math', loc, method, args } };
   }
   let quotient = node.arguments[0];
