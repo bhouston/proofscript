@@ -827,14 +827,6 @@ function project(
       .flatMap(({ importClause }) => importClause?.getText().match(/\w+/g) ?? []),
   );
   function original(d: ProofDiagnostic): ProofDiagnostic {
-    const missing = /^TS(?:2304|2552) Cannot find name '(\w+)'/.exec(d.message)?.[1];
-    if (missing && imported.has(missing))
-      d = {
-        ...d,
-        message:
-          `${missing} is imported, and isolated functions cannot use imports. ` +
-          'Try checking this file without --isolated',
-      };
     let offset = projected.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
     for (const piece of pieces) {
       if (offset < piece.text.length) {
@@ -876,5 +868,5 @@ function project(
   if ('message' in parsed) return original(parsed);
   checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
   const dependencyCalls = [...methods.sources()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));
-  return { ...parsed, isolatedTags, dependencyCalls, original: (d) => original(parsed.original(d)) };
+  return { ...parsed, isolatedTags, imported, dependencyCalls, original: (d) => original(parsed.original(d)) };
 }
