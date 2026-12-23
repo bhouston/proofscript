@@ -225,6 +225,7 @@ test('an unanswered feasibility check does not claim that the preconditions conf
     expect((await solve([candidate])).diagnostics).toEqual([
       {
         ...loc,
+        kind: 'other',
         message:
           'Inconclusive solver result: could not confirm that any input satisfies the preconditions. The solver gave up. Tighter bounds may help',
       },
@@ -256,7 +257,7 @@ test.each([
       diagnostics: [
         {
           ...loc,
-          ...(sort === 'number' && { kind: 'postcondition' }),
+          kind: sort === 'number' ? 'postcondition' : 'other',
           message: `Inconclusive solver result${subject}. The solver gave up. Tighter bounds may help`,
         },
       ],

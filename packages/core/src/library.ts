@@ -68,6 +68,25 @@ export function approvals(names: string[]) {
 export const platformFile = (source: ts.SourceFile) =>
   source.hasNoDefaultLib || /[\\/]node_modules[\\/]@types[\\/]node[\\/]/.test(source.fileName);
 
+/** The library types that an expression, a declaration or a type uses, for one that has no model. */
+export function libraryTypes(node: ts.Node, checker: ts.TypeChecker): string[] {
+  const names: string[] = [];
+  for (let at: ts.Node | undefined = node; at;) {
+    const type = checker.getTypeAtLocation(at);
+    // The object of a method call decides whether there is a contract, not its result.
+    for (const { symbol } of ts.isCallExpression(at) ? [] : type.isUnion() ? type.types : [type])
+      if (symbol?.declarations?.some((d) => platformFile(d.getSourceFile()))) names.push(symbol.name);
+    at =
+      ts.isExpressionStatement(at) ||
+      ts.isCallExpression(at) ||
+      ts.isPropertyAccessExpression(at) ||
+      ts.isElementAccessExpression(at)
+        ? at.expression
+        : undefined;
+  }
+  return names;
+}
+
 const contractTag =
   /@(?:(?:requires|ensures|reads\s+\d+|encoding\s+(?:le|be|view)|intrinsic|float64)\b|(?:range|elements)\s+([^@*\r\n]+))/g;
 
