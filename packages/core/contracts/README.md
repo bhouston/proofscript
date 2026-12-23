@@ -16,7 +16,7 @@ const report = await verify(['examples/platform/buffer.rts'], { contracts: ['nod
 
 ## JavaScript standard library
 
-The [ES guide](es/README.md) covers the supported Math and Number operations, integer typed arrays, ArrayBuffer and DataView. The [pixel example](../../../examples/platform/pixel.rts) verifies a clamped adjustment. The [audio example](../../../examples/platform/es.rts) reads the last two bytes of a DataView with a caller-selected byte order.
+The [ES guide](es/README.md) covers the supported Math and Number operations, dates, typed arrays, ArrayBuffer and DataView. The [pixel example](../../../examples/platform/pixel.rts) verifies a clamped adjustment. The [audio example](../../../examples/platform/es.rts) reads the last two bytes of a DataView with a caller-selected byte order. The [date example](../../../examples/platform/dates.rts) turns a weekday into a Monday-first column.
 
 ## Browser APIs
 
