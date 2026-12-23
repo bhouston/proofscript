@@ -4,14 +4,15 @@ title: Case studies
 
 # Case studies
 
-Four uses of RattleScript, from a small constructed example to a large existing codebase. Each one says what was checked, what failed and what was left unproved.
+Five uses of RattleScript, from a small constructed example to a large existing codebase. Each one says what was checked, what failed and what was left unproved.
 
-| Study                                            | Code                                                           | Result                                                                                                         |
-| ------------------------------------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [Checkout](checkout.md)                          | Five small functions written for this site                     | Five planted bugs that a few ordinary tests miss, each with a counterexample and a verified fix                |
-| [Three.js](threejs.md)                           | An annotated fork of a real library                            | Wrong results when a method writes into its own input, and 515 of 3,909 eligible declarations (13.2%) verified |
-| [A fixed library sample](#a-fixed-sample)        | Twelve functions from d3-ease, simple-statistics and lodash-es | Four verified, seven used unsupported constructs, no new upstream bugs                                         |
-| [RattleScript itself](#checking-its-own-helpers) | Arithmetic and validation helpers in this project              | 31 of 434 declarations verified                                                                                |
+| Study                                            | Code                                                                                    | Result                                                                                                         |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [Checkout](checkout.md)                          | Five small functions written for this site                                              | Five planted bugs that a few ordinary tests miss, each with a counterexample and a verified fix                |
+| [Three.js](threejs.md)                           | An annotated fork of a real library                                                     | Wrong results when a method writes into its own input, and 515 of 3,909 eligible declarations (13.2%) verified |
+| [Five open-source projects](open-source.md)      | 50 small functions in date-fns, PixiJS, Hono, es-toolkit and Recharts, checked in place | None verified in its original file, 4 verified in a file of their own                                          |
+| [A fixed library sample](#a-fixed-sample)        | Twelve functions from d3-ease, simple-statistics and lodash-es                          | Four verified, seven used unsupported constructs, no new upstream bugs                                         |
+| [RattleScript itself](#checking-its-own-helpers) | Arithmetic and validation helpers in this project                                       | 31 of 434 declarations verified                                                                                |
 
 Start with the checkout example to see how contracts work. Read the Three.js study to see how they behave on code that was never written for a verifier.
 
