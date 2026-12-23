@@ -1914,12 +1914,11 @@ class Execution {
 
   // The parameters whose value cannot matter to this violation. Every value
   // of a parameter satisfies its own domain, so the domain can become true. If
-  // the symbol then occurs in neither the violation nor an earlier fact, the
-  // violation holds for every value. Arrays and collections are always shown.
-  private async irrelevant(q: Query, fn: Fn, domains: Bool[], facts: Bool[]) {
+  // its symbol then no longer occurs, the violation holds for every value.
+  // Arrays and collections are always shown.
+  private async irrelevant(violation: Bool, fn: Fn, domains: Bool[]) {
     const domainFree = domains.map((domain): [Bool, Bool] => [domain, this.ctx.Bool.val(true)]);
-    const formula = this.ctx.substitute(this.ctx.And(q.formula, ...facts), ...domainFree);
-    const text = (await this.ctx.simplify(formula)).sexpr();
+    const text = (await this.ctx.simplify(this.ctx.substitute(violation, ...domainFree))).sexpr();
     return fn.params.flatMap(({ name, sort, range }, i) =>
       isCollection(sort) ||
       this.arrays.has(name) ||
@@ -2260,50 +2259,54 @@ class Execution {
             const abstract = this.fresh > 0 || partial || this.cells.size > 0 || fn.params.some((p) => p.range);
             return { counterexample, ...(abstract ? { abstract: true } : {}) };
           };
-          const inputs = args.flatMap((arg) => (arg.sort === 'float64' ? [arg.z] : []));
           let shown: ReturnType<typeof describe>;
-          let values: FP[];
           try {
             shown = describe(found);
-            values = inputs.map((x) => found.eval(x, true) as FP);
           } finally {
             found.release();
           }
-          const violation = solver.assertions();
           const simplify = async () => {
+            const facts = this.queries
+              .slice(0, this.queries.indexOf(q))
+              .flatMap((earlier) => ('assume' in earlier ? [earlier.assume] : []));
+            const violation = this.ctx.And(q.formula, ...facts);
+            const simplified = (await this.ctx.simplify(violation)) as Bool;
             // Extra facts only choose which violation to show.
             let left: number = resourceLimits.simplest;
             const deadline = performance.now() + Math.min(timeoutMs, simplerTimeoutMs);
             const arrays = [...this.inputs];
             const short = arrays.every(([, name]) => Object.hasOwn(shown.counterexample, name));
             const long = (m: Model) => arrays.some(([array]) => !this.ctx.isTrue(m.eval(array.length.le(CELLS), true)));
-            const { model, special } = await simplestModel(inputs, values, async (facts) => {
-              const time = Math.floor(deadline - performance.now());
-              if (left <= 0 || time <= 0) return { outcome: 'unknown' };
-              const simpler = new this.ctx.Solver();
-              try {
-                const resources = Math.min(left, resourceLimits.simpler);
-                limitSolver(simpler, resources, time);
-                simpler.add(...violation, ...facts);
-                const before = resourceCount(simpler);
-                const outcome = await attempt('simplify', resources, () => simpler.check(), simpler);
-                left -= (resourceCount(simpler) - before) >>> 0;
-                const candidate = outcome === 'sat' ? modelOf(simpler) : undefined;
-                // An array too long to print would make a concrete violation abstract.
-                if (!candidate || !short || !long(candidate)) return { outcome, model: candidate };
-                candidate.release();
-                return { outcome: 'unknown' };
-              } finally {
-                simpler.release();
-              }
-            });
+            const irrelevant = await this.irrelevant(violation, fn, domains);
+            const { model, special } = await simplestModel(
+              fn.params.flatMap(({ name }, i): [FP, number][] => {
+                const arg = args[i]!;
+                return arg.sort === 'float64' && !irrelevant.includes(name)
+                  ? [[arg.z, Number(shown.counterexample[name])]]
+                  : [];
+              }),
+              async (preferences) => {
+                const time = Math.floor(deadline - performance.now());
+                if (left <= 0 || time <= 0) return { outcome: 'unknown' };
+                const simpler = new this.ctx.Solver();
+                try {
+                  const resources = Math.min(left, resourceLimits.simpler);
+                  limitSolver(simpler, resources, time);
+                  simpler.add(simplified, ...preferences);
+                  const before = resourceCount(simpler);
+                  const outcome = await attempt('simplify', resources, () => simpler.check(), simpler);
+                  left -= (resourceCount(simpler) - before) >>> 0;
+                  const candidate = outcome === 'sat' ? modelOf(simpler) : undefined;
+                  // An array too long to print would make a concrete violation abstract.
+                  if (!candidate || !short || !long(candidate)) return { outcome, model: candidate };
+                  candidate.release();
+                  return { outcome: 'unknown' };
+                } finally {
+                  simpler.release();
+                }
+              },
+            );
             try {
-              const irrelevant = await this.irrelevant(
-                q,
-                fn,
-                domains,
-                assumptions.map((a) => a.assume),
-              );
               return {
                 ...(model ? describe(model) : shown),
                 ...(irrelevant.length ? { irrelevant } : {}),

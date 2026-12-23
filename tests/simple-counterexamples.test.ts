@@ -148,6 +148,18 @@ test('inputs used by a precondition or by the path are relevant', async () => {
   expect(d.counterexample!.b).toBe('true');
 });
 
+test('an input used only by the contract of a callee is relevant', async () => {
+  const path = join(dir, 'callee.rts');
+  writeFileSync(
+    path,
+    `export function above(y: int): int requires y < 100; ensures result > y; { return y + 1; }
+     export function next(y: int, unused: int): int requires y < 100; ensures result > 5; { return above(y); }`,
+  );
+  const { verified, diagnostics } = await verify([path]);
+  expect(verified).toEqual(['above']);
+  expect(diagnostics[0]!.irrelevant).toEqual(['unused']);
+});
+
 test('arrays and collections are always shown', async () => {
   const d = await failure(
     `export function pick(xs: readonly int[], m: ReadonlyMap<int, int>, n: int): int
