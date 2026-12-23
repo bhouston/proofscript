@@ -31,13 +31,14 @@ test('rejects non-native builds and case-insensitive output collisions', async (
   await expect(compile(['a/Input.rts', 'b/input.rts'])).rejects.toThrow('Duplicate output file names');
 });
 
-test('distinguishes missing packs from syntax errors in declarations', async () => {
+test('distinguishes missing declaration files from syntax errors in declarations', async () => {
   const source = join(dir, 'input.ts');
   const pack = join(dir, 'bad.d.ts');
   writeFileSync(source, 'export function one(){return 1}');
-  await expect(verify([source], { contracts: [pack] })).rejects.toThrow('Cannot read contract pack ' + pack);
+  const problem = async () => (await verify([source, pack])).diagnostics;
+  expect(await problem()).toMatchObject([{ file: pack, message: 'Cannot read input file' }]);
   writeFileSync(pack, 'interface Invalid {');
-  await expect(verify([source], { contracts: [pack] })).rejects.toThrow(pack + " TS1005 '}' expected");
+  expect(await problem()).toMatchObject([{ file: pack, message: "TS1005 '}' expected." }]);
 });
 
 test('deduplicates input paths and reports errors against each root', async () => {
@@ -46,12 +47,11 @@ test('deduplicates input paths and reports errors against each root', async () =
   const suppressed = join(dir, 'suppressed.ts');
   writeFileSync(declaration, 'declare const answer:number');
   writeFileSync(suppressed, '// @ts-nocheck\nconst value: number=false;');
-  const report = await verify([declaration, missing, suppressed, missing]);
+  const report = await verify([declaration, declaration, missing, suppressed, missing]);
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics).toHaveLength(3);
+  expect(report.diagnostics).toHaveLength(2);
   expect(report.diagnostics).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ file: declaration, message: 'Expected a .ts or .js implementation file' }),
       expect.objectContaining({ file: missing, message: 'Cannot read input file' }),
       expect.objectContaining({ file: suppressed, message: 'TypeScript diagnostic suppressions are unsupported' }),
     ]),

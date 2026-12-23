@@ -1,4 +1,9 @@
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+
+/** Editor types that declare the numeric names globally. */
+export const globalTypes = fileURLToPath(new URL('../jsdoc.d.ts', import.meta.url));
 
 const names = new Set([
   'int',
@@ -72,13 +77,16 @@ export function checkNumericBindings(
 // Module-local types keep ordinary TS files and their diagnostics untouched.
 // Append rather than prepend so that original source locations remain valid.
 const generated = new WeakMap<ts.SourceFile, number>();
-export function withNumericTypes(source: ts.SourceFile): ts.SourceFile {
+export function withNumericTypes(
+  source: ts.SourceFile,
+  options: ts.ScriptTarget | ts.CreateSourceFileOptions = ts.ScriptTarget.ES2022,
+): ts.SourceFile {
   const needed = new Set(source.text.match(numericWord));
   if (!needed.size) return source;
   for (const name of boundTypes(source)) needed.delete(name);
   if (!needed.size) return source;
   const text = source.text + [...needed].map((name) => '\n/** @typedef {number} ' + name + ' */').join('');
-  const result = ts.createSourceFile(source.fileName, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+  const result = ts.createSourceFile(source.fileName, text, options, true, ts.ScriptKind.JS);
   generated.set(result, source.text.length);
   return result;
 }
@@ -123,6 +131,9 @@ export function numericAnnotationName(type: ts.TypeNode | undefined, checker: ts
     if (start !== undefined && binding.pos >= start) return packType(type);
     return;
   }
+  // The editor types of this package declare the same names globally.
+  if (ts.isTypeAliasDeclaration(binding) && resolve(binding.getSourceFile().fileName) === globalTypes)
+    return packType(type);
   if (!ts.isImportSpecifier(binding)) return;
   const module = binding.parent.parent.parent.moduleSpecifier;
   if (ts.isStringLiteral(module) && module.text === '@rattlescript/core')

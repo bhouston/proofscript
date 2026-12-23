@@ -16,8 +16,9 @@ import { afterAll, expect, test } from 'vitest';
 import type { Expr } from '../packages/core/src/ir.js';
 import { contractFiles, loadLibraries } from '../packages/core/src/library.js';
 import { compile, verify } from '../packages/core/src/verify.js';
+import { node, platform } from './platforms.js';
 
-const pack = { contracts: ['node'] };
+const pack = { compilerOptions: node };
 const dir = mkdtempSync(join(os.tmpdir(), 'rattlescript-node-pack-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -247,7 +248,7 @@ test('a type that the module declares keeps its own meaning', async () => {
 });
 
 test('all bundled packs load together', async () => {
-  const report = await verify(['examples/platform/progress.rts'], { contracts: ['es', 'dom', 'node'] });
+  const report = await verify(['examples/platform/progress.rts'], { compilerOptions: platform });
   expect(report).toEqual({ verified: ['filledColumns'], diagnostics: [] });
 });
 

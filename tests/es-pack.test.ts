@@ -7,7 +7,6 @@ import { contractFiles } from '../packages/core/src/library.js';
 import { expandLimits } from '../packages/core/src/numeric-limits.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const pack = { contracts: ['es'] };
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-es-pack-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -133,7 +132,7 @@ test.each([
     file,
     rows.map((row, i) => declare('good' + i, row, row[4]) + declare('bad' + i, row, row[5])).join(''),
   );
-  const report = await verify([file], { ...pack, queryTimeoutMs: 20000 });
+  const report = await verify([file], { queryTimeoutMs: 20000 });
   expect(report.verified).toEqual(rows.map((_, i) => 'good' + i));
   expect(report.diagnostics.map((d) => d.message)).toEqual(rows.map(() => 'Postcondition failed'));
 });
@@ -156,12 +155,12 @@ test('rejects calls outside the domain, past the end or without a byte order', a
       `function f${i}(v: DataView, a: Float64Array): float64\n  requires v.byteLength >= 8;\n{ return ${call}; }`,
   );
   writeFileSync(file, source.join('\n'));
-  const report = await verify([file], pack);
+  const report = await verify([file]);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual(Object.values(calls));
 
   writeFileSync(file, 'function big(v: DataView): float64\n  requires v.byteLength >= 8;\n{ return v.getFloat64(0); }');
-  expect((await verify([file], pack)).diagnostics[0]?.message).toBe('Invalid argument count for DataView.getFloat64');
+  expect((await verify([file])).diagnostics[0]?.message).toBe('Invalid argument count for DataView.getFloat64');
 });
 
 test('never assumes that two reads of a changing value agree', async () => {
@@ -171,13 +170,13 @@ test('never assumes that two reads of a changing value agree', async () => {
     file,
     pairs.map((e, i) => `function f${i}(d: Date): boolean\n  ensures result;\n{ return ${e}; }`).join('\n'),
   );
-  const report = await verify([file], pack);
+  const report = await verify([file]);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics).toHaveLength(pairs.length);
 });
 
 test('emits a weekday column for valid and invalid dates', async () => {
-  const { outputs, diagnostics } = await compile(['examples/platform/dates.rts'], pack);
+  const { outputs, diagnostics } = await compile(['examples/platform/dates.rts']);
   expect(diagnostics).toEqual([]);
   const { weekdayColumn } = await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
   expect([4, 5, 11].map((day) => weekdayColumn(new Date(2026, 0, day)))).toEqual([6, 0, 6]);

@@ -78,7 +78,7 @@ async function* examples(): AsyncGenerator<Checked> {
     ['examples/isolated', /\.js$/, { isolated: true }],
     ['examples/native', /\.rts$/, {}],
     ['examples/float64', /\.(?:rts|js)$/, { numericMode: 'float64' }],
-    ['examples/platform', /\.rts$/, { contracts: ['es', 'dom', 'node'] }],
+    ['examples/platform', /\.rts$/, { compilerOptions: { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'], types: ['node'] } }],
   ];
   for (const [folder, pattern, options] of suites)
     for (const name of readdirSync(folder).filter((n) => pattern.test(n))) {

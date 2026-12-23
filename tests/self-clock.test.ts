@@ -1,3 +1,4 @@
+import { node } from './platforms.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,7 +41,7 @@ export function probe(clock) {
   return after ${op} before;
 }`,
       );
-      const r = await verify([file], { numericMode: 'mixed', contracts: ['node'], approvedContracts: ['node'] });
+      const r = await verify([file], { numericMode: 'mixed', compilerOptions: node, approvedContracts: ['node'] });
       expect(r.diagnostics).toMatchObject([{ clause: 'ordered', message: 'Postcondition failed' }]);
     }
   } finally {

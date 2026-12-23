@@ -28,8 +28,11 @@ export function basename(path, suffix = '') {
 }
 export const fileURLToPath = (url) => new URL(url).pathname;
 
+// The playground has one file, which cannot import another.
+export const isBuiltin = () => false;
+
 function unavailable() {
   throw new Error('Unavailable in the playground');
 }
-// Used only for generated tests, incremental sessions and directory arguments.
+// Used only for generated tests, incremental sessions, directory arguments and projects.
 export { unavailable as join, unavailable as relative, unavailable as isDeepStrictEqual };

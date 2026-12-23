@@ -1,3 +1,4 @@
+import { dom } from './platforms.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ test('lists only used decoding methods and their source declarations', () => {
       'packages/cli/src/cli.ts',
       'check',
       '--assumptions',
-      '--contracts',
+      '--types',
       'node',
       'examples/platform/buffer.rts',
     ],
@@ -55,10 +56,9 @@ test('makes an edited byte model visible even when emitted JS is identical', asy
       pack,
       readFileSync('packages/core/contracts/node/buffer.d.ts', 'utf8').replace('@encoding le', '@encoding ' + order),
     );
-    const options = { contracts: [pack] };
-    const result = await verifyWithAssumptions([file], options);
+    const result = await verifyWithAssumptions([file, pack]);
     expect(result.diagnostics).toEqual([]);
-    return { code: (await compile([file], options)).outputs[0].javascript, proof: result.assumptions[0] };
+    return { code: (await compile([file, pack])).outputs[0].javascript, proof: result.assumptions[0] };
   };
   const a = await check('le');
   const b = await check('be');
@@ -76,9 +76,8 @@ test('records transitive assumptions once and excludes failed declarations', asy
     function broken():number ensures result === 1; {return 2;}
   `,
   );
-  const options = { contracts: ['es'] };
-  const { assumptions, ...report } = await verifyWithAssumptions([path], options);
-  expect(report).toEqual(await verify([path], options));
+  const { assumptions, ...report } = await verifyWithAssumptions([path]);
+  expect(report).toEqual(await verify([path]));
   expect(assumptions).toMatchObject([
     { name: 'leaf', trusted: [{ name: 'Math.abs' }] },
     { name: 'caller', callees: ['leaf'], trusted: [{ name: 'Math.abs' }] },
@@ -106,7 +105,7 @@ test('reports array assumptions and per-function modes including isolated scope'
 
 test('includes ambient element tags without explicit index declarations and standalone calls', async () => {
   const result = await verifyWithAssumptions(['examples/platform/pixel.rts', 'examples/platform/draw.rts'], {
-    contracts: ['es', 'dom'],
+    compilerOptions: dom,
   });
   expect(result.diagnostics).toEqual([]);
   const keys = result.assumptions.flatMap((a) => a.trusted.map((t) => t.name));
