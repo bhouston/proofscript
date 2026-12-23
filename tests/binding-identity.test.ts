@@ -1,8 +1,8 @@
 import { dom } from './platforms.js';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // A name in a proof must mean the binding that TypeScript resolves.
@@ -94,4 +94,77 @@ export function f(Math: { readonly PI: number }): number {
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]!.message).toBe('The no-default-lib reference is unsupported');
   expect((await check(source)).diagnostics[0]!.message).toBe('Expected the global Math object');
+});
+
+let folders = 0;
+function project(files: Record<string, string>) {
+  const folder = join(dir, 'project' + ++folders);
+  mkdirSync(folder);
+  const paths = Object.entries(files).map(([name, code]) => {
+    writeFileSync(join(folder, name), code);
+    return join(folder, name);
+  });
+  return verify(paths);
+}
+const messages = (report: Awaited<ReturnType<typeof verify>>) => report.diagnostics.map((d) => d.message);
+
+describe('numeric types that a module only mentions', () => {
+  const returns = (type: string, value = '0.5') =>
+    `/** @returns {${type}} */\nexport function f() { return ${value}; }\n`;
+  const mentions = 'export const x = 1; // int\n';
+
+  test.each([
+    ['int', '0.5'],
+    ['uint8', '0.5'],
+    ['uint32', '0.5'],
+    ['NonNegativeInteger', '0.5'],
+    ['float32', '0.1'],
+    ['float64', '0.5'],
+    ['FiniteNumber', '1 / 0'],
+    ['NormalizedFloat', '2.5'],
+  ])('%s cannot be imported', async (name, value) => {
+    const report = await project({
+      'a.js': `/** @import { ${name} } from './b.js' */\n${returns(name, value)}`,
+      'b.js': `export const x = 1; // ${name}\n`,
+    });
+    expect(report.verified).toEqual([]);
+    expect(messages(report)).toContain(`TS2459 Module '"./b.js"' declares '${name}' locally, but it is not exported.`);
+  });
+
+  test.each<[string, Record<string, string>, RegExp]>([
+    ['a renamed import', { 'a.js': `/** @import { int as Q } from './b.js' */\n${returns('Q')}` }, /^TS2459 /],
+    ['an import type', { 'a.js': returns("import('./b.js').int") }, /^TS2694 /],
+    ['a typedef', { 'a.js': `/** @typedef {import('./b.js').int} int */\n${returns('int')}` }, /^TS2694 /],
+    ['a namespace import', { 'a.js': `import * as B from './b.js';\n${returns('B.int')}` }, /^TS2694 /],
+    [
+      'a third file',
+      { 'a.js': `/** @import { int } from './c.js' */\n${returns('int')}`, 'c.js': "export * from './b.js';\n" },
+      /^TS2305 /,
+    ],
+    [
+      'an exported value of the same name',
+      { 'a.js': `/** @import { int } from './b.js' */\n${returns('int')}`, 'b.js': 'export const int = 2;\n' },
+      /^The module does not export this type/,
+    ],
+  ])('%s does not reach one', async (_, files, message) => {
+    const report = await project({ 'b.js': mentions, ...files });
+    expect(report.verified).toEqual([]);
+    expect(messages(report)).toContainEqual(expect.stringMatching(message));
+  });
+
+  test('a module can export a type with the name of a numeric type', async () => {
+    const files = { 'a.js': `/** @import { int } from './b.js' */\n${returns('int', "'a'")}` };
+    const own = '/** @typedef {string} int */\nexport const x = 1;\n';
+    expect((await project({ ...files, 'b.js': own })).verified).toEqual(['f']);
+    expect((await project({ ...files, 'b.js': "export * from './c.js'; // int\n", 'c.js': own })).verified).toEqual([
+      'f',
+    ]);
+  });
+
+  test.each(['const', 'export const'])('%s can share the name of a numeric type', async (declare) => {
+    expect((await check(`${declare} int = 2;\n${returns('int', 'int')}`, 'js')).verified).toEqual(['f']);
+    const report = await check(`${declare} int = 0.5;\n${returns('int', 'int')}`, 'js');
+    expect(report.verified).toEqual([]);
+    expect(messages(report)).toEqual(['Conversion to int requires a safe integer']);
+  });
 });

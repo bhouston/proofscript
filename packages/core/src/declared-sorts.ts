@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import type { ArraySort, CollectionSort, Param, Sort } from './ir.js';
-import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
+import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { numericSort } from './numeric-refinement.js';
 import { dateHint, fail } from './unsupported.js';
@@ -98,6 +98,8 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
       const type = ts.isTypeReferenceNode(node) ? node.typeName : node.qualifier;
       // A constant or function can share the name of the alias.
       for (const binding of (type && resolveSymbol(type, checker)?.declarations) ?? []) {
+        if (generatedType(binding))
+          fail(node, 'The module does not export this type. Import numeric types from @rattlescript/core');
         if (ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
         if (!ts.isTypeAliasDeclaration(binding)) continue;
         // A numeric type that another module passes on, as in `m.int`.
