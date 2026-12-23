@@ -5,6 +5,7 @@ import { createVerificationSession, type ContractSummary, type Options, type Pro
 import { printReport } from './cli-shared.js';
 
 const missing = 'missing';
+const extensions = ['.ts', '.mts', '.cts', '.d.ts', '.d.mts', '.d.cts', '.js', '.mjs', '.cjs'];
 
 function stamp(path: string) {
   const stat = statSync(path, { throwIfNoEntry: false });
@@ -30,9 +31,9 @@ function inputs(roots: string[]) {
     for (const [, specifier] of text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.\.?\/[^'"]+)['"]/g)) {
       const target = resolve(dirname(path), specifier!);
       visit(target);
-      const base = target.replace(/\.js$/, '');
+      const base = target.replace(/\.[cm]?js$/, '');
       if (!base.endsWith('.rts'))
-        for (const suffix of ['.ts', '.d.ts', '.js', '/index.ts', '/index.d.ts', '/index.js']) visit(base + suffix);
+        for (const name of [base, base + '/index']) for (const extension of extensions) visit(name + extension);
     }
   }
   for (const root of roots) visit(resolve(root));

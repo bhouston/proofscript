@@ -20,7 +20,7 @@ import {
   namedType,
   type ClassRef,
 } from './methods.js';
-import { mayWrite, moduleWrites } from './module-writes.js';
+import { contractCalls, mayWrite, moduleWrites } from './module-writes.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -538,6 +538,17 @@ export function isolate(
   }
 }
 
+// A .cjs file states its exports and imports in code that the projection leaves out.
+function commonJs(node: ts.Node): ts.Node | undefined {
+  if (
+    ts.isIdentifier(node) &&
+    ['require', 'module', 'exports'].includes(node.text) &&
+    !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
+  )
+    return node;
+  return ts.forEachChild(node, commonJs);
+}
+
 function project(
   source: ts.SourceFile,
   unbound: Set<number>,
@@ -554,6 +565,9 @@ function project(
   } catch (e) {
     return error(0, (e as Error).message);
   }
+  // The ordinary checker reports these in a class-only pass.
+  const form = !classesOnly && source.fileName.endsWith('.cjs') && commonJs(source);
+  if (form) return error(form.getStart(), 'CommonJS require and module.exports are unsupported');
   const pieces: Piece[] = [];
   // Some projections turn postconditions into assertions. Retain the source
   // tags so reporting counts clauses, even for methods with several exits.
@@ -817,5 +831,6 @@ function project(
   }
   if ('message' in parsed) return original(parsed);
   checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
-  return { ...parsed, isolatedTags, original: (d) => original(parsed.original(d)) };
+  const dependencyCalls = [...methods.sources()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));
+  return { ...parsed, isolatedTags, dependencyCalls, original: (d) => original(parsed.original(d)) };
 }

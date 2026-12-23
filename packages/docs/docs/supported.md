@@ -10,15 +10,15 @@ See [common functions](common-functions.md) for complete examples that verify as
 
 ## Default and isolated mode
 
-- **For an existing JavaScript file,** start with `npx rts check --isolated file.js`. It ignores functions without contracts.
-- **For a new module, or TypeScript,** use `npx rts check file.ts`. Every function in the file should be typed and supported.
-- **For a [TypeScript project](tsconfig.md),** run `npx rts check` without files. It checks each project file that has contracts.
+- **For an existing JavaScript file,** start with `rts check --isolated file.js`. It ignores functions without contracts.
+- **For a new module, or TypeScript,** use `rts check file.ts`. Every function in the file should be typed and supported.
+- **For a [TypeScript project](tsconfig.md),** run `rts check` without files. It checks each project file that has contracts.
 
 The difference matters. One `async` function that calls `fetch` can stop a default check from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
 |                                       | Default                                                                 | `--isolated`                                                               |
 | ------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Files                                 | `.js`, `.ts`, `.rts`                                                    | `.js`                                                                      |
+| Files                                 | `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.rts`                    | `.js`, `.mjs`, `.cjs`                                                      |
 | What is checked                       | Every function in the file                                              | Only functions and methods with contracts                                  |
 | Unsupported or untyped code elsewhere | Reported, and can reject the whole file                                 | Ignored                                                                    |
 | Calling helpers in the same file      | Yes                                                                     | From a function, only if the helper has a contract                         |
@@ -28,7 +28,9 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | `--gen-tests`                         | Exported functions                                                      | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                                                               | 10 seconds                                                                 |
 
-`.mjs`, `.cjs` and `.jsx` files are not accepted in either mode.
+Only `import` and `export` declarations are modelled. In a `.cjs` file, `require`, `module` and `exports` are errors in both modes. In a `.cts` file, `import x = require(...)` and `export =` are errors.
+
+`.tsx` and `.jsx` files are not accepted in either mode. `rts build` compiles only `.rts` files. Use `tsc` to compile TypeScript.
 
 ## Values and types
 
@@ -120,7 +122,7 @@ export function shareOrThrow(cents, people) {
 }
 ```
 
-`npx rts check --isolated share.js` verifies `share` and leaves `shareOrThrow` unchecked. The same split works for `async` code: await the data in one function and compute in another.
+`rts check --isolated share.js` verifies `share` and leaves `shareOrThrow` unchecked. The same split works for `async` code: await the data in one function and compute in another.
 
 ### `Expected bigint, number, boolean or string`
 

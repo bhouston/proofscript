@@ -1167,7 +1167,7 @@ export class Q {
  * @ensures implies(x > 0, result > 0) */ export function f(x) {
   return x;
 }`,
-    message: 'The name implies would be confused with the contract function implies',
+    message: 'Contracts cannot call implies, because the program declares or imports a value with that name',
   },
   {
     name: 'proto to string',

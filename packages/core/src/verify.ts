@@ -16,15 +16,9 @@ export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificat
 import { ProofPass } from './incremental.js';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
-import { ambientContracts, contractFiles, loadLibraries, PackError, packForChecker } from './library.js';
-import {
-  aliasProblem,
-  checkerOptions,
-  declarationFile,
-  platformPacks,
-  redeclarations,
-  resolveImports,
-} from './project.js';
+import { ambientContracts, contractFiles, loadLibraries, PackError, packForChecker, platformFile } from './library.js';
+import { aliasProblem, checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
+import { declarationFile, implementationFile, javascriptFile, typescriptFile } from './extensions.js';
 import { lower, type Signature } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
@@ -36,8 +30,8 @@ import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import { solve, type GoalEvidence } from './engine.js';
 import { contractClass } from './methods.js';
-import { confusedLimit } from './contract-expression.js';
-import { globalLimits } from './module-writes.js';
+import { confusedLimit, limitName } from './contract-expression.js';
+import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import type { ReviewCase } from './review.js';
 import type { Diagnostic, Fn, Location, Report } from './ir.js';
@@ -541,7 +535,7 @@ export interface SuggestPropertiesOptions {
  */
 export async function suggestProperties(path: string, options: SuggestPropertiesOptions = {}) {
   const file = resolve(path);
-  if (!file.endsWith('.js')) throw new Error('Property suggestions require JavaScript');
+  if (!javascriptFile.test(file)) throw new Error('Property suggestions require JavaScript');
   return inspectProperties(
     file,
     readFileSync(file, 'utf8'),
@@ -574,6 +568,8 @@ async function analyze(
   // Set for the pass that checks the classes of an ordinary run with the
   // isolated method checker. It maps generated .js paths to rewritten TypeScript classes.
   classes?: Map<string, { text: string }>,
+  // The global values of that run, whose declaration files this pass leaves out.
+  outer?: readonly ts.Identifier[],
 ): Promise<CompileReport> {
   const timeout = config.queryTimeoutMs;
   if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647))
@@ -585,7 +581,7 @@ async function analyze(
   const inputs = [...new Set(paths.map((path) => resolve(path)))];
   const roots = inputs.filter((path) => !declarationFile.test(path));
   const ambient = inputs.filter((path) => declarationFile.test(path));
-  if (config.isolated && (build || roots.some((file) => !file.endsWith('.js'))))
+  if (config.isolated && (build || roots.some((file) => !javascriptFile.test(file))))
     throw new Error('Isolated verification requires JavaScript inputs');
   if (!roots.length) throw new Error('Provide at least one source file');
   const { files, native } = nativeSources(roots, report.diagnostics);
@@ -594,7 +590,9 @@ async function analyze(
   const bundled = platformPacks(config.compilerOptions).flatMap(contractFiles);
   // The contracts of project declaration files, by path.
   const projectPacks = new Map<string, ts.SourceFile>();
-  const globals: ts.Identifier[] = [];
+  const globals = [...(outer ?? [])];
+  // Functions that contracts call by name. Native clauses read only `implies` that way.
+  const calls = new Set(native.size ? ['implies'] : []);
   for (const path of new Set(ambient.flatMap(contractFiles))) {
     const text = ts.sys.readFile(path);
     if (text === undefined && ambient.includes(path))
@@ -602,7 +600,7 @@ async function analyze(
     if (!text) continue;
     const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true);
     // An isolated program leaves these files out.
-    if (config.isolated) globals.push(...globalLimits(source));
+    if (config.isolated) globals.push(...globalValues(source));
     const pack = ambientContracts(source);
     if (pack) projectPacks.set(path, pack);
   }
@@ -657,11 +655,12 @@ async function analyze(
         if (!projectPacks.has(path)) packSources.set(path, original);
         return packForChecker(original);
       }
-      if (!config.isolated && original && /(?<!\.d)\.[jt]s$/.test(path) && original.statements.some(contractClass))
+      if (!config.isolated && original && implementationFile(path) && original.statements.some(contractClass))
         classFiles.set(path, original);
-      if (!original || original.isDeclarationFile || !/\.[jt]s$/.test(path)) return original;
-      if (config.isolated && !path.endsWith('.js')) return original;
+      if (!original || original.isDeclarationFile || !implementationFile(path)) return original;
+      if (config.isolated && !javascriptFile.test(path)) return original;
       if (tests && config.isolated) originals.set(path, original.text);
+      for (const { name } of contractCalls(original, !!config.isolated)) calls.add(name);
       const fields: MethodFields | undefined = usage && new Map();
       const annotated = annotate(
         path,
@@ -672,20 +671,21 @@ async function analyze(
         packTypes(),
       );
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
-      if (!annotated) return path.endsWith('.js') ? withNumericTypes(original, format) : original;
+      if (!annotated) return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
       if ('message' in annotated) {
         annotationErrors.set(path, annotated);
         if (config.isolated) {
           rejectedSources.set(path, original);
           return ts.createSourceFile(path, '', format, true);
         }
-        return path.endsWith('.js') ? withNumericTypes(original, format) : original;
+        return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
       }
+      for (const name of annotated.dependencyCalls ?? []) calls.add(name);
       annotations.set(path, annotated);
       parsed = annotated;
     }
     const ast = ts.createSourceFile(path, parsed.text, format, true);
-    const source = path.endsWith('.js') ? withNumericTypes(ast, format) : ast;
+    const source = javascriptFile.test(path) ? withNumericTypes(ast, format) : ast;
     parsed.bind(source);
     return source;
   };
@@ -697,14 +697,21 @@ async function analyze(
   );
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
-  if (!config.isolated) globals.push(...program.getSourceFiles().flatMap(globalLimits));
-  const problems = [...redeclarations(program, bundled, projectPacks.size > 0), ...globals].map((node): Diagnostic => {
+  if (!config.isolated)
+    globals.push(
+      ...program
+        .getSourceFiles()
+        .filter((file) => !platformFile(file))
+        .flatMap(globalValues),
+    );
+  const taken = globals.filter(({ text }) => limitName.test(text) || calls.has(text));
+  const problems = [...redeclarations(program, bundled, projectPacks.size > 0), ...taken].map((node): Diagnostic => {
     const file = node.getSourceFile();
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
     const message = ts.isSourceFile(node)
       ? 'The no-default-lib reference is unsupported'
       : ts.isIdentifier(node)
-        ? confusedLimit(node.text)
+        ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
         : 'Declarations cannot replace a member of the standard library or @rattlescript/core';
     return { file: file.fileName, line: line + 1, column: character + 1, message };
   });
@@ -764,8 +771,8 @@ async function analyze(
         );
         continue;
       }
-      if (!/\.[jt]s$/.test(file) || source.isDeclarationFile) {
-        reject('Expected a .ts or .js implementation file');
+      if (!implementationFile(file) || source.isDeclarationFile) {
+        reject('Expected a TypeScript or JavaScript implementation file');
         continue;
       }
       if (/@ts-(?:ignore|nocheck|expect-error)/i.test(source.text)) {
@@ -930,7 +937,7 @@ async function analyze(
   const generated = new Map<string, { text: string; origin: (offset: number) => number; file: string }>();
   const classRoots: string[] = [];
   for (const [file, source] of classFiles) {
-    if (!file.endsWith('.ts')) {
+    if (!typescriptFile.test(file)) {
       classRoots.push(file);
       continue;
     }
@@ -960,6 +967,7 @@ async function analyze(
       { ...config, isolated: true, numericMode: config.numericMode === 'safe-integer' ? 'safe-integer' : 'float64' },
       { tape, tests: replay, pass, review, assumptions, evidence },
       generated,
+      globals,
     );
     // Report positions in the TypeScript source, not the generated JavaScript.
     const lines = new Map<string, ts.SourceFile>();

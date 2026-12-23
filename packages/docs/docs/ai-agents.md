@@ -13,7 +13,7 @@ mkdir -p .claude/skills/rattlescript
 curl -fsSL -o .claude/skills/rattlescript/SKILL.md https://raw.githubusercontent.com/bhouston/rattlescript/main/skills/rattlescript/SKILL.md
 ```
 
-For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The project needs `@rattlescript/cli` [installed](tutorial.md#1-install).
+For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The agent needs the `rts` command [installed](tutorial.md#1-install).
 
 ## The workflow
 
@@ -27,7 +27,7 @@ For other agents, put its text in the instructions file they read, such as `AGEN
 ## Read the JSON report
 
 ```sh
-npx rts check --isolated --json pages.js
+rts check --isolated --json pages.js
 ```
 
 `--isolated` checks only functions with contracts, which is what you want in [existing files](supported.md#default-and-isolated-mode). A failure looks like this:
@@ -204,7 +204,7 @@ Changing the filter to `s >= 49` breaks `allPassing`. This contract is still wea
 ## Review the contract
 
 ```sh
-npx rts check --isolated --review pages.js
+rts check --isolated --review pages.js
 ```
 
 `--review` tries a few trivial replacements, such as returning a constant or one of the parameters. A line marked `allowed` means the contract would accept that replacement. It covers functions that return a number, bigint, boolean or string. It misses many weak contracts, including the restated formula above.
