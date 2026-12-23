@@ -40,7 +40,7 @@ import { Inexpressible } from './contract-docs.js';
 import { emit } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
-import { solve, type GoalEvidence } from './engine.js';
+import { solve, type GoalEvidence, type ProofGoal } from './engine.js';
 import { contractClass, hasContractTag } from './methods.js';
 import { confusedLimit, limitName } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
@@ -54,7 +54,7 @@ import {
   type Untrusted,
 } from './untrusted.js';
 import type { ReviewCase } from './review.js';
-import { declaredName, type Diagnostic, type Fn, type Location, type Report } from './ir.js';
+import { declaredName, type Diagnostic, type Fn, type Location, type ProofDiagnostic, type Report } from './ir.js';
 import { functionNames, moduleSpecifier } from './module-scope.js';
 export type { GoalEvidence } from './engine.js';
 export { verifyAsync, type AsyncOutcome, type AsyncReport, type AsyncOptions } from './async.js';
@@ -577,7 +577,7 @@ export async function suggestProperties(path: string, options: SuggestProperties
   return inspectProperties(
     file,
     readFileSync(file, 'utf8'),
-    (source) => analyze([file], false, { isolated: true, numericMode: 'float64' }, { source }),
+    (source) => analyze([file], false, { isolated: true, numericMode: 'float64' }, { source, kinds: true }),
     options.suggesters,
   );
 }
@@ -589,6 +589,7 @@ async function analyze(
   {
     tape,
     source: proposal,
+    kinds,
     tests,
     pass,
     review,
@@ -597,6 +598,8 @@ async function analyze(
   }: {
     tape?: ProofTape;
     source?: string;
+    // Keep the kind of each solver failure in the report.
+    kinds?: boolean;
     evidence?: Evidence[];
     assumptions?: Assumptions[];
     tests?: { file: string; cases: string[]; reasons: { diagnostic: number; reason: string }[] };
@@ -978,7 +981,7 @@ async function analyze(
             effects.dependencies?.get(declaredName(fn.name)),
           ]);
       }
-    const goals = evidence && new Map<string, GoalEvidence[]>();
+    const goals = evidence && new Map<string, ProofGoal[]>();
     const display = (name: string) => {
       if (!config.isolated) return name;
       const method = declaredName(name);
@@ -1026,10 +1029,10 @@ async function analyze(
         assumptions?.push(inputs);
         evidence?.push({
           ...inputs,
-          goals: goals!.get(item.name)!.map((goal) => {
+          goals: goals!.get(item.name)!.map(({ kind, ...goal }) => {
             const source = parsedSource(goal.file);
             if (!source) return goal;
-            const { file, line, column, clause } = source.original({ ...goal, message: goal.violation });
+            const { file, line, column, clause } = source.original({ ...goal, kind, message: goal.violation });
             return { ...goal, file, line, column, ...(clause && { clause }) };
           }),
         });
@@ -1040,14 +1043,15 @@ async function analyze(
   }
   report.diagnostics = report.diagnostics.map((d, index) => {
     const file = isAbsolute(d.file) ? resolve(d.file) : d.file;
-    const mapped = parsedSource(file)?.original({ ...d, file }) ?? { ...d, file };
+    const mapped: ProofDiagnostic = parsedSource(file)?.original({ ...d, file }) ?? { ...d, file };
+    const { kind } = mapped;
+    if (!kinds) delete mapped.kind;
     if (!tests) return mapped;
     const skip = (reason: string) => tests.reasons.push({ diagnostic: index, reason });
     const functions = targets.get(d);
     if (native.has(file)) skip('native-module');
-    else if (!functions || !mapped.message.startsWith('Postcondition failed')) skip('not-postcondition');
+    else if (!functions || kind !== 'postcondition' || !mapped.counterexample) skip('not-postcondition');
     else if (mapped.abstract) skip('abstract-model');
-    else if (!mapped.counterexample) skip('missing-model');
     else if (config.isolated) {
       // Mutation checks are assertions in the projection. Replay needs the
       // original method, mapped property names and the failing JSDoc tag.

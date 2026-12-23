@@ -1,7 +1,7 @@
 import { methodReplay } from '../packages/core/src/method-replay.js';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { expect, test } from 'vitest';
 import { verifyWithTests } from '../packages/core/src/verify.js';
 
@@ -166,6 +166,22 @@ test.each([
   );
   const report = await verifyWithTests([files.source], files.output, options);
   expect(report.tests).toContain('.call(' + args + ')');
+});
+
+test('a postcondition without a counterexample keeps its wording and position but has no test', async () => {
+  using files = fixture();
+  writeFileSync(files.source, swap);
+  const report = await verifyWithTests([files.source], files.output, { ...options, requireCertificates: true });
+  expect(report.diagnostics).toEqual([
+    {
+      file: resolve(files.source),
+      line: 4,
+      column: 6,
+      clause: 'xSet',
+      message: 'No checked linear certificate for Postcondition failed',
+    },
+  ]);
+  expect(report.generation.reasons).toEqual([{ diagnostic: 0, reason: 'not-postcondition' }]);
 });
 
 test('skips non-exported isolated classes', async () => {

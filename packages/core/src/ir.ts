@@ -65,6 +65,14 @@ export interface Diagnostic extends Location {
   /** What to change when only unusual floating-point values fail. */
   hint?: string;
 }
+/** What failed, for code that treats some failures differently. Never decide that from the message. */
+export type FailureKind = 'postcondition' | 'assertion' | 'inferred-integer';
+/** The wording of the kinds that an isolated projection can turn into another. */
+export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
+/** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
+export interface ProofDiagnostic extends Diagnostic {
+  kind?: FailureKind;
+}
 export interface Param {
   refinement?: string;
   range?: Range;
@@ -88,6 +96,7 @@ export type Guard = string[];
 export type Expr = { loc: Location } & (
   | ExternalCall
   | { kind: 'literal'; value: bigint | boolean | number | string; floating?: boolean; intrinsic?: string }
+  // `message` explains that a variable was inferred as an integer.
   | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr; message?: string }
   | { kind: 'var'; name: string; guard?: Guard }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
@@ -223,4 +232,7 @@ export interface Report {
   diagnostics: Diagnostic[];
   /** Top-level functions that were not checked: components without a contract, and all of a module group that could not be checked. */
   unchecked?: number;
+}
+export interface ProofReport extends Report {
+  diagnostics: ProofDiagnostic[];
 }

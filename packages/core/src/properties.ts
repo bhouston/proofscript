@@ -1,6 +1,6 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
-import type { Report } from './ir.js';
+import type { ProofReport } from './ir.js';
 
 /** Result of checking one proposed JavaScript contract. */
 export interface PropertySuggestion {
@@ -114,16 +114,15 @@ function proposals(node: Declaration, owner: string, suggesters: readonly Proper
   return suggesters.flatMap((suggest) => suggest(input));
 }
 
-function refutation(report: Report, label: string) {
+function refutation(report: ProofReport, label: string) {
   const error = report.diagnostics[0];
-  if (error?.clause === label && !error.abstract && error.message === 'Postcondition failed')
-    return error.counterexample;
+  if (error?.clause === label && !error.abstract && error.kind === 'postcondition') return error.counterexample;
 }
 
 export async function inspectProperties(
   file: string,
   input: string,
-  check: (source: string) => Promise<Report>,
+  check: (source: string) => Promise<ProofReport>,
   suggesters: readonly PropertySuggester[] = [writeSpanSuggester],
 ) {
   const source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
