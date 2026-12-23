@@ -3,9 +3,9 @@ import type { Solver } from 'z3-solver';
 // Z3 counts the steps it takes. The same run takes the same steps whatever the
 // speed or load of the machine. Checking other files first in the same process
 // renumbers terms and can change a count by some tens of percent, so leave at
-// least that much headroom. The limits were calibrated for z3-solver 5.5.0 on the test suite,
-// `pnpm check:core` and `pnpm check:three`, where the largest proof takes about
-// 7.7 million steps. Recalibrate them from
+// least that much headroom. The limits were calibrated for z3-solver 5.5.0 on
+// the test suite, `pnpm check:core` and `pnpm check:three`, where the largest
+// proof takes about 7.7 million steps. Recalibrate them from
 // `rts check --trace-solver` when upgrading it.
 export const resourceLimits = {
   /** The main query, unless Options.queryResourceLimit replaces it. */
@@ -38,6 +38,5 @@ export function limitSolver(solver: Solver, resources: number, timeoutMs = defau
 
 /** Steps taken so far in the solver's context, modulo 2 ** 32. */
 export function resourceCount(solver: Solver): number {
-  for (const entry of solver.statistics()) if (entry.key === 'rlimit count') return entry.value;
-  return 0;
+  return [...solver.statistics()].find((entry) => entry.key === 'rlimit count')!.value;
 }
