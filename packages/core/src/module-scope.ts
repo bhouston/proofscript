@@ -27,7 +27,7 @@ export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants:
     if (!owner || !(owner.flags & ts.SymbolFlags.Module)) return;
   } else if (!ts.isIdentifier(node)) return;
   const symbol = ts.isShorthandPropertyAssignment(node.parent)
-    ? unalias(checker.getShorthandAssignmentValueSymbol(node.parent), checker)
+    ? unalias(checker.getShorthandAssignmentValueSymbol(node.parent), checker, node)
     : resolveSymbol(node, checker);
   const declaration = symbol?.valueDeclaration;
   return declaration && constants.has(declaration) ? (declaration as ts.VariableDeclaration) : undefined;
@@ -234,11 +234,17 @@ export function constant(
     });
 }
 
-const unalias = (symbol: ts.Symbol | undefined, checker: ts.TypeChecker) =>
-  symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+// An import and a local declaration can share a name if one is a type and the other a value.
+// The use then decides which of them the name means.
+const unalias = (symbol: ts.Symbol | undefined, checker: ts.TypeChecker, name: ts.Node) =>
+  symbol &&
+  symbol.flags & ts.SymbolFlags.Alias &&
+  !(symbol.flags & (ts.isPartOfTypeNode(name) ? ts.SymbolFlags.Type : ts.SymbolFlags.Value))
+    ? checker.getAliasedSymbol(symbol)
+    : symbol;
 
 export function resolveSymbol(name: ts.Node, checker: ts.TypeChecker) {
-  return unalias(checker.getSymbolAtLocation(name), checker);
+  return unalias(checker.getSymbolAtLocation(name), checker, name);
 }
 
 /** The module that a statement imports or re-exports from. */
@@ -368,7 +374,7 @@ export function importUse(id: ts.Identifier, sources: ts.SourceFile[], checker: 
   if (statement?.getSourceFile() !== id.getSourceFile() || moduleSpecifier(statement)?.text === '@rattlescript/core')
     return;
   let node: ts.Node = id;
-  let symbol = unalias(binding, checker);
+  let symbol = unalias(binding, checker, id);
   let origin = follow(binding, id.text, new Set());
   while (
     origin?.module &&

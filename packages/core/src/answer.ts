@@ -61,7 +61,7 @@ export const inconclusive = (q?: Query) =>
 export const failure = (q: Query, message: string): ProofDiagnostic => ({
   ...q.loc,
   message,
-  ...(q.kind && { kind: q.kind }),
+  kind: q.kind ?? 'other',
 });
 
 // Without a model, a satisfiable query is reported as inconclusive.

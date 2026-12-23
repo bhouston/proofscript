@@ -122,14 +122,30 @@ const isImplementation = (program: ts.Program) => (source: ts.SourceFile) =>
   !program.isSourceFileFromExternalLibrary(source) &&
   !/[\\/]annotations\.ts$/.test(source.fileName);
 
+// Both codes mean that a name is not defined.
+const undefinedName = ({ code }: ts.Diagnostic) => code === 2304 || code === 2552;
+// The same for a name that TypeScript knows from Node.js, a later ECMAScript version or the DOM.
+const libraryName = ({ code }: ts.Diagnostic) => [2580, 2583, 2584, 2591].includes(code);
+const errorText = ({ file, start, length }: ts.Diagnostic) => file?.text.slice(start!, start! + length!) ?? '';
+
+// Convert a type error, with a hint for a name whose import an isolated check leaves out.
+function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagnostic {
+  const found = diagnostic(error);
+  const name = errorText(error);
+  if (undefinedName(error) && imported?.has(name))
+    found.message = `${name} is imported, and isolated functions cannot use imports. Try checking this file without --isolated`;
+  return found;
+}
+
 // Type check the files of one group. A file with a problem is left out of `sources`.
 function checkTypes(
   group: string[],
-  { program, checker, options, host, native, virtual, annotationErrors }: LoadedProgram,
+  { program, checker, options, host, native, virtual, annotationErrors, parsedSource }: LoadedProgram,
 ) {
   const implementation = isImplementation(program);
   const diagnostics: Diagnostic[] = [];
   const sources: ts.SourceFile[] = [];
+  const unmodeled = new Set<string>();
   for (const file of group) {
     const source = program.getSourceFile(file);
     const reject = (message: string) => diagnostics.push({ file, line: 1, column: 1, message });
@@ -188,11 +204,13 @@ function checkTypes(
     const annotationError = annotationErrors.get(file);
     if (annotationError) diagnostics.push(annotationError);
     const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)];
-    diagnostics.push(...errors.map(diagnostic));
+    diagnostics.push(...errors.map((error) => typeError(error, parsedSource(file)?.imported)));
+    // A pack can declare a type that the libraries of this program lack.
+    for (const error of errors) if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
     if (annotationError || errors.length) continue;
     sources.push(source);
   }
-  return { sources, diagnostics };
+  return { sources, diagnostics, unmodeled };
 }
 
 interface GroupResult {
@@ -206,6 +224,8 @@ interface GroupResult {
   signatures: Map<string, Signature>;
   /** Names of the verified functions in `signatures`. */
   verified: string[];
+  /** Library types that the rejected code uses. */
+  unmodeled: Set<string>;
   /** Successful queries by function, if requested. */
   goals?: Map<string, ProofGoal[]>;
 }
@@ -220,7 +240,7 @@ async function checkGroup(
   { tape, pass, review, evidence }: Collectors,
 ): Promise<GroupResult> {
   const { program, checker, libs, untrusted, usage, rejectedSources, parsedSource } = loaded;
-  const { sources, diagnostics } = checkTypes(files, loaded);
+  const { sources, diagnostics, unmodeled } = checkTypes(files, loaded);
   const rejected = (): GroupResult => ({
     files,
     diagnostics,
@@ -232,6 +252,7 @@ async function checkGroup(
     functions: [],
     signatures: new Map(),
     verified: [],
+    unmodeled,
   });
   if (sources.length !== files.length) return rejected();
   const mode = numericMode(config);
@@ -248,6 +269,7 @@ async function checkGroup(
   );
   const { functions, signatures, unsupported } = lowered;
   diagnostics.push(...lowered.diagnostics);
+  for (const type of lowered.unmodeled) unmodeled.add(type);
   if (lowered.diagnostics.length && (config.failFast || !functions.length)) return rejected();
   if (pass && usage)
     for (const fn of functions) {
@@ -277,7 +299,17 @@ async function checkGroup(
   });
   for (const name of verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
   diagnostics.push(...failures);
-  return { files, diagnostics, failures, unchecked: lowered.skipped, functions, signatures, verified, goals };
+  return {
+    files,
+    diagnostics,
+    failures,
+    unchecked: lowered.skipped,
+    functions,
+    signatures,
+    verified,
+    unmodeled,
+    goals,
+  };
 }
 
 // List the inputs and goals of each proof at their positions in the original source.
@@ -358,6 +390,7 @@ interface Checked {
   verified: string[];
   diagnostics: Diagnostic[];
   unchecked: number;
+  unmodeled: Set<string>;
   assumptions: Assumptions[];
   evidence: Evidence[];
   cases: string[];
@@ -391,6 +424,7 @@ async function checkProgram(
     verified: [],
     diagnostics: [],
     unchecked: 0,
+    unmodeled: new Set(),
     assumptions: [],
     evidence: [],
     cases: [],
@@ -413,6 +447,7 @@ async function checkProgram(
     groups.push(group);
     result.verified.push(...group.verified.map((name) => displayName(name, isolated)));
     result.unchecked += group.unchecked;
+    for (const type of group.unmodeled) result.unmodeled.add(type);
     if (trusted) {
       const { assumptions, evidence } = describeProofs(group, loaded, trusted, isolated);
       result.assumptions.push(...assumptions);
@@ -509,15 +544,12 @@ async function checkClasses(
   };
 }
 
-// Explain a failure at a type that an unapproved pack describes.
-function explainUnapproved(unapproved: string[], diagnostics: Diagnostic[]): Diagnostic[] {
-  const line = (d: Diagnostic) => ts.sys.readFile(d.file)?.split(/\r\n|[\n\r]/)[d.line - 1] ?? '';
+// Name the unapproved packs that describe a library type in rejected code.
+function explainUnapproved(unapproved: string[], unmodeled: Set<string>): Diagnostic[] {
   return unapproved
-    .filter((path) => {
-      const names = [...ts.sys.readFile(path)!.matchAll(/^interface (\w+)/gm)].map(([, name]) => name);
-      const described = new RegExp('\\b(?:' + names.join('|') + ')\\b');
-      return names.length > 0 && diagnostics.some((d) => described.test(d.message + '\n' + line(d)));
-    })
+    .filter((path) =>
+      [...ts.sys.readFile(path)!.matchAll(/^interface (\w+)/gm)].some(([, name]) => unmodeled.has(name!)),
+    )
     .map((path) => ({ file: path, line: 1, column: 1, message: 'Unapproved contract pack' }));
 }
 
@@ -581,10 +613,15 @@ export async function analyze(
   { source: proposal, kinds, ...collectors }: Collectors & { source?: string; kinds?: boolean } = {},
 ): Promise<CompileReport> {
   validate(paths, build, config);
-  const { verified, diagnostics, unchecked, checked, ...found } = await checkProgram(paths, config, collectors, {
-    proposal,
-    kinds,
-  });
+  const { verified, diagnostics, unchecked, unmodeled, checked, ...found } = await checkProgram(
+    paths,
+    config,
+    collectors,
+    {
+      proposal,
+      kinds,
+    },
+  );
   const { review, assumptions, evidence, tests } = collectors;
   let total = unchecked;
   assumptions?.push(...found.assumptions);
@@ -607,8 +644,9 @@ export async function analyze(
     verified.push(...methods.verified);
     diagnostics.push(...methods.diagnostics);
     total += methods.unchecked;
+    for (const type of methods.unmodeled) unmodeled.add(type);
   }
-  diagnostics.push(...explainUnapproved(loaded.unapproved, diagnostics));
+  diagnostics.push(...explainUnapproved(loaded.unapproved, unmodeled));
   const built = build && !diagnostics.length ? emitOutputs(checked, config.checkedExports) : undefined;
   if (built) diagnostics.push(...built.diagnostics);
   return {

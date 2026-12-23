@@ -1,9 +1,16 @@
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { markers } from './emit.js';
-import { declarationFile, extensionOf, javascriptFile, typescriptFile } from './extensions.js';
+import {
+  compilesTo,
+  declarationFile,
+  extensionOf,
+  javascriptFile,
+  pathCandidates,
+  typescriptFile,
+} from './extensions.js';
 import { annotate } from './jsdoc.js';
 import { globalTypes, knownNumericType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
@@ -310,10 +317,47 @@ export function withoutAliases(
     ?.resolvedFileName;
 }
 
+/** The paths that `paths` and `baseUrl` give a name, in the order in which tools try them. */
+function aliasPaths(name: string, { paths = {}, baseUrl, pathsBasePath }: ts.CompilerOptions): string[] {
+  const matches = (pattern: string) => {
+    const [before, after] = pattern.split('*') as [string, string?];
+    if (after === undefined) return name === pattern;
+    return name.length >= before.length + after.length && name.startsWith(before) && name.endsWith(after);
+  };
+  // As in TypeScript, an exact name wins, and then the longest text before the star.
+  const rank = (pattern: string) => (pattern.includes('*') ? pattern.indexOf('*') : Infinity);
+  const [best] = Object.keys(paths)
+    .filter(matches)
+    .toSorted((a, b) => rank(b) - rank(a));
+  const [before = '', after = ''] = best?.split('*') ?? [];
+  const star = name.slice(before.length, name.length - after.length);
+  const root = baseUrl ?? (pathsBasePath as string | undefined) ?? '';
+  return [
+    ...(best === undefined ? [] : paths[best]!).map((path) =>
+      resolve(
+        root,
+        path.replace('*', () => star),
+      ),
+    ),
+    ...(baseUrl === undefined ? [] : [resolve(baseUrl, name)]),
+  ];
+}
+
+/** The files that a package.json names for its folder. Tools differ in the fields that they read. */
+function entryPoints(path: string): unknown[] {
+  const leaves = (value: unknown): unknown[] =>
+    value && typeof value === 'object'
+      ? Object.entries(value).flatMap(([key, inner]) => (key === 'types' ? [] : leaves(inner)))
+      : [value];
+  const json = ts.parseConfigFileTextToJson(path, ts.sys.readFile(path) ?? '').config ?? {};
+  const main = json.exports?.['.'] ?? json.exports;
+  return [json.main, json.module, json.browser, main].filter((value) => value !== undefined).flatMap(leaves);
+}
+
 /**
  * Explain why an import that is not relative may load another file than the one TypeScript reads.
  * `paths` and `baseUrl` only describe what a bundler does, so a name that also resolves without
- * them, or that has a second implementation beside its target, is ambiguous.
+ * them, or for which another tool can find a second file, is ambiguous.
  */
 export function aliasProblem(
   specifier: ts.StringLiteral,
@@ -333,7 +377,22 @@ export function aliasProblem(
   const rival = ['.js', '.ts', '.mjs', '.cjs', '.jsx', '.tsx', '.mts', '.cts']
     .map((extension) => stem + extension)
     .find((path) => path !== target && !exact && host.fileExists(path));
-  return rival && `Ambiguous import. '${name}' can mean ${target} or ${rival}`;
+  const ambiguous = (other: string) => `Ambiguous import. '${name}' can mean ${target} or ${other}`;
+  if (rival) return ambiguous(rival);
+  const file = resolve(target);
+  const means = (path: string) => path === file || compilesTo(file, path) || pathCandidates(path).means(file);
+  const loads = (path: string) => means(path) && !pathCandidates(path).rival(file, ts.sys.fileExists);
+  for (const path of aliasPaths(name, options)) {
+    const entries = entryPoints(join(path, 'package.json'));
+    const agrees = entries.every((entry) => typeof entry === 'string' && loads(resolve(path, entry)));
+    // Every tool finds a .js file before the folder. A package.json matters only if it names another file.
+    const harmless = (candidate: string) =>
+      dirname(candidate) === path && (file === path + '.js' || (agrees && basename(candidate) === 'package.json'));
+    const other = pathCandidates(path).rival(file, (candidate) => !harmless(candidate) && ts.sys.fileExists(candidate));
+    if (other) return ambiguous(other);
+    if (means(path) || (entries.length && agrees)) return;
+  }
+  return `Ambiguous import. '${name}' means ${target} only through package.json or moduleSuffixes. Name that file in the import`;
 }
 
 // Methods that TypeScript itself looks up, for `for...of` and `await`, without a name in the source.
