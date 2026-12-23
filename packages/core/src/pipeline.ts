@@ -122,10 +122,21 @@ const isImplementation = (program: ts.Program) => (source: ts.SourceFile) =>
   !program.isSourceFileFromExternalLibrary(source) &&
   !/[\\/]annotations\.ts$/.test(source.fileName);
 
+// Convert a type error, with a hint for a name whose import an isolated check leaves out.
+function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagnostic {
+  const found = diagnostic(error);
+  const name = error.file?.text.slice(error.start!, error.start! + error.length!) ?? '';
+  // TS2304 and TS2552 mean that a name is not defined. For TS2304, `diagnostic` explains names that start with `old`.
+  const missing = error.code === 2552 || (error.code === 2304 && !name.startsWith('old'));
+  if (missing && imported?.has(name))
+    found.message = `${name} is imported, and isolated functions cannot use imports. Try checking this file without --isolated`;
+  return found;
+}
+
 // Type check the files of one group. A file with a problem is left out of `sources`.
 function checkTypes(
   group: string[],
-  { program, checker, options, host, native, virtual, annotationErrors }: LoadedProgram,
+  { program, checker, options, host, native, virtual, annotationErrors, parsedSource }: LoadedProgram,
 ) {
   const implementation = isImplementation(program);
   const diagnostics: Diagnostic[] = [];
@@ -188,7 +199,7 @@ function checkTypes(
     const annotationError = annotationErrors.get(file);
     if (annotationError) diagnostics.push(annotationError);
     const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)];
-    diagnostics.push(...errors.map(diagnostic));
+    diagnostics.push(...errors.map((error) => typeError(error, parsedSource(file)?.imported)));
     if (annotationError || errors.length) continue;
     sources.push(source);
   }
