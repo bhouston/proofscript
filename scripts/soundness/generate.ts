@@ -75,7 +75,7 @@ export function generate(seed: number): Program {
 
   const extension = pick(['js', 'ts', 'rts'] as const);
   const isolated = extension === 'js' && chance(0.4);
-  const options: Options = { queryTimeoutMs: 500 };
+  const options: Options = { queryResourceLimit: 500_000 };
   if (isolated) options.isolated = true;
   const mode = pick([undefined, undefined, 'mixed', 'float64', 'safe-integer'] as const);
   if (mode) options.numericMode = mode;

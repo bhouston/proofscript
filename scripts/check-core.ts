@@ -57,8 +57,7 @@ for (const pkg of ['core', 'cli']) {
     if (!/(^|\/)verified-/.test(path)) continue;
     const options = modules[key];
     ok(options, 'Missing self-check policy for ' + key);
-    // Binary64 rounding and subtraction can exceed the interactive budget on CI.
-    const report = await verifyWithEvidence([file], { queryTimeoutMs: 60000, ...options });
+    const report = await verifyWithEvidence([file], options);
     deepStrictEqual(report.diagnostics, []);
     deepStrictEqual(report.evidence.map((e) => e.name).toSorted(), [...functions.keys()].toSorted());
     for (const { name, goals, trusted, numericMode } of report.evidence) {

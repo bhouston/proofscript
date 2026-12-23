@@ -29,6 +29,24 @@ test('an inconclusive removal leaves the premise in the support set', async () =
   }
 });
 
+test('exhausted resources leave every premise in the support set', async () => {
+  const ctx = await getContext();
+  const [a, b, c] = ['a', 'b', 'c'].map((name) => ctx.Int.const(name));
+  const cube = (x: typeof a) => x.mul(x).mul(x);
+  const violation = cube(a).add(cube(b)).eq(cube(c)).and(a.gt(0)).and(b.gt(0)).and(c.gt(0));
+  // Without these contradictory premises the solver cannot settle the violation.
+  const names = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const assumptions = names.map((name) => ({ source: { ...source, name }, assume: ctx.Bool.val(true) }));
+  const check = vi.spyOn(ctx.Solver.prototype, 'check');
+  try {
+    expect(await support(violation, assumptions)).toEqual({ minimal: false, used: assumptions.map((x) => x.source) });
+    // Four checks use up the total, so the last groups are never tried.
+    expect(check).toHaveBeenCalledTimes(4);
+  } finally {
+    check.mockRestore();
+  }
+});
+
 test('the minimization deadline preserves all untested groups', async () => {
   const ctx = await getContext();
   const x = ctx.Int.const('size');
@@ -38,7 +56,7 @@ test('the minimization deadline preserves all untested groups', async () => {
     { source: other, assume: x.ge(0) },
   ];
   let time = 0;
-  const now = vi.spyOn(performance, 'now').mockImplementation(() => (time += 1001));
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => (time += 60001));
   try {
     expect(await support(x.lt(0), assumptions)).toEqual({ minimal: false, used: [source, other] });
   } finally {

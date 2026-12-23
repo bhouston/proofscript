@@ -9,14 +9,14 @@ test('the real Node clock satisfies the sample contract and keeps its receiver',
   const start = sampleClock(performance);
   expect(Number.isFinite(start)).toBe(true);
   expect(start).toBeGreaterThanOrEqual(0);
-  expect(supportDeadline(performance)).toBeGreaterThanOrEqual(start + 1000);
+  expect(supportDeadline(performance)).toBeGreaterThanOrEqual(start + 60000);
   expect(queryDuration(performance, start)).toBeGreaterThanOrEqual(0);
 });
 
 test('the budget and elapsed calculation each take a single sample', () => {
   const samples = [0, 0.125, Number.MAX_VALUE];
   const clock = { now: () => samples.shift()! };
-  expect(supportDeadline(clock)).toBe(1000);
+  expect(supportDeadline(clock)).toBe(60000);
   expect(queryDuration(clock, 1)).toBe(-0.875);
   expect(supportDeadline(clock)).toBe(Number.MAX_VALUE);
   expect(samples).toEqual([]);

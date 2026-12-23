@@ -1,5 +1,6 @@
 import { inferredInteger } from './unsupported.js';
 import { sampleClock, queryDuration } from './verified-clock.js';
+import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits } from './solver-limits.js';
 import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import { support, type Assumption, type Support } from './premises.js';
@@ -1873,10 +1874,9 @@ class Execution {
     let retry: typeof solver | undefined;
     let witness: Model | undefined;
     try {
-      // Alias-sensitive binary64 checks can exceed three seconds on CI.
-      // Give isolated proofs more time without relaxing any obligation.
-      const budget = this.options.queryTimeoutMs ?? (this.options.isolated ? 10000 : 3000);
-      solver.set('timeout', budget);
+      const { queryResourceLimit: budget = resourceLimits.query, queryTimeoutMs: timeoutMs = defaultTimeoutMs } =
+        this.options;
+      limitSolver(solver, budget, timeoutMs);
       let goal = 0;
       const record = async (q: Query) =>
         goals?.push({
@@ -1910,21 +1910,33 @@ class Execution {
           // Only feasibility still uses the solver during replay.
           if (!q.expectSat) continue;
         }
+        // Which limit stopped an attempt. Time wins, because then a rerun can
+        // end differently even if another attempt used up its resources.
+        let limit: 'resources' | 'time' | undefined;
         const attempt = async <T extends string>(
           strategy: QueryTiming['strategy'],
-          timeoutMs: number,
+          resourceLimit: number,
           run: () => Promise<T>,
+          active = solver,
         ) => {
-          if (!this.options.onQuery) return run();
+          const before = resourceCount(solver);
           const start = sampleClock(performance);
           const outcome = await run();
-          this.options.onQuery({
+          const resources = (resourceCount(solver) - before) >>> 0;
+          if (outcome === 'unknown') {
+            // Z3 gives the same reason for both limits.
+            if (resources >= resourceLimit) limit ??= 'resources';
+            else if (/^(?:timeout|canceled)$/.test(active.reasonUnknown())) limit = 'time';
+          }
+          this.options.onQuery?.({
             ...q.loc,
             functionName: fn.name,
             goal,
             category: q.expectSat ? 'feasibility' : 'obligation',
             message: q.message,
             strategy,
+            resourceLimit,
+            resources,
             timeoutMs,
             elapsedMs: queryDuration(performance, start),
             outcome,
@@ -1935,8 +1947,8 @@ class Execution {
           !requireCertificates &&
           !q.expectSat &&
           this.hasExpensiveMath &&
-          (await attempt('boolean', 100, async () =>
-            (await fp.booleanContradiction(q.formula)) ? 'unsat' : 'fallback',
+          (await attempt('boolean', resourceLimits.boolean, async () =>
+            (await fp.booleanContradiction(q.formula, timeoutMs)) ? 'unsat' : 'fallback',
           )) === 'unsat'
         ) {
           if (goals) await record(q);
@@ -1963,14 +1975,11 @@ class Execution {
         ) {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const sample = new this.ctx.Solver();
-          // About 50 ms locally, but over 250 ms on a loaded CI runner, and
-          // the unrestricted fallback can then take over a minute (#214).
-          const budget = 2000;
           try {
-            sample.set('timeout', budget);
+            limitSolver(sample, resourceLimits.sample, timeoutMs);
             sample.add(solver.assertions());
             for (const arg of args) if (arg.sort === 'float64') sample.add(arg.z.eq(one));
-            if ((await attempt('sample', budget, () => sample.check())) === 'sat') {
+            if ((await attempt('sample', resourceLimits.sample, () => sample.check(), sample)) === 'sat') {
               witness?.release();
               witness = sample.model();
               if (goals) await record(q);
@@ -1991,7 +2000,7 @@ class Execution {
           solver.pop();
           continue;
         }
-        // After a timeout, try a concrete violation at unit inputs or at the
+        // Without an answer, try a concrete violation at unit inputs or at the
         // precondition witness, then with every array parameter at most three
         // long: quantified array facts are much cheaper to model at small
         // lengths. Keep the original query and all assumptions, leaving alias
@@ -2014,16 +2023,14 @@ class Execution {
           const lengths = fn.params.flatMap(({ name }, i) => (this.arrays.has(name) ? [args[i]!.z as Arith] : []));
           if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
           if (floating) restrictions.push([]);
-          // A pinned sqrt query takes about 80 ms locally and several times
-          // that on a loaded CI runner.
           for (const facts of restrictions) {
             retry?.release();
             retry = new this.ctx.Solver();
-            const timeout = facts.length ? 1000 : Math.min(budget, 3000);
-            retry.set('timeout', timeout);
+            const resources = facts.length ? resourceLimits.restricted : Math.min(budget, resourceLimits.retry);
+            limitSolver(retry, resources, timeoutMs);
             retry.add(solver.assertions());
             for (const fact of facts) retry.add(fact);
-            const outcome = await attempt('retry', timeout, () => retry!.check());
+            const outcome = await attempt('retry', resources, () => retry!.check(), retry);
             if (outcome === 'sat' || (outcome === 'unsat' && !facts.length)) {
               status = outcome;
               break;
@@ -2037,7 +2044,11 @@ class Execution {
           // An accumulator with the wrong type needs its annotation, not a rerun.
           const advice = q.message.includes(inferredInteger)
             ? ''
-            : '. The solver gave up or ran out of time. A rerun or tighter bounds may help';
+            : limit === 'resources'
+              ? '. The solver reached its resource limit, so a rerun gives the same answer. Tighter bounds may help'
+              : limit === 'time'
+                ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
+                : '. The solver gave up. Tighter bounds may help';
           return { ...q.loc, message: 'Inconclusive solver result' + subject + advice };
         }
         if (status === 'sat' && !q.expectSat) {

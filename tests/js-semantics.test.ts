@@ -66,7 +66,7 @@ ${body}
       }
     }
   }
-  const { verified } = await verify([save(code)], { queryTimeoutMs: 20000, ...options });
+  const { verified } = await verify([save(code)], options);
   const passed = new Set(verified);
   const list = (wrong: boolean, verifies: boolean) =>
     [...cases].filter(([name, c]) => c.wrong === wrong && passed.has(name) === verifies).map(([, c]) => c.text);

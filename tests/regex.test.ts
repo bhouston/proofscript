@@ -16,10 +16,8 @@ function fixture(text: string, ext = 'ts') {
   return file;
 }
 const prelude = "import { ensures, requires } from '@rattlescript/core';\n";
-// A generous budget keeps these semantic tests stable on a loaded machine.
-const budget = { queryTimeoutMs: 20_000 };
 async function check(body: string) {
-  const report = await verify([fixture(prelude + body)], budget);
+  const report = await verify([fixture(prelude + body)]);
   return {
     verified: report.verified,
     messages: report.diagnostics.map((d) => d.message),
@@ -288,7 +286,7 @@ test('checked exports evaluate regex preconditions at runtime', async () => {
 `,
     'rts',
   );
-  const { diagnostics, outputs } = await compile([file], { ...budget, checkedExports: true });
+  const { diagnostics, outputs } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);
   const { javascript } = outputs[0]!;
   const module = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));

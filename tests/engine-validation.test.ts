@@ -171,7 +171,7 @@ test('only single-expression specifications may be expanded inside a quantifier'
   });
 });
 
-// Simulate the timeout of the incremental query and, without a witness, of
+// Simulate no answer from the incremental query and, without a witness, of
 // the final unrestricted retry. Every restricted retry uses the real solver.
 test.each([false, true])('checks whether a retry found a genuine violation (with witness: %s)', async (witness) => {
   const ctx = await getContext();
@@ -203,8 +203,7 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
       expect(report.diagnostics).toEqual([
         {
           ...loc,
-          message:
-            'Inconclusive solver result for Postcondition failed. The solver gave up or ran out of time. A rerun or tighter bounds may help',
+          message: 'Inconclusive solver result for Postcondition failed. The solver gave up. Tighter bounds may help',
         },
       ]);
     }
@@ -226,7 +225,7 @@ test('an unanswered feasibility check does not claim that the preconditions conf
       {
         ...loc,
         message:
-          'Inconclusive solver result: could not confirm that any input satisfies the preconditions. The solver gave up or ran out of time. A rerun or tighter bounds may help',
+          'Inconclusive solver result: could not confirm that any input satisfies the preconditions. The solver gave up. Tighter bounds may help',
       },
     ]);
   } finally {
@@ -234,7 +233,7 @@ test('an unanswered feasibility check does not claim that the preconditions conf
   }
 });
 
-// Only the unrestricted retry may prove a goal after an incremental timeout.
+// Only the unrestricted retry may prove a goal after an incremental query without an answer.
 test.each([false, true])('an unrestricted retry decides a timed-out goal (holds: %s)', async (holds) => {
   const ctx = await getContext();
   const check = vi.spyOn(ctx.Solver.prototype, 'check');

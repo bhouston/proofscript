@@ -1,5 +1,28 @@
-import { expect, test } from 'vitest';
-import { createVerificationSession, type QueryTiming } from '../packages/core/src/verify.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test, vi } from 'vitest';
+import { getContext } from '../packages/core/src/engine.js';
+import { limitSolver, resourceCount } from '../packages/core/src/solver-limits.js';
+import { createVerificationSession, verify, type Options, type QueryTiming } from '../packages/core/src/verify.js';
+
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-limits-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+// True, but not settled by a few hundred thousand solver steps.
+const hard = join(directory, 'cubes.rts');
+writeFileSync(
+  hard,
+  `export function cubes(a: bigint, b: bigint, c: bigint): boolean
+     requires a > 0n && b > 0n && c > 0n;
+     ensures !result;
+   { return a * a * a + b * b * b === c * c * c; }`,
+);
+async function trace(options: Options) {
+  const events: QueryTiming[] = [];
+  const report = await verify([hard], { ...options, onQuery: (event) => events.push(event) });
+  const main = events.findLast((event) => event.strategy === 'solver')!;
+  return { report, main };
+}
 
 test('reports attempts and reuses completed proofs even with a different trace listener', async () => {
   const session = createVerificationSession();
@@ -23,15 +46,91 @@ test('reports attempts and reuses completed proofs even with a different trace l
   expect(warm.reused).toBe(cold.checked);
 });
 
-test('explicit solver budgets apply to main queries and invalidate session reuse', async () => {
+test('explicit solver limits apply to main queries and invalidate session reuse', async () => {
   const session = createVerificationSession();
   const paths = ['examples/native/samples.rts'];
-  for (const queryTimeoutMs of [5000, 6000]) {
+  for (const options of [{ queryTimeoutMs: 50000 }, { queryResourceLimit: 500000 }, { queryResourceLimit: 600000 }]) {
     const events: QueryTiming[] = [];
-    const result = await session.verify(paths, { queryTimeoutMs, onQuery: (e) => events.push(e) });
+    const result = await session.verify(paths, { ...options, onQuery: (e) => events.push(e) });
     expect(result.diagnostics).toEqual([]);
-    expect(events.some((e) => e.timeoutMs === queryTimeoutMs)).toBe(true);
+    expect(result.reused).toBe(0);
+    const { queryTimeoutMs: timeoutMs = 60000, queryResourceLimit: resourceLimit = 10000000 } = options as Options;
+    expect(events).toContainEqual(expect.objectContaining({ strategy: 'solver', timeoutMs, resourceLimit }));
   }
-  for (const queryTimeoutMs of [0, -1, 1.5, NaN, Infinity, 2147483648])
-    await expect(session.verify(paths, { queryTimeoutMs })).rejects.toThrow('queryTimeoutMs');
+  for (const name of ['queryTimeoutMs', 'queryResourceLimit'])
+    for (const value of [0, -1, 1.5, NaN, Infinity, 2147483648])
+      await expect(session.verify(paths, { [name]: value })).rejects.toThrow(name);
+});
+
+test('a resource limit stops the same query at the same step whatever ran before', async () => {
+  const first = await trace({ queryResourceLimit: 200000 });
+  expect(first.report.verified).toEqual([]);
+  expect(first.report.diagnostics.map((d) => d.message)).toEqual([
+    'Inconclusive solver result for Postcondition failed. The solver reached its resource limit, so a rerun gives the same answer. Tighter bounds may help',
+  ]);
+  expect(first.main).toMatchObject({ outcome: 'unknown', resourceLimit: 200000, resources: 200000 });
+  // The context counts every query, but each check has its own limit.
+  await verify(['examples/native/samples.rts']);
+  const second = await trace({ queryResourceLimit: 200000 });
+  expect(second.report).toEqual(first.report);
+  expect(second.main.resources).toBe(200000);
+});
+
+test('the wall-clock backstop is reported separately from the resource limit', async () => {
+  const { report, main } = await trace({ queryResourceLimit: 2147483647, queryTimeoutMs: 50 });
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Inconclusive solver result for Postcondition failed. The solver ran out of time before its resource limit. A rerun on a less busy machine may help',
+  ]);
+  expect(main.outcome).toBe('unknown');
+  expect(main.resources).toBeLessThan(main.resourceLimit);
+});
+
+// The boolean, sample and retry attempts have limits of their own. Exhaust
+// each one: none may turn a false or undecided contract into a proof.
+test('an exhausted attempt never proves a contract', async () => {
+  const file = join(directory, 'false.js');
+  writeFileSync(
+    file,
+    `/**
+ * @param {float64} a
+ * @param {float64} b
+ * @param {float64} c
+ * @param {float64} d
+ * @returns {float64}
+ * @requires Number.isFinite(a + b + c + d)
+ * @ensures wrong: result > a
+ */
+export function f(a, b, c, d) { return Math.sqrt(a * a + b * b + c * c + d * d); }`,
+  );
+  const ctx = await getContext();
+  const set = ctx.Solver.prototype.set;
+  const spy = vi.spyOn(ctx.Solver.prototype, 'set').mockImplementation(function (this: any, key: any, value: any) {
+    return set.call(this, key, key === 'rlimit' ? 1 : value);
+  });
+  try {
+    const report = await verify([file], { isolated: true });
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/^Inconclusive solver result/)]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test('Z3 applies the resource limit to each check, not to the shared context', async () => {
+  const ctx = await getContext();
+  const [a, b, c] = ['a', 'b', 'c'].map((name) => ctx.Int.const(name));
+  const cube = (x: typeof a) => x.mul(x).mul(x);
+  const solver = new ctx.Solver();
+  try {
+    solver.add(a.gt(0), b.gt(0), c.gt(0), cube(a).add(cube(b)).eq(cube(c)));
+    for (const limit of [1000, 1000, 50000]) {
+      limitSolver(solver, limit);
+      const before = resourceCount(solver);
+      expect(await solver.check()).toBe('unknown');
+      expect(resourceCount(solver) - before).toBe(limit);
+    }
+  } finally {
+    solver.release();
+  }
 });

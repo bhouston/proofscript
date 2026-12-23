@@ -133,7 +133,7 @@ test.each([
     file,
     rows.map((row, i) => declare('good' + i, row, row[4]) + declare('bad' + i, row, row[5])).join(''),
   );
-  const report = await verify([file], { ...pack, queryTimeoutMs: 20000 });
+  const report = await verify([file], pack);
   expect(report.verified).toEqual(rows.map((_, i) => 'good' + i));
   expect(report.diagnostics.map((d) => d.message)).toEqual(rows.map(() => 'Postcondition failed'));
 });

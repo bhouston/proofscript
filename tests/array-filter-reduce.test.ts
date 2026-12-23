@@ -72,13 +72,13 @@ export function count(xs: readonly number[]): number
 `;
 
 test('proves filter order, membership and completeness, and reduce invariants', async () => {
-  const report = await verify([write(positive)], { numericMode: 'safe-integer', queryTimeoutMs: 15000 });
+  const report = await verify([write(positive)], { numericMode: 'safe-integer' });
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['positives', 'quadrupledEvens', 'sum', 'total', 'count']);
 }, 60_000);
 
 test('runs the emitted code on random inputs and agrees with each guarantee', async () => {
-  const report = await compile([write(positive)], { numericMode: 'safe-integer', queryTimeoutMs: 15000 });
+  const report = await compile([write(positive)], { numericMode: 'safe-integer' });
   expect(report.diagnostics).toEqual([]);
   const { javascript } = report.outputs[0];
   // Fold invariants are erased. The callback body ships unchanged.
@@ -140,8 +140,8 @@ test('rejects claims that would pass with a wrong filter encoding', async () => 
   expect(f([0]).length).not.toBe(1);
 }, 60_000);
 
-test('finds filter counterexamples at small lengths after the main query times out', async () => {
-  // A 1 ms budget makes the unrestricted search give up, so the verdict must
+test('finds filter counterexamples at small lengths after the main query gives up', async () => {
+  // A budget of one step makes the unrestricted search give up, so the verdict must
   // come from the retry that bounds every array parameter to three elements.
   const timings: string[] = [];
   for (const claim of ['result.every(x => x > 1)', 'result.length === 0']) {
@@ -151,7 +151,7 @@ test('finds filter counterexamples at small lengths after the main query times o
           ensures ${claim};
         { return xs.filter(x => x > 0); }`),
       ],
-      { queryTimeoutMs: 1, onQuery: (q) => timings.push(q.strategy + ' ' + q.outcome) },
+      { queryResourceLimit: 1, onQuery: (q) => timings.push(q.strategy + ' ' + q.outcome) },
     );
     expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
   }
