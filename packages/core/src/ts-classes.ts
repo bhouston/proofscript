@@ -66,7 +66,7 @@ function derived(source: ts.SourceFile) {
 
 // What the omitted code means for the classes: the types it declares, names
 // that would otherwise be read as numeric types, and members it replaces.
-function context(source: ts.SourceFile, checker: ts.TypeChecker, kept: ReadonlySet<string>) {
+function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.TypeChecker, kept: ReadonlySet<string>) {
   let text = '';
   const unresolved = new Set<string>();
   function declare(id: ts.Identifier) {
@@ -78,11 +78,12 @@ function context(source: ts.SourceFile, checker: ts.TypeChecker, kept: ReadonlyS
     const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     const [declaration, ...rest] = target?.declarations ?? [];
     const shape =
-      declaration && !rest.length && structural(id.text, declaration, declaration.getSourceFile() === source);
+      declaration && !rest.length && structural(id.text, declaration, declaration.getSourceFile() === program);
     if (shape) text += shape;
     else unresolved.add(id.text);
   }
-  for (const s of source.statements) {
+  // Only the program has symbols. Contracts on functions add an import of their helpers after the user's statements.
+  for (const s of program.statements.slice(0, source.statements.length)) {
     if (ts.isImportDeclaration(s)) {
       const core = ts.isStringLiteral(s.moduleSpecifier) && s.moduleSpecifier.text === '@rattlescript/core';
       const bindings = s.importClause?.namedBindings;
@@ -228,7 +229,7 @@ export function classesAsJavaScript(
     if (cls.name) kept.add(cls.name.text);
   }
   segments.push({ from: text.length, origin: source.getStart(), span: 0 });
-  text += context(program, checker, kept);
+  text += context(source, program, checker, kept);
   return {
     text,
     origin(offset: number) {
