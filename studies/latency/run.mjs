@@ -77,7 +77,7 @@ async function measure(warm, roots, file, expected, external) {
             'packages/cli/dist/cli.js',
             'check',
             '--json',
-            ...(external ? ['--float64'] : []),
+            external ? '--float64' : '--safe-integer',
             ...roots,
           ],
           true,
