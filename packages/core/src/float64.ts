@@ -1,4 +1,5 @@
 import { Z3_decl_kind as Op, type Expr, type Arith, type Bool, type Context, type FP, type Model } from 'z3-solver';
+import { corners, hull, operations, type Binary64Range } from './bounds.js';
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP };
 export interface FloatTerm {
@@ -18,6 +19,8 @@ export interface FloatTerm {
   product?: { factor: FloatTerm; bound: IntegerTerm };
   /** Math.floor applied to such a product. */
   floorProduct?: { factor: FloatTerm; bound: IntegerTerm };
+  /** An enclosure of the value that holds whenever 0 <= unit && unit < 1. */
+  scaledUnit?: { unit: FP; range: Binary64Range };
 }
 
 export function floating(z: FP): FloatTerm {
@@ -56,6 +59,56 @@ export function compare(op: string, a: FP, b: FP): Bool | undefined {
     case 'is':
       return a.eq(b);
   }
+}
+
+// isFPVal also accepts compound terms, whose value() is 0. Only a literal is
+// identical to the numeral rebuilt from its value.
+function constant(x: FP): number | undefined {
+  const ctx = x.ctx;
+  if (ctx.isFPVal(x) && ctx.Float.val(x.value(), ctx.Float.sort64()).eqIdentity(x)) return x.value();
+  if (!ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_FPA_NEG) return;
+  const value = constant(x.arg(0) as FP);
+  return value === undefined ? undefined : -value;
+}
+
+// Bound constant * unit and later operations with constants. The product can
+// round up to the constant itself, as 5e-324 * (1 - 2^-53) does, so evaluate
+// the rounded operations at the corners of the input range. The largest double
+// below 1 is 1 - 2^-53, and -0 satisfies 0 <= unit.
+export function scaleUnit(op: string, left: FloatTerm, right: FloatTerm): FloatTerm['scaledUnit'] {
+  const apply = operations.get(op)!;
+  const a = constant(left.z);
+  const b = constant(right.z);
+  if ((a === undefined) === (b === undefined)) return;
+  const term = a === undefined ? left : right;
+  const input =
+    term.scaledUnit ??
+    (op === '*' && !term.integer ? { unit: term.z, range: hull([-0, 1 - Number.EPSILON / 2]) } : undefined);
+  if (!input) return;
+  const results = corners(input.range).map((x) => (a === undefined ? apply(x, b!) : apply(a, x)));
+  return { unit: input.unit, range: hull(results) };
+}
+
+// These functions are monotone, including the order of the two zeros.
+export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', term: FloatTerm) {
+  const { scaledUnit } = term;
+  return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
+}
+
+// A sufficient condition for the comparison. The caller must keep the original
+// test for every other input, so this never depends on who established it.
+export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
+  const [term, other] = a.scaledUnit ? [a, b] : [b, a];
+  const bound = constant(other.z);
+  if (!term.scaledUnit || bound === undefined) return;
+  const { unit, range } = term.scaledUnit;
+  const holds = (value: number) => {
+    const [x, y] = term === a ? [value, bound] : [bound, value];
+    return op === '<' ? x < y : op === '<=' ? x <= y : op === '>' ? x > y : op === '>=' && x >= y;
+  };
+  if (range.mayNaN || !holds(range.min) || !holds(range.max)) return;
+  const sort = unit.ctx.Float.sort64();
+  return unit.ctx.Float.val(0, sort).le(unit).and(unit.lt(1));
 }
 
 // Multiplying or dividing by 1 returns every binary64 value unchanged,

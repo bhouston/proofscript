@@ -7,6 +7,7 @@ import {
   singleExpression,
 } from './contract-expression.js';
 import ts from 'typescript';
+import { typescriptFile } from './extensions.js';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import { constArrow } from './module-scope.js';
@@ -245,7 +246,7 @@ export function annotate(
       text += prefix + kind + '(';
       if (kind === 'ensures') {
         const resultType = 'ReturnType<typeof ' + name.text + '>';
-        text += file.endsWith('.ts')
+        text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '
           : '/** @param {' + resultType + '} result */ (result) => ';
       }
