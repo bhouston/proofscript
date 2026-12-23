@@ -262,6 +262,15 @@ function lowerBody(
     if (ts.isIdentifier(node)) identifiers.add(node.text);
     ts.forEachChild(node, collectIdentifiers);
   })(declaration);
+  // Constants whose initializer divides two safe integers, with the divisor.
+  const quotients = new Map<ts.Symbol, Expr>();
+  function noteQuotient(name: ts.Identifier, { expr }: Typed) {
+    // Division converts each safe-integer operand to binary64.
+    if (expr.kind !== 'binary' || expr.op !== '/') return;
+    const { left, right } = expr;
+    const symbol = checker.getSymbolAtLocation(name);
+    if (symbol && left.kind === 'convert' && right.kind === 'convert') quotients.set(symbol, right.operand);
+  }
   let callbackBinding = 0;
   function freshCallbackBinding() {
     let name: string;
@@ -693,6 +702,7 @@ function lowerBody(
           }
           const symbol = checker.getSymbolAtLocation(d.name);
           if (!symbol) return fail(d, 'Unbound array callback local');
+          noteQuotient(d.name, value);
           const name = freshCallbackBinding();
           const check = obligation(annotation, name, d);
           const next = new Map(env).set(symbol, { sort: value.sort, expr: { kind: 'var', loc: location(d), name } });
@@ -1172,6 +1182,12 @@ function lowerBody(
         quotient.operatorToken.kind === ts.SyntaxKind.SlashToken
           ? quotient
           : undefined;
+      const local = rounding && quotient && ts.isIdentifier(quotient) && checker.getSymbolAtLocation(quotient);
+      // Math.round needs an exact quotient, so the divisor must be a power of two.
+      const exact = (divisor: Expr) => {
+        const value = divisor.kind === 'literal' ? Number(divisor.value) : NaN;
+        return method !== 'round' || (value >= 1 && 2 ** Math.round(Math.log2(value)) === value);
+      };
       if (
         name === 'Math' &&
         (libs.get('Math')?.intrinsics?.has(method) ||
@@ -1188,17 +1204,11 @@ function lowerBody(
         if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
           fail(node, 'Invalid argument count for Math.' + method);
         if (division) {
-          // Rounding the binary64 quotient of two safe integers is exact for
-          // floor, ceil and trunc. Round needs an exact quotient, so the
-          // divisor must be a power of two. See integerQuotient in engine.ts.
+          // Rounding the binary64 quotient of two safe integers is exact.
+          // See integerQuotient in engine.ts.
           const left = expression(division.left, scope);
           const right = expression(division.right, scope);
-          const divisor = Number(ts.isNumericLiteral(division.right) ? division.right.text : NaN);
-          if (
-            left.sort === 'number' &&
-            right.sort === 'number' &&
-            (method !== 'round' || (divisor >= 1 && 2 ** Math.round(Math.log2(divisor)) === divisor))
-          ) {
+          if (left.sort === 'number' && right.sort === 'number' && exact(right.expr)) {
             const args: Expr[] = [
               { kind: 'binary', loc: location(division), op: '/', left: left.expr, right: right.expr },
             ];
@@ -1222,6 +1232,9 @@ function lowerBody(
           };
         }
         const operands = node.arguments.map((arg) => expression(arg, scope));
+        const divisor = local && quotients.get(local);
+        if (divisor && exact(divisor))
+          return { sort: 'number', expr: { kind: 'math', loc, method, args: [operands[0]!.expr], quotient: true } };
         const floating =
           method === 'fround' || operands.some((value) => value.sort === 'float64' || value.sort === 'float32');
         if (floating && !['abs', 'sign', 'min', 'max', 'fround', 'round', 'trunc', 'floor', 'ceil'].includes(method))
@@ -1765,6 +1778,7 @@ function lowerBody(
         ? declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy)
         : initial.sort;
       const expr = convert(initial, sort, d);
+      if (flags === ts.NodeFlags.Const) noteQuotient(d.name, { sort, expr });
       if (ghost) {
         inContract = false;
         const binding = checker.getSymbolAtLocation(d.name);
