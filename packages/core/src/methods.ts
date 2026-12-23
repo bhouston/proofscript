@@ -347,6 +347,9 @@ export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(n
 // accessor, unless the object has a field of the same name.
 const inherited = new Set(Object.getOwnPropertyNames(Object.prototype));
 
+// `new source.constructor()` creates an object of the class of `source`.
+const cloned = (node: ts.Expression) => ts.isPropertyAccessExpression(node) && node.name.text === 'constructor';
+
 const declareClass = 'Declare the field with a class that can be found';
 
 // Built-in containers whose length is data.
@@ -708,7 +711,7 @@ export class Methods {
           )
         : type
           ? !this.accessor(type, key) && (!ts.isNewExpression(node) || !!this.classDeclaration(type))
-          : !strict && !ts.isNewExpression(node) && !declared;
+          : !strict && !declared && (!ts.isNewExpression(node) || cloned(node.expression));
       if (!plain) throw new Error('Cannot tell whether ' + key + ' is a data field of ' + text + '. ' + declareClass);
     }
   }

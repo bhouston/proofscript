@@ -106,6 +106,12 @@ test.each([
   ['an unknown value', outer('', 'input'), unknown + 'input'],
   ['a call', outer('', 'make()'), unknown + 'make()'],
   ['a conditional value', imported + outer('', 'input ? null : new Inner()'), unknown + 'new Inner()'],
+  [
+    'the type Object and a namespace',
+    "import * as ns from './inner.js';\n" + outer('Object', 'new ns.Inner()'),
+    unknown,
+  ],
+  ['an undeclared copy', outer('', 'new input.constructor()'), unknown],
   ['a literal getter', outer('', '{ get count() { return Math.random(); } }'), unknown],
   ['a literal method', outer('Object', '{ count() { return 1; } }'), unknown],
   ['a literal function', outer('', '{ count: () => 1 }'), unknown],
@@ -164,6 +170,7 @@ test.each<[string, string, string?]>([
   ],
   ['described object', '/** @typedef {Object} Options\n * @property {number} count */\n' + outer('Options', 'input')],
   ['field that the class never mentions', 'export class Outer {' + read('this.data.count')],
+  ['copy of a declared view', outer('TypedArray', 'new input.constructor(input)', 'length')],
   ['stored array length', outer('', '[]', 'length')],
   ['declared array length', outer('number[]', '[]', 'length')],
 ])('verifies a nested read of plain data: %s', async (_, source, name) => {
