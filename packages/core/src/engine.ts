@@ -12,6 +12,7 @@ import type { Options, QueryTiming } from './verify.js';
 import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import {
+  children,
   collectionParts,
   declaredName,
   isArray,
@@ -2447,77 +2448,11 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
   const calls = new Map<string, Location>();
   function expr(e: Expr) {
     visit?.(e);
-    switch (e.kind) {
-      case 'external':
-      case 'math':
-      case 'string':
-        e.args.forEach(expr);
-        break;
-      case 'read':
-        expr(e.offset);
-        if (e.littleEndian) expr(e.littleEndian);
-        break;
-      case 'quantifier':
-        expr(e.lower);
-        expr(e.upper);
-        expr(e.body);
-        break;
-      case 'iterate':
-        expr(e.body);
-        break;
-      case 'reduce':
-        expr(e.init);
-        expr(e.body);
-        e.invariants.forEach(expr);
-        break;
-      case 'elements':
-      case 'fresh':
-      case 'push':
-        e.values.forEach(expr);
-        break;
-      case 'store':
-        expr(e.index);
-        expr(e.value);
-        break;
-      case 'has':
-        expr(e.key);
-        break;
-      case 'get':
-        expr(e.key);
-        if (e.fallback) expr(e.fallback);
-        break;
-      case 'update':
-        if (e.key) expr(e.key);
-        if (e.value) expr(e.value);
-        break;
-      case 'call':
-        calls.set(e.name, e.loc);
-        if (e.callback) calls.set(e.callback.name, e.callback.loc);
-        e.args.forEach(expr);
-        break;
-      case 'binary':
-        expr(e.left);
-        expr(e.right);
-        break;
-      case 'increase':
-      case 'unary':
-      case 'convert':
-        expr(e.operand);
-        break;
-      case 'conditional':
-        expr(e.test);
-        expr(e.yes);
-        expr(e.else);
-        break;
-      case 'binding':
-        expr(e.value);
-        if (e.check) expr(e.check.expr);
-        expr(e.body);
-        break;
-      case 'index':
-        expr(e.index);
-        break;
+    if (e.kind === 'call') {
+      calls.set(e.name, e.loc);
+      if (e.callback) calls.set(e.callback.name, e.callback.loc);
     }
+    for (const child of children(e)) expr(child);
   }
   function stmt(s: Stmt) {
     if (s.kind === 'while') {

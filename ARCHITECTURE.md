@@ -155,7 +155,7 @@ The following can be wrong without making a false proof: guessed loop invariants
 
 1. Prefer an existing IR form. A plain block, for example, becomes `if (true)` in `statement`, and `for` loops share the lowering of `while`. Such a change stays in `lowerBody` in `frontend.ts`.
 2. If the meaning is new, add a kind to `Expr` or `Stmt` in `ir.ts`, then evaluate it in `Execution.expr` or `Execution.block`. Push a query for every way it can fail at runtime.
-3. If the new kind contains other expressions, visit them in `dependencies` in `engine.ts`. That traversal finds the callees of a function. A call it misses is not checked for a verified callee, and the compiler will not warn you.
+3. For a new `Expr` kind, list the expressions inside it in `mapChildren` in `ir.ts` and in the table in [expression-tree.test.ts](tests/expression-tree.test.ts). The compiler reports a missing kind in both. A `Stmt` kind that contains expressions needs a case in `dependencies` in `engine.ts`, which finds the callees of a function. The compiler will not report an expression that either function leaves out, and a call inside it is not checked for a verified callee.
 4. Consider `predicate` in `guards.ts` and `render` in `regression.ts`. They print contracts as JavaScript and return `undefined` for kinds they do not handle.
 5. Isolated checks rewrite methods before lowering. A form supported in functions may still be rejected in `mutation.ts` or another rewriter.
 

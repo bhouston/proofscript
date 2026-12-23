@@ -1,4 +1,4 @@
-import { sourceNames, type Expr, type Fn, type Param, type Sort, type Stmt } from './ir.js';
+import { children, mapChildren, sourceNames, type Expr, type Fn, type Param, type Sort, type Stmt } from './ir.js';
 
 export type Scope = Map<string, Param['sort']>;
 
@@ -270,25 +270,10 @@ function key(e: Expr) {
   return JSON.stringify(e, (k, v) => (k === 'loc' ? undefined : typeof v === 'bigint' ? v + 'n' : v));
 }
 
-function isExpr(value: unknown): value is Expr {
-  return !!value && typeof value === 'object' && 'kind' in value && 'loc' in value;
-}
-
-export function children(e: Expr): Expr[] {
-  const direct = Object.values(e).flatMap((v) => (Array.isArray(v) ? v.filter(isExpr) : isExpr(v) ? [v] : []));
-  return e.kind === 'binding' && e.check ? [...direct, e.check.expr] : direct;
-}
-
 // Rebuild an expression bottom-up, replacing each node for which `f` returns a value.
 export function rewrite(e: Expr, f: (e: Expr) => Expr | undefined): Expr {
-  const copy: Record<string, unknown> = { ...e };
-  for (const [k, v] of Object.entries(e)) {
-    if (Array.isArray(v)) copy[k] = v.map((x) => (isExpr(x) ? rewrite(x, f) : x));
-    else if (isExpr(v)) copy[k] = rewrite(v, f);
-  }
-  if (e.kind === 'binding' && e.check) copy.check = { ...e.check, expr: rewrite(e.check.expr, f) };
+  const rebuilt = mapChildren(e, (child) => rewrite(child, f));
   // Substitute the result in a callback before turning every/some into a prefix quantifier.
-  const rebuilt = copy as Expr;
   return f(rebuilt) ?? rebuilt;
 }
 
