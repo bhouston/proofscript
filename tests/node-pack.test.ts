@@ -164,6 +164,37 @@ test('methods and floating fields give callers their documented guarantees', asy
   expect(report.verified).toHaveLength(17);
 }, 30_000);
 
+// Every boolean field, which can be true or false.
+const booleans: Record<string, string> = {
+  Readable: 'readable readableAborted readableDidRead readableEnded readableObjectMode destroyed closed',
+  Writable:
+    'writable writableEnded writableFinished writableNeedDrain writableObjectMode writableAborted destroyed closed',
+  Duplex:
+    'readable readableAborted readableDidRead readableEnded readableObjectMode writable writableEnded writableFinished ' +
+    'writableNeedDrain writableObjectMode destroyed closed allowHalfOpen',
+  ReadStream: 'readable readableAborted readableDidRead readableEnded readableObjectMode destroyed closed pending',
+  Socket:
+    'readable readableAborted readableDidRead readableEnded readableObjectMode writable writableEnded writableFinished ' +
+    'writableNeedDrain writableObjectMode destroyed closed allowHalfOpen connecting pending',
+  ServerResponse: 'headersSent sendDate strictContentLength writableEnded writableFinished',
+  WriteStream: 'isTTY',
+};
+test('boolean fields can have either value', async () => {
+  const flags = Object.entries(booleans).flatMap(([type, names]) => names.split(' ').map((name) => [type, name]));
+  const declared = [...libs].flatMap(([type, lib]) =>
+    [...lib.fields].filter(([, info]) => info.sort === 'boolean').map(([name]) => type + '.' + name),
+  );
+  expect(flags.map((f) => f.join('.')).toSorted()).toEqual(declared.toSorted());
+  const source = flags.flatMap(([type, name], i) => [
+    `function good${i}(x: ${type}): int ensures (result === 1) === x.${name}; { return x.${name} ? 1 : 0; }`,
+    `function yes${i}(x: ${type}): boolean ensures result; { return x.${name}; }`,
+    `function no${i}(x: ${type}): boolean ensures !result; { return x.${name}; }`,
+  ]);
+  const report = await verify([fixture(source.join('\n'))], pack);
+  expect(report.verified).toEqual(flags.map((_, i) => 'good' + i));
+  expect(report.diagnostics.map((d) => d.message)).toEqual(Array(2 * flags.length).fill('Postcondition failed'));
+}, 60_000);
+
 // Each claim goes one step beyond the pack.
 const strong = [
   ['o: NodeOS', 'int', 'result > 0', 'o.freemem()'],
@@ -294,7 +325,7 @@ function conforms(type: string, object: unknown) {
   for (const [field, { sort, range, refinement }] of lib.fields) {
     const value = (env['this.' + field] = members[field]!);
     const label = type + '.' + field + ' = ' + value;
-    expect(typeof value, label).toBe('number');
+    expect(typeof value, label).toBe(sort === 'boolean' ? 'boolean' : 'number');
     if (refinement === 'FiniteNumber') expect(Number.isFinite(value), label).toBe(true);
     if (sort === 'number')
       expect(Number.isSafeInteger(value) && value >= range!.min && value <= range!.max, label).toBe(true);
@@ -378,11 +409,17 @@ test('real Node objects satisfy every declaration', async () => {
   // Tests have no terminal, so only the methods are real here.
   check('WriteStream', Object.assign(Object.create(WriteStream.prototype), { columns: 80, rows: 0 }));
 
-  check('Readable', Readable.from(['a', 'b']));
+  const readable = Readable.from(['a', 'b']);
+  check('Readable', readable);
+  for await (const _ of readable) check('Readable', readable);
+  check('Readable', readable);
   const writable = new Writable({ write() {}, highWaterMark: 0 });
   writable.cork();
   writable.write('abc');
   check('Writable', writable);
+  writable.destroy();
+  check('Writable', writable);
+  for (const options of [{ readable: false }, { writable: false }]) check('Duplex', new Duplex(options as object));
   check('Duplex', new Duplex({ objectMode: true, read() {}, write() {} }));
   for (const value of [0, port]) check('SocketAddress', new SocketAddress({ port: value }));
 

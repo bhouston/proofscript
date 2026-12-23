@@ -166,6 +166,14 @@ interface HTMLCanvasElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 

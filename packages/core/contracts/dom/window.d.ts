@@ -25,6 +25,9 @@ interface Window {
   readonly screenLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly screenTop: int;
+  readonly originAgentCluster: boolean;
+  readonly isSecureContext: boolean;
+  readonly crossOriginIsolated: boolean;
   clearTimeout(id: int): void;
   clearInterval(id: int): void;
   cancelAnimationFrame(handle: uint32): void;

@@ -2231,7 +2231,7 @@ export function lower(
           } else if (library) {
             objects.set(id, library);
             for (const [field, info] of library.fields) {
-              if (info.sort !== 'number' && !numericPolicy.mixed)
+              if (info.sort.startsWith('float') && !numericPolicy.mixed)
                 fail(param, 'Floating library fields require mixed mode');
               params.push({ name: id + '.' + field, ...info });
             }

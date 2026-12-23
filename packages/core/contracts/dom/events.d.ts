@@ -10,6 +10,10 @@ interface Event {
   /** @range 3 3 */
   readonly BUBBLING_PHASE: uint32;
   readonly timeStamp: FiniteNumber;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -22,6 +26,10 @@ interface UIEvent {
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly detail: int;
   readonly timeStamp: FiniteNumber;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -52,6 +60,14 @@ interface MouseEvent {
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly detail: int;
   readonly timeStamp: FiniteNumber;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -94,6 +110,15 @@ interface PointerEvent {
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly detail: int;
   readonly timeStamp: FiniteNumber;
+  readonly isPrimary: boolean;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -132,6 +157,14 @@ interface WheelEvent {
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly detail: int;
   readonly timeStamp: FiniteNumber;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -160,6 +193,14 @@ interface DragEvent {
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly detail: int;
   readonly timeStamp: FiniteNumber;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -182,6 +223,16 @@ interface KeyboardEvent {
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly detail: int;
   readonly timeStamp: FiniteNumber;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
+  readonly repeat: boolean;
+  readonly isComposing: boolean;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -217,6 +268,11 @@ interface ProgressEvent {
   readonly loaded: FiniteNumber;
   readonly total: FiniteNumber;
   readonly timeStamp: FiniteNumber;
+  readonly lengthComputable: boolean;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -229,6 +285,11 @@ interface CloseEvent {
   /** @range 0 Uint16.MAX_VALUE */
   readonly code: uint32;
   readonly timeStamp: FiniteNumber;
+  readonly wasClean: boolean;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -241,6 +302,10 @@ interface ErrorEvent {
   readonly lineno: uint32;
   readonly colno: uint32;
   readonly timeStamp: FiniteNumber;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -252,6 +317,10 @@ interface ErrorEvent {
 interface AnimationEvent {
   readonly elapsedTime: FiniteNumber;
   readonly timeStamp: FiniteNumber;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -263,6 +332,10 @@ interface AnimationEvent {
 interface TransitionEvent {
   readonly elapsedTime: FiniteNumber;
   readonly timeStamp: FiniteNumber;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */

@@ -34,6 +34,9 @@ interface WebSocket {
 interface Response {
   /** @range 0 Uint16.MAX_VALUE */
   readonly status: uint32;
+  readonly redirected: boolean;
+  readonly ok: boolean;
+  readonly bodyUsed: boolean;
 }
 
 interface XMLHttpRequest {
@@ -53,6 +56,7 @@ interface XMLHttpRequest {
   readonly LOADING: uint32;
   /** @range 4 4 */
   readonly DONE: uint32;
+  readonly withCredentials: boolean;
 }
 
 interface EventSource {
@@ -64,6 +68,7 @@ interface EventSource {
   readonly OPEN: uint32;
   /** @range 2 2 */
   readonly CLOSED: uint32;
+  readonly withCredentials: boolean;
 }
 
 interface FileReader {
@@ -80,6 +85,8 @@ interface FileReader {
 interface RTCDataChannel {
   readonly bufferedAmount: uint32;
   readonly bufferedAmountLowThreshold: uint32;
+  readonly ordered: boolean;
+  readonly negotiated: boolean;
 }
 
 interface CountQueuingStrategy {

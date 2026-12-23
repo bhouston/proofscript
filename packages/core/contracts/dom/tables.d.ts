@@ -25,6 +25,14 @@ interface HTMLTableRowElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -56,6 +64,14 @@ interface HTMLTableCellElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -83,6 +99,14 @@ interface HTMLTableColElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -110,6 +134,15 @@ interface HTMLOListElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly reversed: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -137,5 +170,13 @@ interface HTMLLIElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }

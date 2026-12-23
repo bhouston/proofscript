@@ -78,6 +78,7 @@ interface AudioBufferSourceNode {
   readonly channelCount: uint32;
   readonly numberOfInputs: uint32;
   readonly numberOfOutputs: uint32;
+  readonly loop: boolean;
   /** @requires true */
   disconnect(): void;
 }

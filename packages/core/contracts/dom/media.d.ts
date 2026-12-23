@@ -28,6 +28,15 @@ interface HTMLImageElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly isMap: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -81,6 +90,26 @@ interface HTMLVideoElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly playsInline: boolean;
+  readonly disablePictureInPicture: boolean;
+  readonly seeking: boolean;
+  readonly paused: boolean;
+  readonly preservesPitch: boolean;
+  readonly ended: boolean;
+  readonly autoplay: boolean;
+  readonly loop: boolean;
+  readonly controls: boolean;
+  readonly muted: boolean;
+  readonly defaultMuted: boolean;
+  readonly disableRemotePlayback: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -134,6 +163,24 @@ interface HTMLMediaElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly seeking: boolean;
+  readonly paused: boolean;
+  readonly preservesPitch: boolean;
+  readonly ended: boolean;
+  readonly autoplay: boolean;
+  readonly loop: boolean;
+  readonly controls: boolean;
+  readonly muted: boolean;
+  readonly defaultMuted: boolean;
+  readonly disableRemotePlayback: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -186,6 +233,24 @@ interface HTMLAudioElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly seeking: boolean;
+  readonly paused: boolean;
+  readonly preservesPitch: boolean;
+  readonly ended: boolean;
+  readonly autoplay: boolean;
+  readonly loop: boolean;
+  readonly controls: boolean;
+  readonly muted: boolean;
+  readonly defaultMuted: boolean;
+  readonly disableRemotePlayback: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -242,18 +307,30 @@ interface HTMLTrackElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly default: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
 interface TextTrackCue {
   readonly startTime: FiniteNumber;
   readonly endTime: float64;
+  readonly pauseOnExit: boolean;
 }
 
 interface VTTCue {
   readonly size: FiniteNumber;
   readonly startTime: FiniteNumber;
   readonly endTime: float64;
+  readonly snapToLines: boolean;
+  readonly pauseOnExit: boolean;
 }
 
 interface TextTrackCueList {
@@ -278,6 +355,7 @@ interface SourceBuffer {
   readonly timestampOffset: FiniteNumber;
   readonly appendWindowStart: FiniteNumber;
   readonly appendWindowEnd: float64;
+  readonly updating: boolean;
 }
 
 interface SourceBufferList {
@@ -292,6 +370,10 @@ interface MediaRecorder {
 interface BlobEvent {
   readonly timecode: FiniteNumber;
   readonly timeStamp: FiniteNumber;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */
@@ -301,6 +383,8 @@ interface BlobEvent {
 }
 
 interface MediaStreamTrack {
+  readonly enabled: boolean;
+  readonly muted: boolean;
   /** @requires true */
   stop(): void;
 }

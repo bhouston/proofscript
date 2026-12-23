@@ -29,6 +29,24 @@ interface HTMLInputElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly defaultChecked: boolean;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly formNoValidate: boolean;
+  readonly indeterminate: boolean;
+  readonly multiple: boolean;
+  readonly readOnly: boolean;
+  readonly required: boolean;
+  readonly willValidate: boolean;
+  readonly webkitdirectory: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -65,6 +83,18 @@ interface HTMLTextAreaElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly disabled: boolean;
+  readonly readOnly: boolean;
+  readonly required: boolean;
+  readonly willValidate: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -95,6 +125,18 @@ interface HTMLSelectElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly disabled: boolean;
+  readonly multiple: boolean;
+  readonly required: boolean;
+  readonly willValidate: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -122,6 +164,17 @@ interface HTMLOptionElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly disabled: boolean;
+  readonly defaultSelected: boolean;
+  readonly selected: boolean;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -150,6 +203,14 @@ interface HTMLProgressElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 
@@ -181,6 +242,14 @@ interface HTMLMeterElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
+  readonly translate: boolean;
+  readonly inert: boolean;
+  readonly draggable: boolean;
+  readonly spellcheck: boolean;
+  readonly autocorrect: boolean;
+  readonly isContentEditable: boolean;
+  readonly autofocus: boolean;
+  readonly isConnected: boolean;
   hasPointerCapture(pointerId: int): boolean;
 }
 

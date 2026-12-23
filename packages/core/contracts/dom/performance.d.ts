@@ -78,6 +78,7 @@ interface PerformanceEventTiming {
   readonly processingEnd: FiniteNumber;
   readonly startTime: FiniteNumber;
   readonly duration: FiniteNumber;
+  readonly cancelable: boolean;
 }
 
 interface LargestContentfulPaint {

@@ -28,4 +28,12 @@ interface ReadStream {
   readonly bytesRead: NonNegativeInteger;
   readonly readableLength: NonNegativeInteger;
   readonly readableHighWaterMark: NonNegativeInteger;
+  readonly readable: boolean;
+  readonly readableAborted: boolean;
+  readonly readableDidRead: boolean;
+  readonly readableEnded: boolean;
+  readonly readableObjectMode: boolean;
+  readonly destroyed: boolean;
+  readonly closed: boolean;
+  readonly pending: boolean;
 }

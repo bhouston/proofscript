@@ -1,16 +1,23 @@
-// The numeric attributes and constants of the interfaces in the DOM pack, with their Web IDL types.
+// The numeric and boolean attributes and constants of the interfaces in the DOM pack, with their Web IDL types.
 // Generated from @webref/idl 3.88.3, which collects the IDL of each specification. Typedefs are
 // resolved, and members inherited from other interfaces and mixins are included. `=n` is a constant.
 // Several types mean that more than one specification declares the member.
 export const webIdl: Record<string, Record<string, string>> = {
-  AbstractRange: { 'unsigned long': 'startOffset endOffset' },
+  AbstractRange: {
+    boolean: 'collapsed',
+    'unsigned long': 'startOffset endOffset',
+  },
   AnalyserNode: {
     'unsigned long': 'fftSize frequencyBinCount channelCount numberOfInputs numberOfOutputs',
     double: 'smoothingTimeConstant minDecibels maxDecibels',
   },
-  AnimationEvent: { double: 'elapsedTime timeStamp' },
+  AnimationEvent: {
+    boolean: 'bubbles cancelable composed isTrusted',
+    double: 'elapsedTime timeStamp',
+  },
   AudioBuffer: { float: 'sampleRate', double: 'duration', 'unsigned long': 'length numberOfChannels' },
   AudioBufferSourceNode: {
+    boolean: 'loop',
     double: 'loopStart loopEnd',
     'unsigned long': 'channelCount numberOfInputs numberOfOutputs',
   },
@@ -28,17 +35,31 @@ export const webIdl: Record<string, Record<string, string>> = {
   AudioParam: { float: 'defaultValue minValue maxValue' },
   BaseAudioContext: { float: 'sampleRate' },
   Blob: { 'unsigned long long': 'size' },
-  BlobEvent: { double: 'timecode timeStamp' },
+  BlobEvent: {
+    boolean: 'bubbles cancelable composed isTrusted',
+    double: 'timecode timeStamp',
+  },
   ByteLengthQueuingStrategy: { 'unrestricted double': 'highWaterMark' },
   CSSRuleList: { 'unsigned long': 'length' },
   CSSStyleDeclaration: { 'unsigned long': 'length' },
   CSSUnitValue: { double: 'value' },
   CaretPosition: { 'unsigned long': 'offset' },
-  CharacterData: { 'unsigned long': 'length' },
-  CloseEvent: { 'unsigned short': 'code', double: 'timeStamp' },
+  CharacterData: {
+    boolean: 'isConnected',
+    'unsigned long': 'length',
+  },
+  CloseEvent: {
+    boolean: 'wasClean bubbles cancelable composed isTrusted',
+    'unsigned short': 'code',
+    double: 'timeStamp',
+  },
   CountQueuingStrategy: { 'unrestricted double': 'highWaterMark' },
-  DOMMatrix: { 'unrestricted double': 'a b c d e f m11 m12 m13 m14 m21 m22 m23 m24 m31 m32 m33 m34 m41 m42 m43 m44' },
+  DOMMatrix: {
+    boolean: 'is2D isIdentity',
+    'unrestricted double': 'a b c d e f m11 m12 m13 m14 m21 m22 m23 m24 m31 m32 m33 m34 m41 m42 m43 m44',
+  },
   DOMMatrixReadOnly: {
+    boolean: 'is2D isIdentity',
     'unrestricted double': 'a b c d e f m11 m12 m13 m14 m21 m22 m23 m24 m31 m32 m33 m34 m41 m42 m43 m44',
   },
   DOMPoint: { 'unrestricted double': 'x y z w' },
@@ -49,23 +70,39 @@ export const webIdl: Record<string, Record<string, string>> = {
   DOMStringList: { 'unsigned long': 'length' },
   DOMTokenList: { 'unsigned long': 'length' },
   DataTransferItemList: { 'unsigned long': 'length' },
-  DeviceMotionEvent: { double: 'interval timeStamp' },
-  Document: { 'unsigned long': 'childElementCount' },
-  DocumentFragment: { 'unsigned long': 'childElementCount' },
+  DeviceMotionEvent: {
+    boolean: 'bubbles cancelable composed isTrusted',
+    double: 'interval timeStamp',
+  },
+  Document: {
+    boolean: 'fullscreenEnabled pictureInPictureEnabled isConnected',
+    'unsigned long': 'childElementCount',
+  },
+  DocumentFragment: {
+    boolean: 'isConnected',
+    'unsigned long': 'childElementCount',
+  },
   DragEvent: {
+    boolean: 'ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     short: 'button',
     'unsigned short': 'buttons',
     long: 'clientX clientY screenX screenY detail',
     double: 'pageX pageY offsetX offsetY movementX movementY x y timeStamp',
   },
   Element: {
+    boolean: 'isConnected',
     'unsigned long': 'childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight',
   },
   EncodedAudioChunk: { 'long long': 'timestamp', 'unsigned long': 'byteLength' },
   EncodedVideoChunk: { 'long long': 'timestamp', 'unsigned long': 'byteLength' },
-  ErrorEvent: { 'unsigned long': 'lineno colno', double: 'timeStamp' },
+  ErrorEvent: {
+    boolean: 'bubbles cancelable composed isTrusted',
+    'unsigned long': 'lineno colno',
+    double: 'timeStamp',
+  },
   Event: {
+    boolean: 'bubbles cancelable composed isTrusted',
     'unsigned short': 'eventPhase',
     '=0': 'NONE',
     '=1': 'CAPTURING_PHASE',
@@ -73,12 +110,25 @@ export const webIdl: Record<string, Record<string, string>> = {
     '=3': 'BUBBLING_PHASE',
     double: 'timeStamp',
   },
-  EventSource: { 'unsigned short': 'readyState', '=0': 'CONNECTING', '=1': 'OPEN', '=2': 'CLOSED' },
+  EventSource: {
+    boolean: 'withCredentials',
+    'unsigned short': 'readyState',
+    '=0': 'CONNECTING',
+    '=1': 'OPEN',
+    '=2': 'CLOSED',
+  },
   File: { 'unsigned long long': 'size', 'long long': 'lastModified' },
   FileList: { 'unsigned long': 'length' },
   FileReader: { 'unsigned short': 'readyState', '=0': 'EMPTY', '=1': 'LOADING', '=2': 'DONE' },
-  Gamepad: { long: 'index', double: 'timestamp' },
-  GamepadButton: { double: 'value' },
+  Gamepad: {
+    boolean: 'connected',
+    long: 'index',
+    double: 'timestamp',
+  },
+  GamepadButton: {
+    boolean: 'pressed touched',
+    double: 'value',
+  },
   GeolocationCoordinates: { double: 'latitude longitude accuracy' },
   GeolocationPosition: { 'unsigned long long': 'timestamp' },
   GeolocationPositionError: {
@@ -88,6 +138,8 @@ export const webIdl: Record<string, Record<string, string>> = {
     '=3': 'TIMEOUT',
   },
   HTMLAudioElement: {
+    boolean:
+      'seeking paused preservesPitch ended autoplay loop controls muted defaultMuted disableRemotePlayback translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'volume currentTime playbackRate defaultPlaybackRate',
     'unrestricted double': 'duration',
     'unsigned short': 'readyState networkState',
@@ -100,29 +152,37 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLCanvasElement: {
+    boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'width height childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLCollection: { 'unsigned long': 'length' },
   HTMLElement: {
+    boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLFormControlsCollection: { 'unsigned long': 'length' },
   HTMLImageElement: {
+    boolean: 'isMap translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'width height naturalWidth naturalHeight childElementCount',
     long: 'x y clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLInputElement: {
+    boolean:
+      'defaultChecked checked disabled formNoValidate indeterminate multiple readOnly required willValidate webkitdirectory translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unrestricted double': 'valueAsNumber',
     long: 'maxLength minLength clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'size childElementCount',
   },
   HTMLLIElement: {
+    boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'value clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'childElementCount',
   },
   HTMLMediaElement: {
+    boolean:
+      'seeking paused preservesPitch ended autoplay loop controls muted defaultMuted disableRemotePlayback translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'volume currentTime playbackRate defaultPlaybackRate',
     'unrestricted double': 'duration',
     'unsigned short': 'readyState networkState',
@@ -135,45 +195,58 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLMeterElement: {
+    boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'value min max low high optimum',
     'unsigned long': 'childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLOListElement: {
+    boolean: 'reversed translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'start clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'childElementCount',
   },
   HTMLOptionElement: {
+    boolean:
+      'disabled defaultSelected selected translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'index clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'childElementCount',
   },
   HTMLOptionsCollection: { 'unsigned long': 'length', long: 'selectedIndex' },
   HTMLProgressElement: {
+    boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'value max position',
     'unsigned long': 'childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLSelectElement: {
+    boolean:
+      'disabled multiple required willValidate translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'length size childElementCount',
     long: 'selectedIndex clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTableCellElement: {
+    boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'cellIndex clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'colSpan rowSpan childElementCount',
   },
   HTMLTableColElement: {
+    boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'span childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTableRowElement: {
+    boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'rowIndex sectionRowIndex clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'childElementCount',
   },
   HTMLTextAreaElement: {
+    boolean:
+      'disabled readOnly required willValidate translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'cols rows textLength selectionStart selectionEnd childElementCount',
     long: 'maxLength minLength clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTrackElement: {
+    boolean: 'default translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned short': 'readyState',
     '=0': 'NONE',
     '=1': 'LOADING',
@@ -183,6 +256,8 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLVideoElement: {
+    boolean:
+      'playsInline disablePictureInPicture seeking paused preservesPitch ended autoplay loop controls muted defaultMuted disableRemotePlayback translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'width height videoWidth videoHeight childElementCount',
     'unsigned short': 'readyState networkState',
     '=0': 'HAVE_NOTHING NETWORK_EMPTY',
@@ -194,11 +269,19 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   History: { 'unsigned long': 'length' },
   IDBDatabase: { 'unsigned long long': 'version' },
-  IDBVersionChangeEvent: { 'unsigned long long': 'oldVersion', double: 'timeStamp' },
+  IDBVersionChangeEvent: {
+    boolean: 'bubbles cancelable composed isTrusted',
+    'unsigned long long': 'oldVersion',
+    double: 'timeStamp',
+  },
   ImageBitmap: { 'unsigned long': 'width height' },
   ImageData: { 'unsigned long': 'width height' },
-  IntersectionObserverEntry: { double: 'intersectionRatio time' },
+  IntersectionObserverEntry: {
+    boolean: 'isIntersecting',
+    double: 'intersectionRatio time',
+  },
   KeyboardEvent: {
+    boolean: 'ctrlKey shiftKey altKey metaKey repeat isComposing bubbles cancelable composed isTrusted',
     'unsigned long': 'location keyCode',
     '=0': 'DOM_KEY_LOCATION_STANDARD',
     '=1': 'DOM_KEY_LOCATION_LEFT',
@@ -218,14 +301,19 @@ export const webIdl: Record<string, Record<string, string>> = {
   MediaList: { 'unsigned long': 'length' },
   MediaRecorder: { 'unsigned long': 'audioBitsPerSecond videoBitsPerSecond' },
   MediaSource: { 'unrestricted double': 'duration' },
+  MediaStreamTrack: { boolean: 'enabled muted' },
   MouseEvent: {
+    boolean: 'ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     short: 'button',
     'unsigned short': 'buttons',
     long: 'clientX clientY screenX screenY detail',
     double: 'pageX pageY offsetX offsetY movementX movementY x y timeStamp',
   },
   NamedNodeMap: { 'unsigned long': 'length' },
-  Navigator: { 'unsigned long long': 'hardwareConcurrency', long: 'maxTouchPoints' },
+  Navigator: {
+    'unsigned long long': 'hardwareConcurrency',
+    long: 'maxTouchPoints',
+  },
   NodeList: { 'unsigned long': 'length' },
   OfflineAudioContext: { float: 'sampleRate' },
   OffscreenCanvas: { 'unsigned long long': 'width height' },
@@ -235,7 +323,10 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   Performance: { double: 'timeOrigin' },
   PerformanceEntry: { double: 'startTime duration' },
-  PerformanceEventTiming: { double: 'processingStart processingEnd startTime duration' },
+  PerformanceEventTiming: {
+    boolean: 'cancelable',
+    double: 'processingStart processingEnd startTime duration',
+  },
   PerformanceMark: { double: 'startTime duration' },
   PerformanceMeasure: { double: 'startTime duration' },
   PerformanceNavigationTiming: {
@@ -252,33 +343,66 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   PictureInPictureWindow: { long: 'width height' },
   PointerEvent: {
+    boolean: 'isPrimary ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     long: 'pointerId tiltX tiltY twist clientX clientY screenX screenY detail',
     double: 'width height altitudeAngle azimuthAngle pageX pageY offsetX offsetY movementX movementY x y timeStamp',
     float: 'pressure tangentialPressure',
     short: 'button',
     'unsigned short': 'buttons',
   },
-  ProgressEvent: { double: 'loaded total timeStamp' },
-  RTCDataChannel: { 'unsigned long': 'bufferedAmount bufferedAmountLowThreshold' },
+  ProgressEvent: {
+    boolean: 'lengthComputable bubbles cancelable composed isTrusted',
+    double: 'loaded total timeStamp',
+  },
+  RTCDataChannel: {
+    boolean: 'ordered negotiated',
+    'unsigned long': 'bufferedAmount bufferedAmountLowThreshold',
+  },
   RadioNodeList: { 'unsigned long': 'length' },
-  Range: { 'unsigned long': 'startOffset endOffset' },
+  Range: {
+    boolean: 'collapsed',
+    'unsigned long': 'startOffset endOffset',
+  },
   ResizeObserverSize: { 'unrestricted double': 'inlineSize blockSize' },
-  Response: { 'unsigned short': 'status' },
+  Response: {
+    boolean: 'redirected ok bodyUsed',
+    'unsigned short': 'status',
+  },
   Screen: { long: 'width height availWidth availHeight', 'unsigned long': 'colorDepth pixelDepth' },
   ScreenOrientation: { 'unsigned short': 'angle' },
-  Selection: { 'unsigned long': 'anchorOffset focusOffset rangeCount' },
-  ShadowRoot: { 'unsigned long': 'childElementCount' },
-  SourceBuffer: { double: 'timestampOffset appendWindowStart', 'unrestricted double': 'appendWindowEnd' },
+  Selection: {
+    boolean: 'isCollapsed',
+    'unsigned long': 'anchorOffset focusOffset rangeCount',
+  },
+  ShadowRoot: {
+    boolean: 'delegatesFocus serializable clonable isConnected',
+    'unsigned long': 'childElementCount',
+  },
+  SourceBuffer: {
+    boolean: 'updating',
+    double: 'timestampOffset appendWindowStart',
+    'unrestricted double': 'appendWindowEnd',
+  },
   SourceBufferList: { 'unsigned long': 'length' },
-  StaticRange: { 'unsigned long': 'startOffset endOffset' },
+  StaticRange: {
+    boolean: 'collapsed',
+    'unsigned long': 'startOffset endOffset',
+  },
   Storage: { 'unsigned long': 'length' },
   StyleSheetList: { 'unsigned long': 'length' },
-  Text: { 'unsigned long': 'length' },
+  Text: {
+    boolean: 'isConnected',
+    'unsigned long': 'length',
+  },
   TextMetrics: {
     double:
       'width actualBoundingBoxLeft actualBoundingBoxRight actualBoundingBoxAscent actualBoundingBoxDescent fontBoundingBoxAscent fontBoundingBoxDescent hangingBaseline alphabeticBaseline ideographicBaseline',
   },
-  TextTrackCue: { double: 'startTime', 'unrestricted double': 'endTime' },
+  TextTrackCue: {
+    boolean: 'pauseOnExit',
+    double: 'startTime',
+    'unrestricted double': 'endTime',
+  },
   TextTrackCueList: { 'unsigned long': 'length' },
   TextTrackList: { 'unsigned long': 'length' },
   TimeRanges: { 'unsigned long': 'length' },
@@ -288,10 +412,21 @@ export const webIdl: Record<string, Record<string, string>> = {
     float: 'radiusX radiusY rotationAngle force',
   },
   TouchList: { 'unsigned long': 'length' },
-  TransitionEvent: { double: 'elapsedTime timeStamp' },
-  UIEvent: { long: 'detail', double: 'timeStamp' },
+  TransitionEvent: {
+    boolean: 'bubbles cancelable composed isTrusted',
+    double: 'elapsedTime timeStamp',
+  },
+  UIEvent: {
+    boolean: 'bubbles cancelable composed isTrusted',
+    long: 'detail',
+    double: 'timeStamp',
+  },
   URLSearchParams: { 'unsigned long': 'size' },
-  VTTCue: { double: 'size startTime', 'unrestricted double': 'endTime' },
+  VTTCue: {
+    boolean: 'snapToLines pauseOnExit',
+    double: 'size startTime',
+    'unrestricted double': 'endTime',
+  },
   VideoDecoder: { 'unsigned long': 'decodeQueueSize' },
   VideoEncoder: { 'unsigned long': 'encodeQueueSize' },
   VideoFrame: { 'long long': 'timestamp', 'unsigned long': 'codedWidth codedHeight displayWidth displayHeight' },
@@ -306,6 +441,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     '=3': 'CLOSED',
   },
   WheelEvent: {
+    boolean: 'ctrlKey shiftKey altKey metaKey bubbles cancelable composed isTrusted',
     double: 'deltaX deltaY deltaZ pageX pageY offsetX offsetY movementX movementY x y timeStamp',
     'unsigned long': 'deltaMode',
     '=0': 'DOM_DELTA_PIXEL',
@@ -316,10 +452,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientX clientY screenX screenY detail',
   },
   Window: {
+    boolean: 'originAgentCluster isSecureContext crossOriginIsolated',
     long: 'innerWidth innerHeight outerWidth outerHeight screenX screenY screenLeft screenTop',
     'unsigned long': 'length',
   },
   XMLHttpRequest: {
+    boolean: 'withCredentials',
     'unsigned short': 'status readyState',
     'unsigned long': 'timeout',
     '=0': 'UNSENT',

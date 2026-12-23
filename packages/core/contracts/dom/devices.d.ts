@@ -2,10 +2,13 @@ interface Gamepad {
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly index: int;
   readonly timestamp: FiniteNumber;
+  readonly connected: boolean;
 }
 
 interface GamepadButton {
   readonly value: NormalizedFloat;
+  readonly pressed: boolean;
+  readonly touched: boolean;
 }
 
 interface Geolocation {
@@ -36,6 +39,10 @@ interface GeolocationPositionError {
 interface DeviceMotionEvent {
   readonly interval: FiniteNumber;
   readonly timeStamp: FiniteNumber;
+  readonly bubbles: boolean;
+  readonly cancelable: boolean;
+  readonly composed: boolean;
+  readonly isTrusted: boolean;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */

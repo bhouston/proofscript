@@ -22,17 +22,20 @@ const sources = contractFiles(pack)
   .filter((file) => !basename(file).startsWith('webg'))
   .map((file) => ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true));
 const libraries = loadLibraries(sources);
+const flag: Domain = { boolean: true, integer: false, min: 0, max: 1, nan: false };
 const fields = [...libraries].flatMap(([type, lib]) =>
   [...lib.fields].map(([name, info]) => ({ type, name, id: type + '.' + name, ...domain(info) })),
 );
 
 interface Domain {
+  boolean?: true;
   integer: boolean;
   min: number;
   max: number;
   nan: boolean;
 }
-function domain(info: { range?: { min: number; max: number }; refinement?: string }): Domain {
+function domain(info: { sort: string; range?: { min: number; max: number }; refinement?: string }): Domain {
+  if (info.sort === 'boolean') return flag;
   if (info.range) return { integer: true, ...info.range, nan: false };
   if (info.refinement === 'NormalizedFloat') return { integer: false, min: 0, max: 1, nan: false };
   if (info.refinement === 'FiniteNumber')
@@ -51,6 +54,7 @@ const idlDomains: Record<string, Domain> = {
   'unsigned long long': { integer: true, min: 0, max: Number.MAX_SAFE_INTEGER, nan: false },
   float: finite,
   double: finite,
+  boolean: flag,
   'unrestricted double': { integer: false, min: -Infinity, max: Infinity, nan: true },
 };
 
@@ -114,6 +118,7 @@ test('each field allows every value of its Web IDL type, unless the specificatio
           const wide = part.startsWith('=') ? { integer: true, min: value, max: value, nan: false } : idlDomains[part]!;
           expect(wide, id + ' ' + part).toBeDefined();
           if (part.startsWith('=')) expect(field, id).toMatchObject(wide);
+          expect(field!.boolean, id).toBe(wide.boolean);
           // An integer model of a fractional attribute would be wrong.
           if (!wide.integer) expect(field!.integer, id).toBe(false);
           if (field!.min > wide.min || field!.max < wide.max || (wide.nan && !field!.nan)) tight.push(id);
@@ -130,8 +135,10 @@ test('fields, constants and methods agree with the DOM types of TypeScript', () 
   const lines: string[] = [];
   let count = 0;
   for (const [type, lib] of libraries) {
-    for (const { name, min, max, integer } of fields.filter((f) => f.type === type))
-      lines.push(`export const v${count++} = (x: ${type}): ${integer && min === max ? min : 'number'} => x.${name};`);
+    for (const { name, min, max, integer, boolean } of fields.filter((f) => f.type === type)) {
+      const result = boolean ? 'boolean' : integer && min === max ? min : 'number';
+      lines.push(`export const v${count++} = (x: ${type}): ${result} => x.${name};`);
+    }
     for (const [name, spec] of lib.external) {
       const args = spec.params.map((p) => (p.sort === 'boolean' ? 'true' : '1'));
       const result = spec.sort === 'void' || spec.sort === 'boolean' ? spec.sort : 'number';
@@ -153,7 +160,8 @@ test('fields, constants and methods agree with the DOM types of TypeScript', () 
 });
 
 // The strongest claim the declared domain supports, and one that is slightly too strong.
-function claims({ integer, min, max, nan }: Domain, x: string) {
+function claims({ boolean, integer, min, max, nan }: Domain, x: string) {
+  if (boolean) return [`${x} === true || ${x} === false`, x];
   if (nan) return [`${x} === ${x} || !(${x} >= 0)`, `Number.isFinite(${x})`];
   if (integer) return [`${min} <= ${x} && ${x} <= ${max}`, min === max ? `${x} !== ${min}` : `${x} < ${max}`];
   if (max === 1) return [`0 <= ${x} && ${x} <= 1`, `${x} < 1`];
@@ -269,7 +277,8 @@ test('contracts hold for the classes that Node implements', () => {
         // Node defines the constants on the constructor only.
         const value = (object[field.name] ?? (object.constructor as never)[field.name]) as number;
         checked.push(field.id);
-        expect(typeof value, field.id).toBe('number');
+        expect(typeof value, field.id).toBe(field.boolean ? 'boolean' : 'number');
+        if (field.boolean) continue;
         if (field.integer) expect(Number.isSafeInteger(value), field.id).toBe(true);
         if (Number.isNaN(value)) expect(field.nan, field.id).toBe(true);
         else expect(field.min <= value && value <= field.max, field.id + ' ' + value).toBe(true);
@@ -315,6 +324,39 @@ test('checks typical handlers, and finds the missing guards', async () => {
     'Postcondition failed',
     'Postcondition failed',
   ]);
+});
+
+test('boolean fields have either value, and those that can change during a call are left out', async () => {
+  const report = await check(`
+    export function counts(input: HTMLInputElement): int
+      ensures (result === 1) === (input.checked && !input.disabled);
+    { return input.checked && !input.disabled ? 1 : 0; }
+    export function kept(event: KeyboardEvent): boolean
+      ensures result === event.ctrlKey;
+    { const before = event.ctrlKey; event.preventDefault(); return before && event.ctrlKey; }
+    function enabled(input: HTMLInputElement): boolean ensures result; { return !input.disabled; }
+    function same(a: HTMLInputElement, b: HTMLInputElement): boolean ensures result; { return a.checked === b.checked; }
+    function distinct(a: HTMLInputElement, b: HTMLInputElement): boolean ensures result; { return a.checked !== b.checked; }
+    function stale(event: Event): boolean ensures result;
+    { const before = event.defaultPrevented; event.preventDefault(); return before === event.defaultPrevented; }
+    function smooth(ctx: CanvasRenderingContext2D): boolean ensures result;
+    { const before = ctx.imageSmoothingEnabled; ctx.restore(); return before === ctx.imageSmoothingEnabled; }
+  `);
+  expect(report.verified).toEqual(['counts', 'kept']);
+  expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
+    ...Array(2).fill('Expected a declared library field'),
+    ...Array(3).fill('Postcondition failed'),
+  ]);
+  // Neither the Web IDL type nor the specification makes these stable booleans.
+  const omitted = [
+    ['HTMLElement', 'hidden'],
+    ['HTMLImageElement', 'complete'],
+    ['Event', 'cancelBubble'],
+    ['Event', 'returnValue'],
+    ['Navigator', 'onLine'],
+    ['Window', 'closed'],
+  ];
+  for (const [type, field] of omitted) expect(libraries.get(type!)!.fields.has(field!), field).toBe(false);
 });
 
 test('the textarea example runs on structural inputs', async () => {

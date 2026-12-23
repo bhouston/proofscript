@@ -152,6 +152,7 @@ interface Sensor {
 ```
 
 - Use `int`, `NonNegativeInteger`, `uint8` or `uint32` for safe integer fields, indexed element results and integer reads. A narrower inclusive `@range min max` must fit the declared type. A plain `number` field or read still needs an explicit range. Use `readonly [index: number]: uint8` for byte elements with a nonnegative `length`, or specify `@elements min max` on the interface.
+- A `readonly` field of type `boolean` takes no tags. It can have either value.
 - In mixed mode, floating fields can use `float64`, `float32`, `FiniteNumber` or `NormalizedFloat`. The verifier assumes these domains on entry. Annotations never round, wrap or clamp values.
 - A reader also needs a nonnegative `length` field and a method with one
   required numeric offset and a numeric result. Put `@reads width` and any additional range on separate JSDoc lines as in [the Node pack](node/index.d.ts).
@@ -205,7 +206,8 @@ The verifier reports a counterexample when it finds one.
   Store it in a local to reuse it or check an assertion about it. A `void`
   entry point can have preconditions and early returns.
 - Use mixed mode for calls with both integer and floating types. In pack declarations plain `number` retains safe integer semantics unless a static method uses the legacy `@float64` tag. Mode-dependent `@intrinsic` declarations keep `number`. See the [ES pack](es/index.d.ts) for examples.
-- Calls must preserve every modeled field and byte, including through aliases.
+- Calls must preserve every modeled field and byte of every object, including through aliases.
+  Leave out a field that a method in the pack changes, such as `Event.defaultPrevented`.
   Effects outside this model, such as recording GPU commands, are allowed.
   A method's declared return type and postconditions must hold for every
   permitted input. Inconsistent guarantees can invalidate later proofs.

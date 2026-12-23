@@ -2,6 +2,7 @@
 interface IntersectionObserverEntry {
   readonly intersectionRatio: FiniteNumber;
   readonly time: FiniteNumber;
+  readonly isIntersecting: boolean;
 }
 
 interface ResizeObserverSize {

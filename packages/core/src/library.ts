@@ -24,7 +24,7 @@ export interface Library {
   file: string;
   elements?: Range;
   intrinsics?: Set<string>;
-  fields: Map<string, { sort: 'number' | 'float64' | 'float32'; range?: Range; refinement?: string }>;
+  fields: Map<string, { sort: 'number' | 'float64' | 'float32' | 'boolean'; range?: Range; refinement?: string }>;
   methods: Map<string, ReadMethod>;
   external: Map<string, ExternalMethod>;
 }
@@ -298,19 +298,20 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
           continue;
         }
         const alias = packType(member.type);
-        const sort = numericSort(alias);
-        if (sort === 'float32' || sort === 'float64') {
+        const flag = ts.isPropertySignature(member) && member.type?.kind === ts.SyntaxKind.BooleanKeyword;
+        const sort = flag ? 'boolean' : numericSort(alias);
+        if (sort && sort !== 'number') {
           if (
             !ts.isPropertySignature(member) ||
             tags.length ||
             !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
           )
-            reject(member, 'Expected readonly floating field without range tags');
-          lib.fields.set(key, { sort, refinement: alias });
+            reject(member, `Expected readonly ${flag ? 'boolean' : 'floating'} field without range tags`);
+          lib.fields.set(key, { sort, ...(alias && { refinement: alias }) });
           continue;
         }
         if (!alias && member.type?.kind !== ts.SyntaxKind.NumberKeyword)
-          reject(member, 'Expected a numeric field or read method');
+          reject(member, 'Expected a numeric or boolean field, or a read method');
         const domain = integerDomain(alias);
         const rangeTag = tags.find((tag) => tag.tagName.text === 'range');
         const range = rangeTag?.comment;
