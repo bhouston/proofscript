@@ -39,7 +39,7 @@ const intrinsics = new Set(
 
 // A name introduced for code: a variable, parameter, import, function, class,
 // enum or namespace. Property names, labels and types introduce none.
-function bindingName(node: ts.Identifier) {
+export function bindingName(node: ts.Identifier) {
   const parent = node.parent;
   return (
     (ts.isVariableDeclaration(parent) ||

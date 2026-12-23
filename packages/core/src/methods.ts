@@ -1,5 +1,6 @@
 import { jsdocNumericName, lostSignature, rejectLostType } from './jsdoc-numeric.js';
 import {
+  bindingName,
   mayWrite,
   memberKey,
   moduleWrites,
@@ -189,6 +190,74 @@ function storedValues(cls: ts.ClassDeclaration, key: string) {
   return values;
 }
 
+// Where a file may state the type of a field: a class field, an assignment, a
+// bare `this.key;` or an entry of a property list. `object` holds the field.
+type TypedPlace = { node: ts.Node; object: ts.Expression | ts.ClassLikeDeclaration };
+const typedPlaces = new WeakMap<ts.SourceFile, Map<string, TypedPlace[]>>();
+
+function placesOf(file: ts.SourceFile) {
+  const cached = typedPlaces.get(file);
+  if (cached) return cached;
+  const places = new Map<string, TypedPlace[]>();
+  typedPlaces.set(file, places);
+  const add = (name: string | undefined, node: ts.Node, object: TypedPlace['object']) => {
+    if (name !== undefined) places.set(name, [...(places.get(name) ?? []), { node, object }]);
+  };
+  const access = (target: ts.Expression) => {
+    const node = unwrapped(target);
+    if (ts.isPropertyAccessExpression(node)) add(node.name.text, target, node.expression);
+    else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
+      add(node.argumentExpression.text, target, node.expression);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyDeclaration(node) && !isStaticMember(node)) add(memberKey(node.name), node, node.parent);
+    if (modifies(node)) access(node.left);
+    if (ts.isExpressionStatement(node)) access(node.expression);
+    const call = ts.isCallExpression(node) && /^(?:Object|Reflect)\.(\w+)$/.exec(node.expression.getText())?.[1];
+    if (ts.isCallExpression(node) && call) {
+      const [object, ...rest] = node.arguments;
+      if (call === 'defineProperty' && rest[0] && ts.isStringLiteralLike(rest[0])) add(rest[0].text, node, object!);
+      if (call === 'defineProperties' || call === 'assign')
+        for (const list of rest.filter(ts.isObjectLiteralExpression))
+          for (const p of list.properties) if (p.name) add(memberKey(p.name), p, object!);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return places;
+}
+
+// The type that a comment gives the field at a place. The comment may precede
+// any expression that starts there, or the whole statement.
+function placeType(node: ts.Node): ts.TypeNode | undefined {
+  const { parent } = node;
+  // The comment before these is attached to the parent.
+  const inner = ts.isExpressionStatement(parent) || (modifies(parent) && parent.left === node);
+  const type = inner ? ts.getJSDocType(node) : declaredType(node);
+  if (type) return type;
+  if (inner || modifies(parent) || ts.isParenthesizedExpression(parent)) return placeType(parent);
+}
+
+// The members of a union, and the element type of an array type.
+function unionMembers(type: ts.TypeNode): (ts.TypeNode | 'null')[] {
+  if (ts.isParenthesizedTypeNode(type)) return unionMembers(type.type);
+  if (ts.isUnionTypeNode(type)) return type.types.flatMap(unionMembers);
+  if (ts.isJSDocNullableType(type)) return [...unionMembers(type.type), 'null'];
+  return [type.getText() === 'null' ? 'null' : type];
+}
+
+function elementType(type: ts.TypeNode) {
+  if (ts.isArrayTypeNode(type)) return type.elementType;
+  if (ts.isTypeReferenceNode(type) && type.typeName.getText() === 'Array') return type.typeArguments?.[0];
+}
+
+// Any assignment, including one that computes the stored value, such as `+=`.
+function modifies(node: ts.Node): node is ts.BinaryExpression {
+  if (!ts.isBinaryExpression(node)) return false;
+  const { kind } = node.operatorToken;
+  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+}
+
 function assigns(node: ts.Node): node is ts.BinaryExpression {
   return ts.isBinaryExpression(node) && storing.has(node.operatorToken.getText());
 }
@@ -317,6 +386,17 @@ function importedName(file: ts.SourceFile, name: string) {
         name: (binding.propertyName ?? binding.name).text,
       };
   }
+}
+
+// Whether a name denotes a global or a member of a package wherever the file uses it.
+function foreignName(file: ts.SourceFile, name: string) {
+  const local = (node: ts.Node): boolean =>
+    ts.isImportDeclaration(node) &&
+    ts.isStringLiteral(node.moduleSpecifier) &&
+    !node.moduleSpecifier.text.startsWith('.')
+      ? false
+      : (ts.isIdentifier(node) && node.text === name && bindingName(node)) || !!ts.forEachChild(node, local);
+  return !local(file);
 }
 
 // The one declaration that a module exports under a name, or by default.
@@ -518,6 +598,11 @@ export class Methods {
     this.tokens.set(cls, fields);
     const base = this.base(cls);
     for (const field of (base && this.stringFields(base)) ?? []) fields.add(field);
+    // Reading a field whose types disagree is an error, so it is no string either.
+    for (const field of fields) {
+      const declared = this.lineage(cls).map((c) => this.ownTypeNode(c, field));
+      if (this.disagreement(cls, field, declared.find(Boolean))) fields.delete(field);
+    }
     return fields;
   }
 
@@ -1030,14 +1115,85 @@ export class Methods {
     return !!value && ts.isArrayLiteralExpression(value);
   }
 
-  // The declared type of a field. It holds for every class derived from the one
-  // that declares it, also where a derived class assigns the field without a type.
+  // The declared type of a field. It must cover every other type that the
+  // checked code gives the field, since the field may hold any of them.
   fieldTypeNode(type: ClassRef, key: string): ts.TypeNode | undefined {
+    const cls = this.classDeclaration(type);
+    if (!cls) return;
+    const declared = this.initialTypeNode(type, key);
+    const problem = this.disagreement(cls, key, declared);
+    if (problem) throw new Error(problem);
+    return declared;
+  }
+
+  private disagreement(cls: ts.ClassDeclaration, key: string, declared: ts.TypeNode | undefined) {
+    for (const file of new Set([...this.lineage(cls).map((c) => c.getSourceFile()), ...this.roots]))
+      for (const { node, object } of placesOf(file).get(key) ?? []) {
+        const type = this.mayHold(object, cls) ? placeType(node) : undefined;
+        if (!type) continue;
+        if (declared && !this.covers(declared, type))
+          return `Field ${key} is declared as ${declared.getText()} and also as ${type.getText()}. Declare one type`;
+        // A plain number is what a field without a type holds.
+        if (!declared && type.kind !== ts.SyntaxKind.NumberKeyword)
+          return (
+            `Field ${key} is declared as ${type.getText()} outside the top level of the constructor of its class. ` +
+            'Declare the type there or on a class field'
+          );
+      }
+  }
+
+  // Whether an object may be an instance of `cls` or share its fields. A class
+  // stands for its instances.
+  private mayHold(object: TypedPlace['object'], cls: ts.ClassDeclaration) {
+    const owner = ts.isClassLike(object) ? object : instanceClass(object);
+    if (!owner) return true;
+    const member = ts.isClassLike(object) ? undefined : ts.findAncestor(object, ts.isClassElement);
+    if (member && (isStaticMember(member) || ts.isClassStaticBlockDeclaration(member))) return false;
+    return this.lineage(cls).includes(owner) || this.mayDerive(owner, cls);
+  }
+
+  private mayDerive(from: ts.ClassLikeDeclaration, cls: ts.ClassDeclaration) {
+    const classes = this.lineage(from);
+    if (classes.includes(cls)) return true;
+    const last = classes.at(-1)!;
+    const base = last.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+    // A parameter or a local alias may denote this class. A global or a class of a package does not.
+    let root = base;
+    while (root && ts.isPropertyAccessExpression(root)) root = root.expression;
+    return !!root && !(ts.isIdentifier(root) && foreignName(last.getSourceFile(), root.text));
+  }
+
+  // A class and those of its base classes that can be found, most derived first.
+  private lineage(cls: ts.ClassLikeDeclaration) {
+    const classes: ts.ClassLikeDeclaration[] = [cls];
+    for (;;) {
+      const base = this.base(classes.at(-1)!);
+      const next = base && this.classDeclaration(base);
+      if (!next || classes.includes(next)) return classes;
+      classes.push(next);
+    }
+  }
+
+  // Whether every value of `type` is also a value of `declared`.
+  private covers(declared: ts.TypeNode, type: ts.TypeNode): boolean {
+    const same = (a: ts.TypeNode | 'null', b: ts.TypeNode | 'null'): boolean => {
+      if (a === 'null' || b === 'null') return a === b;
+      const [x, y] = [elementType(a), elementType(b)];
+      return x && y ? this.covers(x, y) && this.covers(y, x) : this.sameDeclaredType(a, b);
+    };
+    const members = unionMembers(declared);
+    return unionMembers(type).every((t) => members.some((d) => same(d, t)));
+  }
+
+  // The type that a class field or the top level of a constructor declares. It
+  // holds for every class derived from the one that declares it, also where a
+  // derived class assigns the field without a type.
+  private initialTypeNode(type: ClassRef, key: string): ts.TypeNode | undefined {
     const cls = this.classDeclaration(type);
     if (!cls) return;
     const own = this.ownTypeNode(cls, key);
     const base = this.base(cls);
-    const inherited = base && this.fieldTypeNode(base, key);
+    const inherited = base && this.initialTypeNode(base, key);
     if (own && inherited && !this.sameDeclaredType(own, inherited))
       throw new Error(
         `Field ${key} is declared as ${own.getText()} in ${type.name} and as ${inherited.getText()} in a base class. ` +
@@ -1053,7 +1209,7 @@ export class Methods {
     return spelling(a) === spelling(b);
   }
 
-  private ownTypeNode(cls: ts.ClassDeclaration, key: string): ts.TypeNode | undefined {
+  private ownTypeNode(cls: ts.ClassLikeDeclaration, key: string): ts.TypeNode | undefined {
     for (const m of cls.members) {
       if (ts.isPropertyDeclaration(m) && !isStaticMember(m) && memberKey(m.name) === key) {
         const type = declaredType(m);
