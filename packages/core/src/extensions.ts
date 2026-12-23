@@ -6,3 +6,5 @@ export const implementationFile = (path: string) => typescriptFile.test(path) ||
 
 /** The JavaScript file that TypeScript writes for a source file. */
 export const compiledPath = (path: string) => path.replace(typescriptFile, (extension) => extension.replace('t', 'j'));
+
+export const extensionOf = (path: string) => /\.\w+$/.exec(path)?.[0];

@@ -1,8 +1,9 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import { mayWrite, memberKey, moduleWrites, returnsOnly } from './module-writes.js';
 import { declaredType, stringFields } from './string-tokens.js';
+import { extensionOf } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
-import { dirname, extname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 
 // Dispatch in isolated mode is static. A class is identified by its declaration,
@@ -456,7 +457,7 @@ export class Methods {
     if (!cls && /^\w+$/.test(type.name)) {
       // A JSDoc-only type can name a class in a sibling module.
       const { fileName } = type.file;
-      const path = [extname(fileName), '.js', '.mjs', '.cjs']
+      const path = [extensionOf(fileName), '.js', '.mjs', '.cjs']
         .map((extension) => resolve(dirname(fileName), type.name + extension))
         .find(ts.sys.fileExists);
       if (path) cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);

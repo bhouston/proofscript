@@ -1,9 +1,9 @@
-import { dirname, extname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { markers } from './emit.js';
-import { declarationFile, javascriptFile, typescriptFile } from './extensions.js';
+import { declarationFile, extensionOf, javascriptFile, typescriptFile } from './extensions.js';
 import { annotate } from './jsdoc.js';
 import { globalTypes, knownNumericType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
@@ -314,7 +314,7 @@ export function aliasProblem(
       ? `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`
       : 'Only @rattlescript/core and relative imports or path aliases of source files are supported';
   const stem = target.replace(/\.\w+$/, '');
-  const exact = typescriptFile.test(name) && extname(name) === extname(target);
+  const exact = typescriptFile.test(name) && extensionOf(name) === extensionOf(target);
   const rival = ['.js', '.ts', '.mjs', '.cjs', '.jsx', '.tsx', '.mts', '.cts']
     .map((extension) => stem + extension)
     .find((path) => path !== target && !exact && host.fileExists(path));
