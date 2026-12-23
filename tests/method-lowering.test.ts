@@ -1,0 +1,736 @@
+// The prototype in packages/core/src/method-lowering.ts, which no user can reach yet.
+import ts from 'typescript';
+import { describe, expect, test } from 'vitest';
+import { solve } from '../packages/core/src/engine.js';
+import type { Expr, Fn, Stmt } from '../packages/core/src/ir.js';
+import { lowerMethod } from '../packages/core/src/method-lowering.js';
+
+async function check(source: string, name: string) {
+  const file = ts.createSourceFile('model.js', source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+  const { verified, diagnostics } = await solve(lowerMethod(file, name), { isolated: true });
+  expect(verified).toEqual(diagnostics.length ? [] : [name]);
+  return diagnostics[0];
+}
+
+const point = (contract: string, body: string, returns = 'Point') => `class Point {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+  /**
+   * @param {Point} p
+   * @return {Point}
+   * @requires p !== this
+   */
+  copyFrom(p) {
+    this.x = p.x;
+    this.y = p.y;
+    return this;
+  }
+  /**
+   * @param {Point} a
+   * @param {Point} b
+   * @return {${returns}}
+   * ${contract.split('\n').join('\n   * ')}
+   */
+  change(a, b) {
+    ${body}
+  }
+}`;
+
+describe('two parameters that can be aliases', () => {
+  const sum = '@ensures result === this\n@ensures Object.is(this.x, old(a.x) + old(b.x))';
+  const swap = '@ensures Object.is(this.x, old(a.y))\n@ensures Object.is(this.y, old(a.x))';
+  const larger = '@requires a !== b\n@ensures Object.is(a.x, old(b.x))\n@ensures Object.is(b.x, old(b.x))';
+
+  test.each([
+    ['a single write', sum, 'this.x = a.x + b.x; return this;'],
+    ['a swap with a local', swap, 'const x = a.x; this.x = a.y; this.y = x; return this;'],
+    ['a write to a parameter', larger, 'a.x = b.x; return this;'],
+    ['a write in a branch', sum, 'if (a.x > 0) { this.x = a.x + b.x; return this; } this.x = a.x + b.x; return this;'],
+    [
+      'a merge of two branches',
+      '@requires a !== this\n@ensures Object.is(a.x, old(a.x))',
+      'if (a.y > 0) this.x = 1; else this.x = 2; return this;',
+    ],
+    ['a called method', '@requires a !== this\n@ensures Object.is(this.y, old(a.y))', 'return this.copyFrom(a);'],
+  ])('verifies %s', async (_, contract, body) => {
+    expect(await check(point(contract, body), 'Point.change')).toBeUndefined();
+  });
+
+  test.each([
+    ['a read after the write', sum, 'this.x = a.x; this.x += b.x; return this;', { 'alias.this.b': 'true' }],
+    ['a swap through the receiver', swap, 'this.x = a.y; this.y = a.x; return this;', { 'alias.this.a': 'true' }],
+    ['the wrong result', sum, 'this.x = a.x + b.x; return a;', {}],
+    [
+      'a value without old',
+      '@ensures Object.is(this.x, a.x + 1)',
+      'this.x = a.x + 1; return this;',
+      { 'alias.this.a': 'true' },
+    ],
+    [
+      'a write in one branch',
+      '@ensures Object.is(a.x, old(a.x))',
+      'if (a.y > 0) this.x = 1; return this;',
+      { 'alias.this.a': 'true' },
+    ],
+    [
+      'the write of a called method',
+      '@requires a !== this\n@ensures Object.is(b.y, old(b.y))',
+      'return this.copyFrom(a);',
+      { 'alias.this.b': 'true' },
+    ],
+  ])('rejects %s', async (_, contract, body, aliases) => {
+    const failure = await check(point(contract, body), 'Point.change');
+    expect(failure).toMatchObject({ file: 'model.js', message: 'Postcondition failed' });
+    expect(failure!.counterexample).toMatchObject(aliases);
+  });
+
+  test('a call must meet the precondition of the method', async () => {
+    const failure = await check(point('@ensures result === this', 'return this.copyFrom(a);'), 'Point.change');
+    expect(failure).toMatchObject({ line: 23, message: 'Precondition failed calling Point.copyFrom' });
+  });
+});
+
+const holder = (contract: string, body = 'this.n = 1; return this;', type = 'Attr') => `
+class Leaf {
+  constructor() {
+    this.v = 0;
+  }
+}
+class Attr {
+  constructor() {
+    /** @type {Leaf} */
+    this.g = new Leaf();
+  }
+}
+class Holder {
+  constructor() {
+    /** @type {${type}} */
+    this.f = new Attr();
+    this.n = 0;
+  }
+  /**
+   * @param {Holder} third
+   * @param {Attr} a
+   * @returns {Holder}
+   * @ensures ${contract}
+   */
+  touch(third, a) {
+    ${body}
+  }
+}`;
+
+describe('a reference field', () => {
+  test.each([
+    // Nothing compares third.f. See issue 410.
+    ['equal owners', 'this !== third || this.f !== a || third.f.g === a.g', undefined],
+    ['the stored object', 'this.f === a && old(this.f) !== this.f || old(this.f) === a', 'this.f = a; return this;'],
+    ['the field through an alias', 'this !== third || third.f.g === a.g', 'this.f = a; return this;'],
+    ['the old object', 'Object.is(old(this.f).g.v, old(this.f.g.v))', 'this.f = a; return this;'],
+    [
+      'a write to a nested object',
+      'Object.is(third.f.g.v, this.f.g === third.f.g ? 7 : old(third.f.g.v))',
+      'this.f.g.v = 7; return this;',
+    ],
+  ])('verifies %s', async (_, contract, body) => {
+    expect(await check(holder(contract, body), 'Holder.touch')).toBeUndefined();
+  });
+
+  test.each([
+    ['unrelated owners', 'this !== third || third.f.g === a.g', undefined],
+    ['a possible alias', 'third.f === old(third.f)', 'this.f = a; return this;'],
+    ['a nested alias', 'Object.is(third.f.g.v, old(third.f.g.v))', 'this.f.g.v = 7; return this;'],
+  ])('rejects %s', async (_, contract, body) => {
+    expect(await check(holder(contract, body), 'Holder.touch')).toMatchObject({
+      message: 'Postcondition failed',
+    });
+  });
+
+  test('a field that can be null needs a check', async () => {
+    const contract = 'this.f === null || Object.is(this.f.g.v, 1)';
+    const guarded = 'if (this.f !== null) this.f.g.v = 1; return this;';
+    expect(await check(holder(contract, guarded, 'Attr|null'), 'Holder.touch')).toBeUndefined();
+    const plain = holder(contract, 'this.f.g.v = 1; return this;', 'Attr|null');
+    expect(await check(plain, 'Holder.touch')).toMatchObject({ message: 'The object can be null' });
+    const cleared = holder('this !== third || third.f === null', 'this.f = null; return this;', 'Attr|null');
+    expect(await check(cleared, 'Holder.touch')).toBeUndefined();
+  });
+});
+
+test('a numeric field type holds at entry and for each write', async () => {
+  const source = (value: string) => `class Pixel {
+  constructor() {
+    /** @type {uint8} */
+    this.r = 0;
+  }
+  /**
+   * @param {Pixel} p
+   * @return {Pixel}
+   * @ensures this.r <= 255
+   */
+  set(p) {
+    this.r = ${value};
+    return this;
+  }
+}`;
+  expect(await check(source('p.r'), 'Pixel.set')).toBeUndefined();
+  expect(await check(source('p.r + 1'), 'Pixel.set')).toMatchObject({
+    line: 12,
+    message: 'Type invariant failed: uint8',
+  });
+});
+
+// Every value is copied and never computed, so few objects suffice to refute a
+// wrong contract, and running each program on all small heaps decides it.
+describe('agreement with execution on every heap of four objects', () => {
+  type Item = { x: number; next: Item };
+  let seed = 422;
+  const pick = <T>(items: readonly T[]) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return items[(seed >>> 8) % items.length]!;
+  };
+  const roots = ['this', 'a', 'b'];
+  const object = () => pick(roots) + pick(['', '', '.next', '.next.next']);
+  const programs = Array.from({ length: 40 }, () => {
+    const statement = () =>
+      pick([true, false]) ? `${object()}.x = ${object()}.x;` : `${object()}.next = ${object()};`;
+    const body = [
+      statement(),
+      pick([true, false])
+        ? `if (${object()} ${pick(['===', '!=='])} ${object()}) { ${statement()} ${pick(['', 'return;'])} } else { ${statement()} }`
+        : statement(),
+      pick(['', statement()]),
+    ].join(' ');
+    const guard = pick(['', `${object()} === ${object()} || `, `${object()} !== ${object()} || `]);
+    const field = pick(['.x', '.next']);
+    const different = `${object()} !== ${object()} && ${object()} !== ${object()}`;
+    const requires = pick([
+      'true',
+      different,
+      different + ` && ${object()} !== ${object()}`,
+      `${object()} === ${object()}`,
+    ]);
+    const owner = object();
+    const [left, right] = [owner + field, `old(${pick([owner, owner, object()])}${field})`];
+    const goal = field === '.x' ? `Object.is(${left}, ${right})` : `${left} === ${right}`;
+    return { requires, ensures: guard + goal, body };
+  });
+
+  function holds({ requires, ensures, body }: (typeof programs)[number]) {
+    // The method and its contract with entry values read before the body runs.
+    const old = /old\(([^)]*)\)/.exec(ensures)![1];
+    const run = new Function(
+      'a',
+      'b',
+      `if (!(${requires})) return true; const entry = ${old}; (() => { ${body} })(); return ${ensures.replace(/old\([^)]*\)/, 'entry')};`,
+    );
+    const count = 4;
+    for (let code = 0; code < count ** (count + 3); code++) {
+      const digit = (i: number) => Math.floor(code / count ** i) % count;
+      const items = Array.from({ length: count }, (_, x) => ({ x }) as Item);
+      for (const [i, item] of items.entries()) item.next = items[digit(i)]!;
+      if (!run.call(items[digit(count)], items[digit(count + 1)], items[digit(count + 2)])) return false;
+    }
+    return true;
+  }
+
+  test('programs verify exactly when they hold', async () => {
+    const outcomes = new Set<boolean>();
+    for (const program of programs) {
+      const source = `class Item {
+  constructor() {
+    this.x = 0;
+    /** @type {Item} */
+    this.next = this;
+  }
+  /**
+   * @param {Item} a
+   * @param {Item} b
+   * @return {void}
+   * @requires ${program.requires}
+   * @ensures ${program.ensures}
+   */
+  run(a, b) {
+    ${program.body}
+  }
+}`;
+      const expected = holds(program);
+      outcomes.add(expected);
+      const failure = await check(source, 'Item.run');
+      // No input meets some of the preconditions.
+      const vacuous = failure?.message === 'Unsatisfiable preconditions';
+      expect({ source, verified: !failure || vacuous }).toEqual({ source, verified: expected });
+    }
+    expect(outcomes.size).toBe(2);
+  });
+});
+
+const pair = (contract: string, body: string, params = '@param {number} k\n@param {Pair} other') => `class Pair {
+  constructor() {
+    this.elements = [1, 2];
+    this.scale = 1;
+    /** @type {boolean} */
+    this.on = true;
+    /** @type {Pair|null} */
+    this.link = null;
+    /** @type {string} */
+    this.name = '';
+  }
+  /**
+   * @return {number}
+   */
+  get size() {
+    return 2;
+  }
+  /**
+   * @param {number} s
+   * @return {void}
+   */
+  rescale(s) {
+    this.scale = s;
+  }
+  /**
+   * @param {number} s
+   * @return {void}
+   */
+  raise(s) {
+    if (!(s > this.scale)) return;
+    this.scale = s;
+  }
+  /**
+   * ${params.split('\n').join('\n   * ')}
+   * @return {Pair}
+   * @requires this.elements.length === 2
+   * ${contract.split('\n').join('\n   * ')}
+   */
+  change(${[...params.matchAll(/(\w+)$/gm)].map(([, name]) => name).join(', ')}) {
+    ${body}
+  }
+}`;
+
+describe('locals, array elements and snapshots', () => {
+  const swapped =
+    '@snapshot first = old(this.elements[0]);\n@ensures Object.is(this.elements[1], first)\n@ensures Object.is(this.elements[0], old(this.elements[1]))';
+  const own = '@requires other !== this && other.elements !== this.elements\n@requires other.elements.length === 2';
+  test.each([
+    [
+      'a swap of elements',
+      swapped,
+      'const e = this.elements; const x = e[0]; e[0] = e[1]; e[1] = x; return this;',
+      'const e = this.elements; e[0] = e[1]; e[1] = e[0]; return this;',
+    ],
+    [
+      'elements of another array',
+      own + '\n@ensures Object.is(other.elements[0], old(other.elements[0]))',
+      'this.elements[0] = other.elements[0]; return this;',
+      'other.elements[0] = this.elements[0]; return this;',
+    ],
+    [
+      'a let local',
+      '@requires k > 0\n@ensures this.scale === (k)',
+      'let s = 0; if (k > 0) s += k; this.scale = s; return this;',
+      'let s = 0; if (k < 0) { s = k; } this.scale = s; return this;',
+    ],
+    [
+      'calls of Math and Number',
+      '@requires Number.isFinite(k) && !(k === Infinity || Number.isNaN(NaN) === false)\n@ensures this.scale >= 0 && this.scale <= Math.PI',
+      'this.scale = Math.min(Math.abs(k), Math.PI); return this;',
+      'this.scale = Math.max(Math.abs(k), Math.PI); return this;',
+    ],
+    [
+      'a call as a statement',
+      '@ensures Object.is(this.scale, k)',
+      'this.rescale(k); return this;',
+      'this.rescale(k); if (this === other) other.rescale(0); return this;',
+    ],
+    [
+      'a called method with two returns',
+      '@ensures Object.is(this.scale, k > old(this.scale) ? k : old(this.scale))',
+      'this.raise(k); return this;',
+      'this.raise(k); if (this === other) return this; other.raise(k); this.rescale(k); return this;',
+    ],
+    [
+      'a square root',
+      '@requires k === 4\n@ensures this.scale === Math.sqrt(k)',
+      'this.scale = Math.sqrt(k); return this;',
+      'this.scale = 3; return this;',
+    ],
+    [
+      'a Boolean field',
+      '@ensures this.on === (k > 0)',
+      'this.on = k > 0; return this;',
+      'if (k > 0) this.on = true; return this;',
+    ],
+    [
+      'an unchanged value after an early return',
+      '@ensures this === other || Object.is(other.scale, old(other.scale))',
+      'if (this === other) return this; else this.scale = k; return this;',
+      'other.scale = k; return this;',
+    ],
+  ])('checks %s', async (_, contract, body, wrong) => {
+    expect(await check(pair(contract, body), 'Pair.change')).toBeUndefined();
+    expect(await check(pair(contract, wrong), 'Pair.change')).toMatchObject({
+      message: 'Postcondition failed',
+    });
+  });
+});
+
+test('a parameter of a numeric type is in its domain', async () => {
+  const source = (type: string) =>
+    pair('@ensures this.scale >= 0', 'this.scale = k; return this;', `@param {${type}} k`);
+  expect(await check(source('uint8'), 'Pair.change')).toBeUndefined();
+  expect(await check(source('int'), 'Pair.change')).toMatchObject({ message: 'Postcondition failed' });
+});
+
+test('a float32 field has a float32 value at entry', async () => {
+  // No float32 is equal to 0.1.
+  const source = (type: string) =>
+    pair('@ensures this.scale !== 0.1', 'return this;').replace(
+      '    this.scale = 1;',
+      `    /** @type {${type}} */\n    this.scale = 1;`,
+    );
+  expect(await check(source('float32'), 'Pair.change')).toBeUndefined();
+  expect(await check(source('float64'), 'Pair.change')).toMatchObject({ message: 'Postcondition failed' });
+});
+
+describe('the engine rejects IR that no lowering produces', () => {
+  const loc = { file: 'model.js', line: 1, column: 1 };
+  const self: Expr = { kind: 'var', name: 'this', loc };
+  const one: Expr = { kind: 'literal', value: 1, floating: true, loc };
+  const yes: Expr = { kind: 'literal', value: true, loc };
+  const fn = (change: Partial<Fn>): Fn => ({
+    name: 'f',
+    loc,
+    params: [{ name: 'this', sort: 'object' }],
+    sort: 'boolean',
+    requires: [],
+    ensures: [],
+    body: [{ kind: 'return', expr: yes, loc }],
+    heap: [{ name: 'x', sort: 'float64' }],
+    ...change,
+  });
+  const read = (object: Expr, field: string): Expr => ({ kind: 'field', object, field, loc });
+  const statement = (stmt: Stmt) => [fn({ body: [stmt, { kind: 'return', expr: yes, loc }] })];
+  const local = (expr: Expr) => statement({ kind: 'const', name: 'v', expr, loc });
+  test.each<[string, Fn[], string]>([
+    ['a field of a number', local(read(one, 'x')), 'Expected an object'],
+    ['an unknown field', local(read(self, 'y')), 'Unknown field y'],
+    [
+      'an order of objects',
+      local({ kind: 'binary', op: '<', left: self, right: self, loc }),
+      'Objects support only === and !==',
+    ],
+    [
+      'a write of another sort',
+      statement({ kind: 'write', object: self, field: 'x', value: yes, loc }),
+      'Incorrect write of x',
+    ],
+    [
+      'a loop',
+      statement({ kind: 'while', test: yes, invariants: [], decreases: one, inferred: {}, body: [], loc }),
+      'Loops in methods are unsupported',
+    ],
+    [
+      'null in a function',
+      [fn({ params: [], heap: undefined, body: local({ kind: 'null', loc })[0]!.body })],
+      'Expected a method',
+    ],
+    [
+      'a call of a method that is not expanded',
+      [
+        { ...local({ kind: 'call', name: 'g', args: [self], loc })[0]!, name: 'f' },
+        fn({ name: 'g', ensures: [{ result: 'result', expr: yes }] }),
+      ],
+      'Expected the body of g',
+    ],
+  ])('%s', async (_, functions, message) => {
+    const { verified, diagnostics } = await solve(functions, { isolated: true });
+    expect(verified).not.toContain('f');
+    expect(diagnostics).toMatchObject([{ message }]);
+  });
+
+  const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+  const variable = (name: string): Expr => ({ kind: 'var', name, loc });
+  const call = (name: string, ...args: Expr[]): Expr => ({ kind: 'call', name, args, loc });
+  const no: Expr = { kind: 'literal', value: false, loc };
+  const done: Stmt = { kind: 'return', expr: yes, loc };
+  const ensures = (expr: Expr) => [{ result: 'result', expr }];
+  const post = { message: 'Postcondition failed' };
+
+  // A summary of g would leave the fields of the caller as they were.
+  const writer = (change: Partial<Fn> = {}) =>
+    fn({
+      name: 'g',
+      expanded: true,
+      body: [{ kind: 'write', object: self, field: 'x', value: one, loc }, done],
+      ...change,
+    });
+  const caller = (expr: Expr) =>
+    fn({ body: [{ kind: 'const', name: 'v', expr: call('g', self), loc }, done], ensures: ensures(expr) });
+  const old: Expr = { kind: 'field', object: self, field: 'x', entry: true, loc };
+
+  test('an expanded function with a postcondition still runs at each call', async () => {
+    const callee = writer({ ensures: ensures(yes) });
+    const unchanged = await solve([callee, caller(binary('is', read(self, 'x'), old))], { isolated: true });
+    expect(unchanged).toMatchObject({ verified: [], diagnostics: [post] });
+    const written = await solve([callee, caller(binary('is', read(self, 'x'), one))], { isolated: true });
+    expect(written).toEqual({ verified: ['f'], diagnostics: [] });
+  });
+
+  test.each([false, true])(
+    'the postcondition of an expanded function is not assumed, inlineCalls %s',
+    async (inlineCalls) => {
+      const report = await solve([writer({ ensures: ensures(no) }), caller(no)], { isolated: true, inlineCalls });
+      expect(report).toMatchObject({ verified: [], diagnostics: [post] });
+    },
+  );
+
+  // A function of an integer n that calls another one with n - 1 while n > 0.
+  const n = variable('n');
+  const zero: Expr = { kind: 'literal', value: 0, loc };
+  const countdown = (name: string, next: string, change: Partial<Fn> = {}) =>
+    fn({
+      name,
+      params: [{ name: 'n', sort: 'number' }],
+      heap: undefined,
+      requires: [binary('>=', n, zero)],
+      decreases: n,
+      body: [
+        {
+          kind: 'if',
+          test: binary('>', n, zero),
+          yes: [{ kind: 'return', expr: call(next, binary('-', n, { kind: 'literal', value: 1, loc })), loc }],
+          else: [],
+          loc,
+        },
+        { kind: 'return', expr: no, loc },
+      ],
+      ...change,
+    });
+
+  test('an expanded or trusted function does not hide the others in its call group', async () => {
+    const recursion = 'Recursion through g is unsupported';
+    const f = countdown('f', 'g', { ensures: ensures(yes) });
+    const g = countdown('g', 'f', { expanded: true });
+    for (const functions of [
+      [f, g],
+      [g, f],
+    ])
+      expect(await solve(functions, { isolated: true })).toMatchObject({
+        verified: [],
+        diagnostics: [{ message: recursion }],
+      });
+    // Here f fails before it reaches g.
+    const wrong = countdown('f', 'h', { ensures: ensures(yes) });
+    wrong.body = [{ kind: 'assert', expr: no, loc }, ...wrong.body];
+    const h = countdown('h', 'g', { ensures: ensures(yes) });
+    for (const functions of [
+      [wrong, h, g],
+      [g, h, wrong],
+    ])
+      expect((await solve(functions, { isolated: true })).verified).toEqual([]);
+    const trusted = countdown('g', 'f', { trusted: true, body: [], ensures: ensures(call('f', n)) });
+    expect(await solve([trusted, f], { isolated: true })).toMatchObject({
+      verified: [],
+      diagnostics: [{ message: 'Circular induction contract or measure' }],
+    });
+  });
+
+  test('recursion through an expanded function is rejected', async () => {
+    const self = countdown('g', 'g', { expanded: true });
+    const f = countdown('f', 'g', { decreases: undefined, ensures: ensures(yes) });
+    const verdict = async (functions: Fn[]) => {
+      const { verified, diagnostics } = await solve(functions, { isolated: true });
+      expect(verified).toEqual([]);
+      return diagnostics.map(({ message }) => message);
+    };
+    expect(await verdict([self, f])).toContain('Recursion through g is unsupported');
+    expect(await verdict([{ ...self, decreases: undefined }, f])).toContain('Recursive call to g requires decreases');
+  });
+
+  test('an expanded callback still owes its growth obligation', async () => {
+    const callback = fn({
+      params: [{ name: 'n', sort: 'bigint' }],
+      sort: 'bigint',
+      heap: undefined,
+      body: [{ kind: 'return', expr: n, loc }],
+      expanded: true,
+      growthObligation: loc,
+    });
+    const { diagnostics } = await solve([callback], { isolated: true });
+    expect(diagnostics[0]!.message).toContain('Callback obligation failed');
+  });
+
+  const constant = (name: string, expr: Expr): Stmt => ({ kind: 'const', name, expr, loc });
+  const two: Expr = { kind: 'literal', value: 2, floating: true, loc };
+  test('each return has its own locals in the postcondition', async () => {
+    const early: Stmt = {
+      kind: 'if',
+      test: binary('>', read(self, 'x'), one),
+      yes: [constant('v', one), done],
+      else: [],
+      loc,
+    };
+    const either = (value: Expr) =>
+      solve([fn({ body: [early, constant('v', value), done], ensures: ensures(binary('is', variable('v'), one)) })], {
+        isolated: true,
+      });
+    expect(await either(two)).toMatchObject({ verified: [], diagnostics: [post] });
+    expect(await either(one)).toEqual({ verified: ['f'], diagnostics: [] });
+  });
+
+  test('a local cannot replace a parameter or the result in the postcondition', async () => {
+    const wrong = (change: Partial<Fn>) => solve([fn(change)], { isolated: true });
+    const a = variable('a');
+    const other = { name: 'a', sort: 'float64' } as const;
+    expect(
+      await wrong({
+        params: [{ name: 'this', sort: 'object' }, other],
+        body: [constant('a', one), done],
+        ensures: ensures(binary('is', a, one)),
+      }),
+    ).toMatchObject({ verified: [], diagnostics: [post] });
+    // An array is not in the scope of the body, so its name looks free there.
+    expect(
+      (
+        await wrong({
+          params: [
+            { name: 'this', sort: 'object' },
+            { name: 'a', sort: 'float64[]' },
+          ],
+          body: [constant('a', one), done],
+          ensures: ensures(binary('is', a, one)),
+        })
+      ).verified,
+    ).toEqual([]);
+    expect(
+      await wrong({
+        body: [constant('result', yes), { kind: 'return', expr: no, loc }],
+        ensures: ensures(variable('result')),
+      }),
+    ).toMatchObject({ verified: [], diagnostics: [post] });
+    expect(
+      await wrong({
+        fields: [{ name: 'ok', sort: 'boolean' }],
+        body: [constant('result.ok', yes), { kind: 'return', expr: yes, fields: [no], loc }],
+        ensures: ensures(variable('result.ok')),
+      }),
+    ).toMatchObject({ verified: [], diagnostics: [post] });
+  });
+});
+
+const same = '@ensures result === this';
+test('a parameter can be an array of numbers', async () => {
+  const contract = '@requires e.length === 2\n@ensures Object.is(this.elements[0], old(e[1]))';
+  const source = (body: string) => pair(contract, body, '@param {(Array<number>)} e');
+  const good = 'if (e === undefined) return this; this.elements[0] = e[1]; return this;';
+  expect(await check(source(good), 'Pair.change')).toBeUndefined();
+  expect(await check(source('e[1] = 0; ' + good), 'Pair.change')).toMatchObject({ message: 'Postcondition failed' });
+});
+
+test.each([
+  ['a field', 'this.f = a; return this;'],
+  ['a called method', 'a.keep(); return this;'],
+])('rejects an object with an invariant in %s', async (_, body) => {
+  const source = holder('result === this', body)
+    .replace('\nclass Attr {', '\n/** @invariant this.n >= 0 */\nclass Attr {')
+    .replace(
+      '    this.g = new Leaf();\n  }',
+      '    this.g = new Leaf();\n    this.n = 0;\n  }\n  /** @return {void} */\n  keep() {}',
+    );
+  await expect(check(source, 'Holder.touch')).rejects.toThrow('Class invariants are not in the prototype');
+});
+
+test.each([
+  ['a name that is used twice', same, 'const k = 1; return this;', 'Expected a name that nothing else here has'],
+  ['an index without a known length', same, 'other.elements[0] = 1; return this;', 'Expected a literal index below'],
+  ['an index that is too large', same, 'this.elements[2] = 1; return this;', 'Expected a literal index below'],
+  ['an array method', same, 'this.elements.fill = 1; return this;', 'Expected the length or an element of an array'],
+  ['a write of a length', same, 'this.elements.length = 1; return this;', 'Expected a field'],
+  ['a replaced array', same, 'this.elements = other.elements; return this;', 'Array fields cannot be replaced'],
+  [
+    'a replaced array local',
+    same,
+    'let e = this.elements; e = other.elements; return this;',
+    'Expected a const for an',
+  ],
+  [
+    'an array element with a stored reference',
+    same,
+    'this.link = other; this.elements[0] = 1; return this;',
+    'Array elements in a method that stores a reference are unsupported',
+  ],
+  ['a field of a number', same, 'this.scale.x = 1; return this;', 'Expected an object'],
+  ['an accessor', same, 'this.scale = this.size; return this;', 'Accessors are not in the prototype'],
+  ['a string field', same, 'this.name = this.name; return this;', 'Unsupported type of the field name'],
+  ['an unknown name', same, 'this.scale = q; return this;', 'Unknown name q'],
+  ['arithmetic on objects', same, 'if (this < other) this.scale = 1; return this;', 'Objects support only === and !=='],
+  ['an optional call', same, 'this.rescale?.(1); return this;', 'Unsupported call'],
+  ['an unknown function', same, 'this.scale = Math.hypot(k); return this;', 'Unsupported Math.hypot'],
+  ['a call in a contract', '@ensures this.rescale(1) === true', 'return this;', 'Unsupported call of this.rescale'],
+  ['a call in an operand', same, 'const b = k > 0 && this.rescale(k); return this;', 'Conditional method calls'],
+  ['a call of a number', same, 'this.scale.rescale(1); return this;', 'Expected an object with a known class'],
+  ['a missing argument', same, 'this.rescale(); return this;', 'Expected every argument of this.rescale'],
+  ['a value of another class', same, 'this.link = this.elements; return this;', 'Expected the declared class'],
+  ['a returned null', same, 'return null;', 'Expected the declared class'],
+  ['a write of a const', same, 'const c = 1; c = 2; return this;', 'Expected a let local'],
+  ['a return without a value', same, 'return;', 'The returned value does not match the @return type'],
+  ['a var', same, 'var c = 1; return this;', 'Expected let or const'],
+  ['a local without a value', same, 'let c; return this;', 'Expected an initialized local without a @type'],
+  ['a null local', same, 'const c = null; return this;', 'Expected an object of a known class'],
+  ['a call in an assignment target', same, 'this.change(k, this).scale += 1; return this;', 'Unsupported call in'],
+  ['another statement', same, 'k; return this;', 'Unsupported statement: k'],
+  ['a permission', same + '\n@writes this.scale', 'return this;', '@writes is not in the prototype'],
+  ['a snapshot without a name', '@snapshot old(k)\n' + same, 'return this;', 'Expected name = expression'],
+  ['a snapshot of a used name', '@snapshot k = 1\n' + same, 'return this;', 'Expected a name that nothing else here'],
+  ['two expressions', '@ensures true; false', 'return this;', 'Expected one expression'],
+  ['two groups', '@ensures true) + (false', 'return this;', 'Expected one expression'],
+  ['a clause without an expression', '@ensures', 'return this;', 'Expected a clause on one line'],
+  ['a missing postcondition', '', 'return this;', 'Expected a method postcondition'],
+])('rejects %s', async (_, contract, body, message) => {
+  await expect(check(pair(contract, body), 'Pair.change')).rejects.toThrow(message);
+});
+
+test.each([
+  ['s', 'Expected a required parameter with a supported JSDoc type'],
+  ['{string} s', 'Expected a required parameter with a supported JSDoc type'],
+  ['{Pair|null} s', 'Expected a required parameter with a supported JSDoc type'],
+  ['{number|boolean} s', 'Expected a required parameter with a supported JSDoc type'],
+])('rejects a parameter %s', async (param, message) => {
+  await expect(check(pair(same, 'return this;', '@param ' + param), 'Pair.change')).rejects.toThrow(message);
+});
+
+test('a class and a method must be there and be supported', async () => {
+  const source = pair(same, 'return this;');
+  await expect(check(source, 'Other.change')).rejects.toThrow('No class Other');
+  await expect(check(source.replace('@return {Pair}', '@return {string}'), 'Pair.change')).rejects.toThrow(
+    'Expected a supported @return type',
+  );
+  const mixed = `class Small {
+  constructor() {
+    /** @type {uint8} */
+    this.scale = 1;
+  }
+}
+${pair(same, 's.scale = 1; this.scale = 1; return this;', '@param {Small} s')}`;
+  await expect(check(mixed, 'Pair.change')).rejects.toThrow('Conflicting declared types for the field scale');
+});
+
+test('a parameter that is there does not take its default', async () => {
+  const body = 'if (a === undefined) return b; else this.x = 1; return this;';
+  expect(await check(point('@ensures result === this\n@ensures this.x === 1', body), 'Point.change')).toBeUndefined();
+  expect(await check(point('@ensures result === b', body), 'Point.change')).toMatchObject({
+    message: 'Postcondition failed',
+  });
+});
+
+test.each([
+  ['an invariant', 'return this;', '@invariant this.x >= 0', 'Class invariants are not in the prototype'],
+  ['a loop', 'for (let i = 0; i < 3; i++) this.x = 1; return this;', '', 'Unsupported statement: ForStatement'],
+  ['a conditional call', 'return a.x > 0 ? this.copyFrom(a) : this;', '', 'Conditional method calls'],
+  ['a new object', 'return new Point(1, 2);', '', 'Unsupported expression: NewExpression'],
+])('%s stays unsupported', async (_, body, tag, message) => {
+  const source = (tag ? `/** ${tag} */\n` : '') + point('@ensures result === this', body);
+  await expect(check(source, 'Point.change')).rejects.toThrow(message);
+});

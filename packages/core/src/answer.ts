@@ -3,13 +3,14 @@ import type { ArrayValue } from './arrays.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import type { Coll } from './collections.js';
 import * as fp from './float64.js';
+import type { Heap } from './heap.js';
 import { isCollection, sourceNames } from './ir.js';
 import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Stmt } from './ir.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { showString } from './strings.js';
-import type { Term } from './terms.js';
+import { bool, type Term } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { Options, QueryTiming } from './verify.js';
 
@@ -93,6 +94,8 @@ export interface Problem {
   fn: Fn;
   /** The term of each parameter. */
   args: (Term | Coll)[];
+  /** The objects of a method at entry. */
+  heap?: Heap;
   /** What the type alone says about each parameter. */
   domains: Bool[];
   /** A query may rely on every assumption before it. */
@@ -116,6 +119,22 @@ export interface Problem {
   hasFreshSymbols: boolean;
 }
 
+// Entry values and possible aliases take part in models like parameters.
+function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
+  const shown: [name: string, term: Term][] = [
+    ...inputs.map(({ name, value }): [string, Term] => [name, value]),
+    ...objects.flatMap((a, i) =>
+      objects.slice(i + 1).map((b): [string, Term] => [`alias.${a.name}.${b.name}`, bool(a.value.z.eq(b.value.z))]),
+    ),
+  ];
+  const { fn, args } = problem;
+  return {
+    ...problem,
+    fn: { ...fn, params: [...fn.params, ...shown.map(([name, { sort }]) => ({ name, sort }))] },
+    args: [...args, ...shown.map(([, term]) => term)],
+  };
+}
+
 /** Sends the queries of one function to Z3 and turns the first failure into a diagnostic. */
 export class Answering {
   /** The goal being checked, for the report when the solver fails. */
@@ -128,7 +147,9 @@ export class Answering {
     private problem: Problem,
     private options: Options,
     private houdini = false,
-  ) {}
+  ) {
+    if (problem.heap) this.problem = withHeap(problem, problem.heap);
+  }
 
   // A violation that mentions a fold without an invariant can hold only
   // because its accumulator is arbitrary.
@@ -151,11 +172,13 @@ export class Answering {
   // its symbol then no longer occurs, the violation holds for every value.
   // Arrays and collections are always shown.
   private async irrelevant(violation: Bool) {
-    const { fn, domains, arrays } = this.problem;
+    const { fn, domains, arrays, heap } = this.problem;
     const domainFree = domains.map((domain): [Bool, Bool] => [domain, this.ctx.Bool.val(true)]);
     const text = (await this.ctx.simplify(this.ctx.substitute(violation, ...domainFree))).sexpr();
     return fn.params.flatMap(({ name, sort, range }, i) =>
       isCollection(sort) ||
+      sort === 'object' ||
+      (heap && name.startsWith('alias.')) ||
       arrays.has(name) ||
       (range && range.min === range.max) ||
       new RegExp('\\bp' + i + '(?!\\d)').test(text)
@@ -402,9 +425,12 @@ export class Answering {
         }
         if (found) {
           const describe = (model: Model) => {
+            // Objects are different unless a line says otherwise.
+            const distinct = (name: string, i: number) =>
+              !!problem.heap && name.startsWith('alias.') && !this.ctx.isTrue(model.eval(args[i]!.z as Bool, true));
             const counterexample = Object.fromEntries(
               fn.params.flatMap(({ name, sort, range }, i) =>
-                range && range.min === range.max
+                sort === 'object' || (range && range.min === range.max) || distinct(name, i)
                   ? []
                   : [
                       [
@@ -439,7 +465,8 @@ export class Answering {
               if (field.payload && counterexample['$result.ok'] === 'false') return;
               counterexample['$result.' + field.name] = display(this.ctx, model, value);
             });
-            if (q.result) {
+            // Identities say which object a method returns.
+            if (q.result && q.result.sort !== 'object') {
               let key = '$result';
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
               counterexample[key] = display(this.ctx, model, q.result);
