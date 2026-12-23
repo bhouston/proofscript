@@ -172,7 +172,7 @@ Add a program that verifies, a wrong program that must fail, and a neighbouring 
 ### Add or improve a diagnostic
 
 - Unsupported syntax in a function: call `fail(node, message)` in `frontend.ts`. It never returns.
-- A failed runtime condition: push a query with `loc`, `message` and the violating `formula` in `engine.ts`.
+- A failed runtime condition: push a query with `loc`, `message` and the violating `formula` in `engine.ts`. If other code must recognize the failure, give the query a `kind`. Never match the message.
 - An unsupported IR shape in the engine: throw its `Unsupported` with a location.
 - A contract tag problem: return a `Diagnostic` from `jsdoc.ts` or `syntax.ts`. Isolated rewriters use the `error` callback or throw an `Error`.
 

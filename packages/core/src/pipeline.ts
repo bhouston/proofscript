@@ -15,12 +15,12 @@ import { Inexpressible } from './contract-docs.js';
 import { emit } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
-import { solve, type GoalEvidence } from './engine.js';
+import { solve, type ProofGoal } from './engine.js';
 import { contractClass } from './methods.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import { fileSuppression, uncheckedFile } from './untrusted.js';
 import type { ReviewCase } from './review.js';
-import { declaredName, type Diagnostic, type Fn, type Location } from './ir.js';
+import { declaredName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
 import { functionNames, moduleSpecifier } from './module-scope.js';
 import type { CompileOptions, CompileReport, ContractSummary, Evidence, Options, Output } from './verify.js';
 
@@ -196,8 +196,8 @@ function checkTypes(
 interface GroupResult {
   files: string[];
   /** Every problem, in order. Those in `failures` come from the solver. */
-  diagnostics: Diagnostic[];
-  failures: Diagnostic[];
+  diagnostics: ProofDiagnostic[];
+  failures: ProofDiagnostic[];
   unchecked: number;
   /** Lowered functions, empty if the group was rejected before solving. */
   functions: Fn[];
@@ -205,7 +205,7 @@ interface GroupResult {
   /** Names of the verified functions in `signatures`. */
   verified: string[];
   /** Successful queries by function, if requested. */
-  goals?: Map<string, GoalEvidence[]>;
+  goals?: Map<string, ProofGoal[]>;
 }
 
 // Type check, lower and solve one group of connected modules.
@@ -257,7 +257,7 @@ async function checkGroup(
           effects.dependencies?.get(declaredName(fn.name)),
         ]);
     }
-  const goals = evidence && new Map<string, GoalEvidence[]>();
+  const goals = evidence && new Map<string, ProofGoal[]>();
   const summarize = (fn: Fn) =>
     contractSummary(signatures.get(fn.name)!, parsedSource(fn.loc.file), displayName(fn.name, !!config.isolated));
   const policy = (fn: Fn) => {
@@ -301,10 +301,10 @@ function describeProofs(
     if (goals)
       evidence.push({
         ...inputs,
-        goals: goals.get(item.name)!.map((goal) => {
+        goals: goals.get(item.name)!.map(({ kind, ...goal }) => {
           const source = parsedSource(goal.file);
           if (!source) return goal;
-          const { file, line, column, clause } = source.original({ ...goal, message: goal.violation });
+          const { file, line, column, clause } = source.original({ ...goal, kind, message: goal.violation });
           return { ...goal, file, line, column, ...(clause && { clause }) };
         }),
       });
@@ -318,7 +318,7 @@ function replayTests(
   firstCase: number,
   // The same diagnostics at their positions in the checked and in the original source.
   found: Diagnostic[],
-  original: Diagnostic[],
+  original: ProofDiagnostic[],
   groups: GroupResult[],
   { program, native, originals }: LoadedProgram,
   isolated: boolean,
@@ -333,9 +333,8 @@ function replayTests(
     const functions = targets.get(d);
     const next = firstCase + cases.length;
     if (native.has(file)) skip('native-module');
-    else if (!functions || !mapped.message.startsWith('Postcondition failed')) skip('not-postcondition');
+    else if (!functions || mapped.kind !== 'postcondition' || !mapped.counterexample) skip('not-postcondition');
     else if (mapped.abstract) skip('abstract-model');
-    else if (!mapped.counterexample) skip('missing-model');
     else if (isolated) {
       // Mutation checks are assertions in the projection. Replay needs the
       // original method, mapped property names and the failing JSDoc tag.
@@ -370,7 +369,12 @@ async function checkProgram(
   paths: string[],
   config: Options,
   collectors: Collectors,
-  { classes, proposal, firstCase = 0 }: { classes?: ClassInputs; proposal?: string; firstCase?: number },
+  {
+    classes,
+    proposal,
+    kinds,
+    firstCase = 0,
+  }: { classes?: ClassInputs; proposal?: string; kinds?: boolean; firstCase?: number },
 ): Promise<Checked> {
   const { pass, tests } = collectors;
   const isolated = !!config.isolated;
@@ -416,17 +420,18 @@ async function checkProgram(
   const found = [...loaded.diagnostics, ...groups.flatMap((group) => group.diagnostics)];
   // These have positions in the original source already.
   const suppressed = [...loaded.suppressions.values()].flat();
-  result.diagnostics = found.map((d) => {
+  const original = found.map((d): ProofDiagnostic => {
     const file = isAbsolute(d.file) ? resolve(d.file) : d.file;
     return parsedSource(file)?.original({ ...d, file }) ?? { ...d, file };
   });
-  result.diagnostics.push(...suppressed);
+  original.push(...suppressed);
   if (tests)
     Object.assign(
       result,
-      replayTests(tests.file, firstCase, [...found, ...suppressed], result.diagnostics, groups, loaded, isolated),
+      replayTests(tests.file, firstCase, [...found, ...suppressed], original, groups, loaded, isolated),
     );
-  return { ...result, checked: { loaded, groups, names } };
+  if (!kinds) for (const d of original) delete d.kind;
+  return { ...result, diagnostics: original, checked: { loaded, groups, names } };
 }
 
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
@@ -570,11 +575,13 @@ export async function analyze(
   paths: string[],
   build: boolean,
   config: CompileOptions,
-  { source: proposal, ...collectors }: Collectors & { source?: string } = {},
+  // `kinds` keeps the kind of each solver failure in the report.
+  { source: proposal, kinds, ...collectors }: Collectors & { source?: string; kinds?: boolean } = {},
 ): Promise<CompileReport> {
   validate(paths, build, config);
   const { verified, diagnostics, unchecked, checked, ...found } = await checkProgram(paths, config, collectors, {
     proposal,
+    kinds,
   });
   const { review, assumptions, evidence, tests } = collectors;
   let total = unchecked;

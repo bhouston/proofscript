@@ -22,7 +22,7 @@ import {
 } from './methods.js';
 import { contractCalls, mayWrite, moduleWrites } from './module-writes.js';
 import { mutationSource, type Piece } from './mutation.js';
-import type { Diagnostic } from './ir.js';
+import { failed, type Diagnostic, type ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { findJsx, jsxUnsupported } from './unsupported.js';
@@ -826,7 +826,7 @@ function project(
       .filter(ts.isImportDeclaration)
       .flatMap(({ importClause }) => importClause?.getText().match(/\w+/g) ?? []),
   );
-  function original(d: Diagnostic): Diagnostic {
+  function original(d: ProofDiagnostic): ProofDiagnostic {
     const missing = /^TS(?:2304|2552) Cannot find name '(\w+)'/.exec(d.message)?.[1];
     if (missing && imported.has(missing))
       d = {
@@ -840,19 +840,17 @@ function project(
       if (offset < piece.text.length) {
         const mapped = { ...d, ...error(Math.min(source.end, piece.origin + offset), d.message) };
         if (piece.abstract) mapped.abstract = true;
-        if (piece.generatedPostOrigin !== undefined && d.message.includes('Postcondition failed'))
+        if (piece.generatedPostOrigin !== undefined && d.kind === 'postcondition')
           Object.assign(mapped, error(piece.generatedPostOrigin, d.message));
+        const reword = (text: string) =>
+          d.kind === 'assertion' ? d.message.replace(failed.assertion, text) : d.message;
         if (piece.precondition)
-          Object.assign(
-            mapped,
-            error(
-              piece.origin,
-              d.message.replace('Assertion failed', 'Precondition failed calling ' + piece.precondition),
-            ),
-          );
-        if (piece.postcondition)
-          Object.assign(mapped, error(piece.origin, d.message.replace('Assertion failed', 'Postcondition failed')));
-        if (piece.construction && d.message.includes('Assertion failed'))
+          Object.assign(mapped, error(piece.origin, reword('Precondition failed calling ' + piece.precondition)));
+        if (piece.postcondition) {
+          Object.assign(mapped, error(piece.origin, reword(failed.postcondition)));
+          if (d.kind === 'assertion') mapped.kind = 'postcondition';
+        }
+        if (piece.construction && d.kind === 'assertion')
           Object.assign(mapped, error(piece.origin, 'Field initializers do not establish the class invariant'));
         if (d.counterexample)
           mapped.counterexample = Object.fromEntries(

@@ -448,7 +448,7 @@ export async function suggestProperties(path: string, options: SuggestProperties
   return inspectProperties(
     file,
     readFileSync(file, 'utf8'),
-    (source) => analyze([file], false, { isolated: true, numericMode: 'float64' }, { source }),
+    (source) => analyze([file], false, { isolated: true, numericMode: 'float64' }, { source, kinds: true }),
     options.suggesters,
   );
 }

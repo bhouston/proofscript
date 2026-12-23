@@ -18,7 +18,7 @@ import {
   type Typed,
 } from './scalar.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
-import { fail, findJsx, inferredInteger, jsxUnsupported, location, Unsupported } from './unsupported.js';
+import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
   checkModule,
@@ -862,7 +862,7 @@ function lowerBody(
       if (next.kind === 'convert' && next.target === 'number' && ts.isNumericLiteral(initial))
         next = {
           ...next,
-          message: `Conversion to int requires a safe integer. ${arrow.parameters[0]!.name.getText()} ${inferredInteger} because reduce starts at ${initial.getText()}. To let it hold any number, write ${numericDeclaration('const', 'start', initial)} and pass start to reduce`,
+          message: `Conversion to int requires a safe integer. ${arrow.parameters[0]!.name.getText()} was inferred as an integer because reduce starts at ${initial.getText()}. To let it hold any number, write ${numericDeclaration('const', 'start', initial)} and pass start to reduce`,
         };
     } finally {
       [quantified, inCallback] = saved;
@@ -2020,7 +2020,7 @@ function lowerBody(
       const line = numericDeclaration('let', left.text, binding.initializer);
       expr = {
         ...expr,
-        message: `Conversion to int requires a safe integer. ${left.text} ${inferredInteger} because it starts at ${binding.initializer.getText()}. To let it hold any number, write ${line}`,
+        message: `Conversion to int requires a safe integer. ${left.text} was inferred as an integer because it starts at ${binding.initializer.getText()}. To let it hold any number, write ${line}`,
       };
     }
     return write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
