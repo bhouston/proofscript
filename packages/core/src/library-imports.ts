@@ -281,7 +281,7 @@ export function libraryImports(
     if (ts.findAncestor(found, ambient)) {
       if (ts.isExternalModule(source)) reject('a module augmentation cannot add a contract', found);
       // TypeScript prefers this declaration to the module itself, which may be checked code.
-      if (target && (own(target) || typescriptFile.test(target) || target.endsWith('.tsx')))
+      if (target && (own(target) || typescriptFile.test(target)))
         reject(`it hides the source code in ${relative(process.cwd(), target)}` + relativePath, found);
     } else {
       const direct = withoutAliases(literal, from, options, host);

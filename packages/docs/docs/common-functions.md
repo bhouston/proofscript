@@ -1,6 +1,6 @@
 # Common functions
 
-These are functions people often try first. Copy one into a file of its own and run `npx rts check` on it. Each one verifies as written, and the note after it gives a change that makes the check fail.
+These are functions people often try first. Copy one into a file of its own and run `rts check` on it. Each one verifies as written, and the note after it gives a change that makes the check fail.
 
 ## Add up an array of cents
 
