@@ -597,9 +597,10 @@ test('.rts files import only proof functions from each other', async () => {
 
 test('watch follows re-exports, default and namespace imports', async () => {
   const dir = project({
-    'main.ts': `import * as m from './a.js';\nimport g from './b.js';\n/** @ensures result === 4 */\nexport function f(): number { return m.two() + g(); }`,
+    'main.ts': `import * as m from './a.js';\nimport g from './sub/b';\n/** @ensures result === 4 */\nexport function f(): number { return m.two() + g(); }`,
     'a.ts': "export * from './lib.js';",
-    'b.ts': "export { two as default } from './lib.js';",
+    'sub/b.ts': "export { two as default } from '.';",
+    'sub/index.ts': "export { two } from '../lib';",
     'lib.ts': typed('two', 2),
   });
   const exitCode = process.exitCode;
@@ -615,8 +616,10 @@ test('watch follows re-exports, default and namespace imports', async () => {
     await printed('1 verified, 1 diagnostics');
     writeFileSync(join(dir, 'lib.ts'), typed('two', 3) + typed('three', 2));
     writeFileSync(join(dir, 'a.ts'), "export { three as two } from './lib.js';");
-    writeFileSync(join(dir, 'b.ts'), "export { three as default } from './lib.js';");
+    writeFileSync(join(dir, 'sub/index.ts'), "export { three as two } from '../lib';");
     await printed('3 verified, 0 diagnostics');
+    writeFileSync(join(dir, 'sub/index.ts'), "export { two } from '../lib';");
+    await printed('2 verified, 1 diagnostics');
   } finally {
     stop.abort();
     await done;

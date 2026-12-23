@@ -1,6 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
-import { compilesTo, typescriptFile } from './extensions.js';
+import { compilesTo, implementationFile, pathCandidates, relativePath, typescriptFile } from './extensions.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import type { LibraryImports } from './library-imports.js';
 import { isNative, proofOnly } from './syntax.js';
@@ -232,7 +232,7 @@ export function checkModule(
   if ((contracts || isNative(source)) && !named)
     fail(node, 'Only named value imports are supported from @rattlescript/core and in .rts files');
   const target = checker.getSymbolAtLocation(module)?.declarations?.find(ts.isSourceFile);
-  const relative = path.startsWith('./') || path.startsWith('../');
+  const relative = relativePath(path);
   // Its target is one of the sources only after `aliasProblem` accepted it.
   const alias =
     !contracts && !relative && !isNative(source) && !!target && !isNative(target) && sources.includes(target);
@@ -251,8 +251,14 @@ export function checkModule(
     if (isNative(source)) {
       if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
         fail(node, 'Expected a named native proof import');
-    } else if ((target && isNative(target)) || !resolved || (!tsBuild && resolved !== requested))
-      fail(node, 'Ambiguous relative import. Use the exact implementation path');
+    } else {
+      if (target && isNative(target)) fail(node, 'Ambiguous relative import. Use the exact implementation path');
+      const candidates = implementationFile(path) ? undefined : pathCandidates(requested);
+      const exact = candidates ? !!resolved && candidates.means(resolved) : tsBuild || resolved === requested;
+      const rival = exact ? candidates?.rival(resolved!, ts.sys.fileExists) : resolved && requested;
+      const files = rival && ts.sys.fileExists(rival) ? `'${path}' can mean ${resolved} or ${rival}. ` : '';
+      if (!exact || rival) fail(node, `Ambiguous relative import. ${files}Use the exact implementation path`);
+    }
   }
   for (const specifier of (contracts || (relative && isNative(source)) ? named : undefined) ?? []) {
     if (clause!.isTypeOnly || specifier.isTypeOnly) {

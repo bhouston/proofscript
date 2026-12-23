@@ -42,6 +42,13 @@ A `tsconfig.json` that only lists `references` has no files to check. `rts check
 
 An import or re-export names the compiled file, as in TypeScript: `./math.js` means `math.ts`, `./math.mjs` means `math.mts` and `./math.cjs` means `math.cts`. `./math.js` and `./math.jsx` can also mean `math.tsx`. With `allowImportingTsExtensions` or `rewriteRelativeImportExtensions` it can also name the source file. The import is rejected as ambiguous if the compiled file is next to the source file, because TypeScript and Node.js would then load different files.
 
+If the options of the project allow it, as with `moduleResolution: bundler`, the extension can be left out. `./math` means `math.ts`, `math.tsx`, `math/index.ts` or `math/index.tsx`, or the same names in JavaScript, and `.` means the `index` file of the folder. The import is rejected as ambiguous if a tool could load another file, and the message names both:
+
+- another file called `math`, such as `math.js` or `math.json`
+- another `index` file, or a `package.json`, in the folder `math`
+
+`math.ts` can have a folder `math` with an `index.ts` next to it, because every tool looks for the file first.
+
 ## Path aliases
 
 An import or re-export can use an alias from `paths`, `baseUrl` or `rootDirs` if it leads to a source file that is also being checked. The import is rejected when the alias is ambiguous:
