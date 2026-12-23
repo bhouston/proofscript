@@ -394,3 +394,19 @@ export function positives(xs: readonly bigint[]): bigint
     expect.objectContaining({ line: 6, column: 15, message: 'Loop invariant failed on entry' }),
   ]);
 });
+
+test('a loop forgets a variable that only an else branch assigns', async () => {
+  const claim = (result: string) =>
+    check(`export function f(n: bigint): bigint {
+      ensures((r: bigint) => ${result});
+      let x = 0n;
+      for (let i = 0n; i < n; i++) {
+        invariant(0n <= i && (x === 0n || x === 1n));
+        if (i < 0n) continue;
+        else x = 1n;
+      }
+      return x;
+    }`);
+  expect(await claim('r === 0n || r === 1n')).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect((await claim('r === 0n')).verified).toEqual([]);
+});
