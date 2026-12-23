@@ -17,14 +17,8 @@ import { ProofPass } from './incremental.js';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { ambientContracts, contractFiles, loadLibraries, PackError, packForChecker } from './library.js';
-import {
-  aliasProblem,
-  checkerOptions,
-  declarationFile,
-  platformPacks,
-  redeclarations,
-  resolveImports,
-} from './project.js';
+import { aliasProblem, checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
+import { declarationFile, implementationFile, javascriptFile, typescriptFile } from './extensions.js';
 import { lower, type Signature } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
@@ -539,7 +533,7 @@ export interface SuggestPropertiesOptions {
  */
 export async function suggestProperties(path: string, options: SuggestPropertiesOptions = {}) {
   const file = resolve(path);
-  if (!file.endsWith('.js')) throw new Error('Property suggestions require JavaScript');
+  if (!javascriptFile.test(file)) throw new Error('Property suggestions require JavaScript');
   return inspectProperties(
     file,
     readFileSync(file, 'utf8'),
@@ -583,7 +577,7 @@ async function analyze(
   const inputs = [...new Set(paths.map((path) => resolve(path)))];
   const roots = inputs.filter((path) => !declarationFile.test(path));
   const ambient = inputs.filter((path) => declarationFile.test(path));
-  if (config.isolated && (build || roots.some((file) => !file.endsWith('.js'))))
+  if (config.isolated && (build || roots.some((file) => !javascriptFile.test(file))))
     throw new Error('Isolated verification requires JavaScript inputs');
   if (!roots.length) throw new Error('Provide at least one source file');
   const { files, native } = nativeSources(roots, report.diagnostics);
@@ -650,10 +644,10 @@ async function analyze(
         if (!projectPacks.has(path)) packSources.set(path, original);
         return packForChecker(original);
       }
-      if (!config.isolated && original && /(?<!\.d)\.[jt]s$/.test(path) && original.statements.some(contractClass))
+      if (!config.isolated && original && implementationFile(path) && original.statements.some(contractClass))
         classFiles.set(path, original);
-      if (!original || original.isDeclarationFile || !/\.[jt]s$/.test(path)) return original;
-      if (config.isolated && !path.endsWith('.js')) return original;
+      if (!original || original.isDeclarationFile || !implementationFile(path)) return original;
+      if (config.isolated && !javascriptFile.test(path)) return original;
       if (tests && config.isolated) originals.set(path, original.text);
       const fields: MethodFields | undefined = usage && new Map();
       const annotated = annotate(
@@ -665,20 +659,20 @@ async function analyze(
         packTypes(),
       );
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
-      if (!annotated) return path.endsWith('.js') ? withNumericTypes(original, format) : original;
+      if (!annotated) return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
       if ('message' in annotated) {
         annotationErrors.set(path, annotated);
         if (config.isolated) {
           rejectedSources.set(path, original);
           return ts.createSourceFile(path, '', format, true);
         }
-        return path.endsWith('.js') ? withNumericTypes(original, format) : original;
+        return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
       }
       annotations.set(path, annotated);
       parsed = annotated;
     }
     const ast = ts.createSourceFile(path, parsed.text, format, true);
-    const source = path.endsWith('.js') ? withNumericTypes(ast, format) : ast;
+    const source = javascriptFile.test(path) ? withNumericTypes(ast, format) : ast;
     parsed.bind(source);
     return source;
   };
@@ -754,8 +748,8 @@ async function analyze(
         );
         continue;
       }
-      if (!/\.[jt]s$/.test(file) || source.isDeclarationFile) {
-        reject('Expected a .ts or .js implementation file');
+      if (!implementationFile(file) || source.isDeclarationFile) {
+        reject('Expected a TypeScript or JavaScript implementation file');
         continue;
       }
       if (/@ts-(?:ignore|nocheck|expect-error)/i.test(source.text)) {
@@ -920,7 +914,7 @@ async function analyze(
   const generated = new Map<string, { text: string; origin: (offset: number) => number; file: string }>();
   const classRoots: string[] = [];
   for (const [file, source] of classFiles) {
-    if (!file.endsWith('.ts')) {
+    if (!typescriptFile.test(file)) {
       classRoots.push(file);
       continue;
     }

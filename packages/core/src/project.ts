@@ -1,8 +1,9 @@
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, extname, join, relative, resolve } from 'node:path';
 import { isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { markers } from './emit.js';
+import { declarationFile, javascriptFile, typescriptFile } from './extensions.js';
 import { annotate } from './jsdoc.js';
 import { globalTypes, knownNumericType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
@@ -10,8 +11,6 @@ import { contractClass } from './methods.js';
 
 // `include` patterns also match .rts files.
 const extraFileExtensions = [{ extension: '.rts', isMixedContent: false, scriptKind: ts.ScriptKind.Deferred }];
-
-export const declarationFile = /\.d\.[cm]?ts$/;
 
 // Used when no tsconfig.json applies.
 const defaults: ts.CompilerOptions = {
@@ -89,7 +88,7 @@ export interface ProjectSettings {
   lib?: string;
   /** Overrides `types`, in the form of `tsc --types`, such as `node`. */
   types?: string;
-  /** Return only project files with this extension. */
+  /** Return only the `.rts` files, or only the JavaScript files: `.js`, `.mjs` and `.cjs`. */
   only?: '.js' | '.rts';
 }
 
@@ -242,7 +241,7 @@ export function loadProject(files: string[] = [], settings: ProjectSettings = {}
   const skipped: string[] = [];
   for (const name of names) {
     if (declarationFile.test(name)) continue;
-    const wanted = !settings.only || name.endsWith(settings.only);
+    const wanted = settings.only === '.js' ? javascriptFile.test(name) : name.endsWith(settings.only ?? '');
     (wanted && hasContract(name) ? checked : skipped).push(name);
   }
   if (!checked.length)
@@ -314,10 +313,11 @@ export function aliasProblem(
     return options.paths || options.baseUrl
       ? `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`
       : 'Only @rattlescript/core and relative imports or path aliases of source files are supported';
-  const stem = target.replace(/\.[jt]s$/, '');
+  const stem = target.replace(/\.\w+$/, '');
+  const exact = typescriptFile.test(name) && extname(name) === extname(target);
   const rival = ['.js', '.ts', '.mjs', '.cjs', '.jsx', '.tsx', '.mts', '.cts']
     .map((extension) => stem + extension)
-    .find((path) => path !== target && !(target.endsWith('.ts') && name.endsWith('.ts')) && host.fileExists(path));
+    .find((path) => path !== target && !exact && host.fileExists(path));
   return rival && `Ambiguous import. '${name}' can mean ${target} or ${rival}`;
 }
 
