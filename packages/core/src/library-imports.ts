@@ -6,7 +6,7 @@ import { typescriptFile } from './extensions.js';
 import { annotate, contractImports, declaredNames } from './jsdoc.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { ambientModule as ambient } from './library.js';
-import { resolveSymbol } from './module-scope.js';
+import type { ImportUse } from './module-scope.js';
 import { ownCall, ownLimit } from './module-writes.js';
 import { withoutAliases } from './project.js';
 
@@ -188,9 +188,12 @@ export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTa
   return result;
 }
 
-/** A function of a package that a checked file imports. */
+/** A use of an import whose declaration is not in a checked file. */
+export type LibraryUse = ImportUse & { module: ts.StringLiteral };
+
+/** A function of a package that a checked function calls. */
 export interface LibraryImport {
-  specifier: ts.ImportSpecifier;
+  use: LibraryUse;
   declaration: ts.FunctionDeclaration;
   trusted: TrustedDeclaration;
 }
@@ -223,10 +226,8 @@ const place = (node: ts.Node) => {
 };
 
 /** Say which import a problem in a library declaration concerns, and where that declaration is. */
-export function importProblem(specifier: ts.ImportSpecifier, reason: string, at?: ts.Node) {
-  const module = (specifier.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
-  const name = (specifier.propertyName ?? specifier.name).text;
-  return `Cannot use ${name} from '${module}': ${reason}` + (at ? ` (${place(at)})` : '');
+export function importProblem({ module, name }: LibraryUse, reason: string, at?: ts.Node) {
+  return `Cannot use ${name} from '${module.text}': ${reason}` + (at ? ` (${place(at)})` : '');
 }
 
 const noContract = (module: string) =>
@@ -249,22 +250,21 @@ export function libraryImports(
   files: string[],
   approved?: ReadonlySet<string>,
 ) {
-  const checker = program.getTypeChecker();
   const owners = files.map((file) => owner(file.replace(/\.rts\.ts$/, '.rts')));
   const own = (file: string) => owners.some(({ dir }) => dir === owner(file).dir);
 
   /** The one declaration behind an import, if it lies outside the checked code. Throws otherwise. */
-  function declaration(specifier: ts.ImportSpecifier): ts.Declaration {
-    const literal = specifier.parent.parent.parent.moduleSpecifier as ts.StringLiteral;
+  function declaration(use: LibraryUse): ts.Declaration {
+    const literal = use.module;
     const module = literal.text;
-    const from = specifier.getSourceFile();
+    const from = literal.getSourceFile();
     const reject = (reason: string, at?: ts.Node): never => {
-      throw new Error(importProblem(specifier, reason, at));
+      throw new Error(importProblem(use, reason, at));
     };
     const relativePath = '. Import it by its relative path, so that it is checked';
     if (module.startsWith('#') || owners.some(({ name }) => name && (module + '/').startsWith(name + '/')))
       reject('this is the package being checked' + relativePath);
-    const [found, ...others] = resolveSymbol(specifier.name, checker)?.declarations ?? [];
+    const [found, ...others] = use.symbol?.declarations ?? [];
     if (!found || (ts.isModuleDeclaration(found) && !found.body)) return reject('it has no type declaration');
     const source = found.getSourceFile();
     if (!source.isDeclarationFile)
@@ -298,16 +298,16 @@ export function libraryImports(
   }
 
   /** A function with a readable contract. */
-  function contract(specifier: ts.ImportSpecifier): LibraryImport {
-    const node = declaration(specifier);
+  function contract(use: LibraryUse): LibraryImport {
+    const node = declaration(use);
     const reject = (reason: string): never => {
-      throw new Error(importProblem(specifier, reason, node));
+      throw new Error(importProblem(use, reason, node));
     };
     if (!ts.isFunctionDeclaration(node)) return reject('only function declarations are supported');
     if (node.typeParameters) reject('generic functions are unsupported');
     if (node.type && ts.isTypePredicateNode(node.type)) reject('type predicates are unsupported');
     const source = node.getSourceFile();
-    const module = (specifier.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
+    const module = use.module.text;
     const { name, version } = owner(source.fileName);
     const inPackage = !ts.findAncestor(node, ambient) && !!name;
     const from = inPackage ? name : module;
@@ -328,10 +328,10 @@ export function libraryImports(
     if (issue) reject(`TS${issue.code} ${ts.flattenDiagnosticMessageText(issue.messageText, '\n')}`);
     const { line, character } = original.getSourceFile().getLineAndCharacterOfPosition(original.getStart());
     return {
-      specifier,
+      use,
       declaration: node,
       trusted: {
-        name: module + '.' + (specifier.propertyName ?? specifier.name).text,
+        name: module + '.' + use.name,
         package: inPackage && version ? name + '@' + version : from,
         file: source.fileName,
         line: line + 1,

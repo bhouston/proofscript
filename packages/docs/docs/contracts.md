@@ -76,21 +76,21 @@ In a declaration, `int` and the other [numeric types](numbers.md) can appear in 
 
 ### What is supported
 
-| Declaration                                                                                   | Status                                                                                          |
-| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Exported functions                                                                            | Supported, by named import. You can rename them with `as`.                                      |
-| Parameters                                                                                    | Scalars, readonly records, readonly arrays, `ReadonlyMap` and `ReadonlySet`.                    |
-| Results                                                                                       | Scalars, readonly arrays and record types written in place, such as `{ readonly low: bigint }`. |
-| Readonly record types                                                                         | Supported, with `import type`.                                                                  |
-| A function without `@requires` or `@ensures`                                                  | Rejected. Its types do not say whether it can throw, run forever or change something.           |
-| Generic or overloaded functions, callbacks, classes, constants, default and namespace imports | Rejected.                                                                                       |
-| Mutable array and record parameters                                                           | Rejected, because the function could change them.                                               |
-| Several declarations of one function, or a contract added by module augmentation              | Rejected. The checker does not merge contracts.                                                 |
-| Calls from class methods and with `--isolated`                                                | Rejected.                                                                                       |
+| Declaration                                                                      | Status                                                                                          |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).         |
+| Parameters                                                                       | Scalars, readonly records, readonly arrays, `ReadonlyMap` and `ReadonlySet`.                    |
+| Results                                                                          | Scalars, readonly arrays and record types written in place, such as `{ readonly low: bigint }`. |
+| Readonly record types                                                            | Supported, with `import type`.                                                                  |
+| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can throw, run forever or change something.           |
+| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                       |
+| Mutable array and record parameters                                              | Rejected, because the function could change them.                                               |
+| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                 |
+| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                       |
 
 If a function needs nothing and you know that it returns normally, say so with `@requires true`.
 
-A misspelled tag or a contract that the checker cannot read is an error at the import. So is a call for which no result could satisfy the contract, if the solver finds that out:
+A misspelled tag or a contract that the checker cannot read is an error where a checked function uses the import. So is a call for which no result could satisfy the contract, if the solver finds that out:
 
 ```text
 No result can satisfy the contract of acme.pick for this call
@@ -108,7 +108,7 @@ Only declaration files outside the code being checked are trusted. The checker r
 rts check --approved-contracts es,acme boxes.ts
 ```
 
-An import from any other package is an error:
+Using a function of any other package is an error:
 
 ```text
 Cannot use boxes from 'acme': the contracts of acme are not approved

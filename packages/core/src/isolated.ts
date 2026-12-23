@@ -509,15 +509,21 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
 // property of that name may have replaced it on a built-in prototype. A key
 // known only at run time is not counted: `counts[key] = 1` is ordinary code.
-export function standardCalls(node: ts.Node, written: ReadonlySet<string>): void {
+// `own` has the members of imported namespaces, which no code can replace.
+export function standardCalls(
+  node: ts.Node,
+  written: ReadonlySet<string>,
+  own?: { has(node: ts.PropertyAccessExpression): boolean },
+): void {
   if (
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     !['Math', 'Number', 'Object'].includes(node.expression.expression.getText()) &&
-    written.has(node.expression.name.text)
+    written.has(node.expression.name.text) &&
+    !own?.has(node.expression)
   )
     throw new Error('The method ' + node.expression.name.text + ' may be replaced in this file');
-  ts.forEachChild(node, (child) => standardCalls(child, written));
+  ts.forEachChild(node, (child) => standardCalls(child, written, own));
 }
 
 // Generated names contain $, so no source text may spell one, directly or

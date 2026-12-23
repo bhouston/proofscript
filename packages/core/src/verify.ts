@@ -46,7 +46,7 @@ import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, type Diagnostic, type Fn, type Location, type Report } from './ir.js';
-import { functionNames } from './module-scope.js';
+import { functionNames, moduleSpecifier } from './module-scope.js';
 export type { GoalEvidence } from './engine.js';
 export { verifyAsync, type AsyncOutcome, type AsyncReport, type AsyncOptions } from './async.js';
 /** Proof inputs and successful solver queries for one verified function. */
@@ -97,10 +97,10 @@ function groups(program: ts.Program, files: string[], aliased: (target: ts.Sourc
     const links = new Set<string>();
     edges.set(file, links);
     for (const node of program.getSourceFile(file)?.statements ?? []) {
-      if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
-      const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
+      const specifier = moduleSpecifier(node);
+      const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target) continue;
-      if (!/^\.\.?\//.test(node.moduleSpecifier.text) && !aliased(target)) continue;
+      if (!/^\.\.?\//.test(specifier.text) && !aliased(target)) continue;
       const dependency = resolve(target.fileName);
       links.add(dependency);
       visit(dependency);
@@ -854,8 +854,8 @@ async function analyze(
         continue;
       }
       const ambiguous = source.statements.flatMap((node) => {
-        if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) return [];
-        const specifier = node.moduleSpecifier;
+        const specifier = moduleSpecifier(node);
+        if (!specifier) return [];
         const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
         if (/^\.\.?\//.test(specifier.text) || !target || !implementation(target)) return [];
         const message = aliasProblem(specifier, source, target.fileName, options, host);

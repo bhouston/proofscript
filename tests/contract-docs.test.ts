@@ -116,13 +116,15 @@ async function build(path: string, options: CompileOptions = {}) {
 async function readBack({ dir, declarations, name }: Awaited<ReturnType<typeof build>>, options = {}) {
   const names = [...declarations.matchAll(/^export declare function (\w+)/gm)].map((m) => m[1]!);
   const main = join(dir, 'main.ts');
+  // Only a function that is used is read. Naming one is enough, whatever its parameters are.
   writeFileSync(
     main,
-    `import { ${names.join(', ')} } from 'built/${name}.js';\nexport function consumer(): bigint { return 1n; }`,
+    `import { ${names.join(', ')} } from 'built/${name}.js';\nexport function consumer(): bigint { ${names.join('; ')}; return 1n; }`,
   );
   lowered.functions = [];
   const { diagnostics } = await verify([main], options);
-  expect(diagnostics).toEqual([]);
+  // A contract that cannot be read is reported as "Cannot use".
+  expect(diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/^Unsupported statement/)]);
   const { consumer: _, ...library } = contracts(lowered.functions as Fn[]);
   expect(Object.keys(library).toSorted()).toEqual(names.toSorted());
   return library;

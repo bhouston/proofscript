@@ -10,7 +10,7 @@ Each feature ships with a program that verifies and a broken one that must fail.
 
 - [JSDoc contracts](examples/discount.js) on functions and on class methods, without a runtime import
 - Counterexamples for [failing branches, unmet caller obligations and unsafe arithmetic](examples/failing), with array cells and loop state
-- Checked calls between modules connected by relative imports
+- Checked calls between modules connected by relative imports and re-exports
 - Other functions are still checked when one function is unsupported
 
 **Language coverage**
