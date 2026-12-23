@@ -7,6 +7,7 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
+import { javascriptFile } from './extensions.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { convert as convertScalar, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
@@ -102,6 +103,15 @@ export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<t
   const found = symbol?.declarations?.flatMap((d) => functions.get(d) ?? []);
   // Scripts share one scope, so a name can have a function in each. Which one runs depends on their order.
   return found?.length === 1 ? found[0] : undefined;
+}
+
+// A declaration that makes an integer literal an ordinary number. Under
+// `@numeric int`, only float64 has that meaning.
+export function numericDeclaration(policy: Policy, keyword: 'let' | 'const', name: string, value: ts.Expression) {
+  const type = policy.defaultSort === 'float64' ? 'number' : 'float64';
+  return javascriptFile.test(value.getSourceFile().fileName)
+    ? `/** @type {${type}} */ ${keyword} ${name} = ${value.getText()}; on its own line`
+    : `${keyword} ${name}: ${type} = ${value.getText()}`;
 }
 
 /** The declarations that every function of a module group is lowered with. */

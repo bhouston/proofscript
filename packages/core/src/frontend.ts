@@ -1,6 +1,6 @@
 import { checkArrayReads } from './array-reads.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { lostType, numericAnnotationName } from './jsdoc-numeric.js';
+import { lostType } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
@@ -47,6 +47,8 @@ import {
 import { text } from './lower-strings.js';
 import { collectionRead, collectionUpdate, newCollection } from './lower-collections.js';
 import { bindRecord, recordArgument, recordPath } from './lower-records.js';
+import { aliasing, arrayValue, iterate, mutableLocal, push, reduce } from './lower-arrays.js';
+import { numericDeclaration } from './lowering.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -77,7 +79,7 @@ import {
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
 import { declaredName, isArray, isCollection } from './ir.js';
-import type { ArrayMethod, ArraySort, Diagnostic, Expr, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
+import type { ArraySort, Diagnostic, Expr, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
 import { platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
@@ -98,13 +100,6 @@ function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeCheck
     ts.isStringLiteral(source) &&
     source.text === '@rattlescript/core' &&
     (binding.propertyName ?? binding.name).text === (generic ? 'GrowingStep' : 'IncreasingBigInt')
-  );
-}
-
-function aliasing(operation: string) {
-  return (
-    operation +
-    ' is supported only on a local array initialized with an array literal in this function. Parameters and other bindings may be aliased'
   );
 }
 
@@ -189,306 +184,6 @@ function lowerBody(signature: Signature, environment: Environment) {
   const { tails, quotients, ghosts, mutated, mutable, fieldsRead, records } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters) lowering.introduce(parameterName(parameter, true), params);
-  function arrayOf(sort: Sort, node: ts.Node): ArraySort {
-    if (sort === 'boolean' || sort === 'string') return fail(node, 'Array elements must be bigint or numeric');
-    return (sort + '[]') as ArraySort;
-  }
-
-  // Lower a pure callback block to a conditional expression. Sequencing the
-  // initializer separately retains its checks even if the binding is unused.
-  function callbackBody(
-    body: ts.ConciseBody,
-    scope: Scope,
-    mode: Mode,
-    callbackStatements?: readonly ts.Statement[],
-  ): Typed {
-    if (!ts.isBlock(body)) return expression(body, scope, mode);
-    // Branch lowering duplicates continuations, so bound the expression tree.
-    let complexity = 0;
-    function count(node: ts.Node) {
-      if (ts.isIfStatement(node)) complexity++;
-      ts.forEachChild(node, count);
-    }
-    for (const callbackStatement of callbackStatements ?? body.statements) count(callbackStatement);
-    if (complexity > 8) fail(body, 'Array callback has too many branches');
-    const callbackDeclared = new Set(mode.callbackDeclared);
-    function collectLocals(node: ts.Node) {
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
-        const symbol = checker.getSymbolAtLocation(node.name);
-        if (symbol) callbackDeclared.add(symbol);
-      }
-      ts.forEachChild(node, collectLocals);
-    }
-    for (const callbackStatement of callbackStatements ?? body.statements) collectLocals(callbackStatement);
-    function lowerCallback(items: readonly ts.Statement[], locals: ReadonlyMap<ts.Symbol, Typed>): Typed {
-      const [first, ...rest] = items;
-      if (!first) return fail(body, 'Array callback must return a value on every path');
-      const inner: Mode = { ...mode, callbackLocals: locals, callbackDeclared };
-      if (ts.isReturnStatement(first) && first.expression) return expression(first.expression, scope, inner);
-      if (ts.isBlock(first)) return lowerCallback([...first.statements, ...rest], locals);
-      if (ts.isIfStatement(first)) {
-        const test = lowering.expected(first.expression, scope, inner, 'boolean');
-        const yes = lowerCallback([first.thenStatement, ...rest], locals);
-        const no = lowerCallback(first.elseStatement ? [first.elseStatement, ...rest] : rest, locals);
-        const sort = yes.sort === no.sort ? yes.sort : numeric(yes.sort) && numeric(no.sort) ? 'float64' : undefined;
-        if (!sort) return fail(first, `Expected ${yes.sort}, got ${no.sort}`);
-        return {
-          sort,
-          expr: {
-            kind: 'conditional',
-            loc: location(first),
-            test,
-            yes: convert(yes, sort, first),
-            else: convert(no, sort, first),
-          },
-        };
-      }
-      if (
-        ts.isVariableStatement(first) &&
-        (first.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
-      ) {
-        const bindings = first.declarationList.declarations;
-        function bind(index: number, env: ReadonlyMap<ts.Symbol, Typed>): Typed {
-          if (index === bindings.length) return lowerCallback(rest, env);
-          const d = bindings[index]!;
-          if (!ts.isIdentifier(d.name) || !d.initializer)
-            return fail(d, 'Array callback locals need a simple const initializer');
-          const outer = scope.get(d.name.text);
-          if (projected && scope.has('#' + d.name.text) && (!outer || isArray(outer) || isCollection(outer)))
-            return fail(d, 'Shadowing is supported only for scalar locals in isolated mode');
-          let value = expression(d.initializer, scope, { ...inner, callbackLocals: env });
-          const annotation = d.type ?? ts.getJSDocType(d);
-          if (annotation) {
-            if (
-              !numericAnnotationName(annotation, checker) &&
-              ![
-                ts.SyntaxKind.NumberKeyword,
-                ts.SyntaxKind.BigIntKeyword,
-                ts.SyntaxKind.BooleanKeyword,
-                ts.SyntaxKind.StringKeyword,
-              ].includes(annotation.kind)
-            )
-              return fail(annotation, 'Array callback locals support only primitive or built-in numeric annotations');
-            const sort = declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy);
-            value = { sort, expr: convert(value, sort, d) };
-          }
-          const symbol = checker.getSymbolAtLocation(d.name);
-          if (!symbol) return fail(d, 'Unbound array callback local');
-          lowering.noteQuotient(d.name, value);
-          const name = lowering.freshCallbackBinding();
-          const check = lowering.obligation(annotation, name, d);
-          const next = new Map(env).set(symbol, { sort: value.sort, expr: { kind: 'var', loc: location(d), name } });
-          const result = bind(index + 1, next);
-          const loc = location(d);
-          return {
-            sort: result.sort,
-            expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr, ...(check && { check }) },
-          };
-        }
-        return bind(0, locals);
-      }
-      if (ts.isExpressionStatement(first))
-        return fail(first, 'Unsupported statement or write in array callback: ' + first.expression.getText());
-      return fail(first, 'Array callbacks support only const declarations, if statements and returns');
-    }
-    return lowerCallback(callbackStatements ?? body.statements, mode.callbackLocals ?? new Map());
-  }
-
-  // Lower an inline pure arrow over a readonly dense array. The body is a
-  // single expression evaluated for every index, so its obligations are
-  // checked for all elements, including ones after a short-circuit.
-  function iterate(
-    node: ts.CallExpression,
-    scope: Scope,
-    mode: Mode,
-    name: string,
-    sort: ArraySort,
-    method: string,
-    target?: Sort,
-  ) {
-    const loc = location(node);
-    if (method === 'find')
-      fail(node, 'Array find is unsupported because its result can be undefined. Use findIndex and an indexed read');
-    if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
-    if (method === 'push')
-      fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
-    if (!['every', 'some', 'findIndex', 'map', 'filter'].includes(method))
-      fail(node, 'Unsupported array method ' + method + '. Expected every, some, findIndex, map, filter or reduce');
-    const arrow = node.arguments[0];
-    if (
-      node.typeArguments ||
-      node.arguments.length !== 1 ||
-      !arrow ||
-      !ts.isArrowFunction(arrow) ||
-      arrow.modifiers?.length ||
-      arrow.typeParameters ||
-      arrow.parameters.length < 1 ||
-      arrow.parameters.length > 2
-    )
-      return fail(
-        node,
-        'Expected ' + method + '((x) => e) or ' + method + '((x, i) => e) with one inline arrow and no thisArg',
-      );
-    const body = arrow.body;
-    const inner = new Map(scope);
-    const [element, position] = arrow.parameters.map((p) => lowering.introduce(parameterName(p), inner));
-    inner.set(element!, elementSort(sort));
-    if (position) inner.set(position, 'number');
-    const wanted = method === 'map' ? target : 'boolean';
-    let value = callbackBody(body, inner, { ...mode, quantified: true, inCallback: true });
-    if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
-    const result = method === 'map' ? arrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
-    const expr: Expr = {
-      kind: 'iterate',
-      loc,
-      method: method as ArrayMethod,
-      name,
-      element: element!,
-      ...(position && { position }),
-      body: value.expr,
-      ...(result && { sort: result }),
-    };
-    return { sort: result, expr };
-  }
-
-  // A declaration that makes an integer literal an ordinary number. Under
-  // `@numeric int`, only float64 has that meaning.
-  function numericDeclaration(keyword: 'let' | 'const', name: string, value: ts.Expression) {
-    const type = policy.defaultSort === 'float64' ? 'number' : 'float64';
-    return javascriptFile.test(value.getSourceFile().fileName)
-      ? `/** @type {${type}} */ ${keyword} ${name} = ${value.getText()}; on its own line`
-      : `${keyword} ${name}: ${type} = ${value.getText()}`;
-  }
-
-  // A left fold with an explicit initial value. The callback may start with
-  // invariant(...) clauses over the accumulator, the index and captured values.
-  // They describe the state before visiting each index, and at the end.
-  function reduce(node: ts.CallExpression, scope: Scope, mode: Mode, name: string, sort: ArraySort): Typed {
-    const loc = location(node);
-    const [arrow, initial] = node.arguments;
-    if (node.arguments.length !== 2 || !initial)
-      return fail(node, 'Expected reduce((acc, x) => e, init) with an explicit initial value');
-    if (
-      node.typeArguments ||
-      !arrow ||
-      !ts.isArrowFunction(arrow) ||
-      arrow.modifiers?.length ||
-      arrow.typeParameters ||
-      arrow.parameters.length < 2 ||
-      arrow.parameters.length > 3
-    )
-      return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
-    const init = expression(initial, scope, mode);
-    const state = new Map(scope);
-    const [acc, element, position] = arrow.parameters.map((p) => lowering.introduce(parameterName(p), state));
-    state.set(acc!, init.sort);
-    if (position) state.set(position, 'number');
-    const callback: Mode = { ...mode, quantified: true, inCallback: true };
-    const invariants: Expr[] = [];
-    let statements: readonly ts.Statement[] | undefined;
-    if (ts.isBlock(arrow.body)) {
-      let count = 0;
-      for (const annotation of arrow.body.statements) {
-        const call =
-          ts.isExpressionStatement(annotation) && ts.isCallExpression(annotation.expression)
-            ? annotation.expression
-            : undefined;
-        if (!call || marker(checker, call) !== 'invariant') break;
-        if (call.questionDotToken || call.arguments.length !== 1)
-          return fail(annotation, 'Expected invariant with one argument');
-        invariants.push(lowering.expected(call.arguments[0]!, state, { ...callback, inContract: true }, 'boolean'));
-        count++;
-      }
-      statements = arrow.body.statements.slice(count);
-    }
-    let next = convert(
-      callbackBody(arrow.body, new Map(state).set(element!, elementSort(sort)), callback, statements),
-      init.sort,
-      arrow.body,
-    );
-    if (next.kind === 'convert' && next.target === 'number' && ts.isNumericLiteral(initial))
-      next = {
-        ...next,
-        message: `Conversion to int requires a safe integer. ${arrow.parameters[0]!.name.getText()} was inferred as an integer because reduce starts at ${initial.getText()}. To let it hold any number, write ${numericDeclaration('const', 'start', initial)} and pass start to reduce`,
-      };
-    return {
-      sort: init.sort,
-      expr: {
-        kind: 'reduce',
-        loc,
-        name,
-        acc: acc!,
-        element: element!,
-        ...(position && { position }),
-        init: init.expr,
-        body: next,
-        invariants,
-      },
-    };
-  }
-
-  // Array-valued expressions: a binding, a dense literal, map, or a call to a
-  // function with an array result. Returns undefined for anything else.
-  function arrayValue(
-    original: ts.Expression,
-    scope: Scope,
-    mode: Mode,
-    target?: ArraySort,
-    returning = false,
-  ): { sort: ArraySort; expr: Expr } | undefined {
-    let node = original;
-    while (ts.isParenthesizedExpression(node)) node = node.expression;
-    const loc = location(node);
-    let result: { sort: ArraySort; expr: Expr } | undefined;
-    const callee = ts.isCallExpression(node) ? lowering.signatureOf(node.expression) : undefined;
-    if (callee) {
-      const sort = callee.fn.arrayResult;
-      if (!sort) return;
-      result = { sort, expr: expression(node, scope, mode, { array: true }).expr };
-    } else if (ts.isIdentifier(node)) {
-      const name = lowering.irName(node);
-      const sort = scope.get(name);
-      if (!isArray(sort)) return;
-      if (mutable.has(name) && !returning)
-        fail(node, 'A mutable local array cannot be aliased. Return it or read it with .length and indexing');
-      result = { sort, expr: { kind: 'array', loc, name } };
-    } else if (ts.isArrayLiteralExpression(node)) {
-      const values = node.elements.map((e) => {
-        if (ts.isSpreadElement(e) || ts.isOmittedExpression(e))
-          fail(e, 'Expected a dense array literal without spreads');
-        return expression(e, scope, mode);
-      });
-      const sort = target ?? (values[0] ? arrayOf(values[0].sort, node) : undefined);
-      if (!sort) return fail(node, 'Annotate the element type of an empty array literal');
-      const converted = values.map((v, i) => convert(v, elementSort(sort), node.elements[i]!));
-      result = { sort, expr: { kind: 'elements', loc, sort, values: converted } };
-    } else if (
-      ts.isCallExpression(node) &&
-      !node.questionDotToken &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      !node.expression.questionDotToken &&
-      ts.isIdentifier(node.expression.expression) &&
-      (node.expression.name.text === 'map' || node.expression.name.text === 'filter')
-    ) {
-      const name = lowering.irName(node.expression.expression);
-      const method = node.expression.name.text;
-      const sort = scope.get(name);
-      if (!isArray(sort)) return;
-      const mapped = iterate(
-        node,
-        scope,
-        mode,
-        name,
-        sort,
-        method,
-        method === 'map' && target ? elementSort(target) : undefined,
-      );
-      result = { sort: mapped.sort!, expr: mapped.expr };
-    } else return;
-    if (target && result.sort !== target) fail(original, 'Expected readonly ' + target);
-    return result;
-  }
-
   function expression(node: ts.Expression, scope: Scope, mode: Mode, use: Use = {}): Typed {
     const loc = location(node);
     const named = namedConstant(node, checker, constants);
@@ -693,8 +388,8 @@ function lowerBody(signature: Signature, environment: Environment) {
       if (isArray(receiverSort)) {
         if (method === 'map' || method === 'filter')
           fail(node, 'Bind a ' + method + ' result directly to a const or return it');
-        if (method === 'reduce') return reduce(node, scope, mode, bound, receiverSort);
-        const { expr } = iterate(node, scope, mode, bound, receiverSort, method);
+        if (method === 'reduce') return reduce(lowering, node, scope, mode, bound, receiverSort);
+        const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
         return { sort: (expr as { method: string }).method === 'findIndex' ? 'number' : 'boolean', expr };
       }
       // Specifications can refer to deterministic results. Executable calls still
@@ -1151,7 +846,7 @@ function lowerBody(signature: Signature, environment: Environment) {
 
   function returned(value: ts.Expression, scope: Scope, loc: Location): Stmt {
     if (fn.arrayResult) {
-      const array = arrayValue(value, scope, executable, fn.arrayResult, true);
+      const array = arrayValue(lowering, value, scope, executable, fn.arrayResult, true);
       if (!array) fail(value, 'Expected an array binding, a dense literal, map or an array-returning call');
       return { loc, kind: 'return', expr: array.expr };
     }
@@ -1212,7 +907,7 @@ function lowerBody(signature: Signature, environment: Environment) {
       }
       const updated = collectionUpdate(lowering, call, scope);
       if (updated) return updated;
-      const pushed = push(call, scope);
+      const pushed = push(lowering, call, scope);
       if (pushed) return pushed;
       const method = external(lowering, call, scope, executable);
       if (method) return [method];
@@ -1254,7 +949,7 @@ function lowerBody(signature: Signature, environment: Environment) {
       const symbol = checker.getSymbolAtLocation(d.name);
       if (symbol && mutated.has(symbol)) {
         scalarOnly(false);
-        return local(d, name, scope);
+        return mutableLocal(lowering, d, name, scope);
       }
       const collection = !ghost && newCollection(lowering, d, name, scope);
       if (collection) {
@@ -1263,7 +958,13 @@ function lowerBody(signature: Signature, environment: Environment) {
       }
       const array =
         !ghost &&
-        arrayValue(d.initializer, scope, executable, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
+        arrayValue(
+          lowering,
+          d.initializer,
+          scope,
+          executable,
+          arraySort(d.type ?? ts.getJSDocType(d), checker, policy),
+        );
       if (array) {
         scalarOnly(false);
         if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
@@ -1297,56 +998,6 @@ function lowerBody(signature: Signature, environment: Environment) {
         d,
       );
     });
-  }
-
-  // `const r: number[] = []` or `let r = [a, b]` that the body later mutates.
-  function local(d: ts.VariableDeclaration, name: string, scope: Scope): Stmt[] {
-    const init = d.initializer!;
-    if (!ts.isArrayLiteralExpression(init))
-      fail(d, 'Only an array literal assigned to a local can be mutated with push or index assignment');
-    const values = init.elements.map((e) => {
-      if (ts.isSpreadElement(e) || ts.isOmittedExpression(e)) fail(e, 'Expected a dense array literal without spreads');
-      return expression(e, scope, executable);
-    });
-    const annotation = d.type ?? ts.getJSDocType(d);
-    const sort =
-      (annotation && arraySort(annotation, checker, policy, 'local')) ??
-      (values[0] ? arrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
-    if (!sort) return fail(d, 'Annotate the element type of a mutable array local, for example number[]');
-    const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
-    scope.set(name, sort);
-    mutable.add(name);
-    const kind = d.parent.flags & ts.NodeFlags.Let ? 'let' : 'const';
-    return [
-      {
-        loc: location(d),
-        kind,
-        name,
-        expr: { kind: 'fresh', loc: location(init), sort, values: converted },
-      },
-    ];
-  }
-
-  // `r.push(a, b)` on a mutable local lowers to an assignment of its next state.
-  function push(call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
-    const callee = call.expression;
-    if (!ts.isPropertyAccessExpression(callee)) return;
-    const receiver = callee.expression;
-    const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
-    if (objects.has(name)) return;
-    if (callee.name.text !== 'push') {
-      if (isArray(scope.get(name)))
-        fail(call, 'Unsupported array method ' + callee.name.text + '. Only push can change a local array');
-      return;
-    }
-    if (!mutable.has(name) || call.questionDotToken || callee.questionDotToken) return fail(call, aliasing('push'));
-    const sort = scope.get(name) as ArraySort;
-    const values = call.arguments.map((arg) => {
-      if (ts.isSpreadElement(arg)) fail(arg, 'Spread arguments to push are unsupported');
-      return lowering.expected(arg, scope, executable, elementSort(sort));
-    });
-    const loc = location(call);
-    return [{ loc, kind: 'assign', name, expr: { kind: 'push', loc, name, values } }];
   }
 
   // Returns undefined when `update` is not an assignment, ++ or -- expression.
@@ -1429,7 +1080,7 @@ function lowerBody(signature: Signature, environment: Environment) {
       binding.initializer &&
       ts.isNumericLiteral(binding.initializer)
     ) {
-      const line = numericDeclaration('let', left.text, binding.initializer);
+      const line = numericDeclaration(policy, 'let', left.text, binding.initializer);
       expr = {
         ...expr,
         message: `Conversion to int requires a safe integer. ${left.text} was inferred as an integer because it starts at ${binding.initializer.getText()}. To let it hold any number, write ${line}`,
