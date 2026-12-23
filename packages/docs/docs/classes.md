@@ -52,7 +52,7 @@ class Box {
 }
 ```
 
-RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript checks the classes it can find, as described in [getters and replaced methods](#getters-setters-and-replaced-methods). A type it cannot find, such as `Point` above, is assumed to hold plain numeric fields. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
+RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript checks the classes it can find, as described in [getters and replaced methods](#getters-setters-and-replaced-methods). A type it cannot find, such as `Point` above, is assumed to hold plain numeric fields. So is an object field that the class never mentions. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
 
 A mutating method can use local constants, write direct numeric fields of `this` with `=`, `+=`, `-=`, `*=` or `/=`, and return an object such as `this` or an output parameter. In a postcondition, `old(p.x)` means the value on entry. Use `Object.is` to check signed zero and NaN exactly.
 
@@ -281,6 +281,7 @@ With `@ensures Object.is(result, old(this.total))` the check fails, because the 
 RattleScript rejects a file when a name may not mean what its declaration says. It reports an error for:
 
 - A getter that does anything else, such as updating a counter or calling a method.
+- A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, a type such as `Inner | null` or `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Declare the field with the name of a class that the module declares or imports.
 - An assignment to a property that has a setter or a getter. Update the underlying field instead.
 - A method, getter or setter whose name is written anywhere in the module. Examples are `this.total = () => 2` in a constructor, `Cart.prototype.total = ...`, `Object.defineProperty` and `Object.assign`. A module checked with `--isolated` that uses `Object`, `Reflect`, `Math`, `Number` or `globalThis` indirectly, as in `const M = Math`, is rejected as a whole. `this.total = this.total.bind(this)` is allowed.
 - A write whose property name is known only at run time, such as `this[key] = value`. It could replace any method, so no method of a class in that file, or of a subclass, is checked. The write is accepted if the key is certainly a number, or if the object is certainly a literal, an array or another built-in. Declaring types such as `@param {number} index` or `@param {Array<number>} list` helps.
