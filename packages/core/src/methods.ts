@@ -1171,11 +1171,21 @@ export class Methods {
             (at || 'Declare the type there or on a class field')
           );
       }
-      // ponytail: a value stored through an unknown receiver is not checked, since
-      // `data.color = this.color.getHex()` commonly fills a plain object.
-      const value = declared && held === true ? placeValue(place) : undefined;
-      if (value && this.origins(value).some((origin) => this.clashes(unionMembers(declared!), origin)))
-        return `Field ${key} is declared as ${declared!.getText()} but holds ${value.getText()}, which has another type. Declare one type`;
+      if (!declared || held === false) continue;
+      const members = unionMembers(declared);
+      // ponytail: the declared type of a value stored through an unknown receiver is not checked, since
+      // `data.color = this.color.getHex()` commonly fills a plain object. An object in place of an instance is.
+      const value = held === true || this.namesClass(members) ? placeValue(place) : undefined;
+      const clash =
+        value &&
+        this.origins(value).find((origin) => (held === true || !origin.types) && this.clashes(members, origin));
+      if (clash)
+        return (
+          `Field ${key} is declared as ${declared.getText()} but holds ${value.getText()}, which ` +
+          (clash.types || !this.namesClass(members)
+            ? 'has another type. Declare one type'
+            : 'is not an instance of that class. ' + (at || 'Store an instance of it'))
+        );
     }
   }
 
@@ -1255,10 +1265,15 @@ export class Methods {
     }
   }
 
+  private namesClass(types: Member[]) {
+    return types.some((type) => typeof this.kindOf(type) === 'object');
+  }
+
   // Whether the declared type or the class of a value is certainly outside the
-  // declared type of its field. Projections judge a literal, null and undefined
-  // where they read or write the field.
-  private clashes(declared: Member[], { types, cls }: Origin): boolean {
+  // declared type of its field. A literal is no instance of a class, even if it
+  // has the same members. Projections judge null, undefined and a literal in a
+  // field of any other type where they read or write the field.
+  private clashes(declared: Member[], { types, cls, literal }: Origin): boolean {
     const kinds = declared.map((m) => this.kindOf(m));
     if (!kinds.every(Boolean)) return false;
     const outside = (kind: ts.ClassLikeDeclaration | string | undefined) =>
@@ -1267,6 +1282,7 @@ export class Methods {
         typeof k === 'string' || typeof kind === 'string' ? k === kind : this.related(kind, k as ts.ClassDeclaration),
       );
     if (cls) return outside(cls);
+    if (literal) return !isAbsent(literal) && this.namesClass(declared) && outside(literalKind(literal) ?? 'object');
     const element = (type: Member) => (typeof type === 'string' ? undefined : elementType(type));
     const elements = declared.map(element).filter((type) => !!type);
     return !!types?.some((type) => {
@@ -1350,12 +1366,15 @@ export class Methods {
   }
 
   // Values that a name or a field held at some time, in no known order. Only a
-  // declared type or a class tells what it still holds.
+  // declared type, a class or an object literal tells what it may still hold.
   private earlier(values: ts.Expression[], seen: ReadonlySet<ts.Node>) {
     return values
       .flatMap((value) => this.origins(value, seen))
       .filter(({ literal }) => !literal || !isAbsent(literal))
-      .map((source) => (source.literal && !ts.isNewExpression(source.literal) ? {} : source));
+      .flatMap((source) => {
+        if (!source.literal || ts.isNewExpression(source.literal)) return source;
+        return ts.isObjectLiteralExpression(source.literal) ? [{}, source] : {};
+      });
   }
 
   private nameOrigins(node: ts.Identifier, seen: ReadonlySet<ts.Node>): Origin[] {
