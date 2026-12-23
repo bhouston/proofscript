@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { compile, verify } from '../packages/core/src/verify.js';
 
 // A name in a proof must mean the binding that TypeScript resolves.
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-binding-identity-'));
@@ -166,5 +166,63 @@ describe('numeric types that a module only mentions', () => {
     const report = await check(`${declare} int = 0.5;\n${returns('int', 'int')}`, 'js');
     expect(report.verified).toEqual([]);
     expect(messages(report)).toEqual(['Conversion to int requires a safe integer']);
+  });
+});
+
+describe('a value that shares the name of a type', () => {
+  const spec = 'spec function isByte(v: bigint): boolean { return 0n <= v && v <= 255n; }\n';
+  const alias = 'type Byte = bigint where isByte;\n';
+  const constant = 'const Byte = 7n;\n';
+  const helper = 'function Byte(): bigint { return 7n; }\n';
+
+  test.each([
+    ['constant before', constant + alias],
+    ['constant after', alias + constant],
+    ['function before', helper + alias],
+    ['function after', alias + helper],
+  ])('keeps a refinement: %s', async (_, declarations) => {
+    const uses = `export function f(): Byte { return 300n; }
+export function g(): bigint { const y: Byte = 300n; return y; }
+function h(x: Byte): bigint { return x; }
+export function k(): bigint { return h(300n); }
+export function good(): Byte { return 255n; }
+`;
+    const report = await check(spec + declarations + uses, 'rts');
+    expect(report.verified.filter((name) => name !== 'Byte')).toEqual(['isByte', 'h', 'good']);
+    expect(messages(report)).toEqual([
+      'Return type invariant failed: Byte',
+      'Type invariant failed: Byte',
+      'Precondition failed calling h',
+    ]);
+  });
+
+  test('keeps a refinement named like its own predicate', async () => {
+    const own = spec.replace('isByte', 'Byte') + alias.replace('isByte', 'Byte');
+    const report = await check(own + 'export function f(): Byte { return 300n; }\n', 'rts');
+    expect(report.verified).toEqual(['Byte']);
+    expect(messages(report)).toEqual(['Return type invariant failed: Byte']);
+  });
+
+  test.each([
+    ['ts', "import { type int, ensures } from '@rattlescript/core';\n"],
+    ['js', "/** @import { int } from '@rattlescript/core' */\n"],
+  ])('keeps an imported numeric type in .%s', async (ext, imported) => {
+    const code = (value: string) =>
+      ext === 'ts'
+        ? `export function f(): int { ensures((r: number) => r === int); return ${value}; }\n`
+        : `/** @returns {int}\n * @ensures result === int */\nexport function f() { return ${value}; }\n`;
+    for (const start of [imported + 'const int = 2;\n', 'const int = 2;\n' + imported]) {
+      expect(await check(start + code('int'), ext)).toEqual({ verified: ['f'], diagnostics: [] });
+      const report = await check(start + code('0.5'), ext);
+      expect(report.verified).toEqual([]);
+      expect(messages(report)).toContain('Conversion to int requires a safe integer');
+    }
+  });
+
+  test('is not used for the type in generated comments', async () => {
+    const path = join(dir, 'shared.rts');
+    writeFileSync(path, spec + constant + alias + 'export function f(x: Byte): Byte { return x; }\n');
+    const { outputs } = await compile([path]);
+    expect(outputs[0]!.javascript).toContain('@param {bigint} x');
   });
 });

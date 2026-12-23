@@ -81,7 +81,9 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       if (child.kind === ts.SyntaxKind.NumberKeyword && safeInteger) return 'int';
       if (ts.isTypeLiteralNode(child)) return record(child.members);
       if (!ts.isTypeReferenceNode(child) || !ts.isIdentifier(child.typeName)) return;
-      const binding = checker.getSymbolAtLocation(child.typeName)?.declarations?.[0];
+      const symbol = checker.getSymbolAtLocation(child.typeName);
+      // A constant or function can share the name of the type.
+      const binding = symbol?.declarations?.find((d) => d !== symbol.valueDeclaration);
       if (binding && ts.isImportSpecifier(binding)) {
         const name = (binding.propertyName ?? binding.name).text;
         const module = (binding.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
