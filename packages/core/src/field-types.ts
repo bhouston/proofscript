@@ -181,7 +181,8 @@ export function bindingOf(use: ts.Identifier): ts.Identifier | undefined {
   }
 }
 
-// What a variable is assigned after its declaration, by name.
+// What a variable is assigned after its declaration, or undefined if no
+// variable of its name is written again.
 export function reassigned(name: ts.Identifier): ts.Expression[] | undefined {
   const file = name.getSourceFile();
   if (!moduleWrites(file).bindings.has(name.text)) return;
@@ -191,7 +192,7 @@ export function reassigned(name: ts.Identifier): ts.Expression[] | undefined {
       ts.isBinaryExpression(parent) &&
       storing.has(parent.operatorToken.getText()) &&
       ts.isIdentifier(parent.left) &&
-      parent.left.text === name.text
+      bindingOf(parent.left) === name
         ? parent.right
         : [],
     );

@@ -388,6 +388,7 @@ test.each([
   ['numeric alias', '\n/** @param {N} v */\nset(v) { this.a = v; }'],
   ['reused local', 'set(v) { let w = null; w = v; this.a = w; }'],
   ['shadowed', '\n/** @param {string} v */\nset(v) { { const v = 1; this.a = v; } }'],
+  ['a name reused elsewhere', `set(v) { this.a = v; }\n f() { let v; v = ${typedArray} (this.c); return v; }`],
   ['another object', '\n/** @param {B} b\n * @param {Array<number>} v */\nset(b, v) { b.a = v; }'],
   // A plain object that is filled for export looks the same.
   ['a store through an unknown object', '\n/** @param {string} v */\nset(b, v) { b.a = v; }'],
