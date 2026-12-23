@@ -44,7 +44,7 @@ boxes.ts:12:10  Precondition failed calling acme.boxes
 1 verified, 1 diagnostics
 ```
 
-The checker proves each `@requires` at every call and then assumes each `@ensures`. It never looks at the implementation in the package, so **the contract is trusted**. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
+The checker proves each `@requires` at every call and then assumes each `@ensures`. It never looks at the implementation in the package, so **the contract is trusted**. This includes that the function changes nothing the checked code can see: not its arguments, not the DOM and not any other shared object. Do not write a contract for a function that sets `document.title`, for example. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
 
 ### Where contracts come from
 

@@ -90,7 +90,6 @@ interface HTMLVideoElement {
   readonly offsetLeft: int;
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly offsetTop: int;
-  readonly playsInline: boolean;
   readonly disablePictureInPicture: boolean;
   readonly seeking: boolean;
   readonly paused: boolean;
@@ -101,7 +100,6 @@ interface HTMLVideoElement {
   readonly controls: boolean;
   readonly muted: boolean;
   readonly defaultMuted: boolean;
-  readonly disableRemotePlayback: boolean;
   readonly translate: boolean;
   readonly inert: boolean;
   readonly draggable: boolean;
@@ -172,7 +170,6 @@ interface HTMLMediaElement {
   readonly controls: boolean;
   readonly muted: boolean;
   readonly defaultMuted: boolean;
-  readonly disableRemotePlayback: boolean;
   readonly translate: boolean;
   readonly inert: boolean;
   readonly draggable: boolean;
@@ -242,7 +239,6 @@ interface HTMLAudioElement {
   readonly controls: boolean;
   readonly muted: boolean;
   readonly defaultMuted: boolean;
-  readonly disableRemotePlayback: boolean;
   readonly translate: boolean;
   readonly inert: boolean;
   readonly draggable: boolean;

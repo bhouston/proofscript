@@ -126,7 +126,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'timestamp',
   },
   GamepadButton: {
-    boolean: 'pressed touched',
+    boolean: 'pressed',
     double: 'value',
   },
   GeolocationCoordinates: { double: 'latitude longitude accuracy' },
@@ -139,7 +139,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   HTMLAudioElement: {
     boolean:
-      'seeking paused preservesPitch ended autoplay loop controls muted defaultMuted disableRemotePlayback translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
+      'seeking paused preservesPitch ended autoplay loop controls muted defaultMuted translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'volume currentTime playbackRate defaultPlaybackRate',
     'unrestricted double': 'duration',
     'unsigned short': 'readyState networkState',
@@ -182,7 +182,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   HTMLMediaElement: {
     boolean:
-      'seeking paused preservesPitch ended autoplay loop controls muted defaultMuted disableRemotePlayback translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
+      'seeking paused preservesPitch ended autoplay loop controls muted defaultMuted translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'volume currentTime playbackRate defaultPlaybackRate',
     'unrestricted double': 'duration',
     'unsigned short': 'readyState networkState',
@@ -257,7 +257,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   HTMLVideoElement: {
     boolean:
-      'playsInline disablePictureInPicture seeking paused preservesPitch ended autoplay loop controls muted defaultMuted disableRemotePlayback translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
+      'disablePictureInPicture seeking paused preservesPitch ended autoplay loop controls muted defaultMuted translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'width height videoWidth videoHeight childElementCount',
     'unsigned short': 'readyState networkState',
     '=0': 'HAVE_NOTHING NETWORK_EMPTY',

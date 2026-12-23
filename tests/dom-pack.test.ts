@@ -326,6 +326,69 @@ test('checks typical handlers, and finds the missing guards', async () => {
   ]);
 });
 
+// Each method in the pack, with the modeled or omitted fields of any object that a call can change.
+// None of them runs script synchronously. A new method needs an entry here.
+const changes: Record<string, string> = {
+  preventDefault: 'defaultPrevented returnValue',
+  stopPropagation: 'cancelBubble',
+  stopImmediatePropagation: 'cancelBubble',
+  restore:
+    'imageSmoothingEnabled lineWidth miterLimit lineDashOffset shadowBlur shadowOffsetX shadowOffsetY globalAlpha',
+  now: '',
+  hasPointerCapture: '',
+  isPointInPath: '',
+  isPointInStroke: '',
+  start: '',
+  end: '',
+  stop: 'readyState',
+  close: '',
+  disconnect: '',
+};
+const unchanging =
+  'cancelAnimationFrame cancelIdleCallback clearInterval clearTimeout clearWatch arc arcTo beginPath bezierCurveTo ' +
+  'clearRect clip closePath ellipse fill fillRect lineTo moveTo quadraticCurveTo rect resetTransform rotate roundRect ' +
+  'save scale setTransform stroke strokeRect transform translate';
+for (const method of unchanging.split(' ')) changes[method] = '';
+
+test('no method in the pack changes a modeled field', () => {
+  const methods = new Set([...libraries.values()].flatMap((lib) => [...lib.external.keys()]));
+  expect([...methods].toSorted()).toEqual(Object.keys(changes).toSorted());
+  for (const [method, names] of Object.entries(changes))
+    for (const [type, lib] of libraries)
+      // Only a track has a stop method, and only its own state changes.
+      if (method === 'stop' ? type === 'MediaStreamTrack' : names)
+        for (const name of names.split(' ')) expect(lib.fields.has(name), `${method} and ${type}.${name}`).toBe(false);
+});
+
+test('a field read before an await proves nothing after it', async () => {
+  const body = '{ const before = e.checked; await null; return before === e.checked; }';
+  const file = join(dir, 'async.ts');
+  writeFileSync(
+    file,
+    `export async function declared(e: HTMLInputElement): Promise<boolean> ${body}
+export const arrow = async (e: HTMLInputElement): Promise<boolean> => ${body};
+/** @ensures true */
+export async function contract(e: HTMLInputElement): Promise<boolean> ${body}
+export function* generator(e: HTMLInputElement): Generator<boolean> ${body.replace('await null', 'yield before')}
+/** @ensures result */
+export function synchronous(e: HTMLInputElement): boolean ${body.replace(' await null;', '')}`,
+  );
+  const report = await verify([file], { compilerOptions: dom });
+  expect(report.verified).toEqual(['synchronous']);
+  expect(report.diagnostics.map((d) => d.line)).toEqual([1, 2, 4, 5]);
+  const script = join(dir, 'async.js');
+  writeFileSync(
+    script,
+    `export class Form {
+  /** @param {HTMLInputElement} e @returns {Promise<boolean>}
+   * @ensures true */
+  async method(e) ${body}
+}`,
+  );
+  for (const isolated of [false, true])
+    expect((await verify([script], { compilerOptions: dom, isolated })).verified).toEqual([]);
+});
+
 test('boolean fields have either value, and those that can change during a call are left out', async () => {
   const report = await check(`
     export function counts(input: HTMLInputElement): int

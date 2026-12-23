@@ -8,7 +8,6 @@ interface Gamepad {
 interface GamepadButton {
   readonly value: NormalizedFloat;
   readonly pressed: boolean;
-  readonly touched: boolean;
 }
 
 interface Geolocation {
