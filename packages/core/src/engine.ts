@@ -11,7 +11,17 @@ import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import { collectionParts, isArray, isCollection, type ArraySort, type CollectionSort } from './ir.js';
 import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
-import { init, type Context, type Bool, type Arith, type Model, type FP, type Seq, type SMTArray } from 'z3-solver';
+import {
+  init,
+  type Context,
+  type Bool,
+  type Arith,
+  type Model,
+  type FP,
+  type Seq,
+  type SMTArray,
+  type Solver,
+} from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
 import { stringLiteral, stringOperation, showString, type StringTerm } from './strings.js';
 
@@ -46,6 +56,17 @@ function safe(x: Arith): Bool {
 // Every JS string has at most 2^53 - 1 code units (ECMA-262 §6.1.4).
 function bounded(term: { sort: string; z: unknown }, path: Bool): Bool {
   return term.sort === 'string' ? path.and((term as StringTerm).z.length().le(Number.MAX_SAFE_INTEGER)) : path;
+}
+
+// Without a model, a satisfiable query is reported as inconclusive.
+function modelOf(solver: Solver): Model | undefined {
+  try {
+    return solver.model();
+  } catch (error) {
+    if ((error as Error).message !== 'there is no current model') throw error;
+    // Z3 keeps the error until its next call, where an asynchronous check would throw it again.
+    solver.numScopes();
+  }
 }
 
 function display(ctx: Context, model: Model, term: Term | Coll): string {
@@ -1997,10 +2018,12 @@ class Execution {
             for (const arg of args) if (arg.sort === 'float64') sample.add(arg.z.eq(one));
             if ((await attempt('sample', budget, () => sample.check())) === 'sat') {
               witness?.release();
-              witness = sample.model();
-              if (goals) await record(q);
-              solver.pop();
-              continue;
+              witness = modelOf(sample);
+              if (witness) {
+                if (goals) await record(q);
+                solver.pop();
+                continue;
+              }
             }
           } finally {
             sample.release();
@@ -2009,7 +2032,8 @@ class Execution {
         let status = await attempt('solver', budget, () => solver.check());
         if (status === 'sat' && q.expectSat) {
           witness?.release();
-          witness = solver.model();
+          witness = modelOf(solver);
+          if (!witness) status = 'unknown';
         }
         if (this.houdini && q.candidate && status !== 'unsat') {
           this.refuted.set(...q.candidate);
@@ -2055,7 +2079,8 @@ class Execution {
             }
           }
         }
-        if (status === 'unknown') {
+        const model = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
+        if (status === 'unknown' || (status === 'sat' && !q.expectSat && !model)) {
           const subject = q.expectSat
             ? ': could not confirm that any input satisfies the preconditions'
             : ' for ' + q.message;
@@ -2065,8 +2090,7 @@ class Execution {
             : '. The solver gave up or ran out of time. A rerun or tighter bounds may help';
           return { ...q.loc, message: 'Inconclusive solver result' + subject + advice };
         }
-        if (status === 'sat' && !q.expectSat) {
-          const model = (retry ?? solver).model();
+        if (model) {
           try {
             const counterexample = Object.fromEntries(
               fn.params.flatMap(({ name, sort, range }, i) =>
