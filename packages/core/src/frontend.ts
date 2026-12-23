@@ -3,16 +3,14 @@ import { numericRefinement } from './numeric-refinement.js';
 import { lostType } from './jsdoc-numeric.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { genericStep } from './callback-context.js';
-import { trigArity } from './float64.js';
 import { standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
 import { moduleWrites } from './module-writes.js';
-import { scalar, numeric, binary as scalarBinary, convert as convertScalar, type Typed } from './scalar.js';
+import { scalar, numeric, type Typed } from './scalar.js';
 import { type Scope } from './loop-inference.js';
 import {
   assertion,
   contract,
-  convert,
   declaredFunction,
   elementSort,
   executable,
@@ -41,6 +39,7 @@ import { arrayValue, iterate, push, reduce } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
 import { call } from './lower-calls.js';
+import { mathCall, numberConstant } from './lower-math.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -71,7 +70,7 @@ import {
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
 import { declaredName, isArray, isCollection } from './ir.js';
-import type { Diagnostic, Expr, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
+import type { Diagnostic, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
 import { platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
@@ -104,9 +103,9 @@ function complete(loc: Location): Stmt {
 function lowerBody(signature: Signature, environment: Environment) {
   checkArrayReads(signature.declaration, environment.checker, environment.functions);
   const lowering = new Lowering(signature, environment, expression, statement);
-  const { checker, libs, constants, functions } = environment;
+  const { checker, constants, functions } = environment;
   const { declaration, fn, objects, returnsVoid, mixed, float64 } = lowering;
-  const { tails, quotients, ghosts, fieldsRead, records } = lowering;
+  const { tails, ghosts, fieldsRead, records } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters) lowering.introduce(parameterName(parameter, true), params);
   function expression(node: ts.Expression, scope: Scope, mode: Mode, use: Use = {}): Typed {
@@ -251,34 +250,8 @@ function lowerBody(signature: Signature, environment: Environment) {
         };
       }
       if (spelling === 'Number' && ts.isPropertyAccessExpression(node)) {
-        const key = node.name.text;
-        const hasIntrinsic = libs.get('NumberConstructor')?.intrinsics?.has(key);
-        if (
-          (float64 &&
-            (key === 'MAX_VALUE' ||
-              key === 'MIN_VALUE' ||
-              key === 'EPSILON' ||
-              key === 'NaN' ||
-              key === 'POSITIVE_INFINITY' ||
-              key === 'NEGATIVE_INFINITY')) ||
-          // Exact in every mode, so no contract pack is needed.
-          key === 'MIN_SAFE_INTEGER' ||
-          key === 'MAX_SAFE_INTEGER'
-        ) {
-          const binding = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
-          if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
-          const floating = float64 && (!mixed || !Number.isSafeInteger(Number[key]));
-          return {
-            sort: floating ? 'float64' : 'number',
-            expr: {
-              kind: 'literal',
-              loc,
-              floating,
-              value: Number[key],
-              intrinsic: hasIntrinsic ? 'NumberConstructor.' + key : undefined,
-            },
-          };
-        }
+        const constant = numberConstant(lowering, node);
+        if (constant) return constant;
       }
       const sort = scope.get(name);
       if (spelling === 'Number' && !sort && ts.isPropertyAccessExpression(node))
@@ -317,107 +290,8 @@ function lowerBody(signature: Signature, environment: Environment) {
         const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
         return { sort: (expr as { method: string }).method === 'findIndex' ? 'number' : 'boolean', expr };
       }
-      // Specifications can refer to deterministic results. Executable calls still
-      // go through the ES pack's domain obligation.
-      if (float64 && lowering.proofContext(mode) && name === 'Math' && (method === 'sqrt' || trigArity(method))) {
-        if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
-          fail(node, 'Expected the global Math object');
-        if (node.arguments.length !== (trigArity(method) || 1)) fail(node, 'Incorrect arity for Math.' + method);
-        const args = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
-        return { sort: 'float64', expr: { kind: 'math', loc, method, args } };
-      }
-      if (float64 && name === 'Object' && method === 'is') {
-        if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
-          fail(node, 'Expected the global Object object');
-        if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
-        const [left, right] = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
-        return { sort: 'boolean', expr: { kind: 'binary', op: 'is', loc, left, right } };
-      }
-      if (
-        name === 'Number' &&
-        method.startsWith('is') &&
-        (libs.get('NumberConstructor')?.intrinsics?.has(method) ||
-          (mixed && ['isNaN', 'isFinite', 'isInteger', 'isSafeInteger'].includes(method)))
-      ) {
-        const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
-        if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Number object');
-        if (node.arguments.length !== 1) fail(node, 'Expected one argument to Number.' + method);
-        const args = [expression(node.arguments[0]!, scope, mode).expr];
-        return { sort: 'boolean', expr: { kind: 'math', loc, method, args } };
-      }
-      let quotient = node.arguments[0];
-      while (quotient && ts.isParenthesizedExpression(quotient)) quotient = quotient.expression;
-      const rounding = ['floor', 'ceil', 'trunc', 'round'].includes(method);
-      const division =
-        rounding &&
-        node.arguments.length === 1 &&
-        ts.isBinaryExpression(quotient) &&
-        quotient.operatorToken.kind === ts.SyntaxKind.SlashToken
-          ? quotient
-          : undefined;
-      const local = rounding && quotient && ts.isIdentifier(quotient) && checker.getSymbolAtLocation(quotient);
-      // Math.round needs an exact quotient, so the divisor must be a power of two.
-      const exact = (divisor: Expr) => {
-        const value = divisor.kind === 'literal' ? Number(divisor.value) : NaN;
-        return method !== 'round' || (value >= 1 && 2 ** Math.round(Math.log2(value)) === value);
-      };
-      if (
-        name === 'Math' &&
-        (libs.get('Math')?.intrinsics?.has(method) ||
-          division ||
-          // Exactly modeled in every mode, including -0 and NaN for binary64.
-          ['abs', 'sign', 'min', 'max'].includes(method) ||
-          (mixed && ['fround', 'round', 'trunc', 'floor', 'ceil'].includes(method)))
-      ) {
-        const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
-        if (!binding || !binding.getSourceFile().hasNoDefaultLib) fail(node, 'Expected the global Math object');
-
-        const variadic = method === 'min' || method === 'max';
-        const arity = method === 'imul' ? 2 : 1;
-        if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
-          fail(node, 'Invalid argument count for Math.' + method);
-        if (division) {
-          // Rounding the binary64 quotient of two safe integers is exact.
-          // See integerQuotient in engine.ts.
-          const left = expression(division.left, scope, mode);
-          const right = expression(division.right, scope, mode);
-          if (left.sort === 'number' && right.sort === 'number' && exact(right.expr)) {
-            const args: Expr[] = [
-              { kind: 'binary', loc: location(division), op: '/', left: left.expr, right: right.expr },
-            ];
-            return { sort: 'number', expr: { kind: 'math', loc, method, args, quotient: true } };
-          }
-          const value = scalarBinary(
-            division,
-            location(division),
-            '/',
-            division.left,
-            left,
-            division.right,
-            right,
-            float64,
-            mixed,
-            fail,
-          );
-          return {
-            sort: 'float64',
-            expr: { kind: 'math', loc, method, args: [convertScalar(value, 'float64', division, fail)] },
-          };
-        }
-        const operands = node.arguments.map((arg) => expression(arg, scope, mode));
-        const divisor = local && quotients.get(local);
-        if (divisor && exact(divisor))
-          return { sort: 'number', expr: { kind: 'math', loc, method, args: [operands[0]!.expr], quotient: true } };
-        const floating =
-          method === 'fround' || operands.some((value) => value.sort === 'float64' || value.sort === 'float32');
-        if (floating && !['abs', 'sign', 'min', 'max', 'fround', 'round', 'trunc', 'floor', 'ceil'].includes(method))
-          fail(node, 'Unsupported float64 Math.' + method);
-        const args = operands.map((value, i) => convert(value, floating ? 'float64' : 'number', node.arguments[i]));
-        return {
-          sort: method === 'fround' ? 'float32' : floating ? 'float64' : 'number',
-          expr: { kind: 'math', loc, method, args },
-        };
-      }
+      const intrinsic = mathCall(lowering, node, receiver, method, scope, mode);
+      if (intrinsic) return intrinsic;
       const call = external(lowering, node, scope, mode);
       if (call) {
         if (call.spec.sort === 'void') return fail(node, 'Void method requires a standalone statement');
