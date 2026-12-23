@@ -492,6 +492,8 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   return parts;
 }
 
+const word = (key: string) => key.replace(/\$\$bit\d+$/, '');
+
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
 // property of that name may have replaced it on a built-in prototype. A key
 // known only at run time is not counted: `counts[key] = 1` is ordinary code.
@@ -832,6 +834,14 @@ function project(
               piece.stringInputs?.has(k) ? JSON.stringify(piece.literals?.[Number(v)] ?? 'token' + v) : v,
             ]),
           );
+        if (d.irrelevant) {
+          // A masked word matters if any of its bits does.
+          const unused = new Set(d.irrelevant);
+          const used = new Set(Object.keys(d.counterexample!).flatMap((k) => (unused.has(k) ? [] : [word(k)])));
+          mapped.irrelevant = [...new Set(d.irrelevant.map(word))]
+            .filter((k) => !used.has(k))
+            .map((k) => (k.startsWith('$') ? k : k.replaceAll('$', '.')));
+        }
         return mapped;
       }
       offset -= piece.text.length;

@@ -83,15 +83,18 @@ function Report({ run, source, onLocate }) {
             <>
               <p>{d.abstract ? 'Solver model, which may describe an unreachable state:' : 'It fails for:'}</p>
               <dl className={styles.model}>
-                {Object.entries(d.counterexample).map(([name, value]) => (
-                  <div key={name}>
-                    <dt>{name === '$result' ? 'result' : name}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
+                {Object.entries(d.counterexample)
+                  .filter(([name]) => !d.irrelevant?.includes(name))
+                  .map(([name, value]) => (
+                    <div key={name}>
+                      <dt>{name === '$result' ? 'result' : name}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
               </dl>
             </>
           )}
+          {d.hint && <p>{d.hint}.</p>}
         </section>
       ))}
       {title === 'Unsupported code' && (
