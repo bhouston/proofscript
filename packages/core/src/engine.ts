@@ -11,7 +11,17 @@ import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import { collectionParts, isArray, isCollection, type ArraySort, type CollectionSort } from './ir.js';
 import type { Expr, ExternalCall, Fn, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
-import { init, type Context, type Bool, type Arith, type Model, type FP, type Seq, type SMTArray } from 'z3-solver';
+import {
+  init,
+  type Context,
+  type Bool,
+  type Arith,
+  type Model,
+  type FP,
+  type Seq,
+  type SMTArray,
+  type Solver,
+} from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
 import { stringLiteral, stringOperation, showString, type StringTerm } from './strings.js';
 
@@ -46,6 +56,17 @@ function safe(x: Arith): Bool {
 // Every JS string has at most 2^53 - 1 code units (ECMA-262 §6.1.4).
 function bounded(term: { sort: string; z: unknown }, path: Bool): Bool {
   return term.sort === 'string' ? path.and((term as StringTerm).z.length().le(Number.MAX_SAFE_INTEGER)) : path;
+}
+
+// Without a model, a satisfiable query is reported as inconclusive.
+function modelOf(solver: Solver): Model | undefined {
+  try {
+    return solver.model();
+  } catch (error) {
+    if ((error as Error).message !== 'there is no current model') throw error;
+    // Z3 keeps the error until its next call, where an asynchronous check would throw it again.
+    solver.numScopes();
+  }
 }
 
 function display(ctx: Context, model: Model, term: Term | Coll): string {
@@ -240,6 +261,8 @@ class Execution {
   // Optimization hint only. We still guard each rewrite with the predicate.
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
+  /** Rounded comparisons that a unit bound can decide, each with a free Boolean to replace it. */
+  private readonly unitTests: [Bool, Bool][] = [];
   private fresh = 0;
   // Accumulator symbols of reduce calls without an invariant, by source name.
   // `known` is what every callback query already says about the symbol.
@@ -979,8 +1002,11 @@ class Execution {
             if (upper.atLeastMinusOneOrNaN && lower.z.eqIdentity(one.neg()))
               return bool(fp.classify('isNaN', upper).not());
           }
-          const test = fp.compare(e.op, a.z, b.z);
-          if (test) {
+          const rounded = fp.compare(e.op, a.z, b.z);
+          if (rounded) {
+            const unit = fp.unitImplies(e.op, a, b);
+            const test = unit ? unit.or(rounded) : rounded;
+            if (unit) this.unitTests.push([rounded, this.ctx.Bool.const('#rounded' + this.unitTests.length)]);
             // In the safe-integer case use the same projection as a later
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
@@ -1010,7 +1036,7 @@ class Execution {
             if (b.integer) result.product = { factor: a, bound: b.integer };
             else if (a.integer) result.product = { factor: b, bound: a.integer };
           }
-          if (result) return result;
+          if (result) return { ...result, scaledUnit: fp.scaleUnit(e.op, a, b) };
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
         if (e.op === '===') return bool(a.z.eq(b.z));
@@ -1178,7 +1204,10 @@ class Execution {
               atMostOneOrNaN: terms[0].atLeastMinusOneOrNaN && terms[0].atMostOneOrNaN,
               nanCondition: fp.classify('isNaN', terms[0]),
             };
-          const result = fp.floating(value);
+          const result: fp.FloatTerm = {
+            ...fp.floating(value),
+            scaledUnit: fp.roundUnit(e.method as 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', terms[0]),
+          };
           if (e.method === 'floor' && terms[0].product) result.floorProduct = terms[0].product;
           return result;
         }
@@ -1942,6 +1971,23 @@ class Execution {
           if (goals) await record(q);
           continue;
         }
+        // Bit-blasting the rounded comparisons can use the whole budget even
+        // when the unit bound suffices. Freeing them only adds models, so unsat
+        // proves the goal and any other answer proves nothing.
+        if (this.unitTests.length && !requireCertificates && !q.expectSat) {
+          const relaxed = this.ctx.substitute(this.ctx.And(...solver.assertions(), q.formula), ...this.unitTests);
+          const unit = new this.ctx.Solver();
+          try {
+            unit.set('timeout', 1000);
+            unit.add(relaxed as Bool);
+            if ((await attempt('boolean', 1000, () => unit.check())) === 'unsat') {
+              if (goals) await record(q);
+              continue;
+            }
+          } finally {
+            unit.release();
+          }
+        }
         solver.push();
         // Simplify repeated FP expressions before bit-blasting. Certificate
         // checking below always uses the original obligation.
@@ -1972,10 +2018,12 @@ class Execution {
             for (const arg of args) if (arg.sort === 'float64') sample.add(arg.z.eq(one));
             if ((await attempt('sample', budget, () => sample.check())) === 'sat') {
               witness?.release();
-              witness = sample.model();
-              if (goals) await record(q);
-              solver.pop();
-              continue;
+              witness = modelOf(sample);
+              if (witness) {
+                if (goals) await record(q);
+                solver.pop();
+                continue;
+              }
             }
           } finally {
             sample.release();
@@ -1984,7 +2032,8 @@ class Execution {
         let status = await attempt('solver', budget, () => solver.check());
         if (status === 'sat' && q.expectSat) {
           witness?.release();
-          witness = solver.model();
+          witness = modelOf(solver);
+          if (!witness) status = 'unknown';
         }
         if (this.houdini && q.candidate && status !== 'unsat') {
           this.refuted.set(...q.candidate);
@@ -2030,7 +2079,8 @@ class Execution {
             }
           }
         }
-        if (status === 'unknown') {
+        const model = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
+        if (status === 'unknown' || (status === 'sat' && !q.expectSat && !model)) {
           const subject = q.expectSat
             ? ': could not confirm that any input satisfies the preconditions'
             : ' for ' + q.message;
@@ -2040,8 +2090,7 @@ class Execution {
             : '. The solver gave up or ran out of time. A rerun or tighter bounds may help';
           return { ...q.loc, message: 'Inconclusive solver result' + subject + advice };
         }
-        if (status === 'sat' && !q.expectSat) {
-          const model = (retry ?? solver).model();
+        if (model) {
           try {
             const counterexample = Object.fromEntries(
               fn.params.flatMap(({ name, sort, range }, i) =>

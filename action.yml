@@ -5,13 +5,13 @@ branding:
   color: blue
 inputs:
   files:
-    description: Files to check, separated by spaces or newlines. Globs are expanded. Paths cannot contain spaces.
-    required: true
+    description: Files to check, separated by spaces or newlines. Globs are expanded. Paths cannot contain spaces. Leave empty to check the project of the nearest tsconfig.json.
+    default: ''
   version:
     description: Version of @rattlescript/cli to install from npm
     default: latest
   args:
-    description: Extra options for rts check, separated by spaces, such as --contracts es,dom
+    description: Extra options for rts check, separated by spaces, such as --lib es2022,dom
     default: ''
 runs:
   using: composite

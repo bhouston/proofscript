@@ -90,7 +90,7 @@ export function bad(m) { return m.sample(7, 3); }
  */
 export function zero(m, a) { return m.unsafe(a, 0); }
 `);
-  const report = await verify([file], { contracts: [pack], numericMode: 'mixed' });
+  const report = await verify([file, pack], { numericMode: 'mixed' });
   expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['good']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Precondition failed calling Meter.sample',

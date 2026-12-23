@@ -120,15 +120,16 @@ function members(type: ts.TypeNode, checker: ts.TypeChecker, fail: Fail): ts.Nod
   if (!ts.isTypeReferenceNode(type) || type.typeArguments) return;
   let symbol = checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-  // TypeScript has already reported an unresolved name.
-  const declarations = symbol!.declarations!;
+  // An unresolved name. TypeScript does not report one in a declaration file.
+  if (!symbol?.declarations) return;
+  const { declarations } = symbol;
   const declaration = declarations[0]!;
   if (ts.isInterfaceDeclaration(declaration)) {
     // A generic interface needs type arguments, which were rejected above.
     if (declarations.length !== 1 || declaration.heritageClauses)
       fail(
         type,
-        symbol!.name === 'Date' ? dateHint : 'Expected a record interface without extends or merged declarations',
+        symbol.name === 'Date' ? dateHint : 'Expected a record interface without extends or merged declarations',
       );
     return declaration.members;
   }

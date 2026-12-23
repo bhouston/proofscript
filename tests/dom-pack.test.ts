@@ -6,6 +6,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { contractFiles, loadLibraries, type Library } from '../packages/core/src/library.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 import { webIdl } from './dom-idl.js';
+import { dom } from './platforms.js';
 
 const pack = 'dom';
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-dom-pack-'));
@@ -14,7 +15,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(source: string) {
   const file = join(dir, 'input.rts');
   writeFileSync(file, source);
-  return verify([file], { contracts: [pack] });
+  return verify([file], { compilerOptions: dom });
 }
 
 const sources = contractFiles(pack)
@@ -317,7 +318,7 @@ test('checks typical handlers, and finds the missing guards', async () => {
 });
 
 test('the textarea example runs on structural inputs', async () => {
-  const report = await compile(['examples/platform/textarea.rts'], { contracts: [pack] });
+  const report = await compile(['examples/platform/textarea.rts'], { compilerOptions: dom });
   expect(report.diagnostics).toEqual([]);
   const { charactersLeft } = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0]!.javascript)

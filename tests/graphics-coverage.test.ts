@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
+import { dom } from './platforms.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-graphics-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -11,7 +12,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(source: string) {
   const file = join(dir, 'graphics.rts');
   writeFileSync(file, source);
-  return verify([file], { numericMode: 'mixed', contracts: ['dom'] });
+  return verify([file], { numericMode: 'mixed', compilerOptions: dom });
 }
 
 const packFiles = ['webgl', 'webgl-extensions', 'webgpu'].map(
