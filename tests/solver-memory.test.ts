@@ -8,25 +8,28 @@ import { afterAll, beforeEach, expect, test, vi } from 'vitest';
 import type * as Z3Module from 'z3-solver';
 import { createVerificationSession, reviewContracts, verify, type QueryTiming } from '../packages/core/src/verify.js';
 
-type Low = Awaited<ReturnType<typeof Z3Module.init>>['Z3'];
+type Api = Awaited<ReturnType<typeof Z3Module.init>>;
+type Low = Api['Z3'];
 // Give each Z3 module a small memory limit, and let a test break its calls or its start.
 const control = vi.hoisted(() => ({
   modules: 0,
   heaps: [] as WeakRef<object>[],
   start: () => {},
-  inject: undefined as ((z3: Low) => void) | undefined,
+  megabytes: 60,
+  inject: undefined as ((z3: Low, em: Api['em']) => void) | undefined,
 }));
 vi.mock('z3-solver', async (original) => {
   const actual = await original<typeof Z3Module>();
   return {
     ...actual,
-    init: async () => {
+    init: async (overrides: Parameters<typeof actual.init>[0]) => {
       control.start();
       control.modules++;
-      const api = await actual.init();
+      const api = await actual.init(overrides);
       control.heaps.push(new WeakRef(api.em));
-      control.inject?.(api.Z3);
-      const setParam = (key: string, value: unknown) => api.setParam(key, key === 'memory_max_size' ? 60 : value);
+      control.inject?.(api.Z3, api.em);
+      const setParam = (key: string, value: unknown) =>
+        api.setParam(key, key === 'memory_max_size' ? control.megabytes : value);
       return { ...api, setParam };
     },
   };
@@ -36,9 +39,10 @@ const directory = mkdtempSync(join(tmpdir(), 'rattlescript-memory-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 beforeEach(async () => {
   control.start = () => {};
+  control.megabytes = 60;
   control.inject = undefined;
   await discard();
-});
+}, 30000);
 let count = 0;
 function save(source: string) {
   const file = join(directory, `f${count++}.js`);
@@ -94,6 +98,43 @@ test('running out of memory leaves one function inconclusive and keeps the other
   const again = await session.verify([file]);
   expect(again).toMatchObject({ verified: ['good', 'later'], reused: 2, checked: 3 });
   expect(again.diagnostics[1]!.message).toBe(exhausted);
+});
+
+// Leave less room in the heap than Z3 may use, so that an allocation passes its end.
+test('a crash of Z3 at the end of the heap is an inconclusive result', async () => {
+  control.megabytes = 1500;
+  control.inject = (_, em) => {
+    control.inject = undefined;
+    expect(em._malloc(2_050_000_000)).toBeGreaterThan(0);
+  };
+  const file = save(light('good', 'result >= 0') + heavy('heavy') + light('later', 'result >= 0', 'result >= 5'));
+  const report = await verify([file], { queryResourceLimit: 3_000_000 });
+  expect(report.verified).toEqual(['good']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([exhausted, 'Postcondition failed']);
+  expect(control.modules).toBe(2);
+});
+
+// The start of a check runs on the main thread, before there is a promise to await.
+test('a crash of Z3 while a check starts is an inconclusive result', async () => {
+  const unhandled = vi.fn();
+  process.on('unhandledRejection', unhandled);
+  control.inject = (_, em) => {
+    control.inject = undefined;
+    const { ccall } = em;
+    em.ccall = (name: string, ...rest: unknown[]) => {
+      if (name !== 'async_Z3_solver_check_assumptions') return ccall(name, ...rest);
+      const reason = 'Cannot enlarge memory arrays';
+      em.onAbort(reason);
+      throw new Error(reason);
+    };
+  };
+  const file = save(light('good', 'result >= 0') + light('later', 'result >= 0'));
+  const report = await verify([file]);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  process.off('unhandledRejection', unhandled);
+  expect(unhandled).not.toHaveBeenCalled();
+  expect(report.verified).toEqual(['later']);
+  expect(report.diagnostics).toMatchObject([{ message: expect.stringContaining('The solver ran out of memory') }]);
 });
 
 test('a caller of the inconclusive function is not verified', async () => {
