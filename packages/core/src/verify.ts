@@ -15,7 +15,6 @@ import type { GoalEvidence } from './answer.js';
 import type { ReviewCase } from './review.js';
 import type { Location, Report } from './ir.js';
 export type { GoalEvidence } from './answer.js';
-export { verifyAsync, type AsyncOutcome, type AsyncReport, type AsyncOptions } from './async.js';
 /** Proof inputs and successful solver queries for one verified function. */
 export type Evidence = Assumptions & {
   /** Queries in verification order. Several paths can lead to the same source position. */
@@ -23,7 +22,6 @@ export type Evidence = Assumptions & {
 };
 export type { Assumptions } from './assumptions.js';
 export type { ReviewCase } from './review.js';
-export { verifyCleanup } from './cleanup.js';
 export type { Diagnostic, Report } from './ir.js';
 
 /** One attempt to resolve a proof query, reported through Options.onQuery. */

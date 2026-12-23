@@ -54,68 +54,13 @@ For example, when multiplying two intervals, the analyzer computes four endpoint
 
 The check also covers safe integer limits, the lower bound used for signed remainders and the accepted ranges for encoded byte reads. It assumes callers meet each helper’s preconditions. The parser, solver integration, overall certificate checker and compiler remain outside these proofs.
 
-## Check an async task
-
-`verifyAsync` checks one async function against a fixed protocol of recognized helper calls (`acquire`, `release`, `read`, `write`, `assert`, `await pause()` and buffer `transfer`, `detach` and `slice(0)`) and returns `unsupported` for anything else. It is not a general async verifier. Within the protocol it enumerates every interleaving at each suspension without executing source. The regular file checker still requires synchronous functions.
-
-```js
-import { verifyAsync } from '@rattlescript/core';
-
-// Covered: recognized helpers only. Reports verified.
-verifyAsync(`async function save(signal) {
-  acquire();
-  try {
-    await pause();
-    if (signal.aborted) return;
-    write();
-  } finally {
-    release();
-  }
-}`);
-
-// Not covered: any other awaited call. Reports unsupported ("Expected await pause()").
-verifyAsync(`async function save(signal) {
-  await fetch('/api');
-  write();
-}`);
-```
-
-A larger example:
-
-```js
-const report = verifyAsync(`async function publish(signal, state, buffer) {
-  if (signal.aborted) return;
-  const ready = state.ready;
-  if (!ready) return;
-  acquire();
-  try {
-    await pause();
-    if (signal.aborted) return;
-    assert(ready);
-    if (!state.ready) return;
-    if (buffer.detached) return;
-    read(buffer);
-    write();
-  } finally {
-    release();
-  }
-}`);
-```
-
-The required `signal` and optional `state` and `buffer` parameters have stable identities. The model assumes a single event loop, ordinary boolean fields, a standard abort signal, no reentrant calls and nonthrowing synchronous primitives. Entry covers both signal values and both readiness values. Each `await pause()` independently either fulfills or rejects. During every suspension the signal may become aborted, readiness may change arbitrarily and a transferable buffer may detach. An aborted signal or detached buffer stays that way. Top-level boolean `const` snapshots keep their values. A snapshot of a live signal does not establish permission to publish after resumption.
-
-- `write()` models an externally visible publication. Remove the second abort check and the report includes a trace reaching a write after cancellation. `assert(test)` checks a boolean field or snapshot, optionally negated. Use `if`, `else` and bare `return` for control flow.
-- `acquire()` and `release()` manage one initially unheld resource. Every exit must release it exactly once per acquisition. A normal return or fallthrough with an aborted signal counts as cancelled. A rejected suspension propagates as rejected, even if the signal is aborted. A `finally` block runs on every exit and can override it with its own return or rejection.
-- `read(buffer)` and `buffer.slice(0)` require attached storage. `transfer(buffer)`, `detach(buffer)` and `buffer.transfer()` consume it. The default buffer starts attached. Pass `{ buffer: 'exclusive' }` only with independent evidence of exclusive ownership, or `{ buffer: 'detached' }` for an already detached input.
-- The report lists possible outcomes and a witness for each failing check. Shared memory, Atomics, unrecognized calls, loops, catches and explorations over 4,096 statement transitions return `unsupported`. The model makes no scheduling, fairness or progress guarantee.
-
 ## How it compares with Rattle
 
 RattleScript takes inspiration from [Anthropic’s Rattle](https://github.com/anthropics/rattle). Both let you specify what a function must do and check that its implementation meets those requirements. Rattle’s backend theorem relates executions on a model of x86-64 Linux to executions of its intermediate representation (MIR), subject to assumptions including the exclusion of foreign code. RattleScript uses Z3 to check a supported source subset. It has no equivalent proof connecting that model to execution of the emitted JavaScript.
 
 This comparison draws on the [Rattle guide](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md), its [backend theorem](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md) and [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md).
 
-**Supported** applies to the stated subset. **Partial** means a related guarantee still needs a separate model, additional assumptions or a narrower language. The ordinary checker, dedicated APIs and runtime experiments provide different evidence.
+**Supported** applies to the stated subset. **Partial** means a related guarantee still needs a separate model, additional assumptions or a narrower language. The ordinary checker, isolated checks and runtime experiments provide different evidence.
 
 | Feature                                     | Rattle                                                 | RattleScript today                                                                                                                                                                                                                                                |
 | ------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -134,7 +79,7 @@ This comparison draws on the [Rattle guide](https://github.com/anthropics/rattle
 | Handwritten proofs and independent checking | AnTT proofs and kernel checking                        | **Partial**. [Lemmas](rts.md#reuse-a-proof-in-a-native-module) and [linear proof replay](api.md#save-and-replay-a-linear-proof) cover selected obligations. Replay checks premises and weights independently. Z3 still checks feasibility.                        |
 | Verified backend and self-hosting           | Verified MIR lowering and self-hosted compiler         | **No**. RattleScript trusts the frontend, emitter and runtime. Rattle's backend theorem also has assumptions, including restrictions on foreign code.                                                                                                             |
 
-Two dedicated APIs check control flow beyond ordinary synchronous contracts. [`verifyCleanup`](https://github.com/bhouston/rattlescript/blob/main/tests/cleanup.test.ts) checks a synchronous body that calls only `acquire()`, `use()` and `release()` for a single resource across normal exits, throws and finalizers; any other statement is unsupported. [`verifyAsync`](#check-an-async-task) considers interference at explicit suspension points. Neither establishes an ownership guarantee for arbitrary callbacks.
+Async functions, `throw` and `try`/`catch`/`finally` are [unsupported](supported.md#statements-and-functions). RattleScript does not check cancellation, promise rejection or the release of resources on exceptional exits.
 
 ### An example from Three.js
 
