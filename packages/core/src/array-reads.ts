@@ -31,7 +31,11 @@ function written(node: ts.Expression): boolean {
 // accept only uses listed here. Lowering still checks each of them, including
 // that a callee is a checked function. Its own array parameters are either
 // readonly or limited to the same uses.
-export function checkArrayReads(declaration: CheckedFunction, checker: ts.TypeChecker) {
+export function checkArrayReads(
+  declaration: CheckedFunction,
+  checker: ts.TypeChecker,
+  functions: ReadonlyMap<ts.Node, string>,
+) {
   for (const param of declaration.parameters) {
     const type = plainArray(param);
     if (!type) continue;
@@ -66,7 +70,12 @@ export function checkArrayReads(declaration: CheckedFunction, checker: ts.TypeCh
       }
       if (written(node)) changed(node);
       if (ts.isForOfStatement(use) && use.expression === node) return;
-      if (ts.isCallExpression(use) && ts.isIdentifier(use.expression) && use.expression !== node) return;
+      if (
+        ts.isCallExpression(use) &&
+        (ts.isIdentifier(use.expression) || functions.has(use.expression)) &&
+        use.expression !== node
+      )
+        return;
       fail(
         node,
         `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, declare it as readonly ${type.getText()}`,

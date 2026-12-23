@@ -332,7 +332,10 @@ test('declines automatic integer loop inference for floating point counters', ()
 });
 
 test('does not trust functions omitted from the set being verified', () => {
-  const [source, checker] = checked("import { requires } from './packages/core/src/annotations.js';", true);
+  const [source, checker] = checked(
+    "import { requires } from './packages/core/src/annotations.js'; function f():void{ requires(true); }",
+    true,
+  );
   expect(lower(source, checker).diagnostics).toEqual([
     expect.objectContaining({ message: 'Import must resolve to a supplied function declaration' }),
   ]);

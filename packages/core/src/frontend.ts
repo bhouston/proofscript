@@ -21,14 +21,16 @@ import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { fail, findJsx, inferredInteger, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
-  checkImport,
+  checkModule,
   closed,
   constant,
   declarations,
   functionBinding,
   functionNames,
+  importUse,
   inertArrowBinding,
   resolveSymbol,
+  typeImport,
   type CheckedFunction,
   type Constants,
 } from './module-scope.js';
@@ -62,7 +64,7 @@ import type {
 } from './ir.js';
 import type { TrustedDeclaration } from './assumptions.js';
 import { platformFile, type Libraries } from './library.js';
-import { importProblem, type LibraryImport, type LibraryImports } from './library-imports.js';
+import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import ts from 'typescript';
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -243,7 +245,7 @@ function lowerBody(
 ) {
   const { declaration, fn, objects, returnsVoid, policy } = signature;
   const { mixed, floating: float64 } = policy;
-  checkArrayReads(declaration, checker);
+  checkArrayReads(declaration, checker, functions);
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   let inContract = true;
   let inAssertion = false;
@@ -354,7 +356,11 @@ function lowerBody(
   for (const parameter of declaration.parameters) introduce(parameterName(parameter, true), params);
   // The function that a name means. A name that is not a checked function has none.
   function signatureOf(node: ts.Node | undefined) {
-    const name = node && ts.isIdentifier(node) && declaredFunction(resolveSymbol(node, checker), functions);
+    const name =
+      node &&
+      (ts.isIdentifier(node)
+        ? declaredFunction(resolveSymbol(node, checker), functions)
+        : functions.get(node as ts.PropertyAccessExpression));
     return name ? signatures.get(name) : undefined;
   }
 
@@ -794,7 +800,13 @@ function lowerBody(
     while (ts.isParenthesizedExpression(node)) node = node.expression;
     const loc = location(node);
     let result: { sort: ArraySort; expr: Expr } | undefined;
-    if (ts.isIdentifier(node)) {
+    const callee = ts.isCallExpression(node) ? signatureOf(node.expression) : undefined;
+    if (callee) {
+      const sort = callee.fn.arrayResult;
+      if (!sort) return;
+      arrayCall = true;
+      result = { sort, expr: expression(node, scope).expr };
+    } else if (ts.isIdentifier(node)) {
       const name = irName(node);
       const sort = scope.get(name);
       if (!isArray(sort)) return;
@@ -832,11 +844,6 @@ function lowerBody(
         method === 'map' && target ? elementSort(target) : undefined,
       );
       result = { sort: mapped.sort!, expr: mapped.expr };
-    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const sort = signatureOf(node.expression)?.fn.arrayResult;
-      if (!sort) return;
-      arrayCall = true;
-      result = { sort, expr: expression(node, scope).expr };
     } else return;
     if (target && result.sort !== target) fail(original, 'Expected readonly ' + target);
     return result;
@@ -866,7 +873,9 @@ function lowerBody(
     }
     const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope), fail);
     if (simple) return simple;
-    const string = text(node, scope);
+    // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
+    const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
+    const string = member ? undefined : text(node, scope);
     if (string) return string;
     if (
       float64 &&
@@ -996,6 +1005,7 @@ function lowerBody(
       };
     }
     if (
+      !member &&
       ts.isCallExpression(node) &&
       !node.questionDotToken &&
       ts.isPropertyAccessExpression(node.expression) &&
@@ -1131,7 +1141,7 @@ function lowerBody(
       const littleEndian = node.arguments[1] && expected(node.arguments[1], scope, 'boolean');
       return { sort: 'number', expr: { loc, kind: 'read', name: bound, method, offset, littleEndian, spec } };
     }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
+    if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken) {
       const op = marker(checker, node);
       if (op && errorChecks.includes(op)) {
         if (!float64 || !proofContext()) fail(node, 'Expected a binary64 proof context');
@@ -2057,7 +2067,7 @@ export function lower(
       // The author of the project can act on the import, not on the library.
       diagnostics.push(
         external
-          ? { ...location(external.specifier), message: importProblem(external.specifier, e.message, e.node) }
+          ? { ...location(external.use.node), message: importProblem(external.use, e.message, e.node) }
           : { ...location(e.node), message: e.message },
       );
       if (owner === undefined) fatal = true;
@@ -2083,6 +2093,44 @@ export function lower(
   // A package function has a name of its own, whatever the project calls its functions.
   const names = new Map(allNames);
   const files = new Set(sources);
+  // Every import that a function or a record uses must lead to a checked declaration or to one of a package.
+  function checkImports(node: ts.Node): void {
+    ts.forEachChild(node, checkImports);
+    const use = ts.isIdentifier(node) && importUse(node, sources, checker);
+    if (!use) return;
+    if (use.module?.text === '@rattlescript/core')
+      fail(node, 'Import the names of @rattlescript/core directly, not through another file');
+    const type = ts.isPartOfTypeNode(use.node);
+    let declaration = type ? use.symbol?.declarations?.[0] : use.symbol?.valueDeclaration;
+    if (use.module && library) {
+      if (use.name === '*' && use.node === node)
+        fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
+      const from = use as LibraryUse;
+      try {
+        if (type) declaration = library.declaration(from);
+        else {
+          const found = library.contract(from);
+          const { trusted } = found;
+          declaration = found.declaration;
+          if (!externals.has(declaration)) {
+            while ([...externals.values()].some((e) => e.trusted.name === trusted.name)) trusted.name += "'";
+            externals.set(declaration, found);
+            names.set(declaration, trusted.name);
+            files.add(declaration.getSourceFile());
+          }
+        }
+      } catch (e) {
+        fail(use.node, (e as Error).message);
+      }
+    } else if (!declaration || !sources.includes(declaration.getSourceFile())) declaration = undefined;
+    if (type) {
+      if (!declaration || !recordDeclaration(declaration, checker)) fail(node, typeImport);
+      return;
+    }
+    const name = declaration && names.get(declaration);
+    if (!name) return fail(use.node, 'Import must resolve to a supplied function declaration');
+    if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
+  }
   const used = (file: ts.SourceFile) =>
     sources.includes(file)
       ? declarations(file)
@@ -2105,33 +2153,23 @@ export function lower(
           components.push(node);
           return;
         }
-        // `export default View` only names the component.
-        if (ts.isExportAssignment(node) && !node.isExportEquals && ts.isIdentifier(node.expression)) {
-          const declaration = resolveSymbol(node.expression, checker)?.valueDeclaration;
-          if (declaration && findJsx(declaration)) return;
-        }
+        // `export default f` only names a declaration or an import of this file. A global could be a getter.
+        if (
+          ts.isExportAssignment(node) &&
+          !node.isExportEquals &&
+          !isNative(file) &&
+          ts.isIdentifier(node.expression) &&
+          checker.getSymbolAtLocation(node.expression)?.declarations?.some((d) => d.getSourceFile() === file)
+        )
+          return;
         if (inertArrowBinding(item) && !arrowBinding(item)) fail(item, 'Unsupported top-level arrow declaration');
         if (ts.isTypeAliasDeclaration(node) && refinement(file, node.name.text)) {
           aliases.push(node);
           return;
         }
-        if (ts.isImportDeclaration(node)) {
-          for (const specifier of checkImport(node, sources, checker, library))
-            attempt(() => {
-              owner = '';
-              let found: LibraryImport;
-              try {
-                found = library!.contract(specifier);
-              } catch (e) {
-                return fail(specifier, (e as Error).message);
-              }
-              const { declaration, trusted } = found;
-              if (externals.has(declaration)) return;
-              while ([...externals.values()].some((e) => e.trusted.name === trusted.name)) trusted.name += "'";
-              externals.set(declaration, found);
-              names.set(declaration, trusted.name);
-              files.add(declaration.getSourceFile());
-            });
+        if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && !isNative(file))) {
+          // Without a module it only lists exports of this file.
+          if (node.moduleSpecifier) checkModule(node, sources, checker, library);
           return;
         }
         // The isolated method checker verifies these classes in a separate pass.
@@ -2139,8 +2177,8 @@ export function lower(
           classes = true;
           return;
         }
-        if (recordDeclaration(node, checker)) return;
         if (inert(node)) owner = '';
+        if (recordDeclaration(node, checker)) return checkImports(node);
         if (
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
@@ -2308,6 +2346,7 @@ export function lower(
             body: [],
           },
         });
+        if (!external) checkImports(node);
       }, external);
     }
   // The predicate of each refinement, found where the refinement is declared.
@@ -2356,16 +2395,19 @@ export function lower(
         fail(node, (e as Error).message);
       }
     });
-  for (const entry of signatures.values())
+  for (const entry of signatures.values()) {
+    // An import that the function uses was already rejected.
+    if (unsupported.has(entry.fn.name)) continue;
     attempt(() => {
       owner = entry.fn.name;
       try {
-        if (replaced.size) standardCalls(entry.declaration, replaced);
+        if (replaced.size) standardCalls(entry.declaration, replaced, names);
       } catch (e) {
         fail(entry.declaration, (e as Error).message);
       }
       lowerBody(entry, signatures, checker, libs, constants, names, predicates, projected);
     }, externals.get(entry.declaration));
+  }
   if (sources[0] && !signatures.size && !diagnostics.length && !classes)
     diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
   return {

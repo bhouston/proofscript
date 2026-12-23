@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import type { ArraySort, CollectionSort, Param, Sort } from './ir.js';
-import { numericAnnotationName } from './jsdoc-numeric.js';
+import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { numericSort } from './numeric-refinement.js';
 import { dateHint, fail } from './unsupported.js';
@@ -85,10 +85,17 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
     visited.add(node);
     if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) {
       if (annotationSort(node, checker)) fail(node, 'Use a numeric annotation directly, without aliases or unions');
-      if (ts.isTypeReferenceNode(node)) {
-        const binding = ts.isIdentifier(node.typeName) && resolveSymbol(node.typeName, checker)?.declarations?.[0];
-        if (binding && ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
-        if (binding && ts.isTypeAliasDeclaration(binding)) checkNested(binding.type);
+      const type = ts.isTypeReferenceNode(node) ? node.typeName : node.qualifier;
+      const binding = type && resolveSymbol(type, checker)?.declarations?.[0];
+      if (binding && ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
+      if (binding && ts.isTypeAliasDeclaration(binding)) {
+        // A numeric type that another module passes on, as in `m.int`.
+        if (
+          knownNumericType(binding.name.text) &&
+          /[\\/]annotations(?:\.d)?\.ts$/.test(binding.getSourceFile().fileName)
+        )
+          fail(node, 'Use a numeric annotation directly, without aliases or unions');
+        checkNested(binding.type);
       }
     }
     ts.forEachChild(node, checkNested);

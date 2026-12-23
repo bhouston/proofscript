@@ -67,11 +67,11 @@ Two other rewriters produce the same `Parsed` shape. `parse` in [syntax.ts](pack
 
 ### 2. Type check
 
-`analyze` serves the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error. Files connected by relative imports or by path aliases to source are checked together as a group. The host also gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
+`analyze` serves the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error. Files connected by relative imports and re-exports or by path aliases to source are checked together as a group. The host also gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
 
 ### 3. Lower to the intermediate representation
 
-`lower` in [frontend.ts](packages/core/src/frontend.ts) first collects every function signature, then `lowerBody` translates each body to the small language in [ir.ts](packages/core/src/ir.ts). For `clamp`, without source locations and with expressions abbreviated:
+`lower` in [frontend.ts](packages/core/src/frontend.ts) first collects every function signature and follows the imports that each function uses (`importUse` in [module-scope.ts](packages/core/src/module-scope.ts)), then `lowerBody` translates each body to the small language in [ir.ts](packages/core/src/ir.ts). For `clamp`, without source locations and with expressions abbreviated:
 
 ```text
 name:     clamp
