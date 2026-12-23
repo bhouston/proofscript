@@ -8,9 +8,11 @@ import type { Libraries } from './library.js';
 
 /** An external declaration the verifier relied on without checking its implementation. */
 export interface TrustedDeclaration extends Location {
-  /** Qualified name of the declaration in its pack. */
+  /** The package that a library function comes from, with its version if known. Absent for a contract pack. */
+  package?: string;
+  /** Qualified name of the declaration in its pack or module. */
   name: string;
-  /** Declaration text captured from the pack. */
+  /** Declaration text captured from the pack or package. */
   declaration: string;
 }
 
@@ -121,7 +123,11 @@ export function collectAssumptions(
         if (libs.get(owner)?.intrinsics?.has(expr.method)) trusted.add(owner + '.' + expr.method);
       }
     });
-    direct.set(name, { trusted, calls: [...calls.keys()] });
+    const own = [];
+    for (const callee of calls.keys())
+      if (signatures.get(callee)!.trusted) trusted.add(callee);
+      else own.push(callee);
+    direct.set(name, { trusted, calls: own });
   }
 
   return verified.map((name) => {
@@ -157,7 +163,7 @@ export function collectAssumptions(
       ],
       callees: [...reachable].toSorted(),
       trusted: [...trusted].toSorted().map((key) => {
-        const entry = index.get(key);
+        const entry = index.get(key) ?? signatures.get(key)?.trusted;
         if (!entry) throw new Error('Missing trusted declaration ' + key);
         return entry;
       }),

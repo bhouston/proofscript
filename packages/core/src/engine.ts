@@ -141,7 +141,7 @@ export interface GoalEvidence extends Location {
   violation: string;
   /** Source label for a named postcondition. */
   clause?: string;
-  /** `sat` witnesses consistent preconditions. `unsat` rules out a violation. */
+  /** `sat` witnesses consistent preconditions or library contracts. `unsat` rules out a violation. */
   result: 'sat' | 'unsat';
   /** Whether the verifier used the solver alone or also checked a linear certificate. */
   method: 'solver' | 'checked-linear-certificate';
@@ -153,6 +153,8 @@ interface Query {
   message: string;
   formula: Bool;
   expectSat?: boolean;
+  // The path to a library call, whose contract must not contradict itself there.
+  library?: Bool;
   result?: Term;
   fields?: Term[];
   // Raised while checking this loop candidate. In a Houdini round its failure drops the candidate.
@@ -1723,8 +1725,8 @@ class Execution {
       });
     }
     // Measured functions keep their induction boundary.
-    const inline = this.options.inlineCalls && this.callDepth === 1 && !fn.decreases && !fn.lemma;
-    const summary = call && !fn.spec && fn.ensures.length > 0 && !inline;
+    const inline = this.options.inlineCalls && this.callDepth === 1 && !fn.decreases && !fn.lemma && !fn.trusted;
+    const summary = call && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline;
     if (fn.decreases && (previous || !summary)) {
       const rank = this.expr(fn.decreases, env, path);
       if (rank.sort === 'boolean' || rank.sort === 'float64' || rank.sort === 'string')
@@ -1771,11 +1773,21 @@ class Execution {
           source: { kind: 'callee', name: fn.name },
           assume: bounded(result, this.ctx.Bool.val(true)),
         });
-      for (const post of fn.ensures) {
+      const facts = fn.ensures.map((post) => {
         const scope = postScope(post.result, result);
-        const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
+        return predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
+      });
+      // No proof stands behind these facts. Facts that no result satisfies would prove anything.
+      if (fn.trusted && facts.length)
+        this.queries.push({
+          loc,
+          message: 'No result can satisfy the contract of ' + fn.name + ' for this call',
+          formula: this.ctx.And(path, ...facts),
+          expectSat: true,
+          library: path,
+        });
+      for (const test of facts)
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(test) });
-      }
       return { result, output, array };
     }
     const exits: Exit[] = [];
@@ -2044,10 +2056,21 @@ class Execution {
           }
         }
         let status = await attempt('solver', budget, () => solver.check());
-        if (status === 'sat' && q.expectSat) {
+        // A timeout shows no contradiction, and an unreachable call satisfies no contract.
+        let skipped = !!q.library && status === 'unknown';
+        if (q.library && status === 'unsat') {
+          solver.pop();
+          solver.push();
+          solver.add(q.library);
+          skipped = (await attempt('solver', budget, () => solver.check())) === 'unsat';
+        }
+        if (skipped) status = 'sat';
+        else if (status === 'sat' && q.expectSat) {
           witness?.release();
           witness = modelOf(solver);
-          if (!witness) status = 'unknown';
+          // The answer alone rules out a contradiction in a library contract.
+          if (!witness && q.library) skipped = true;
+          else if (!witness) status = 'unknown';
         }
         if (this.houdini && q.candidate && status !== 'unsat') {
           this.refuted.set(...q.candidate);
@@ -2182,7 +2205,7 @@ class Execution {
           !certifyUnsat([...assumptions.map((a) => a.assume), q.formula])
         )
           return { ...q.loc, message: 'No checked linear certificate for ' + q.message };
-        if (goals) await record(q);
+        if (goals && !skipped) await record(q);
         solver.pop();
       }
     } finally {
@@ -2390,7 +2413,7 @@ async function solveAlone(
     const inputs: Proof[] = [];
     try {
       for (const fn of members) {
-        const issue = policy?.(fn);
+        const issue = !fn.trusted && policy?.(fn);
         if (issue) throw new Unsupported(fn.loc, issue);
         if (members.length > 1) {
           if (fn.spec || fn.callback)
@@ -2416,6 +2439,7 @@ async function solveAlone(
       const goals = new Map<string, GoalEvidence[]>();
       const check = async () => {
         for (const fn of members) {
+          if (fn.trusted) return;
           const items: GoalEvidence[] | undefined = evidence && [];
           const diagnostic = await prove(fn, items);
           if (diagnostic) return diagnostic;
@@ -2433,7 +2457,7 @@ async function solveAlone(
       if (proof) proofs.set(members, proof);
       verified.add(members);
       for (const [name, items] of goals) evidence!.set(name, items);
-      report.verified.push(...members.map((fn) => fn.name));
+      report.verified.push(...members.filter((fn) => !fn.trusted).map((fn) => fn.name));
     } catch (error) {
       if (!(error instanceof Unsupported)) throw error;
       report.diagnostics.push({ ...error.loc, message: error.message });
@@ -2442,7 +2466,7 @@ async function solveAlone(
   if (review && !report.diagnostics.length) {
     for (const fn of functions) {
       // Isolated methods can encode writes as synthetic return values.
-      if (options.isolated && fn.name.includes('$')) continue;
+      if (fn.trusted || (options.isolated && fn.name.includes('$'))) continue;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
           return await new Execution(ctx, functions, options, groups, dropped).check(variant);

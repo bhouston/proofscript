@@ -16,15 +16,26 @@ export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificat
 import { ProofPass } from './incremental.js';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
-import { ambientContracts, contractFiles, loadLibraries, PackError, packForChecker, platformFile } from './library.js';
+import {
+  ambientContracts,
+  approvals,
+  contractFiles,
+  loadLibraries,
+  PackError,
+  packForChecker,
+  platformFile,
+  unreadContracts,
+} from './library.js';
 import { aliasProblem, checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
+import { annotateDeclarations, libraryImports } from './library-imports.js';
 import { declarationFile, implementationFile, javascriptFile, typescriptFile } from './extensions.js';
 import { lower, type Signature } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
-import { withNumericTypes } from './jsdoc-numeric.js';
+import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
 import { annotate, ignoredTag } from './jsdoc.js';
 import { guardExports } from './guards.js';
+import { Inexpressible } from './contract-docs.js';
 import { emit } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
@@ -202,7 +213,7 @@ export interface Options {
    * from a tsconfig.json. `lib` and `types` also choose the bundled contracts. Checking is always strict.
    */
   compilerOptions?: ts.CompilerOptions;
-  /** Trust only these contracts: `es`, `dom`, `node` or the path of a .d.ts file. An empty list trusts none. */
+  /** Trust only these contracts: `es`, `dom`, `node`, the name of a package or the path of a .d.ts file. An empty list trusts none. */
   approvedContracts?: string[];
   /**
    * Plain `number` defaults to binary64. Ordinary modules use `mixed` by default. Isolated checks use `float64`,
@@ -347,6 +358,8 @@ export interface SessionReport extends Report {
   checked: number;
   /** Number of successful proofs carried over from the previous call. */
   reused: number;
+  /** Declaration files that the check read, without those of the platform. */
+  declarations: string[];
 }
 
 /**
@@ -397,7 +410,8 @@ export function createVerificationSession() {
         { pass },
       );
       previous = { options, proofs: pass.next };
-      return { verified, diagnostics, ...(unchecked && { unchecked }), reused: pass.reused, checked: pass.checked };
+      const { reused, checked, declarations } = pass;
+      return { verified, diagnostics, ...(unchecked && { unchecked }), reused, checked, declarations };
     },
   };
 }
@@ -602,26 +616,37 @@ async function analyze(
   if (!roots.length) throw new Error('Provide at least one source file');
   const { files, native } = nativeSources(roots, report.diagnostics);
   const options = checkerOptions(config.compilerOptions, config.isolated);
-  const approved = config.approvedContracts && new Set(config.approvedContracts.flatMap(contractFiles));
+  const approved = config.approvedContracts && approvals(config.approvedContracts);
   const bundled = platformPacks(config.compilerOptions).flatMap(contractFiles);
   // The contracts of project declaration files, by path.
   const projectPacks = new Map<string, ts.SourceFile>();
+  const projectDeclarations = new Set(ambient.flatMap(contractFiles));
   const globals = [...(outer ?? [])];
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
-  for (const path of new Set(ambient.flatMap(contractFiles))) {
+  const readDeclarations = (path: string) => {
     const text = ts.sys.readFile(path);
+    const source = text ? ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true) : undefined;
+    const unread = source && unreadContracts(source);
+    if (unread)
+      report.diagnostics.push({
+        file: path,
+        line: source.getLineAndCharacterOfPosition(unread.getStart()).line + 1,
+        column: 1,
+        message:
+          'Nothing reads the contracts in this block. Write them on a global interface or on a function of an ambient module',
+      });
     if (text === undefined && ambient.includes(path))
       report.diagnostics.push({ file: path, line: 1, column: 1, message: 'Cannot read input file' });
-    if (!text) continue;
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true);
     // An isolated program leaves these files out.
-    if (config.isolated) globals.push(...globalValues(source));
-    const pack = ambientContracts(source);
+    if (source && config.isolated) globals.push(...globalValues(source));
+    return source && ambientContracts(source);
+  };
+  for (const path of projectDeclarations) {
+    const pack = readDeclarations(path);
     if (pack) projectPacks.set(path, pack);
   }
-  // Approving a pack approves the files it references. An unapproved pack is
-  // not loaded, so no proof can depend on it.
+  // An unapproved pack is not loaded, so no proof can depend on it.
   const trusted = (path: string) => !approved || approved.has(path);
   const definitions = [...bundled.filter(trusted), ...projectPacks.keys()];
   // Types described by a pack, which an isolated projection must not confuse
@@ -668,11 +693,14 @@ async function analyze(
           ? read(path, format, ...args)
           : ts.createSourceFile(path, generated, format, true, ts.ScriptKind.JS);
       if (original && definitions.includes(path)) {
-        if (!projectPacks.has(path)) packSources.set(path, original);
-        return packForChecker(original);
+        const pack = packForChecker(original);
+        if (projectPacks.has(path)) return annotateDeclarations(pack, format);
+        packSources.set(path, original);
+        return pack;
       }
       if (!config.isolated && original && implementationFile(path) && original.statements.some(contractClass))
         classFiles.set(path, original);
+      if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);
       if (!original || original.isDeclarationFile || !implementationFile(path)) return original;
       if (config.isolated && !javascriptFile.test(path)) return original;
       if (tests && config.isolated) originals.set(path, original.text);
@@ -761,13 +789,37 @@ async function analyze(
       reject(e.line, e.reason);
     }
   }
+  // A file that only a reference comment or `types` names is not part of the project.
+  const external = (source: ts.SourceFile) =>
+    program.isSourceFileFromExternalLibrary(source) || /[\\/]node_modules[\\/]/.test(source.fileName);
+  for (const source of classes ? [] : program.getSourceFiles()) {
+    const path = resolve(source.fileName);
+    if (!source.isDeclarationFile || platformFile(source) || external(source)) continue;
+    if (path === globalTypes || bundled.includes(path) || projectDeclarations.has(path)) continue;
+    if (readDeclarations(path))
+      report.diagnostics.push({
+        file: path,
+        line: 1,
+        column: 1,
+        message: 'This file has contracts but is not part of the check. Name it, or include it in tsconfig.json',
+      });
+  }
+  if (pass && !classes)
+    pass.declarations = program
+      .getSourceFiles()
+      .filter(
+        (source) => source.isDeclarationFile && !platformFile(source) && !bundled.includes(resolve(source.fileName)),
+      )
+      .map((source) => source.fileName);
   const trustedIndex = (assumptions || evidence) && declarationIndex(declarations);
-  const guarded = new Map<string, Fn[]>();
   const implementation = (source: ts.SourceFile) =>
     !source.isDeclarationFile &&
     !program.isSourceFileFromExternalLibrary(source) &&
     !/[\\/]annotations\.ts$/.test(source.fileName);
-  for (const group of groups(program, files, implementation)) {
+  const compiled = new Map<string, { functions: Fn[]; signatures: Map<string, Signature> }>();
+  const checkedGroups = groups(program, files, implementation);
+  const library = libraryImports(program, options, host, checkedGroups.flat(), approved);
+  for (const group of checkedGroups) {
     const skipped = () => {
       const count = group.reduce((sum, file) => {
         const source = rejectedSources.get(file) ?? program.getSourceFile(file);
@@ -854,6 +906,7 @@ async function analyze(
       libs,
       float64,
       mode === 'mixed' || (config.isolated && config.numericMode === undefined ? 'arrays' : false),
+      library,
     );
     report.diagnostics.push(...diagnostics);
     if (diagnostics.length && (config.failFast || !functions.length)) {
@@ -889,7 +942,7 @@ async function analyze(
       policy: config.requirePostconditions ? policy : undefined,
       unsupported,
     });
-    if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);
+    if (build) for (const file of group) compiled.set(file, { functions, signatures });
     report.verified.push(...checked.verified.map(display));
     for (const name of checked.verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
     if (trustedIndex) {
@@ -1032,10 +1085,19 @@ async function analyze(
   if (build && !report.diagnostics.length) {
     for (const path of files) {
       const source = program.getSourceFile(path)!;
-      const output: Output = { name: basename(path, '.rts.ts'), ...emit(source, checker) };
-      const functions = guarded.get(path);
-      if (functions) {
-        const result = guardExports(output.javascript, functions, native.get(path)!);
+      const parsed = native.get(path)!;
+      const { functions, signatures } = compiled.get(path)!;
+      const policy = (fn: ts.FunctionDeclaration) => signatures.get(fn.name!.text)!.policy;
+      let output: Output;
+      try {
+        output = { name: basename(path, '.rts.ts'), ...emit(source, checker, { parsed, functions, policy }) };
+      } catch (e) {
+        if (!(e instanceof Inexpressible)) throw e;
+        report.diagnostics.push(parsed.original({ ...e.loc, message: e.message }));
+        continue;
+      }
+      if (config.checkedExports) {
+        const result = guardExports(output.javascript, functions, parsed);
         output.javascript = result.javascript;
         output.arrayScans = result.scans;
         report.diagnostics.push(...result.diagnostics);

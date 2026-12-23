@@ -20,7 +20,7 @@ test('guards nested reads and erases implication from executable code', async ()
     { return xs.length > 0 ? xs[0] : 0n; }`);
   const { diagnostics, outputs } = await compile([file]);
   expect(diagnostics).toEqual([]);
-  expect(outputs[0].javascript).not.toContain('implies');
+  expect(outputs[0].javascript.replace(/\/\*\*.*?\*\//gs, '')).not.toContain('implies');
   const { head } = await import('data:text/javascript,' + encodeURIComponent(outputs[0].javascript));
   expect(head([])).toBe(0n);
   expect(head([3n])).toBe(3n);

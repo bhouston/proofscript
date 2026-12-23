@@ -68,7 +68,9 @@ export async function watch(
   }
   reload();
   if (error) throw error;
-  const roots = () => [...project!.files, ...project!.skipped, ...project!.configFiles];
+  // The declaration files of packages, as found by the last run.
+  let declarations: string[] = [];
+  const roots = () => [...project!.files, ...project!.skipped, ...project!.configFiles, ...declarations];
   for (let first = true; ; first = false) {
     let stamps = inputs(roots());
     summaries.length = 0;
@@ -78,6 +80,9 @@ export async function watch(
       const { files, compilerOptions, skipped } = project!;
       const report = await session.verify(files, { ...options, compilerOptions });
       printReport({ ...report, summaries, skippedFiles: skipped });
+      // ponytail: an edit to a new declaration file during its first run is missed until the next edit.
+      declarations = report.declarations;
+      stamps = new Map([...inputs(declarations), ...stamps]);
       console.log(`${report.checked} checked, ${report.reused} reused`);
     } catch (e) {
       // Rejected options fail the same way on every run, so report them once and exit.

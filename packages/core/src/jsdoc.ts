@@ -1,11 +1,5 @@
 import type { MethodFields } from './field-access.js';
-import {
-  confusedLimit,
-  contractEdits,
-  expressionExpected,
-  parsesAsExpression,
-  singleExpression,
-} from './contract-expression.js';
+import { confusedLimit, contractEdits, expressionExpected, tagExpression } from './contract-expression.js';
 import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
 import { isolate } from './isolated.js';
@@ -15,9 +9,28 @@ import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
+const quantifiers = ['forall', 'exists'];
 const prefix = '__rattlescript_js_';
+/** The names that inserted contract calls use. A module's own `forall` or `exists` wins. */
+export const contractImports = (bound: (name: string) => boolean) =>
+  [...[...markers].map((name) => name + ' as ' + prefix + name), ...quantifiers.filter((name) => !bound(name))].join(
+    ', ',
+  );
 
 const permissions = ['snapshot', 'reads', 'writes', 'preserves'];
+
+/** Names that a statement declares or imports. */
+export function declaredNames(node: ts.Statement): Set<string> {
+  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+  const bindings = clause?.namedBindings;
+  const names: (ts.Node | undefined)[] = [
+    (node as ts.DeclarationStatement).name,
+    clause?.name,
+    ...(!bindings ? [] : ts.isNamespaceImport(bindings) ? [bindings.name] : bindings.elements.map((e) => e.name)),
+    ...(ts.isVariableStatement(node) ? node.declarationList.declarations.map((d) => d.name) : []),
+  ];
+  return new Set(names.flatMap((name) => (name && ts.isIdentifier(name) ? [name.text] : [])));
+}
 
 /** The contract tag that `name` spells, ignoring case and one wrong, missing, extra or swapped letter. */
 function intended(name: string, tags: Iterable<string>): string | undefined {
@@ -82,6 +95,8 @@ export function annotate(
   float64 = false,
   usage?: MethodFields,
   packTypes?: ReadonlySet<string>,
+  // A projection drops a module's own forall, which must not become the quantifier.
+  projected = false,
 ): Parsed | Diagnostic | undefined {
   if (!isolated && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, contractTags))) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
@@ -182,7 +197,7 @@ export function annotate(
       source,
       unbound,
       diagnostic,
-      (text) => annotate(file, text),
+      (text) => annotate(file, text, false, false, undefined, undefined, true),
       float64,
       usage,
       isolated === 'classes',
@@ -224,17 +239,7 @@ export function annotate(
       const value = typeof tag.comment === 'string' ? tag.comment.trim() : '';
       const expr = value.replace(/;$/, '').trimEnd();
       const leading = /^[ \t]+/.exec(raw)?.[0];
-      // A complete one-line string literal is inert text, unless it could end
-      // the comment or start another tag.
-      const literals = expr.replaceAll(/"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'/g, (m) =>
-        /[@\r\n\u2028\u2029]|\*\//u.test(m) ? m : '0',
-      );
-      if (
-        !leading ||
-        !raw.startsWith(value, leading.length) ||
-        !singleExpression(literals) ||
-        !parsesAsExpression(expr)
-      )
+      if (!leading || !raw.startsWith(value, leading.length) || !tagExpression(expr))
         return diagnostic(tag.getStart(), expressionExpected(kind));
 
       const brace = fn.body.getStart() + (concise ? 0 : 1);
@@ -284,7 +289,7 @@ export function annotate(
   const end = text.length;
   text +=
     '\nimport { ' +
-    [...markers].map((name) => name + ' as ' + prefix + name).join(', ') +
+    contractImports((name) => projected || source.statements.some((s) => declaredNames(s).has(name))) +
     " } from '@rattlescript/core';\n";
   let generated: ts.SourceFile | undefined;
   return {

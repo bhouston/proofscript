@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import type { ArraySort, CollectionSort, Param, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
-import type { CheckedFunction } from './module-scope.js';
+import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { numericSort } from './numeric-refinement.js';
 import { dateHint, fail } from './unsupported.js';
 
@@ -86,8 +86,9 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
     if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) {
       if (annotationSort(node, checker)) fail(node, 'Use a numeric annotation directly, without aliases or unions');
       if (ts.isTypeReferenceNode(node)) {
-        const binding = checker.getSymbolAtLocation(node.typeName)?.declarations?.[0];
+        const binding = ts.isIdentifier(node.typeName) && resolveSymbol(node.typeName, checker)?.declarations?.[0];
         if (binding && ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
+        if (binding && ts.isTypeAliasDeclaration(binding)) checkNested(binding.type);
       }
     }
     ts.forEachChild(node, checkNested);

@@ -266,6 +266,27 @@ test.each([
   }
 });
 
+test('a library contract that can hold needs no model', async () => {
+  const ctx = await getContext();
+  const empty = new ctx.Solver();
+  const getModel = ctx.Solver.prototype.model;
+  const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => getModel.call(empty));
+  try {
+    const next = fn(zero, {
+      name: 'next',
+      trusted: true,
+      body: [],
+      ensures: [{ result: 'x', expr: { kind: 'binary', op: '>', left: variable, right: zero, loc } }],
+    });
+    const caller = fn({ kind: 'call', name: 'next', args: [], loc }, { ensures: next.ensures });
+    expect(await solve([next, caller])).toEqual({ verified: ['example'], diagnostics: [] });
+    expect(model).toHaveBeenCalledTimes(1);
+  } finally {
+    model.mockRestore();
+    empty.release();
+  }
+});
+
 test('an unexpected error while reading a model is not hidden', async () => {
   const ctx = await getContext();
   const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => {

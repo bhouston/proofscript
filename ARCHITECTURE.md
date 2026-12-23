@@ -67,7 +67,7 @@ Two other rewriters produce the same `Parsed` shape. `parse` in [syntax.ts](pack
 
 ### 2. Type check
 
-`analyze` serves the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error. Files connected by relative imports are checked together as a group.
+`analyze` serves the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error. Files connected by relative imports or by path aliases to source are checked together as a group. The host also gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
 
 ### 3. Lower to the intermediate representation
 
@@ -94,9 +94,9 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 | Missing return              | Can execution reach the end of the body without returning?            | `unsat` |
 | Postcondition failed        | Can a permitted input return a value outside `low <= result <= high`? | `sat`   |
 
-The first query is the only kind that should be satisfiable. It rejects contracts that no input can meet. Run `pnpm rts check --trace-solver clamp.js` to see each attempt as JSON on stderr.
+The first query is the only one here that should be satisfiable. It rejects contracts that no input can meet. Run `pnpm rts check --trace-solver clamp.js` to see each attempt as JSON on stderr.
 
-At a call, the caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. A loop is checked through its invariant and a decreasing measure. The engine checks any guessed loop invariant like one the user wrote and drops those it cannot prove.
+At a call, the caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed. A loop is checked through its invariant and a decreasing measure. The engine checks any guessed loop invariant like one the user wrote and drops those it cannot prove.
 
 ### 5. Ask Z3
 
@@ -110,7 +110,7 @@ At a call, the caller must prove the callee's `requires` clauses and may then as
 
 The failing formula has the location of the `ensures` expression in the rewritten text, on the function's line. `analyze` passes it through `original`, giving `clamp.js:7:22` and `[inRange]`. [cli-shared.ts](packages/cli/src/cli-shared.ts) prints the report and sets the exit code to 1.
 
-For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in [emit.ts](packages/core/src/emit.ts) erases contracts and proof-only code from the `.rts` module and prints JavaScript and declarations. With `--checked-exports`, `guardExports` in [guards.ts](packages/core/src/guards.ts) adds runtime checks on exported functions.
+For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in [emit.ts](packages/core/src/emit.ts) erases contracts and proof-only code from the `.rts` module and prints JavaScript and declarations. [contract-docs.ts](packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs. With `--checked-exports`, `guardExports` in [guards.ts](packages/core/src/guards.ts) adds runtime checks on exported functions.
 
 ## Module groups
 
@@ -123,10 +123,10 @@ For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in
 | Lowering                    | `frontend`, `module-scope`, `declared-sorts`, `loop-inference`, `unsupported`, `ir`, `scalar`, `records`, `callback-context`, `numeric-refinement`, `array-reads`                                                                   | Translate typed TypeScript syntax into the intermediate representation                                                                       |
 | Solving                     | `engine`, `float64`, `strings`, `regex`, `bytes`, `error-budget`, `call-groups`                                                                                                                                                     | Symbolic execution and the Z3 encodings of numbers, strings and buffers                                                                      |
 | Evidence and reuse          | `certificates`, `premises`, `assumptions`, `incremental`                                                                                                                                                                            | Linear certificates, the facts each proof used, trusted declarations and proof reuse in a session                                            |
-| Library contracts           | `library`, `external` and the [contract packs](packages/core/contracts)                                                                                                                                                             | Load and validate the `.d.ts` models of external APIs                                                                                        |
+| Library contracts           | `library-imports`, `library`, `external` and the [contract packs](packages/core/contracts)                                                                                                                                          | Read contracts from the declarations of packages, and load the `.d.ts` models of built-in APIs                                               |
 | Classes and isolated checks | `isolated`, `methods`, `module-writes`, `mutation`, `accessors`, `ts-classes`, `field-access`, `alias`, `scratch`, `null-guard`, `component-switch`, `notifications`, `string-tokens`, `matrix`, `object-arrays`, `array-stability` | Rewrite a method into a plain function over the fields it uses, including writes and possible aliases. The result goes back through lowering |
 | Isolated data layouts       | `buffers`, `sequence`, `range-list`, `strided-store`, `bitwise`, `bounded-integers`, `array-reductions`                                                                                                                             | Specialised rewriters for particular loops and storage layouts, chosen in `isolated`                                                         |
-| Output                      | `emit`, `guards`, `regression`, `method-replay`, `review`, `properties`                                                                                                                                                             | Compiled modules, runtime guards, generated regression tests, contract review and property suggestions                                       |
+| Output                      | `emit`, `contract-docs`, `guards`, `regression`, `method-replay`, `review`, `properties`                                                                                                                                            | Compiled modules with their contracts, runtime guards, generated regression tests, contract review and property suggestions                  |
 | Separate checkers           | `async`, `cleanup`, `bounds`, `typed-view`                                                                                                                                                                                          | Self-contained APIs that do not use the pipeline above                                                                                       |
 | Checked helpers             | `verified-*.js`                                                                                                                                                                                                                     | Small production helpers whose contracts RattleScript checks in CI                                                                           |
 
@@ -140,7 +140,7 @@ RattleScript has no verified backend and no proof that its translation is correc
 
 - **Translation to formulas.** The TypeScript parser and type checker, every rewriter in the contract syntax and isolated groups, the frontend and the engine, including its models of numbers, strings, regular expressions and arrays.
 - **Z3.** With `--require-certificates`, [certificates.ts](packages/core/src/certificates.ts) also checks a linear arithmetic certificate for each `unsat` answer and rejects the function if there is none. The translation, the certificate checker and `sat` answers remain trusted.
-- **Contract packs.** The verifier assumes that the declarations describe the real library.
+- **External contracts.** The verifier assumes that contract packs and the contracts in package declarations describe the real library.
 - **Proof reuse.** A verification session trusts the comparison in [incremental.ts](packages/core/src/incremental.ts) when it reuses a result.
 - **Output and runtime.** For `rts build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.
 - **Callers.** Unchecked code must pass values that meet the declared types and preconditions.
@@ -165,7 +165,7 @@ Add a program that verifies, a wrong program that must fail, and a neighbouring 
 
 1. Edit the file for the area in `packages/core/contracts/<pack>/`. A new file needs a line in the pack's `index.d.ts`. Fields, ranges, reads and methods with `@requires` and `@ensures` need no TypeScript changes. The [pack guide](packages/core/contracts/README.md) describes the format, and `loadLibraries` in `library.ts` rejects declarations it cannot model.
 2. An `@intrinsic` has its meaning in the verifier. Extend `validIntrinsic` in `library.ts`, the lowering in `frontend.ts` and the model in `engine.ts` or `float64.ts`.
-3. A new bundled pack needs its name in `contractPath` in `library.ts` and a rule in `platformPacks` in `project.ts` that says which `lib` or `types` selects it. A project can also have contracts in its own `.d.ts` files, which need none of this. A pack can span several files: its `index.d.ts` lists them with `/// <reference path="..." />`, as TypeScript's own libraries do.
+3. A new bundled pack needs its name in `approvals` in `library.ts` and a rule in `platformPacks` in `project.ts` that says which `lib` or `types` selects it. A project can also have contracts in its own `.d.ts` files, which need none of this. A pack can span several files: its `index.d.ts` lists them with `/// <reference path="..." />`, as TypeScript's own libraries do.
 4. Link the upstream specification. Test boundary values and a call that must be rejected, and compare with the real API in Node when you can. See `es-coverage`, `node-coverage` and `dom-coverage` in [tests](tests).
 
 ### Add or improve a diagnostic

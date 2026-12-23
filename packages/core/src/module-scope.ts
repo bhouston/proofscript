@@ -2,6 +2,7 @@ import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { compilesTo, typescriptFile } from './extensions.js';
 import { knownNumericType } from './jsdoc-numeric.js';
+import type { LibraryImports } from './library-imports.js';
 import { recordDeclaration } from './records.js';
 import { isNative, proofOnly } from './syntax.js';
 import { fail } from './unsupported.js';
@@ -174,7 +175,12 @@ export function resolveSymbol(name: ts.Identifier, checker: ts.TypeChecker) {
   return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 }
 
-export function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[], checker: ts.TypeChecker) {
+export function checkImport(
+  node: ts.ImportDeclaration,
+  sources: ts.SourceFile[],
+  checker: ts.TypeChecker,
+  library?: LibraryImports,
+): ts.ImportSpecifier[] {
   const clause = node.importClause;
   if (
     !ts.isStringLiteral(node.moduleSpecifier) ||
@@ -187,14 +193,30 @@ export function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[]
   const path = node.moduleSpecifier.text;
   const contracts = path === '@rattlescript/core';
   const source = node.getSourceFile();
-  if (!contracts && !path.startsWith('./') && !path.startsWith('../')) {
-    // A path alias. Its target is one of the sources only after `aliasProblem` accepted it.
-    const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
-    if (isNative(source) || !target || isNative(target) || !sources.includes(target))
-      fail(node, 'Only @rattlescript/core and relative imports or path aliases of source files are supported');
-  } else if (!contracts) {
+  const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
+  const relative = path.startsWith('./') || path.startsWith('../');
+  // Its target is one of the sources only after `aliasProblem` accepted it.
+  const alias =
+    !contracts && !relative && !isNative(source) && !!target && !isNative(target) && sources.includes(target);
+  const external = !contracts && !relative && !alias;
+  if (external && (!library || path.startsWith('/')))
+    fail(node, 'Only @rattlescript/core, packages and relative imports are supported');
+  if (external) {
+    const typeOnly = (specifier: ts.ImportSpecifier) => clause.isTypeOnly || specifier.isTypeOnly;
+    for (const specifier of clause.namedBindings.elements.filter(typeOnly)) {
+      let declaration;
+      try {
+        declaration = library!.declaration(specifier);
+      } catch (e) {
+        return fail(specifier, (e as Error).message);
+      }
+      if (!recordDeclaration(declaration, checker))
+        fail(specifier, 'Type imports are unsupported, except readonly record types');
+    }
+    return clause.namedBindings.elements.filter((specifier) => !typeOnly(specifier));
+  }
+  if (relative) {
     const requested = resolve(dirname(source.fileName), path);
-    const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
     // TypeScript can prefer foo.ts even when an explicit ./foo.js exists.
     // Only accept extension substitution when the JS is still to be built.
     const resolved = target && resolve(target.fileName);
@@ -237,4 +259,5 @@ export function checkImport(node: ts.ImportDeclaration, sources: ts.SourceFile[]
     if (isNative(node.getSourceFile()) && !proofOnly(declaration))
       fail(specifier, 'Native imports require a specification or lemma');
   }
+  return [];
 }
