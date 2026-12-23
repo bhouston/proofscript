@@ -40,7 +40,8 @@ import { stringLiteral, stringOperation, showString, type StringTerm } from './s
 let context: Promise<Context> | undefined;
 let release: (() => Promise<void>) | undefined;
 export function getContext() {
-  return (context ??= init().then(({ Context, setParam, Z3, em }) => {
+  // Emscripten prints what is thrown below as well.
+  return (context ??= init({ printErr: () => {} }).then(({ Context, setParam, Z3, em }) => {
     release = () => releaseHeap(em);
     // Handles release their terms when JavaScript collects them. Term ids then
     // depend on when that happens, and with them the search and its resource
@@ -52,10 +53,11 @@ export function getContext() {
     // indexing and lexicographic order agree with JavaScript, lone surrogates
     // included. Every string term, fresh or derived, has this invariant.
     setParam('encoding', 'bmp');
-    // The WASM heap stops at 2 GB, and hitting that aborts the whole process.
-    // Below it, Z3 gives up on the call with an error, and solveAlone reports
-    // the function as inconclusive.
-    setParam('memory_max_size', 1500);
+    // The WASM heap stops at 2 GB, and hitting that crashes Z3. Below this limit
+    // in MB, Z3 gives up on the call with an error, and solveAlone reports the
+    // function as inconclusive. The rest is room for the copy when a large
+    // vector grows. The largest proof in the test suite takes 650 MB.
+    setParam('memory_max_size', 1000);
     const ctx = new Context('main');
     // The bindings ignore an error in these calls, and the next call clears it.
     // A lost pop would keep an old goal among the premises of the next one.
@@ -77,6 +79,26 @@ export function getContext() {
       const answer = await solverCheck(c, ...rest);
       check(c, Z3_error_code.Z3_MEMOUT_FAIL);
       return answer;
+    };
+    // Z3 can crash instead, when one allocation passes the end of the heap below
+    // its own limit. The crashed thread gives no answer and may hold the lock of
+    // the allocator, so reject the check and let no later call enter the module.
+    const crash = (reason: unknown) => {
+      const error = new Error('Z3 module aborted: ' + reason);
+      const fail = () => {
+        throw error;
+      };
+      for (const name of Object.keys(calls)) calls[name] = fail;
+      em._free = () => {};
+      em.async_cancel(error);
+    };
+    em.onAbort = crash;
+    const { loadWasmModuleToWorker: load } = em.PThread;
+    em.PThread.loadWasmModuleToWorker = (worker: Worker) => {
+      const loaded = load(worker);
+      // Emscripten throws the error again here, which would end the process.
+      worker.onerror = (event) => crash(event.message);
+      return loaded;
     };
     return ctx;
   }));
