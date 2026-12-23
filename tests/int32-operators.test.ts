@@ -2,6 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { init } from 'z3-solver';
+import { floating } from '../packages/core/src/float64.js';
+import { equalsSource, fromBits, selectWord, toFloat, toWord } from '../packages/core/src/int32.js';
 import {
   generateLinearProof,
   verify,
@@ -313,4 +316,31 @@ test('masks of float64 inputs stay cheap', async () => {
   const source = fn('set', { x: 'float64', m: 'float64' }, '@ensures (result & m) === (m | 0)', 'return x | m;');
   await check(source, { onQuery: (q) => queries.push(q) });
   expect(queries.reduce((total, q) => total + q.resources, 0)).toBeLessThan(200_000);
+});
+
+test('a word is compared with its source only if it was made from that source', async () => {
+  const { Context } = await init();
+  const ctx = Context('main');
+  const [x, y] = [ctx.Float.const('x', ctx.Float.sort64()), ctx.Float.const('y', ctx.Float.sort64())];
+  const bits = toWord(floating(x));
+  const value = (z: typeof bits) => ({
+    ...floating(toFloat(fromBits(z, 'int32').word!)!),
+    integer: fromBits(z, 'int32'),
+  });
+  expect(equalsSource('===', value(bits), floating(x))).toBeDefined();
+  expect(equalsSource('===', value(bits), floating(y))).toBeUndefined();
+  // Z3 can give the id of a freed term to another term.
+  const other = ctx.BitVec.const('other', 32);
+  Object.defineProperty(other, 'id', { value: () => bits.id() });
+  expect(equalsSource('===', value(other), floating(x))).toBeUndefined();
+});
+
+test('a selected word that can be -0 is not converted from its bits', async () => {
+  const { Context } = await init();
+  const ctx = Context('main');
+  const a = fromBits(ctx.BitVec.const('a', 32), 'int32');
+  const zero = { sort: 'number' as const, z: ctx.Int.val(0) };
+  const choice = ctx.Bool.const('choice');
+  expect(selectWord(choice, a, zero)?.native).toBe(true);
+  expect(selectWord(choice, a, { ...zero, negativeZero: ctx.Bool.val(true) })?.native).toBe(false);
 });

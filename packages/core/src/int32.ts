@@ -7,7 +7,7 @@ export interface Word {
   bits: () => BitVec<32>;
   /** The number is these bits, read as an int32 or a uint32. Absent if it can have more bits. */
   as?: 'int32' | 'uint32';
-  /** The integer term was made from these bits, so the solver compares the bits more easily. */
+  /** The integer term was made from these bits, so the solver compares the bits more easily. It is never -0. */
   native?: boolean;
 }
 
@@ -32,8 +32,11 @@ export function toWord(value: IntegerTerm | FloatTerm): BitVec<32> {
   return ctx.isIntVal(value.z) ? ctx.BitVec.val(BigInt.asUintN(32, value.z.value()), 32) : ctx.Int2BV(value.z, 32);
 }
 
-/** The binary64 value that a term with this number truncates. */
-const sources = new WeakMap<Context, Map<number, FP>>();
+/**
+ * The binary64 value x that a term truncates, by the id of that term. The entry holds the term, because Z3
+ * gives the id of a freed term to another one.
+ */
+const sources = new WeakMap<Context, Map<number, { result: BitVec<32>; x: FP }>>();
 
 // A finite value is significand * 2^(exponent - 1075), with 53 bits in the significand. Shift the
 // significand to drop the fraction, keep the low 32 bits and then apply the sign, since truncation
@@ -54,7 +57,7 @@ function truncate(x: FP): BitVec<32> {
   const zero = x.isNaN().or(exponent.ult(1023)).or(exponent.uge(1107));
   const low = magnitude.extract(31, 0) as BitVec<32>;
   const result = ctx.If(zero, pattern(ctx, 0), ctx.If(x.isNegative(), low.neg(), low)) as BitVec<32>;
-  sources.set(ctx, (sources.get(ctx) ?? new Map()).set(result.id(), x));
+  sources.set(ctx, (sources.get(ctx) ?? new Map()).set(result.id(), { result, x }));
   return result;
 }
 
@@ -67,7 +70,9 @@ export function equalsSource(op: string, a: FloatTerm, b: FloatTerm): Bool | und
   const [result, x] = a.integer ? [a, b] : [b, a];
   const made = result.integer?.word;
   if (!made?.native || !made.as || x.integer) return;
-  if (!sources.get(x.z.ctx)?.get(made.bits().id())?.eqIdentity(x.z)) return;
+  const bits = made.bits();
+  const source = sources.get(x.z.ctx)?.get(bits.id());
+  if (!source?.result.eqIdentity(bits) || !source.x.eqIdentity(x.z)) return;
   const [min, max] = made.as === 'int32' ? [-(2 ** 31), 2 ** 31 - 1] : [0, 2 ** 32 - 1];
   const equal = classify('isInteger', floating(x.z)).and(x.z.ge(min)).and(x.z.le(max));
   // The result is never -0.
@@ -85,7 +90,8 @@ export function selectWord(test: Bool, a: IntegerTerm, b: IntegerTerm): Word | u
     return as === 'int32' ? z.value() === BigInt.asIntN(32, z.value()) : z.value() === BigInt.asUintN(32, z.value());
   };
   const joined = word(() => ctx.If(test, toWord(a), toWord(b)) as BitVec<32>, fits(a) && fits(b) ? as : undefined);
-  return { ...joined, native: !!joined.as && !!(a.word?.native || b.word?.native) };
+  const native = !!joined.as && !a.negativeZero && !b.negativeZero && !!(a.word?.native || b.word?.native);
+  return { ...joined, native };
 }
 
 const conversions = new WeakMap<Context, Record<'int32' | 'uint32', Bool>>();
