@@ -1220,7 +1220,19 @@ export class Q {
     return this.size;
   }
 }`,
-    message: 'Unsupported library method Math.random',
+    message: 'External methods are only supported in executable code',
+  },
+  {
+    name: 'getter random twice',
+    source: `export class C {
+  get size() {
+    return Math.random();
+  }
+  /** @ensures result === true */ a() {
+    return this.size === this.size;
+  }
+}`,
+    message: 'Postcondition failed',
   },
   {
     name: 'getter cond',

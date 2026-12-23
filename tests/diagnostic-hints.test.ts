@@ -163,9 +163,15 @@ export function f(x: number): { readonly start: number; readonly end: number } {
   expect((await messages(callable))[0]).toMatch(/^Expected bigint, number, boolean or string/);
 });
 
-test('suggests a timestamp for Date', async () => {
+test('suggests a timestamp for a Date result', async () => {
   const message = 'Date is unsupported. Use a timestamp number instead, such as date.getTime()';
-  expect(await messages(fixture(fn('Date', 'boolean', 'result', 'return true;')))).toEqual([message]);
+  // Date parameters have getters in the ES contracts, but a Date result is unsupported.
+  expect(
+    await messages(fixture(fn('Date', 'number', 'result !== result || result <= 6', 'return x.getDay();'))),
+  ).toEqual([]);
+  expect(
+    await messages(fixture(fn('Date', 'number', 'result !== result || result <= 5', 'return x.getDay();'))),
+  ).toEqual([expect.stringMatching(/^Postcondition failed/)]);
   expect(await messages(fixture(fn('number', 'Date', 'true', 'return new Date(x);')))).toEqual([message]);
 });
 
