@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import spawn from 'cross-spawn';
 
 const cwd = mkdtempSync(join(tmpdir(), 'rattlescript-pack-'));
-const run = (command, args) => execFileSync(command, args, { cwd, encoding: 'utf8' });
+const run = (command, args) => {
+  const result = spawn.sync(command, args, { cwd, encoding: 'utf8' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`${command} failed (${result.status ?? result.signal}):\n${result.stderr}`);
+  return result.stdout;
+};
 const manifest = (name) => JSON.parse(readFileSync(join(cwd, 'node_modules/@rattlescript', name, 'package.json')));
 try {
   writeFileSync(join(cwd, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
   const tarballs = ['core', 'cli'].map((name) => {
     const folder = resolve('packages', name);
-    execFileSync('pnpm', ['--dir', folder, 'pack', '--pack-destination', cwd]);
+    run('pnpm', ['--dir', folder, 'pack', '--pack-destination', cwd]);
     const { version } = JSON.parse(readFileSync(join(folder, 'package.json')));
     return join(cwd, 'rattlescript-' + name + '-' + version + '.tgz');
   });
