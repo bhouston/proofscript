@@ -1,6 +1,6 @@
 import { checkArrayReads } from './array-reads.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { numericAnnotationName } from './jsdoc-numeric.js';
+import { lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
@@ -27,12 +27,15 @@ import {
   declarations,
   functionBinding,
   functionNames,
+  importedValue,
   importUse,
   inertArrowBinding,
+  namedConstant,
   resolveSymbol,
   typeImport,
   type CheckedFunction,
   type Constants,
+  moduleSpecifier,
 } from './module-scope.js';
 import {
   annotatedCollection,
@@ -42,10 +45,11 @@ import {
   numericDefaults,
   parameterSort,
   primitive,
+  scalarAlias,
   type Policy,
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
-import { javascriptFile } from './extensions.js';
+import { javascriptFile, relativePath } from './extensions.js';
 import { parseRegex } from './regex.js';
 import { collectionParts, declaredName, isArray, isCollection } from './ir.js';
 import type {
@@ -65,6 +69,7 @@ import type {
 import type { TrustedDeclaration } from './assumptions.js';
 import { platformFile, type Libraries, type Library } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
+import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import ts from 'typescript';
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -943,6 +948,8 @@ function lowerBody(
     const loc = location(node);
     const wantArray = arrayCall;
     arrayCall = false;
+    const named = namedConstant(node, checker, constants);
+    if (named) return expression(named.initializer!, new Map());
     let inner: ts.Expression = node;
     while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
     if (
@@ -1011,8 +1018,6 @@ function lowerBody(
       if (callbackLocal) return callbackLocal;
       if (binding && callbackDeclared.has(binding)) fail(node, 'Callback local used before its declaration');
       if (binding && ghosts.has(binding) && !proofContext()) fail(node, 'Ghost values cannot affect executable code');
-      const value = binding?.valueDeclaration;
-      if (value && constants.has(value)) return expression((value as ts.VariableDeclaration).initializer!, new Map());
       if (
         float64 &&
         (node.text === 'NaN' || node.text === 'Infinity') &&
@@ -2192,6 +2197,8 @@ export function lower(
   // The sources are projections of isolated mode.
   projected = false,
   library?: LibraryImports,
+  // Statements that no proof may rely on.
+  untrusted: Untrusted = new Map(),
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -2237,7 +2244,17 @@ export function lower(
   const constants: Constants = new Set();
   for (const file of sources)
     for (const node of file.statements)
-      if (ts.isVariableStatement(node)) attempt(() => constant(node, checker, constants, attempt));
+      if (ts.isVariableStatement(node)) {
+        const before = diagnostics.length;
+        attempt(() => constant(node, checker, constants, attempt));
+        // With a wrong type, an operator could throw when the module loads.
+        const distrust = untrusted.get(node);
+        const unsafe = distrust && node.declarationList.declarations.find((d) => !literalDeclaration(d));
+        if (unsafe && diagnostics.length === before) {
+          diagnostics.push(distrust(unsafe.name.getText()));
+          fatal = true;
+        }
+      }
   // Imported functions, collected from the sources and then read like their functions.
   const externals = new Map<ts.Node, LibraryImport>();
   // A package function has a name of its own, whatever the project calls its functions.
@@ -2251,7 +2268,10 @@ export function lower(
     if (use.module?.text === '@rattlescript/core')
       fail(node, 'Import the names of @rattlescript/core directly, not through another file');
     const type = ts.isPartOfTypeNode(use.node);
-    let declaration = type ? use.symbol?.declarations?.[0] : use.symbol?.valueDeclaration;
+    // A constant can share the name of a type.
+    let declaration = type
+      ? use.symbol?.declarations?.find((d) => d !== use.symbol!.valueDeclaration)
+      : use.symbol?.valueDeclaration;
     if (use.module && library) {
       if (use.name === '*' && use.node === node)
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
@@ -2274,11 +2294,15 @@ export function lower(
       }
     }
     if (type) {
-      if (!declaration || !recordDeclaration(declaration, checker)) fail(node, typeImport);
+      if (!declaration || (!recordDeclaration(declaration, checker) && !scalarAlias(declaration, checker)))
+        fail(node, typeImport);
       return;
     }
     const name = declaration && names.get(declaration);
-    if (!name) return fail(use.node, 'Import must resolve to a supplied function declaration');
+    if (!name)
+      return declaration && constants.has(declaration)
+        ? undefined
+        : fail(use.node, importedValue(use.node.getText(), declaration));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
   const used = (file: ts.SourceFile) =>
@@ -2301,6 +2325,21 @@ export function lower(
           if (contracted(node, checker) || (ts.isClassDeclaration(node) && hasContractTag(node)))
             fail(jsx, jsxUnsupported);
           components.push(node);
+          return;
+        }
+        const distrust = untrusted.get(topLevel(node));
+        // An import from a package has no effect but the names it brings.
+        const relative = ts.isImportDeclaration(node) && relativePath(moduleSpecifier(node)?.text ?? '');
+        if (
+          distrust &&
+          (owner !== undefined || relative || ts.isExportDeclaration(node) || ts.isExportAssignment(node))
+        ) {
+          const name = ts.isVariableDeclaration(item) ? item.name : ts.isFunctionDeclaration(node) && node.name;
+          // Each overload is a declaration of the same function.
+          if (owner === undefined || !unsupported.has(owner))
+            diagnostics.push(distrust(name ? name.getText() : 'this statement'));
+          if (owner === undefined) fatal = true;
+          else unsupported.add(owner);
           return;
         }
         // `export default f` only names a declaration or an import of this file. A global could be a getter.
@@ -2328,7 +2367,7 @@ export function lower(
           return;
         }
         if (inert(node)) owner = '';
-        if (recordDeclaration(node, checker)) return checkImports(node);
+        if (recordDeclaration(node, checker) || scalarAlias(node, checker)) return checkImports(node);
         if (
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
@@ -2382,7 +2421,7 @@ export function lower(
               node.parameters.some((p) => increasingCallback(p.type, checker, !!callbackContext))
             )
               fail(param, 'Defaults are supported only on parameters of first-order executable functions');
-            if (!closed(param.initializer, checker, constants))
+            if (!closed(param.initializer, checker, constants, true))
               fail(
                 param.initializer,
                 'Parameter defaults must be closed constant expressions without parameters or calls',
@@ -2551,6 +2590,9 @@ export function lower(
       } catch (e) {
         fail(entry.declaration, (e as Error).message);
       }
+      // In TypeScript code the type annotations decide, not the JSDoc types.
+      const lost = javascriptFile.test(entry.declaration.getSourceFile().fileName) && lostType(entry.declaration);
+      if (lost) fail(lost.node, lost.message);
       lowerBody(entry, signatures, checker, libs, constants, names, predicates, projected);
     }, externals.get(entry.declaration));
   }

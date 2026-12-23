@@ -1,4 +1,4 @@
-import { jsdocNumericName } from './jsdoc-numeric.js';
+import { jsdocNumericName, lostSignature, rejectLostType } from './jsdoc-numeric.js';
 import {
   mayWrite,
   memberKey,
@@ -70,7 +70,7 @@ export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
   return ts.isClassDeclaration(node) && inert(node) && hasContractTag(node);
 }
 
-export const hasContractTag = (node: ts.ClassDeclaration) =>
+export const hasContractTag = (node: ts.Node) =>
   /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText());
 
 // Declarations that run no code when the module loads, so no proof can
@@ -230,7 +230,10 @@ function containerType(type: ts.TypeNode | undefined) {
 function enclosingParameter(name: ts.Identifier) {
   let node: ts.Node = name;
   while (!ts.isFunctionLike(node) && !ts.isSourceFile(node)) node = node.parent;
-  return ts.isFunctionLike(node) ? node.parameters.find((p) => p.name.getText() === name.text) : undefined;
+  const param = ts.isFunctionLike(node) ? node.parameters.find((p) => p.name.getText() === name.text) : undefined;
+  const lost = param && lostSignature(param.parent);
+  if (lost) throw new Error(lost);
+  return param;
 }
 
 const logical = new Set(['===', '!==', '==', '!=', '<', '>', '<=', '>=', 'in', 'instanceof']);
@@ -552,6 +555,7 @@ export class Methods {
       ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric')
     )
       throw new Error('Expected a pure single-return helper: ' + type.name);
+    rejectLostType(fn);
     return { fn, body: stmt.expression };
   }
 
@@ -635,6 +639,7 @@ export class Methods {
   // class or its base classes can replace it.
   // `receiver` is the class whose instance runs it, if that is a derived class.
   checkMember(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.AccessorDeclaration, receiver = cls) {
+    rejectLostType(member);
     const key = memberKey(member.name)!;
     const label = (cls.name?.text ?? 'class') + '.' + key;
     const accessor = !ts.isMethodDeclaration(member);
@@ -1083,7 +1088,7 @@ export class Methods {
             entry.initializer.properties.filter((p) => p.name?.getText() === 'value').length !== 1
           )
             throw new Error('Expected an unambiguous data descriptor for ' + key);
-          return ts.getJSDocType(entry);
+          return declaredType(entry);
         }
         if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression) || !isOwnField(s.expression.left, key))
           continue;

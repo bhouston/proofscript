@@ -336,22 +336,27 @@ test('imports that no checked function uses do not matter', async () => {
     check({ 'a.tsx': component(extra), 'values.ts': values, ...react }, { compilerOptions });
   expect(await run()).toMatchObject({ verified: ['next'], messages: [] });
   const uses: [string, string][] = [
-    ['(): number { return LIMIT; }', 'Import must resolve to a supplied function declaration'],
     ['(): bigint { const [n] = useState(1n); return n; }', "Cannot use useState from 'react': generic"],
     ['(): bigint { const [n] = React.useState(1n); return n; }', "Cannot use useState from 'react': generic"],
     ['(): bigint { const [n] = All.useState(1n); return n; }', "Cannot use useState from 'react': generic"],
     ['(x: ReactNode): bigint { return 1n; }', 'Expected bigint, number'],
-    ['(x: Key): bigint { return 1n; }', 'Type imports are unsupported'],
-    ['(x: React.Key): bigint { return 1n; }', 'Type imports are unsupported'],
   ];
   for (const [code, message] of uses) {
     const report = await run('/** @ensures true */\nexport function g' + code);
     expect(report.verified, code).toEqual(['next']);
     expect(report.messages.join('\n'), code).toContain(message);
   }
+  const limit = '/** @ensures result === 3 */\nexport function g(): number { return LIMIT; }';
+  expect(await run(limit)).toMatchObject({ verified: ['g', 'next'], messages: [] });
+  expect((await run(limit.replace('=== 3', '=== 4'))).messages).toEqual(['Postcondition failed']);
   const box = '/** @ensures result === b.size */\nexport function g(b: Box): bigint { return b.size; }';
   expect(await run(box)).toMatchObject({ verified: ['g', 'next'], messages: [] });
   expect((await run(box.replace('b.size', '1n'))).messages).toEqual(['Postcondition failed']);
+  for (const type of ['Key', 'React.Key']) {
+    const key = `/** @ensures Object.is(result, k) */\nexport function g(k: ${type}): number { return k; }`;
+    expect(await run(key)).toMatchObject({ verified: ['g', 'next'], messages: [] });
+    expect((await run(key.replace('result, k', 'result, 1'))).messages).toEqual(['Postcondition failed']);
+  }
 });
 
 test('a component that writes a property does not replace a member of a namespace', async () => {
@@ -597,9 +602,10 @@ test('.rts files import only proof functions from each other', async () => {
 
 test('watch follows re-exports, default and namespace imports', async () => {
   const dir = project({
-    'main.ts': `import * as m from './a.js';\nimport g from './b.js';\n/** @ensures result === 4 */\nexport function f(): number { return m.two() + g(); }`,
+    'main.ts': `import * as m from './a.js';\nimport g from './sub/b';\n/** @ensures result === 4 */\nexport function f(): number { return m.two() + g(); }`,
     'a.ts': "export * from './lib.js';",
-    'b.ts': "export { two as default } from './lib.js';",
+    'sub/b.ts': "export { two as default } from '.';",
+    'sub/index.ts': "export { two } from '../lib';",
     'lib.ts': typed('two', 2),
   });
   const exitCode = process.exitCode;
@@ -615,8 +621,10 @@ test('watch follows re-exports, default and namespace imports', async () => {
     await printed('1 verified, 1 diagnostics');
     writeFileSync(join(dir, 'lib.ts'), typed('two', 3) + typed('three', 2));
     writeFileSync(join(dir, 'a.ts'), "export { three as two } from './lib.js';");
-    writeFileSync(join(dir, 'b.ts'), "export { three as default } from './lib.js';");
+    writeFileSync(join(dir, 'sub/index.ts'), "export { three as two } from '../lib';");
     await printed('3 verified, 0 diagnostics');
+    writeFileSync(join(dir, 'sub/index.ts'), "export { two } from '../lib';");
+    await printed('2 verified, 1 diagnostics');
   } finally {
     stop.abort();
     await done;

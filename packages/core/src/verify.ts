@@ -20,6 +20,7 @@ import {
   ambientContracts,
   approvals,
   contractFiles,
+  libraryMembers,
   loadLibraries,
   PackError,
   packForChecker,
@@ -28,7 +29,7 @@ import {
 } from './library.js';
 import { aliasProblem, checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
 import { annotateDeclarations, libraryImports } from './library-imports.js';
-import { declarationFile, implementationFile, javascriptFile, typescriptFile } from './extensions.js';
+import { declarationFile, implementationFile, javascriptFile, relativePath, typescriptFile } from './extensions.js';
 import { lower, type Signature } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
@@ -40,10 +41,18 @@ import { emit } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import { solve, type GoalEvidence } from './engine.js';
-import { contractClass } from './methods.js';
+import { contractClass, hasContractTag } from './methods.js';
 import { confusedLimit, limitName } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import { classesAsJavaScript } from './ts-classes.js';
+import {
+  noReplacement,
+  fileSuppression,
+  uncheckedFile,
+  untrustedNames,
+  untrustedStatements,
+  type Untrusted,
+} from './untrusted.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, type Diagnostic, type Fn, type Location, type Report } from './ir.js';
 import { functionNames, moduleSpecifier } from './module-scope.js';
@@ -100,7 +109,7 @@ function groups(program: ts.Program, files: string[], aliased: (target: ts.Sourc
       const specifier = moduleSpecifier(node);
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target) continue;
-      if (!/^\.\.?\//.test(specifier.text) && !aliased(target)) continue;
+      if (!relativePath(specifier.text) && !aliased(target)) continue;
       const dependency = resolve(target.fileName);
       links.add(dependency);
       visit(dependency);
@@ -599,6 +608,8 @@ async function analyze(
   classes?: Map<string, { text: string }>,
   // The global values of that run, whose declaration files this pass leaves out.
   outer?: readonly ts.Identifier[],
+  // The classes of each file that no proof may rely on.
+  distrusted?: ReadonlyMap<string, ReadonlySet<string>>,
 ): Promise<CompileReport> {
   for (const name of ['queryResourceLimit', 'queryTimeoutMs'] as const) {
     const limit = config[name];
@@ -670,6 +681,14 @@ async function analyze(
     return native.has(file) || !!classes?.has(file) || ts.sys.fileExists(file);
   };
   const read = host.getSourceFile.bind(host);
+  // TypeScript's own library, read before the packs because they add to it.
+  const libraryFiles = new Map<string, ts.SourceFile | undefined>();
+  let declared: ReturnType<typeof libraryMembers> | undefined;
+  const readLibrary = (name: string) => {
+    const path = resolve(host.getDefaultLibLocation!(), name);
+    if (!libraryFiles.has(path)) libraryFiles.set(path, read(path, ts.ScriptTarget.ES2022));
+    return libraryFiles.get(path);
+  };
   const originals = new Map<string, string>();
   const targets = new Map<Diagnostic, Fn[]>();
   const usage = (assumptions || evidence || pass) && config.isolated ? new Map<string, MethodFields>() : undefined;
@@ -678,6 +697,8 @@ async function analyze(
   const classFiles = new Map<string, ts.SourceFile>();
   const annotations = new Map<string, Parsed>();
   const annotationErrors = new Map<string, Diagnostic>();
+  // Hidden type errors, by their position in the original file.
+  const suppressions = new Map<string, Diagnostic[]>();
   const rejectedSources = new Map<string, ts.SourceFile>();
   const parsedSource = (file: string) => native.get(resolve(file)) ?? annotations.get(resolve(file));
   host.getSourceFile = (path, version, ...args) => {
@@ -686,6 +707,7 @@ async function analyze(
     // TypeScript normalizes Windows paths to forward slashes. The roots and
     // virtual-source maps use node:path, so use one spelling at this boundary.
     path = resolve(path);
+    if (libraryFiles.has(path)) return libraryFiles.get(path);
     let parsed = native.get(path);
     if (!parsed) {
       const generated = classes?.get(path)?.text;
@@ -694,10 +716,9 @@ async function analyze(
           ? read(path, format, ...args)
           : ts.createSourceFile(path, generated, format, true, ts.ScriptKind.JS);
       if (original && definitions.includes(path)) {
-        const pack = packForChecker(original);
-        if (projectPacks.has(path)) return annotateDeclarations(pack, format);
+        if (projectPacks.has(path)) return annotateDeclarations(packForChecker(original), format);
         packSources.set(path, original);
-        return pack;
+        return packForChecker(original, (declared ??= libraryMembers(options, readLibrary)));
       }
       if (!config.isolated && original && implementationFile(path) && original.statements.some(contractClass))
         classFiles.set(path, original);
@@ -707,14 +728,24 @@ async function analyze(
       if (tests && config.isolated) originals.set(path, original.text);
       for (const { name } of contractCalls(original, !!config.isolated)) calls.add(name);
       const fields: MethodFields | undefined = usage && new Map();
-      const annotated = annotate(
+      // An isolated program has no other code of the file, so read the comments here.
+      const untrusted = config.isolated && !distrusted ? untrustedNames(original) : undefined;
+      let annotated = annotate(
         path,
         proposal !== undefined && path === roots[0] ? proposal : original.text,
         classes ? 'classes' : config.isolated,
         float64,
         fields,
         packTypes(),
+        false,
+        distrusted?.get(path) ?? (untrusted && new Set(untrusted.keys())),
       );
+      if (untrusted?.size) {
+        const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));
+        const problems = uncheckedFile(original) < 0 ? checked.map((u) => u.problem) : [fileSuppression(original)];
+        if (!annotated || 'message' in annotated) annotated = problems.shift() ?? annotated;
+        suppressions.set(path, problems);
+      }
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
       if (!annotated) return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
       if ('message' in annotated) {
@@ -729,7 +760,9 @@ async function analyze(
       annotations.set(path, annotated);
       parsed = annotated;
     }
-    const ast = ts.createSourceFile(path, parsed.text, format, true);
+    // A comment copied into a projection must not hide an error there.
+    const text = config.isolated ? parsed.text.replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_') : parsed.text;
+    const ast = ts.createSourceFile(path, text, format, true);
     const source = javascriptFile.test(path) ? withNumericTypes(ast, format) : ast;
     parsed.bind(source);
     return source;
@@ -750,16 +783,19 @@ async function analyze(
         .flatMap(globalValues),
     );
   const taken = globals.filter(({ text }) => limitName.test(text) || calls.has(text));
-  const problems = [...redeclarations(program, bundled, projectPacks.size > 0), ...taken].map((node): Diagnostic => {
-    const file = node.getSourceFile();
-    const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
-    const message = ts.isSourceFile(node)
-      ? 'The no-default-lib reference is unsupported'
-      : ts.isIdentifier(node)
-        ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
-        : 'Declarations cannot replace a member of the standard library or @rattlescript/core';
-    return { file: file.fileName, line: line + 1, column: character + 1, message };
-  });
+  const overloads = new Set<ts.Declaration>();
+  const problems = [...redeclarations(program, bundled, projectPacks.size > 0, overloads), ...taken].map(
+    (node): Diagnostic => {
+      const file = node.getSourceFile();
+      const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
+      const message = ts.isSourceFile(node)
+        ? 'The no-default-lib reference is unsupported'
+        : ts.isIdentifier(node)
+          ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
+          : noReplacement;
+      return { file: file.fileName, line: line + 1, column: character + 1, message };
+    },
+  );
   if (!problems.length)
     for (const error of [
       ...program.getOptionsDiagnostics(),
@@ -772,6 +808,15 @@ async function analyze(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
+  const untrusted: Untrusted = config.isolated ? new Map() : untrustedStatements(program, overloads);
+  // An augmentation changes the types of other files, so every proof may depend on it.
+  for (const [node, distrust] of untrusted)
+    if (
+      ts.isModuleDeclaration(node) &&
+      (ts.isStringLiteral(node.name) || node.flags & ts.NodeFlags.GlobalAugmentation) &&
+      !node.getSourceFile().isDeclarationFile
+    )
+      problems.push(distrust(node.name.getText()));
   // The types that every check relies on are wrong, so nothing can be checked.
   if (problems.length) return { ...report, diagnostics: [...report.diagnostics, ...problems], outputs: [] };
   const declarations = definitions.flatMap((path) => packSources.get(path) ?? []);
@@ -849,15 +894,15 @@ async function analyze(
         reject('Expected a TypeScript or JavaScript implementation file');
         continue;
       }
-      if (/@ts-(?:ignore|nocheck|expect-error)/i.test(source.text)) {
-        reject('TypeScript diagnostic suppressions are unsupported');
+      if (uncheckedFile(source) >= 0) {
+        report.diagnostics.push(fileSuppression(source));
         continue;
       }
       const ambiguous = source.statements.flatMap((node) => {
         const specifier = moduleSpecifier(node);
         if (!specifier) return [];
         const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
-        if (/^\.\.?\//.test(specifier.text) || !target || !implementation(target)) return [];
+        if (relativePath(specifier.text) || !target || !implementation(target)) return [];
         const message = aliasProblem(specifier, source, target.fileName, options, host);
         const { line, character } = source.getLineAndCharacterOfPosition(specifier.getStart());
         return message ? [{ file, line: line + 1, column: character + 1, message }] : [];
@@ -915,6 +960,7 @@ async function analyze(
       names,
       config.isolated,
       library,
+      untrusted,
     );
     report.diagnostics.push(...diagnostics);
     if (diagnostics.length && (config.failFast || !functions.length)) {
@@ -1016,6 +1062,10 @@ async function analyze(
     }
     return mapped;
   });
+  for (const d of [...suppressions.values()].flat()) {
+    tests?.reasons.push({ diagnostic: report.diagnostics.length, reason: 'not-postcondition' });
+    report.diagnostics.push(d);
+  }
   if (review) {
     for (const item of review) {
       if (native.has(resolve(item.file))) item.file = resolve(item.file).slice(0, -3);
@@ -1025,7 +1075,18 @@ async function analyze(
   // ordinary pass skips them, so their methods are reported only here.
   const generated = new Map<string, { text: string; origin: (offset: number) => number; file: string }>();
   const classRoots: string[] = [];
+  const leftOut = new Map<string, Set<string>>();
   for (const [file, source] of classFiles) {
+    const names = new Set<string>();
+    const checked = program.getSourceFile(file)!;
+    for (const node of checked.statements) {
+      const distrust = ts.isClassDeclaration(node) && node.name && untrusted.get(node);
+      if (!distrust) continue;
+      names.add(node.name!.text);
+      if (contractClass(node) && uncheckedFile(checked) < 0) report.diagnostics.push(distrust(node.name!.text));
+    }
+    if (source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? ''))) continue;
+    leftOut.set(typescriptFile.test(file) ? file + '.js' : file, names);
     if (!typescriptFile.test(file)) {
       classRoots.push(file);
       continue;
@@ -1057,6 +1118,7 @@ async function analyze(
       { tape, tests: replay, pass, review, assumptions, evidence },
       generated,
       globals,
+      leftOut,
     );
     // Report positions in the TypeScript source, not the generated JavaScript.
     const lines = new Map<string, ts.SourceFile>();

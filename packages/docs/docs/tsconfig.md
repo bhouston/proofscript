@@ -42,6 +42,13 @@ A `tsconfig.json` that only lists `references` has no files to check. `rts check
 
 An import or re-export names the compiled file, as in TypeScript: `./math.js` means `math.ts`, `./math.mjs` means `math.mts` and `./math.cjs` means `math.cts`. `./math.js` and `./math.jsx` can also mean `math.tsx`. With `allowImportingTsExtensions` or `rewriteRelativeImportExtensions` it can also name the source file. The import is rejected as ambiguous if the compiled file is next to the source file, because TypeScript and Node.js would then load different files.
 
+If the options of the project allow it, as with `moduleResolution: bundler`, the extension can be left out. `./math` means `math.ts`, `math.tsx`, `math/index.ts` or `math/index.tsx`, or the same names in JavaScript, and `.` means the `index` file of the folder. The import is rejected as ambiguous if a tool could load another file, and the message names both:
+
+- another file called `math`, such as `math.js` or `math.json`
+- another `index` file, or a `package.json`, in the folder `math`
+
+`math.ts` can have a folder `math` with an `index.ts` next to it, because every tool looks for the file first.
+
 ## Path aliases
 
 An import or re-export can use an alias from `paths`, `baseUrl` or `rootDirs` if it leads to a source file that is also being checked. The import is rejected when the alias is ambiguous:
@@ -90,6 +97,17 @@ All other options have no effect. They fall into three groups:
 
 As in `tsc`, `bigint` literals such as `1n` in code or contracts need `target` ES2020 or later.
 
+## Suppressed type errors
+
+A `@ts-ignore` or `@ts-expect-error` comment hides a type error, so a type near it can be wrong. RattleScript rejects a function that contains such a comment or a line that it affects. It also rejects a function that uses such code, directly or through other functions, types, constants, classes and imports. The error points at the comment. The other functions of the file are checked.
+
+The comment stops more than that in these places:
+
+- On a constant with an operator or a call, on a re-export or on a relative import, it stops every file that is [checked together](#which-files-are-checked) with this one.
+- On `declare global` or a module augmentation, it stops the whole check.
+
+`@ts-nocheck` rejects the whole file.
+
 ## Declarations that are rejected
 
 Declaration files in a project can add global types. The check stops if one of them changes something that proofs rely on:
@@ -97,5 +115,7 @@ Declaration files in a project can add global types. The check stops if one of t
 - a member or function of the ECMAScript library, such as `Math.max` or `Array.length`
 - the module `@rattlescript/core`
 - a numeric type name such as `int` or `uint8`, when the project has its own contract declarations
+
+A project can add an overload to a method of a built-in interface that no [contract pack](contracts.md#contract-packs) describes, such as `filter(predicate: BooleanConstructor)` on `Array`. The added declaration is not trusted. A function that calls it, or uses the method without calling it, is rejected. A call that TypeScript resolves to the built-in declaration is checked as usual. Overloads of `next`, `return`, `throw` and `then` stop the check, because `for...of` and `await` use them without naming them.
 
 See [platform contracts](contracts.md) to describe your own APIs in a declaration file.

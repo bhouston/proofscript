@@ -86,7 +86,7 @@ In addition to `int`, `float32` and `float64`, the verifier recognizes these nar
 | `FiniteNumber`       | Binary64 numbers excluding NaN and infinities     |
 | `NormalizedFloat`    | Binary64 numbers from 0 to 1, inclusive           |
 
-Both signs of zero are allowed. An input type is an assumption at entry and an obligation at verified calls. A return type is a guarantee the implementation must prove. Annotate a local with `/** @type {uint8} */` on the preceding line to check its initializer and later writes. For example, increasing a byte holding 255 by one fails verification when stored back into a byte. JavaScript does no automatic wrapping, clamping or rounding for these annotations.
+Both signs of zero are allowed. An input type is an assumption at entry and an obligation at verified calls. A return type is a guarantee the implementation must prove. Annotate a local with `/** @type {uint8} */` on the preceding line to check its initializer and later writes. The comment must start on its own line, or stand directly before the name as in `for (let /** @type {uint8} */ i = 0; ...)`. TypeScript ignores a comment that follows `{` or `;` on the same line, so the checker rejects a type there. For example, increasing a byte holding 255 by one fails verification when stored back into a byte. JavaScript does no automatic wrapping, clamping or rounding for these annotations.
 
 Use `readonly uint8[]` for a dense, stable array of bytes. The verifier checks the element constraint across the whole array at calls. These annotations do not describe a mutable typed array or its storage conversions.
 
