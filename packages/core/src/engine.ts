@@ -1036,11 +1036,14 @@ class Execution {
             return bool(test);
           }
           const result = fp.arithmetic(this.ctx, e.op, a, b);
+          const quotient = e.op === '/' &&
+            a.integer &&
+            b.integer && { quotient: { dividend: a.integer, divisor: b.integer } };
           if (result && (e.op === '*' || e.op === '/')) {
             const scaled =
               fp.scale(e.op, a, floatingLiteral(e.right), result) ??
               (e.op === '*' ? fp.scale(e.op, b, floatingLiteral(e.left), result) : undefined);
-            if (scaled) return scaled;
+            if (scaled) return { ...scaled, ...quotient };
           }
           if (result && e.op === '/' && a.integer && b.integer) {
             // The largest finite quotient of two safe integers has magnitude
@@ -1052,7 +1055,7 @@ class Execution {
             if (b.integer) result.product = { factor: a, bound: b.integer };
             else if (a.integer) result.product = { factor: b, bound: a.integer };
           }
-          if (result) return { ...result, scaledUnit: fp.scaleUnit(e.op, a, b) };
+          if (result) return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b) };
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
         if (e.op === '===') return bool(a.z.eq(b.z));
@@ -1171,12 +1174,20 @@ class Execution {
           return bool(this.ctx.Bool.val(value.sort === 'number' && e.method !== 'isNaN'));
         }
         const quotient = e.args[0];
-        if (e.quotient && quotient?.kind === 'binary') {
-          const a = evaluate(quotient.left);
-          const b = evaluate(quotient.right);
-          if (a.sort !== 'number' || b.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
+        if (e.quotient && quotient) {
+          let a: Term | undefined;
+          let b: Term | undefined;
+          if (quotient.kind === 'binary') {
+            a = evaluate(quotient.left);
+            b = evaluate(quotient.right);
+          } else {
+            // The term of a constant keeps the operands it was computed from.
+            const value = evaluate(quotient);
+            if (value.sort === 'float64') ({ dividend: a, divisor: b } = value.quotient ?? {});
+          }
+          if (a?.sort !== 'number' || b?.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
           if (e.method === 'round') {
-            const divisor = quotient.right.kind === 'literal' ? Number(quotient.right.value) : NaN;
+            const divisor = this.ctx.isIntVal(b.z) ? Number(b.z.value()) : NaN;
             if (!(divisor > 0) || 2 ** Math.round(Math.log2(divisor)) !== divisor)
               throw new Unsupported(loc, 'Math.round of an integer quotient requires a power-of-two divisor');
           }
