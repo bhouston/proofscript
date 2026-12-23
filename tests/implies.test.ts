@@ -140,7 +140,7 @@ export function f(x) { return x; }
       const report = await verify([fixture(own + '\n' + contract, '.js')], { isolated });
       expect(report.verified, own).toEqual([]);
       expect(report.diagnostics[0]!.message, own).toBe(
-        'The name implies would be confused with the contract function implies',
+        'Contracts cannot call implies, because the program declares or imports a value with that name',
       );
     }
   // Other declarations and unrelated imports leave the contract function alone.

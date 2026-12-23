@@ -33,6 +33,8 @@ export function proofOnly(node: ts.Node): boolean {
 export interface Parsed {
   imports?: string[];
   isolatedTags?: Map<string, ts.JSDocTag[]>;
+  /** Functions that the contracts of files read outside the program call by name. */
+  dependencyCalls?: string[];
   bind(file: ts.SourceFile): void;
   text: string;
   original(d: Diagnostic): Diagnostic;

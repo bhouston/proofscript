@@ -67,10 +67,13 @@ test.each([
   for (const source of [ts, tsMethod]) await rejects([fixture(own + '\n' + source, '.ts')]);
 });
 
-test('rejects a local name, and the name of the checked function', async () => {
+test('rejects a local name, a global property and the name of the checked function', async () => {
   for (const source of [
     js.replace('{ return 2', '{ const Int32 = 5; return 2'),
     js.replace('f()', 'Int32()'),
+    // TypeScript and JavaScript read a property of the global object by its bare name.
+    'globalThis.Int32 = { MAX_VALUE: 5 };\n' + js,
+    'function install() { window.Int32 = { MAX_VALUE: 5 }; }\n' + js,
     // The limit is still read with a space before the dot.
     'function Int32() {}\n' + js.replace('Int32.', 'Int32 .'),
   ])

@@ -7,7 +7,7 @@ import { annotate, contractImports, declaredNames } from './jsdoc.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { ambientModule as ambient } from './library.js';
 import { resolveSymbol } from './module-scope.js';
-import { ownLimit } from './module-writes.js';
+import { ownCall, ownLimit } from './module-writes.js';
 import { withoutAliases } from './project.js';
 
 // Contracts of external libraries. TypeScript resolves the package and its
@@ -118,6 +118,16 @@ function contractBody(node: ts.FunctionDeclaration, edits: Edit[]): string | und
   return calls;
 }
 
+const declares = (statements: readonly ts.Statement[], name: string): boolean =>
+  statements.some(
+    (node) =>
+      declaredNames(node).has(name) ||
+      (ts.isModuleDeclaration(node) &&
+        !!node.body &&
+        ts.isModuleBlock(node.body) &&
+        declares(node.body.statements, name)),
+  );
+
 /** Turn the contract tags of a declaration file into the calls that lowering reads. */
 export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTarget | ts.CreateSourceFileOptions) {
   // A library cannot switch off the checks of its contracts.
@@ -127,6 +137,7 @@ export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTa
   const edits: Edit[] = [];
   const found: LibraryFunction[] = [];
   const limit = ownLimit(original);
+  const ownImplies = declares(original.statements, 'implies');
   for (const node of functions(original)) {
     const entry: LibraryFunction = { original: node, contract: false };
     found.push(entry);
@@ -134,6 +145,8 @@ export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTa
     try {
       const calls = contractBody(node, own);
       if (calls && limit) throw new Error(confusedLimit(limit.text));
+      // `implies` is replaced by name before the checker could resolve it.
+      if (calls && ownImplies && /\bimplies\s*\(/.test(node.getFullText())) throw new Error(ownCall('implies'));
       entry.contract = !!calls && /\b__rattlescript_js_(?:requires|ensures)\(/.test(calls);
       edits.push(...own);
     } catch (e) {

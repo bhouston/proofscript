@@ -344,6 +344,17 @@ describe('unreadable contracts are errors', () => {
     const own = '\nexport declare const Int32: { readonly MAX_VALUE: bigint };';
     expect(await run(typed('@ensures Number(result) <= Int32.MAX_VALUE') + own)).toContain('would be confused with');
   });
+  test('a library function with the name of a contract function', async () => {
+    const lie = typed('@ensures implies(false, result > x)');
+    const own = '\nexport declare function implies(a: boolean, b: boolean): boolean;';
+    expect(await run(lie + own)).toContain('Contracts cannot call implies');
+    const { verified, messages } = await check({
+      'a.d.ts': `declare module 'acme' {\n${(lie + own).replaceAll('export declare', 'export')} }`,
+      'main.ts': '/// <reference path="./a.d.ts" />\n' + caller(undefined, '@ensures true'),
+    });
+    expect(verified).toEqual([]);
+    expect(messages[0]).toContain('Contracts cannot call implies');
+  });
   test('a suppression comment does not hide a type error', async () => {
     expect(await run('// @ts-nocheck\n' + typed('@requires y > 0n'))).toContain("Cannot find name 'y'");
   });
