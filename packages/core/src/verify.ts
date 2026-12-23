@@ -45,7 +45,8 @@ import { confusedLimit, limitName } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import type { ReviewCase } from './review.js';
-import type { Diagnostic, Fn, Location, Report } from './ir.js';
+import { declaredName, type Diagnostic, type Fn, type Location, type Report } from './ir.js';
+import { functionNames } from './module-scope.js';
 export type { GoalEvidence } from './engine.js';
 export { verifyAsync, type AsyncOutcome, type AsyncReport, type AsyncOptions } from './async.js';
 /** Proof inputs and successful solver queries for one verified function. */
@@ -802,6 +803,11 @@ async function analyze(
     !/[\\/]annotations\.ts$/.test(source.fileName);
   const compiled = new Map<string, { functions: Fn[]; signatures: Map<string, Signature> }>();
   const checkedGroups = groups(program, files, implementation);
+  const names = functionNames(
+    checkedGroups.flat().flatMap((file) => program.getSourceFile(file) ?? []),
+    // The path of the file that the user wrote.
+    (file) => (native.has(resolve(file)) || classes?.has(resolve(file)) ? file.replace(/\.[jt]s$/, '') : file),
+  );
   const library = libraryImports(program, options, host, checkedGroups.flat(), approved);
   for (const group of checkedGroups) {
     const skipped = () => {
@@ -890,6 +896,8 @@ async function analyze(
       libs,
       float64,
       mode === 'mixed' || (config.isolated && config.numericMode === undefined ? 'arrays' : false),
+      names,
+      config.isolated,
       library,
     );
     report.diagnostics.push(...diagnostics);
@@ -903,14 +911,17 @@ async function analyze(
         const effects = usage.get(resolve(fn.loc.file));
         if (effects)
           fn.effectKey = JSON.stringify([
-            effects.get(fn.name),
-            effects.permissions?.get(fn.name),
-            effects.dependencies?.get(fn.name),
+            effects.get(declaredName(fn.name)),
+            effects.permissions?.get(declaredName(fn.name)),
+            effects.dependencies?.get(declaredName(fn.name)),
           ]);
       }
     const goals = evidence && new Map<string, GoalEvidence[]>();
-    const display = (name: string) =>
-      config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
+    const display = (name: string) => {
+      if (!config.isolated) return name;
+      const method = declaredName(name);
+      return method.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') + name.slice(method.length);
+    };
     const summarize = (fn: Fn) =>
       contractSummary(signatures.get(fn.name)!, parsedSource(fn.loc.file), display(fn.name));
     const policy = (fn: Fn) => {
@@ -926,7 +937,9 @@ async function analyze(
       policy: config.requirePostconditions ? policy : undefined,
       unsupported,
     });
-    if (build) for (const file of group) compiled.set(file, { functions, signatures });
+    if (build)
+      for (const file of group)
+        compiled.set(file, { functions: functions.filter((fn) => resolve(fn.loc.file) === file), signatures });
     report.verified.push(...checked.verified.map(display));
     for (const name of checked.verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
     if (trustedIndex) {
@@ -1071,7 +1084,7 @@ async function analyze(
       const source = program.getSourceFile(path)!;
       const parsed = native.get(path)!;
       const { functions, signatures } = compiled.get(path)!;
-      const policy = (fn: ts.FunctionDeclaration) => signatures.get(fn.name!.text)!.policy;
+      const policy = (fn: ts.FunctionDeclaration) => signatures.get(names.get(fn)!)!.policy;
       let output: Output;
       try {
         output = { name: basename(path, '.rts.ts'), ...emit(source, checker, { parsed, functions, policy }) };
