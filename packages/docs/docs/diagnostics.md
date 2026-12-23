@@ -15,7 +15,7 @@ export function brokenAbs(x: bigint): bigint
 ```
 
 ```sh
-npx rts check broken.rts
+rts check broken.rts
 ```
 
 ```text
@@ -63,7 +63,7 @@ On failure the CLI prints `Postcondition failed [inRange]`. JSON and API diagnos
 ## Check whether a contract permits a simpler implementation
 
 ```sh
-npx rts check --review scan.rts first.rts
+rts check --review scan.rts first.rts
 ```
 
 Download [scan.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/scan.rts) and [first.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/first.rts) to try this. Both searches verify. The review finds that `findNonzero` could always return `items.length`, even when a match exists. `firstNonzero` rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
@@ -94,7 +94,7 @@ export function brokenClamp(x: bigint, low: bigint, high: bigint): bigint {
 ```
 
 ```sh
-npx rts check --gen-tests clamp.test.mjs clamp.ts
+rts check --gen-tests clamp.test.mjs clamp.ts
 node --test clamp.test.mjs
 ```
 

@@ -18,8 +18,8 @@ export function clamp(x: bigint, low: bigint, high: bigint): bigint
 ```
 
 ```sh
-npx rts check clamp.rts
-npx rts build clamp.rts
+rts check clamp.rts
+rts build clamp.rts
 node --input-type=module -e "import { clamp } from './build/clamp.js'; console.log(clamp(12n, 0n, 10n))"
 ```
 
@@ -477,7 +477,7 @@ Inspired by [esverify](https://github.com/levjj/esverify#supported-features), th
 
 ### Validate callers of a native module
 
-Use `npx rts build --checked-exports clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds do not check contracts at runtime. Checked builds keep the same declaration files and need no runtime package.
+Use `rts build --checked-exports clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds do not check contracts at runtime. Checked builds keep the same declaration files and need no runtime package.
 
 Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](#pass-a-readonly-record) must have their fields as own data properties. Readonly array guards inspect every index for an own data property of the expected type. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
 

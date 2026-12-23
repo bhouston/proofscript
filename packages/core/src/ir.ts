@@ -202,6 +202,6 @@ export interface Report {
   verified: string[];
   /** Source errors, unsupported constructs and unsuccessful proof obligations. */
   diagnostics: Diagnostic[];
-  /** Top-level functions skipped because their module group could not be checked. */
+  /** Top-level functions that were not checked: components without a contract, and all of a module group that could not be checked. */
   unchecked?: number;
 }
