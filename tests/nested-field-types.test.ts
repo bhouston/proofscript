@@ -416,3 +416,99 @@ test.each([
   expect((await check(code(type))).messages.join()).not.toContain('which has another type');
   if (type === 'B') expect((await check(code('D'))).messages.join()).not.toContain('which has another type');
 });
+
+const strings = '\n/** @param {string} v */\n';
+test.each([
+  ['descriptor', `${strings}set(v) { Object.defineProperty(this, 'a', { value: v, writable: true }); }`, 'v'],
+  [
+    'short descriptor',
+    '\n/** @param {string} value */\nset(value) { Object.defineProperty(this, "a", { value }); }',
+    'value',
+  ],
+  ['descriptor list', `${strings}set(v) { Object.defineProperties(this, { a: { value: v } }); }`, 'v'],
+  ['short property', '\n/** @param {string} a */\nset(a) { Object.assign(this, { a }); }', 'a'],
+  ['comma', `${strings}set(v) { this.a = (v, v); }`, '(v, v)'],
+  ['nullable operand', '\n/** @param {?B} v */\nset(v) { this.a = v && 1; }', 'v && 1'],
+  ['null operand', 'set() { this.a = null && 1; }', 'null && 1'],
+  ['right operand', `${strings}set(v) { this.a = 0 || v; }`, '0 || v'],
+  ['typeof', 'set(v) { const w = typeof v; this.a = w; }', 'w'],
+  ['negation', 'set(v) { const w = !v; this.a = w || 1; }', 'w || 1'],
+  ['comparison', 'set(v) { this.a = v > 1 || 1; }', 'v > 1 || 1'],
+  ['class', 'set() { this.a = B; }', 'B'],
+  ['instance', 'set() { this.a = this; }', 'this'],
+  ['built-in object', 'set() { this.a = new Map() ?? 1; }', 'new Map() ?? 1'],
+  ['wrapper type', '\n/** @param {String} v */\nset(v) { this.a = v; }', 'v'],
+  ['optional', '\n/** @param {number=} v */\nset(v) { this.a = v; }', 'v'],
+  ['undefined', '\n/** @param {number|undefined} v */\nset(v) { this.a = v; }', 'v'],
+  ['callback', '\n/** @param {F} v */\nset(v) { this.a = v; }', 'v'],
+  ['union alias', '\n/** @param {U} v */\nset(v) { this.a = v; }', 'v'],
+  ['arrow function', 'set() { this.a = arrow(); }', 'arrow()'],
+  ['imported function', 'set() { this.a = named(); }', 'named()'],
+  ['default import', 'set() { this.a = main(); }', 'main()'],
+  ['element', '\n/** @param {Array<string>} v */\nset(v) { this.a = v[0]; }', 'v[0]'],
+  ['quoted field', '\n/** @param {B} v */\nset(v) { this.a = v["a"]; }', 'v["a"]'],
+  ['inherited getter', '\n/** @param {D} v */\nset(v) { this.a = v.name; }', 'v.name'],
+])('follows a stored value to its type: %s', async (_, members, value) => {
+  const more =
+    other +
+    'class G {\n/** @returns {string} */\nget name() { return ""; } }\nclass D extends G {}\n' +
+    '/** @returns {string} */\nconst arrow = () => "";\n' +
+    '/** @callback F\n * @param {number} x */\n/** @typedef {number|string} U */\nconst last = 0;\n';
+  const lib = {
+    'lib.js':
+      '/** @returns {string} */\nexport function named() { return ""; }\n/** @returns {string} */\nexport default function main() { return ""; }\n',
+  };
+  const code = "import main, { named } from './lib.js';\n" + cls(zero + members) + more;
+  expect(await check(code, true, 'js', lib)).toMatchObject({ verified: [], messages: [holds(value, false)] });
+});
+
+test.each([
+  ['array operand', '\n/** @param {Array<number>} v */\nset(v) { this.a = v && v.length; }'],
+  ['object operand', 'set() { this.a = new B() && 1; }'],
+  ['literal operand', 'set() { this.a = [1] && 1; }'],
+  ['null operand', 'set() { this.a = null ?? 1; }'],
+  ['nullable or', '\n/** @param {number|undefined} v */\nset(v) { this.a = v || 1; }'],
+  ['wrapper type', '\n/** @param {Number} v */\nset(v) { this.a = v; }'],
+  ['async function', 'set() { this.a = later(); }'],
+  ['function without a type', 'set() { this.a = bare(); }'],
+  ['missing import', 'set() { this.a = gone(); }'],
+  ['missing method', 'set() { this.a = this.gone(); }'],
+  ['missing field', '\n/** @param {B} v */\nset(v) { this.a = v.gone; }'],
+  ['untyped element', 'set(v) { this.a = v[0]; }'],
+  ['computed element', '\n/** @param {B} v */\nset(v, k) { this.a = v[k]; }'],
+  ['destructured', 'set({ v }) { this.a = v; }'],
+  ['declared twice', 'set() { var v = 1; var v = 2; this.a = v; }'],
+  ['class made elsewhere', 'set(Q) { const w = new Q(); this.a = w.x; }'],
+  ['class in a block', 'set() { { class Q {} const w = new Q(); this.a = w.x; } }'],
+  ['field of a nested class', 'set() { this.a = 0; { class Q { f() { return this.x; } } } }'],
+  ['descriptor without a value', `set() { Object.defineProperties(this, { a: { writable: true } }); }`],
+])('accepts a stored value that fits or is unknown: %s', async (_, members) => {
+  const more = other + 'async function later() { return 1; }\nfunction bare() { return 1; }\n';
+  const code = "import { gone } from './gone.js';\n" + quick(cls(zero + members)) + more;
+  expect(await check(code)).toMatchObject({ verified: ['A.m'], messages: [] });
+});
+
+test('asks for the lost type of a stored value', async () => {
+  const lost = (members: string, more = '') => check(cls(zero + members) + more);
+  const line = (tag: string, name: string) => ({
+    verified: [],
+    messages: [`Put the @${tag} comment of ${name} on its own line`],
+  });
+  expect(await lost(`set(v) { ${typedArray} const w = v; this.a = w; }`)).toMatchObject(line('type', 'w'));
+  const list = 'const x = 1; /** @returns {Array<number>} */ function list() { return [1]; }\n';
+  expect(await lost('set() { this.a = list(); }', list)).toMatchObject(line('returns', 'list'));
+});
+
+test('an interface may stand for any class', async () => {
+  const code = `interface I { a: number }
+export class A {
+  a: number = 0;
+  set(b: I) {${array}b.a = 1; }
+  /** @ensures Object.is(result, this.a) */
+  get(): number { return this.a; }
+}
+`;
+  const { verified, messages } = await check(code, false, 'ts');
+  expect(verified).toEqual([]);
+  expect(messages).toContainEqual(expect.stringContaining('because the class of b is unknown'));
+});

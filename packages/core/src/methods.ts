@@ -1342,7 +1342,7 @@ export class Methods {
         ? !kind || (typeof kind === 'string' && primitive.has(kind))
         : kind !== 'null' && kind !== 'undefined';
     return sources.flatMap((source) => {
-      if (source.cls) return passes(source.cls) ? source : [];
+      if (source.cls) return operator === '&&' ? [] : source;
       if (source.literal) return passes(literalKind(source.literal)) ? source : [];
       const types = source.types?.filter((type) => passes(this.kindOf(type)));
       return types && !types.length ? [] : { types };
