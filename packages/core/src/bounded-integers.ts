@@ -1,6 +1,6 @@
 import { maximumProduct, minimumProduct, remainderLower, safeInterval } from './verified-arithmetic.js';
 import { expandLimits } from './numeric-limits.js';
-import { jsdocNumericName } from './jsdoc-numeric.js';
+import { jsdocNumericName, rejectLostType } from './jsdoc-numeric.js';
 import ts from 'typescript';
 import { rejectNumericProjection, type Methods } from './methods.js';
 import { singleExpression } from './contract-expression.js';
@@ -130,6 +130,7 @@ export function boundedIntegers(fn: ts.FunctionDeclaration, tags: readonly ts.JS
       /[$\\]/.test(target.getText())
     )
       throw new Error('Expected a bounded synchronous numeric function');
+    rejectLostType(target);
     rejectNumericProjection(target.body);
     const frame: Frame = new Map();
     const bind = (id: ts.BindingName, v: Value) => {

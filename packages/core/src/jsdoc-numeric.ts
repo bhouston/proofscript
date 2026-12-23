@@ -132,6 +132,80 @@ export function packType(type: ts.TypeNode | undefined) {
     return knownNumericType(type.typeName.text);
 }
 
+const commentsAfter = (node: ts.Node, pos: number) =>
+  // The file may start with a comment, which TypeScript does attach.
+  (pos ? ts.getTrailingCommentRanges(node.getSourceFile().text, pos) : undefined) ?? [];
+
+// The first of the JSDoc comments that has one of the tags, with the type it names.
+// A tag starts its line or has its type in braces. Anything else is prose.
+export function typeComment(node: ts.Node, comments: readonly ts.CommentRange[], tags = 'type') {
+  const { text } = node.getSourceFile();
+  const tag = new RegExp('(?:^/?[\\s*]*|\\s(?=@\\w+\\s*\\{))@(' + tags + ')(?![\\w-])\\s*(?:\\{([^}]*)\\})?', 'm');
+  for (const { pos, end } of comments) {
+    const comment = text.slice(pos, end);
+    const match = comment.startsWith('/**') && tag.exec(comment);
+    if (!match) continue;
+    // A one-line comment with only a line break or a closing brace after it is about the code before it.
+    const trails = !comment.includes('\n') && /^[ \t]*(?:[\r\n}]|$)/.test(text.slice(end));
+    return { tag: match[1]!, type: match[2] ?? '', trails };
+  }
+}
+
+export function commentAfter(node: ts.Node) {
+  const found = typeComment(node, commentsAfter(node, node.end));
+  return found?.trails ? found : undefined;
+}
+
+// TypeScript attaches a comment to a declaration only if it starts on its own
+// line, so a type after `{` or `;` would be ignored. Find one that belongs to a
+// checked function. Comments directly before a name, a parameter or a cast are attached.
+export function lostSignature(fn: ts.SignatureDeclaration): string | undefined {
+  const arrow = ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent);
+  const found = typeComment(
+    fn,
+    commentsAfter(fn, arrow ? fn.parent.parent.parent.pos : fn.pos),
+    'param|arg|argument|returns?' + (arrow || ts.isAccessor(fn) ? '|type' : ''),
+  );
+  if (!found) return;
+  const name = (arrow ? (fn.parent as ts.VariableDeclaration) : fn).name?.getText() ?? 'the constructor';
+  return 'Put the @' + found.tag + ' comment of ' + name + ' on its own line';
+}
+
+const general = 'Put the @type comment on its own line before the declaration';
+
+export function lostStatementType(node: ts.Statement): string | undefined {
+  const found = typeComment(node, commentsAfter(node, node.pos));
+  if (!found) return;
+  const name = ts.isVariableStatement(node) && node.declarationList.declarations[0]!.name.getText();
+  return name && !found.trails ? 'Put the @type comment of ' + name + ' on its own line' : general;
+}
+
+export function lostType(fn: ts.FunctionLikeDeclaration): { node: ts.Node; message: string } | undefined {
+  function visit(node: ts.Node): { node: ts.Node; message: string } | undefined {
+    if (ts.isVariableDeclarationList(node) && !ts.isVariableStatement(node.parent)) {
+      const before = ts.getLeadingCommentRanges(node.getSourceFile().text, node.pos) ?? [];
+      if (typeComment(node, [...commentsAfter(node, node.pos), ...before]))
+        return {
+          node,
+          message: 'Put the @type comment of ' + node.declarations[0]!.name.getText() + ' directly before its name',
+        };
+    } else if (ts.isStatement(node)) {
+      const message = lostStatementType(node);
+      if (message) return { node, message };
+      if (ts.isBlock(node) && typeComment(node, commentsAfter(node, node.statements.end)))
+        return { node, message: general };
+    }
+    return ts.forEachChild(node, visit);
+  }
+  const message = lostSignature(fn);
+  return message ? { node: fn, message } : fn.body && visit(fn.body);
+}
+
+export function rejectLostType(fn: ts.FunctionLikeDeclaration) {
+  const lost = lostType(fn);
+  if (lost) throw new Error(lost.message);
+}
+
 // Isolated projections work from syntax before the checker is available.
 export function jsdocNumericName(type: ts.TypeNode | undefined): string | undefined {
   if (!type) return;

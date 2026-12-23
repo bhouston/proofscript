@@ -1,6 +1,6 @@
 import { checkArrayReads } from './array-reads.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { numericAnnotationName } from './jsdoc-numeric.js';
+import { lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
@@ -2537,6 +2537,9 @@ export function lower(
       } catch (e) {
         fail(entry.declaration, (e as Error).message);
       }
+      // In TypeScript code the type annotations decide, not the JSDoc types.
+      const lost = javascriptFile.test(entry.declaration.getSourceFile().fileName) && lostType(entry.declaration);
+      if (lost) fail(lost.node, lost.message);
       lowerBody(entry, signatures, checker, libs, constants, names, predicates, projected);
     }, externals.get(entry.declaration));
   }
