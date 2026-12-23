@@ -49,7 +49,7 @@ export default function unit(x: number): number {
 ```
 
 - A file that is imported or re-exported by a relative path or a [path alias](tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
-- An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, package functions with contracts and readonly record types. Any other name is an error where the function uses it.
+- An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, package functions with contracts, readonly record types and aliases of `bigint`, `number`, `boolean` and `string` types, such as `type Unit = 'kg' | 'lb'`. Any other name is an error where the function uses it.
 - Importing a package is assumed to leave JavaScript's built-ins as they are.
 - A namespace can only be used to name its exports, as in `m.unit(x)`. It cannot be passed, copied or indexed.
 - `export default` needs a name. Expressions and functions without a name are unsupported.

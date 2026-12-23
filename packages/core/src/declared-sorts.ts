@@ -30,6 +30,16 @@ export function primitive(type: ts.Type, node: ts.Node): Sort {
   return fail(node, 'Expected bigint, number, boolean or string' + found);
 }
 
+/** Whether a declaration is an alias of a scalar type, such as `type Kind = 'a' | 'b'`. It runs no code. */
+export function scalarAlias(node: ts.Node, checker: ts.TypeChecker): boolean {
+  if (!ts.isTypeAliasDeclaration(node)) return false;
+  try {
+    return !!primitive(checker.getTypeAtLocation(node), node);
+  } catch {
+    return false;
+  }
+}
+
 type Numeric = 'number' | 'float64' | 'float32';
 
 export interface Policy {
@@ -86,9 +96,10 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
     if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) {
       if (annotationSort(node, checker)) fail(node, 'Use a numeric annotation directly, without aliases or unions');
       const type = ts.isTypeReferenceNode(node) ? node.typeName : node.qualifier;
-      const binding = type && resolveSymbol(type, checker)?.declarations?.[0];
-      if (binding && ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
-      if (binding && ts.isTypeAliasDeclaration(binding)) {
+      // A constant or function can share the name of the alias.
+      for (const binding of (type && resolveSymbol(type, checker)?.declarations) ?? []) {
+        if (ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
+        if (!ts.isTypeAliasDeclaration(binding)) continue;
         // A numeric type that another module passes on, as in `m.int`.
         if (
           knownNumericType(binding.name.text) &&

@@ -341,8 +341,6 @@ test('imports that no checked function uses do not matter', async () => {
     ['(): bigint { const [n] = React.useState(1n); return n; }', "Cannot use useState from 'react': generic"],
     ['(): bigint { const [n] = All.useState(1n); return n; }', "Cannot use useState from 'react': generic"],
     ['(x: ReactNode): bigint { return 1n; }', 'Expected bigint, number'],
-    ['(x: Key): bigint { return 1n; }', 'Type imports are unsupported'],
-    ['(x: React.Key): bigint { return 1n; }', 'Type imports are unsupported'],
   ];
   for (const [code, message] of uses) {
     const report = await run('/** @ensures true */\nexport function g' + code);
@@ -352,6 +350,11 @@ test('imports that no checked function uses do not matter', async () => {
   const box = '/** @ensures result === b.size */\nexport function g(b: Box): bigint { return b.size; }';
   expect(await run(box)).toMatchObject({ verified: ['g', 'next'], messages: [] });
   expect((await run(box.replace('b.size', '1n'))).messages).toEqual(['Postcondition failed']);
+  for (const type of ['Key', 'React.Key']) {
+    const key = `/** @ensures Object.is(result, k) */\nexport function g(k: ${type}): number { return k; }`;
+    expect(await run(key)).toMatchObject({ verified: ['g', 'next'], messages: [] });
+    expect((await run(key.replace('result, k', 'result, 1'))).messages).toEqual(['Postcondition failed']);
+  }
 });
 
 test('a component that writes a property does not replace a member of a namespace', async () => {

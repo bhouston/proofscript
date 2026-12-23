@@ -272,7 +272,8 @@ export function checkModule(
   }
 }
 
-export const typeImport = 'Type imports are unsupported, except readonly record types';
+export const typeImport =
+  'Type imports are unsupported, except readonly record types and aliases of bigint, number, boolean and string types';
 
 /** A use of an imported name in the code of a function. */
 export interface ImportUse {

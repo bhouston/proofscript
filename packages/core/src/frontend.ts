@@ -42,6 +42,7 @@ import {
   numericDefaults,
   parameterSort,
   primitive,
+  scalarAlias,
   type Policy,
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
@@ -2237,7 +2238,10 @@ export function lower(
     if (use.module?.text === '@rattlescript/core')
       fail(node, 'Import the names of @rattlescript/core directly, not through another file');
     const type = ts.isPartOfTypeNode(use.node);
-    let declaration = type ? use.symbol?.declarations?.[0] : use.symbol?.valueDeclaration;
+    // A constant can share the name of a type.
+    let declaration = type
+      ? use.symbol?.declarations?.find((d) => d !== use.symbol!.valueDeclaration)
+      : use.symbol?.valueDeclaration;
     if (use.module && library) {
       if (use.name === '*' && use.node === node)
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
@@ -2260,7 +2264,8 @@ export function lower(
       }
     }
     if (type) {
-      if (!declaration || !recordDeclaration(declaration, checker)) fail(node, typeImport);
+      if (!declaration || (!recordDeclaration(declaration, checker) && !scalarAlias(declaration, checker)))
+        fail(node, typeImport);
       return;
     }
     const name = declaration && names.get(declaration);
@@ -2314,7 +2319,7 @@ export function lower(
           return;
         }
         if (inert(node)) owner = '';
-        if (recordDeclaration(node, checker)) return checkImports(node);
+        if (recordDeclaration(node, checker) || scalarAlias(node, checker)) return checkImports(node);
         if (
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
