@@ -16,7 +16,7 @@ export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificat
 import { ProofPass } from './incremental.js';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
-import { ambientContracts, contractFiles, loadLibraries, PackError, packForChecker } from './library.js';
+import { ambientContracts, contractFiles, loadLibraries, PackError, packForChecker, platformFile } from './library.js';
 import { aliasProblem, checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
 import { declarationFile, implementationFile, javascriptFile, typescriptFile } from './extensions.js';
 import { lower, type Signature } from './frontend.js';
@@ -30,8 +30,8 @@ import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import { solve, type GoalEvidence } from './engine.js';
 import { contractClass } from './methods.js';
-import { confusedLimit } from './contract-expression.js';
-import { globalLimits } from './module-writes.js';
+import { confusedLimit, limitName } from './contract-expression.js';
+import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import type { ReviewCase } from './review.js';
 import type { Diagnostic, Fn, Location, Report } from './ir.js';
@@ -582,6 +582,8 @@ async function analyze(
   // Set for the pass that checks the classes of an ordinary run with the
   // isolated method checker. It maps generated .js paths to rewritten TypeScript classes.
   classes?: Map<string, { text: string }>,
+  // The global values of that run, whose declaration files this pass leaves out.
+  outer?: readonly ts.Identifier[],
 ): Promise<CompileReport> {
   for (const name of ['queryResourceLimit', 'queryTimeoutMs'] as const) {
     const limit = config[name];
@@ -604,7 +606,9 @@ async function analyze(
   const bundled = platformPacks(config.compilerOptions).flatMap(contractFiles);
   // The contracts of project declaration files, by path.
   const projectPacks = new Map<string, ts.SourceFile>();
-  const globals: ts.Identifier[] = [];
+  const globals = [...(outer ?? [])];
+  // Functions that contracts call by name. Native clauses read only `implies` that way.
+  const calls = new Set(native.size ? ['implies'] : []);
   for (const path of new Set(ambient.flatMap(contractFiles))) {
     const text = ts.sys.readFile(path);
     if (text === undefined && ambient.includes(path))
@@ -612,7 +616,7 @@ async function analyze(
     if (!text) continue;
     const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true);
     // An isolated program leaves these files out.
-    if (config.isolated) globals.push(...globalLimits(source));
+    if (config.isolated) globals.push(...globalValues(source));
     const pack = ambientContracts(source);
     if (pack) projectPacks.set(path, pack);
   }
@@ -672,6 +676,7 @@ async function analyze(
       if (!original || original.isDeclarationFile || !implementationFile(path)) return original;
       if (config.isolated && !javascriptFile.test(path)) return original;
       if (tests && config.isolated) originals.set(path, original.text);
+      for (const { name } of contractCalls(original, !!config.isolated)) calls.add(name);
       const fields: MethodFields | undefined = usage && new Map();
       const annotated = annotate(
         path,
@@ -691,6 +696,7 @@ async function analyze(
         }
         return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
       }
+      for (const name of annotated.dependencyCalls ?? []) calls.add(name);
       annotations.set(path, annotated);
       parsed = annotated;
     }
@@ -707,14 +713,21 @@ async function analyze(
   );
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
-  if (!config.isolated) globals.push(...program.getSourceFiles().flatMap(globalLimits));
-  const problems = [...redeclarations(program, bundled, projectPacks.size > 0), ...globals].map((node): Diagnostic => {
+  if (!config.isolated)
+    globals.push(
+      ...program
+        .getSourceFiles()
+        .filter((file) => !platformFile(file))
+        .flatMap(globalValues),
+    );
+  const taken = globals.filter(({ text }) => limitName.test(text) || calls.has(text));
+  const problems = [...redeclarations(program, bundled, projectPacks.size > 0), ...taken].map((node): Diagnostic => {
     const file = node.getSourceFile();
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
     const message = ts.isSourceFile(node)
       ? 'The no-default-lib reference is unsupported'
       : ts.isIdentifier(node)
-        ? confusedLimit(node.text)
+        ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
         : 'Declarations cannot replace a member of the standard library or @rattlescript/core';
     return { file: file.fileName, line: line + 1, column: character + 1, message };
   });
@@ -829,7 +842,13 @@ async function analyze(
       skipped();
       continue;
     }
-    const { functions, diagnostics, signatures, unsupported } = lower(
+    const {
+      functions,
+      diagnostics,
+      signatures,
+      unsupported,
+      skipped: components,
+    } = lower(
       sources,
       checker,
       libs,
@@ -841,6 +860,7 @@ async function analyze(
       skipped();
       continue;
     }
+    if (components) report.unchecked = (report.unchecked ?? 0) + components;
     if (pass && usage)
       for (const fn of functions) {
         const effects = usage.get(resolve(fn.loc.file));
@@ -970,6 +990,7 @@ async function analyze(
       { ...config, isolated: true, numericMode: config.numericMode === 'safe-integer' ? 'safe-integer' : 'float64' },
       { tape, tests: replay, pass, review, assumptions, evidence },
       generated,
+      globals,
     );
     // Report positions in the TypeScript source, not the generated JavaScript.
     const lines = new Map<string, ts.SourceFile>();

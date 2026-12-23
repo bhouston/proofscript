@@ -51,7 +51,7 @@ export function amountDue(price, coupon, credit) {
 
 ## What is in the package
 
-- `verify(files)` checks JavaScript (`.js`, `.mjs`, `.cjs`), TypeScript (`.ts`, `.mts`, `.cts`) and `.rts` files.
+- `verify(files)` checks JavaScript (`.js`, `.mjs`, `.cjs`, `.jsx`), TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`) and `.rts` files.
 - `loadProject()` reads the nearest `tsconfig.json` and returns the files and options for `verify`.
 - `compile(files)` verifies `.rts` modules and returns JavaScript and declarations in memory. It returns no output if a check fails.
 - `createVerificationSession()` reuses proofs between edits, for editors and watch processes.

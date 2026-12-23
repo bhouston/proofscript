@@ -2,7 +2,7 @@
 
 ## Check a class in an ordinary module
 
-A top-level class in a JavaScript or TypeScript file can carry JSDoc contracts on its methods. `npx rts check` checks them without `--isolated`. In [counter.ts](https://github.com/bhouston/rattlescript/blob/main/examples/classes/counter.ts), `old(this.count)` is the field value on entry.
+A top-level class in a JavaScript or TypeScript file can carry JSDoc contracts on its methods. `rts check` checks them without `--isolated`. In [counter.ts](https://github.com/bhouston/rattlescript/blob/main/examples/classes/counter.ts), `old(this.count)` is the field value on entry.
 
 ```ts
 import type { int } from '@rattlescript/core';
@@ -36,7 +36,7 @@ For a class with an `@invariant`, no constructor and no base class, RattleScript
 
 ## Check class methods in isolation
 
-Use `npx rts check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
+Use `rts check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
 
 ```js
 class Box {
@@ -175,7 +175,7 @@ class Point {
 
 RattleScript expands the actual body of `subtract`, even though it has no contract. It checks callee preconditions against the state at each call, captures scalar arguments before writes, and follows object identities through chained returns. A callee's postconditions are checked separately when its file is an input. The caller does not assume them.
 
-This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. To replay a concrete failure like the in-place swap, run `npx rts check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class. The test calls its prototype method on plain objects with numeric fields, reuses one object per alias group and saves `old(field)` values before the call. It bypasses constructors. Method calls inside the body, nested fields, missing identity information and unsupported predicates are skipped. Running the test imports the original module.
+This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Overridden methods, dynamic dispatch, recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. To replay a concrete failure like the in-place swap, run `rts check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class. The test calls its prototype method on plain objects with numeric fields, reuses one object per alias group and saves `old(field)` values before the call. It bypasses constructors. Method calls inside the body, nested fields, missing identity information and unsupported predicates are skipped. Running the test imports the original module.
 
 Isolated functions with a single return can reference module constants initialized with numeric literals, `Math.PI` and arithmetic. Isolated methods can call single-return numeric helpers in the same module or through named relative imports. Read-only calls on the right of short-circuit operators use the branch condition when checking preconditions. A JSDoc field type can also refer to a class in a same-named sibling module. Fixed matrix cells require an explicit top-level length such as `@requires this.elements.length === 16` on a field that is either undeclared or declared `@type {Array<number>}`, and ordinary dense writable numeric storage. The field name carries no meaning; a field declared with another type, such as `Array<Point>`, is an object array instead. Aliases can share the same array. Array parameters use `Array<number>` with an explicit length and fixed numeric indices. Only supplied arrays meeting the shape contract are covered. A layout contract is rejected if the class creates or declares the field as another container, such as `new Float32Array(16)`, because a store could round the value. Fixed forward loops support cell copies and read-only searches with a bound of at most 64. A read-only search may also stop at a receiver field with a top-level upper bound such as `@requires this.count <= 2`. Both early success and early failure are supported. Declare the storage size separately, including nested array shapes such as `@requires this.views[0].planes.length === 6`. A guard such as `if (a !== b) b.update()` can prevent a second write to a shared object.
 
@@ -381,7 +381,7 @@ For range lists, `@requires writableRanges(this.updateRanges)` assumes a stable 
 
 For several pushes, specify the entire suffix with `@ensures appended(this.updateRanges, {start, count}, {start: next, count: size})` and require `this.updateRanges.length + 2 <= Uint32.MAX_VALUE`. The checker accepts only direct pushes of fresh flat records made from numeric parameters. It checks each field with `Object.is`, in sequence order. Field enumeration order is outside the contract. No statement can modify the original prefix, including through a local alias.
 
-The [bounded queue](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/queue.js) uses `@invariant boundedSequence(this.items, this.capacity)`. Download it and run `npx rts check --isolated queue.js`. The constructor takes a `validCapacity` integer from zero through 4,294,967,295 and creates a fresh empty array. Each method assumes the invariant at entry and must preserve it on exit. An append needs room for the entire suffix. A shift needs a nonempty queue. A clear resets the same array in place. The checker rejects unmodeled members, including unannotated mutators. Check the whole class for diagnostics before relying on its invariant.
+The [bounded queue](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/queue.js) uses `@invariant boundedSequence(this.items, this.capacity)`. Download it and run `rts check --isolated queue.js`. The constructor takes a `validCapacity` integer from zero through 4,294,967,295 and creates a fresh empty array. Each method assumes the invariant at entry and must preserve it on exit. An append needs room for the entire suffix. A shift needs a nonempty queue. A clear resets the same array in place. The checker rejects unmodeled members, including unannotated mutators. Check the whole class for diagnostics before relying on its invariant.
 
 This model assumes ordinary writable receiver fields and exclusive control of an extensible dense array with writable length, writable and configurable indexed data properties, and standard `push` and `shift`. Exclude proxies, inherited setters, subclass overrides and outside mutation. The verifier models lengths and capacity as exact integers and payloads as binary64 values. It does not enforce ownership at runtime.
 
@@ -392,7 +392,7 @@ The [verification report](https://github.com/bhouston/rattlescript/blob/main/pac
 The submodule pins the [annotated Three.js fork](https://github.com/bhouston/three.js/tree/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7). From a checkout with dependencies installed, run
 
 ```sh
-git-dedup submodule update --init --depth 1 submodules/three.js
+git submodule update --init --depth 1 submodules/three.js
 pnpm check:three
 ```
 

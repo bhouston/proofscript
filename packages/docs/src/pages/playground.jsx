@@ -314,7 +314,7 @@ export default function Playground() {
                 <h2>Unavailable in this browser</h2>
                 <p>The playground cannot run here because {unavailable}. Private windows can cause this.</p>
                 <p>
-                  Try a current desktop browser, or check a file with <code>npx rts check</code> after{' '}
+                  Try a current desktop browser, or check a file with <code>rts check</code> after{' '}
                   <Link to="/docs">installing the CLI</Link>.
                 </p>
               </>

@@ -9,7 +9,15 @@ RattleScript checks JavaScript and TypeScript functions against contracts you wr
 It is experimental and handles a [subset of the language](supported.md). You need Node.js 22.12 or later.
 
 ```sh
+npm install -g @rattlescript/cli
+```
+
+This adds the `rts` command, which you run on files much like `tsc`. You can also install it in a project and add it to the `package.json` scripts:
+
+```sh
 npm install --save-dev @rattlescript/cli
+npm pkg set scripts.verify="rts check"
+npm run verify -- discount.js
 ```
 
 ## Check a function
@@ -31,7 +39,7 @@ export function discount(price, coupon) {
 ```
 
 ```text
-$ npx rts check discount.js
+$ rts check discount.js
 discount.js:7:13  Postcondition failed
   7 |  * @ensures result >= 0n && result <= price
     |             ^
@@ -46,13 +54,13 @@ return coupon >= price ? 0n : price - coupon;
 ```
 
 ```text
-$ npx rts check discount.js
+$ rts check discount.js
 ✓ discount
   1 precondition, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
 ```
 
-The contract is a comment, so it adds no runtime cost. In an existing file that also has code RattleScript cannot check, use `npx rts check --isolated file.js`.
+The contract is a comment, so it adds no runtime cost. In an existing file that also has code RattleScript cannot check, use `rts check --isolated file.js`.
 
 ## Where to go next
 
@@ -63,7 +71,7 @@ The contract is a comment, so it adds no runtime cost. In an existing file that 
 - The [JSDoc guide](jsdoc.md) covers arrays, loops, helpers and TypeScript.
 - [RattleScript modules](rts.md) (`.rts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.
 
-A few guides use `pnpm rts` with files in `examples/`. Those commands run from a [checkout of the repository](https://github.com/bhouston/rattlescript) after `pnpm install` and `pnpm build`. In your own project, use `npx rts`.
+To work on RattleScript itself, follow the [contributing guide](https://github.com/bhouston/rattlescript/blob/main/CONTRIBUTING.md).
 
 ## Before you rely on a result
 

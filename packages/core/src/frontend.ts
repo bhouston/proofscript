@@ -5,7 +5,9 @@ import { errorChecks } from './error-budget.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { contextField, contextValue, genericStep } from './callback-context.js';
 import { trigArity } from './float64.js';
-import { contractClass, inert } from './methods.js';
+import { standardCalls } from './isolated.js';
+import { contractClass, hasContractTag, inert } from './methods.js';
+import { moduleWrites } from './module-writes.js';
 import {
   scalar,
   numeric,
@@ -16,7 +18,7 @@ import {
   type Typed,
 } from './scalar.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
-import { fail, inferredInteger, location, Unsupported } from './unsupported.js';
+import { fail, findJsx, inferredInteger, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
   checkImport,
@@ -71,6 +73,10 @@ function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   if (clause.isTypeOnly || !ts.isStringLiteral(source) || source.text !== '@rattlescript/core') return;
   return (binding.propertyName ?? binding.name).text;
 }
+
+const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
+  (ts.isCallExpression(node) && !!marker(checker, node)) ||
+  !!ts.forEachChild(node, (child) => contracted(child, checker));
 
 function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeChecker, generic: boolean) {
   if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return false;
@@ -2038,6 +2044,8 @@ export function lower(
   signatures: Map<string, Signature>;
   unsupported: Set<string>;
   fatal: boolean;
+  /** Components without a contract. */
+  skipped: number;
 } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -2060,6 +2068,7 @@ export function lower(
 
   const aliases: ts.TypeAliasDeclaration[] = [];
   let classes = false;
+  const components: ts.Node[] = [];
   const sources = Array.isArray(source) ? source : [source];
   // This directive marks the default library, which is how globals are recognized.
   for (const file of sources)
@@ -2074,10 +2083,25 @@ export function lower(
     for (const item of declarations(file))
       attempt(() => {
         const node = ts.isVariableDeclaration(item) ? item.initializer : item;
-        if (inertArrowBinding(item)) {
-          owner = item.name.text;
-          if (!arrowBinding(item)) fail(item, 'Unsupported top-level arrow declaration');
-        } else if (ts.isFunctionDeclaration(node) && node.name) owner = node.name.text;
+        if (inertArrowBinding(item)) owner = item.name.text;
+        else if (ts.isFunctionDeclaration(node) && node.name) owner = node.name.text;
+        const component =
+          ts.isFunctionDeclaration(node) ||
+          ts.isArrowFunction(node) ||
+          (ts.isClassDeclaration(node) && !contractClass(node));
+        const jsx = component && findJsx(node);
+        if (jsx) {
+          if (contracted(node, checker) || (ts.isClassDeclaration(node) && hasContractTag(node)))
+            fail(jsx, jsxUnsupported);
+          components.push(node);
+          return;
+        }
+        // `export default View` only names the component.
+        if (ts.isExportAssignment(node) && !node.isExportEquals && ts.isIdentifier(node.expression)) {
+          const declaration = resolveSymbol(node.expression, checker)?.valueDeclaration;
+          if (declaration && findJsx(declaration)) return;
+        }
+        if (inertArrowBinding(item) && !arrowBinding(item)) fail(item, 'Unsupported top-level arrow declaration');
         if (ts.isTypeAliasDeclaration(node) && refinement(file, node.name.text)) {
           aliases.push(node);
           return;
@@ -2272,9 +2296,24 @@ export function lower(
       }
       checkUse(file);
     });
+  // The rest of the file is lowered, so only a component can replace a built-in method unseen.
+  const replaced = new Set<string>();
+  for (const node of components)
+    attempt(() => {
+      try {
+        for (const name of moduleWrites(node.getSourceFile()).properties) replaced.add(name);
+      } catch (e) {
+        fail(node, (e as Error).message);
+      }
+    });
   for (const entry of signatures.values())
     attempt(() => {
       owner = entry.fn.name;
+      try {
+        if (replaced.size) standardCalls(entry.declaration, replaced);
+      } catch (e) {
+        fail(entry.declaration, (e as Error).message);
+      }
       lowerBody(entry, signatures, checker, libs, constants);
     });
   if (sources[0] && !signatures.size && !diagnostics.length && !classes)
@@ -2285,5 +2324,6 @@ export function lower(
     diagnostics,
     unsupported,
     fatal,
+    skipped: components.length,
   };
 }

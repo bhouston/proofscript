@@ -19,6 +19,7 @@ const defaults: ts.CompilerOptions = {
   moduleResolution: ts.ModuleResolutionKind.Bundler,
   types: [],
   lib: ['lib.es2022.d.ts'],
+  jsx: ts.JsxEmit.ReactJSX,
 };
 
 // Options that choose declarations and resolve imports. Nothing else is read
@@ -38,6 +39,11 @@ const honoured = [
   'resolvePackageJsonExports',
   'resolvePackageJsonImports',
   'preserveSymlinks',
+  'jsx',
+  'jsxFactory',
+  'jsxFragmentFactory',
+  'jsxImportSource',
+  'reactNamespace',
   'allowImportingTsExtensions',
   'rewriteRelativeImportExtensions',
   'ignoreDeprecations',
@@ -88,7 +94,7 @@ export interface ProjectSettings {
   lib?: string;
   /** Overrides `types`, in the form of `tsc --types`, such as `node`. */
   types?: string;
-  /** Return only the `.rts` files, or only the JavaScript files: `.js`, `.mjs` and `.cjs`. */
+  /** Return only the `.rts` files, or only the JavaScript files: `.js`, `.mjs`, `.cjs` and `.jsx`. */
   only?: '.js' | '.rts';
 }
 

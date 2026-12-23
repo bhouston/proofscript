@@ -23,7 +23,7 @@ export function truncate(label, width) {
 ```
 
 ```sh
-npx rts check truncate.js
+rts check truncate.js
 ```
 
 String parameters, locals, results and literals work in TypeScript, JSDoc and `.rts` files, including contracts and bounded quantifiers over indices. Counterexamples print strings as JavaScript literals, with `\uXXXX` escapes for non-printable code units and surrogates. A `.rts` refinement can constrain a string, for example `type Name = string where nonEmpty;`.

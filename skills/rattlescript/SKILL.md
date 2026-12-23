@@ -5,7 +5,7 @@ description: Write and check contracts on JavaScript or TypeScript functions wit
 
 # RattleScript
 
-RattleScript statically checks contracts in JSDoc comments and reports an input that breaks them. It handles a subset of JavaScript and TypeScript. It is experimental.
+RattleScript statically checks contracts in JSDoc comments and reports an input that breaks them. It handles a subset of JavaScript and TypeScript. It is experimental. If the `rts` command is missing, install it with `npm install -g @rattlescript/cli`, or use `npx rts` if the project already depends on that package.
 
 ```js
 /**
@@ -27,9 +27,9 @@ export function pageCount(items, perPage) {
 
 1. Pick small synchronous functions that compute a value. Put logic that is mixed with I/O in its own function first.
 2. Write the contract from the request, before reading or writing the implementation.
-3. Run `npx rts check --isolated --json <file.js>`. For TypeScript or a fully typed module, leave out `--isolated`.
+3. Run `rts check --isolated --json <file.js>`. For TypeScript or a fully typed module, leave out `--isolated`.
 4. Act on each diagnostic using the table below. Repeat until the exit code is 0.
-5. Run `npx rts check --isolated --review <file.js>`. A replacement marked `allowed` usually means a missing `@ensures`.
+5. Run `rts check --isolated --review <file.js>`. A replacement marked `allowed` usually means a missing `@ensures`.
 6. Run the project's tests. Verification does not replace them.
 7. Report the contract, every `@requires` and who guarantees it, and anything not checked.
 
@@ -64,7 +64,7 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 - Recursion needs `@decreases expression`. `old(this.count)` is a field's value on entry to a class method.
 - Not supported: `async`, `throw`, `try`, `null`, arrays of objects, changing parameters, most library calls.
 - An isolated function can call only helpers that have contracts, in the same file.
-- `npx rts check --gen-tests name.test.mjs file.js` saves counterexamples as Node tests, for exported functions in the default mode. The file must not exist yet.
+- `rts check --gen-tests name.test.mjs file.js` saves counterexamples as Node tests, for exported functions in the default mode. The file must not exist yet.
 
 ## More
 
