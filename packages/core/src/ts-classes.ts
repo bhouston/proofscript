@@ -162,10 +162,28 @@ export function classesAsJavaScript(
     for (const m of ts.getModifiers(node as ts.HasModifiers) ?? [])
       if (typeOnly.has(m.kind)) edits.push({ start: m.getStart(), end: m.end, text: '' });
   }
+  // JavaScript cannot parse type arguments in an expression, as in new Map<string, number>().
+  function typeArguments(node: ts.Node) {
+    if (
+      (ts.isCallOrNewExpression(node) ||
+        ts.isTaggedTemplateExpression(node) ||
+        ts.isExpressionWithTypeArguments(node)) &&
+      node.typeArguments
+    ) {
+      const tokens = node.getChildren();
+      const open = tokens.find((t) => t.kind === ts.SyntaxKind.LessThanToken)!;
+      remove(
+        tokens.find((t) => t.kind === ts.SyntaxKind.GreaterThanToken)!,
+        open.getStart(),
+      );
+    }
+    ts.forEachChild(node, typeArguments);
+  }
   for (const cls of classes) {
     modifiers(cls);
     for (const member of cls.members) {
       modifiers(member);
+      typeArguments(member);
       if (ts.isPropertyDeclaration(member)) {
         if (member.exclamationToken) remove(member.exclamationToken);
         if (member.type) {
