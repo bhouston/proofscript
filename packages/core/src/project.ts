@@ -336,11 +336,20 @@ export function aliasProblem(
   return rival && `Ambiguous import. '${name}' can mean ${target} or ${rival}`;
 }
 
+// Methods that TypeScript itself looks up, for `for...of` and `await`, without a name in the source.
+const implicitMethods = new Set(['next', 'return', 'throw', 'then']);
+
 /**
  * Find declarations that change what the checker assumes about the platform or about this package.
- * TypeScript merges global declarations, and a later one can take precedence.
+ * TypeScript merges global declarations, and a later one can take precedence. An added overload of a
+ * method that no contract pack describes goes to `overloads`, because only its uses are affected.
  */
-export function redeclarations(program: ts.Program, bundled: readonly string[], contracts: boolean): ts.Node[] {
+export function redeclarations(
+  program: ts.Program,
+  bundled: readonly string[],
+  contracts: boolean,
+  overloads: Set<ts.Declaration>,
+): ts.Node[] {
   const checker = program.getTypeChecker();
   const found: ts.Node[] = [];
   const library = dirname(ts.getDefaultLibFilePath({}));
@@ -354,7 +363,14 @@ export function redeclarations(program: ts.Program, bundled: readonly string[], 
   for (const file of files)
     for (const node of file.statements)
       if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name) && node.name.text === core) found.push(node);
-  if (found.length || !files.some((file) => file.isDeclarationFile && own(file))) return found;
+  const augments = (file: ts.SourceFile) => file.statements.some((s) => s.flags & ts.NodeFlags.GlobalAugmentation);
+  if (found.length || !files.some((file) => own(file) && (file.isDeclarationFile || augments(file)))) return found;
+  // Packs that are not approved count too, because the verifier still models their types.
+  const described = new Set(
+    bundled.flatMap((path) =>
+      [...(ts.sys.readFile(path) ?? '').matchAll(/^interface (\w+)/gm)].map(([, name]) => name),
+    ),
+  );
   const scope = files.find((file) => file.hasNoDefaultLib);
   const kinds = ts.SymbolFlags.Interface | ts.SymbolFlags.Function | ts.SymbolFlags.Type;
   for (const symbol of scope ? checker.getSymbolsInScope(scope, kinds) : []) {
@@ -366,9 +382,26 @@ export function redeclarations(program: ts.Program, bundled: readonly string[], 
       found.push(...added.filter((node) => resolve(node.getSourceFile().fileName) !== globalTypes));
     if (!declarations.some(standard)) continue;
     if (symbol.flags & ts.SymbolFlags.Function) found.push(...added);
+    // The member table does not hold names such as `[Symbol.iterator]`, which `for...of` uses.
+    for (const node of added.filter(ts.isInterfaceDeclaration))
+      found.push(
+        ...node.members.filter(
+          ({ name }) => name && ts.isComputedPropertyName(name) && /^Symbol\b/.test(name.expression.getText()),
+        ),
+      );
     symbol.members?.forEach((member) => {
-      if (!(member.flags & ts.SymbolFlags.TypeParameter) && member.declarations?.some(standard))
-        found.push(...member.declarations.filter(foreign));
+      if (member.flags & ts.SymbolFlags.TypeParameter || !member.declarations?.some(standard)) return;
+      for (const node of member.declarations.filter(foreign)) {
+        const overload =
+          member.flags & ts.SymbolFlags.Method &&
+          ts.isMethodSignature(node) &&
+          ts.isIdentifier(node.name) &&
+          !node.questionToken &&
+          !implicitMethods.has(node.name.text) &&
+          !described.has(symbol.name);
+        if (overload) overloads.add(node);
+        else found.push(node);
+      }
     });
   }
   return found;

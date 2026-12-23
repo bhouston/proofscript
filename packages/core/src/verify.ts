@@ -44,7 +44,14 @@ import { contractClass, hasContractTag } from './methods.js';
 import { confusedLimit, limitName } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import { classesAsJavaScript } from './ts-classes.js';
-import { fileSuppression, uncheckedFile, untrustedNames, untrustedStatements, type Untrusted } from './untrusted.js';
+import {
+  noReplacement,
+  fileSuppression,
+  uncheckedFile,
+  untrustedNames,
+  untrustedStatements,
+  type Untrusted,
+} from './untrusted.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, type Diagnostic, type Fn, type Location, type Report } from './ir.js';
 import { functionNames, moduleSpecifier } from './module-scope.js';
@@ -767,16 +774,19 @@ async function analyze(
         .flatMap(globalValues),
     );
   const taken = globals.filter(({ text }) => limitName.test(text) || calls.has(text));
-  const problems = [...redeclarations(program, bundled, projectPacks.size > 0), ...taken].map((node): Diagnostic => {
-    const file = node.getSourceFile();
-    const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
-    const message = ts.isSourceFile(node)
-      ? 'The no-default-lib reference is unsupported'
-      : ts.isIdentifier(node)
-        ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
-        : 'Declarations cannot replace a member of the standard library or @rattlescript/core';
-    return { file: file.fileName, line: line + 1, column: character + 1, message };
-  });
+  const overloads = new Set<ts.Declaration>();
+  const problems = [...redeclarations(program, bundled, projectPacks.size > 0, overloads), ...taken].map(
+    (node): Diagnostic => {
+      const file = node.getSourceFile();
+      const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
+      const message = ts.isSourceFile(node)
+        ? 'The no-default-lib reference is unsupported'
+        : ts.isIdentifier(node)
+          ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
+          : noReplacement;
+      return { file: file.fileName, line: line + 1, column: character + 1, message };
+    },
+  );
   if (!problems.length)
     for (const error of [
       ...program.getOptionsDiagnostics(),
@@ -789,7 +799,7 @@ async function analyze(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
-  const untrusted: Untrusted = config.isolated ? new Map() : untrustedStatements(program);
+  const untrusted: Untrusted = config.isolated ? new Map() : untrustedStatements(program, overloads);
   // An augmentation changes the types of other files, so every proof may depend on it.
   for (const [node, distrust] of untrusted)
     if (

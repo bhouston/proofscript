@@ -109,4 +109,6 @@ Declaration files in a project can add global types. The check stops if one of t
 - the module `@rattlescript/core`
 - a numeric type name such as `int` or `uint8`, when the project has its own contract declarations
 
+A project can add an overload to a method of a built-in interface that no [contract pack](contracts.md#contract-packs) describes, such as `filter(predicate: BooleanConstructor)` on `Array`. The added declaration is not trusted. A function that calls it, or uses the method without calling it, is rejected. A call that TypeScript resolves to the built-in declaration is checked as usual. Overloads of `next`, `return`, `throw` and `then` stop the check, because `for...of` and `await` use them without naming them.
+
 See [platform contracts](contracts.md) to describe your own APIs in a declaration file.

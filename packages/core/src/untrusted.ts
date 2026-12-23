@@ -1,9 +1,11 @@
+import { relative } from 'node:path';
 import ts from 'typescript';
 import type { Diagnostic } from './ir.js';
 import { platformFile } from './library.js';
+import { location } from './unsupported.js';
 
 // A comment such as `@ts-ignore` hides a type error, so a declared type can be
-// wrong. A proof relies on types, so nothing that depends on such code can be
+// wrong. So can an overload that a project adds to a built-in method. A proof relies on types, so nothing that depends on such code can be
 // checked. Dependencies are followed between top-level statements, by symbol.
 
 /** Why a top-level statement cannot be relied on. `name` is the declaration to report. */
@@ -157,8 +159,61 @@ function namesMember({ parent }: ts.Node) {
   );
 }
 
-/** Every top-level statement that can contain a hidden type error, or that uses one that does through any name. */
-export function untrustedStatements(program: ts.Program): Untrusted {
+export const noReplacement = 'Declarations cannot replace a member of the standard library or @rattlescript/core';
+
+/**
+ * Whether a name refers to a built-in method in a way that one of the added overloads can affect.
+ * A direct call that TypeScript resolves to a built-in declaration is not affected.
+ */
+function usesOverload(
+  node: ts.Identifier | ts.StringLiteralLike,
+  symbol: ts.Symbol | undefined,
+  checker: ts.TypeChecker,
+  overloads: ReadonlySet<ts.Declaration>,
+): boolean {
+  const added = (s: ts.Symbol | undefined) => !!s?.declarations?.some((d) => overloads.has(d));
+  const { parent } = node;
+  if (overloads.has(parent as ts.Declaration)) return false;
+  // `const { filter } = xs`
+  if (ts.isBindingElement(parent) && ts.isObjectBindingPattern(parent.parent) && parent.initializer !== node)
+    return added(checker.getTypeAtLocation(parent.parent).getProperty(node.text));
+  if (ts.isObjectLiteralElement(parent) && parent.name === node && assigned(parent.parent)) return true;
+  // An array is assignable to a type with such a member, which then has the added overload.
+  if (ts.isTypeElement(parent) && parent.name === node)
+    return !!symbol && checker.getTypeOfSymbol(symbol).getCallSignatures().length > 0;
+  // `number[]['filter']` and `Pick<number[], 'filter'>`
+  if (ts.isLiteralTypeNode(parent))
+    return ts.isIndexedAccessTypeNode(parent.parent) || ts.isTypeReferenceNode(parent.parent);
+  if (!added(symbol)) return false;
+  const access = parent;
+  const call = access.parent;
+  if (!ts.isPropertyAccessExpression(access) || !ts.isCallExpression(call) || call.expression !== access) return true;
+  const signature = checker.getResolvedSignature(call) as ts.Signature & { compositeSignatures?: unknown };
+  if (!signature?.declaration || signature.compositeSignatures || !platformFile(signature.declaration.getSourceFile()))
+    return true;
+  // While TypeScript tries an overload, it can give a callback parameter a type that it then keeps.
+  const callbacks = (arg: ts.Node, expected?: ts.Type): boolean => {
+    if (!ts.isArrowFunction(arg) && !ts.isFunctionExpression(arg))
+      return !!ts.forEachChild(arg, (child) => callbacks(child));
+    const [wanted] = expected?.getCallSignatures() ?? [];
+    return arg.parameters.some((p, i) => {
+      const parameter = wanted?.parameters[i];
+      return (
+        !p.type && !(parameter && checker.getTypeAtLocation(p) === checker.getTypeOfSymbolAtLocation(parameter, call))
+      );
+    });
+  };
+  return call.arguments.some((arg, i) => {
+    const parameter = signature.parameters[i];
+    return callbacks(arg, parameter && checker.getTypeOfSymbolAtLocation(parameter, call));
+  });
+}
+
+/**
+ * Every top-level statement that no proof may rely on, because it can contain a hidden type error, uses one
+ * of the overloads that the project adds to built-in methods, or uses such a statement through any name.
+ */
+export function untrustedStatements(program: ts.Program, overloads: ReadonlySet<ts.Declaration>): Untrusted {
   const checker = program.getTypeChecker();
   const found = new Map<ts.Node, Distrust>();
   const pending: { node: ts.Node; indirect: Distrust }[] = [];
@@ -199,6 +254,19 @@ export function untrustedStatements(program: ts.Program): Untrusted {
             add(topLevel(d), usedBy(source, pos), usedBy(source, pos));
       });
   }
+  const names = new Set([...overloads].map((d) => (d as ts.MethodSignature).name.getText()));
+  for (const source of overloads.size ? files : [])
+    for (const statement of [...source.statements, source.endOfFileToken])
+      visitAll(statement, (node) => {
+        if ((!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) || !names.has(node.text)) return;
+        if (!usesOverload(node, symbolOf(node), checker, overloads)) return;
+        const place = [...overloads].find((d) => (d as ts.MethodSignature).name.getText() === node.text)!;
+        const why = `the overload of ${node.text} in ${relative(process.cwd(), place.getSourceFile().fileName)}. ${noReplacement}`;
+        const report =
+          (text: string): Distrust =>
+          (name) => ({ ...location(node), message: name + text + why });
+        add(statement, report(' depends on '), report(' uses code that depends on '));
+      });
   if (!found.size) return found;
   const users = new Map<ts.Node, Set<ts.Node>>();
   for (const source of files)
