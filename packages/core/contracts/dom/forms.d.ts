@@ -80,6 +80,13 @@ interface HTMLInputElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly validity: ValidityState;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -155,6 +162,14 @@ interface HTMLTextAreaElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly validity: ValidityState;
+  readonly labels: NodeList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -219,6 +234,16 @@ interface HTMLSelectElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly options: HTMLOptionsCollection;
+  readonly selectedOptions: HTMLCollection;
+  readonly validity: ValidityState;
+  readonly labels: NodeList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -277,6 +302,12 @@ interface HTMLOptionElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -330,6 +361,13 @@ interface HTMLProgressElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly labels: NodeList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -386,6 +424,13 @@ interface HTMLMeterElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly labels: NodeList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -406,4 +451,19 @@ interface HTMLFormControlsCollection {
 interface RadioNodeList {
   readonly length: uint32;
   readonly value: string;
+}
+
+// The constraint validation state of a form control.
+interface ValidityState {
+  readonly valueMissing: boolean;
+  readonly typeMismatch: boolean;
+  readonly patternMismatch: boolean;
+  readonly tooLong: boolean;
+  readonly tooShort: boolean;
+  readonly rangeUnderflow: boolean;
+  readonly rangeOverflow: boolean;
+  readonly stepMismatch: boolean;
+  readonly badInput: boolean;
+  readonly customError: boolean;
+  readonly valid: boolean;
 }

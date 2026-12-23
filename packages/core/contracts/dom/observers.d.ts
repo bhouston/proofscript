@@ -3,6 +3,9 @@ interface IntersectionObserverEntry {
   readonly intersectionRatio: FiniteNumber;
   readonly time: FiniteNumber;
   readonly isIntersecting: boolean;
+  readonly boundingClientRect: DOMRectReadOnly;
+  readonly intersectionRect: DOMRectReadOnly;
+  readonly target: Element;
 }
 
 interface ResizeObserverSize {

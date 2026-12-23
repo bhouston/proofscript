@@ -6,6 +6,7 @@ interface Process {
   readonly execPath: string;
   readonly platform: string;
   readonly version: string;
+  readonly hrtime: HRTime;
 
   /** @ensures result >= 0 */
   uptime(): FiniteNumber;

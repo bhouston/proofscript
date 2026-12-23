@@ -58,7 +58,7 @@ import type {
   StringMethod,
 } from './ir.js';
 import type { TrustedDeclaration } from './assumptions.js';
-import { platformFile, type Libraries } from './library.js';
+import { platformFile, type Libraries, type Library } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports } from './library-imports.js';
 import ts from 'typescript';
 
@@ -319,6 +319,37 @@ function lowerBody(
     const field = parent.sort.find((f) => f.name === node.name.text)!;
     return { name: parent.name + '.' + field.name, sort: field.sort };
   }
+  // A library object is never a value. A path such as `event.target` names its fields, which become
+  // inputs when the path is first used, because types such as Node contain themselves.
+  function objectPath(node: ts.Expression): string | undefined {
+    if (ts.isIdentifier(node)) {
+      const name = irName(node);
+      return objects.has(name) ? name : undefined;
+    }
+    if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+    const owner = objectPath(node.expression);
+    if (!owner) return;
+    const { fields, objects: nested } = objects.get(owner)!;
+    const type = nested.get(node.name.text);
+    if (!type) return fields.has(node.name.text) ? undefined : fail(node, 'Expected a declared library field');
+    const name = owner + '.' + node.name.text;
+    if (!objects.has(name)) {
+      const library = libs.get(type)!;
+      objects.set(name, library);
+      const inputs = libraryInputs(name, library, mixed, node);
+      fn.params.push(...inputs);
+      refine(inputs);
+    }
+    return name;
+  }
+  // Assume the numeric type of each input.
+  function refine(inputs: Param[]) {
+    for (const input of inputs) {
+      if (!input.refinement || input.range) continue;
+      const requirement = numericRefinement(input.refinement, input.name, fn.loc, false);
+      if (requirement) fn.requires.push(requirement);
+    }
+  }
   function proofContext() {
     return !loopTest && (inContract || inAssertion || fn.spec || fn.lemma);
   }
@@ -379,11 +410,12 @@ function lowerBody(
       call.questionDotToken ||
       !ts.isPropertyAccessExpression(access) ||
       access.questionDotToken ||
-      !ts.isIdentifier(access.expression)
+      (!ts.isIdentifier(access.expression) && !ts.isPropertyAccessExpression(access.expression))
     )
       return;
-    const object = objects.get(irName(access.expression));
-    const receiver = access.expression.text;
+    const path = objectPath(access.expression);
+    const object = path ? objects.get(path) : undefined;
+    const receiver = path ?? access.expression.getText();
     const global = receiver === 'Math' ? 'Math' : receiver === 'Number' ? 'NumberConstructor' : undefined;
     const spec = (object ?? (global && libs.get(global)))?.external.get(access.name.text);
     if (!spec) return;
@@ -889,7 +921,7 @@ function lowerBody(
       return { sort: path.sort, expr: { loc, kind: 'var', name: path.name } };
     }
     if (ts.isIdentifier(node)) {
-      if (objects.has(irName(node))) fail(node, 'Whole library objects cannot be used as values');
+      if (objectPath(node)) fail(node, 'Whole library objects cannot be used as values');
       const binding = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
         : checker.getSymbolAtLocation(node);
@@ -915,6 +947,34 @@ function lowerBody(
       if (isCollection(sort))
         fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
       return { sort, expr: { loc, kind: 'var', name } };
+    }
+    const accessed =
+      (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !node.questionDotToken
+        ? objectPath(node.expression)
+        : undefined;
+    if (accessed) {
+      const object = objects.get(accessed)!;
+      if (ts.isElementAccessExpression(node) && object.elements) {
+        const offset = expected(node.argumentExpression, scope, 'number');
+        return {
+          sort: 'number',
+          expr: {
+            kind: 'read',
+            loc,
+            name: accessed,
+            offset,
+            method: 'indexed read',
+            spec: { ...object.elements, width: 1 },
+          },
+        };
+      }
+      const key = ts.isPropertyAccessExpression(node) ? node.name.text : '';
+      if (object.objects.has(key)) fail(node, 'Whole library objects cannot be used as values');
+      const field = object.fields.get(key);
+      if (!field) return fail(node, 'Expected a declared library field');
+      const name = accessed + '.' + key;
+      fieldsRead.add(name);
+      return { sort: field.sort, expr: { loc, kind: 'var', name } };
     }
     if (
       (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) &&
@@ -967,21 +1027,6 @@ function lowerBody(
           };
         }
       }
-      const object = objects.get(name);
-      if (object) {
-        if (ts.isElementAccessExpression(node) && object.elements) {
-          const offset = expected(node.argumentExpression, scope, 'number');
-          return {
-            sort: 'number',
-            expr: { kind: 'read', loc, name, offset, method: 'indexed read', spec: { ...object.elements, width: 1 } },
-          };
-        }
-        if (!ts.isPropertyAccessExpression(node) || !object.fields.has(node.name.text))
-          fail(node, 'Expected a declared library field');
-        const field = name + '.' + node.name.text;
-        fieldsRead.add(field);
-        return { sort: object.fields.get(node.name.text)!.sort, expr: { loc, kind: 'var', name: field } };
-      }
       const sort = scope.get(name);
       if (spelling === 'Number' && !sort && ts.isPropertyAccessExpression(node))
         fail(node, `Number.${node.name.text} is unsupported in this mode. Try --float64`);
@@ -1001,11 +1046,11 @@ function lowerBody(
       !node.questionDotToken &&
       ts.isPropertyAccessExpression(node.expression) &&
       !node.expression.questionDotToken &&
-      ts.isIdentifier(node.expression.expression)
+      (ts.isIdentifier(node.expression.expression) || objectPath(node.expression.expression))
     ) {
       const receiver = node.expression.expression;
-      const name = receiver.text;
-      const bound = irName(receiver);
+      const name = receiver.getText();
+      const bound = objectPath(receiver) ?? irName(receiver as ts.Identifier);
       const method = node.expression.name.text;
       const receiverSort = scope.get(bound);
       if (isCollection(receiverSort)) return collectionRead(node, scope)!;
@@ -1604,6 +1649,12 @@ function lowerBody(
     return list.declarations.flatMap((d) => {
       if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
       let name = d.name.text;
+      // A const can name a library object. Reads through it use the same inputs.
+      const object = !ghost && flags === ts.NodeFlags.Const && objectPath(d.initializer);
+      if (object) {
+        introduce(d.name, object);
+        return [];
+      }
       const symbol = checker.getSymbolAtLocation(d.name);
       const shadows = scope.has(name) || scope.has('#shadowed:' + name);
       if (shadows) {
@@ -1898,11 +1949,7 @@ function lowerBody(
     return write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
   }
 
-  for (const input of fn.params) {
-    if (!input.refinement || input.range) continue;
-    const requirement = numericRefinement(input.refinement, input.name, fn.loc, false);
-    if (requirement) fn.requires.push(requirement);
-  }
+  refine(fn.params);
   for (const parameter of declaration.parameters) {
     const name = parameterName(parameter, true).text;
     const required = obligation(parameter.type ?? ts.getJSDocType(parameter), name, parameter);
@@ -2031,6 +2078,14 @@ function lowerBody(
     ({ name, sort }) =>
       (sort !== 'string' && sort !== 'boolean') || fieldsRead.has(name) || !objects.has(name.split('.')[0]!),
   );
+}
+
+// Every field with a scalar type is an input of the function.
+function libraryInputs(name: string, library: Library, mixed: boolean, at: ts.Node): Param[] {
+  return [...library.fields].map(([field, info]) => {
+    if (info.sort.startsWith('float') && !mixed) fail(at, 'Floating library fields require mixed mode');
+    return { name: name + '.' + field, ...info };
+  });
 }
 
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
@@ -2238,11 +2293,7 @@ export function lower(
             params.push(...leaves(id, shape));
           } else if (library) {
             objects.set(id, library);
-            for (const [field, info] of library.fields) {
-              if (info.sort.startsWith('float') && !numericPolicy.mixed)
-                fail(param, 'Floating library fields require mixed mode');
-              params.push({ name: id + '.' + field, ...info });
-            }
+            params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
             const sort = parameterSort(param, checker, numericPolicy);
             if (float64 && !numericPolicy.mixed && isArray(sort))

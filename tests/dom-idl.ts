@@ -1,7 +1,8 @@
-// The numeric, boolean and string attributes and constants of the interfaces in the DOM pack, with their Web IDL types.
+// The numeric, boolean, string and object attributes and constants of the interfaces in the DOM pack, with their Web IDL types.
 // Generated from @webref/idl 3.88.3, which collects the IDL of each specification. Typedefs are
 // resolved, and members inherited from other interfaces and mixins are included. `=n` is a constant.
 // `string` is any string type or enumeration.
+// An object attribute is listed under an interface of the pack, which can be a parent of its type.
 // Several types mean that more than one specification declares the member.
 export const webIdl: Record<string, Record<string, string>> = {
   AbstractRange: {
@@ -9,6 +10,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'startOffset endOffset',
   },
   AnalyserNode: {
+    BaseAudioContext: 'context',
     string: 'channelCountMode channelInterpretation',
     'unsigned long': 'fftSize frequencyBinCount channelCount numberOfInputs numberOfOutputs',
     double: 'smoothingTimeConstant minDecibels maxDecibels',
@@ -20,16 +22,14 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   AudioBuffer: { float: 'sampleRate', double: 'duration', 'unsigned long': 'length numberOfChannels' },
   AudioBufferSourceNode: {
+    AudioParam: 'playbackRate detune',
+    BaseAudioContext: 'context',
     string: 'channelCountMode channelInterpretation',
     boolean: 'loop',
     double: 'loopStart loopEnd',
     'unsigned long': 'channelCount numberOfInputs numberOfOutputs',
   },
-  AudioContext: {
-    string: 'state',
-    float: 'sampleRate',
-    double: 'baseLatency',
-  },
+  AudioContext: { AudioDestinationNode: 'destination', string: 'state', float: 'sampleRate', double: 'baseLatency' },
   AudioData: {
     'long long': 'timestamp',
     'unsigned long long': 'duration',
@@ -41,6 +41,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'decodeQueueSize',
   },
   AudioDestinationNode: {
+    BaseAudioContext: 'context',
     string: 'channelCountMode channelInterpretation',
     'unsigned long': 'maxChannelCount channelCount numberOfInputs numberOfOutputs',
   },
@@ -49,19 +50,18 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'encodeQueueSize',
   },
   AudioNode: {
+    BaseAudioContext: 'context',
     string: 'channelCountMode channelInterpretation',
     'unsigned long': 'channelCount numberOfInputs numberOfOutputs',
   },
   AudioParam: { float: 'defaultValue minValue maxValue' },
-  BaseAudioContext: {
-    string: 'state',
-    float: 'sampleRate',
-  },
+  BaseAudioContext: { AudioDestinationNode: 'destination', string: 'state', float: 'sampleRate' },
   Blob: {
     string: 'type',
     'unsigned long long': 'size',
   },
   BlobEvent: {
+    Blob: 'data',
     string: 'type',
     boolean: 'bubbles cancelable composed isTrusted',
     double: 'timecode timeStamp',
@@ -77,8 +77,10 @@ export const webIdl: Record<string, Record<string, string>> = {
     string: 'unit',
     double: 'value',
   },
+  CanvasRenderingContext2D: { HTMLCanvasElement: 'canvas' },
   CaretPosition: { 'unsigned long': 'offset' },
   CharacterData: {
+    NodeList: 'childNodes',
     string: 'data nodeName baseURI',
     boolean: 'isConnected',
     'unsigned long': 'length',
@@ -112,12 +114,17 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'interval timeStamp',
   },
   Document: {
+    HTMLCollection: 'images embeds plugins links forms scripts children',
+    StyleSheetList: 'styleSheets',
+    NodeList: 'childNodes',
     string:
       'URL documentURI compatMode characterSet contentType referrer readyState title dir designMode visibilityState nodeName baseURI',
     boolean: 'fullscreenEnabled pictureInPictureEnabled hidden isConnected',
     'unsigned long': 'childElementCount',
   },
   DocumentFragment: {
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string: 'nodeName baseURI',
     boolean: 'isConnected',
     'unsigned long': 'childElementCount',
@@ -131,6 +138,10 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'pageX pageY offsetX offsetY movementX movementY x y timeStamp',
   },
   Element: {
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string: 'localName tagName id className slot nodeName baseURI',
     boolean: 'isConnected',
     'unsigned long': 'childElementCount',
@@ -188,7 +199,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'value',
   },
   GeolocationCoordinates: { double: 'latitude longitude accuracy' },
-  GeolocationPosition: { 'unsigned long long': 'timestamp' },
+  GeolocationPosition: { GeolocationCoordinates: 'coords', 'unsigned long long': 'timestamp' },
   GeolocationPositionError: {
     string: 'message',
     'unsigned short': 'code',
@@ -197,6 +208,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     '=3': 'TIMEOUT',
   },
   HTMLAudioElement: {
+    TextTrackList: 'textTracks',
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string:
       'src currentSrc preload title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
@@ -213,6 +230,11 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLCanvasElement: {
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'width height childElementCount',
@@ -220,6 +242,11 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   HTMLCollection: { 'unsigned long': 'length' },
   HTMLElement: {
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'childElementCount',
@@ -227,6 +254,11 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   HTMLFormControlsCollection: { 'unsigned long': 'length' },
   HTMLImageElement: {
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string:
       'alt src srcset sizes useMap currentSrc referrerPolicy decoding loading fetchPriority title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'isMap translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
@@ -234,6 +266,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'x y clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLInputElement: {
+    ValidityState: 'validity',
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string:
       'accept alt autocomplete dirName formAction formEnctype formMethod formTarget max min name pattern placeholder src step type defaultValue value validationMessage popoverTargetAction title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
@@ -243,12 +281,23 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'size childElementCount',
   },
   HTMLLIElement: {
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'value clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'childElementCount',
   },
   HTMLMediaElement: {
+    TextTrackList: 'textTracks',
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string:
       'src currentSrc preload title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
@@ -265,6 +314,11 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLMeterElement: {
+    NodeList: 'labels childNodes',
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
     string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'value min max low high optimum',
@@ -272,6 +326,11 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLOListElement: {
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string:
       'type title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'reversed translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
@@ -279,6 +338,11 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'childElementCount',
   },
   HTMLOptionElement: {
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string:
       'label value text title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
@@ -288,6 +352,11 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   HTMLOptionsCollection: { 'unsigned long': 'length', long: 'selectedIndex' },
   HTMLProgressElement: {
+    NodeList: 'labels childNodes',
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
     string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     double: 'value max position',
@@ -295,6 +364,13 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLSelectElement: {
+    HTMLOptionsCollection: 'options',
+    HTMLCollection: 'selectedOptions children',
+    ValidityState: 'validity',
+    NodeList: 'labels childNodes',
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
     string:
       'autocomplete name type value validationMessage title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
@@ -303,6 +379,11 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'selectedIndex clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTableCellElement: {
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string:
       'headers scope abbr title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
@@ -310,18 +391,34 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'colSpan rowSpan childElementCount',
   },
   HTMLTableColElement: {
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     'unsigned long': 'span childElementCount',
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTableRowElement: {
+    HTMLCollection: 'cells children',
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    NodeList: 'childNodes',
     string: 'title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
     long: 'rowIndex sectionRowIndex clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
     'unsigned long': 'childElementCount',
   },
   HTMLTextAreaElement: {
+    ValidityState: 'validity',
+    NodeList: 'labels childNodes',
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
     string:
       'autocomplete dirName name placeholder wrap type defaultValue value validationMessage selectionDirection title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
@@ -330,6 +427,11 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'maxLength minLength clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLTrackElement: {
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string:
       'kind src srclang label title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean: 'default translate inert draggable spellcheck autocorrect isContentEditable autofocus isConnected',
@@ -342,6 +444,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientWidth clientHeight clientLeft clientTop scrollWidth scrollHeight offsetWidth offsetHeight offsetLeft offsetTop',
   },
   HTMLVideoElement: {
+    TextTrackList: 'textTracks',
+    CSSStyleDeclaration: 'style',
+    DOMTokenList: 'classList part',
+    NamedNodeMap: 'attributes',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string:
       'poster src currentSrc preload title lang dir accessKey innerText contentEditable localName tagName id className slot nodeName baseURI',
     boolean:
@@ -359,10 +467,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     string: 'scrollRestoration',
     'unsigned long': 'length',
   },
-  IDBDatabase: {
-    string: 'name',
-    'unsigned long long': 'version',
-  },
+  IDBDatabase: { DOMStringList: 'objectStoreNames', string: 'name', 'unsigned long long': 'version' },
   IDBVersionChangeEvent: {
     string: 'type',
     boolean: 'bubbles cancelable composed isTrusted',
@@ -373,6 +478,8 @@ export const webIdl: Record<string, Record<string, string>> = {
   ImageData: { 'unsigned long': 'width height' },
   IntersectionObserver: { string: 'rootMargin' },
   IntersectionObserverEntry: {
+    DOMRectReadOnly: 'boundingClientRect intersectionRect',
+    Element: 'target',
     boolean: 'isIntersecting',
     double: 'intersectionRatio time',
   },
@@ -406,6 +513,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'audioBitsPerSecond videoBitsPerSecond',
   },
   MediaSource: {
+    SourceBufferList: 'sourceBuffers activeSourceBuffers',
     string: 'readyState',
     'unrestricted double': 'duration',
   },
@@ -423,17 +531,18 @@ export const webIdl: Record<string, Record<string, string>> = {
   },
   NamedNodeMap: { 'unsigned long': 'length' },
   Navigator: {
+    Geolocation: 'geolocation',
     string: 'userAgent',
     'unsigned long long': 'hardwareConcurrency',
     long: 'maxTouchPoints',
   },
   NodeList: { 'unsigned long': 'length' },
-  OfflineAudioContext: {
-    string: 'state',
-    float: 'sampleRate',
-  },
+  OfflineAudioContext: { AudioDestinationNode: 'destination', string: 'state', float: 'sampleRate' },
   OffscreenCanvas: { 'unsigned long long': 'width height' },
+  OffscreenCanvasRenderingContext2D: { OffscreenCanvas: 'canvas' },
   PannerNode: {
+    AudioParam: 'positionX positionY positionZ orientationX orientationY orientationZ',
+    BaseAudioContext: 'context',
     string: 'panningModel distanceModel channelCountMode channelInterpretation',
     double: 'coneOuterGain coneInnerAngle coneOuterAngle maxDistance refDistance rolloffFactor',
     'unsigned long': 'channelCount numberOfInputs numberOfOutputs',
@@ -504,7 +613,11 @@ export const webIdl: Record<string, Record<string, string>> = {
     boolean: 'redirected ok bodyUsed',
     'unsigned short': 'status',
   },
-  Screen: { long: 'width height availWidth availHeight', 'unsigned long': 'colorDepth pixelDepth' },
+  Screen: {
+    ScreenOrientation: 'orientation',
+    long: 'width height availWidth availHeight',
+    'unsigned long': 'colorDepth pixelDepth',
+  },
   ScreenOrientation: {
     string: 'type',
     'unsigned short': 'angle',
@@ -515,6 +628,10 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'anchorOffset focusOffset rangeCount',
   },
   ShadowRoot: {
+    Element: 'host',
+    StyleSheetList: 'styleSheets',
+    HTMLCollection: 'children',
+    NodeList: 'childNodes',
     string: 'mode slotAssignment nodeName baseURI',
     boolean: 'delegatesFocus serializable clonable isConnected',
     'unsigned long': 'childElementCount',
@@ -533,6 +650,7 @@ export const webIdl: Record<string, Record<string, string>> = {
   Storage: { 'unsigned long': 'length' },
   StyleSheetList: { 'unsigned long': 'length' },
   Text: {
+    NodeList: 'childNodes',
     string: 'wholeText data nodeName baseURI',
     boolean: 'isConnected',
     'unsigned long': 'length',
@@ -568,13 +686,20 @@ export const webIdl: Record<string, Record<string, string>> = {
     double: 'timeStamp',
   },
   Location: { string: 'hash host hostname href origin pathname port protocol search' },
-  URL: { string: 'hash host hostname href origin password pathname port protocol search username' },
+  URL: {
+    URLSearchParams: 'searchParams',
+    string: 'hash host hostname href origin password pathname port protocol search username',
+  },
   URLSearchParams: { 'unsigned long': 'size' },
   VTTCue: {
     string: 'vertical align text id',
     boolean: 'snapToLines pauseOnExit',
     double: 'size startTime',
     'unrestricted double': 'endTime',
+  },
+  ValidityState: {
+    boolean:
+      'valueMissing typeMismatch patternMismatch tooLong tooShort rangeUnderflow rangeOverflow stepMismatch badInput customError valid',
   },
   VideoDecoder: {
     string: 'state',
@@ -609,6 +734,12 @@ export const webIdl: Record<string, Record<string, string>> = {
     long: 'clientX clientY screenX screenY detail',
   },
   Window: {
+    Document: 'document',
+    Location: 'location',
+    History: 'history',
+    Navigator: 'navigator',
+    Screen: 'screen',
+    Performance: 'performance',
     string: 'name origin',
     boolean: 'originAgentCluster isSecureContext crossOriginIsolated',
     long: 'innerWidth innerHeight outerWidth outerHeight screenX screenY screenLeft screenTop',

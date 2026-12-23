@@ -18,6 +18,15 @@ interface Document {
   readonly visibilityState: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly images: HTMLCollection;
+  readonly embeds: HTMLCollection;
+  readonly plugins: HTMLCollection;
+  readonly links: HTMLCollection;
+  readonly forms: HTMLCollection;
+  readonly scripts: HTMLCollection;
+  readonly styleSheets: StyleSheetList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   /** @requires true */
   hasFocus(): boolean;
 }
@@ -27,6 +36,8 @@ interface DocumentFragment {
   readonly isConnected: boolean;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
 }
 
 interface Element {
@@ -52,6 +63,11 @@ interface Element {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
 
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
@@ -105,6 +121,12 @@ interface HTMLElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
 
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
@@ -119,6 +141,7 @@ interface CharacterData {
   readonly data: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly childNodes: NodeList;
 
   /**
    * @requires offset <= this.length
@@ -134,6 +157,7 @@ interface Text {
   readonly data: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly childNodes: NodeList;
 
   /**
    * @requires offset <= this.length
@@ -182,6 +206,10 @@ interface ShadowRoot {
   readonly slotAssignment: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly host: Element;
+  readonly styleSheets: StyleSheetList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
 }
 
 interface AbstractRange {

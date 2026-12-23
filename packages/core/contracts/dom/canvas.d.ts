@@ -4,6 +4,7 @@ interface OffscreenCanvas {
 }
 
 interface CanvasRenderingContext2D {
+  readonly canvas: HTMLCanvasElement;
   /** @requires radius >= 0 */
   arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise: boolean): void;
 
@@ -58,6 +59,7 @@ interface CanvasRenderingContext2D {
 }
 
 interface OffscreenCanvasRenderingContext2D {
+  readonly canvas: OffscreenCanvas;
   /** @requires radius >= 0 */
   arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise: boolean): void;
 
@@ -187,6 +189,12 @@ interface HTMLCanvasElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;

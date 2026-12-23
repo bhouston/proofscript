@@ -2,6 +2,8 @@
 interface NodePath {
   readonly delimiter: string;
   readonly sep: string;
+  readonly posix: NodePath;
+  readonly win32: NodePath;
 
   /** @ensures result.length <= path.length */
   basename(path: string): string;

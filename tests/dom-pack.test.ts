@@ -27,6 +27,10 @@ const text: Domain = { ...flag, plain: 'string' };
 const fields = [...libraries].flatMap(([type, lib]) =>
   [...lib.fields].map(([name, info]) => ({ type, name, id: type + '.' + name, ...domain(info) })),
 );
+// The scalar and the object fields.
+const members = [...libraries].flatMap(([type, lib]) =>
+  [...lib.fields.keys(), ...lib.objects.keys()].map((name) => type + '.' + name),
+);
 
 interface Domain {
   plain?: 'boolean' | 'string';
@@ -113,6 +117,11 @@ test('each field allows every value of its Web IDL type, unless the specificatio
     for (const [idl, names] of Object.entries(groups)) {
       for (const name of names.split(' ')) {
         const id = type + '.' + name;
+        if (libraries.has(idl)) {
+          expect(libraries.get(type)!.objects.get(name), id).toBe(idl);
+          checked.add(id);
+          continue;
+        }
         const field = fields.find((f) => f.id === id);
         expect(field, id).toBeDefined();
         checked.add(id);
@@ -129,7 +138,7 @@ test('each field allows every value of its Web IDL type, unless the specificatio
       }
     }
   }
-  expect(fields.map((f) => f.id).filter((id) => !checked.has(id))).toEqual([]);
+  expect(members.filter((id) => !checked.has(id))).toEqual([]);
   expect([...new Set(tight)].sort()).toEqual(Object.keys(narrower).sort());
 });
 
@@ -142,6 +151,8 @@ test('fields, constants and methods agree with the DOM types of TypeScript', () 
       const result = plain ?? (integer && min === max ? min : 'number');
       lines.push(`export const v${count++} = (x: ${type}): ${result} => x.${name};`);
     }
+    for (const [name, target] of lib.objects)
+      lines.push(`export const v${count++} = (x: ${type}): ${target} => x.${name};`);
     for (const [name, spec] of lib.external) {
       const args = spec.params.map((p) => (p.sort === 'boolean' ? 'true' : p.sort === 'string' ? "'a'" : '1'));
       const result = ['void', 'boolean', 'string'].includes(spec.sort) ? spec.sort : 'number';
@@ -294,6 +305,12 @@ test('contracts hold for the classes that Node implements', () => {
         if (Number.isNaN(value)) expect(field.nan, field.id).toBe(true);
         else expect(field.min <= value && value <= field.max, field.id + ' ' + value).toBe(true);
       }
+      for (const [name, target] of lib.objects) {
+        // Node leaves this browser-only field out.
+        if (type === 'Navigator') continue;
+        checked.push(type + '.' + name);
+        expect(object[name], type + '.' + name).toBeInstanceOf(globalThis[target as 'URLSearchParams']);
+      }
       for (const [method, spec] of lib.external) {
         const before = fields.filter((f) => f.type === type).map((f) => object[f.name]);
         const args = spec.params.map(() => 'k1');
@@ -367,15 +384,12 @@ test('no method in the pack changes a modeled field', () => {
     const changed = [...libraries.keys()].filter((type) => types.test(type));
     expect(changed, method).not.toEqual([]);
     for (const id of changed.flatMap((type) => names.split(' ').map((name) => type + '.' + name)))
-      expect(
-        fields.map((f) => f.id),
-        method + ' changes ' + id,
-      ).not.toContain(id);
+      expect(members, method + ' changes ' + id).not.toContain(id);
   }
 });
 
-test('a field read before an await proves nothing after it', async () => {
-  const body = '{ const before = e.checked; await null; return before === e.checked; }';
+test.each(['checked', 'classList.length'])('%s read before an await proves nothing after it', async (field) => {
+  const body = `{ const before = e.${field}; await null; return before === e.${field}; }`;
   const file = join(dir, 'async.ts');
   writeFileSync(
     file,
@@ -383,7 +397,7 @@ test('a field read before an await proves nothing after it', async () => {
 export const arrow = async (e: HTMLInputElement): Promise<boolean> => ${body};
 /** @ensures true */
 export async function contract(e: HTMLInputElement): Promise<boolean> ${body}
-export function* generator(e: HTMLInputElement): Generator<boolean> ${body.replace('await null', 'yield before')}
+export function* generator(e: HTMLInputElement): Generator<boolean> ${body.replace('await null', 'yield true')}
 /** @ensures result */
 export function synchronous(e: HTMLInputElement): boolean ${body.replace(' await null;', '')}`,
   );
@@ -493,4 +507,57 @@ test('the textarea example runs on structural inputs', async () => {
     [10, 12, 0],
   ];
   for (const [maxLength, textLength, left] of cases) expect(charactersLeft({ maxLength, textLength })).toBe(left);
+});
+
+test('nested objects have independent inputs, and a const can name one', async () => {
+  const report = await check(`
+    export function kids(n: HTMLElement): int
+      ensures result === n.childNodes.length;
+    { const nodes = n.childNodes; return nodes.length; }
+    export function filtered(url: URL): boolean
+      ensures !result || url.searchParams.size > 0;
+    { return url.searchParams.has("q") && url.searchParams.size > 0; }
+    export function secure(w: Window): boolean
+      ensures !result || w.location.protocol === "https:";
+    { return w.location.protocol === "https:" && w.document.title !== ""; }
+    export function located(position: GeolocationPosition): float64
+      ensures Number.isFinite(result);
+    { return position.coords.latitude; }
+    export function cancel(event: PointerEvent, box: HTMLElement): int
+      ensures result === box.style.length;
+    { const before = box.style.length; event.preventDefault(); return before; }
+    function sameClass(a: HTMLElement, b: HTMLElement): boolean ensures result;
+    { return a.classList.length === b.classList.length; }
+    function otherClass(a: HTMLElement, b: HTMLElement): boolean ensures result;
+    { return a.classList.length !== b.classList.length; }
+    function ownText(n: HTMLElement): boolean ensures result; { return n.children.length !== n.childNodes.length; }
+    function fits(n: HTMLElement): boolean ensures result; { return n.children.length <= n.childNodes.length; }
+    function whole(n: HTMLElement): boolean { return n.childNodes === n.childNodes; }
+    function moving(n: HTMLElement): int { let c = n.children; return c.length; }
+    function buffered(m: HTMLMediaElement): int { return m.buffered.length; }
+    function maybe(n: HTMLElement): int { return n.childNodes?.length; }
+    function chain(w: Window): int { return w.screen?.orientation.angle; }
+    function erased(n: HTMLElement): int { ghost const nodes = n.childNodes; return nodes.length; }
+  `);
+  expect(report.verified).toEqual(['kids', 'filtered', 'secure', 'located', 'cancel']);
+  expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
+    'Expected a declared library field',
+    ...Array(4).fill('Postcondition failed'),
+    ...Array(2).fill('Unsupported expression: PropertyAccessExpression'),
+    ...Array(3).fill('Whole library objects cannot be used as values'),
+  ]);
+});
+
+test('reads through a const that names a nested object run unchanged', async () => {
+  const file = join(dir, 'nested.rts');
+  writeFileSync(
+    file,
+    `export function host(w: Window): string
+      ensures result === w.location.host;
+    { const place = w.location; const same = place; return same.host; }`,
+  );
+  const { outputs, diagnostics } = await compile([file], { compilerOptions: dom });
+  expect(diagnostics).toEqual([]);
+  const { host } = await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
+  expect(host({ location: { host: 'a.test' } })).toBe('a.test');
 });

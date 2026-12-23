@@ -106,8 +106,11 @@ export function collectAssumptions(
     const trusted = new Set<string>();
     // Every range becomes a premise at function entry, even for a field
     // that the implementation never reads explicitly.
-    for (const lib of objects.values()) {
+    for (const [path, lib] of objects) {
       for (const field of lib.fields.keys()) trusted.add(types.get(lib) + '.' + field);
+      // The field that holds a nested object also states its type.
+      const dot = path.lastIndexOf('.');
+      if (dot > 0) trusted.add(types.get(objects.get(path.slice(0, dot))!) + path.slice(dot));
     }
     const calls = dependencies(fn, (expr) => {
       if (expr.kind === 'literal' && expr.intrinsic) trusted.add(expr.intrinsic);

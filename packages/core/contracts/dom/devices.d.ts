@@ -24,6 +24,7 @@ interface GeolocationCoordinates {
 
 interface GeolocationPosition {
   readonly timestamp: NonNegativeInteger;
+  readonly coords: GeolocationCoordinates;
 }
 
 interface GeolocationPositionError {

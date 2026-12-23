@@ -22,13 +22,29 @@ test.each([
   ['interface A { readonly x: int }\ninterface A { readonly y: int }', 'Duplicate interface A'],
   ['interface A { readonly x?: int }', 'Expected a required field or method'],
   ['interface A { readonly x: int; readonly x: int }', 'Duplicate member x'],
-  ['interface A { readonly x: symbol }', 'Expected a numeric, boolean or string field, or a read method'],
+  ['interface A { a: A }', 'Expected readonly object field without range tags'],
+  ['interface A {\n/** @range 0 1 */ readonly a: A }', 'Expected readonly object field without range tags'],
+  ['interface A { readonly a: A; readonly a: int }', 'Duplicate member a'],
+  ['interface A { readonly a: A[] }', 'Expected a numeric, boolean, string or library object field, or a read method'],
+  ['interface A { readonly a: B }', 'Expected a numeric, boolean, string or library object field, or a read method'],
+  ['interface A { a(): A }', 'Expected a numeric, boolean, string or library object field, or a read method'],
+  [
+    'interface A { readonly m: Math }\ninterface Math {\n/** @intrinsic */ abs(x:number):number }',
+    'Expected a numeric, boolean, string or library object field, or a read method',
+  ],
+  [
+    'interface A { readonly x: symbol }',
+    'Expected a numeric, boolean, string or library object field, or a read method',
+  ],
   ['interface A { x: string }', 'Expected readonly string field without range tags'],
   ['interface A {\n/** @range 0 1 */ readonly x: string }', 'Expected readonly string field without range tags'],
   ['interface A { on: boolean }', 'Expected readonly boolean field without range tags'],
   ['interface A {\n/** @range 0 1 */ readonly on: boolean }', 'Expected readonly boolean field without range tags'],
-  ['interface A { on(): boolean }', 'Expected a numeric, boolean or string field, or a read method'],
-  ['interface A { readonly on: boolean | null }', 'Expected a numeric, boolean or string field, or a read method'],
+  ['interface A { on(): boolean }', 'Expected a numeric, boolean, string or library object field, or a read method'],
+  [
+    'interface A { readonly on: boolean | null }',
+    'Expected a numeric, boolean, string or library object field, or a read method',
+  ],
   ['interface A { readonly x: number }', 'Expected @range min max'],
   ['/** @elements 3 */ interface A { readonly length: int }', 'Expected @elements min max'],
   ['/** @elements 3 2 */ interface A { readonly length: int }', 'Invalid element range'],
@@ -95,4 +111,16 @@ test('rejects floating remainder even with a positive integer divisor', () => {
     sample(x:float64):float64
   }`),
   ).toThrow('Unsupported float64 remainder');
+});
+
+test('a field can hold an object of any interface in the pack or an earlier one', () => {
+  const pack = load('interface A { readonly b: B; readonly a: A }\ninterface B { readonly n: int }');
+  expect(pack.get('A')!.objects).toEqual(
+    new Map([
+      ['b', 'B'],
+      ['a', 'A'],
+    ]),
+  );
+  const later = ts.createSourceFile('c.d.ts', 'interface C { readonly b: B }', ts.ScriptTarget.ES2022, true);
+  expect(loadLibraries([later], pack).get('C')!.objects).toEqual(new Map([['b', 'B']]));
 });

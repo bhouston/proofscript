@@ -3,17 +3,20 @@
 interface BaseAudioContext {
   readonly sampleRate: FiniteNumber;
   readonly state: string;
+  readonly destination: AudioDestinationNode;
 }
 
 interface AudioContext {
   readonly sampleRate: FiniteNumber;
   readonly baseLatency: FiniteNumber;
   readonly state: string;
+  readonly destination: AudioDestinationNode;
 }
 
 interface OfflineAudioContext {
   readonly sampleRate: FiniteNumber;
   readonly state: string;
+  readonly destination: AudioDestinationNode;
 }
 
 interface AudioBuffer {
@@ -29,6 +32,7 @@ interface AudioNode {
   readonly numberOfOutputs: uint32;
   readonly channelCountMode: string;
   readonly channelInterpretation: string;
+  readonly context: BaseAudioContext;
   /** @requires true */
   disconnect(): void;
 }
@@ -40,6 +44,7 @@ interface AudioDestinationNode {
   readonly numberOfOutputs: uint32;
   readonly channelCountMode: string;
   readonly channelInterpretation: string;
+  readonly context: BaseAudioContext;
   /** @requires true */
   disconnect(): void;
 }
@@ -63,6 +68,7 @@ interface AnalyserNode {
   readonly numberOfOutputs: uint32;
   readonly channelCountMode: string;
   readonly channelInterpretation: string;
+  readonly context: BaseAudioContext;
   /** @requires true */
   disconnect(): void;
 }
@@ -81,6 +87,13 @@ interface PannerNode {
   readonly distanceModel: string;
   readonly channelCountMode: string;
   readonly channelInterpretation: string;
+  readonly positionX: AudioParam;
+  readonly positionY: AudioParam;
+  readonly positionZ: AudioParam;
+  readonly orientationX: AudioParam;
+  readonly orientationY: AudioParam;
+  readonly orientationZ: AudioParam;
+  readonly context: BaseAudioContext;
   /** @requires true */
   disconnect(): void;
 }
@@ -94,6 +107,9 @@ interface AudioBufferSourceNode {
   readonly loop: boolean;
   readonly channelCountMode: string;
   readonly channelInterpretation: string;
+  readonly playbackRate: AudioParam;
+  readonly detune: AudioParam;
+  readonly context: BaseAudioContext;
   /** @requires true */
   disconnect(): void;
 }

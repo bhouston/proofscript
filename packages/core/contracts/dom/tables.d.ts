@@ -46,6 +46,13 @@ interface HTMLTableRowElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly cells: HTMLCollection;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -105,6 +112,12 @@ interface HTMLTableCellElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -157,6 +170,12 @@ interface HTMLTableColElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -211,6 +230,12 @@ interface HTMLOListElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -263,6 +288,12 @@ interface HTMLLIElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;

@@ -60,6 +60,12 @@ interface HTMLImageElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -152,6 +158,13 @@ interface HTMLVideoElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly textTracks: TextTrackList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -242,6 +255,13 @@ interface HTMLMediaElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly textTracks: TextTrackList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -331,6 +351,13 @@ interface HTMLAudioElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly textTracks: TextTrackList;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -418,6 +445,12 @@ interface HTMLTrackElement {
   readonly slot: string;
   readonly nodeName: string;
   readonly baseURI: string;
+  readonly style: CSSStyleDeclaration;
+  readonly classList: DOMTokenList;
+  readonly attributes: NamedNodeMap;
+  readonly part: DOMTokenList;
+  readonly children: HTMLCollection;
+  readonly childNodes: NodeList;
   hasPointerCapture(pointerId: int): boolean;
   /** @requires true */
   hasAttribute(qualifiedName: string): boolean;
@@ -461,6 +494,8 @@ interface VideoPlaybackQuality {
 interface MediaSource {
   readonly duration: float64;
   readonly readyState: string;
+  readonly sourceBuffers: SourceBufferList;
+  readonly activeSourceBuffers: SourceBufferList;
 }
 
 interface SourceBuffer {
@@ -490,6 +525,7 @@ interface BlobEvent {
   readonly composed: boolean;
   readonly isTrusted: boolean;
   readonly type: string;
+  readonly data: Blob;
   /** @requires true */
   preventDefault(): void;
   /** @requires true */

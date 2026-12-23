@@ -31,6 +31,12 @@ interface Window {
   readonly crossOriginIsolated: boolean;
   readonly name: string;
   readonly origin: string;
+  readonly document: Document;
+  readonly location: Location;
+  readonly history: History;
+  readonly navigator: Navigator;
+  readonly screen: Screen;
+  readonly performance: Performance;
   clearTimeout(id: int): void;
   clearInterval(id: int): void;
   cancelAnimationFrame(handle: uint32): void;
@@ -48,6 +54,7 @@ interface Screen {
   readonly availHeight: int;
   readonly colorDepth: uint32;
   readonly pixelDepth: uint32;
+  readonly orientation: ScreenOrientation;
 }
 
 interface Location {
@@ -68,6 +75,7 @@ interface Navigator {
   /** @range Int32.MIN_VALUE Int32.MAX_VALUE */
   readonly maxTouchPoints: int;
   readonly userAgent: string;
+  readonly geolocation: Geolocation;
 }
 
 interface ScreenOrientation {

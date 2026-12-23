@@ -153,6 +153,7 @@ interface Sensor {
 
 - Use `int`, `NonNegativeInteger`, `uint8` or `uint32` for safe integer fields, indexed element results and integer reads. A narrower inclusive `@range min max` must fit the declared type. A plain `number` field or read still needs an explicit range. Use `readonly [index: number]: uint8` for byte elements with a nonnegative `length`, or specify `@elements min max` on the interface.
 - A `readonly` field of type `boolean` or `string` takes no tags. It can have any value of its type.
+- A `readonly` field can hold an object of another contract interface in the same file, in a bundled pack or in a contract file that is loaded earlier. Each path, such as `url.searchParams`, has its own inputs. Two paths or two parameters can hold the same object, and the checker assumes neither that they do nor that they do not.
 - In mixed mode, floating fields can use `float64`, `float32`, `FiniteNumber` or `NormalizedFloat`. The verifier assumes these domains on entry. Annotations never round, wrap or clamp values.
 - A reader also needs a nonnegative `length` field and a method with one
   required numeric offset and a numeric result. Put `@reads width` and any additional range on separate JSDoc lines as in [the Node pack](node/index.d.ts).
@@ -160,8 +161,9 @@ interface Sensor {
   or executable code. Reads with only a range and width are allowed in executable code.
   For exact integer reads, add `@encoding le` or `@encoding be` with a width of 1, 2 or 4
   and the matching signed or unsigned range. DataView uses `@encoding view`.
-  Encoded reads and indexed elements are also available in proof expressions. Forwarding
-  the platform object to another function is unsupported.
+  Encoded reads and indexed elements are also available in proof expressions.
+  A `const` can name a nested object, as in `const nodes = element.childNodes`. Comparing objects,
+  `let` and forwarding an object to another function are unsupported.
 
 ### Specify allowed method arguments
 
@@ -208,7 +210,7 @@ The verifier reports a counterexample when it finds one.
   entry point can have preconditions and early returns.
 - Use mixed mode for calls with both integer and floating types. In pack declarations plain `number` retains safe integer semantics unless a static method uses the legacy `@float64` tag. Mode-dependent `@intrinsic` declarations keep `number`. See the [ES pack](es/index.d.ts) for examples.
 - Calls must preserve every modeled field and byte of every object, including through aliases.
-  Leave out a field that a method in the pack changes, such as `Event.defaultPrevented`.
+  Leave out a field that a method in the pack changes, such as `Event.defaultPrevented`. This includes a field that holds another object.
   Effects outside this model, such as recording GPU commands, are allowed.
   A method's declared return type and postconditions must hold for every
   permitted input. Inconsistent guarantees can invalidate later proofs.

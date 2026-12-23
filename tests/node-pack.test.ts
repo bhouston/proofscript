@@ -223,7 +223,7 @@ test('string fields can have any text', async () => {
   expect(report.diagnostics.map((d) => d.message)).toEqual(Array(2 * texts.length).fill('Postcondition failed'));
 }, 60_000);
 
-test('path methods bound the length of their result', async () => {
+test('path methods bound the length of their result, also through a nested object', async () => {
   const report = await verify(
     [
       fixture(`
@@ -237,12 +237,14 @@ test('path methods bound the length of their result', async () => {
     function whole(p: NodePath, a: string, b: string): boolean ensures result;
     { return p.join(a, b).length > 0 && p.normalize(a).length > 0; }
     function temp(o: NodeOS): string ensures result.length > 0; { return o.tmpdir(); }
+    function clock(p: Process): bigint ensures result >= 0n; { return p.hrtime.bigint(); }
+    function windows(p: NodePath): string ensures result.length > 0; { return p.win32.dirname(p.posix.sep); }
     function size(o: NodeOS): int ensures result <= Number.MAX_SAFE_INTEGER; { return o.hostname().length; }`),
     ],
     pack,
   );
   expect(report).toMatchObject({
-    verified: ['stem', 'parent', 'ext', 'empty', 'whole', 'temp', 'size'],
+    verified: ['stem', 'parent', 'ext', 'empty', 'whole', 'temp', 'clock', 'windows', 'size'],
     diagnostics: [],
   });
 });
@@ -399,6 +401,9 @@ function conforms(type: string, object: unknown) {
     if (sort === 'number')
       expect(Number.isSafeInteger(value) && value >= range!.min && value <= range!.max, label).toBe(true);
   }
+  // process.hrtime is a function with methods.
+  for (const name of lib.objects.keys())
+    expect(['object', 'function'], type + '.' + name).toContain(typeof members[name]);
   for (const [name, spec] of lib.methods)
     for (let offset = 0; offset <= n - spec.width; offset++) {
       const value = methods[name]!(offset) as number;

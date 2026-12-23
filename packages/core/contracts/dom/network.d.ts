@@ -14,6 +14,7 @@ interface URL {
   readonly protocol: string;
   readonly search: string;
   readonly username: string;
+  readonly searchParams: URLSearchParams;
 }
 
 interface URLSearchParams {

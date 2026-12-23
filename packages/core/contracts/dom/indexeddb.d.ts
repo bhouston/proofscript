@@ -1,6 +1,7 @@
 interface IDBDatabase {
   readonly version: NonNegativeInteger;
   readonly name: string;
+  readonly objectStoreNames: DOMStringList;
   /** @requires true */
   close(): void;
 }
