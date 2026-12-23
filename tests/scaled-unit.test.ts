@@ -68,7 +68,7 @@ test.each([
   async (claim, body, input) => {
     const evaluate = new Function('Math', `const result = ${body}; return ${claim};`);
     expect(evaluate({ floor: Math.floor, random: () => input })).toBe(false);
-    const report = await check([fn('wrong', claim, body)], { queryTimeoutMs: 500 });
+    const report = await check([fn('wrong', claim, body)], { queryResourceLimit: 500_000 });
     expect(report.verified).toEqual([]);
     expect(report.diagnostics[0]!.message).toContain('Postcondition failed');
   },

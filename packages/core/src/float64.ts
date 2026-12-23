@@ -1,3 +1,4 @@
+import { limitSolver, resourceLimits } from './solver-limits.js';
 import { Z3_decl_kind as Op, type Expr, type Arith, type Bool, type Context, type FP, type Model } from 'z3-solver';
 import { corners, hull, operations, type Binary64Range } from './bounds.js';
 
@@ -409,7 +410,7 @@ export function unitBounds(ctx: Context, op: 'min' | 'max' | 'select', terms: Fl
 // A guard and its negation can share a costly square root. Treat every
 // non-propositional predicate as an independent Boolean. Unsat of this
 // relaxation proves unsat of the original, but a model proves nothing.
-export async function booleanContradiction(formula: Bool) {
+export async function booleanContradiction(formula: Bool, timeoutMs?: number) {
   const ctx = formula.ctx;
   const cache = new Map<number, Bool>();
   function relax(t: Expr): Bool {
@@ -445,7 +446,7 @@ export async function booleanContradiction(formula: Bool) {
   if (ctx.isTrue(test)) return false;
   const solver = new ctx.Solver();
   try {
-    solver.set('timeout', 100);
+    limitSolver(solver, resourceLimits.boolean, timeoutMs);
     solver.add(test);
     return (await solver.check()) === 'unsat';
   } finally {

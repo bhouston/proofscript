@@ -13,9 +13,7 @@ function write(source: string, extension = 'rts') {
   writeFileSync(file, source);
   return file;
 }
-// A generous budget keeps these quantified proofs stable on a loaded machine.
-const budget = { queryTimeoutMs: 20_000 };
-const check = (source: string, extension = 'rts') => verify([write(source, extension)], budget);
+const check = (source: string, extension = 'rts') => verify([write(source, extension)]);
 const messages = async (source: string, extension = 'rts') =>
   (await check(source, extension)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
@@ -24,8 +22,8 @@ const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,
 const same = (a: number, b: number) => a === b || (a !== a && b !== b);
 
 test('verifies the Map and Set examples and agrees with real collections in Node', async () => {
-  expect(await verify(['examples/stock.js'], budget)).toEqual({ verified: ['stockOrZero'], diagnostics: [] });
-  const report = await compile(['examples/native/inventory.rts'], budget);
+  expect(await verify(['examples/stock.js'])).toEqual({ verified: ['stockOrZero'], diagnostics: [] });
+  const report = await compile(['examples/native/inventory.rts']);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual(['distinct', 'stock', 'stockOrZero']);
   const { distinct, stock, stockOrZero } = await execute(report.outputs[0]!.javascript);
@@ -198,7 +196,7 @@ export function caller(k: string, v: int): int
 test('checked exports reject Map and Set parameters', async () => {
   const report = await compile(
     [write('export function f(m: ReadonlyMap<string, int>, k: string): boolean { return m.has(k); }')],
-    { ...budget, checkedExports: true },
+    { checkedExports: true },
   );
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Checked exports require scalar or readonly array parameters',

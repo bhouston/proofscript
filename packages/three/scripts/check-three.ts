@@ -16,7 +16,6 @@ if (process.argv[2] === '--batch') {
   const report = await verifyWithAssumptions(process.argv.slice(3), {
     isolated: true,
     numericMode: 'float64',
-    queryTimeoutMs: 60000,
   });
   process.stdout.write(JSON.stringify(report));
 } else {

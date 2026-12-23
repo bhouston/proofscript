@@ -51,7 +51,7 @@ TypeScript checks the types of values. It can say that a function takes two numb
 
 About half a second to a second for a small file with simple arithmetic. In a [latency study](https://github.com/bhouston/rattlescript/blob/main/studies/latency/README.md) on an Apple M3, the median full command-line run took 0.50 s for one function and 1.04 s for 17 functions. Rechecking the 17 unchanged functions in a running session took a median of 52 ms.
 
-Floating point, products of several variables and complex string conditions can take much longer. Each solver query has a time limit, 3 seconds by default and 10 in isolated mode. A query that runs out is inconclusive and fails the check. The limit is wall-clock time, so a slow or busy machine can fail to finish a proof that a faster one completes. That is tracked in [#308](https://github.com/bhouston/rattlescript/issues/308).
+Floating point, products of several variables and complex string conditions can take much longer. Each solver query has a [resource limit](api.md#limit-the-solver), which counts solver steps instead of time. A query that reaches it is inconclusive and fails the check, on a slow machine as on a fast one.
 
 ## Does it change my bundle or runtime?
 

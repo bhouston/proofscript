@@ -100,7 +100,7 @@ function Report({ run, source, onLocate }) {
           bug report about your code.
         </p>
       )}
-      {title === 'Inconclusive' && <p>The solver gave up or ran out of time without an answer.</p>}
+      {title === 'Inconclusive' && <p>The solver gave up or reached a limit without an answer.</p>}
       {report.verified.map((name, i) => {
         const summary = summaries[i];
         return (
