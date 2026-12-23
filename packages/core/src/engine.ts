@@ -36,6 +36,8 @@ import {
 } from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
 import { stringLiteral, stringOperation, showString, type StringTerm } from './strings.js';
+import { type Apart, Heap, type FieldMap, type ObjectTerm } from './heap.js';
+import { numericRefinement } from './numeric-refinement.js';
 
 let context: Promise<Context> | undefined;
 let release: (() => Promise<void>) | undefined;
@@ -163,7 +165,8 @@ function display(ctx: Context, model: Model, term: Term | Coll): string {
   return ctx.isIntVal(v) ? v.value().toString() : v.toString();
 }
 
-type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool } | IntegerTerm | StringTerm;
+type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool; apart?: Apart } | IntegerTerm | StringTerm | ObjectTerm;
+type Scalar = Exclude<Term, ObjectTerm>;
 // The current state of an unaliased local array: its length, the cell values
 // and, for safe-integer cells, the sign of zero. It lives in the environment,
 // so branches merge it and loops forget it like any other local.
@@ -208,10 +211,12 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
   // A zero result is -0 exactly when the quotient is negative or -0.
   return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a).xor(signed(b))) };
 }
-type Env = Map<string, Term | Cells | Coll>;
+type Fields = FieldMap<Scalar>;
+// A field map has the key '.' + its name, which no binding has.
+type Env = Map<string, Term | Cells | Coll | Fields>;
 // A dense array value: its length and a pure read for any in-bounds index.
 type ArrayValue = { length: Arith; sort: Sort; read: (index: Arith) => Term };
-type Exit = { path: Bool; result: Term; fields?: Term[]; array?: ArrayValue };
+type Exit = { path: Bool; result: Term; fields?: Term[]; array?: ArrayValue; state?: Env; apart?: readonly string[] };
 /** One successful query recorded by {@link verifyWithEvidence}. */
 export interface GoalEvidence extends Location {
   /** Assumption groups sufficient to rule out a violation. Absent on satisfiability checks. */
@@ -258,8 +263,8 @@ class Unsupported extends Error {
   }
 }
 
-function bool(z: Bool): Term {
-  return { sort: 'boolean', z };
+function bool(z: Bool, pairs?: Apart): Term {
+  return { sort: 'boolean', z, ...(pairs && { apart: pairs }) };
 }
 
 function compareIntegers(op: string, a: Arith, b: Arith) {
@@ -284,6 +289,10 @@ function predicate(term: Term, loc: Location): Bool {
   return term.z;
 }
 
+function apart(term: Term): Apart {
+  return (term.sort === 'boolean' && term.apart) || {};
+}
+
 type Jumps = Record<'break' | 'continue', { path: Bool; env: Env; loc: Location }[]>;
 
 function select<T extends Term | Cells | Coll>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
@@ -294,6 +303,7 @@ function select(
   b: Term | Cells | Coll,
   loc: Location,
 ): Term | Cells | Coll {
+  if (a.sort === 'object' && b.sort === 'object') return { sort: 'object', z: ctx.If(test, a.z, b.z) };
   if (a.sort === 'collection' && b.sort === 'collection' && a.type === b.type) {
     const pick = (x?: SMTArray, y?: SMTArray) => x && y && (ctx.If(test, x, y) as SMTArray);
     return {
@@ -371,6 +381,8 @@ class Execution {
   readonly refuted = new Map<Expr, Loop>();
   /** The goal being checked, for the report when the solver fails. */
   current?: Query;
+  /** The objects that exist at entry, for a method. */
+  private heap?: Heap<Scalar>;
 
   constructor(
     private ctx: Context,
@@ -383,11 +395,61 @@ class Execution {
     private houdini = false,
   ) {}
 
+  private createHeap({ fields, encoding }: NonNullable<Fn['heap']>, first: number) {
+    // Entry values follow the parameters, so that counterexamples can treat them alike.
+    let next = first;
+    return new Heap<Scalar>(
+      {
+        ctx: this.ctx,
+        symbol: (sort) => this.symbol(this.termSort(sort), 'p' + next++) as Scalar,
+        wrap: (sort, z) => (sort === 'boolean' ? bool(z as Bool) : fp.floating(z as FP)) as Scalar,
+        same: (a, b) => {
+          const equal = (a.z as Bool).eq(b.z as Bool);
+          return a.sort === 'number' && b.sort === 'number' ? equal.and(minusZero(a).eq(minusZero(b))) : equal;
+        },
+        select: (test, yes, no) => select<Term>(this.ctx, test, yes, no, { file: '', line: 0, column: 0 }),
+        assume: (assume) => this.queries.push({ assume }),
+        domain: (field, value) => {
+          const facts: Bool[] = [];
+          if (value.sort === 'number') facts.push(safe(value.z));
+          if (value.sort === 'string') facts.push(lengthBound(value));
+          if (field.sort === 'float32') facts.push((value.z as FP).eq(fp.fround(value.z as FP)));
+          const loc = { file: '', line: 0, column: 0 };
+          const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false);
+          if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
+          return facts.length ? this.ctx.And(...facts) : undefined;
+        },
+      },
+      fields,
+      encoding,
+    );
+  }
+
+  // The object of a field access, which must not be null.
+  private object(e: Expr, env: Env, path: Bool): ObjectTerm {
+    const value = this.expr(e, env, path);
+    if (value.sort !== 'object' || !this.heap) throw new Unsupported(e.loc, 'Expected an object');
+    // Only a field that can be null, or a null literal, leads to null.
+    if (this.heap.fields.some((field) => field.nullable))
+      this.queries.push({
+        loc: e.loc,
+        message: 'The object can be null',
+        formula: path.and(this.heap.isNull(value)),
+      });
+    return value;
+  }
+
+  /** Evaluate where the pairs are distinct. */
+  private within<R>(pairs: readonly string[] | undefined, run: () => R) {
+    return this.heap ? this.heap.within(pairs, run) : run();
+  }
+
   private termSort(sort: Sort) {
     return sort === 'float32' ? 'float64' : sort;
   }
 
   private symbol(sort: Term['sort'], name: string): Term {
+    if (sort === 'object') return { sort, z: this.ctx.Const(name, this.ctx.Sort.declare('Object')) };
     if (sort === 'boolean') return bool(this.ctx.Bool.const(name));
     if (sort === 'float64') return fp.floating(this.ctx.Float.const(name, this.ctx.Float.sort64()));
     if (sort === 'string') return { sort, z: this.ctx.String.const(name) };
@@ -717,7 +779,8 @@ class Execution {
             const replace = <T extends Bool | Arith | FP>(t: T) => this.ctx.substitute(t, [index, at]) as T;
             if (body.sort === 'float64') return fp.floating(replace(body.z));
             if (body.sort === 'boolean') return bool(replace(body.z));
-            if (body.sort === 'string') throw new Unsupported(e.loc, 'Arrays of strings are unsupported');
+            if (body.sort === 'string' || body.sort === 'object')
+              throw new Unsupported(e.loc, `Arrays of ${body.sort}s are unsupported`);
             return {
               sort: body.sort,
               z: replace(body.z),
@@ -739,6 +802,8 @@ class Execution {
     const evaluate = (x: Expr) => this.expr(x, env, path);
     const fn = this.functions.find((f) => f.name === e.name);
     if (!fn) throw new Unsupported(loc, 'Unknown function ' + e.name);
+    // A contract does not say which fields a method leaves alone, so only its body can stand for it.
+    if (fn.heap && !fn.expanded) throw new Unsupported(loc, 'Expected the body of ' + e.name);
     // Evaluate all arguments in caller scope before rebinding array names.
     const caller = this.arrays;
     const arrays: typeof caller = new Map();
@@ -768,7 +833,7 @@ class Execution {
         return { result: this.expr(statement.expr, scope, path) };
       }
       if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
-      const { result, output, array } = this.invoke(fn, args, path, loc);
+      const { result, output, array } = this.invoke(fn, args, path, loc, env);
       if (fn.fields) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
         fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
@@ -939,9 +1004,18 @@ class Execution {
       case 'var': {
         this.guard(e, env, path);
         const value = env.get(e.name);
-        if (!value || value.sort === 'cells' || value.sort === 'collection')
+        if (!value || value.sort === 'cells' || value.sort === 'collection' || value.sort === 'field')
           throw new Unsupported(loc, 'Unknown variable ' + e.name);
         return value;
+      }
+      case 'null':
+        if (!this.heap) throw new Unsupported(loc, 'Expected a method');
+        return this.heap.null;
+      case 'field': {
+        const object = this.object(e.object, env, path);
+        const map = e.entry ? this.heap!.entry.get(e.field) : (env.get('.' + e.field) as Fields | undefined);
+        if (!map) throw new Unsupported(loc, 'Unknown field ' + e.field);
+        return map.read(object);
       }
       case 'length':
       case 'index': {
@@ -989,7 +1063,10 @@ class Execution {
       }
       case 'unary': {
         const v = evaluate(e.operand);
-        if (e.op === '!') return bool(predicate(v, loc).not());
+        if (e.op === '!') {
+          const { yes, no, exact } = apart(v);
+          return bool(predicate(v, loc).not(), (yes || no) && { yes: no, no: yes, exact });
+        }
         if (v.sort === 'float64') {
           if (e.op === '-') return fp.floating(v.z.neg());
           throw new Unsupported(loc, 'Expected numeric negation');
@@ -1010,7 +1087,10 @@ class Execution {
         }
         if (e.op === '&&' || e.op === '||') {
           const left = predicate(a, loc);
-          let right = predicate(evaluate(e.right, path.and(e.op === '&&' ? left : left.not())), loc);
+          const side = e.op === '&&' ? 'yes' : 'no';
+          const known = apart(a)[side];
+          const other = this.within(known, () => evaluate(e.right, path.and(e.op === '&&' ? left : left.not())));
+          let right = predicate(other, loc);
           // In a guarded property (t !== 0 || ...), the second operand can
           // use the known value of t. Keep the original guard on all paths.
           const guard = e.left;
@@ -1019,7 +1099,8 @@ class Execution {
             const value = floatingLiteral(guard.right);
             if (term?.sort === 'float64' && (value === 0 || value === 1)) right = fp.specialize(right, term.z, value);
           }
-          return bool(e.op === '&&' ? left.and(right) : left.or(right));
+          const both = [...(known ?? []), ...(apart(other)[side] ?? [])];
+          return bool(e.op === '&&' ? left.and(right) : left.or(right), both.length ? { [side]: both } : undefined);
         }
         const b = evaluate(e.right);
         if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
@@ -1129,10 +1210,16 @@ class Execution {
           if (result) return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b) };
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
+        if (a.sort === 'object' && b.sort === 'object' && this.heap) {
+          const pairs = [this.heap.pair(a, b)];
+          if (e.op === '===') return bool(a.z.eq(b.z), { no: pairs, exact: true });
+          if (e.op === '!==') return bool(a.z.neq(b.z), { yes: pairs, exact: true });
+        }
         if (e.op === '===') return bool(a.z.eq(b.z));
         if (e.op === '!==') return bool(a.z.neq(b.z));
         if (a.sort === 'boolean' || b.sort === 'boolean' || a.sort === 'string' || b.sort === 'string')
           throw new Unsupported(loc, 'Expected integers');
+        if (a.sort === 'object' || b.sort === 'object') throw new Unsupported(loc, 'Objects support only === and !==');
         const comparison = compareIntegers(e.op, a.z, b.z);
         if (comparison) return bool(comparison);
         switch (e.op) {
@@ -1218,8 +1305,11 @@ class Execution {
         }
       }
       case 'conditional': {
-        const test = predicate(evaluate(e.test), loc);
-        return select(this.ctx, test, evaluate(e.yes, path.and(test)), evaluate(e.else, path.and(test.not())), loc);
+        const value = evaluate(e.test);
+        const test = predicate(value, loc);
+        const yes = this.within(apart(value).yes, () => evaluate(e.yes, path.and(test)));
+        const no = this.within(apart(value).no, () => evaluate(e.else, path.and(test.not())));
+        return select(this.ctx, test, yes, no, loc);
       }
       case 'binding': {
         const value = evaluate(e.value);
@@ -1276,7 +1366,10 @@ class Execution {
             if (budget === undefined) throw new Unsupported(loc, 'Expected literal error budget');
             return bool(fp.withinError(e.method, args, budget));
           }
-          if (e.method === 'sqrt') return fp.sqrt(terms[0]);
+          if (e.method === 'sqrt') {
+            if (this.heap) this.hasExpensiveMath = true;
+            return fp.sqrt(terms[0]);
+          }
           if (fp.trigArity(e.method)) {
             this.fresh++;
             return fp.trig(this.ctx, e.method, args);
@@ -1557,7 +1650,7 @@ class Execution {
     visit(body);
     for (const name of modified) {
       const old = env.get(name);
-      if (!old) continue;
+      if (!old || old.sort === 'field') continue;
       const symbol = 'loop' + this.fresh++;
       if (old.sort === 'collection') {
         const { coll, facts } = this.freshCollection(old.type, symbol);
@@ -1592,7 +1685,7 @@ class Execution {
     const condition = predicate(this.expr(test, env, path), test.loc);
     const running = path.and(condition);
     const before = this.expr(decreases, env, running);
-    if (before.sort === 'boolean' || before.sort === 'float64' || before.sort === 'string')
+    if (before.sort !== 'number' && before.sort !== 'bigint')
       throw new Unsupported(decreases.loc, 'Expected integer loop measure');
     this.queries.push({
       loc: decreases.loc,
@@ -1636,7 +1729,7 @@ class Execution {
     for (const jump of jumps.break) {
       for (const [name, value] of env) {
         const taken = jump.env.get(name)!;
-        if (taken !== value) env.set(name, select(this.ctx, jump.path, taken, value, jump.loc));
+        if (taken !== value) env.set(name, select(this.ctx, jump.path, taken as Term, value as Term, jump.loc));
       }
       exit = exit.or(jump.path);
     }
@@ -1649,20 +1742,39 @@ class Execution {
     const env = new Map(parent);
     for (const stmt of body) {
       if (stmt.kind === 'if') {
-        const test = predicate(this.expr(stmt.test, env, path), stmt.loc);
+        const value = this.expr(stmt.test, env, path);
+        const test = predicate(value, stmt.loc);
+        const sides = apart(value);
         const left = new Map(env),
           right = new Map(env);
-        const yes = this.block(stmt.yes, left, path.and(test), exits);
-        const no = this.block(stmt.else, right, path.and(test.not()), exits);
+        const yes = this.within(sides.yes, () => this.block(stmt.yes, left, path.and(test), exits));
+        const no = this.within(sides.no, () => this.block(stmt.else, right, path.and(test.not()), exits));
         for (const name of env.keys()) {
           const a = left.get(name)!,
             b = right.get(name)!;
-          if (a !== b) env.set(name, select(this.ctx, test, a, b, stmt.loc));
+          if (a === b) continue;
+          if (a.sort === 'field' && b.sort === 'field') {
+            const { sort } = this.heap!.fields.find((field) => '.' + field.name === name)!;
+            env.set(name, this.heap!.merge(test, a, b, sort, sides));
+          } else env.set(name, select(this.ctx, test, a as Term, b as Term, stmt.loc));
         }
         path = yes.or(no);
         continue;
       }
+      if (stmt.kind === 'write') {
+        const object = this.object(stmt.object, env, path);
+        const key = '.' + stmt.field;
+        const value = this.expr(stmt.value, env, path);
+        // Evaluating the value can call a method that writes this field.
+        const map = env.get(key);
+        const field = this.heap!.fields.find(({ name }) => name === stmt.field);
+        if (map?.sort !== 'field' || value.sort !== this.termSort(field!.sort))
+          throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
+        env.set(key, this.heap!.write(map, object, value));
+        continue;
+      }
       if (stmt.kind === 'while') {
+        if (this.heap) throw new Unsupported(stmt.loc, 'Loops in methods are unsupported');
         path = this.loop(stmt, env, path, exits);
         continue;
       }
@@ -1695,7 +1807,12 @@ class Execution {
       const value = this.expr(stmt.expr, env, path);
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
-        exits.push({ path, result: value, fields: stmt.fields?.map((x) => this.expr(x, env, path)) });
+        exits.push({
+          path,
+          result: value,
+          fields: stmt.fields?.map((x) => this.expr(x, env, path)),
+          ...(this.heap && { state: env, apart: this.heap.known }),
+        });
         return this.ctx.Bool.val(false);
       }
       if ('name' in stmt) {
@@ -1717,14 +1834,15 @@ class Execution {
 
   private preconditions(fn: Pick<Fn, 'name' | 'requires'>, env: Env, path: Bool, call?: Location) {
     for (const e of fn.requires) {
-      const test = predicate(this.expr(e, env, path), e.loc);
+      const value = this.expr(e, env, path);
+      const test = predicate(value, e.loc);
       if (call) {
         this.queries.push({
           loc: call,
           message: 'Precondition failed calling ' + fn.name,
           formula: path.and(test.not()),
         });
-      }
+      } else this.heap?.separate(apart(value).yes);
       path = path.and(test);
     }
     return path;
@@ -1807,6 +1925,7 @@ class Execution {
     args: (Term | Coll)[],
     path: Bool,
     call?: Location,
+    caller?: Env,
   ): { result: Term; output: Term[]; array?: ArrayValue } {
     const output: Term[] = [];
     let array: ArrayValue | undefined;
@@ -1831,6 +1950,10 @@ class Execution {
         throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
+    for (const field of this.heap?.fields ?? []) {
+      const key = '.' + field.name;
+      env.set(key, caller?.get(key) ?? this.heap!.entry.get(field.name)!);
+    }
     path = this.preconditions(fn, env, path, call);
     if (!call && fn.requires.length) {
       this.queries.push({
@@ -1845,7 +1968,7 @@ class Execution {
     const summary = call && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline;
     if (fn.decreases && (previous || !summary)) {
       const rank = this.expr(fn.decreases, env, path);
-      if (rank.sort === 'boolean' || rank.sort === 'float64' || rank.sort === 'string')
+      if (rank.sort !== 'number' && rank.sort !== 'bigint')
         throw new Unsupported(fn.decreases.loc, 'Expected integer recursion measure');
       this.queries.push({
         loc: fn.decreases.loc,
@@ -1933,6 +2056,15 @@ class Execution {
         };
       }
     }
+    // A caller goes on with the fields that the taken return left.
+    if (caller)
+      for (const { name, sort } of this.heap?.fields ?? []) {
+        const [first, ...rest] = exits.map((exit) => [exit, exit.state!.get('.' + name) as Fields] as const);
+        let map = first![1];
+        for (const [{ path: taken, apart: yes }, other] of rest)
+          if (other !== map) map = this.heap!.merge(taken, other, map, sort, { yes });
+        caller.set('.' + name, map);
+      }
     path = this.ctx.Or(...exits.map((exit) => exit.path));
     for (const post of fn.ensures) {
       const scope = postScope(post.result, result);
@@ -1946,11 +2078,16 @@ class Execution {
       // Keep expensive floating-point arithmetic on its own return path.
       // A guard proving an endpoint result should not need to solve a division
       // on another path. Calls still receive the merged result above.
-      const cases = result.sort === 'float64' ? exits : [{ path, result }];
+      // The same holds for the fields that each return path leaves.
+      const cases: Exit[] = result.sort === 'float64' || this.heap ? exits : [{ path, result }];
       for (const exit of cases) {
+        // The fields that this return leaves, and the snapshots at the start of the body.
+        for (const [name, value] of exit.state ?? [])
+          if (name.startsWith('.') || !scope.has(name)) scope.set(name, value);
         scope.set(post.result, exit.result);
         const known = this.equalities.length;
-        const test = predicate(this.expr(post.expr, scope, exit.path), post.expr.loc);
+        const value = this.within(exit.apart, () => this.expr(post.expr, scope, exit.path));
+        const test = predicate(value, post.expr.loc);
         this.queries.push({
           loc: post.expr.loc,
           message: post.refinement ? 'Return type invariant failed: ' + post.refinement : 'Postcondition failed',
@@ -2003,6 +2140,8 @@ class Execution {
     const text = (await this.ctx.simplify(this.ctx.substitute(violation, ...domainFree))).sexpr();
     return fn.params.flatMap(({ name, sort, range }, i) =>
       isCollection(sort) ||
+      sort === 'object' ||
+      (this.heap && name.startsWith('alias.')) ||
       this.arrays.has(name) ||
       (range && range.min === range.max) ||
       new RegExp('\\bp' + i + '(?!\\d)').test(text)
@@ -2029,6 +2168,20 @@ class Execution {
     return `This failure needs an input that is ${special}. ${advice}`;
   }
 
+  // Entry values and possible aliases take part in models like parameters.
+  private showHeap(fn: Fn, args: (Term | Coll)[]): Fn {
+    const { inputs, objects } = this.heap!;
+    const params = [...fn.params];
+    const show = (name: string, sort: Sort, value: Term) => {
+      params.push({ name, sort });
+      args.push(value);
+    };
+    for (const { name, value } of inputs) show(name, value.sort, value);
+    for (const [i, a] of objects.entries())
+      for (const b of objects.slice(i + 1)) show(`alias.${a.name}.${b.name}`, 'boolean', bool(a.value.z.eq(b.value.z)));
+    return { ...fn, params };
+  }
+
   async check(fn: Fn, goals?: GoalEvidence[], tape?: ProofTape): Promise<Diagnostic | undefined> {
     let path = this.ctx.Bool.val(true);
     // What the type alone says about each parameter.
@@ -2037,8 +2190,10 @@ class Execution {
       domains.push(domain);
       path = path.and(domain);
     };
+    if (fn.heap) this.heap = this.createHeap(fn.heap, fn.params.length);
     const args = fn.params.map(({ name, sort, range }, i): Term | Coll => {
       const symbol = 'p' + i;
+      if (sort === 'object' && this.heap) return this.heap.object(name);
       if (isCollection(sort)) {
         const { coll, facts } = this.freshCollection(sort, symbol);
         path = path.and(facts);
@@ -2074,6 +2229,7 @@ class Execution {
       return term;
     });
     this.invoke(fn, args, path);
+    if (this.heap) fn = this.showHeap(fn, args);
 
     const { requireCertificates } = this.options;
     const assumptions: Assumption[] = [];
@@ -2290,9 +2446,12 @@ class Execution {
         }
         if (found) {
           const describe = (model: Model) => {
+            // Objects are different unless a line says otherwise.
+            const distinct = (name: string, i: number) =>
+              !!this.heap && name.startsWith('alias.') && !this.ctx.isTrue(model.eval(args[i]!.z as Bool, true));
             const counterexample = Object.fromEntries(
               fn.params.flatMap(({ name, sort, range }, i) =>
-                range && range.min === range.max
+                sort === 'object' || (range && range.min === range.max) || distinct(name, i)
                   ? []
                   : [
                       [
@@ -2327,7 +2486,8 @@ class Execution {
               if (field.payload && counterexample['$result.ok'] === 'false') return;
               counterexample['$result.' + field.name] = display(this.ctx, model, value);
             });
-            if (q.result) {
+            // Identities say which object a method returns.
+            if (q.result && q.result.sort !== 'object') {
               let key = '$result';
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
               counterexample[key] = display(this.ctx, model, q.result);
@@ -2517,6 +2677,9 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
       case 'index':
         expr(e.index);
         break;
+      case 'field':
+        expr(e.object);
+        break;
     }
   }
   function stmt(s: Stmt) {
@@ -2529,6 +2692,9 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
       expr(s.test);
       s.yes.forEach(stmt);
       s.else.forEach(stmt);
+    } else if (s.kind === 'write') {
+      expr(s.object);
+      expr(s.value);
     } else if (s.kind === 'external') expr(s);
     else if (s.kind !== 'break' && s.kind !== 'continue') {
       expr(s.expr);
@@ -2672,7 +2838,7 @@ async function solveAlone(
       const goals = new Map<string, GoalEvidence[]>();
       const check = async () => {
         for (const fn of members) {
-          if (fn.trusted) return;
+          if (fn.trusted || fn.expanded) return;
           const items: GoalEvidence[] | undefined = evidence && [];
           const diagnostic = await prove(fn, items);
           if (diagnostic) return diagnostic;
@@ -2690,7 +2856,7 @@ async function solveAlone(
       if (proof) proofs.set(members, proof);
       verified.add(members);
       for (const [name, items] of goals) evidence!.set(name, items);
-      report.verified.push(...members.filter((fn) => !fn.trusted).map((fn) => fn.name));
+      report.verified.push(...members.filter((fn) => !fn.trusted && !fn.expanded).map((fn) => fn.name));
     } catch (error) {
       if (!(error instanceof Unsupported)) throw error;
       report.diagnostics.push({ ...error.loc, message: error.message });

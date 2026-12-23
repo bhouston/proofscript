@@ -2,7 +2,8 @@ import type { ExternalMethod } from './external.js';
 import type { Range, ReadMethod } from './library.js';
 // 'number' is the original exact safe-integer sort. Float32 values
 // are represented by binary64 terms constrained to the binary32 subset.
-export type Sort = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string';
+// 'object' is a reference or null. Only the method prototype in method-lowering.ts produces it.
+export type Sort = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string' | 'object';
 export type StringMethod =
   | 'length'
   | 'index'
@@ -148,12 +149,16 @@ export type Expr = { loc: Location } & (
   // its mutation statements.
   | { kind: 'collection'; sort: CollectionSort }
   | { kind: 'update'; name: string; method: 'set' | 'add' | 'delete' | 'clear'; key?: Expr; value?: Expr }
+  | { kind: 'null' }
+  // The value of a data field now, or at entry for a read inside old(...).
+  | { kind: 'field'; object: Expr; field: string; entry?: boolean }
 );
 export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
 export type Stmt = { loc: Location } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'lemma'; expr: Expr }
+  | { kind: 'write'; object: Expr; field: string; value: Expr }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
       kind: 'while';
@@ -178,6 +183,20 @@ export interface Field {
   refinement?: string;
   payload?: boolean;
 }
+/**
+ * A data field that a method or its callees use. Objects of different classes can be one object, so
+ * a name has one sort and one declared type in all of them.
+ */
+export interface HeapField {
+  name: string;
+  sort: Sort;
+  /** A numeric type such as uint8 that every value has at entry. */
+  refinement?: string;
+  /** Whether a reference can be null. */
+  nullable?: boolean;
+}
+/** 'scalars' gives each entry value a symbol. 'arrays' has one SMT array for each field. */
+export type Encoding = 'scalars' | 'selects' | 'arrays';
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
 export type Shape = { name: string; sort: Sort | Shape; refinement?: string }[];
@@ -203,6 +222,10 @@ export interface Fn {
   growthObligation?: Location;
   spec?: boolean;
   lemma?: boolean;
+  // The fields of the objects that a method uses, shared with its callees.
+  heap?: { fields: HeapField[]; encoding: Encoding };
+  // A method that is only a callee. Each call runs its body, and it has no proof of its own.
+  expanded?: boolean;
   // Declared by a library. Calls assume its contract, and the empty body is never checked.
   trusted?: boolean;
   loc: Location;
