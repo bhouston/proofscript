@@ -98,7 +98,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
   | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod; guard?: Guard }
-  // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division.
+  // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division, or
+  // of a constant initialized with one.
   | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }

@@ -12,6 +12,8 @@ export interface FloatTerm {
   nanCondition?: Bool;
   finiteCondition?: Bool;
   integer?: IntegerTerm;
+  /** The operands of a division of two safe integers. */
+  quotient?: { dividend: IntegerTerm; divisor: IntegerTerm };
   /** The exact value base * 2^exponent of a scaled safe integer. */
   scaled?: { base: IntegerTerm; exponent: number };
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
