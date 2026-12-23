@@ -229,6 +229,63 @@ test('methods read and write declared boolean fields', async () => {
   expect((await failure(text.replace('= other.reversedDepthBuffer', '= other.version')))?.message).toMatch(/^TS2322/);
 });
 
+test('a declared boolean field has one type on every object that may be an alias', async () => {
+  const text = `class Other { constructor() { this.needsUpdate = 2; this.count = 0; } }
+class Attr {
+  constructor() {
+    /** @type {boolean} */
+    this.needsUpdate = false;
+    this.count = 0;
+  }
+  /** @param {Attr} source
+   * @param {Attr} third
+   * @returns {Attr}
+   * @ensures result === this
+   * @ensures this.needsUpdate === old(this.needsUpdate)
+   * @ensures this !== third || this.needsUpdate === third.needsUpdate
+   * @ensures Object.is(this.count, old(source.count))
+   */
+  copy(source, third) { this.count = source.count; return this; }
+  /** @param {Attr} a
+   * @returns {Attr}
+   * @ensures a.needsUpdate === old(a.needsUpdate)
+   * @ensures Object.is(a.count, old(a.count))
+   */
+  self(a) { return a.copy(a, a); }
+  /** @param {Attr} source
+   * @returns {Attr}
+   * @ensures this === source || source.needsUpdate === old(source.needsUpdate)
+   */
+  mark(source) { this.needsUpdate = true; return this; }
+}`;
+  expect(await check(text)).toEqual({ verified: ['Attr.copy', 'Attr.self', 'Attr.mark'], diagnostics: [] });
+  for (const [from, to] of [
+    ['this.needsUpdate === old(this', 'this.needsUpdate !== old(this'],
+    ['this !== third || this.needsUpdate ===', 'this !== third || this.needsUpdate !=='],
+    ['a.needsUpdate === old(a', 'a.needsUpdate !== old(a'],
+    ['this === source || ', ''],
+  ] as const) {
+    expect(text).toContain(from);
+    expect((await failure(text.replace(from, to)))?.message).toBe('Postcondition failed');
+  }
+  // Another class may hold a number in an undeclared field of the same name.
+  const peek = (clause: string, body: string) =>
+    text.replace(
+      '/** @param {Attr} a\n',
+      `/** @param {Other} other
+   * @returns {number}
+   * @ensures ${clause} */
+  peek(other) { ${body} return this.needsUpdate ? other.needsUpdate : 0; }
+  $&`,
+    );
+  expect((await check(peek('result === 0 || Object.is(result, other.needsUpdate)', ''))).verified).toContain(
+    'Attr.peek',
+  );
+  expect((await failure(peek('result === 0 || result === 1', '')))?.message).toBe('Postcondition failed');
+  // With a write, the two may be aliases, and their fields cannot agree.
+  expect((await failure(peek('true', 'this.count = 1;')))?.message).toMatch(/^TS2367 /);
+});
+
 // Reduced from InterleavedBufferAttribute.count and BatchedMesh.instanceCount in Three.js.
 const nested = `class Buffer {
   constructor(count) {
