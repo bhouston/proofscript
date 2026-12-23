@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
@@ -15,8 +16,8 @@ function check(source: string) {
   return verify([file], { numericMode: 'mixed', compilerOptions: dom });
 }
 
-const packFiles = ['webgl', 'webgl-extensions', 'webgpu'].map(
-  (name) => new URL(`../packages/core/contracts/dom/${name}.d.ts`, import.meta.url).pathname,
+const packFiles = ['webgl', 'webgl-extensions', 'webgpu'].map((name) =>
+  fileURLToPath(new URL(`../packages/core/contracts/dom/${name}.d.ts`, import.meta.url)),
 );
 const interfaces = new Map<string, ts.InterfaceDeclaration>();
 for (const file of packFiles) {

@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -73,7 +73,7 @@ test('nested records pass through and imported interfaces resolve', async () => 
   );
   const point = join(dir, `case${count - 1}.ts`);
   const source = `import type { int } from '@rattlescript/core';
-import type { Point } from './${point.split('/').at(-1)!.replace('.ts', '.js')}';
+import type { Point } from './${basename(point).replace('.ts', '.js')}';
 type Box = { readonly min: Point; readonly max: Point };
 function width(b: Box): int {
   requires(0 <= b.min.x && b.min.x <= b.max.x && b.max.x <= 100);

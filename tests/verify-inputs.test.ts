@@ -13,6 +13,7 @@ import {
   replayLinearProof,
 } from '../packages/core/src/verify.js';
 
+const tsPath = (path: string) => (process.platform === 'win32' ? path.replaceAll('\\', '/') : path);
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-inputs-'));
 afterAll(() => rmSync(dir, { force: true, recursive: true }));
 
@@ -38,7 +39,7 @@ test('distinguishes missing declaration files from syntax errors in declarations
   const problem = async () => (await verify([source, pack])).diagnostics;
   expect(await problem()).toMatchObject([{ file: pack, message: 'Cannot read input file' }]);
   writeFileSync(pack, 'interface Invalid {');
-  expect(await problem()).toMatchObject([{ file: pack, message: "TS1005 '}' expected." }]);
+  expect(await problem()).toMatchObject([{ file: tsPath(pack), message: "TS1005 '}' expected." }]);
 });
 
 test('deduplicates input paths and reports errors against each root', async () => {
@@ -71,7 +72,7 @@ test('keeps TypeScript evidence at the original contract location', async () => 
   const report = await verifyWithEvidence([path]);
   expect(report.diagnostics).toEqual([]);
   expect(report.evidence[0].goals).toContainEqual(
-    expect.objectContaining({ file: path, line: 3, violation: 'Postcondition failed' }),
+    expect.objectContaining({ file: tsPath(path), line: 3, violation: 'Postcondition failed' }),
   );
 });
 
