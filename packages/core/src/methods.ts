@@ -907,7 +907,8 @@ export class Methods {
 
   // Both names denote the same declaration, or the same undeclared host type.
   sameType(a: ClassRef, b: ClassRef) {
-    return a.name === b.name && this.classDeclaration(a) === this.classDeclaration(b);
+    const cls = this.classDeclaration(a);
+    return cls === this.classDeclaration(b) && (!!cls || a.name === b.name);
   }
 
   // A field holds null or undefined only if its declaration says so.
@@ -971,11 +972,35 @@ export class Methods {
     return !!value && ts.isArrayLiteralExpression(value);
   }
 
+  // The declared type of a field. It holds for every class derived from the one
+  // that declares it, also where a derived class assigns the field without a type.
   fieldTypeNode(type: ClassRef, key: string): ts.TypeNode | undefined {
     const cls = this.classDeclaration(type);
     if (!cls) return;
+    const own = this.ownTypeNode(cls, key);
+    const base = this.base(cls);
+    const inherited = base && this.fieldTypeNode(base, key);
+    if (own && inherited && !this.sameDeclaredType(own, inherited))
+      throw new Error(
+        `Field ${key} is declared as ${own.getText()} in ${type.name} and as ${inherited.getText()} in a base class. ` +
+          'Declare one type',
+      );
+    return own ?? inherited;
+  }
+
+  private sameDeclaredType(a: ts.TypeNode, b: ts.TypeNode) {
+    const [x, y] = [namedType(a), namedType(b)];
+    if (x && y && !x.element && !x.generic && !y.element && !y.generic) return this.sameType(x, y);
+    const spelling = (type: ts.TypeNode) => type.getText().replaceAll(/\s/g, '').replaceAll('"', "'");
+    return spelling(a) === spelling(b);
+  }
+
+  private ownTypeNode(cls: ts.ClassDeclaration, key: string): ts.TypeNode | undefined {
     for (const m of cls.members) {
-      if (ts.isPropertyDeclaration(m) && !isStaticMember(m) && memberKey(m.name) === key) return declaredType(m);
+      if (ts.isPropertyDeclaration(m) && !isStaticMember(m) && memberKey(m.name) === key) {
+        const type = declaredType(m);
+        if (type) return type;
+      }
       if (!ts.isConstructorDeclaration(m)) continue;
       for (const s of m.body?.statements ?? []) {
         if (
@@ -1009,12 +1034,10 @@ export class Methods {
         }
         if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression) || !isOwnField(s.expression.left, key))
           continue;
-        return declaredType(s);
+        const type = declaredType(s);
+        if (type) return type;
       }
     }
-    // An inherited field keeps the type its base class declares.
-    const base = this.base(cls);
-    return base && this.fieldTypeNode(base, key);
   }
 }
 

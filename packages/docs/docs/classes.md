@@ -286,6 +286,7 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 - A method, getter or setter whose name is written anywhere in the module. Examples are `this.total = () => 2` in a constructor, `Cart.prototype.total = ...`, `Object.defineProperty` and `Object.assign`. A module checked with `--isolated` that uses `Object`, `Reflect`, `Math`, `Number` or `globalThis` indirectly, as in `const M = Math`, is rejected as a whole. `this.total = this.total.bind(this)` is allowed.
 - A write whose property name is known only at run time, such as `this[key] = value`. It could replace any method, so no method of a class in that file, or of a subclass, is checked. The write is accepted if the key is certainly a number, or if the object is certainly a literal, an array or another built-in. Declaring types such as `@param {number} index` or `@param {Array<number>} list` helps.
 - A method, getter or field that a subclass in the same file overrides.
+- A field that a class and its base class declare with different types. A field keeps the type that its base class declares, also when a subclass assigns it without a type.
 - A base class that cannot be resolved, such as a mixin call. Export the base class from the module that declares it, since re-exports are not followed.
 - A function or class that is assigned or declared a second time.
 - A local, parameter or import that has the name of a JavaScript built-in, such as `String` or `Map`, and any assignment to a member of a built-in.
