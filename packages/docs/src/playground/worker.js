@@ -16,6 +16,7 @@ ts.setSys({
   getDirectories: () => [],
   readDirectory: () => [],
   resolvePath: (path) => resolve(path),
+  realpath: (path) => path,
   getCurrentDirectory: () => '/',
   getExecutingFilePath: () => '/typescript/typescript.js',
 });
