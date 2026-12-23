@@ -1,0 +1,481 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+// Each body runs as a top-level function and as a class method, under a true
+// contract and a false one. `gap` is part of the message that rejects the
+// method today. A gap that closes fails the test, so the list only shrinks.
+interface Row {
+  name: string;
+  /** JSDoc types by parameter. A key can carry a default, as in `step = 1`. */
+  params: Record<string, string>;
+  returns: string;
+  requires?: string;
+  ensures: string;
+  /** A postcondition that `body` breaks. */
+  wrong: string;
+  body: string;
+  /** Declarations above the function or class. */
+  before?: string;
+  gap?: string;
+}
+interface MethodRow extends Row {
+  /** The class invariant and fields. */
+  invariant?: string;
+  fields: string;
+}
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-parity-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+async function check(source: string) {
+  const file = join(dir, `case${count++}.js`);
+  writeFileSync(file, `import { decreases, invariant } from '@rattlescript/core';\n${source}`);
+  const { verified, diagnostics } = await verify([file]);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+function declaration(prefix: string, row: Row, ensures: string) {
+  const params = Object.entries(row.params).map(([key, type]) => `@param {${type}} ${key.split(' ')[0]}`);
+  const requires = row.requires ? [`@requires ${row.requires}`] : [];
+  const tags = [...params, `@returns {${row.returns}}`, ...requires, `@ensures ${ensures}`];
+  return `/**\n * ${tags.join('\n * ')}\n */\n${prefix}f(${Object.keys(row.params).join(', ')}) {\n${row.body}\n}`;
+}
+const asFunction = (row: Row, ensures: string) =>
+  check(`${row.before ?? ''}\n${declaration('export function ', row, ensures)}`);
+const asMethod = (row: Row & Partial<MethodRow>, ensures: string) =>
+  check(`${row.before ?? ''}
+${row.invariant ? `/** @invariant ${row.invariant} */` : ''}
+export class C {
+${row.fields ?? ''}
+${declaration('', row, ensures)}
+}`);
+
+async function checkMethod(row: Row) {
+  const right = await asMethod(row, row.ensures);
+  const wrong = await asMethod(row, row.wrong);
+  expect(wrong.verified, 'false proof: the method verified a wrong contract').not.toContain('C.f');
+  expect(wrong.messages).not.toEqual([]);
+  if (row.gap === undefined) {
+    expect(right.messages).toEqual([]);
+    expect(right.verified).toContain('C.f');
+    expect(wrong.messages.join('\n')).toContain('Postcondition failed');
+  } else {
+    expect(right.verified, `The method verifies now. Remove the gap from "${row.name}" in the table.`).not.toContain(
+      'C.f',
+    );
+    expect(right.messages.join('\n')).toContain(row.gap);
+  }
+}
+
+const rows: Row[] = [
+  {
+    name: 'number arithmetic',
+    params: { x: 'number' },
+    returns: 'number',
+    requires: '0 <= x && x <= 100',
+    ensures: 'result >= 1',
+    wrong: 'result >= 2',
+    body: 'return x * 2 + 1;',
+  },
+  {
+    name: 'int arithmetic',
+    params: { a: 'int', b: 'int' },
+    returns: 'int',
+    requires: '0 <= a && a <= 100 && 0 <= b && b <= 100',
+    ensures: 'result === b + 3 * a',
+    wrong: 'result === b + 2 * a',
+    body: 'return a * 3 + b;',
+  },
+  {
+    name: 'let and const locals',
+    params: { a: 'int' },
+    returns: 'int',
+    requires: '0 <= a && a <= 100',
+    ensures: 'result === 2 * a + 1',
+    wrong: 'result === 2 * a',
+    body: 'const twice = a + a; let r = twice; r += 1; return r;',
+  },
+  {
+    name: 'if and else',
+    params: { a: 'int', b: 'int' },
+    returns: 'int',
+    ensures: 'result >= a && result >= b',
+    wrong: 'result > a',
+    body: 'let r = 0; if (a > b) { r = a; } else { r = b; } return r;',
+  },
+  {
+    name: 'early return',
+    params: { a: 'int' },
+    returns: 'int',
+    ensures: 'result >= 0',
+    wrong: 'result > 0',
+    body: 'if (a < 0) return 0; return a;',
+  },
+  {
+    name: 'conditional expression',
+    params: { a: 'int' },
+    returns: 'int',
+    ensures: 'result >= 0',
+    wrong: 'result > 0',
+    body: 'return a < 0 ? -a : a;',
+  },
+  {
+    name: 'Math functions',
+    params: { a: 'int' },
+    returns: 'int',
+    ensures: '0 <= result && result <= 10',
+    wrong: '0 < result',
+    body: 'return Math.min(10, Math.max(0, Math.abs(a)));',
+  },
+  {
+    name: 'Math.floor of a quotient',
+    params: { a: 'int' },
+    returns: 'int',
+    requires: 'a >= 0',
+    ensures: '2 * result <= a',
+    wrong: '2 * result < a',
+    body: 'return Math.floor(a / 2);',
+  },
+  {
+    name: 'counted for with a written invariant',
+    gap: 'Expected a fixed loop bound or bounded receiver field',
+    params: { n: 'int' },
+    returns: 'int',
+    requires: '0 <= n && n <= 100',
+    ensures: 'result === 2 * n',
+    wrong: 'result === n',
+    body: 'let r = 0; for (let i = 0; i < n; i++) { invariant(0 <= i && i <= n && r === 2 * i); r += 2; } return r;',
+  },
+  {
+    name: 'counted for with an inferred invariant',
+    params: { n: 'int' },
+    returns: 'int',
+    requires: '0 <= n && n <= 100',
+    ensures: 'result >= 0',
+    wrong: 'result > 0',
+    body: 'let r = 0; for (let i = 0; i < n; i++) { r += 2; } return r;',
+  },
+  {
+    name: 'while',
+    gap: 'Expected a straight-line method body',
+    params: { n: 'int' },
+    returns: 'int',
+    requires: '0 <= n && n <= 100',
+    ensures: 'result === n',
+    wrong: 'result < n',
+    body: 'let i = 0; while (i < n) { invariant(0 <= i && i <= n); decreases(n - i); i++; } return i;',
+  },
+  {
+    name: 'for...of over an array',
+    gap: 'Expected a straight-line method body',
+    params: { xs: 'readonly bigint[]' },
+    returns: 'bigint',
+    ensures: 'result >= 0n',
+    wrong: 'result > 0n',
+    body: 'let r = 0n; for (const x of xs) { invariant(r >= 0n); if (x > 0n) r += x; } return r;',
+  },
+  {
+    name: 'break',
+    gap: 'Expected a fixed loop bound or bounded receiver field',
+    params: { xs: 'readonly int[]' },
+    returns: 'int',
+    ensures: 'result === -1 || xs[result] === 0',
+    wrong: 'result === -1 || xs[result] === 1',
+    body: `let r = -1;
+for (let i = 0; i < xs.length; i++) { invariant(0 <= i && r === -1); if (xs[i] === 0) { r = i; break; } }
+return r;`,
+  },
+  {
+    name: 'continue',
+    gap: 'Expected a fixed loop bound or bounded receiver field',
+    params: { xs: 'readonly int[]' },
+    returns: 'int',
+    ensures: '0 <= result && result <= xs.length',
+    wrong: 'result === xs.length',
+    body: `let r = 0;
+for (let i = 0; i < xs.length; i++) { invariant(0 <= r && r <= i && i <= xs.length); if (xs[i] === 0) continue; r++; }
+return r;`,
+  },
+  {
+    name: 'nested loops',
+    gap: 'Expected a fixed loop bound or bounded receiver field',
+    params: { n: 'int' },
+    returns: 'int',
+    requires: '0 <= n && n <= 100',
+    ensures: 'result === 3 * n',
+    wrong: 'result === 2 * n',
+    body: `let r = 0;
+for (let i = 0; i < n; i++) {
+  invariant(0 <= i && i <= n && r === 3 * i);
+  for (let j = 0; j < 3; j++) { invariant(0 <= j && j <= 3 && r === 3 * i + j); r++; }
+}
+return r;`,
+  },
+  {
+    name: 'startsWith',
+    gap: 'Expected a named object receiver',
+    params: { s: 'string' },
+    returns: 'boolean',
+    ensures: "!result || s !== ''",
+    wrong: "!result || s === 'a'",
+    body: "return s.startsWith('a');",
+  },
+  {
+    name: 'string length',
+    gap: 'Expected an object field',
+    params: { s: 'string' },
+    returns: 'int',
+    ensures: 'result >= 0',
+    wrong: 'result > 0',
+    body: 'return s.length;',
+  },
+  {
+    name: 'string slice',
+    gap: 'Expected a named object receiver',
+    params: { s: 'string' },
+    returns: 'string',
+    ensures: "s !== '' || result === ''",
+    wrong: "result === ''",
+    body: 'return s.slice(1);',
+  },
+  {
+    name: 'string equality',
+    params: { s: 'string', t: 'string' },
+    returns: 'boolean',
+    ensures: 'result === !(s !== t)',
+    wrong: 'result',
+    body: 'return s === t;',
+  },
+  {
+    name: 'every',
+    gap: 'Expected a named object receiver',
+    params: { xs: 'readonly int[]' },
+    returns: 'boolean',
+    ensures: '!result || xs.length === 0 || xs[0] > 0',
+    wrong: '!result || xs.length === 0 || xs[0] > 1',
+    body: 'return xs.every((x) => x > 0);',
+  },
+  {
+    name: 'some',
+    gap: 'Expected a named object receiver',
+    params: { xs: 'readonly int[]' },
+    returns: 'boolean',
+    ensures: '!result || xs.length > 0',
+    wrong: '!result || xs.length > 1',
+    body: 'return xs.some((x) => x === 0);',
+  },
+  {
+    name: 'findIndex',
+    gap: 'Expected a named object receiver',
+    params: { xs: 'readonly int[]' },
+    returns: 'int',
+    ensures: '-1 <= result && result < xs.length',
+    wrong: '0 <= result',
+    body: 'return xs.findIndex((x) => x < 0);',
+  },
+  {
+    name: 'reduce',
+    gap: 'Expected a named object receiver',
+    params: { xs: 'readonly bigint[]' },
+    returns: 'bigint',
+    ensures: 'result >= 0n',
+    wrong: 'result > 0n',
+    body: 'return xs.reduce((sum, x) => { invariant(sum >= 0n); return x > 0n ? sum + x : sum; }, 0n);',
+  },
+  {
+    name: 'map',
+    gap: 'Expected a named object receiver',
+    params: { xs: 'readonly bigint[]' },
+    returns: 'readonly bigint[]',
+    ensures: 'result.length === xs.length',
+    wrong: 'result.length > xs.length',
+    body: 'return xs.map((x) => x + 1n);',
+  },
+  {
+    name: 'local array push',
+    gap: 'Unsupported method expression: []',
+    params: { a: 'int' },
+    returns: 'int',
+    ensures: 'result === a',
+    wrong: 'result === 0',
+    body: '/** @type {int[]} */\nconst r = [];\nr.push(a);\nreturn r[0];',
+  },
+  {
+    name: 'Map local',
+    gap: 'Cannot resolve isolated method receiver type Map',
+    params: { k: 'string', v: 'int' },
+    returns: 'int',
+    ensures: 'result === v',
+    wrong: 'result === 0',
+    body: '/** @type {Map<string, int>} */\nconst m = new Map();\nm.set(k, v);\nreturn m.get(k) ?? 0;',
+  },
+  {
+    name: 'Set local',
+    gap: 'Cannot resolve isolated method receiver type Set',
+    params: { a: 'int', b: 'int' },
+    returns: 'int',
+    ensures: 'result === (a === b ? 1 : 2)',
+    wrong: 'result === 2',
+    body: '/** @type {Set<int>} */\nconst s = new Set();\ns.add(a);\ns.add(b);\nreturn s.size;',
+  },
+  {
+    name: 'one bitwise operator',
+    gap: "the types 'true' and 'false' have no overlap",
+    params: { a: 'number' },
+    returns: 'number',
+    ensures: '(result & 4) !== 0',
+    wrong: '(result & 2) !== 0',
+    body: 'return a | 4;',
+  },
+  {
+    name: 'combined bitwise operators',
+    params: { a: 'number', b: 'number' },
+    returns: 'number',
+    ensures: '(result & b) === 0',
+    wrong: '(result & a) === 0',
+    body: 'return (a | 4) & ~b;',
+  },
+  {
+    name: 'bitwise operator with a local',
+    gap: 'Expected one mask assignment or return',
+    params: { a: 'number' },
+    returns: 'number',
+    ensures: '(result & 4) !== 0',
+    wrong: '(result & 2) !== 0',
+    body: 'const y = a | 4; return y;',
+  },
+  {
+    name: 'bitwise operator on an int',
+    gap: 'Numeric annotations are unsupported in this specialized projection',
+    params: { a: 'int' },
+    returns: 'int',
+    ensures: '(result & 4) !== 0',
+    wrong: '(result & 2) !== 0',
+    body: 'return a | 4;',
+  },
+  {
+    name: 'template string',
+    gap: 'Expected a simple instance method without $ or escapes',
+    params: { s: 'string' },
+    returns: 'string',
+    ensures: 'result.length === s.length + 1',
+    wrong: 'result.length === s.length',
+    body: 'return `#${s}`;',
+  },
+  {
+    name: 'bigint',
+    params: { a: 'bigint', b: 'bigint' },
+    returns: 'bigint',
+    requires: 'a >= 0n && b >= 0n',
+    ensures: 'result >= a',
+    wrong: 'result > a',
+    body: 'return a + b * 2n;',
+  },
+  {
+    name: 'parameter default',
+    params: { a: 'int', 'step = 1': 'int' },
+    returns: 'int',
+    requires: '0 <= a && a <= 100 && 0 <= step && step <= 100',
+    ensures: 'result === a + step',
+    wrong: 'result > a',
+    body: 'return a + step;',
+  },
+  {
+    name: 'call of a verified function',
+    before: `/**
+ * @param {int} n
+ * @returns {int}
+ * @ensures result >= 0 && result >= n
+ */
+export function clamp(n) { return Math.max(n, 0); }`,
+    params: { a: 'int' },
+    returns: 'int',
+    ensures: 'result >= 0',
+    wrong: 'result > 0',
+    body: 'return clamp(a);',
+  },
+  {
+    name: 'call of a verified function with two returns',
+    gap: 'Expected a pure single-return helper: clamp',
+    before: `/**
+ * @param {int} n
+ * @returns {int}
+ * @ensures result >= 0 && result >= n
+ */
+export function clamp(n) { if (n < 0) return 0; return n; }`,
+    params: { a: 'int' },
+    returns: 'int',
+    ensures: 'result >= 0',
+    wrong: 'result > 0',
+    body: 'return clamp(a);',
+  },
+  {
+    name: 'array index under a bound',
+    params: { xs: 'readonly int[]', i: 'int' },
+    returns: 'int',
+    requires: '0 <= i && i < xs.length && xs[i] > 0',
+    ensures: 'result > 0',
+    wrong: 'result > 1',
+    body: 'return xs[i];',
+  },
+];
+
+test.each(rows)('$name', async (row) => {
+  const right = await asFunction(row, row.ensures);
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toContain('f');
+  const wrong = await asFunction(row, row.wrong);
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.messages.join('\n')).toContain('Postcondition failed');
+  await checkMethod(row);
+});
+
+const total = '/** @type {int} */\ntotal = 0;';
+const methodRows: MethodRow[] = [
+  {
+    name: 'loop result stored in a field',
+    gap: 'Expected a fixed loop bound or bounded receiver field',
+    fields: total,
+    params: { n: 'int' },
+    returns: 'int',
+    requires: '0 <= n && n <= 100',
+    ensures: 'this.total >= 0',
+    wrong: 'this.total > 0',
+    body: 'let r = 0; for (let i = 0; i < n; i++) { r += 2; } this.total = r; return r;',
+  },
+  {
+    name: 'loop in a class with an unrelated invariant',
+    gap: 'Expected a fixed loop bound or bounded receiver field',
+    invariant: 'this.total >= 0',
+    fields: total,
+    params: { n: 'int' },
+    returns: 'int',
+    requires: '0 <= n && n <= 100',
+    ensures: 'result >= 0',
+    wrong: 'result > 0',
+    body: 'let r = 0; for (let i = 0; i < n; i++) { r += 2; } return r;',
+  },
+  {
+    name: 'bitwise operator and a local in a class with an invariant',
+    invariant: 'this.total >= 0',
+    fields: total,
+    params: { a: 'number' },
+    returns: 'number',
+    ensures: '(result & 4) !== 0',
+    wrong: '(result & 2) !== 0',
+    body: 'const y = a | 4; return y;',
+  },
+  {
+    name: 'string comparison and a field write',
+    fields: total,
+    params: { s: 'string' },
+    returns: 'int',
+    ensures: "this.total === (s === 'a' ? 1 : 0)",
+    wrong: 'this.total === 1',
+    body: "this.total = s === 'a' ? 1 : 0; return this.total;",
+  },
+];
+
+test.each(methodRows)('method only: $name', checkMethod);
