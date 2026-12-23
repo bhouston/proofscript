@@ -46,6 +46,7 @@ import {
 } from './lower-objects.js';
 import { text } from './lower-strings.js';
 import { collectionRead, collectionUpdate, newCollection } from './lower-collections.js';
+import { bindRecord, recordArgument, recordPath } from './lower-records.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -185,29 +186,8 @@ function lowerBody(signature: Signature, environment: Environment) {
   const lowering = new Lowering(signature, environment, expression, statement);
   const { signatures, checker, libs, constants, functions, projected } = environment;
   const { declaration, fn, objects, returnsVoid, policy, mixed, float64 } = lowering;
-  const { tails, quotients, ghosts, mutated, mutable, fieldsRead, records, recordParams } = lowering;
+  const { tails, quotients, ghosts, mutated, mutable, fieldsRead, records } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
-  function bindRecord(id: ts.Identifier, fields: NonNullable<Fn['fields']>) {
-    const binding = checker.getSymbolAtLocation(id);
-    if (!binding) fail(id, 'Unbound record');
-    records.set(binding, fields);
-  }
-  function recordPath(node: ts.Expression): Shape[number] | undefined {
-    if (ts.isIdentifier(node)) {
-      const binding = ts.isShorthandPropertyAssignment(node.parent)
-        ? checker.getShorthandAssignmentValueSymbol(node.parent)
-        : checker.getSymbolAtLocation(node);
-      return binding && recordParams.get(binding);
-    }
-    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
-    const parent = recordPath(node.expression);
-    if (!parent) return;
-    // TypeScript has already checked the field names. A string leaf is read by text(lowering).
-    if (node.questionDotToken || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
-      return fail(node, 'Read record fields by name, as in p.x');
-    const field = parent.sort.find((f) => f.name === node.name.text)!;
-    return { name: parent.name + '.' + field.name, sort: field.sort };
-  }
   for (const parameter of declaration.parameters) lowering.introduce(parameterName(parameter, true), params);
   function arrayOf(sort: Sort, node: ts.Node): ArraySort {
     if (sort === 'boolean' || sort === 'string') return fail(node, 'Array elements must be bigint or numeric');
@@ -568,7 +548,7 @@ function lowerBody(signature: Signature, environment: Environment) {
         fail(node, 'Expected the global Math object');
       return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
     }
-    const path = recordPath(node);
+    const path = recordPath(lowering, node);
     if (path) {
       if (typeof path.sort !== 'string')
         fail(node, 'Pass a record directly to a verified function or read its fields by name');
@@ -944,7 +924,7 @@ function lowerBody(signature: Signature, environment: Environment) {
       const args = inputs.flatMap((input, i): Expr[] => {
         const arg = node.arguments[offset + i];
         const shape = target.fn.records?.find((r) => r.name === input);
-        if (shape) return recordArgument(arg!, shape.sort as Shape, scope, mode);
+        if (shape) return recordArgument(lowering, arg!, shape.sort as Shape, scope, mode);
         // Defaults are closed scalars, so a record input is never omitted.
         const sort = target.fn.params.find((p) => p.name === input)!.sort;
         if (!arg) return [lowering.expected(defaults[i]!, new Map(), mode, sort as Sort)];
@@ -980,40 +960,6 @@ function lowerBody(signature: Signature, environment: Environment) {
       };
     }
     return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
-  }
-
-  // A record argument is a record parameter (or nested field) with at least the
-  // expected fields, or a fresh literal with exactly those fields. Literal
-  // values are lowered in source order, then arranged in parameter order.
-  function recordArgument(arg: ts.Expression, shape: Shape, scope: Scope, mode: Mode): Expr[] {
-    const loc = location(arg);
-    // TypeScript has checked the shape, but int, float64 and float32 are all number there.
-    const project = (source: Shape[number], want: Shape): Expr[] =>
-      want.flatMap(({ name, sort }) => {
-        const field = (source.sort as Shape).find((f) => f.name === name)!;
-        const path = { name: source.name + '.' + name, sort: field.sort };
-        if (typeof sort !== 'string') return project(path, sort);
-        if (field.sort !== sort) fail(arg, 'Record argument needs field ' + name + ' of type ' + sort);
-        return [{ loc, kind: 'var', name: path.name } as Expr];
-      });
-    const source = recordPath(arg);
-    if (source) return project(source, shape);
-    if (!ts.isObjectLiteralExpression(arg)) return fail(arg, 'Expected a record parameter or a fresh record literal');
-    const values = new Map<string, Expr[]>();
-    for (const p of arg.properties) {
-      if ((!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name))
-        fail(p, 'Expected a named data field');
-      const name = p.name.text;
-      const field = shape.find((f) => f.name === name)!;
-      const value = ts.isPropertyAssignment(p) ? p.initializer : p.name;
-      values.set(
-        name,
-        typeof field.sort === 'string'
-          ? [lowering.expected(value, scope, mode, field.sort)]
-          : recordArgument(value, field.sort, scope, mode),
-      );
-    }
-    return shape.flatMap(({ name }) => values.get(name)!);
   }
 
   function branch(node: ts.Statement, scope: Scope): Stmt[] {
@@ -1329,7 +1275,7 @@ function lowerBody(signature: Signature, environment: Environment) {
       });
       if (initial.expr.kind === 'call' && initial.expr.bind) {
         scalarOnly(false);
-        bindRecord(d.name, signatures.get(initial.expr.name)!.fn.fields!);
+        bindRecord(lowering, d.name, signatures.get(initial.expr.name)!.fn.fields!);
         return [{ loc: location(d), kind: 'const', name, expr: initial.expr } as Stmt];
       }
       const annotation = d.type ?? ts.getJSDocType(d);
@@ -1587,7 +1533,7 @@ function lowerBody(signature: Signature, environment: Environment) {
           if (generated && params.has('#' + parameterName(param).text)) fail(param, 'Result cannot shadow a parameter');
           const inner = new Map(params);
           const result = lowering.introduce(parameterName(param), inner);
-          if (fn.fields) bindRecord(parameterName(param), fn.fields);
+          if (fn.fields) bindRecord(lowering, parameterName(param), fn.fields);
           const resultType = checker.getTypeAtLocation(param);
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
