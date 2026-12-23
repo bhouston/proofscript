@@ -189,6 +189,16 @@ test('explains imports in isolated functions', async () => {
   expect(await messages(similar, { isolated: true })).toEqual([
     'Mathx is imported, and isolated functions cannot use imports. Try checking this file without --isolated',
   ]);
+  // Only the name `old` itself gets the advice about old().
+  const oldest = fixture(
+    `import { oldest } from 'ages';\n${fn('number', 'number', 'result === x', 'return oldest(x);')}`,
+  );
+  expect(await messages(oldest, { isolated: true })).toEqual([
+    'oldest is imported, and isolated functions cannot use imports. Try checking this file without --isolated',
+  ]);
+  expect(await messages(fixture(fn('number', 'number', 'result === x', 'return oldest(x);')))).toEqual([
+    "TS2304 Cannot find name 'oldest'.",
+  ]);
   const local = fixture(fn('number', 'number', 'result === x', 'return missing(x);'));
   expect(await messages(local, { isolated: true })).toEqual([expect.stringMatching(/^TS2304 .*'missing'/)]);
 });

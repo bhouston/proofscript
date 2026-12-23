@@ -66,12 +66,13 @@ export interface Diagnostic extends Location {
   /** What to change when only unusual floating-point values fail. */
   hint?: string;
 }
-/** What failed, for code that treats some failures differently. Never decide that from the message. */
-export type FailureKind = 'postcondition' | 'assertion' | 'inferred-integer';
+/** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
+export type FailureKind = 'postcondition' | 'assertion' | 'inferred-integer' | 'other';
 /** The wording of the kinds that an isolated projection can turn into another. */
 export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
 /** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
 export interface ProofDiagnostic extends Diagnostic {
+  /** Present on every failure from the solver, and absent on code that never reached it. */
   kind?: FailureKind;
 }
 export interface Param {

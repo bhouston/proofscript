@@ -72,7 +72,7 @@ import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
 import { declaredName, isArray, isCollection } from './ir.js';
 import type { Diagnostic, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
-import { platformFile, type Libraries } from './library.js';
+import { libraryTypes, platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import ts from 'typescript';
@@ -529,6 +529,8 @@ export function lower(
   diagnostics: Diagnostic[];
   signatures: Map<string, Signature>;
   unsupported: Set<string>;
+  /** Library types that the rejected code uses. */
+  unmodeled: Set<string>;
   fatal: boolean;
   /** Components without a contract. */
   skipped: number;
@@ -538,6 +540,7 @@ export function lower(
   // A failure inside one function only removes that function. Its callers
   // then fail as unverified callees. Anything else makes the module unusable.
   const unsupported = new Set<string>();
+  const unmodeled = new Set<string>();
   let fatal = false;
   let owner: string | undefined;
   function attempt(action: () => void, external?: LibraryImport) {
@@ -546,6 +549,7 @@ export function lower(
       action();
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
+      for (const type of libraryTypes(e.node, checker)) unmodeled.add(type);
       // The author of the project can act on the import, not on the library.
       diagnostics.push(
         external
@@ -929,6 +933,7 @@ export function lower(
     functions: fatal ? [] : [...signatures.values()].map((s) => s.fn).filter((fn) => !unsupported.has(fn.name)),
     diagnostics,
     unsupported,
+    unmodeled,
     fatal,
     skipped: components.length,
   };

@@ -12,7 +12,7 @@ export interface PropertySuggestion {
   property: string;
   /** Input conditions used to check the property. */
   domain: string;
-  /** Outcome of checking the candidate. */
+  /** Outcome of checking the candidate: `inconclusive` if the solver could not decide, `unsupported` if the code never reached it. */
   status: 'proved' | 'refuted' | 'inconclusive' | 'unsupported';
   /** Explanation when verification cannot establish the property. */
   reason?: string;
@@ -165,8 +165,8 @@ export async function inspectProperties(
         else
           results.push({
             ...base,
-            status:
-              error && /unsupported|expected|requires .* mode/i.test(error.message) ? 'unsupported' : 'inconclusive',
+            // An error without a kind stopped the check before the solver.
+            status: error && !error.kind ? 'unsupported' : 'inconclusive',
             reason: error?.message ?? 'No verification result',
           });
       }
