@@ -107,6 +107,8 @@ test('code that runs when the module loads must not depend on a hidden error', a
   expect((await check({ 'a.ts': same + '// @ts-ignore\nsame = (() => 1) as any;\n' })).verified).toEqual([]);
   const missing = "// @ts-ignore\nimport { nope } from './b.js';\n";
   expect((await check({ 'a.ts': missing + same, 'b.ts': one })).verified).toEqual([]);
+  const folder = "// @ts-ignore\nimport { nope } from '.';\n";
+  expect((await check({ 'a.ts': folder + same, 'index.ts': one })).verified).toEqual([]);
   const exported = "// @ts-ignore\nexport { nope } from './b.js';\n";
   expect((await check({ 'a.ts': exported + same, 'b.ts': one })).verified).toEqual([]);
 });

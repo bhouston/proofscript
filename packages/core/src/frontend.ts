@@ -49,7 +49,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
-import { javascriptFile } from './extensions.js';
+import { javascriptFile, relativePath } from './extensions.js';
 import { parseRegex } from './regex.js';
 import { collectionParts, declaredName, isArray, isCollection } from './ir.js';
 import type {
@@ -2329,7 +2329,7 @@ export function lower(
         }
         const distrust = untrusted.get(topLevel(node));
         // An import from a package has no effect but the names it brings.
-        const relative = ts.isImportDeclaration(node) && /^\.\.?\//.test(moduleSpecifier(node)?.text ?? '');
+        const relative = ts.isImportDeclaration(node) && relativePath(moduleSpecifier(node)?.text ?? '');
         if (
           distrust &&
           (owner !== undefined || relative || ts.isExportDeclaration(node) || ts.isExportAssignment(node))
