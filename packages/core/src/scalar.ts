@@ -18,7 +18,10 @@ const binaryOperators = {
   [ts.SyntaxKind.ExclamationEqualsToken]: '!==',
   [ts.SyntaxKind.AmpersandToken]: '&',
   [ts.SyntaxKind.AmpersandAmpersandToken]: '&&',
+  [ts.SyntaxKind.BarToken]: '|',
   [ts.SyntaxKind.BarBarToken]: '||',
+  [ts.SyntaxKind.CaretToken]: '^',
+  [ts.SyntaxKind.LessThanLessThanToken]: '<<',
   [ts.SyntaxKind.GreaterThanGreaterThanToken]: '>>',
   [ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken]: '>>>',
 } as const;
@@ -86,21 +89,16 @@ export function scalar(
   if (ts.isPrefixUnaryExpression(node)) {
     const { sort, expr: operand } = expression(node.operand);
     const op = ts.tokenToString(node.operator);
+    if (op === '~') {
+      if (!numeric(sort)) fail(node, wordOperands);
+      return word({ loc, kind: 'unary', op, operand }, float64 && !mixed);
+    }
     if (sort === 'string' || (sort === 'boolean' ? op !== '!' : op !== '-')) fail(node, 'Unsupported unary operation');
     return { sort, expr: { loc, kind: 'unary', op: op!, operand } };
   }
   if (ts.isBinaryExpression(node)) {
     const op = binaryOperators[node.operatorToken.kind as keyof typeof binaryOperators];
-    if (!op) {
-      const token = node.operatorToken.getText();
-      fail(
-        node.operatorToken,
-        `Unsupported binary operator ${token}` +
-          (['&', '|', '^', '<<'].includes(token)
-            ? '. This operator is only supported in some class methods checked with --isolated'
-            : ''),
-      );
-    }
+    if (!op) fail(node.operatorToken, `Unsupported binary operator ${node.operatorToken.getText()}`);
     return binary(
       node,
       loc,
@@ -125,15 +123,29 @@ export function scalar(
   }
 }
 
+const wordOperators = ['&', '|', '^', '<<', '>>', '>>>'];
+const wordOperands = 'Bitwise operators require number operands. BigInt operands are unsupported';
+/** The result of a 32-bit operator, which is an integer. Without mixed arithmetic every number is binary64. */
+function word(expr: Expr, floating: boolean): Typed {
+  if (!floating) return { sort: 'number', expr };
+  return { sort: 'float64', expr: { loc: expr.loc, kind: 'convert', target: 'float64', operand: expr } };
+}
+
 const compoundOperators = {
   [ts.SyntaxKind.PlusEqualsToken]: '+',
   [ts.SyntaxKind.MinusEqualsToken]: '-',
   [ts.SyntaxKind.AsteriskEqualsToken]: '*',
   [ts.SyntaxKind.SlashEqualsToken]: '/',
   [ts.SyntaxKind.PercentEqualsToken]: '%',
+  [ts.SyntaxKind.AmpersandEqualsToken]: '&',
+  [ts.SyntaxKind.BarEqualsToken]: '|',
+  [ts.SyntaxKind.CaretEqualsToken]: '^',
+  [ts.SyntaxKind.LessThanLessThanEqualsToken]: '<<',
+  [ts.SyntaxKind.GreaterThanGreaterThanEqualsToken]: '>>',
+  [ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken]: '>>>',
 } as const;
-/** The arithmetic operator `x op= e` (or `x++`/`x--`) desugars to, if supported. */
-export function compoundOperator(kind: ts.SyntaxKind): '+' | '-' | '*' | '/' | '%' | undefined {
+/** The operator `x op= e` (or `x++`/`x--`) desugars to, if supported. */
+export function compoundOperator(kind: ts.SyntaxKind): string | undefined {
   if (kind === ts.SyntaxKind.PlusPlusToken) return '+';
   if (kind === ts.SyntaxKind.MinusMinusToken) return '-';
   return compoundOperators[kind as keyof typeof compoundOperators];
@@ -174,24 +186,11 @@ export function binary(
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
 ): Typed {
-  if (op === '&') {
-    if (
-      a.sort !== 'number' ||
-      b.expr.kind !== 'literal' ||
-      typeof b.expr.value !== 'number' ||
-      b.expr.floating ||
-      !Number.isInteger(b.expr.value) ||
-      b.expr.value < 0 ||
-      b.expr.value > 0x7fffffff
-    )
-      fail(node, 'Bitwise AND requires a safe integer operand and a nonnegative literal mask at most 2147483647');
-    return { sort: 'number', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
-  }
-  if (op === '>>' || op === '>>>') {
-    // ToInt32 and ToUint32 are exact on safe integers. Shift counts stay literal.
-    if (a.sort !== 'number' || b.expr.kind !== 'literal' || typeof b.expr.value !== 'number' || b.expr.floating)
-      fail(node, 'Shifts require a safe integer operand and an integer literal count');
-    return { sort: 'number', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
+  if (wordOperators.includes(op)) {
+    // Each operand converts from its own sort, so neither is widened first.
+    if (!numeric(a.sort)) fail(leftNode, wordOperands);
+    if (!numeric(b.sort)) fail(rightNode, wordOperands);
+    return word({ loc, kind: 'binary', op, left: a.expr, right: b.expr }, float64 && !mixed);
   }
   if (op === '+' && (a.sort === 'string') !== (b.sort === 'string')) {
     const left = toText(a, leftNode, fail);

@@ -124,7 +124,7 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
-| Bitwise operators                   | Partial     | `&` with a literal mask, `>>` and `>>>` by a literal count. Others work only in some [class methods](classes.md) in isolated mode.    |
+| Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators) in functions, not on `bigint`. Only [some forms](classes.md) work in class methods.         |
 
 ## Classes
 

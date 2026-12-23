@@ -102,6 +102,7 @@ export function guess(
   const i = ref(index);
   const modified = new Set<string>();
   const unsigned = new Set<string>();
+  const words = new Set<string>();
   const masks = new Map<string, Set<number>>();
   const bounded: { name: string; lower?: number; upper?: number }[] = [];
   const visit = (items: Stmt[]) => {
@@ -115,6 +116,7 @@ export function guess(
         item.expr.right.value === 0
       )
         unsigned.add(item.name);
+      if (item.kind === 'assign' && scope.get(item.name) === 'number' && isWord(item.expr)) words.add(item.name);
       if (
         item.kind === 'assign' &&
         scope.get(item.name) === 'number' &&
@@ -238,6 +240,13 @@ export function guess(
   // A zero-fill shift by zero yields a uint32. These are only candidates:
   // Houdini must prove them at entry and after every possible write.
   for (const v of integers) if (unsigned.has(v)) add(bin('<=', ref(v), num(2 ** 32 - 1, 'number')));
+  // The other 32-bit operators yield an int32 or a uint32.
+  for (const v of integers)
+    if (words.has(v)) {
+      add(bin('<=', { kind: 'unary', op: '-', operand: num(2 ** 31, 'number'), loc }, ref(v)));
+      add(bin('<=', ref(v), num(2 ** 31 - 1, 'number')));
+      add(bin('<=', ref(v), num(2 ** 32 - 1, 'number')));
+    }
   for (const v of integers) for (const mask of masks.get(v) ?? []) add(bin('<=', ref(v), num(mask, 'number')));
   for (const { name, lower, upper } of bounded) {
     if (lower !== undefined) add(bin('<=', num(lower, 'number'), ref(name)));
@@ -260,10 +269,19 @@ export function guess(
   for (const v of booleans) add({ kind: 'unary', op: '!', operand: ref(v), loc });
   for (const template of templates)
     for (const v of integers) {
+      // Such guesses are rarely true of bits, and expensive to refute.
+      if (words.has(v)) continue;
       const e = template(v, scope.get(v) as Sort);
       if (e) add(e);
     }
   return out;
+}
+
+// A shift by a literal and a nonnegative literal mask have their own candidates.
+function isWord(e: Expr) {
+  if (e.kind === 'unary') return e.op === '~';
+  if (e.kind !== 'binary') return false;
+  return ['|', '^', '<<'].includes(e.op) || (['&', '>>', '>>>'].includes(e.op) && e.right.kind !== 'literal');
 }
 
 function key(e: Expr) {

@@ -60,21 +60,6 @@ test('infers mask bounds but rejects an invalidating assignment', async () => {
   expect(report.diagnostics.map((d) => d.message).join(' ')).toContain('Unsafe integer arithmetic');
 }, 30000);
 
-test('rejects dynamic, negative, signed-high-bit and float operands', async () => {
-  for (const [type, expression] of [
-    ['int', 'a & b'],
-    ['int', 'a & -1'],
-    ['int', 'a & 2147483648'],
-    ['float64', 'a & 255'],
-  ]) {
-    const report = await check(
-      `/** @param {${type}} a\n * @param {int} b\n */\nexport function f(a,b) { return ${expression}; }`,
-    );
-    expect(report.verified).toEqual([]);
-    expect(report.diagnostics[0]?.message).toContain('Bitwise AND requires');
-  }
-});
-
 test('rejects an incorrect masked result', async () => {
   const report = await check(`/** @param {int} a
    * @requires a === -1

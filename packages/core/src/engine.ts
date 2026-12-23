@@ -16,6 +16,18 @@ import type { ProofPass, Proof } from './incremental.js';
 import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
+import {
+  compareWords,
+  complement,
+  equalsSource,
+  fromBits,
+  operate,
+  selectWord,
+  toFloat,
+  toWord,
+  word,
+  type Word,
+} from './int32.js';
 import { bool, minusZero, safe, type Apart, type ObjectTerm, type Term } from './terms.js';
 import {
   filtered,
@@ -52,6 +64,7 @@ import {
   type Context,
   type Bool,
   type Arith,
+  type BitVec,
   type FP,
   type Seq,
   type SMTArray,
@@ -299,6 +312,7 @@ function select(
       sort: a.sort,
       z: ctx.If(test, a.z, b.z),
       negativeZero: a.negativeZero || b.negativeZero ? ctx.If(test, minusZero(a), minusZero(b)) : undefined,
+      word: selectWord(test, a, b),
     };
   }
   throw new Unsupported(loc, 'Mismatched branch types');
@@ -330,6 +344,8 @@ class Execution {
   // Optimization hint only. We still guard each rewrite with the predicate.
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
+  /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
+  private words = false;
   private readonly equalities: Equality[] = [];
   /** Rounded comparisons that a unit bound can decide, each with a free Boolean to replace it. */
   private readonly unitTests: [Bool, Bool][] = [];
@@ -440,7 +456,14 @@ class Execution {
     return result;
   }
 
-  private arithmetic(sort: IntegerTerm['sort'], z: Arith, path: Bool, loc: Location, negativeZero?: Bool): Term {
+  private arithmetic(
+    sort: IntegerTerm['sort'],
+    z: Arith,
+    path: Bool,
+    loc: Location,
+    negativeZero?: Bool,
+    bits?: () => BitVec<32>,
+  ): Term {
     if (sort === 'number') {
       this.queries.push({
         loc,
@@ -448,7 +471,7 @@ class Execution {
         formula: path.and(safe(z).not()),
       });
     }
-    return { sort, z, negativeZero };
+    return { sort, z, negativeZero, ...(bits && sort === 'number' && { word: word(bits) }) };
   }
 
   // A readonly array binding or the current state of a local array.
@@ -700,6 +723,44 @@ class Execution {
     return inserted(this.ctx, coll, key, value, (fact) => this.queries.push({ assume: path.implies(fact) }));
   }
 
+  private bitwise(e: Extract<Expr, { kind: 'binary' }>, a: Term, b: Term, path: Bool): Term {
+    if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
+      throw new Unsupported(e.loc, 'Bitwise operators require numbers');
+    const literal = e.right.kind === 'literal' && !e.right.floating ? Number(e.right.value) : NaN;
+    if (a.sort === 'float64' || a.word?.native || Number.isNaN(literal)) {
+      const result = operate(e.op, toWord(a), toWord(b))!;
+      // Integer arithmetic cannot see that `hash & (size - 1)` is an index below the size.
+      if (e.op === '&' && !this.quantifierDepth)
+        for (const mask of [a, b])
+          if (mask.sort === 'number' && !mask.word?.native && !this.ctx.isIntVal(mask.z))
+            this.queries.push({
+              assume: path.and(mask.z.ge(0).and(mask.z.lt(2 ** 31))).implies(result.z.ge(0).and(result.z.le(mask.z))),
+            });
+      return result;
+    }
+    // Integer arithmetic suits the use of a masked or shifted integer in sums and as an index.
+    const low = a.z.mod(2 ** 32);
+    const bits = (as: Word['as']) => ({ word: word(() => operate(e.op, toWord(a), toWord(b))!.word!.bits(), as) });
+    if (e.op === '&' && literal >= 0 && literal <= 0x7fffffff) {
+      // The low 32 bits are those of ToInt32. The mask excludes the sign bit.
+      if (Number.isInteger(Math.log2(literal + 1)))
+        return { sort: 'number', z: low.mod(literal + 1), ...bits('int32') };
+      let z: Arith = this.ctx.Int.val(0);
+      for (let bit = 0; bit < 31; bit++) {
+        const power = 2 ** bit;
+        if (Math.floor(literal / power) % 2 === 1) z = z.add(low.div(power).mod(2).mul(power));
+      }
+      return { sort: 'number', z, ...bits('int32') };
+    }
+    if (e.op === '>>' || e.op === '>>>') {
+      // JavaScript uses the low five bits of the count.
+      const shift = 2 ** (literal & 31);
+      const value = e.op === '>>>' ? low : this.ctx.If(low.ge(2 ** 31), low.sub(2 ** 32), low);
+      return { sort: 'number', z: value.div(shift), ...bits(e.op === '>>>' ? 'uint32' : 'int32') };
+    }
+    return operate(e.op, toWord(a), toWord(b))!;
+  }
+
   private expr(e: Expr, env: Env, path: Bool): Term {
     const { loc } = e;
     if (--this.remaining < 0) throw new Unsupported(loc, 'Inlining budget exceeded');
@@ -728,7 +789,11 @@ class Execution {
           }
         }
         const value =
-          source.sort === 'float64' ? source.z : (source.original ?? fp.promote(source.z, source.negativeZero));
+          source.sort === 'float64'
+            ? source.z
+            : (source.original ??
+              (source.word?.native ? toFloat(source.word) : undefined) ??
+              fp.promote(source.z, source.negativeZero));
         if (e.target === 'number') {
           if (source.sort === 'float64' && source.integer) return source.integer;
           const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
@@ -844,6 +909,7 @@ class Execution {
           const { yes, no, exact } = apart(v);
           return bool(predicate(v, loc).not(), (yes || no) && { yes: no, no: yes, exact });
         }
+        if (e.op === '~' && (v.sort === 'number' || v.sort === 'float64')) return complement(toWord(v));
         if (v.sort === 'float64') {
           if (e.op === '-') return fp.floating(v.z.neg());
           throw new Unsupported(loc, 'Expected numeric negation');
@@ -853,6 +919,7 @@ class Execution {
             sort: v.sort,
             z: v.z.neg(),
             negativeZero: v.sort === 'number' ? v.z.eq(0).and(minusZero(v).not()) : undefined,
+            ...(v.sort === 'number' && { word: word(() => toWord(v).neg()) }),
           };
         throw new Unsupported(loc, 'Unsupported unary operation ' + e.op);
       }
@@ -880,6 +947,7 @@ class Execution {
           return bool(e.op === '&&' ? left.and(right) : left.or(right), both.length ? { [side]: both } : undefined);
         }
         const b = evaluate(e.right);
+        if (['&', '|', '^', '<<', '>>', '>>>'].includes(e.op)) return this.bitwise(e, a, b, path);
         if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
         if (a.sort === 'string' && b.sort === 'string') {
           // Code-unit lexicographic order (IsLessThan, ECMA-262 §7.2.13) is
@@ -921,11 +989,15 @@ class Execution {
             if (left && right) {
               const shift = Math.min(left[1], right[1]);
               const lift = ([t, k]: [IntegerTerm, number]) => (k === shift ? t.z : t.z.mul(2n ** BigInt(k - shift)));
-              const comparison = compareIntegers(e.op === 'is' ? '===' : e.op, lift(left), lift(right));
+              const op = e.op === 'is' ? '===' : e.op;
+              const words = !left[1] && !right[1] ? compareWords(op, left[0], right[0], this.words) : undefined;
+              const comparison = words ?? compareIntegers(op, lift(left), lift(right));
               if (comparison && e.op === 'is') return bool(comparison.and(minusZero(left[0]).eq(minusZero(right[0]))));
               if (comparison) return bool(comparison);
             }
           }
+          const own = equalsSource(e.op, a, b);
+          if (own) return bool(own);
           // Structural equality lets the solver propagate literal inputs.
           // Strict equality admits either signed zero and never matches NaN.
           if ((e.op === '===' || e.op === '!==') && e.right.kind === 'literal' && e.right.floating) {
@@ -992,12 +1064,14 @@ class Execution {
           if (e.op === '===') return bool(a.z.eq(b.z), { no: pairs, exact: true });
           if (e.op === '!==') return bool(a.z.neq(b.z), { yes: pairs, exact: true });
         }
-        if (e.op === '===') return bool(a.z.eq(b.z));
-        if (e.op === '!==') return bool(a.z.neq(b.z));
+        if (a.sort !== 'number' || b.sort !== 'number') {
+          if (e.op === '===') return bool(a.z.eq(b.z));
+          if (e.op === '!==') return bool(a.z.neq(b.z));
+        }
         if (a.sort === 'boolean' || b.sort === 'boolean' || a.sort === 'string' || b.sort === 'string')
           throw new Unsupported(loc, 'Expected integers');
         if (a.sort === 'object' || b.sort === 'object') throw new Unsupported(loc, 'Objects support only === and !==');
-        const comparison = compareIntegers(e.op, a.z, b.z);
+        const comparison = compareWords(e.op, a, b, this.words) ?? compareIntegers(e.op, a.z, b.z);
         if (comparison) return bool(comparison);
         switch (e.op) {
           case '+':
@@ -1007,6 +1081,7 @@ class Execution {
               path,
               loc,
               a.sort === 'number' ? minusZero(a).and(minusZero(b)) : undefined,
+              () => toWord(a).add(toWord(b)),
             );
           case '-':
             return this.arithmetic(
@@ -1015,6 +1090,7 @@ class Execution {
               path,
               loc,
               a.sort === 'number' ? minusZero(a).and(b.z.eq(0)).and(minusZero(b).not()) : undefined,
+              () => toWord(a).sub(toWord(b)),
             );
           case '*':
             return this.arithmetic(
@@ -1028,27 +1104,8 @@ class Execution {
                     .or(b.z.eq(0))
                     .and(signed(a).xor(signed(b)))
                 : undefined,
+              () => toWord(a).mul(toWord(b)),
             );
-          case '&': {
-            // ToInt32 preserves the low 32 bits; the allowed mask excludes the sign bit.
-            const mask = Number((e.right as { value: number }).value);
-            const word = a.z.mod(2 ** 32);
-            if (Number.isInteger(Math.log2(mask + 1))) return { sort: 'number', z: word.mod(mask + 1) };
-            let z: Arith = this.ctx.Int.val(0);
-            for (let bit = 0; bit < 31; bit++) {
-              const power = 2 ** bit;
-              if (Math.floor(mask / power) % 2 === 1) z = z.add(word.div(power).mod(2).mul(power));
-            }
-            return { sort: 'number', z };
-          }
-          case '>>':
-          case '>>>': {
-            // The frontend requires a literal count; JavaScript uses its low five bits.
-            const shift = 2 ** (Number((e.right as { value: number }).value) & 31);
-            const word = a.z.mod(2 ** 32);
-            const value = e.op === '>>>' ? word : this.ctx.If(word.ge(2 ** 31), word.sub(2 ** 32), word);
-            return { sort: 'number', z: value.div(shift) };
-          }
           case '/':
           case '%': {
             if (
@@ -1198,6 +1255,7 @@ class Execution {
             z = args.reduce((x, y) => choose(x.gt(y), x, y));
             break;
           case 'imul':
+            if (this.words) return fromBits(toWord(integers[0]!).mul(toWord(integers[1]!)), 'int32');
             // Shift before taking the modulus to produce a signed 32-bit result.
             z = a
               .mul(b)
@@ -1885,8 +1943,27 @@ class Execution {
     return { result, output, array };
   }
 
+  // A literal mask or shift alone is integer arithmetic.
+  private usesWords(fn: Fn, seen = new Set<Fn>()): boolean {
+    seen.add(fn);
+    let found = false;
+    const visit = (e: Expr) => {
+      if (e.kind === 'external') [...e.spec.requires, ...e.spec.ensures].forEach(walk);
+      if (e.kind === 'unary') found ||= e.op === '~';
+      if (e.kind === 'binary')
+        found ||= ['|', '^', '<<'].includes(e.op) || (['&', '>>', '>>>'].includes(e.op) && e.right.kind !== 'literal');
+    };
+    const walk = (e: Expr) => {
+      visit(e);
+      children(e).forEach(walk);
+    };
+    const calls = dependencies(fn, visit);
+    return found || this.functions.some((f) => calls.has(f.name) && !seen.has(f) && this.usesWords(f, seen));
+  }
+
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
   build(fn: Fn, evidence: boolean): Problem {
+    this.words = this.usesWords(fn);
     let path = this.ctx.Bool.val(true);
     // What the type alone says about each parameter.
     const domains: Bool[] = [];

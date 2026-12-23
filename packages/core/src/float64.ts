@@ -1,8 +1,9 @@
 import { limitSolver, resourceLimits } from './solver-limits.js';
 import { Z3_decl_kind as Op, type Expr, type Arith, type Bool, type Context, type FP, type Model } from 'z3-solver';
 import { corners, hull, operations, type Binary64Range } from './bounds.js';
+import type { Word } from './int32.js';
 
-export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP };
+export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
 export interface FloatTerm {
   sort: 'float64';
   z: FP;
@@ -66,7 +67,7 @@ export function compare(op: string, a: FP, b: FP): Bool | undefined {
 
 // isFPVal also accepts compound terms, whose value() is 0. Only a literal is
 // identical to the numeral rebuilt from its value.
-function constant(x: FP): number | undefined {
+export function constant(x: FP): number | undefined {
   const ctx = x.ctx;
   if (ctx.isFPVal(x) && ctx.Float.val(x.value(), ctx.Float.sort64()).eqIdentity(x)) return x.value();
   if (!ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_FPA_NEG) return;

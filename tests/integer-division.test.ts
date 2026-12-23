@@ -71,13 +71,7 @@ test('rounds integer quotients toward the right direction in safe-integer mode',
 }, 30_000);
 
 test('rejects inexact or unsupported forms', async () => {
-  for (const body of [
-    'return Math.round(a / 3);',
-    'return a / 2;',
-    'return a >> b;',
-    'return a % 3 >> 1.5;',
-    'return 1n >> 1n ? 1 : 0;',
-  ]) {
+  for (const body of ['return Math.round(a / 3);', 'return a / 2;', 'return 1n >> 1n ? 1 : 0;']) {
     const report = await check(`export function f(a: number, b: number): number { ${body} }`);
     expect(report.verified, body).toEqual([]);
     expect(report.diagnostics.length, body).toBeGreaterThan(0);

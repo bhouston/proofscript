@@ -27,12 +27,12 @@ The first three types emit as `number` in declarations. They introduce no runtim
 ### Arithmetic and conversions
 
 - In mixed functions, a safe integer literal such as `2` starts as an `int`. A decimal point or exponent selects binary64, so `2.0` forces floating-point arithmetic. An integer token like `9007199254740993` that would silently round is rejected.
-- Integer division with `/` produces binary64, except inside rounding (see [below](#integer-division-and-shifts)). Mixing `int` and a float promotes the integer exactly. JavaScript evaluates arithmetic on two `float32` values in binary64 too. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
+- Integer division with `/` produces binary64, except inside rounding (see [below](#integer-division)). Mixing `int` and a float promotes the integer exactly. JavaScript evaluates arithmetic on two `float32` values in binary64 too. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
 - An `int` destination requires proof that the value is a safe integer. A guard or precondition such as `Number.isSafeInteger(x)` can establish this. Neither widening nor narrowing changes the sign of zero.
 - An integer overflow fails even when a later operation would bring the value back into range. For instance, `(9007199254740991 + 2) - 9007199254740991` fails at the addition.
 - Readonly arrays support these scalar element types. Indices, bounded quantifier limits and loop measures can stay integer-valued while the data uses floats. Floating-point remainder is unsupported. Complex conversions can reach the solver limit.
 
-### Integer division and shifts
+### Integer division
 
 Every numeric mode checks `Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers as exact integer division. In mixed functions, the quotient can also be held in a constant, as in `const q = a / b` followed by `Math.trunc(q)`. The divisor must be nonzero. `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor. Other rounding falls back to binary64 in mixed functions and is rejected otherwise. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
 
@@ -42,11 +42,31 @@ The rounded binary64 quotient always equals the rounded real quotient here. An i
 
 Multiplying or dividing by a positive power-of-two literal is exact unless it overflows or underflows. A safe integer scaled by at most 2⁶⁴ either way does neither, so the checker tracks `a / 2` exactly and proves `a / 2 * 2 === a` for an `int` without floating-point reasoning. For a binary64 `a` the claim fails: halving a value below 2⁻¹⁰²¹ can round. Multiplying or dividing a `float32` or integer value by `1` returns it unchanged, and `Math.fround` returns a `float32` value unchanged.
 
-On safe integers, `a & mask` is supported when `mask` is a nonnegative integer literal at most 2147483647. It follows JavaScript’s 32-bit coercion and yields a nonnegative result no greater than the mask. Dynamic masks and masks with the sign bit set are unsupported.
-
-On safe integers, `a >> k` and `a >>> k` with an integer literal `k` follow ToInt32 and ToUint32 exactly. JavaScript uses the low five bits of `k`. For example, `-1 >>> 1` is 2147483647, and `2147483648 >> 0` is −2147483648.
-
 The repository has a [binary search](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) you can download and check with `rts check search.js`. It uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+
+### 32-bit operators
+
+`&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` and their compound assignments, such as `flags |= mask`, accept any number, including fractions, NaN and infinities. They follow JavaScript exactly:
+
+- Each operand is truncated toward zero and wraps modulo 2³². NaN, the infinities and both zeros count as 0.
+- A shift uses the low five bits of its count, so `x << 33` equals `x << 1`.
+- The result is an `int` from −2³¹ to 2³¹ − 1, or from 0 to 2³² − 1 for `>>>`. It is never `-0`. In `--float64` mode it is a `float64` with the same value.
+
+```js
+/**
+ * @param {number} flags
+ * @param {number} mask
+ * @ensures (result & mask) === 0
+ * @ensures ((result ^ flags) & ~mask) === 0
+ */
+export function clear(flags, mask) {
+  return flags & ~mask;
+}
+```
+
+The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
+
+BigInt operands are unsupported. Proofs about bits have no linear certificates, so `--require-certificates` rejects them. Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, can take several seconds or reach the solver limit. Masks and shifts of the same inputs do not.
 
 ### Select a default for each function
 
