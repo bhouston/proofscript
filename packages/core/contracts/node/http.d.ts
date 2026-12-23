@@ -8,4 +8,5 @@ interface ServerResponse {
   readonly strictContentLength: boolean;
   readonly writableEnded: boolean;
   readonly writableFinished: boolean;
+  readonly socket: Socket | null;
 }

@@ -13,9 +13,7 @@ function write(source: string, extension = 'rts') {
   writeFileSync(file, source);
   return file;
 }
-// A generous budget keeps these quantified proofs stable on a loaded machine.
-const budget = { queryTimeoutMs: 20_000 };
-const check = (source: string, extension = 'rts') => verify([write(source, extension)], budget);
+const check = (source: string, extension = 'rts') => verify([write(source, extension)]);
 const messages = async (source: string, extension = 'rts') =>
   (await check(source, extension)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
@@ -37,8 +35,8 @@ export function f(n: int): readonly int[]
 }`;
 
 test('verifies the range and clampAll examples and runs them in Node', async () => {
-  expect(await verify(['examples/positives.js'], budget)).toEqual({ verified: ['positives'], diagnostics: [] });
-  const report = await compile(['examples/native/build.rts'], budget);
+  expect(await verify(['examples/positives.js'])).toEqual({ verified: ['positives'], diagnostics: [] });
+  const report = await compile(['examples/native/build.rts']);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual(['clampAll', 'range']);
   const { range, clampAll } = await execute(report.outputs[0]!.javascript);
@@ -166,9 +164,8 @@ export function range(n: int): readonly int[] {
     'ts',
   );
   expect(ts.diagnostics).toEqual([]);
-  const report = await verify(
-    [
-      write(`
+  const report = await verify([
+    write(`
 export function copy(xs: readonly number[]): readonly number[]
   ensures result.length === xs.length;
   ensures result.every((x, i) => Object.is(x, xs[i]));
@@ -182,9 +179,7 @@ export function copy(xs: readonly number[]): readonly number[]
   }
   return r;
 }`),
-    ],
-    budget,
-  );
+  ]);
   expect(report.diagnostics).toEqual([]);
 }, 120_000);
 

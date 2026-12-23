@@ -29,6 +29,30 @@ test('an inconclusive removal leaves the premise in the support set', async () =
   }
 });
 
+test('premises that were not tried within the resource limit stay in the support set', async () => {
+  const ctx = await getContext();
+  const x = ctx.Int.const('size');
+  const names = ['a', 'b', 'c', 'd', 'e'];
+  const assumptions = names.map((name) => ({ source: { ...source, name }, assume: x.ge(0) }));
+  expect(await support(x.lt(0), assumptions)).toEqual({ minimal: true, used: [{ ...source, name: 'e' }] });
+  // Each read of the counter reports more work, so only three removals are tried.
+  let value = 0;
+  const statistics = vi
+    .spyOn(ctx.Solver.prototype, 'statistics')
+    .mockImplementation((() => [{ key: 'rlimit count', value: (value += 600_000) }]) as never);
+  try {
+    expect(await support(x.lt(0), assumptions)).toEqual({
+      minimal: false,
+      used: [
+        { ...source, name: 'd' },
+        { ...source, name: 'e' },
+      ],
+    });
+  } finally {
+    statistics.mockRestore();
+  }
+});
+
 test('the minimization deadline preserves all untested groups', async () => {
   const ctx = await getContext();
   const x = ctx.Int.const('size');
@@ -38,7 +62,7 @@ test('the minimization deadline preserves all untested groups', async () => {
     { source: other, assume: x.ge(0) },
   ];
   let time = 0;
-  const now = vi.spyOn(performance, 'now').mockImplementation(() => (time += 1001));
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => (time += 60001));
   try {
     expect(await support(x.lt(0), assumptions)).toEqual({ minimal: false, used: [source, other] });
   } finally {

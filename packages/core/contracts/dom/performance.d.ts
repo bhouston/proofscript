@@ -96,6 +96,7 @@ interface PerformanceEventTiming {
   readonly cancelable: boolean;
   readonly name: string;
   readonly entryType: string;
+  readonly target: Node | null;
 }
 
 interface LargestContentfulPaint {
@@ -108,4 +109,5 @@ interface LargestContentfulPaint {
   readonly url: string;
   readonly name: string;
   readonly entryType: string;
+  readonly element: Element | null;
 }

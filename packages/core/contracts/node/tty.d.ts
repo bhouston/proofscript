@@ -9,9 +9,9 @@ interface WriteStream {
   getColorDepth(): uint32;
 
   /**
-   * @requires count >= 2
-   * @ensures count > 2 || result
-   * @ensures count <= 16777216 || !result
+   * @requires count === undefined || count >= 2
+   * @ensures count === undefined || count > 2 || result
+   * @ensures count === undefined || count <= 16777216 || !result
    */
-  hasColors(count: NonNegativeInteger): boolean;
+  hasColors(count?: NonNegativeInteger): boolean;
 }

@@ -20,6 +20,12 @@ interface GeolocationCoordinates {
   readonly latitude: FiniteNumber;
   readonly longitude: FiniteNumber;
   readonly accuracy: FiniteNumber;
+  readonly altitude: FiniteNumber | null;
+  readonly altitudeAccuracy: FiniteNumber | null;
+  // The specification uses null for a stationary device, but browsers can return NaN:
+  // https://developer.mozilla.org/en-US/docs/Web/API/GeolocationCoordinates/heading
+  readonly heading: float64 | null;
+  readonly speed: FiniteNumber | null;
 }
 
 interface GeolocationPosition {

@@ -6,6 +6,7 @@ interface IntersectionObserverEntry {
   readonly boundingClientRect: DOMRectReadOnly;
   readonly intersectionRect: DOMRectReadOnly;
   readonly target: Element;
+  readonly rootBounds: DOMRectReadOnly | null;
 }
 
 interface ResizeObserverSize {

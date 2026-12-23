@@ -232,15 +232,15 @@ interface Buffer {
   /**
    * @ensures -1 <= result && result < this.length
    */
-  indexOf(value: uint8): int;
+  indexOf(value: uint8, byteOffset?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
    */
-  lastIndexOf(value: uint8): int;
+  lastIndexOf(value: uint8, byteOffset?: int): int;
 
   /**
    * @ensures this.length > 0 || !result
    */
-  includes(value: uint8): boolean;
+  includes(value: uint8, byteOffset?: int): boolean;
 }

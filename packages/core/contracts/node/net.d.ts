@@ -36,4 +36,6 @@ interface Socket {
   readonly allowHalfOpen: boolean;
   readonly connecting: boolean;
   readonly pending: boolean;
+  readonly readableEncoding: string | null;
+  readonly readableFlowing: boolean | null;
 }

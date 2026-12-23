@@ -149,6 +149,10 @@ const valid = `
   function p99(h: Histogram): boolean ensures !result || h.count > 0; { return h.count > 0 && h.percentile(99) > 1000000; }
   function depth(w: WriteStream): int ensures 1 <= result && result <= 24; { return w.getColorDepth(); }
   function two(w: WriteStream): boolean ensures result; { return w.hasColors(2); }
+  function sixteen(w: WriteStream): boolean { return w.hasColors(); }
+  function script(p: NodePath, file: string): int ensures result >= 0;
+  { return file.length - p.basename(file, ".js").length; }
+  function find(b: Buffer): int ensures result === -1 || b.length > 0; { return b.indexOf(0, 4); }
   function many(w: WriteStream): boolean ensures !result; { return w.hasColors(16777217); }
   function floats(b: Buffer): boolean
     requires b.length >= 8;
@@ -161,7 +165,7 @@ const valid = `
 test('methods and floating fields give callers their documented guarantees', async () => {
   const report = await verify([fixture(valid)], pack);
   expect(report.diagnostics).toEqual([]);
-  expect(report.verified).toHaveLength(17);
+  expect(report.verified).toHaveLength(20);
 }, 30_000);
 
 // Every boolean field, which can be true or false.
@@ -182,7 +186,7 @@ const booleans: Record<string, string> = {
 test('boolean fields can have either value', async () => {
   const flags = Object.entries(booleans).flatMap(([type, names]) => names.split(' ').map((name) => [type, name]));
   const declared = [...libs].flatMap(([type, lib]) =>
-    [...lib.fields].filter(([, info]) => info.sort === 'boolean').map(([name]) => type + '.' + name),
+    [...lib.fields].filter(([, info]) => info.sort === 'boolean' && !info.nullable).map(([name]) => type + '.' + name),
   );
   expect(flags.map((f) => f.join('.')).toSorted()).toEqual(declared.toSorted());
   const source = flags.flatMap(([type, name], i) => [
@@ -210,7 +214,7 @@ const strings: Record<string, string> = {
 test('string fields can have any text', async () => {
   const texts = Object.entries(strings).flatMap(([type, names]) => names.split(' ').map((name) => [type, name]));
   const declared = [...libs].flatMap(([type, lib]) =>
-    [...lib.fields].filter(([, info]) => info.sort === 'string').map(([name]) => type + '.' + name),
+    [...lib.fields].filter(([, info]) => info.sort === 'string' && !info.nullable).map(([name]) => type + '.' + name),
   );
   expect(texts.map((t) => t.join('.')).toSorted()).toEqual(declared.toSorted());
   const source = texts.flatMap(([type, name], i) => [
@@ -221,6 +225,33 @@ test('string fields can have any text', async () => {
   const report = await verify([fixture(source.join('\n'))], pack);
   expect(report.verified).toEqual(texts.map((_, i) => 'good' + i));
   expect(report.diagnostics.map((d) => d.message)).toEqual(Array(2 * texts.length).fill('Postcondition failed'));
+}, 60_000);
+
+// Every field that can be null, with the type of its other values.
+const nullable = {
+  Readable: 'readableEncoding: string, readableFlowing: boolean',
+  Duplex: 'readableEncoding: string, readableFlowing: boolean',
+  ReadStream: 'readableEncoding: string, readableFlowing: boolean',
+  Socket: 'readableEncoding: string, readableFlowing: boolean',
+  ServerResponse: 'socket: Socket',
+};
+test('nullable fields can be null or any other value', async () => {
+  const all = Object.entries(nullable).flatMap(([type, list]) =>
+    list.split(', ').map((item) => [type, ...item.split(': ')] as const),
+  );
+  const declared = [...libs].flatMap(([type, lib]) => [
+    ...[...lib.fields].filter(([, f]) => f.nullable).map(([name, f]) => `${type}.${name}: ${f.sort}`),
+    ...[...lib.objects].filter(([, f]) => f.nullable).map(([name, f]) => `${type}.${name}: ${f.type}`),
+  ]);
+  expect(all.map(([type, name, kind]) => `${type}.${name}: ${kind}`).toSorted()).toEqual(declared.toSorted());
+  const source = all.flatMap(([type, name], i) => [
+    `function good${i}(x: ${type}): int ensures (result === 1) === (x.${name} === null); { return x.${name} === null ? 1 : 0; }`,
+    `function yes${i}(x: ${type}): boolean ensures result; { return x.${name} === null; }`,
+    `function no${i}(x: ${type}): boolean ensures result; { return x.${name} !== null; }`,
+  ]);
+  const report = await verify([fixture(source.join('\n'))], pack);
+  expect(report.verified).toEqual(all.map((_, i) => 'good' + i));
+  expect(report.diagnostics.map((d) => d.message)).toEqual(Array(2 * all.length).fill('Postcondition failed'));
 }, 60_000);
 
 test('path methods bound the length of their result, also through a nested object', async () => {
@@ -276,6 +307,8 @@ const strong = [
   ['w: WriteStream', 'int', 'result < 24', 'w.getColorDepth()'],
   ['w: WriteStream', 'boolean', 'result', 'w.hasColors(3)'],
   ['w: WriteStream', 'boolean', '!result', 'w.hasColors(16777216)'],
+  ['w: WriteStream', 'boolean', 'result', 'w.hasColors()'],
+  ['w: WriteStream', 'boolean', '!result', 'w.hasColors()'],
   ['p: NodePath', 'string', 'result.length > 0', 'p.basename("a")'],
   ['p: NodePath', 'string', 'result.length < 1', 'p.basename("a")'],
   ['p: NodePath', 'string', 'result.length <= 0', 'p.dirname("")'],
@@ -307,6 +340,14 @@ test('claims one step beyond the pack are rejected', async () => {
     Array(strong.length + reads.length).fill('Postcondition failed'),
   );
 }, 60_000);
+
+test('an argument that only the pack requires cannot be omitted', async () => {
+  const report = await verify([fixture('function first(b: Buffer): float64 { return b.readFloatLE(); }')], pack);
+  expect(report).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: 'Invalid argument count for Buffer.readFloatLE' }],
+  });
+});
 
 test('rejects float offsets, percentiles and color counts outside their domain', async () => {
   const report = await verify(
@@ -393,7 +434,8 @@ function conforms(type: string, object: unknown) {
   const lib = libs.get(type)!;
   const n = members.length ?? 0;
   const env: Record<string, unknown> = {};
-  for (const [field, { sort, range, refinement }] of lib.fields) {
+  for (const [field, { sort, range, refinement, nullable }] of lib.fields) {
+    if (nullable && members[field] === null) continue;
     const value = (env['this.' + field] = members[field]!);
     const label = type + '.' + field + ' = ' + value;
     expect(typeof value, label).toBe(sort === 'boolean' || sort === 'string' ? sort : 'number');
@@ -402,8 +444,9 @@ function conforms(type: string, object: unknown) {
       expect(Number.isSafeInteger(value) && value >= range!.min && value <= range!.max, label).toBe(true);
   }
   // process.hrtime is a function with methods.
-  for (const name of lib.objects.keys())
-    expect(['object', 'function'], type + '.' + name).toContain(typeof members[name]);
+  for (const [name, { nullable }] of lib.objects)
+    if (!nullable || members[name] !== null)
+      expect(['object', 'function'], type + '.' + name).toContain(typeof members[name]);
   for (const [name, spec] of lib.methods)
     for (let offset = 0; offset <= n - spec.width; offset++) {
       const value = methods[name]!(offset) as number;
@@ -432,14 +475,18 @@ function conforms(type: string, object: unknown) {
   ];
   for (const [name, spec] of lib.external) {
     let calls = 0;
-    const visit = (args: unknown[]) => {
-      if (args.length < spec.params.length) {
+    const visit = (args: unknown[], omitted = false) => {
+      if (args.length < spec.params.length && !omitted) {
+        if (spec.params[args.length]!.optional) visit(args, true);
         const pool = { number: numbers, string: texts }[spec.params[args.length]!.sort as string] ?? floats;
         for (const value of pool) visit([...args, value]);
         return;
       }
       const scope: Record<string, unknown> = { ...env };
-      spec.params.forEach((p, i) => (scope[p.name] = args[i]));
+      spec.params.forEach((p, i) => {
+        scope[p.name] = args[i];
+        scope[p.name + ' !== undefined'] = i < args.length;
+      });
       if (!spec.requires.every((e) => evaluate(e, scope))) return;
       calls++;
       const label = `${type}.${name}(${args.join(', ')})`;
@@ -477,6 +524,8 @@ test('real Node objects satisfy every declaration', async () => {
   check('Stats', statSync(file));
   check('Stats', statSync(dir));
   const input = createReadStream(file);
+  check('ReadStream', input);
+  input.setEncoding('utf8');
   check('ReadStream', input);
   for await (const chunk of input) if (chunk.length) check('ReadStream', input);
 
