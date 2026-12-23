@@ -339,6 +339,138 @@ function select(
   throw new Unsupported(loc, 'Mismatched branch types');
 }
 
+// An unconstrained dense array of the given sort. Number cells are
+// projected to safe integers pointwise, including under quantifiers.
+function freshArray(ctx: Context, sort: ArraySort, name: string, length: Arith): ArrayValue {
+  return view(ctx, freshCells(ctx, sort, name, length));
+}
+
+function freshCells(ctx: Context, elem: ArraySort, name: string, length: Arith): Cells {
+  // Z3's sort() constructs a logical sort, unrelated to Array.prototype.sort.
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const intSort = ctx.Int.sort();
+  const floating = elem === 'float64[]' || elem === 'float32[]';
+  const valueSort =
+    elem === 'string[]'
+      ? ctx.String.sort()
+      : elem === 'boolean[]'
+        ? ctx.Bool.sort()
+        : floating
+          ? ctx.Float.sort64()
+          : intSort;
+  const values = ctx.Array.const('cells' + name, intSort, valueSort);
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const signs = elem === 'number[]' ? ctx.Array.const('signs' + name, intSort, ctx.Bool.sort()) : undefined;
+  return { sort: 'cells', z: length, elem, values, signs };
+}
+
+function view(ctx: Context, { z: length, elem, values, signs }: Cells): ArrayValue {
+  if (elem === 'float64[]' || elem === 'float32[]') {
+    return {
+      length,
+      sort: elem === 'float32[]' ? 'float32' : 'float64',
+      read: (index) => {
+        const raw = values.select(index) as FP;
+        return elem === 'float32[]' ? { ...fp.floating(fp.fround(raw)), binary32: true } : fp.floating(raw);
+      },
+    };
+  }
+  if (elem === 'string[]')
+    return { length, sort: 'string', read: (index) => ({ sort: 'string', z: values.select(index) as Seq }) };
+  if (elem === 'boolean[]') return { length, sort: 'boolean', read: (index) => bool(values.select(index) as Bool) };
+  return {
+    length,
+    sort: elem === 'bigint[]' ? 'bigint' : 'number',
+    read: (index) => {
+      const raw = values.select(index) as Arith;
+      if (elem === 'bigint[]') return { sort: 'bigint', z: raw };
+      const value = ctx.If(safe(raw), raw, ctx.Int.val(0));
+      return { sort: 'number', z: value, negativeZero: value.eq(0).and(signs!.select(index) as Bool) };
+    },
+  };
+}
+
+// Write one element of a local array. The frontend converts the value to
+// the element sort. Stored numbers are already safe integers, so the
+// projection in `view` returns them unchanged.
+function write(cells: Cells, index: Arith, value: Term): Cells {
+  return {
+    ...cells,
+    values: cells.values.store(index, value.z as Arith),
+    signs: cells.signs?.store(index, minusZero(value as IntegerTerm)),
+  };
+}
+
+// A callback evaluated once, at an arbitrary index of the array that is in range.
+type Visit = { array: ArrayValue; index: Arith; range: Bool };
+
+// The kept elements in order: a strictly increasing map from result
+// positions to source indices that hit every matching index exactly once.
+// This definition has exactly one solution, so it can be assumed outright.
+function filtered(
+  ctx: Context,
+  { array, index, range }: Visit,
+  test: Bool,
+  id: number,
+  bound: string,
+): { kept: ArrayValue; facts: Bool } {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const intSort = ctx.Int.sort();
+  const length = ctx.Int.const('kept' + id);
+  const source = ctx.Array.const('keep' + id, intSort, intSort);
+  const rank = ctx.Array.const('rank' + id, intSort, intSort);
+  const k = ctx.Int.const(bound);
+  const at = (i: Arith) => source.select(i);
+  const kept = (i: Arith) => ctx.substitute(test, [index, i]) as Bool;
+  const n = array.length;
+  const inside = k.ge(0).and(k.lt(length));
+  const facts = [
+    length.ge(0),
+    length.le(n),
+    ctx.ForAll([k], inside.implies(ctx.And(at(k).ge(k), at(k).lt(n), at(k).le(n.sub(length).add(k)), kept(at(k))))),
+    ctx.ForAll(
+      [k],
+      k
+        .ge(0)
+        .and(k.add(1).lt(length))
+        .implies(at(k).lt(at(k.add(1)))),
+    ),
+    // Completeness, Skolemized: each matching index has a result position.
+    ctx.ForAll(
+      [index],
+      range.and(test).implies(
+        rank
+          .select(index)
+          .ge(0)
+          .and(rank.select(index).lt(length))
+          .and(at(rank.select(index)).eq(index)),
+      ),
+    ),
+    // A consequence of the definition that needs a counting argument.
+    length.eq(n).eq(ctx.ForAll([index], range.implies(test))),
+  ];
+  return { kept: { length, sort: array.sort, read: (i) => array.read(at(i)) }, facts: ctx.And(...facts) };
+}
+
+// findIndex: the least matching index, or -1. This definition has
+// exactly one solution for every array, so it can be assumed outright.
+function firstMatch(ctx: Context, { array, index, range }: Visit, test: Bool, found: Arith): Bool {
+  const missing = found.eq(-1).and(ctx.ForAll([index], range.implies(test.not())));
+  const first = found
+    .ge(0)
+    .and(found.lt(array.length))
+    .and(
+      ctx.ForAll(
+        [index],
+        index
+          .ge(0)
+          .and(index.le(found))
+          .implies(test.eq(index.eq(found))),
+      ),
+    );
+  return missing.or(first);
+}
+
 // Analyze one function at a time. A path formula records exactly when a
 // subexpression is evaluated, including short-circuiting in contracts.
 class Execution {
@@ -440,72 +572,10 @@ class Execution {
     return { sort, z, negativeZero };
   }
 
-  // An unconstrained dense array of the given sort. Number cells are
-  // projected to safe integers pointwise, including under quantifiers.
-  private freshArray(sort: ArraySort, name: string, length: Arith): ArrayValue {
-    return this.view(this.freshCells(sort, name, length));
-  }
-
-  private freshCells(elem: ArraySort, name: string, length: Arith): Cells {
-    // Z3's sort() constructs a logical sort, unrelated to Array.prototype.sort.
-    // oxlint-disable-next-line unicorn/no-array-sort
-    const intSort = this.ctx.Int.sort();
-    const floating = elem === 'float64[]' || elem === 'float32[]';
-    const valueSort =
-      elem === 'string[]'
-        ? this.ctx.String.sort()
-        : elem === 'boolean[]'
-          ? this.ctx.Bool.sort()
-          : floating
-            ? this.ctx.Float.sort64()
-            : intSort;
-    const values = this.ctx.Array.const('cells' + name, intSort, valueSort);
-    // oxlint-disable-next-line unicorn/no-array-sort
-    const signs = elem === 'number[]' ? this.ctx.Array.const('signs' + name, intSort, this.ctx.Bool.sort()) : undefined;
-    return { sort: 'cells', z: length, elem, values, signs };
-  }
-
-  private view({ z: length, elem, values, signs }: Cells): ArrayValue {
-    if (elem === 'float64[]' || elem === 'float32[]') {
-      return {
-        length,
-        sort: elem === 'float32[]' ? 'float32' : 'float64',
-        read: (index) => {
-          const raw = values.select(index) as FP;
-          return elem === 'float32[]' ? { ...fp.floating(fp.fround(raw)), binary32: true } : fp.floating(raw);
-        },
-      };
-    }
-    if (elem === 'string[]')
-      return { length, sort: 'string', read: (index) => ({ sort: 'string', z: values.select(index) as Seq }) };
-    if (elem === 'boolean[]') return { length, sort: 'boolean', read: (index) => bool(values.select(index) as Bool) };
-    return {
-      length,
-      sort: elem === 'bigint[]' ? 'bigint' : 'number',
-      read: (index) => {
-        const raw = values.select(index) as Arith;
-        if (elem === 'bigint[]') return { sort: 'bigint', z: raw };
-        const value = this.ctx.If(safe(raw), raw, this.ctx.Int.val(0));
-        return { sort: 'number', z: value, negativeZero: value.eq(0).and(signs!.select(index) as Bool) };
-      },
-    };
-  }
-
   // A readonly array binding or the current state of a local array.
   private array(name: string, env: Env): ArrayValue | undefined {
     const local = env.get(name);
-    return local?.sort === 'cells' ? this.view(local) : this.arrays.get(name);
-  }
-
-  // Write one element of a local array. The frontend converts the value to
-  // the element sort. Stored numbers are already safe integers, so the
-  // projection in `view` returns them unchanged.
-  private write(cells: Cells, index: Arith, value: Term): Cells {
-    return {
-      ...cells,
-      values: cells.values.store(index, value.z as Arith),
-      signs: cells.signs?.store(index, minusZero(value as IntegerTerm)),
-    };
+    return local?.sort === 'cells' ? view(this.ctx, local) : this.arrays.get(name);
   }
 
   private smtSort(sort: Sort) {
@@ -585,53 +655,13 @@ class Execution {
     return { array, index, range, body };
   }
 
-  // The kept elements in order: a strictly increasing map from result
-  // positions to source indices that hit every matching index exactly once.
-  // This definition has exactly one solution, so it can be assumed outright.
   private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
-    const { array, index, range, body } = this.callback(e, env, path);
+    const { body, ...visit } = this.callback(e, env, path);
     const test = predicate(body, e.body.loc);
     const id = this.fresh++;
-    // oxlint-disable-next-line unicorn/no-array-sort
-    const intSort = this.ctx.Int.sort();
-    const length = this.ctx.Int.const('kept' + id);
-    const source = this.ctx.Array.const('keep' + id, intSort, intSort);
-    const rank = this.ctx.Array.const('rank' + id, intSort, intSort);
-    const k = this.ctx.Int.const('bound' + this.fresh++);
-    const at = (i: Arith) => source.select(i);
-    const kept = (i: Arith) => this.ctx.substitute(test, [index, i]) as Bool;
-    const n = array.length;
-    const inside = k.ge(0).and(k.lt(length));
-    const facts = [
-      length.ge(0),
-      length.le(n),
-      this.ctx.ForAll(
-        [k],
-        inside.implies(this.ctx.And(at(k).ge(k), at(k).lt(n), at(k).le(n.sub(length).add(k)), kept(at(k)))),
-      ),
-      this.ctx.ForAll(
-        [k],
-        k
-          .ge(0)
-          .and(k.add(1).lt(length))
-          .implies(at(k).lt(at(k.add(1)))),
-      ),
-      // Completeness, Skolemized: each matching index has a result position.
-      this.ctx.ForAll(
-        [index],
-        range.and(test).implies(
-          rank
-            .select(index)
-            .ge(0)
-            .and(rank.select(index).lt(length))
-            .and(at(rank.select(index)).eq(index)),
-        ),
-      ),
-      // A consequence of the definition that needs a counting argument.
-      length.eq(n).eq(this.ctx.ForAll([index], range.implies(test))),
-    ];
-    this.queries.push({ assume: this.ctx.And(...facts) });
-    return { length, sort: array.sort, read: (i) => array.read(at(i)) };
+    const { kept, facts } = filtered(this.ctx, visit, test, id, 'bound' + this.fresh++);
+    this.queries.push({ assume: facts });
+    return kept;
   }
 
   // Prove the invariants by induction over the visited prefix: the initial
@@ -764,7 +794,7 @@ class Execution {
       }
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
-      const value = local?.sort === 'cells' ? this.view(local) : x.kind === 'var' ? caller.get(x.name) : undefined;
+      const value = local?.sort === 'cells' ? view(this.ctx, local) : x.kind === 'var' ? caller.get(x.name) : undefined;
       if (!value || value.sort + '[]' !== param.sort) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
@@ -800,8 +830,8 @@ class Execution {
     const { loc } = e;
     const evaluate = (x: Expr) => this.expr(x, env, path);
     if (e.kind === 'fresh') {
-      let cells = this.freshCells(e.sort, 'fresh' + this.fresh++, this.ctx.Int.val(e.values.length));
-      e.values.forEach((x, i) => (cells = this.write(cells, this.ctx.Int.val(i), evaluate(x))));
+      let cells = freshCells(this.ctx, e.sort, 'fresh' + this.fresh++, this.ctx.Int.val(e.values.length));
+      e.values.forEach((x, i) => (cells = write(cells, this.ctx.Int.val(i), evaluate(x))));
       return cells;
     }
     const { name } = e as Extract<Expr, { kind: 'push' | 'store' }>;
@@ -815,7 +845,7 @@ class Execution {
           message: 'Array length may exceed 2^32 - 1',
           formula: path.and(cells.z.ge(maxLength)),
         });
-        cells = { ...this.write(cells, cells.z, value), z: cells.z.add(1) };
+        cells = { ...write(cells, cells.z, value), z: cells.z.add(1) };
       }
       return cells;
     }
@@ -827,7 +857,7 @@ class Execution {
       message: 'Array index out of bounds',
       formula: path.and(at.lt(0).or(at.ge(cells.z))),
     });
-    return this.write(cells, at, stored);
+    return write(cells, at, stored);
   }
 
   private update(e: Expr, env: Env, path: Bool): Coll {
@@ -1440,23 +1470,8 @@ class Execution {
         const test = predicate(body, e.body.loc);
         if (e.method === 'every') return bool(this.ctx.ForAll([index], range.implies(test)));
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
-        // findIndex: the least matching index, or -1. This definition has
-        // exactly one solution for every array, so it can be assumed outright.
         const found = this.ctx.Int.const('found' + this.fresh++);
-        const missing = found.eq(-1).and(this.ctx.ForAll([index], range.implies(test.not())));
-        const first = found
-          .ge(0)
-          .and(found.lt(array.length))
-          .and(
-            this.ctx.ForAll(
-              [index],
-              index
-                .ge(0)
-                .and(index.le(found))
-                .implies(test.eq(index.eq(found))),
-            ),
-          );
-        this.queries.push({ assume: missing.or(first) });
+        this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found) });
         return { sort: 'number', z: found };
       }
       case 'reduce':
@@ -1581,7 +1596,7 @@ class Execution {
         continue;
       }
       if (old.sort === 'cells') {
-        const cells = this.freshCells(old.elem, symbol, this.ctx.Int.const(symbol));
+        const cells = freshCells(this.ctx, old.elem, symbol, this.ctx.Int.const(symbol));
         path = path.and(cells.z.ge(0)).and(cells.z.le(maxLength));
         env.set(name, cells);
         continue;
@@ -1890,7 +1905,7 @@ class Execution {
       const symbol = 'result' + this.fresh++;
       const result = this.symbol(this.termSort(fn.sort), symbol);
       if (fn.arrayResult && result.sort === 'number') {
-        array = this.freshArray(fn.arrayResult, symbol, result.z);
+        array = freshArray(this.ctx, fn.arrayResult, symbol, result.z);
         this.queries.push({ assume: result.z.ge(0).and(result.z.le(0xffffffff)) });
       }
       if (fn.sort === 'float32' && result.sort === 'float64')
@@ -2080,7 +2095,7 @@ class Execution {
         } else narrow(bounds);
       }
       if (isArray(sort)) {
-        const array = this.freshArray(sort, String(i), z);
+        const array = freshArray(this.ctx, sort, String(i), z);
         this.arrays.set(name, array);
         this.inputs.set(array, name);
         path = path.and(z.ge(0)).and(z.le(0xffffffff));
