@@ -1725,9 +1725,12 @@ class Execution {
         expectSat: true,
       });
     }
+    // Nothing is proved about an expanded function on its own, so each call must run its body.
+    if (fn.expanded && previous) throw new Unsupported(loc, 'Recursion through ' + fn.name + ' is unsupported');
     // Measured functions keep their induction boundary.
-    const inline = this.options.inlineCalls && this.callDepth === 1 && !fn.decreases && !fn.lemma && !fn.trusted;
-    const summary = call && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline;
+    const inline =
+      !fn.expanded && this.options.inlineCalls && this.callDepth === 1 && !fn.decreases && !fn.lemma && !fn.trusted;
+    const summary = call && !fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline;
     if (fn.decreases && (previous || !summary)) {
       const rank = this.expr(fn.decreases, env, path);
       if (rank.sort !== 'number' && rank.sort !== 'bigint')
@@ -1829,11 +1832,11 @@ class Execution {
       }
     path = this.ctx.Or(...exits.map((exit) => exit.path));
     for (const post of fn.ensures) {
-      const scope = postScope(post.result, result);
+      const common = postScope(post.result, result);
       // Dependencies were proved separately, with their own inlining depth.
       // Keep those guarantees when nested calls revert to weaker summaries.
       if (inline) {
-        const test = predicate(this.expr(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
+        const test = predicate(this.expr(post.expr, common, this.ctx.Bool.val(false)), post.expr.loc);
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(test) });
         continue;
       }
@@ -1843,9 +1846,12 @@ class Execution {
       // The same holds for the fields that each return path leaves.
       const cases: Exit[] = result.sort === 'float64' || this.heap ? exits : [{ path, result }];
       for (const exit of cases) {
+        const scope = new Map(common);
         // The fields that this return leaves, and the snapshots at the start of the body.
+        // An array parameter is not in the scope, but its name is taken too.
         for (const [name, value] of exit.state ?? [])
-          if (name.startsWith('.') || !scope.has(name)) scope.set(name, value);
+          if (name.startsWith('.') || !(scope.has(name) || fn.params.some((p) => p.name === name)))
+            scope.set(name, value);
         scope.set(post.result, exit.result);
         const known = this.equalities.length;
         const value = this.within(exit.apart, () => this.expr(post.expr, scope, exit.path));
@@ -2132,7 +2138,8 @@ async function solveAlone(
       const goals = new Map<string, ProofGoal[]>();
       const check = async () => {
         for (const fn of members) {
-          if (fn.trusted || fn.expanded) return;
+          // The callers of an expanded function run its body, but a callback is never run there.
+          if (fn.trusted || (fn.expanded && !fn.growthObligation)) continue;
           const items: ProofGoal[] | undefined = evidence && [];
           const diagnostic = await prove(fn, items);
           if (diagnostic) return diagnostic;

@@ -449,6 +449,175 @@ describe('the engine rejects IR that no lowering produces', () => {
     expect(verified).not.toContain('f');
     expect(diagnostics).toMatchObject([{ message }]);
   });
+
+  const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+  const variable = (name: string): Expr => ({ kind: 'var', name, loc });
+  const call = (name: string, ...args: Expr[]): Expr => ({ kind: 'call', name, args, loc });
+  const no: Expr = { kind: 'literal', value: false, loc };
+  const done: Stmt = { kind: 'return', expr: yes, loc };
+  const ensures = (expr: Expr) => [{ result: 'result', expr }];
+  const post = { message: 'Postcondition failed' };
+
+  // A summary of g would leave the fields of the caller as they were.
+  const writer = (change: Partial<Fn> = {}) =>
+    fn({
+      name: 'g',
+      expanded: true,
+      body: [{ kind: 'write', object: self, field: 'x', value: one, loc }, done],
+      ...change,
+    });
+  const caller = (expr: Expr) =>
+    fn({ body: [{ kind: 'const', name: 'v', expr: call('g', self), loc }, done], ensures: ensures(expr) });
+  const old: Expr = { kind: 'field', object: self, field: 'x', entry: true, loc };
+
+  test('an expanded function with a postcondition still runs at each call', async () => {
+    const callee = writer({ ensures: ensures(yes) });
+    const unchanged = await solve([callee, caller(binary('is', read(self, 'x'), old))], { isolated: true });
+    expect(unchanged).toMatchObject({ verified: [], diagnostics: [post] });
+    const written = await solve([callee, caller(binary('is', read(self, 'x'), one))], { isolated: true });
+    expect(written).toEqual({ verified: ['f'], diagnostics: [] });
+  });
+
+  test.each([false, true])(
+    'the postcondition of an expanded function is not assumed, inlineCalls %s',
+    async (inlineCalls) => {
+      const report = await solve([writer({ ensures: ensures(no) }), caller(no)], { isolated: true, inlineCalls });
+      expect(report).toMatchObject({ verified: [], diagnostics: [post] });
+    },
+  );
+
+  // A function of an integer n that calls another one with n - 1 while n > 0.
+  const n = variable('n');
+  const zero: Expr = { kind: 'literal', value: 0, loc };
+  const countdown = (name: string, next: string, change: Partial<Fn> = {}) =>
+    fn({
+      name,
+      params: [{ name: 'n', sort: 'number' }],
+      heap: undefined,
+      requires: [binary('>=', n, zero)],
+      decreases: n,
+      body: [
+        {
+          kind: 'if',
+          test: binary('>', n, zero),
+          yes: [{ kind: 'return', expr: call(next, binary('-', n, { kind: 'literal', value: 1, loc })), loc }],
+          else: [],
+          loc,
+        },
+        { kind: 'return', expr: no, loc },
+      ],
+      ...change,
+    });
+
+  test('an expanded or trusted function does not hide the others in its call group', async () => {
+    const recursion = 'Recursion through g is unsupported';
+    const f = countdown('f', 'g', { ensures: ensures(yes) });
+    const g = countdown('g', 'f', { expanded: true });
+    for (const functions of [
+      [f, g],
+      [g, f],
+    ])
+      expect(await solve(functions, { isolated: true })).toMatchObject({
+        verified: [],
+        diagnostics: [{ message: recursion }],
+      });
+    // Here f fails before it reaches g.
+    const wrong = countdown('f', 'h', { ensures: ensures(yes) });
+    wrong.body = [{ kind: 'assert', expr: no, loc }, ...wrong.body];
+    const h = countdown('h', 'g', { ensures: ensures(yes) });
+    for (const functions of [
+      [wrong, h, g],
+      [g, h, wrong],
+    ])
+      expect((await solve(functions, { isolated: true })).verified).toEqual([]);
+    const trusted = countdown('g', 'f', { trusted: true, body: [], ensures: ensures(call('f', n)) });
+    expect(await solve([trusted, f], { isolated: true })).toMatchObject({
+      verified: [],
+      diagnostics: [{ message: 'Circular induction contract or measure' }],
+    });
+  });
+
+  test('recursion through an expanded function is rejected', async () => {
+    const self = countdown('g', 'g', { expanded: true });
+    const f = countdown('f', 'g', { decreases: undefined, ensures: ensures(yes) });
+    const verdict = async (functions: Fn[]) => {
+      const { verified, diagnostics } = await solve(functions, { isolated: true });
+      expect(verified).toEqual([]);
+      return diagnostics.map(({ message }) => message);
+    };
+    expect(await verdict([self, f])).toContain('Recursion through g is unsupported');
+    expect(await verdict([{ ...self, decreases: undefined }, f])).toContain('Recursive call to g requires decreases');
+  });
+
+  test('an expanded callback still owes its growth obligation', async () => {
+    const callback = fn({
+      params: [{ name: 'n', sort: 'bigint' }],
+      sort: 'bigint',
+      heap: undefined,
+      body: [{ kind: 'return', expr: n, loc }],
+      expanded: true,
+      growthObligation: loc,
+    });
+    const { diagnostics } = await solve([callback], { isolated: true });
+    expect(diagnostics[0]!.message).toContain('Callback obligation failed');
+  });
+
+  const constant = (name: string, expr: Expr): Stmt => ({ kind: 'const', name, expr, loc });
+  const two: Expr = { kind: 'literal', value: 2, floating: true, loc };
+  test('each return has its own locals in the postcondition', async () => {
+    const early: Stmt = {
+      kind: 'if',
+      test: binary('>', read(self, 'x'), one),
+      yes: [constant('v', one), done],
+      else: [],
+      loc,
+    };
+    const either = (value: Expr) =>
+      solve([fn({ body: [early, constant('v', value), done], ensures: ensures(binary('is', variable('v'), one)) })], {
+        isolated: true,
+      });
+    expect(await either(two)).toMatchObject({ verified: [], diagnostics: [post] });
+    expect(await either(one)).toEqual({ verified: ['f'], diagnostics: [] });
+  });
+
+  test('a local cannot replace a parameter or the result in the postcondition', async () => {
+    const wrong = (change: Partial<Fn>) => solve([fn(change)], { isolated: true });
+    const a = variable('a');
+    const other = { name: 'a', sort: 'float64' } as const;
+    expect(
+      await wrong({
+        params: [{ name: 'this', sort: 'object' }, other],
+        body: [constant('a', one), done],
+        ensures: ensures(binary('is', a, one)),
+      }),
+    ).toMatchObject({ verified: [], diagnostics: [post] });
+    // An array is not in the scope of the body, so its name looks free there.
+    expect(
+      (
+        await wrong({
+          params: [
+            { name: 'this', sort: 'object' },
+            { name: 'a', sort: 'float64[]' },
+          ],
+          body: [constant('a', one), done],
+          ensures: ensures(binary('is', a, one)),
+        })
+      ).verified,
+    ).toEqual([]);
+    expect(
+      await wrong({
+        body: [constant('result', yes), { kind: 'return', expr: no, loc }],
+        ensures: ensures(variable('result')),
+      }),
+    ).toMatchObject({ verified: [], diagnostics: [post] });
+    expect(
+      await wrong({
+        fields: [{ name: 'ok', sort: 'boolean' }],
+        body: [constant('result.ok', yes), { kind: 'return', expr: yes, fields: [no], loc }],
+        ensures: ensures(variable('result.ok')),
+      }),
+    ).toMatchObject({ verified: [], diagnostics: [post] });
+  });
 });
 
 const same = '@ensures result === this';
