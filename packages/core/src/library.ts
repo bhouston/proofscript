@@ -5,6 +5,7 @@ import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
 import { declarationFile } from './extensions.js';
 import { externalMethod, type ExternalMethod } from './external.js';
+import type { Sort } from './ir.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -24,7 +25,9 @@ export interface Library {
   file: string;
   elements?: Range;
   intrinsics?: Set<string>;
-  fields: Map<string, { sort: 'number' | 'float64' | 'float32'; range?: Range; refinement?: string }>;
+  fields: Map<string, { sort: Exclude<Sort, 'bigint'>; range?: Range; refinement?: string }>;
+  /** Fields that hold another library object, by the name of its interface. */
+  objects: Map<string, string>;
   methods: Map<string, ReadMethod>;
   external: Map<string, ExternalMethod>;
 }
@@ -195,10 +198,21 @@ function validIntrinsic(receiver: string, key: string, member: ts.MethodSignatur
   );
 }
 
+// Field types that take no tags.
+const plainSorts = new Map<ts.SyntaxKind | undefined, 'boolean' | 'string'>([
+  [ts.SyntaxKind.BooleanKeyword, 'boolean'],
+  [ts.SyntaxKind.StringKeyword, 'string'],
+]);
+
 // A deliberately small, data-only vocabulary. Invalid definitions must never
 // turn into assumptions by silently dropping unknown or misspelled tags.
 export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new Map()): Libraries {
   const libs: Libraries = new Map();
+  // The types that a field can refer to, also before their declaration.
+  const interfaces = new Set(loaded.keys());
+  for (const source of sources)
+    for (const node of source.statements) if (ts.isInterfaceDeclaration(node)) interfaces.add(node.name.text);
+  for (const name of ['Math', 'NumberConstructor']) interfaces.delete(name);
   for (const source of sources) {
     function reject(node: ts.Node, reason: string): never {
       const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -227,7 +241,13 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
       const name = node.name.text;
       if (knownNumericType(name)) reject(node, 'Reserved numeric type ' + name);
       if (libs.has(name) || loaded.has(name)) reject(node, 'Duplicate interface ' + name);
-      const lib: Library = { file: source.fileName, fields: new Map(), methods: new Map(), external: new Map() };
+      const lib: Library = {
+        file: source.fileName,
+        fields: new Map(),
+        objects: new Map(),
+        methods: new Map(),
+        external: new Map(),
+      };
       if (name === 'Math' || name === 'NumberConstructor') lib.intrinsics = new Set();
       const pending = new Map<string, ts.MethodSignature>();
       libs.set(name, lib);
@@ -274,7 +294,13 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
         )
           reject(member, 'Expected a required field or method');
         const key = member.name.text;
-        if (lib.fields.has(key) || lib.methods.has(key) || pending.has(key) || lib.intrinsics?.has(key))
+        if (
+          lib.fields.has(key) ||
+          lib.objects.has(key) ||
+          lib.methods.has(key) ||
+          pending.has(key) ||
+          lib.intrinsics?.has(key)
+        )
           reject(member, 'Duplicate member ' + key);
         if (
           ts.isMethodSignature(member) &&
@@ -298,19 +324,30 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
           continue;
         }
         const alias = packType(member.type);
-        const sort = numericSort(alias);
-        if (sort === 'float32' || sort === 'float64') {
+        const plain = ts.isPropertySignature(member) && plainSorts.get(member.type?.kind);
+        const sort = plain || numericSort(alias);
+        if (sort && sort !== 'number') {
           if (
             !ts.isPropertySignature(member) ||
             tags.length ||
             !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
           )
-            reject(member, 'Expected readonly floating field without range tags');
-          lib.fields.set(key, { sort, refinement: alias });
+            reject(member, `Expected readonly ${plain || 'floating'} field without range tags`);
+          lib.fields.set(key, { sort, ...(alias && { refinement: alias }) });
+          continue;
+        }
+        const target =
+          !alias && ts.isPropertySignature(member) && member.type && ts.isTypeReferenceNode(member.type)
+            ? member.type
+            : undefined;
+        if (target && interfaces.has(target.getText(source))) {
+          if (tags.length || !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword))
+            reject(member, 'Expected readonly object field without range tags');
+          lib.objects.set(key, target.getText(source));
           continue;
         }
         if (!alias && member.type?.kind !== ts.SyntaxKind.NumberKeyword)
-          reject(member, 'Expected a numeric field or read method');
+          reject(member, 'Expected a numeric, boolean, string or library object field, or a read method');
         const domain = integerDomain(alias);
         const rangeTag = tags.find((tag) => tag.tagName.text === 'range');
         const range = rangeTag?.comment;

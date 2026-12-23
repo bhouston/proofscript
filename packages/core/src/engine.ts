@@ -1675,6 +1675,11 @@ class Execution {
     this.fresh++;
     if (result.sort === 'number')
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
+    if (result.sort === 'string')
+      this.queries.push({
+        source: { kind: 'external', name: spec.name },
+        assume: path.implies(bounded(result, this.ctx.Bool.val(true))),
+      });
     if (spec.sort === 'float32' && result.sort === 'float64')
       this.queries.push({
         source: { kind: 'external', name: spec.name },
