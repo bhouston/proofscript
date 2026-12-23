@@ -125,7 +125,7 @@ test('only numeric names that reach a selected declaration count as shadowed', a
     head + '/** @returns {int}\n * @ensures result === this.samples\n */\n count() { return this.samples; }\n}',
     head + same + '\n same(x) { return x; }\n}',
     head + same.replace('{int}', '{readonly int[]}') + '\n same(x) { return x; }\n}',
-    head + same.replace('{int}', '{number}') + '\n same(x) { /** @type {int} */ const y = x; return y; }\n}',
+    head + same.replace('{int}', '{number}') + '\n same(x) {\n/** @type {int} */\nconst y = x; return y; }\n}',
     "import { int } from './tsl.js';\n" + same + '\nfunction same(x) { return x; }',
   ])
     expect((await check(source)).diagnostics[0]?.message).toMatch(/^Shadowed numeric type int /);
@@ -154,7 +154,7 @@ export class Model {
   }
   for (const [doc, body] of [
     ['@param {int} x', 'return true;'],
-    [prose, '/** @type {int} */ const y = x; return true;'],
+    [prose, '\n/** @type {int} */\nconst y = x; return true;'],
   ])
     expect((await check(source(doc!, body!))).diagnostics[0]?.message).toMatch(/^Shadowed numeric type int /);
   expect((await check(source(prose, 'return int(1);'))).verified).toEqual([]);
