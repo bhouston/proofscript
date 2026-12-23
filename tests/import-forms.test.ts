@@ -199,7 +199,7 @@ test.each(forms)('%s', async (_, imports, call, files) => {
 test('a namespace call passes and returns records, arrays and strings, and proves preconditions', async () => {
   const files = (index: number, first = 2) => ({
     'main.ts': `import * as m from './a.js';
-/** @requires xs.length > 0\n * @ensures result === xs[0] */
+/** @requires xs.length > 0\n * @ensures Object.is(result, xs[0]) */
 export function head(xs: number[]): number { return m.first(xs); }
 /** @ensures result === ${first} */
 export function f(): bigint { const xs = m.map(${index}n); const p = m.pair({ x: xs[0] }); return m.slice('b') === 'ab' ? p.x + 1n : 0n; }`,
@@ -214,8 +214,8 @@ export function slice(s: string): string { return 'a' + s; }`,
   });
   const claims = (n: string) => ({ ...files(1), 'main.ts': files(1)['main.ts'].replace('result === 2', n) });
   const right = await check(claims('result === 2n'));
-  expect(right.messages.filter((m) => !m.includes('NaN'))).toEqual(right.messages);
-  expect(right.verified).toEqual(expect.arrayContaining(['f', 'first', 'map', 'pair', 'slice']));
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toEqual(['f', 'first', 'head', 'map', 'pair', 'slice']);
   expect((await check(claims('result === 3n'))).messages).toContain('Postcondition failed');
   const zero = { ...files(0), 'main.ts': files(0)['main.ts'].replace('result === 2', 'true') };
   expect((await check(zero)).messages).toContain('Precondition failed calling map');
@@ -489,6 +489,34 @@ test('a re-export of a package obeys the rules for its declarations', async () =
   expect((await check({ ...files, ...source })).messages.join()).toContain('it resolves to source code');
 });
 
+test('a value of a package that has the type of a module is no namespace', async () => {
+  const main = "import { box } from 'acme';\n" + typed('f', 2).replace('return 2', 'return box.two()');
+  const index = "export declare const box: typeof import('./more.js');";
+  const report = await check({
+    'main.ts': main,
+    ...acme,
+    'acme/index.d.ts': index,
+    'acme/more.d.ts': declared('two', 2),
+  });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toContain('Cannot use box from');
+});
+
+test('a record cannot have a field whose type comes from unchecked source code', async () => {
+  const main = `import type { R } from 'lib';
+interface Q { readonly r: R }
+/** @ensures result === q.r.a */
+export function f(q: Q): bigint { return q.r.a; }`;
+  const record = 'export interface R { readonly a: bigint }';
+  const files = (types: string) => ({
+    'main.ts': main,
+    'node_modules/lib/package.json': JSON.stringify({ types }),
+    ['node_modules/lib/' + types]: record,
+  });
+  expect(await check(files('index.d.ts'))).toMatchObject({ verified: ['f'], messages: [] });
+  expect((await check(files('index.ts'))).messages.join()).toContain('it resolves to source code');
+});
+
 test('re-exports obey the path rules of imports', async () => {
   const main = (path: string) => ({ 'main.ts': `export * from '${path}';\n${typed('f', 2)}`, 'a.ts': typed('one', 1) });
   expect((await check(main('./a.js'))).messages).toEqual([]);
@@ -558,6 +586,13 @@ test('.rts files import by name', async () => {
     );
   for (const statement of ["export * from 'acme';", 'export { f };', 'export default f;'])
     expect((await check({ 'main.rts': main(statement), ...acme })).messages.join()).toMatch(/Unsupported|Expected/);
+});
+
+test('.rts files import only proof functions from each other', async () => {
+  const main = "import { g } from './g.rts';\nfunction f(): bigint { return 1n; }";
+  const run = async (g: string) => (await check({ 'main.rts': main, 'g.rts': g })).messages.join();
+  expect(await run('export spec function g(): bigint { return 1n; }')).toBe('');
+  expect(await run('export function g(): bigint { return 1n; }')).toContain('Native imports require');
 });
 
 test('watch follows re-exports, default and namespace imports', async () => {

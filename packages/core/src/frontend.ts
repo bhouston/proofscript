@@ -873,9 +873,7 @@ function lowerBody(
     }
     const simple = scalar(node, loc, float64, mixed, (child) => expression(child, scope), fail);
     if (simple) return simple;
-    // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
-    const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
-    const string = member ? undefined : text(node, scope);
+    const string = text(node, scope);
     if (string) return string;
     if (
       float64 &&
@@ -1004,6 +1002,8 @@ function lowerBody(
         expr: { loc, kind: 'index', name, index },
       };
     }
+    // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
+    const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
     if (
       !member &&
       ts.isCallExpression(node) &&
@@ -2122,7 +2122,7 @@ export function lower(
       } catch (e) {
         fail(use.node, (e as Error).message);
       }
-    } else if (!declaration || !sources.includes(declaration.getSourceFile())) declaration = undefined;
+    }
     if (type) {
       if (!declaration || !recordDeclaration(declaration, checker)) fail(node, typeImport);
       return;
