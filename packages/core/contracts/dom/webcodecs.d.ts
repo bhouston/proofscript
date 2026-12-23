@@ -5,6 +5,10 @@ interface VideoFrame {
   readonly codedHeight: uint32;
   readonly displayWidth: uint32;
   readonly displayHeight: uint32;
+  readonly format: string | null;
+  readonly codedRect: DOMRectReadOnly | null;
+  readonly visibleRect: DOMRectReadOnly | null;
+  readonly duration: NonNegativeInteger | null;
 }
 
 interface AudioData {
@@ -13,18 +17,21 @@ interface AudioData {
   readonly sampleRate: FiniteNumber;
   readonly numberOfFrames: uint32;
   readonly numberOfChannels: uint32;
+  readonly format: string | null;
 }
 
 interface EncodedVideoChunk {
   readonly timestamp: int;
   readonly byteLength: uint32;
   readonly type: string;
+  readonly duration: NonNegativeInteger | null;
 }
 
 interface EncodedAudioChunk {
   readonly timestamp: int;
   readonly byteLength: uint32;
   readonly type: string;
+  readonly duration: NonNegativeInteger | null;
 }
 
 interface VideoDecoder {

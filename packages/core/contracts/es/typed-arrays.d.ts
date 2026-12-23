@@ -14,19 +14,21 @@ interface Int8Array {
   at(index: int): int;
 
   /** @ensures !result || (this.length > 0 && Int8.MIN_VALUE <= searchElement && searchElement <= Int8.MAX_VALUE) */
-  includes(searchElement: int): boolean;
+  includes(searchElement: int, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || (Int8.MIN_VALUE <= searchElement && searchElement <= Int8.MAX_VALUE)
    */
-  indexOf(searchElement: int): int;
+  indexOf(searchElement: int, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || (Int8.MIN_VALUE <= searchElement && searchElement <= Int8.MAX_VALUE)
    */
-  lastIndexOf(searchElement: int): int;
+  lastIndexOf(searchElement: int, fromIndex?: int): int;
 }
 
 /** @elements 0 Uint8.MAX_VALUE */
@@ -44,19 +46,21 @@ interface Uint8Array {
   at(index: int): uint8;
 
   /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= Uint8.MAX_VALUE) */
-  includes(searchElement: int): boolean;
+  includes(searchElement: int, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint8.MAX_VALUE)
    */
-  indexOf(searchElement: int): int;
+  indexOf(searchElement: int, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint8.MAX_VALUE)
    */
-  lastIndexOf(searchElement: int): int;
+  lastIndexOf(searchElement: int, fromIndex?: int): int;
 }
 
 /** @elements 0 Uint8.MAX_VALUE */
@@ -74,19 +78,21 @@ interface Uint8ClampedArray {
   at(index: int): uint8;
 
   /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= Uint8.MAX_VALUE) */
-  includes(searchElement: int): boolean;
+  includes(searchElement: int, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint8.MAX_VALUE)
    */
-  indexOf(searchElement: int): int;
+  indexOf(searchElement: int, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint8.MAX_VALUE)
    */
-  lastIndexOf(searchElement: int): int;
+  lastIndexOf(searchElement: int, fromIndex?: int): int;
 }
 
 /** @elements Int16.MIN_VALUE Int16.MAX_VALUE */
@@ -106,19 +112,21 @@ interface Int16Array {
   at(index: int): int;
 
   /** @ensures !result || (this.length > 0 && Int16.MIN_VALUE <= searchElement && searchElement <= Int16.MAX_VALUE) */
-  includes(searchElement: int): boolean;
+  includes(searchElement: int, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || (Int16.MIN_VALUE <= searchElement && searchElement <= Int16.MAX_VALUE)
    */
-  indexOf(searchElement: int): int;
+  indexOf(searchElement: int, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || (Int16.MIN_VALUE <= searchElement && searchElement <= Int16.MAX_VALUE)
    */
-  lastIndexOf(searchElement: int): int;
+  lastIndexOf(searchElement: int, fromIndex?: int): int;
 }
 
 /** @elements 0 Uint16.MAX_VALUE */
@@ -138,19 +146,21 @@ interface Uint16Array {
   at(index: int): int;
 
   /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= Uint16.MAX_VALUE) */
-  includes(searchElement: int): boolean;
+  includes(searchElement: int, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint16.MAX_VALUE)
    */
-  indexOf(searchElement: int): int;
+  indexOf(searchElement: int, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint16.MAX_VALUE)
    */
-  lastIndexOf(searchElement: int): int;
+  lastIndexOf(searchElement: int, fromIndex?: int): int;
 }
 
 /** @elements Int32.MIN_VALUE Int32.MAX_VALUE */
@@ -170,19 +180,21 @@ interface Int32Array {
   at(index: int): int;
 
   /** @ensures !result || (this.length > 0 && Int32.MIN_VALUE <= searchElement && searchElement <= Int32.MAX_VALUE) */
-  includes(searchElement: int): boolean;
+  includes(searchElement: int, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || (Int32.MIN_VALUE <= searchElement && searchElement <= Int32.MAX_VALUE)
    */
-  indexOf(searchElement: int): int;
+  indexOf(searchElement: int, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || (Int32.MIN_VALUE <= searchElement && searchElement <= Int32.MAX_VALUE)
    */
-  lastIndexOf(searchElement: int): int;
+  lastIndexOf(searchElement: int, fromIndex?: int): int;
 }
 
 /** @elements 0 Uint32.MAX_VALUE */
@@ -201,19 +213,21 @@ interface Uint32Array {
   at(index: int): uint32;
 
   /** @ensures !result || (this.length > 0 && 0 <= searchElement && searchElement <= Uint32.MAX_VALUE) */
-  includes(searchElement: int): boolean;
+  includes(searchElement: int, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint32.MAX_VALUE)
    */
-  indexOf(searchElement: int): int;
+  indexOf(searchElement: int, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || (0 <= searchElement && searchElement <= Uint32.MAX_VALUE)
    */
-  lastIndexOf(searchElement: int): int;
+  lastIndexOf(searchElement: int, fromIndex?: int): int;
 }
 
 interface Float32Array {
@@ -229,19 +243,21 @@ interface Float32Array {
   at(index: int): float32;
 
   /** @ensures !result || this.length > 0 */
-  includes(searchElement: float64): boolean;
+  includes(searchElement: float64, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || searchElement === searchElement
    */
-  indexOf(searchElement: float64): int;
+  indexOf(searchElement: float64, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || searchElement === searchElement
    */
-  lastIndexOf(searchElement: float64): int;
+  lastIndexOf(searchElement: float64, fromIndex?: int): int;
 }
 
 interface Float64Array {
@@ -257,17 +273,19 @@ interface Float64Array {
   at(index: int): float64;
 
   /** @ensures !result || this.length > 0 */
-  includes(searchElement: float64): boolean;
+  includes(searchElement: float64, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || searchElement === searchElement
    */
-  indexOf(searchElement: float64): int;
+  indexOf(searchElement: float64, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || searchElement === searchElement
    */
-  lastIndexOf(searchElement: float64): int;
+  lastIndexOf(searchElement: float64, fromIndex?: int): int;
 }

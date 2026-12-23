@@ -37,8 +37,10 @@ interface Window {
   readonly navigator: Navigator;
   readonly screen: Screen;
   readonly performance: Performance;
-  clearTimeout(id: int): void;
-  clearInterval(id: int): void;
+  readonly frameElement: Element | null;
+  readonly visualViewport: VisualViewport | null;
+  clearTimeout(id?: int): void;
+  clearInterval(id?: int): void;
   cancelAnimationFrame(handle: uint32): void;
   cancelIdleCallback(handle: uint32): void;
 }

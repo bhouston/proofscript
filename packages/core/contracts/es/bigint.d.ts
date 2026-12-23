@@ -14,19 +14,21 @@ interface BigInt64Array {
   at(index: int): bigint;
 
   /** @ensures !result || (this.length > 0 && Int64.MIN_VALUE <= searchElement && searchElement <= Int64.MAX_VALUE) */
-  includes(searchElement: bigint): boolean;
+  includes(searchElement: bigint, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || (Int64.MIN_VALUE <= searchElement && searchElement <= Int64.MAX_VALUE)
    */
-  indexOf(searchElement: bigint): int;
+  indexOf(searchElement: bigint, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || (Int64.MIN_VALUE <= searchElement && searchElement <= Int64.MAX_VALUE)
    */
-  lastIndexOf(searchElement: bigint): int;
+  lastIndexOf(searchElement: bigint, fromIndex?: int): int;
 }
 
 interface BigUint64Array {
@@ -45,17 +47,19 @@ interface BigUint64Array {
   at(index: int): bigint;
 
   /** @ensures !result || (this.length > 0 && Uint64.MIN_VALUE <= searchElement && searchElement <= Uint64.MAX_VALUE) */
-  includes(searchElement: bigint): boolean;
+  includes(searchElement: bigint, fromIndex?: int): boolean;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || result === -1 || fromIndex <= result
    * @ensures result === -1 || (Uint64.MIN_VALUE <= searchElement && searchElement <= Uint64.MAX_VALUE)
    */
-  indexOf(searchElement: bigint): int;
+  indexOf(searchElement: bigint, fromIndex?: int): int;
 
   /**
    * @ensures -1 <= result && result < this.length
+   * @ensures fromIndex === undefined || fromIndex < 0 || result <= fromIndex
    * @ensures result === -1 || (Uint64.MIN_VALUE <= searchElement && searchElement <= Uint64.MAX_VALUE)
    */
-  lastIndexOf(searchElement: bigint): int;
+  lastIndexOf(searchElement: bigint, fromIndex?: int): int;
 }

@@ -17,6 +17,7 @@ interface OfflineAudioContext {
   readonly sampleRate: FiniteNumber;
   readonly state: string;
   readonly destination: AudioDestinationNode;
+  readonly length: uint32 | null;
 }
 
 interface AudioBuffer {
@@ -110,6 +111,7 @@ interface AudioBufferSourceNode {
   readonly playbackRate: AudioParam;
   readonly detune: AudioParam;
   readonly context: BaseAudioContext;
+  readonly buffer: AudioBuffer | null;
   /** @requires true */
   disconnect(): void;
 }
