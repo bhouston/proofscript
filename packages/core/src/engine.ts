@@ -7,6 +7,8 @@ import { support, type Assumption, type Support } from './premises.js';
 import type { ProofPass, Proof } from './incremental.js';
 import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
+import type { IntegerTerm } from './float64.js';
+import { bool, minusZero, safe, type Term } from './terms.js';
 import type { Options, QueryTiming } from './verify.js';
 import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
@@ -142,10 +144,6 @@ function floatingLiteral(expr: Expr) {
   if (arg.kind === 'literal' && typeof arg.value === 'number') return arg.value;
 }
 
-function safe(x: Arith): Bool {
-  return x.ge(Number.MIN_SAFE_INTEGER).and(x.le(Number.MAX_SAFE_INTEGER));
-}
-
 // Every JS string has at most 2^53 - 1 code units (ECMA-262 §6.1.4).
 const lengthBound = (term: StringTerm) => term.z.length().le(Number.MAX_SAFE_INTEGER);
 function bounded(term: { sort: string; z: unknown }, path: Bool): Bool {
@@ -182,7 +180,6 @@ function display(ctx: Context, model: Model, term: Term | Coll): string {
   return ctx.isIntVal(v) ? v.value().toString() : v.toString();
 }
 
-type Term = fp.FloatTerm | { sort: 'boolean'; z: Bool } | IntegerTerm | StringTerm;
 // The current state of an unaliased local array: its length, the cell values
 // and, for safe-integer cells, the sign of zero. It lives in the environment,
 // so branches merge it and loops forget it like any other local.
@@ -197,10 +194,6 @@ type Coll = {
   values?: SMTArray;
   signs?: SMTArray;
 };
-type IntegerTerm = fp.IntegerTerm;
-function minusZero(value: IntegerTerm) {
-  return value.negativeZero ?? value.z.ctx.Bool.val(false);
-}
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
 }
@@ -281,10 +274,6 @@ class Unsupported extends Error {
   ) {
     super(message);
   }
-}
-
-function bool(z: Bool): Term {
-  return { sort: 'boolean', z };
 }
 
 function compareIntegers(op: string, a: Arith, b: Arith) {
