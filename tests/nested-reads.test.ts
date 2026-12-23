@@ -1,0 +1,171 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-nested-reads-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+let count = 0;
+function check(source: string, inner = '', name = 'inner.js') {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const file = join(folder, 'm.js');
+  writeFileSync(file, source);
+  writeFileSync(join(folder, name), inner);
+  return verify([file], { isolated: true, numericMode: 'float64' });
+}
+
+const stateful = 'get count() { this._n = this._n + 1; return this._n; }';
+const inner = (member: string) => `class Inner {
+  constructor() { this._n = 0; }
+  ${member}
+}
+`;
+const plain = 'export class Inner { constructor() { this.count = 0; } }';
+const imported = "import { Inner } from './inner.js';\n";
+const read = (path: string, body = `return ${path};`, ensures = `Object.is(result, ${path})`) => `
+  /**
+   * @returns {number}
+   * @ensures ${ensures}
+   */
+  total() { ${body} }
+}`;
+const outer = (type: string, value = 'new Inner()', key = 'count') => `export class Outer {
+  constructor(input) {
+    ${type && `/** @type {${type}} */`}
+    this.data = ${value};
+  }${read('this.data.' + key)}`;
+const param = (type: string, path = 'p.count') => `export class Outer {
+  /**
+   * @param {${type}} p
+   * @returns {number}
+   * @ensures Object.is(result, ${path})
+   */
+  total(p) { return ${path}; }
+}`;
+
+const notSingle = 'is not a single return of an expression over fields';
+const unknown = 'Cannot tell whether count is a data field of ';
+
+test.each([
+  ['random getter', inner('get count() { return Math.random(); }'), notSingle],
+  ['stateful getter', inner(stateful), notSingle],
+  ['incrementing getter', inner('get count() { return ++this._n; }'), notSingle],
+  ['postfix getter', inner('get count() { return this._n--; }'), notSingle],
+  ['assigning getter', inner('get count() { return (this._n = 1 - this._n); }'), notSingle],
+  ['method', inner('count() { return 1; }'), 'may be a method or a computed member of '],
+])('rejects a nested read through a %s, declared or inherited', async (_, cls, message) => {
+  for (const source of [cls, cls.replace('class Inner', 'class Base') + 'class Inner extends Base {}\n']) {
+    const { verified, diagnostics } = await check(source + outer('Inner'));
+    expect(verified).toEqual([]);
+    expect(diagnostics[0]?.message).toContain(message);
+  }
+});
+
+test('rejects a getter that only the body or only the contract reads', async () => {
+  for (const method of [
+    read('this.data.count', undefined, 'Object.is(result, result)'),
+    read('this.data.count', 'return 1;', 'Object.is(this.data.count, this.data.count)'),
+  ]) {
+    const { verified, diagnostics } = await check(
+      inner(stateful) + 'export class Outer {\n  /** @type {Inner} */\n  data = new Inner();\n' + method,
+    );
+    expect(verified).toEqual([]);
+    expect(diagnostics[0]?.message).toContain('Getter Inner.count ' + notSingle);
+  }
+});
+
+test('expands a pure nested getter and refutes a wrong claim about it', async () => {
+  const source = inner('get count() { return this._n + 1; }') + outer('Inner');
+  expect(await check(source)).toEqual({ verified: ['Outer.total'], diagnostics: [] });
+  const wrong = await check(source.replace('Object.is(result, this.data.count)', 'Object.is(result, this.data._n)'));
+  expect(wrong.diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+// The getter is out of sight here, so each of these reads could run it.
+test.each([
+  ['no type', imported + outer(''), unknown + 'new Inner()'],
+  ['no type and a namespace', "import * as ns from './inner.js';\n" + outer('', 'new ns.Inner()'), unknown],
+  ['an import type', outer("import('./inner.js').Inner", 'input'), unknown + "data: import('./inner.js').Inner"],
+  ['a qualified name', "import * as ns from './inner.js';\n" + outer('ns.Inner', 'new ns.Inner()'), unknown],
+  ['a non-null type', imported + outer('!Inner'), unknown + 'data: !Inner'],
+  ['a parenthesized type', imported + outer('(Inner)'), unknown],
+  ['a nullable type', imported + outer('Inner|null'), unknown],
+  ['any type', imported + outer('*'), unknown],
+  ['a wrapper type', imported + outer('Readonly<Inner>', 'input'), 'Cannot resolve Readonly'],
+  ['the type Object', imported + outer('Object'), unknown + 'new Inner()'],
+  ['a record type', imported + outer('{count: number}'), unknown + 'new Inner()'],
+  ['a typedef', imported + '/** @typedef {Inner} Alias */\n' + outer('Alias', 'input'), 'Cannot resolve Alias'],
+  [
+    'a class expression',
+    `const Inner = ${inner(stateful).replace('Inner', '')};\n` + outer('Inner'),
+    'Cannot resolve Inner',
+  ],
+  ['a missing class', outer('', 'new Missing()'), unknown + 'new Missing()'],
+  ['an unknown value', outer('', 'input'), unknown + 'input'],
+  ['a call', outer('', 'make()'), unknown + 'make()'],
+  ['a conditional value', imported + outer('', 'input ? null : new Inner()'), unknown + 'new Inner()'],
+  ['a literal getter', outer('', '{ get count() { return Math.random(); } }'), unknown],
+  ['a literal method', outer('Object', '{ count() { return 1; } }'), unknown],
+  ['a literal function', outer('', '{ count: () => 1 }'), unknown],
+  ['a literal prototype', imported + outer('', '{ __proto__: new Inner() }'), unknown],
+  ['a computed literal getter', outer('', "{ get ['cou' + 'nt']() { return 1; } }"), unknown],
+  [
+    'a typed constructor parameter',
+    imported + outer('', 'input').replace('constructor', '/** @param {Inner} input */\n  constructor'),
+    unknown + 'input',
+  ],
+  [
+    'an unmodeled constructor parameter',
+    outer('', 'input').replace('constructor', "/** @param {import('./inner.js').Inner} input */\n  constructor"),
+    unknown + 'input',
+  ],
+  ['a wrapped method parameter', imported + param('Readonly<Inner>'), 'Cannot resolve Readonly'],
+  [
+    'a field of a union parameter',
+    imported +
+      'class A { constructor() { this.d = new Inner(); } }\nclass B { constructor() { this.d = new Inner(); } }\n' +
+      param('A|B', 'p.d.count'),
+    unknown + 'new Inner()',
+  ],
+  [
+    'an inherited field',
+    imported +
+      'class Base { constructor() { this.data = new Inner(); } }\nexport class Outer extends Base {' +
+      read('this.data.count'),
+    unknown + 'new Inner()',
+  ],
+])('rejects a nested read from a field with %s', async (_, source, message) => {
+  const { verified, diagnostics } = await check(source, 'export ' + inner(stateful));
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]?.message).toContain(message);
+});
+
+test('does not take a class expression for the class of a sibling module', async () => {
+  // The type names the local class, whose getter is stateful, not Box.js.
+  const source = `const Box = ${inner(stateful).replace('Inner', '')};\n` + outer('Box', 'new Box()');
+  const { verified, diagnostics } = await check(source, plain.replace('Inner', 'Box'), 'Box.js');
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]?.message).toContain('Cannot resolve Box');
+});
+
+test.each<[string, string, string?]>([
+  ['declared class', imported + outer('Inner')],
+  ['stored class', imported + outer('')],
+  ['null or stored class', imported + outer('', 'input ? undefined : new Inner()')],
+  ['object literal', outer('', "{ ...input, other: () => 1, count: 1, 'x y': 2 }")],
+  ['record', outer('{count: number}', '{ count: 1 }')],
+  ['record of unknown origin', outer('{count: number}', 'input')],
+  [
+    'class imported by a typedef',
+    "/** @typedef {import('./Inner.js').Inner} Inner */\n" + outer('Inner', 'input'),
+    'Inner.js',
+  ],
+  ['described object', '/** @typedef {Object} Options\n * @property {number} count */\n' + outer('Options', 'input')],
+  ['field that the class never mentions', 'export class Outer {' + read('this.data.count')],
+  ['stored array length', outer('', '[]', 'length')],
+  ['declared array length', outer('number[]', '[]', 'length')],
+])('verifies a nested read of plain data: %s', async (_, source, name) => {
+  expect(await check(source, plain, name)).toEqual({ verified: ['Outer.total'], diagnostics: [] });
+});

@@ -7,7 +7,16 @@ import ts from 'typescript';
 
 // Dispatch in isolated mode is static. A class is identified by its declaration,
 // not by its spelling in the importing module. Never execute imported modules.
-export type ClassRef = { file: ts.SourceFile; name: string; element?: ClassRef; record?: ReadonlySet<string> };
+// `generic` marks a type with arguments, such as `Readonly<Box>`. `field` is
+// where the type was declared, if that is a field of a class.
+export type ClassRef = {
+  file: ts.SourceFile;
+  name: string;
+  element?: ClassRef;
+  record?: ReadonlySet<string>;
+  generic?: boolean;
+  field?: { owner: ClassRef; key: string };
+};
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   if (
@@ -21,7 +30,7 @@ export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
     if (element) return { file: type.getSourceFile(), name: 'Array', element };
   }
   if (type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName))
-    return { file: type.getSourceFile(), name: type.typeName.text };
+    return { file: type.getSourceFile(), name: type.typeName.text, generic: !!type.typeArguments };
 }
 
 // Inline numeric record types describe stable storage, not class instances.
@@ -338,6 +347,8 @@ export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(n
 // accessor, unless the object has a field of the same name.
 const inherited = new Set(Object.getOwnPropertyNames(Object.prototype));
 
+const declareClass = 'Declare the field with a class that can be found';
+
 // Built-in containers whose length is data.
 const container = /^(?:(?:Readonly)?Array|(?:Uint8Clamped|(?:Big)?(?:Ui|I)nt(?:8|16|32|64)|Float(?:32|64))Array)$/;
 
@@ -453,7 +464,7 @@ export class Methods {
   private classDeclaration(type: ClassRef) {
     if (type.record) return;
     let cls = this.declaration(type, ts.isClassDeclaration);
-    if (!cls && /^\w+$/.test(type.name)) {
+    if (!cls && /^\w+$/.test(type.name) && !this.bound(type)) {
       // A JSDoc-only type can name a class in a sibling module.
       const path = resolve(dirname(type.file.fileName), type.name + '.js');
       if (ts.sys.fileExists(path))
@@ -630,12 +641,17 @@ export class Methods {
   // yields undefined. A getter is returned so that a caller can expand its
   // body. Anything else that could run code or hold a function is refused.
   accessor(type: ClassRef | undefined, key: string): ts.GetAccessorDeclaration | undefined {
-    if (type?.record || type?.element) return;
+    if (type?.element) return;
+    // A declaration without a class says nothing about accessors, but the
+    // objects that the enclosing class stores may.
+    if (type?.field && (type.record || !this.classDeclaration(type)))
+      for (const value of this.stored(type.field.owner, type.field.key)) this.plainValue(value, key, false);
+    if (type?.record) return;
     if (inherited.has(key)) throw new Error('Expected a data field, but every object inherits ' + key);
     if (type && key === 'length' && container.test(type.name)) return;
     const cls = type && this.classDeclaration(type);
     if (!cls) {
-      if (type && this.imported(type))
+      if (type && (type.generic || this.imported(type) || this.bound(type)))
         throw new Error('Cannot resolve ' + type.name + ', so ' + key + ' may be an accessor');
       this.undeclared(type, key);
       return;
@@ -666,14 +682,70 @@ export class Methods {
     return getters[0]!;
   }
 
-  // A path that a projection reads by its spelling must be plain data.
-  plain(type: ClassRef | undefined, keys: readonly string[], strict = true) {
-    for (const key of keys) {
+  // Whether reading `key` from a stored value yields plain data. Null and
+  // undefined have no fields, so no read of one completes. Unless `strict`, a
+  // value of unknown origin is taken to match the declared type of its field.
+  private plainValue(value: ts.Expression, key: string, strict: boolean): void {
+    for (const node of results(value)) {
+      const text = node.getText();
+      const absent = node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && text === 'undefined');
+      if (absent || (key === 'length' && container.test(containerOf(node) ?? ''))) continue;
+      const param = ts.isIdentifier(node) ? enclosingParameter(node) : undefined;
+      const declared = param && ts.getJSDocType(param);
+      const type =
+        ts.isNewExpression(node) && ts.isIdentifier(node.expression)
+          ? { file: node.getSourceFile(), name: node.expression.text }
+          : namedType(declared);
+      const plain = ts.isObjectLiteralExpression(node)
+        ? // A spread copies values. A computed key or a prototype may add an accessor.
+          node.properties.every(
+            (p) =>
+              ts.isSpreadAssignment(p) ||
+              ts.isShorthandPropertyAssignment(p) ||
+              (ts.isPropertyAssignment(p)
+                ? memberKey(p.name) !== '__proto__' && !(memberKey(p.name) === key && notNumber(p.initializer))
+                : (memberKey(p.name) ?? key) !== key),
+          )
+        : type
+          ? !this.accessor(type, key) && (!ts.isNewExpression(node) || !!this.classDeclaration(type))
+          : !strict && !ts.isNewExpression(node) && !declared;
+      if (!plain) throw new Error('Cannot tell whether ' + key + ' is a data field of ' + text + '. ' + declareClass);
+    }
+  }
+
+  // The object in a field that has no modeled type must be known to hold `key`
+  // as data. A field that the class never mentions is an input that the caller
+  // supplies, as is an object whose class cannot be found.
+  through(type: ClassRef | undefined, field: string, key: string) {
+    if (!type || type.record || type.element || this.field(type, field)) return;
+    const declared = this.fieldTypeNode(type, field);
+    if (declared) {
+      if (key === 'length' && containerType(declared)) return;
+      throw new Error(
+        'Cannot tell whether ' + key + ' is a data field of ' + field + ': ' + declared.getText() + '. ' + declareClass,
+      );
+    }
+    for (const value of this.stored(type, field)) this.plainValue(value, key, true);
+  }
+
+  // Every value that a class and its base classes give the field `key`.
+  private stored(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    return cls ? [...this.chain(cls)].flatMap((c) => storedValues(c, key)) : [];
+  }
+
+  // A path that a projection reads by its spelling must be plain data. `sized`
+  // says that a contract makes its last step the length of a container.
+  plain(type: ClassRef | undefined, keys: readonly string[], strict = true, sized = false) {
+    let holder: ClassRef | undefined;
+    for (const [i, key] of keys.entries()) {
       if (this.accessor(type, key) && strict)
         throw new Error(
           'Accessor ' + (type?.name ?? '') + '.' + key + ' is unsupported in this specialized projection',
         );
+      if (i && !(sized && i === keys.length - 1)) this.through(holder, keys[i - 1]!, key);
       const next: ClassRef | string | undefined = type && this.field(type, key);
+      holder = type;
       type = typeof next === 'string' ? undefined : next;
     }
   }
@@ -685,6 +757,30 @@ export class Methods {
       type = typeof next === 'string' ? undefined : next;
     }
     return type;
+  }
+
+  // The name denotes a class expression, or another type, in its own file.
+  private bound({ file, name }: ClassRef) {
+    const aliases = (tag: ts.JSDocTag) => {
+      if (!ts.isJSDocTypedefTag(tag) || tag.name?.getText() !== name) return false;
+      const type = tag.typeExpression;
+      // Only a list of properties, or an object type, declares data. `imported`
+      // answers for an import.
+      return (
+        !!type &&
+        !ts.isJSDocTypeLiteral(type) &&
+        !ts.isTypeLiteralNode(type.type) &&
+        !/^Object$|^import\s*\(/.test(type.type.getText())
+      );
+    };
+    return [...file.statements, file.endOfFileToken].some(
+      (node) =>
+        (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => d.name.getText() === name)) ||
+        node
+          .getChildren(file)
+          .filter(ts.isJSDoc)
+          .some((doc) => doc.tags?.some(aliases)),
+    );
   }
 
   // The name comes from another module, through an import or a JSDoc typedef.
@@ -730,7 +826,8 @@ export class Methods {
   // coordinates continue to use the ordinary stable-field model. A string
   // result names a scalar: a numeric type or `boolean`.
   field(type: ClassRef, key: string) {
-    return fieldType(this.fieldTypeNode(type, key));
+    const declared = fieldType(this.fieldTypeNode(type, key));
+    return typeof declared === 'object' ? { ...declared, field: { owner: type, key } } : declared;
   }
 
   // A reference field is declared with a plain object type and holds whatever

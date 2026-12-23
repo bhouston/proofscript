@@ -1220,7 +1220,7 @@ export class Q {
     return this.size;
   }
 }`,
-    message: 'External methods are only supported in executable code',
+    message: 'Getter C.size is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'getter random twice',
@@ -1232,7 +1232,7 @@ export class Q {
     return this.size === this.size;
   }
 }`,
-    message: 'Postcondition failed',
+    message: 'Getter C.size is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'getter cond',
