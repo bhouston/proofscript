@@ -136,3 +136,69 @@ export function external(
     ...(path && { guard: guardOf(lowering, path) }),
   };
 }
+
+// A field or an element of the object at a path.
+export function objectRead(
+  lowering: Lowering,
+  node: ts.AccessExpression,
+  accessed: string,
+  scope: Scope,
+  mode: Mode,
+): Typed {
+  const { objects } = lowering;
+  const loc = location(node);
+  const object = objects.get(accessed)!;
+  if (ts.isElementAccessExpression(node) && object.elements) {
+    const offset = lowering.expected(node.argumentExpression, scope, mode, 'number');
+    return {
+      sort: 'number',
+      expr: {
+        kind: 'read',
+        loc,
+        name: accessed,
+        offset,
+        method: 'indexed read',
+        spec: { ...object.elements, width: 1 },
+        guard: guardOf(lowering, accessed),
+      },
+    };
+  }
+  const key = ts.isPropertyAccessExpression(node) ? node.name.text : '';
+  if (object.objects.has(key)) whole(lowering, node);
+  if (!object.fields.has(key)) return fail(node, 'Expected a declared library field');
+  return fieldValue(lowering, loc, [accessed, key]);
+}
+
+// A call of a library method: one with a contract, or a modeled read such as `view.getInt8(i)`.
+export function methodCall(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  receiver: ts.Expression,
+  bound: string,
+  method: string,
+  scope: Scope,
+  mode: Mode,
+): Typed {
+  const { checker, fn, objects } = lowering;
+  const loc = location(node);
+  const call = external(lowering, node, scope, mode);
+  if (call) {
+    if (call.spec.sort === 'void') return fail(node, 'Void method requires a standalone statement');
+    return { sort: call.spec.sort, expr: call };
+  }
+  const spec = objects.get(bound)?.methods.get(method);
+  if (!spec) {
+    const type = checker.getTypeAtLocation(receiver).getSymbol()?.name ?? receiver.getText();
+    fail(node, `Unsupported library method ${type}.${method}`);
+  }
+  if (!spec.encoding && (mode.inContract || mode.inAssertion || fn.spec))
+    fail(node, 'Unmodeled library reads inside contracts are unsupported');
+  if (node.arguments.length !== 1 && !(spec.littleEndian && node.arguments.length === 2))
+    fail(node, 'Invalid argument count for ' + method);
+  const offset = lowering.expected(node.arguments[0]!, scope, mode, 'number');
+  const littleEndian = node.arguments[1] && lowering.expected(node.arguments[1], scope, mode, 'boolean');
+  return {
+    sort: 'number',
+    expr: { loc, kind: 'read', name: bound, method, offset, littleEndian, spec, guard: guardOf(lowering, bound) },
+  };
+}
