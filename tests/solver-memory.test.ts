@@ -110,7 +110,11 @@ test('a crash of Z3 at the end of the heap is an inconclusive result', async () 
   const file = save(light('good', 'result >= 0') + heavy('heavy') + light('later', 'result >= 0', 'result >= 5'));
   const report = await verify([file], { queryResourceLimit: 3_000_000 });
   expect(report.verified).toEqual(['good']);
-  expect(report.diagnostics.map((d) => d.message)).toEqual([exhausted, 'Postcondition failed']);
+  // The goal that reaches the end depends on what Z3 allocated before.
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringMatching(/^Inconclusive solver result for .*The solver ran out of memory/),
+    'Postcondition failed',
+  ]);
   expect(control.modules).toBe(2);
 });
 
