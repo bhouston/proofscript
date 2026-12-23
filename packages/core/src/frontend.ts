@@ -35,6 +35,7 @@ import {
   typeImport,
   type CheckedFunction,
   type Constants,
+  moduleSpecifier,
 } from './module-scope.js';
 import {
   annotatedCollection,
@@ -68,6 +69,7 @@ import type {
 import type { TrustedDeclaration } from './assumptions.js';
 import { platformFile, type Libraries, type Library } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
+import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import ts from 'typescript';
 
 // Recognize the local binding (including import aliases), never the spelling
@@ -2195,6 +2197,8 @@ export function lower(
   // The sources are projections of isolated mode.
   projected = false,
   library?: LibraryImports,
+  // Statements that no proof may rely on.
+  untrusted: Untrusted = new Map(),
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -2240,7 +2244,17 @@ export function lower(
   const constants: Constants = new Set();
   for (const file of sources)
     for (const node of file.statements)
-      if (ts.isVariableStatement(node)) attempt(() => constant(node, checker, constants, attempt));
+      if (ts.isVariableStatement(node)) {
+        const before = diagnostics.length;
+        attempt(() => constant(node, checker, constants, attempt));
+        // With a wrong type, an operator could throw when the module loads.
+        const distrust = untrusted.get(node);
+        const unsafe = distrust && node.declarationList.declarations.find((d) => !literalDeclaration(d));
+        if (unsafe && diagnostics.length === before) {
+          diagnostics.push(distrust(unsafe.name.getText()));
+          fatal = true;
+        }
+      }
   // Imported functions, collected from the sources and then read like their functions.
   const externals = new Map<ts.Node, LibraryImport>();
   // A package function has a name of its own, whatever the project calls its functions.
@@ -2311,6 +2325,21 @@ export function lower(
           if (contracted(node, checker) || (ts.isClassDeclaration(node) && hasContractTag(node)))
             fail(jsx, jsxUnsupported);
           components.push(node);
+          return;
+        }
+        const distrust = untrusted.get(topLevel(node));
+        // An import from a package has no effect but the names it brings.
+        const relative = ts.isImportDeclaration(node) && /^\.\.?\//.test(moduleSpecifier(node)?.text ?? '');
+        if (
+          distrust &&
+          (owner !== undefined || relative || ts.isExportDeclaration(node) || ts.isExportAssignment(node))
+        ) {
+          const name = ts.isVariableDeclaration(item) ? item.name : ts.isFunctionDeclaration(node) && node.name;
+          // Each overload is a declaration of the same function.
+          if (owner === undefined || !unsupported.has(owner))
+            diagnostics.push(distrust(name ? name.getText() : 'this statement'));
+          if (owner === undefined) fatal = true;
+          else unsupported.add(owner);
           return;
         }
         // `export default f` only names a declaration or an import of this file. A global could be a getter.

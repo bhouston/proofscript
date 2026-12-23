@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
+import { suppresses } from './untrusted.js';
 
 // Isolated checks read declarations and ignore the rest of the module. This is
 // only correct while the rest of the module leaves those declarations alone.
@@ -321,6 +322,8 @@ const arrayType = (type: ts.TypeNode | undefined) => !!type && /^[\w.]*Array\b|\
 // a question about a name is answered for every variable and property that has
 // it, and any use that is not understood gives the answer no.
 function origins(file: ts.SourceFile) {
+  // A hidden type error can make a declared type wrong.
+  const typed = !suppresses(file);
   const uses = new Map<string, ts.Identifier[]>();
   // A property can also be written by its quoted name.
   const quoted = new Set<string>();
@@ -367,7 +370,7 @@ function origins(file: ts.SourceFile) {
       }
       if (ts.isParameter(parent) && parent.name === id) {
         if (parent.initializer && !value(parent.initializer)) return false;
-        if (test.type(parent.type ?? ts.getJSDocType(parent))) return (found = true);
+        if (typed && test.type(parent.type ?? ts.getJSDocType(parent))) return (found = true);
         return received(parent)?.every(value) ?? false;
       }
       return !(
