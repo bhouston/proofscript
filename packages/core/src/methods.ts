@@ -1029,21 +1029,21 @@ export class Methods {
   }
 
   // The values that a class stores must not contradict that a field is a number.
+  // Without a declared type, a value that looks like something else counts too.
   private checkStored(cls: ts.ClassDeclaration, key: string, node: ts.TypeNode | undefined) {
-    for (const place of this.places(cls, key)) {
-      const held = this.mayHold(place.object, cls);
-      const value = held === true ? placeValue(place) : undefined;
-      if (!value) continue;
-      const wrong = ({ types, cls: instance, literal }: Origin) =>
-        types ? !types.every((t) => this.numeric(t)) : !!instance || (!!literal && !isNumeric(literal));
-      if (this.origins(value).some(wrong))
-        throw new Error(
-          (node
-            ? `Field ${key} is declared as ${node.getText()} but holds ${value.getText()}, which has another type. `
-            : `Field ${key} holds ${value.getText()}, which is not a number. `) +
-            (node ? 'Declare one type' : 'Declare its type'),
-        );
-    }
+    const own = node ? [] : [...this.chain(cls)].flatMap((c) => storedValues(c, key));
+    const held = this.places(cls, key)
+      .filter((place) => this.mayHold(place.object, cls) === true)
+      .flatMap((place) => placeValue(place) ?? []);
+    const wrong = ({ types, cls: instance, literal }: Origin) =>
+      types ? !types.every((t) => this.numeric(t)) : !!instance || (!!literal && !isNumeric(literal));
+    const value = [...own, ...held].find((v) => (!node && notNumber(v)) || this.origins(v).some(wrong));
+    if (value)
+      throw new Error(
+        node
+          ? `Field ${key} is declared as ${node.getText()} but holds ${value.getText()}, which has another type. Declare one type`
+          : `Field ${key} holds ${value.getText()}, which is not a number. Declare its type`,
+      );
   }
 
   // A layout contract states the container of a field. The class must not say

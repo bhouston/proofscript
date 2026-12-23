@@ -231,6 +231,10 @@ test('asks for a nested comment on its own line', async () => {
 const other = `class B { constructor() {${array}this.a = []; } }\n`;
 const readA = 'constructor() { this.a = 0; this.b = new B(); }\n';
 test.each([
+  [
+    'a name of a function expression',
+    cls(`${zero} name(v) { const b = new B(); (function b() { return b; })();${array}b.a = v; }`) + other,
+  ],
   ['a field that holds a new object', cls(`${readA} name(v) {${array}this.b.a = v; }`) + other],
   [
     'a declared field',
@@ -402,6 +406,7 @@ test.each([
   ['string', "''", 'number'],
   ['boolean', 'false', 'string'],
   ['Array<number>', '[]', 'Array<string>'],
+  ['Array<number>', '[]', 'string'],
   ['B', 'new B()', 'C'],
   ['number|null', 'null', 'string'],
 ])('rejects a stored value outside the declared type %s', async (type, value, stored) => {
@@ -431,6 +436,17 @@ test.each([
   ['nullable operand', '\n/** @param {?B} v */\nset(v) { this.a = v && 1; }', 'v && 1'],
   ['null operand', 'set() { this.a = null && 1; }', 'null && 1'],
   ['right operand', `${strings}set(v) { this.a = 0 || v; }`, '0 || v'],
+  ['object in a local', 'set() { const w = new B(); this.a = w || 1; }', 'w || 1'],
+  ['built-in object in a local', 'set() { const w = new Map(); this.a = w ?? 1; }', 'w ?? 1'],
+  ['comparison in a local', 'set(v) { const w = v > 1; this.a = w || 1; }', 'w || 1'],
+  ['field behind another', `set(v) { this.c = ${typedArray} (v); this.b = this.c; this.a = this.b; }`, 'this.b'],
+  ['new of an unknown class', 'set() { this.a = new Q(); }', 'new Q()'],
+  ['new of a member', 'set(lib) { this.a = new lib.Q(); }', 'new lib.Q()'],
+  ['a cast string', "set() { this.a = /** @type {number} */ ('b'); }", "('b')"],
+  ['object operand', 'set() { this.a = new B() || 1; }', 'new B() || 1'],
+  ['literal operand', 'set() { this.a = [1] && 1; }', '[1] && 1'],
+  ['loop counter', `${strings}set(v) { for (let i = v; ; ) this.a = i; }`, 'i'],
+  ['nested function', `${strings}set(v) { return function () { this.a = v; }; }`, 'v'],
   ['typeof', 'set(v) { const w = typeof v; this.a = w; }', 'w'],
   ['negation', 'set(v) { const w = !v; this.a = w || 1; }', 'w || 1'],
   ['comparison', 'set(v) { this.a = v > 1 || 1; }', 'v > 1 || 1'],
@@ -464,10 +480,25 @@ test.each([
 
 test.each([
   ['array operand', '\n/** @param {Array<number>} v */\nset(v) { this.a = v && v.length; }'],
-  ['object operand', 'set() { this.a = new B() && 1; }'],
-  ['literal operand', 'set() { this.a = [1] && 1; }'],
-  ['null operand', 'set() { this.a = null ?? 1; }'],
   ['nullable or', '\n/** @param {number|undefined} v */\nset(v) { this.a = v || 1; }'],
+  ['object operand', 'set() { const w = new B(); this.a = w && 1; }'],
+  ['literal in a local', 'set() { const w = [1]; this.a = w && 1; }'],
+  ['undefined in a local', 'set() { const w = undefined; this.a = w ?? 1; }'],
+  ['an unknown global', 'set() { this.a = Q; }'],
+  ['a call of a class field', 'f = K; set() { this.a = this.f(); }'],
+  ['a field without a value', '\n/** @param {E} v */\nset(v) { this.a = v.x; }'],
+  ['a field of a class expression', 'set() { const self = new L(); this.a = self.x; }'],
+  ['a call of a parameter', 'set(f) { this.a = f(); }'],
+  ['a call of a result', 'set(f) { this.a = f()(); }'],
+  ['a call of a field', 'set(f) { this.f = f; this.a = this.f(); }'],
+  ['a cast to any', 'set(v) {\n/** @type {any} */\nconst w = v; this.a = w; }'],
+  ['a loop counter', 'set(v) { for (let i = v; i < 2; i++) this.a = i; }'],
+  [
+    'an array type with four arguments',
+    '\n/** @param {Array<number,number,number,?string>} v */\nset(v) { this.a = v[0]; }',
+  ],
+  ['a difference', 'set(v) { this.a -= v; }'],
+  ['a mention', 'set() { this.a; }'],
   ['wrapper type', '\n/** @param {Number} v */\nset(v) { this.a = v; }'],
   ['async function', 'set() { this.a = later(); }'],
   ['function without a type', 'set() { this.a = bare(); }'],
@@ -483,7 +514,9 @@ test.each([
   ['field of a nested class', 'set() { this.a = 0; { class Q { f() { return this.x; } } } }'],
   ['descriptor without a value', `set() { Object.defineProperties(this, { a: { writable: true } }); }`],
 ])('accepts a stored value that fits or is unknown: %s', async (_, members) => {
-  const more = other + 'async function later() { return 1; }\nfunction bare() { return 1; }\n';
+  const more =
+    other +
+    'async function later() { return 1; }\nfunction bare() { return 1; }\nclass E { x; }\nconst L = class { x = 1; };\n';
   const code = "import { gone } from './gone.js';\n" + quick(cls(zero + members)) + more;
   expect(await check(code)).toMatchObject({ verified: ['A.m'], messages: [] });
 });
@@ -511,4 +544,18 @@ export class A {
   const { verified, messages } = await check(code, false, 'ts');
   expect(verified).toEqual([]);
   expect(messages).toContainEqual(expect.stringContaining('because the class of b is unknown'));
+});
+
+test('does not follow the fields of a nested class', async () => {
+  const code = cls(`${zero} set(v) { const Q = class { f() {${array}this.b.a = v; } }; return Q; }`);
+  expect(await check(code)).toMatchObject({
+    verified: [],
+    messages: [expect.stringContaining('because the class of this.b is unknown')],
+  });
+});
+
+test.each(['{ value() {} }', 'd'])('does not check a field that a descriptor hides: %s', async (descriptor) => {
+  const code = cls(`${zero}\n/** @param {G} v */\nset(v) { this.a = v.x; }`);
+  const more = `const d = {};\nclass G { constructor() { Object.defineProperty(this, 'x', ${descriptor}); } }\n`;
+  expect(await check(quick(code) + more)).toMatchObject({ verified: ['A.m'], messages: [] });
 });

@@ -174,7 +174,7 @@ function namesOf(file: ts.SourceFile) {
 // The declaration that a use of a name refers to, or undefined for a global or
 // a name that is declared twice in one scope.
 export function bindingOf(use: ts.Identifier): ts.Identifier | undefined {
-  const declared = (namesOf(use.getSourceFile()).get(use.text) ?? []).filter(bindingName);
+  const declared = namesOf(use.getSourceFile()).get(use.text)!.filter(bindingName);
   for (let node: ts.Node = use; node; node = node.parent) {
     const here = declared.filter((name) => scopeOf(name) === node);
     if (here.length) return here.length === 1 ? here[0] : undefined;
@@ -211,8 +211,13 @@ export function rejectLostValueType(name: ts.Identifier) {
 
 // Whether a name denotes a global or a member of a package wherever the file uses it.
 export function foreignName(file: ts.SourceFile, name: string) {
-  return (namesOf(file).get(name) ?? []).filter(bindingName).every((id) => {
-    const imported = ts.findAncestor(id, ts.isImportDeclaration);
-    return !!imported && ts.isStringLiteral(imported.moduleSpecifier) && !imported.moduleSpecifier.text.startsWith('.');
-  });
+  return namesOf(file)
+    .get(name)!
+    .filter(bindingName)
+    .every((id) => {
+      const imported = ts.findAncestor(id, ts.isImportDeclaration);
+      return (
+        !!imported && ts.isStringLiteral(imported.moduleSpecifier) && !imported.moduleSpecifier.text.startsWith('.')
+      );
+    });
 }
