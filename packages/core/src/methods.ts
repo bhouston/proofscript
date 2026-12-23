@@ -1178,6 +1178,8 @@ export class Methods {
   private covers(declared: ts.TypeNode, type: ts.TypeNode): boolean {
     const same = (a: ts.TypeNode | 'null', b: ts.TypeNode | 'null'): boolean => {
       if (a === 'null' || b === 'null') return a === b;
+      // One spelling means one thing in a file, also if its module cannot be loaded.
+      if (a.getSourceFile() === b.getSourceFile() && a.getText() === b.getText()) return true;
       const [x, y] = [elementType(a), elementType(b)];
       return x && y ? this.covers(x, y) && this.covers(y, x) : this.sameDeclaredType(a, b);
     };
