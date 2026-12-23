@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
-import { children, rewrite } from '../packages/core/src/loop-inference.js';
-import type { Expr } from '../packages/core/src/ir.js';
+import { dependencies } from '../packages/core/src/engine.js';
+import { children, type Expr } from '../packages/core/src/ir.js';
+import { rewrite } from '../packages/core/src/loop-inference.js';
 
 test('expression traversal and substitution include binding refinement checks', () => {
   const loc = { file: 'input.ts', line: 1, column: 1 };
@@ -24,4 +25,55 @@ test('expression traversal and substitution include binding refinement checks', 
     check: { refinement: 'uint8', expr: { left: { kind: 'literal', value: 5 } } },
   });
   expect(check).toMatchObject({ left: { kind: 'var', name: 'input' } });
+});
+
+const loc = { file: 'input.ts', line: 1, column: 1 };
+const call = (name: string): Expr => ({ kind: 'call', name, args: [], loc });
+const [a, b, c] = ['a', 'b', 'c'].map(call) as [Expr, Expr, Expr];
+const spec = { name: 'E.m', params: [], fields: new Set<string>(), float64: false, requires: [], ensures: [] };
+// Every property is required here, so tsc also reports a new optional one. Give each nested
+// expression a call, in the order in which the callees must be found.
+const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, 'kind' | 'loc'>> } = {
+  literal: { value: 1, floating: false, intrinsic: 'I' },
+  var: { name: 'x', guard: [] },
+  length: { name: 'xs' },
+  array: { name: 'xs' },
+  size: { name: 'm' },
+  collection: { sort: 'Set<number>' },
+  external: { receiver: 'e', spec: { ...spec, sort: 'void' }, args: [a, b], guard: [] },
+  math: { method: 'max', args: [a, b], quotient: false },
+  string: { method: 'slice', args: [a, b], regex: '' },
+  call: { name: 'a', bind: 'r', callback: { name: 'b', loc }, args: [c] },
+  elements: { values: [a, b], sort: 'number[]' },
+  fresh: { values: [a, b], sort: 'number[]' },
+  push: { name: 'xs', values: [a, b] },
+  convert: { target: 'number', operand: a, message: '' },
+  unary: { op: '!', operand: a },
+  increase: { operand: a },
+  binary: { op: '+', left: a, right: b },
+  conditional: { test: a, yes: b, else: c },
+  binding: { name: 'x', value: a, check: { expr: b, refinement: 'R' }, body: c },
+  index: { name: 'xs', index: a },
+  read: { name: 'v', method: 'm', offset: a, littleEndian: b, spec: { width: 1, min: 0, max: 1 }, guard: [] },
+  quantifier: { op: 'forall', name: 'i', lower: a, upper: b, body: c },
+  iterate: { method: 'map', name: 'xs', element: 'x', position: 'i', body: a, sort: 'number[]' },
+  reduce: { name: 'xs', acc: 's', element: 'x', position: 'i', init: a, body: b, invariants: [c] },
+  store: { name: 'xs', index: a, value: b },
+  has: { name: 'm', key: a },
+  get: { name: 'm', key: a, fallback: b },
+  update: { name: 'm', method: 'set', key: a, value: b },
+  null: {},
+  field: { object: a, field: 'x', entry: false },
+};
+
+test.each(Object.entries(nested))('finds and replaces every call inside %s', (kind, fields) => {
+  const expr = { kind, loc, ...fields } as Expr;
+  const names = (e: Expr) => [
+    ...dependencies({ loc, name: 'f', params: [], sort: 'number', requires: [e], ensures: [], body: [] }).keys(),
+  ];
+  const present = ['a', 'b', 'c'].filter((name) => JSON.stringify(expr).includes(`"name":"${name}"`));
+  expect(names(expr)).toEqual(present);
+  if (kind === 'call') return;
+  const replaced = rewrite(expr, (e) => (e.kind === 'call' ? { ...e, name: e.name + '2' } : undefined));
+  expect(names(replaced)).toEqual(present.map((name) => name + '2'));
 });

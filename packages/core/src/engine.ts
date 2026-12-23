@@ -1,4 +1,3 @@
-import { inferredInteger } from './unsupported.js';
 import { sampleClock, queryDuration } from './verified-clock.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { simplestModel, type Special } from './simplest-model.js';
@@ -12,15 +11,29 @@ import type { Options, QueryTiming } from './verify.js';
 import { decode } from './bytes.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import {
+  children,
   collectionParts,
   declaredName,
+  failed,
   isArray,
   isCollection,
   sourceNames,
   type ArraySort,
   type CollectionSort,
 } from './ir.js';
-import type { Expr, ExternalCall, Fn, Guard, Location, Stmt, Report, Sort, Diagnostic } from './ir.js';
+import type {
+  Diagnostic,
+  Expr,
+  ExternalCall,
+  FailureKind,
+  Fn,
+  Guard,
+  Location,
+  ProofDiagnostic,
+  ProofReport,
+  Sort,
+  Stmt,
+} from './ir.js';
 import {
   init,
   Z3_error_code,
@@ -145,6 +158,12 @@ const inconclusive = (q?: Query) =>
   'Inconclusive solver result' +
   (!q ? '' : q.expectSat ? ': could not confirm that any input satisfies the preconditions' : ' for ' + q.message);
 
+const failure = (q: Query, message: string): ProofDiagnostic => ({
+  ...q.loc,
+  message,
+  ...(q.kind && { kind: q.kind }),
+});
+
 // Without a model, a satisfiable query is reported as inconclusive.
 function modelOf(solver: Solver): Model | undefined {
   try {
@@ -231,7 +250,13 @@ export interface GoalEvidence extends Location {
   method: 'solver' | 'checked-linear-certificate';
 }
 
+/** Evidence inside the verifier. `analyze` removes the kind. */
+export interface ProofGoal extends GoalEvidence {
+  kind?: FailureKind;
+}
+
 interface Query {
+  kind?: FailureKind;
   suggestion?: string;
   loc: Location;
   message: string;
@@ -977,6 +1002,7 @@ class Execution {
           }
           this.queries.push({
             loc,
+            kind: e.message ? 'inferred-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
             formula: path
               .and(guard ? guard.not() : this.ctx.Bool.val(true))
@@ -1820,7 +1846,8 @@ class Execution {
         const test = predicate(value, stmt.loc);
         this.queries.push({
           loc: stmt.loc,
-          message: stmt.refinement ? 'Type invariant failed: ' + stmt.refinement : 'Assertion failed',
+          kind: stmt.refinement ? undefined : 'assertion',
+          message: stmt.refinement ? 'Type invariant failed: ' + stmt.refinement : failed.assertion,
           formula: path.and(test.not()),
           clause: { test, equalities: this.equalities.slice(known) },
         });
@@ -2089,7 +2116,8 @@ class Execution {
         const test = predicate(value, post.expr.loc);
         this.queries.push({
           loc: post.expr.loc,
-          message: post.refinement ? 'Return type invariant failed: ' + post.refinement : 'Postcondition failed',
+          kind: post.refinement ? undefined : 'postcondition',
+          message: post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition,
           formula: exit.path.and(test.not()),
           clause: { test, equalities: this.equalities.slice(known) },
           result: fn.fields ? undefined : exit.result,
@@ -2118,7 +2146,7 @@ class Execution {
   // A violation that mentions a fold without an invariant can hold only
   // because its accumulator is arbitrary.
   private foldHint(q: Query) {
-    if (!this.folds.size || q.message.includes(inferredInteger)) return '';
+    if (!this.folds.size || q.kind === 'inferred-integer') return '';
     const uses = (formula: Bool | undefined, symbol: string) =>
       formula?.sexpr().match(new RegExp('\\b' + symbol + '\\b', 'g'))?.length ?? 0;
     const name = [...this.folds].find(([symbol, { known }]) => uses(q.formula, symbol) > uses(known, symbol))?.[1].name;
@@ -2181,7 +2209,7 @@ class Execution {
     return { ...fn, params };
   }
 
-  async check(fn: Fn, goals?: GoalEvidence[], tape?: ProofTape): Promise<Diagnostic | undefined> {
+  async check(fn: Fn, goals?: ProofGoal[], tape?: ProofTape): Promise<ProofDiagnostic | undefined> {
     let path = this.ctx.Bool.val(true);
     // What the type alone says about each parameter.
     const domains: Bool[] = [];
@@ -2245,6 +2273,7 @@ class Execution {
           ...q.loc,
           ...(!q.expectSat && { support: await support(q.formula, assumptions) }),
           violation: q.suggestion ?? q.message,
+          ...(q.kind && { kind: q.kind }),
           result: q.expectSat ? 'sat' : 'unsat',
           method: requireCertificates && !q.expectSat ? 'checked-linear-certificate' : 'solver',
         });
@@ -2269,7 +2298,7 @@ class Execution {
             [...assumptions.map((a) => a.assume), q.formula],
             !!q.expectSat,
           );
-          if (reason) return { ...q.loc, message: reason + ' for ' + q.message };
+          if (reason) return failure(q, reason + ' for ' + q.message);
           // Only feasibility still uses the solver during replay.
           if (!q.expectSat) continue;
         }
@@ -2434,14 +2463,15 @@ class Execution {
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
           // An accumulator with the wrong type needs its annotation, not a rerun.
-          const advice = q.message.includes(inferredInteger)
-            ? ''
-            : limit === 'resources'
-              ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
-              : limit === 'time'
-                ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
-                : '. The solver gave up. Tighter bounds may help';
-          return { ...q.loc, message: inconclusive(q) + advice };
+          const advice =
+            q.kind === 'inferred-integer'
+              ? ''
+              : limit === 'resources'
+                ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
+                : limit === 'time'
+                  ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
+                  : '. The solver gave up. Tighter bounds may help';
+          return failure(q, inconclusive(q) + advice);
         }
         if (found) {
           const describe = (model: Model) => {
@@ -2556,9 +2586,9 @@ class Execution {
             }
           };
           failures.set(shown.counterexample, simplify);
-          return { ...q.loc, message: q.message + this.foldHint(q), ...shown };
+          return { ...failure(q, q.message + this.foldHint(q)), ...shown };
         }
-        if (status === 'unsat' && q.expectSat) return { ...q.loc, message: q.message };
+        if (status === 'unsat' && q.expectSat) return failure(q, q.message);
         if (tape && !tape.replay) {
           const reason = tape.step(
             fn.loc.file,
@@ -2567,7 +2597,7 @@ class Execution {
             [...assumptions.map((a) => a.assume), q.formula],
             !!q.expectSat,
           );
-          if (reason) return { ...q.loc, message: reason + ' for ' + q.message };
+          if (reason) return failure(q, reason + ' for ' + q.message);
         }
         if (
           !tape &&
@@ -2575,7 +2605,7 @@ class Execution {
           status === 'unsat' &&
           !certifyUnsat([...assumptions.map((a) => a.assume), q.formula])
         )
-          return { ...q.loc, message: 'No checked linear certificate for ' + q.message };
+          return failure(q, 'No checked linear certificate for ' + q.message);
         if (goals && !skipped) await record(q);
         solver.pop();
       }
@@ -2606,80 +2636,11 @@ export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
   const calls = new Map<string, Location>();
   function expr(e: Expr) {
     visit?.(e);
-    switch (e.kind) {
-      case 'external':
-      case 'math':
-      case 'string':
-        e.args.forEach(expr);
-        break;
-      case 'read':
-        expr(e.offset);
-        if (e.littleEndian) expr(e.littleEndian);
-        break;
-      case 'quantifier':
-        expr(e.lower);
-        expr(e.upper);
-        expr(e.body);
-        break;
-      case 'iterate':
-        expr(e.body);
-        break;
-      case 'reduce':
-        expr(e.init);
-        expr(e.body);
-        e.invariants.forEach(expr);
-        break;
-      case 'elements':
-      case 'fresh':
-      case 'push':
-        e.values.forEach(expr);
-        break;
-      case 'store':
-        expr(e.index);
-        expr(e.value);
-        break;
-      case 'has':
-        expr(e.key);
-        break;
-      case 'get':
-        expr(e.key);
-        if (e.fallback) expr(e.fallback);
-        break;
-      case 'update':
-        if (e.key) expr(e.key);
-        if (e.value) expr(e.value);
-        break;
-      case 'call':
-        calls.set(e.name, e.loc);
-        if (e.callback) calls.set(e.callback.name, e.callback.loc);
-        e.args.forEach(expr);
-        break;
-      case 'binary':
-        expr(e.left);
-        expr(e.right);
-        break;
-      case 'increase':
-      case 'unary':
-      case 'convert':
-        expr(e.operand);
-        break;
-      case 'conditional':
-        expr(e.test);
-        expr(e.yes);
-        expr(e.else);
-        break;
-      case 'binding':
-        expr(e.value);
-        if (e.check) expr(e.check.expr);
-        expr(e.body);
-        break;
-      case 'index':
-        expr(e.index);
-        break;
-      case 'field':
-        expr(e.object);
-        break;
+    if (e.kind === 'call') {
+      calls.set(e.name, e.loc);
+      if (e.callback) calls.set(e.callback.name, e.callback.loc);
     }
+    for (const child of children(e)) expr(child);
   }
   function stmt(s: Stmt) {
     if (s.kind === 'while') {
@@ -2717,7 +2678,7 @@ let failures = new WeakMap<Record<string, string>, () => Promise<Omit<Diagnostic
 // one at a time. An unexpected error can leave that memory in any state, so
 // later checks start with a fresh module.
 let last: Promise<unknown> = Promise.resolve();
-export function solve(...args: Parameters<typeof solveAlone>): Promise<Report> {
+export function solve(...args: Parameters<typeof solveAlone>): Promise<ProofReport> {
   const run = last.then(() => solveAlone(...args));
   last = run.catch(discardContext);
   return run;
@@ -2738,12 +2699,12 @@ async function solveAlone(
     tape?: ProofTape;
     pass?: ProofPass;
     review?: ReviewCase[];
-    evidence?: Map<string, GoalEvidence[]>;
+    evidence?: Map<string, ProofGoal[]>;
     unsupported?: Set<string>;
   } = {},
-): Promise<Report> {
+): Promise<ProofReport> {
   await getContext();
-  const report: Report = { verified: [], diagnostics: [] };
+  const report: ProofReport = { verified: [], diagnostics: [] };
   const calls = new Map(functions.map((fn) => [fn, dependencies(fn)]));
   const ordered = callGroups(functions, calls);
   const groups = new Map<string, Fn[]>();
@@ -2752,7 +2713,7 @@ async function solveAlone(
   const certify = !!tape || !!options.requireCertificates;
   // Running out of memory leaves this function without an answer. Nothing from
   // that context is used again, so the others are checked in a new one.
-  const execute = async (fn: Fn, settings: Options, houdini?: boolean, items?: GoalEvidence[], proof?: ProofTape) => {
+  const execute = async (fn: Fn, settings: Options, houdini?: boolean, items?: ProofGoal[], proof?: ProofTape) => {
     let execution: Execution | undefined;
     try {
       execution = new Execution(await getContext(), functions, settings, groups, dropped, houdini);
@@ -2763,7 +2724,7 @@ async function solveAlone(
       await discardContext();
       const goal = execution?.current;
       const message = inconclusive(goal) + '. The solver ran out of memory. A smaller function may help';
-      const diagnostic: Diagnostic = { ...(goal ?? fn).loc, message };
+      const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message };
       return { diagnostic, refuted: execution?.refuted };
     }
   };
@@ -2771,7 +2732,7 @@ async function solveAlone(
   // inductive, until a round refutes none. Dropping is always sound, and the
   // last round checks every survivor exactly like an explicit invariant.
   // Certified runs prune without certificates, then check the survivors once.
-  const prove = async (fn: Fn, items?: GoalEvidence[]): Promise<Diagnostic | undefined> => {
+  const prove = async (fn: Fn, items?: ProofGoal[]): Promise<ProofDiagnostic | undefined> => {
     let guessing = false;
     forEachLoop(fn.body, (loop) => (guessing ||= !!loop.candidates?.length));
     if (certify && !guessing) return (await execute(fn, options, false, items, tape)).diagnostic;
@@ -2792,7 +2753,7 @@ async function solveAlone(
       clean = true;
       if (certify) break;
       if (goals) items!.push(...goals);
-      if (!diagnostic || !lines.size || diagnostic.message.includes(inferredInteger)) return diagnostic;
+      if (!diagnostic || !lines.size || diagnostic.kind === 'inferred-integer') return diagnostic;
       return {
         ...diagnostic,
         message:
@@ -2834,11 +2795,11 @@ async function solveAlone(
           if (pass) inputs.push(proofs.get(target)!);
         }
       }
-      const goals = new Map<string, GoalEvidence[]>();
+      const goals = new Map<string, ProofGoal[]>();
       const check = async () => {
         for (const fn of members) {
           if (fn.trusted || fn.expanded) return;
-          const items: GoalEvidence[] | undefined = evidence && [];
+          const items: ProofGoal[] | undefined = evidence && [];
           const diagnostic = await prove(fn, items);
           if (diagnostic) return diagnostic;
           if (items) goals.set(fn.name, items);

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { Diagnostic, Fn } from './ir.js';
+import type { Fn, ProofDiagnostic } from './ir.js';
 
 // A reused entry keeps its identity. A new proof gets a new identity even
 // if its public contract stayed the same, since callers may inline it.
@@ -16,7 +16,7 @@ export class ProofPass {
 
   constructor(private previous?: Map<string, Proof>) {}
 
-  async prove(members: Fn[], dependencies: Proof[], check: () => Promise<Diagnostic | undefined>) {
+  async prove(members: Fn[], dependencies: Proof[], check: () => Promise<ProofDiagnostic | undefined>) {
     const key = JSON.stringify(members.map((fn) => [fn.loc.file, fn.name]));
     const old = this.previous?.get(key);
     // A library contract is compared like a proof, but it is not one.

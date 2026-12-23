@@ -311,7 +311,7 @@ const pair = (contract: string, body: string, params = '@param {number} k\n@para
    * @requires this.elements.length === 2
    * ${contract.split('\n').join('\n   * ')}
    */
-  change(${[...params.matchAll(/} (\w+)$/gm)].map(([, name]) => name).join(', ')}) {
+  change(${[...params.matchAll(/(\w+)$/gm)].map(([, name]) => name).join(', ')}) {
     ${body}
   }
 }`;
@@ -459,6 +459,27 @@ describe('the engine rejects IR that no lowering produces', () => {
 });
 
 const same = '@ensures result === this';
+test('a parameter can be an array of numbers', async () => {
+  const contract = '@requires e.length === 2\n@ensures Object.is(this.elements[0], old(e[1]))';
+  const source = (body: string) => pair(contract, body, '@param {(Array<number>)} e');
+  const good = 'if (e === undefined) return this; this.elements[0] = e[1]; return this;';
+  expect(await check(source(good), 'Pair.change')).toBeUndefined();
+  expect(await check(source('e[1] = 0; ' + good), 'Pair.change')).toMatchObject({ message: 'Postcondition failed' });
+});
+
+test.each([
+  ['a field', 'this.f = a; return this;'],
+  ['a called method', 'a.keep(); return this;'],
+])('rejects an object with an invariant in %s', async (_, body) => {
+  const source = holder('result === this', body)
+    .replace('\nclass Attr {', '\n/** @invariant this.n >= 0 */\nclass Attr {')
+    .replace(
+      '    this.g = new Leaf();\n  }',
+      '    this.g = new Leaf();\n    this.n = 0;\n  }\n  /** @return {void} */\n  keep() {}',
+    );
+  await expect(check(source, 'Holder.touch')).rejects.toThrow('Class invariants are not in the prototype');
+});
+
 test.each([
   ['a name that is used twice', same, 'const k = 1; return this;', 'Expected a name that nothing else here has'],
   ['an index without a known length', same, 'other.elements[0] = 1; return this;', 'Expected a literal index below'],
@@ -510,6 +531,7 @@ test.each([
 });
 
 test.each([
+  ['s', 'Expected a required parameter with a supported JSDoc type'],
   ['{string} s', 'Expected a required parameter with a supported JSDoc type'],
   ['{Pair|null} s', 'Expected a required parameter with a supported JSDoc type'],
   ['{number|boolean} s', 'Expected a required parameter with a supported JSDoc type'],

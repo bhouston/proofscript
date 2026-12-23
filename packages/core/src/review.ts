@@ -1,4 +1,4 @@
-import { isArray, type Diagnostic, type Expr, type Fn } from './ir.js';
+import { isArray, type Expr, type Fn, type ProofDiagnostic } from './ir.js';
 
 /** One candidate replacement considered by {@link reviewContracts}. */
 export interface ReviewCase {
@@ -37,7 +37,7 @@ function* candidates(fn: Fn): Generator<[string, Expr]> {
 // a premise for a caller, or a loop's abstract exit state as a concrete input.
 export async function reviewFunction(
   fn: Fn,
-  check: (variant: Fn) => Promise<Diagnostic | undefined>,
+  check: (variant: Fn) => Promise<ProofDiagnostic | undefined>,
 ): Promise<ReviewCase[]> {
   if (fn.fields || fn.arrayResult || fn.spec || fn.lemma || !fn.ensures.length || fn.decreases) return [];
   const results: ReviewCase[] = [];
@@ -57,7 +57,7 @@ export async function reviewFunction(
     const equal: Expr = { kind: 'binary', loc, op, left: { kind: 'var', name: result, loc }, right: expr };
     const difference = await check({ ...fn, ensures: [{ result, expr: equal }] });
     if (!difference) results.push({ ...base, status: 'equivalent' });
-    else if (difference.counterexample && difference.message.startsWith('Postcondition failed')) {
+    else if (difference.counterexample && difference.kind === 'postcondition') {
       const { counterexample, abstract } = difference;
       results.push({ ...base, status: 'allowed', counterexample, abstract });
     } else results.push({ ...base, status: 'inconclusive', reason: difference.message });

@@ -1,9 +1,8 @@
 import { maximumProduct, minimumProduct, remainderLower, safeInterval } from './verified-arithmetic.js';
-import { expandLimits } from './numeric-limits.js';
 import { jsdocNumericName, rejectLostType } from './jsdoc-numeric.js';
 import ts from 'typescript';
 import { rejectNumericProjection, type Methods } from './methods.js';
-import { singleExpression } from './contract-expression.js';
+import { clauseExpression, clauseText } from './contract-expression.js';
 import type { Piece } from './mutation.js';
 
 type Value = { text: string; min: bigint; max: bigint };
@@ -64,16 +63,15 @@ export function boundedIntegers(fn: ts.FunctionDeclaration, tags: readonly ts.JS
   const args: Frame = new Map();
   const post: ts.JSDocTag[] = [];
   let calls = 0;
-  function comment(tag: ts.JSDocTag) {
-    const text = typeof tag.comment === 'string' ? tag.comment.trim() : '';
-    const raw = source.text.slice(tag.tagName.end, tag.end);
-    if (!singleExpression(text) || !/^\s+/.test(raw) || !raw.trimStart().startsWith(text))
-      throw new Error('Expected a single integer contract');
-    return expandLimits(text);
+  function contract(tag: ts.JSDocTag, invalid: string) {
+    const malformed = 'Expected a single integer contract';
+    if (clauseText(tag).endsWith(';')) throw new Error(malformed);
+    return clauseExpression(tag, malformed, invalid).expression;
   }
   function bounds(tag: ts.JSDocTag) {
-    const range = comment(tag).match(/^uintRange\(\s*([a-zA-Z_]\w*)\s*,\s*(\d+)\s*\)$/);
-    if (tag.tagName.text !== 'requires' || !range) throw new Error('Expected uintRange per parameter');
+    const invalid = 'Expected uintRange per parameter';
+    const range = /^uintRange\(\s*([a-zA-Z_]\w*)\s*,\s*(\d+)\s*\)$/.exec(contract(tag, invalid).getText());
+    if (tag.tagName.text !== 'requires' || !range) throw new Error(invalid);
     return bounded(range[1]!, 0n, literal(range[2]!).max);
   }
   for (const tag of tags) {
@@ -195,16 +193,7 @@ export function boundedIntegers(fn: ts.FunctionDeclaration, tags: readonly ts.JS
   statements.push({ origin, text: 'const output$$ = ' + out.text + ';\n' });
   args.set('result', { ...out, text: 'output$$' });
   for (const tag of post) {
-    const file = ts.createSourceFile('integer.js', '(' + comment(tag) + ')', ts.ScriptTarget.ES2022, true);
-    const line = file.statements[0];
-    if (
-      (file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length ||
-      !line ||
-      !ts.isExpressionStatement(line) ||
-      !ts.isParenthesizedExpression(line.expression)
-    )
-      throw new Error('Invalid integer postcondition');
-    const n = line.expression.expression;
+    const n = contract(tag, 'Invalid integer postcondition');
     if (!ts.isBinaryExpression(n) || !['===', '!==', '>=', '<=', '>', '<'].includes(n.operatorToken.getText()))
       throw new Error('Expected integer comparison');
     const check =
