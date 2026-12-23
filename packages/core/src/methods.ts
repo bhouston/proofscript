@@ -1,5 +1,13 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
-import { mayWrite, memberKey, moduleWrites, returnsOnly, storing, type Stored } from './module-writes.js';
+import {
+  mayWrite,
+  memberKey,
+  moduleWrites,
+  instanceClass,
+  returnsOnly,
+  storing,
+  type Stored,
+} from './module-writes.js';
 import { declaredType, stringFields } from './string-tokens.js';
 import { extensionOf, javascriptFile } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
@@ -517,7 +525,7 @@ export class Methods {
   }
 
   // The named base class of a declaration, whether or not it can be resolved.
-  private base(cls: ts.ClassDeclaration): ClassRef | undefined {
+  private base(cls: ts.ClassLikeDeclaration): ClassRef | undefined {
     const base = cls.heritageClauses?.[0]?.types[0]?.expression;
     return base && ts.isIdentifier(base) ? { file: cls.getSourceFile(), name: base.text } : undefined;
   }
@@ -761,8 +769,31 @@ export class Methods {
     const files = new Set([...chain.map((c) => c.getSourceFile()), ...this.roots]);
     return [
       ...chain.flatMap((c) => storedValues(c, key)),
-      ...[...files].flatMap((file) => moduleWrites(file).stores.get(key) ?? []),
+      ...[...files]
+        .flatMap((file) => moduleWrites(file).stores.get(key) ?? [])
+        .filter((value) => value === 'unseen' || !type || this.mayStore(value, type)),
     ];
+  }
+
+  // Whether a module-wide store may reach an instance of `type`. In a class,
+  // `this.key = value` only reaches instances of that class and of `type` if
+  // the class derives from it.
+  private mayStore(value: ts.Expression, type: ClassRef) {
+    const { left } = value.parent as Partial<ts.BinaryExpression>;
+    let cls: ts.ClassLikeDeclaration | undefined =
+      left && (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left))
+        ? instanceClass(left.expression)
+        : undefined;
+    const target = this.classDeclaration(type);
+    const seen = new Set<ts.ClassLikeDeclaration>();
+    while (cls && !seen.has(cls)) {
+      seen.add(cls);
+      if (cls === target || !cls.heritageClauses) return cls === target;
+      const base = this.base(cls);
+      if (!base || (!target && base.name === type.name)) return true;
+      cls = this.classDeclaration(base);
+    }
+    return true;
   }
 
   // A path that a projection reads by its spelling must be plain data. `sized`

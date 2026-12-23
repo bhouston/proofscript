@@ -210,6 +210,34 @@ test.each([
   expect(diagnostics[0]?.message).toContain(message);
 });
 
+// `this.node.gain.value` reads `gain` from a Node, whose class is not at hand.
+const node = (cls: string) =>
+  `import { Inner } from './inner.js';
+export class Outer {
+  constructor() {
+    /** @type {Node} */
+    this.node = null;
+  }${read('this.node.data.count')}
+${cls}`;
+const store = '{ set() { this.data = new Inner(); } }';
+
+test.each([
+  ['of that name', `class Sub extends Node ${store}`],
+  ['derived from one of that name', `class Mid extends Node {}\nclass Sub extends Mid ${store}`],
+  ['with another base that cannot be found', `class Sub extends Other ${store}`],
+  ['with a computed base', `class Sub extends mixin(Inner) ${store}`],
+  ['with a circular base', `class A extends B ${store}\nclass B extends A {}`],
+])('counts a store in a class that may be the unknown class: %s', async (_, cls) => {
+  const { verified, diagnostics } = await check(node(cls), 'export ' + inner(stateful));
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]?.message).toContain('Cannot tell whether count is a data field of new Inner()');
+});
+
+test('ignores a store that a class makes to its own field of the same name', async () => {
+  for (const cls of [`class Cache ${store}`, `class Parent {}\nclass Cache extends Parent ${store}`])
+    expect(await check(node(cls), 'export ' + inner(stateful))).toEqual({ verified: ['Outer.total'], diagnostics: [] });
+});
+
 test('rejects a computed store, which may replace the method itself', async () => {
   const { verified, diagnostics } = await check(make('o[input] = new Inner();'), 'export ' + inner(stateful));
   expect(verified).toEqual([]);

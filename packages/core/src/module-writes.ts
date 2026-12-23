@@ -17,7 +17,7 @@ export type ModuleWrites = {
   properties: Set<string>;
   /** The part of `properties` that may reach an instance of a class from another file. */
   foreign: Set<string>;
-  /** What the module stores under a name, except `this.name = value` in a class without a base class. */
+  /** What the module stores under a name, on any object. */
   stores: Map<string, Stored[]>;
   /** Property names that may be defined as accessors. `*` is a key known only at run time. */
   accessors: Set<string>;
@@ -120,16 +120,22 @@ export function memberKey(name: ts.PropertyName) {
   return ts.isComputedPropertyName(name) ? literalKey(name.expression) : name.text;
 }
 
+// The class whose instance `this` denotes, or undefined for any other object.
+export function instanceClass(node: ts.Expression) {
+  if (unwrap(node).kind !== ts.SyntaxKind.ThisKeyword) return;
+  let member: ts.Node = node;
+  while (ts.isArrowFunction(member) || !(ts.isFunctionLike(member) || ts.isClassElement(member))) {
+    if (ts.isSourceFile(member)) return;
+    member = member.parent;
+  }
+  return ts.isClassElement(member) && ts.isClassLike(member.parent) ? member.parent : undefined;
+}
+
 // Whether an object is the instance of a class without a base class, which
 // cannot be an instance of a class from another file.
 function ownInstance(node: ts.Expression) {
-  if (unwrap(node).kind !== ts.SyntaxKind.ThisKeyword) return false;
-  let member: ts.Node = node;
-  while (ts.isArrowFunction(member) || !(ts.isFunctionLike(member) || ts.isClassElement(member))) {
-    if (ts.isSourceFile(member)) return false;
-    member = member.parent;
-  }
-  return ts.isClassElement(member) && ts.isClassLike(member.parent) && !member.parent.heritageClauses;
+  const cls = instanceClass(node);
+  return !!cls && !cls.heritageClauses;
 }
 
 // `this.a = this.a.bind(this)` keeps the method that the class declares.
@@ -490,8 +496,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   function property(key: string, object?: ts.Expression, value?: Stored) {
     writes.properties.add(key);
-    if (value && (value === 'unseen' || !object || !ownInstance(object)))
-      writes.stores.set(key, [...(writes.stores.get(key) ?? []), value]);
+    if (value) writes.stores.set(key, [...(writes.stores.get(key) ?? []), value]);
     if (!object || !ownInstance(object)) writes.foreign.add(key);
   }
   function target(node: ts.Expression, value?: Stored): void {
