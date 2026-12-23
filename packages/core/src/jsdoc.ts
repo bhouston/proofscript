@@ -226,7 +226,7 @@ export function annotate(
       untrusted,
     );
     if ('message' in parsed) return labeled(parsed);
-    return { ...parsed, original: (d) => labeled(parsed.original(d)) };
+    return { ...parsed, labeled, original: (d) => labeled(parsed.original(d)) };
   }
   if (!unbound.size) return;
   const spans: {

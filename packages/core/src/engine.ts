@@ -28,7 +28,7 @@ import {
   word,
   type Word,
 } from './int32.js';
-import { bool, minusZero, safe, type Apart, type ObjectTerm, type Term } from './terms.js';
+import { bool, minusZero, reference, safe, type Apart, type ObjectTerm, type Term } from './terms.js';
 import {
   filtered,
   firstMatch,
@@ -428,7 +428,7 @@ class Execution {
   }
 
   private symbol(sort: Term['sort'], name: string): Term {
-    if (sort === 'object') return { sort, z: this.ctx.Const(name, this.ctx.Sort.declare('Object')) };
+    if (sort === 'object') return { sort, z: reference(this.ctx, name) };
     if (sort === 'boolean') return bool(this.ctx.Bool.const(name));
     if (sort === 'float64') return fp.floating(this.ctx.Float.const(name, this.ctx.Float.sort64()));
     if (sort === 'string') return { sort, z: this.ctx.String.const(name) };
@@ -1652,14 +1652,14 @@ class Execution {
     return path;
   }
 
-  private preconditions(fn: Pick<Fn, 'name' | 'requires'>, env: Env, path: Bool, call?: Location) {
+  private preconditions(fn: Pick<Fn, 'name' | 'requires' | 'expanded'>, env: Env, path: Bool, call?: Location) {
     for (const e of fn.requires) {
       const value = this.expr(e, env, path);
       const test = predicate(value, e.loc);
       if (call) {
         this.queries.push({
           loc: call,
-          message: 'Precondition failed calling ' + fn.name,
+          message: 'Precondition failed calling ' + (fn.expanded ? declaredName(fn.name) : fn.name),
           formula: path.and(test.not()),
         });
       } else this.heap?.separate(apart(value).yes);
@@ -1784,7 +1784,8 @@ class Execution {
       });
     }
     // Nothing is proved about an expanded function on its own, so each call must run its body.
-    if (fn.expanded && previous) throw new Unsupported(loc, 'Recursion through ' + fn.name + ' is unsupported');
+    if (fn.expanded && previous)
+      throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
     // Measured functions keep their induction boundary.
     const inline =
       !fn.expanded && this.options.inlineCalls && this.callDepth === 1 && !fn.decreases && !fn.lemma && !fn.trusted;
@@ -2189,7 +2190,7 @@ async function solveAlone(
     const inputs: Proof[] = [];
     try {
       for (const fn of members) {
-        const issue = !fn.trusted && policy?.(fn);
+        const issue = !fn.trusted && !fn.expanded && policy?.(fn);
         if (issue) throw new Unsupported(fn.loc, issue);
         if (members.length > 1) {
           if (fn.spec || fn.callback)

@@ -169,9 +169,7 @@ test.each([
 });
 
 test('a read through the other name after a store is rejected', async () => {
-  expect(await holder('@ensures third.f === old(third.f) || this !== third', store)).toEqual([
-    'Ambiguous reference field f through a possible alias',
-  ]);
+  expect(await holder('@ensures third.f === old(third.f) || this !== third', store)).toEqual(['Postcondition failed']);
 });
 
 async function grid(length: number, ensures: string, body = 'this.n = 1;') {

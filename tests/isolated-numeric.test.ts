@@ -92,7 +92,7 @@ test('standalone and isolated method signatures preserve readonly element types'
     expect((await check(text.replace('uint8', 'uint32'))).diagnostics[0]?.message).toBe('Postcondition failed');
   }
 });
-test('specialized projections reject numeric annotations they cannot enforce', async () => {
+test('a bitwise result must fit its numeric annotation', async () => {
   const source = `class Mask {
   /** @param {number} index
    * @returns {uint8}
@@ -100,7 +100,7 @@ test('specialized projections reject numeric annotations they cannot enforce', a
    */
   set(index){return 1 << index;}
  }`;
-  expect((await check(source)).diagnostics[0]?.message).toMatch(/specialized projection/);
+  expect((await check(source)).diagnostics[0]?.message).toBe('Return type invariant failed: uint8');
   expect((await check('/** @typedef {number} uint8 */\n' + source)).diagnostics[0]?.message).toMatch(
     /Shadowed numeric type/,
   );

@@ -572,7 +572,7 @@ export class Methods {
     if (binding) return this.exportedNumber(binding.path, binding.name, modules);
   }
 
-  private classDeclaration(type: ClassRef) {
+  classDeclaration(type: ClassRef) {
     if (type.record) return;
     let cls = this.declaration(type, ts.isClassDeclaration);
     if (!cls && /^\w+$/.test(type.name) && !this.bound(type)) {

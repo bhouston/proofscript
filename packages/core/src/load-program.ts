@@ -15,7 +15,7 @@ import {
 } from './library.js';
 import { checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
 import { annotateDeclarations } from './library-imports.js';
-import { declarationFile, implementationFile, javascriptFile } from './extensions.js';
+import { declarationFile, implementationFile, javascriptFile, sourceOfMethod } from './extensions.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
@@ -411,7 +411,13 @@ export function loadProgram(paths: string[], config: Options, request: LoadReque
     /** The sources of the packs that proofs may use. */
     contracts: contracts.declarations,
     /** The rewritten form of a file, which maps positions back to the original. */
-    parsedSource: (file: string) => native.get(resolve(file)) ?? annotations.get(resolve(file)),
+    parsedSource(file: string): Parsed | undefined {
+      const written = sourceOfMethod(file);
+      if (written === undefined) return native.get(resolve(file)) ?? annotations.get(resolve(file));
+      const parsed = annotations.get(resolve(written));
+      const labeled = parsed?.labeled ?? ((d) => d);
+      return { text: '', bind() {}, ...parsed, original: (d) => labeled({ ...d, file: written }) };
+    },
     diagnostics,
   };
 }

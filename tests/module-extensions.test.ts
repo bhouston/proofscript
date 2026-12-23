@@ -235,7 +235,7 @@ test.each(['mts', 'cts'])(
     writeFileSync(file, counter.replace(overflow, '0 <= step').replace(/^\/\*\* @invariant.*\n/m, ''));
     const { diagnostics } = await verify([file]);
     expect(diagnostics).toContainEqual(
-      expect.objectContaining({ file, line: 14, message: 'Unsafe integer arithmetic' }),
+      expect.objectContaining({ file, line: 13, message: 'Unsafe integer arithmetic' }),
     );
   },
   60_000,

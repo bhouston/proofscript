@@ -105,7 +105,6 @@ test.each([
 test.each([
   ['@param {uint8|Other} x', 'x', 'Unsupported numeric union'],
   ['@requires stridedFloat64(this.data) @returns {float64}', 'x', 'Expected the receiver as the strided store result'],
-  ['@returns {float64}', 'this.x | 0', 'Unsupported numeric result in specialized projection'],
   ['@requires writableRanges(other.list) @ensures appended(this.list)', '0', 'Expected a writable sequence'],
 ])('prevents specialized projections from dropping constraints: %s', (tag, expr, message) => {
   const source = `class A {

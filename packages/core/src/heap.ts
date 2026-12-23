@@ -1,6 +1,6 @@
 import type { Bool, Context, Expr } from 'z3-solver';
 import type { HeapField, Sort } from './ir.js';
-import type { Apart, ObjectTerm, Term } from './terms.js';
+import { reference, type Apart, type ObjectTerm, type Term } from './terms.js';
 
 /** The current value of one field in every object. Merging branches and writing a field make a new map. */
 export type FieldMap = { sort: 'field'; read: (object: ObjectTerm) => Term };
@@ -26,7 +26,6 @@ export class Heap {
   /** Entry objects by the first path that leads to them. */
   readonly objects: { name: string; value: ObjectTerm }[] = [];
   readonly null: ObjectTerm;
-  private readonly identity;
   /** Pairs that are distinct wherever the current path is taken, in order. */
   private distinct: readonly string[] = [];
   /** The pairs that the preconditions of the checked method separate, on every path. */
@@ -41,18 +40,17 @@ export class Heap {
     /** How many parameters the method has. Counterexamples number the inputs after them. */
     private readonly params: number,
   ) {
-    this.identity = host.ctx.Sort.declare('Object');
     this.null = this.reference('null');
     for (const field of fields) this.entry.set(field.name, this.initial(field));
   }
 
   private reference(name: string): ObjectTerm {
-    return { sort: 'object', z: this.host.ctx.Const(name, this.identity) };
+    return { sort: 'object', z: reference(this.host.ctx, name, this.count) };
   }
 
   /** An object that is there at entry. Any two of these can be the same object. */
   object(name: string, nullable = false): ObjectTerm {
-    const value = this.reference('object' + this.count++);
+    const value = this.reference('object' + ++this.count);
     this.introduce(name, value, nullable);
     return value;
   }
@@ -112,7 +110,7 @@ export class Heap {
       const name = (owner ?? 'object') + '.' + field.name;
       const value =
         field.sort === 'object'
-          ? this.reference('object' + this.count++)
+          ? this.reference('object' + ++this.count)
           : host.symbol(field.sort, owner ? 'p' + (this.params + this.inputs.length) : 'unnamed' + this.count++);
       // One object has one value for each field.
       for (const other of seen)

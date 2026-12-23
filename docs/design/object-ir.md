@@ -1,6 +1,6 @@
 # Objects in the intermediate representation
 
-This is the design for [#422](https://github.com/bhouston/rattlescript/issues/422), with a prototype that implements part of it. Nothing that users run depends on the prototype. The choices are listed [at the end](#decisions).
+This is the design for [#422](https://github.com/bhouston/rattlescript/issues/422), which is implemented in part. A method uses it if everything in the method is supported, and the rewriters otherwise. The choices are listed [at the end](#decisions).
 
 **In short:** lower methods from the syntax tree to an IR with object references, field reads and field writes. Let `Execution` in the engine keep one map per field name, as it already keeps locals, and give each entry value a scalar symbol. Do not use SMT arrays for fields.
 
@@ -10,7 +10,7 @@ This is the design for [#422](https://github.com/bhouston/rattlescript/issues/42
 
 ## Additions to the IR
 
-These are in [ir.ts](../../packages/core/src/ir.ts). Only the prototype produces them.
+These are in [ir.ts](../../packages/core/src/ir.ts). Only `method-lowering.ts` produces them.
 
 ```ts
 type Sort = … | 'object'; // a reference or null
@@ -38,7 +38,7 @@ interface Fn {
 
 A method is an `Fn` whose first parameter is `this`. A call of a method is an ordinary `call` with the receiver as the first argument. `===` and `!==` compare references through the existing `binary` kind.
 
-These are needed later and are not in the prototype:
+These are needed later and do not exist yet:
 
 ```ts
 type Expr = …
@@ -71,13 +71,13 @@ interface Fn {
 
 **Null.** Reading or writing a field of a reference that can be `null` is a proof obligation at that access. If no field in use is nullable there is nothing to prove.
 
-**Fresh objects** (not in the prototype). `new C(…)` makes a constant that differs from `null`, from every parameter and from every reference read from an entry map, before or after the allocation, and from every other fresh object. The engine keeps the list, so most of these comparisons never reach the solver. The constructor then runs as an expanded callee with the fresh object as `this`. A field that the constructor leaves out must be rejected, not read from the entry map, because entry facts do not hold for a fresh object.
+**Fresh objects** (not implemented). `new C(…)` makes a constant that differs from `null`, from every parameter and from every reference read from an entry map, before or after the allocation, and from every other fresh object. The engine keeps the list, so most of these comparisons never reach the solver. The constructor then runs as an expanded callee with the fresh object as `this`. A field that the constructor leaves out must be rejected, not read from the entry map, because entry facts do not hold for a fresh object.
 
 ## How the frontend finds methods and types
 
-[Methods](../../packages/core/src/methods.ts) stays the only source for classes, fields, accessors, overrides and call targets. It already refuses what would make a field or a call unpredictable. The prototype uses it as it is. The TypeScript checker cannot replace it yet: the annotated Three.js files do not type-check, and names such as `float64` do not resolve in them.
+[Methods](../../packages/core/src/methods.ts) stays the only source for classes, fields, accessors, overrides and call targets. It already refuses what would make a field or a call unpredictable. The direct path uses it as it is. The TypeScript checker cannot replace it yet: the annotated Three.js files do not type-check, and names such as `float64` do not resolve in them.
 
-The prototype has its own small lowering in [method-lowering.ts](../../packages/core/src/method-lowering.ts), about 450 lines, over the shared arithmetic in `scalar.ts`. The end state is `lowerBody` in `frontend.ts`, with the `lower-*` modules it calls and a scope that knows `this`. Then loops, arrays, strings and `Math` work in methods because they work in functions. A second full lowering must not remain.
+Methods have their own small lowering in [method-lowering.ts](../../packages/core/src/method-lowering.ts), over the shared arithmetic in `scalar.ts`. The end state is `lowerBody` in `frontend.ts`, with the `lower-*` modules it calls and a scope that knows `this`. Then loops, arrays, strings and `Math` work in methods because they work in functions. A second full lowering must not remain.
 
 Contracts are parsed at their own offset in the file, so each clause has its true position without a position map.
 
@@ -93,7 +93,7 @@ The engine enforces this, whatever a frontend produces:
 - Recursion through an expanded function is rejected. Without `decreases` it is rejected before anything runs. With `decreases` the second call is rejected, because only a summary could stand for it.
 - In a postcondition, each return has its own fields and locals, and a local never replaces a parameter or the result.
 
-An operand of `?:`, `&&` or `||` that calls a writing method needs a state of its own, merged like an `if`. The prototype rejects it. This is the largest group of unsupported methods in the Three.js files, and it belongs in the engine, where functions with local mutation can use it too.
+An operand of `?:`, `&&` or `||` that calls a writing method needs a state of its own, merged like an `if`. Direct lowering rejects it. This is the largest group of unsupported methods in the Three.js files, and it belongs in the engine, where functions with local mutation can use it too.
 
 **Invariants.** Assume the invariant of a class the first time an entry object of that class is read, and check it at the end of the constructor, before a call on the object and at each return, for every object whose invariant reads a field that the method wrote through any alias. The aliases come from the same maps, so this needs no extra model.
 
@@ -103,13 +103,13 @@ An operand of `?:`, `&&` or `||` that calls a writing method needs a state of it
 
 Objects have no printable value. The engine names each entry object by the first path that reached it, such as `this`, `a` or `third.f`, and each scalar as that name and the field: `third.f.v = 3`. Aliases print as `alias.this.a = true`. The names come from IR nodes, so there is no `$` to decode and nothing for a user's own `$` to collide with. `Execution.build` makes the objects and hands them over in `Problem.heap`, and `answer.ts` adds them to the values it shows.
 
-The prototype prints an alias only if it is true. The current path prints every pair, true or false.
+Direct lowering prints an alias only if it is true. The rewriters print every pair, true or false.
 
 ## Unsupported
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-The prototype also rejects these, which the current path supports in some form: class invariants, permissions, `new`, accessors, strings, nullable parameters and results, calls in a conditional operand, `switch`, chained assignment, module-level scratch objects, optional parameters, trigonometry, rounding, and helpers such as `clamp`. It rejects every loop. One field name with two declared types in one method is rejected too.
+Direct lowering also rejects these, which the rewriters support in some form: class invariants, permissions, `new`, accessors, strings, nullable parameters and results, calls in a conditional operand, `switch`, chained assignment, module-level scratch objects, optional parameters, trigonometry, `Math.sqrt` outside contracts, because its pack gives it a precondition, rounding, and helpers such as `clamp`. It rejects every loop. One field name with two declared types in one method is rejected too.
 
 Array elements are fields named by a literal index, which needs a length in `@requires`, as today. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 
@@ -130,7 +130,7 @@ The tests compare 40 random programs with execution on every heap of four object
 
 The unit is Z3's resource count, which does not depend on the load of the machine unless a query times out. Each method has its own process and only its own contract. The Three.js files are those of the submodule.
 
-The prototype has only the scalar encoding. The code for all the encodings, and the scripts that produced these numbers, are in commit [3c711fc](https://github.com/bhouston/rattlescript/tree/3c711fc26bd3f8090b4392f5bd73f081dcecf9c8/studies/object-ir). [sweep.ts](../../studies/object-ir/sweep.ts) compares the current path with the prototype on one file.
+The verifier has only the scalar encoding. The code for all the encodings, and the scripts that produced these numbers, are in commit [3c711fc](https://github.com/bhouston/rattlescript/tree/3c711fc26bd3f8090b4392f5bd73f081dcecf9c8/studies/object-ir).
 
 - **Current** is `mutation.ts`: scalars with one Boolean per pair of objects.
 - **Scalars** gives each entry value a symbol. If two objects are equal, their values are equal. The engine resolves reads over writes.
@@ -180,11 +180,11 @@ The same comparison on all contract methods of 18 files in `src/math`, with one 
 ## Migration
 
 1. **This design**, with the decisions below.
-2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** Add the 32-bit operators to the engine for functions first. That part does not depend on objects. Then route the methods that `bitwise.ts` accepts through the lowering here, which only needs reads, writes and `@requires`. The three variations in #422 also need locals, which the prototype has, and invariants, so invariants come in this step.
+2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** Add the 32-bit operators to the engine for functions first. That part does not depend on objects. Then route the methods that `bitwise.ts` accepts through the lowering here, which only needs reads, writes and `@requires`. The three variations in #422 also need locals, which direct lowering has, and invariants, so invariants come in this step.
 3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** Needs loops over objects (a loop forgets the maps it writes) and array elements with a symbolic index. Do `uintRange` and the reductions before anything that stores.
-4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: chained assignment, `switch` and conditional calls, which cover most of what the prototype rejects; then fresh objects, scratch objects, accessors, permissions, strings and nullable parameters.
+4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: chained assignment, `switch` and conditional calls, which cover most of what direct lowering rejects; then fresh objects, scratch objects, accessors, permissions, strings and nullable parameters.
 
-While both paths exist, a method goes to the new one only if every construct in it is supported, and a test runs both on the Three.js files and compares verdicts. The prototype already has that shape: it either lowers a method completely or throws `Unsupported`.
+While both paths exist, `lowerMethod` either lowers a method completely or throws `Unsupported`, and only then does a rewriter get the method. `pnpm check:three` compares the verdicts on the Three.js files with a baseline.
 
 ## Decisions
 
@@ -194,6 +194,6 @@ While both paths exist, a method goes to the new one only if every construct in 
 | References of unrelated classes        | **May alias**, as in the current path. Assuming otherwise needs a closed class hierarchy                                               |
 | One field name with two declared types | **Rejected** at first. If real code needs it, use the weaker type and assume the stronger one per read                                 |
 | Calls                                  | **Expand bodies**, as in the current path. Contracts need a new clause for what a method leaves alone                                  |
-| Where methods are lowered              | **`lowerBody`**. The prototype stays only until that works                                                                             |
+| Where methods are lowered              | **`lowerBody`**. `method-lowering.ts` stays only until that works                                                                      |
 | False aliases in counterexamples       | **Print only the true ones.** It changes output, so it is a separate change after the migration, and the current text stays until then |
 | `@snapshot` and `old`                  | **Keep both.** Snapshots also avoid evaluating a long expression once per clause                                                       |

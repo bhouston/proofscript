@@ -1,14 +1,22 @@
-// A prototype of the design in docs/design/object-ir.md. It lowers a method
-// and its callees from the syntax tree to the IR, without source text in
-// between. Only tests and the study in studies/object-ir use it.
+// Lowers a method and its callees from the syntax tree to the IR, without
+// source text in between. The design is in docs/design/object-ir.md. A method
+// with anything unsupported here is checked by the rewriters of isolated.ts.
 import ts from 'typescript';
+import { methodFile } from './extensions.js';
+import { FieldUsage, type MethodFields } from './field-access.js';
+import { declaredName } from './ir.js';
 import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import { type ClassRef, hasMethodCall, isNumberArray, Methods, namedType, stable } from './methods.js';
 import { moduleWrites } from './module-writes.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { binary, compoundOperator, convert, scalar, type Typed } from './scalar.js';
-import { fail, location } from './unsupported.js';
+import { fail, location as sourceLocation } from './unsupported.js';
+
+function location(node: ts.Node) {
+  const loc = sourceLocation(node);
+  return { ...loc, file: methodFile(loc.file) };
+}
 
 /** A lowered expression. An object has a class, or is an array of numbers. */
 type Value = Typed & { type?: ClassRef; array?: true; path?: string };
@@ -29,7 +37,7 @@ const compareUndefined: Record<string, boolean | undefined> = { '===': false, '!
 
 const number: Declared = { sort: 'float64' };
 
-/** The type of a JSDoc annotation, or undefined if the prototype does not support it. */
+/** The type of a JSDoc annotation, or undefined if it is unsupported here. */
 function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
   if (!node) return;
   if (ts.isParenthesizedTypeNode(node)) return declaredType(node.type);
@@ -54,16 +62,40 @@ function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
   if (type && !type.element && !type.generic) return { sort: 'object', type };
 }
 
-/** Lower a method with a contract. The callees follow it, and calls run their bodies. */
-export function lowerMethod(source: ts.SourceFile, name: string): Fn[] {
-  // As for functions, integer literals are integers if any numeric type is in use.
-  const plain = lowerWith(source, name, false);
-  return plain.numeric ? lowerWith(source, name, true).functions : plain.functions;
+/** A method with a contract. Its callees follow it in `functions`, and calls run their bodies. */
+export interface LoweredMethod {
+  declaration: ts.MethodDeclaration;
+  functions: Fn[];
+  returnsVoid: boolean;
+  /** Whether integer literals are integers, because a numeric type is in use. */
+  mixed: boolean;
 }
 
-function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
-  const methods = new Methods([source]);
+/** Lower `Class.method`. Throws if anything in the method or its callees is unsupported. */
+export function lowerMethod(
+  source: ts.SourceFile,
+  name: string,
+  methods = new Methods([source]),
+  usage?: MethodFields,
+  /** The types of the loaded contract packs. Without it, every pack counts as approved. */
+  packs?: ReadonlySet<string>,
+): LoweredMethod {
+  const plain = lowerWith(source, name, false, methods, packs);
+  const {
+    numeric: mixed,
+    accesses,
+    ...lowered
+  } = plain.numeric ? lowerWith(source, name, true, methods, packs) : plain;
+  if (usage) accesses.save(usage, lowered.functions[0]!.name);
+  return { ...lowered, mixed };
+}
+
+/** A field that a body reads or writes, by the path from a parameter. The path is unknown for some locals. */
+type Access = { root?: string; key: string; kind: 'read' | 'write' };
+
+function lowerWith(source: ts.SourceFile, name: string, mixed: boolean, methods: Methods, packs?: ReadonlySet<string>) {
   moduleWrites(source);
+  const accessed = new Map<Fn, Access[]>();
   const heap: HeapField[] = [];
   const lowered = new Map<ts.MethodDeclaration, Fn>();
   // The width of an array is known for the array that a path leads to at entry.
@@ -91,9 +123,12 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
     if (!result || result.nullable) fail(method, 'Expected a supported @return type');
     const params: Param[] = [{ name: 'this', sort: 'object' }];
     numeric ||= !!result.numeric;
+    // Each checked method has its own fields, so it needs its own copy of a callee.
+    let id = expanded ? type.name + '.' + method.name.getText() : name.replace('.', '$');
     // Two files can declare classes of one name.
-    let id = type.name + '.' + method.name.getText();
-    while ([...lowered.values()].some((other) => other.name === id)) id += "'";
+    while ([...lowered.values()].some((other) => declaredName(other.name) === id)) id += "'";
+    // Another file can have a class of the same name.
+    if (expanded) id += ' (' + name + ' in ' + source.fileName + ')';
     const fn: Fn = {
       name: id,
       loc,
@@ -106,6 +141,8 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
       ...(expanded && { expanded }),
     };
     lowered.set(method, fn);
+    const accesses: Access[] = [];
+    accessed.set(fn, accesses);
     const receiver = { type, path: 'this', sort: 'object' as const, expr: { kind: 'var' as const, name: 'this', loc } };
     const scope: Scope = new Map([['this', { value: receiver }]]);
     // Two bindings of one name in nested scopes would share an IR name.
@@ -126,10 +163,11 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
       const declared = declaredType(ts.getJSDocType(param));
       if (!declared || declared.nullable || param.initializer || param.dotDotDotToken || param.questionToken)
         return fail(param, 'Expected a required parameter with a supported JSDoc type');
-      const { sort, refinement } = declared;
+      const { sort, refinement, type: cls } = declared;
+      if (cls && methods.invariants(cls).length) fail(param, 'Class invariants are unsupported here');
       numeric ||= !!declared.numeric;
       const id = declare(param.name, declared, scope, false, param.name.getText());
-      params.push({ name: id, sort });
+      params.push({ name: id, sort, ...(refinement && { refinement }) });
       const domain = refinement && numericRefinement(refinement, id, location(param), false);
       if (domain) fn.requires.push(domain);
     }
@@ -141,7 +179,9 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
       }
       const cls = object.type;
       if (!cls) return fail(node, 'Expected an object');
-      if (methods.accessor(cls, key)) fail(node, 'Accessors are not in the prototype');
+      // Any field of an unknown class could be an accessor.
+      if (!methods.classDeclaration(cls)) return fail(node, 'Expected an object with a known class');
+      if (methods.accessor(cls, key)) fail(node, 'Accessors are unsupported here');
       const annotation = methods.fieldTypeNode(cls, key);
       const declared = annotation
         ? declaredType(annotation)
@@ -152,16 +192,17 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
       if (declared === number) methods.checkNumber(cls, key);
       if (declared.array) methods.checkContainer(cls, key, 'Array');
       if (declared.type && methods.invariants(declared.type).length)
-        fail(node, 'Class invariants are not in the prototype');
+        fail(node, 'Class invariants are unsupported here');
       return declared;
     }
 
     /** The object, name and type of a field or an array element. */
-    function place(node: ts.Expression, env: Scope, entry: boolean) {
+    function place(node: ts.Expression, env: Scope, entry: boolean, kind: Access['kind'] = 'read') {
       if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isIdentifier(node.name)) {
         const object = expression(node.expression, env, entry);
         const declared = data(object, node.name.text, node);
         field(node.name.text, declared, node);
+        if (!inContract) accesses.push({ root: object.path, key: node.name.text, kind });
         return { object, key: node.name.text, declared };
       }
       if (ts.isElementAccessExpression(node) && !node.questionDotToken) {
@@ -172,6 +213,7 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
           return fail(node, 'Expected a literal index below a length that a precondition states');
         readsCell = node;
         field(index.text, number, node);
+        if (!inContract) accesses.push({ key: index.text, kind });
         return { object, key: index.text, declared: number };
       }
     }
@@ -244,12 +286,20 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
       }
       const [, scope, method] = /^(Math|Number)\.(\w+)$/.exec(name) ?? [];
       if (scope) {
+        if (packs && !packs.has(scope === 'Math' ? 'Math' : 'NumberConstructor'))
+          fail(node, 'Expected an approved contract pack for ' + name);
+        // The pack gives an executable call a precondition, which only the lowering of functions checks.
+        if (packs && method === 'sqrt' && !inContract) fail(node, 'Math.sqrt is unsupported here');
         const unary = scope === 'Math' ? ['abs', 'sqrt', 'floor', 'ceil'] : ['isNaN', 'isFinite', 'isInteger'];
         const variadic = scope === 'Math' && ['min', 'max'].includes(method!) && node.arguments.length > 0;
         if (!variadic && !(unary.includes(method!) && node.arguments.length === 1)) fail(node, 'Unsupported ' + name);
         const sort = scope === 'Math' ? 'float64' : 'boolean';
-        // Integers are converted to binary64, so the result of Math.abs is not an integer here.
-        return { sort, expr: { kind: 'math', loc, method: method!, args: args() } };
+        // The results are binary64 here, where the lowering of functions keeps integers and exact quotients.
+        const values = node.arguments.map((arg) => expression(arg, env, entry));
+        if (scope === 'Math' && ((mixed && /floor|ceil/.test(method!)) || values.every((v) => v.sort === 'number')))
+          fail(node, name + ' of integers is unsupported here');
+        const operands = values.map((value, i) => convert(value, 'float64', node.arguments[i]!, fail));
+        return { sort, expr: { kind: 'math', loc, method: method!, args: operands } };
       }
       if (inContract || !ts.isPropertyAccessExpression(callee) || callee.questionDotToken)
         return fail(node, 'Unsupported call of ' + name);
@@ -259,17 +309,26 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
           ts.isConditionalExpression(at.parent) ||
           (ts.isBinaryExpression(at.parent) && ['&&', '||', '??'].includes(at.parent.operatorToken.getText()))
         )
-          fail(node, 'Conditional method calls are not in the prototype');
+          fail(node, 'Conditional method calls are unsupported here');
       const receiver = expression(callee.expression, env, entry);
       if (!receiver.type) return fail(node, 'Expected an object with a known class');
       const target = methods.method(receiver.type, callee.name.getText());
-      if (methods.invariants(receiver.type).length) fail(node, 'Class invariants are not in the prototype');
+      if (target === root) fail(node, 'Recursive method call');
+      if (methods.invariants(receiver.type).length) fail(node, 'Class invariants are unsupported here');
       const lowered = lowerCallable(receiver.type, target, true);
       if (node.arguments.length !== target.parameters.length) fail(node, 'Expected every argument of ' + name);
+      const paths = new Map([['this', receiver.path]]);
       const actuals = node.arguments.map((arg, i) => {
-        const declared = declaredType(ts.getJSDocType(target.parameters[i]!))!;
-        return assigned(expression(arg, env, entry), declared, arg);
+        const param = target.parameters[i]!;
+        const value = expression(arg, env, entry);
+        paths.set(param.name.getText(), value.path);
+        return assigned(value, declaredType(ts.getJSDocType(param))!, arg);
       });
+      for (const { root: path, ...access } of accessed.get(lowered)!) {
+        const [param, ...rest] = path?.split('.') ?? [];
+        const from = param && paths.get(param);
+        accesses.push({ ...access, root: from && [from, ...rest].join('.') });
+      }
       const result = declaredType(ts.getJSDocReturnType(target));
       return {
         sort: lowered.sort,
@@ -304,7 +363,7 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
         if (array) fail(left, 'Expected a const for an array');
         return [{ kind: 'assign', name: left.text, expr, loc }];
       }
-      const target = place(left, env, false);
+      const target = place(left, env, false, 'write');
       if (!target || target.object.array === (target.key === 'length')) return fail(left, 'Expected a field');
       const { object, key, declared } = target;
       if (declared.array) fail(left, 'Array fields cannot be replaced');
@@ -392,7 +451,7 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
     for (const tag of ts.getJSDocTags(method)) {
       const kind = tag.tagName.text;
       if (['invariant', 'reads', 'writes', 'preserves', 'numeric'].includes(kind))
-        fail(method, '@' + kind + ' is not in the prototype');
+        fail(method, '@' + kind + ' is unsupported here');
       if (kind === 'requires' || (!expanded && (kind === 'ensures' || kind === 'snapshot')))
         clauses.push({ kind, node: contract(tag) });
     }
@@ -432,6 +491,9 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
     for (const { kind, node } of clauses)
       if (kind === 'ensures')
         fn.ensures.push({ result: outcome, expr: convert(expression(node, post, false), 'boolean', node, fail) });
+    if (!expanded && !fn.ensures.length) fail(method, 'Expected a method postcondition');
+    const domain = result.refinement && numericRefinement(result.refinement, outcome, loc, false);
+    if (domain) fn.ensures.push({ result: outcome, expr: domain, refinement: result.refinement });
     fn.body.unshift(...snapshots);
     return fn;
   }
@@ -443,13 +505,22 @@ function lowerWith(source: ts.SourceFile, name: string, mixed: boolean) {
   if (!cls) throw new Error('No class ' + className);
   stable(cls);
   const type = { file: source, name: className };
-  if (methods.invariants(type).length) fail(cls, 'Class invariants are not in the prototype');
-  const method = methods.method(type, methodName);
-  const root = lowerCallable(type, method, false);
-  if (!root.ensures.length) fail(method, 'Expected a method postcondition');
+  if (methods.invariants(type).length) fail(cls, 'Class invariants are unsupported here');
+  const root = methods.method(type, methodName);
+  const checked = lowerCallable(type, root, false);
   if (storesReference && readsCell)
     fail(readsCell, 'Array elements in a method that stores a reference are unsupported');
-  return { functions: [root, ...[...lowered.values()].filter((fn) => fn !== root)], numeric };
+  const accesses = new FieldUsage();
+  for (const { root: path, key, kind } of accessed.get(checked)!)
+    if (path) accesses.add(path, key, kind);
+    else accesses.unsupported();
+  return {
+    declaration: root,
+    functions: [...lowered.values()],
+    returnsVoid: ts.getJSDocReturnType(root)?.kind === ts.SyntaxKind.VoidKeyword,
+    numeric,
+    accesses,
+  };
 }
 
 // Parse a clause at its own position in the file, so that nodes have true locations.
