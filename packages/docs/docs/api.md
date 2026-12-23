@@ -74,7 +74,7 @@ Every solver attempt has two limits. Reaching either one can make a check inconc
 | `queryResourceLimit` | 10,000,000 | Z3 resource units       | No                     |
 | `queryTimeoutMs`     | 60,000     | Wall-clock milliseconds | Yes                    |
 
-Use `queryResourceLimit` to give a hard query more work, or to fail faster. It applies to the main attempt at each query. Sampling and retries have fixed limits. Z3 counts a resource unit for each internal step, so the limit does not depend on processor speed or on what else is running. It is not a perfect repeat: the count for the same query can differ by some tens of percent between runs, because Z3's search depends on when Node.js frees unused terms. A query that needs nearly the whole limit can therefore end differently. Checks running at the same time in one process also share the counter. Another Z3 version can count differently.
+Use `queryResourceLimit` to give a hard query more work, or to fail faster. It applies to the main attempt at each query. Sampling and retries have fixed limits. Z3 counts a resource unit for each internal step, so checking the same files with the same options in a new process stops at the same point, however fast or busy the machine is. The count for a query can change if other files are checked first in the same process, if several checks run at the same time in one process, or with another Z3 version.
 
 `queryTimeoutMs` applies to every attempt and stops a solver that hangs. A low value makes the result depend on the machine.
 

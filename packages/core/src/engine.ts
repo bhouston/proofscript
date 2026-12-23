@@ -28,7 +28,12 @@ import { stringLiteral, stringOperation, showString, type StringTerm } from './s
 
 let context: Promise<Context> | undefined;
 export function getContext() {
-  return (context ??= init().then(({ Context, setParam }) => {
+  return (context ??= init().then(({ Context, setParam, Z3 }) => {
+    // Handles release their terms when JavaScript collects them. Term ids then
+    // depend on when that happens, and with them the search and its resource
+    // count. Keep all terms, so that the same run always gives the same
+    // answers. They are small next to the solvers, which are released.
+    Z3.dec_ref = () => {};
     // Restrict the string alphabet to 0..0xFFFF before creating the context.
     // Each SMT character is then exactly one UTF-16 code unit, so length,
     // indexing and lexicographic order agree with JavaScript, lone surrogates
@@ -2095,7 +2100,7 @@ class Execution {
           const advice = q.message.includes(inferredInteger)
             ? ''
             : limit === 'resources'
-              ? '. The solver reached its resource limit. Tighter bounds may help. A rerun is unlikely to'
+              ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
               : limit === 'time'
                 ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
                 : '. The solver gave up. Tighter bounds may help';

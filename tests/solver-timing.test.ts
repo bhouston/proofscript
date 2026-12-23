@@ -24,6 +24,27 @@ async function trace(options: Options) {
   return { report, main };
 }
 
+// This must stay the first test: earlier solver work in the process can change the count.
+test('Z3 takes a known number of steps on every platform', async () => {
+  const ctx = await getContext();
+  const sort = ctx.Float.sort64();
+  const rounding = ctx.FloatRM.RNE();
+  const [x, y] = ['x', 'y'].map((name) => ctx.Float.const(name, sort));
+  const solver = new ctx.Solver();
+  try {
+    limitSolver(solver, 10_000_000);
+    solver.add(x.gt(1), x.lt(1.5), y.gt(0), y.lt(0.5));
+    solver.push();
+    solver.add(x.add(rounding, y).ge(2));
+    const before = resourceCount(solver);
+    expect(await solver.check()).toBe('unsat');
+    // If only this number changes after a z3-solver upgrade, recalibrate solver-limits.ts.
+    expect(resourceCount(solver) - before).toBe(0);
+  } finally {
+    solver.release();
+  }
+});
+
 test('reports attempts and reuses completed proofs even with a different trace listener', async () => {
   const session = createVerificationSession();
   const events: QueryTiming[] = [];
@@ -66,7 +87,7 @@ test('a resource limit stops the same query at the same step whatever ran before
   const first = await trace({ queryResourceLimit: 200000 });
   expect(first.report.verified).toEqual([]);
   expect(first.report.diagnostics.map((d) => d.message)).toEqual([
-    'Inconclusive solver result for Postcondition failed. The solver reached its resource limit. Tighter bounds may help. A rerun is unlikely to',
+    'Inconclusive solver result for Postcondition failed. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help',
   ]);
   expect(first.main).toMatchObject({ outcome: 'unknown', resourceLimit: 200000, resources: 200000 });
   // The context counts every query, but each check has its own limit.
