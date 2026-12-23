@@ -25,11 +25,14 @@ const read = `
   m() { return this.a * 1; }
 `;
 const cls = (members: string, head = 'A') => `export class ${head} {\n  ${members}\n${read}}\n`;
+// The product takes the solver seconds to prove.
+const quick = (code: string) => code.replace('this.a * 1', 'this.a');
 const array = '\n/** @type {Array<number>} */\n';
 const zero = 'constructor() { this.a = 0; }\n';
 const nested = (type = 'Array<number>', name = 'a') =>
   `Field ${name} is declared as ${type} outside the top level of the constructor of its class. ` +
   'Declare the type there or on a class field';
+const outside = 'Field a is declared as Array<number> outside the top level of the constructor of its class. ';
 const conflict = (own: string, other: string, name = 'a') =>
   `Field ${name} is declared as ${own} and also as ${other}. Declare one type`;
 
@@ -79,7 +82,9 @@ const undeclared: [string, string][] = [
 ];
 
 test.each(undeclared)('does not read a field as a number that is typed elsewhere: %s', async (_, code) => {
-  expect(await check(code)).toMatchObject({ verified: [], messages: [nested()] });
+  const { verified, messages } = await check(code);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining(outside)]);
 });
 
 // Reading the field as a number needs its type at the top level of the constructor.
@@ -112,7 +117,7 @@ test('finds a type in the module of an imported class and in the module that imp
   expect(await check(use + reader, true, 'js', plain)).toMatchObject({ verified: ['R.f'], messages: [] });
   expect(await check(use + reader + `export function g(b, v) {${array}b.a = v; }\n`, true, 'js', plain)).toMatchObject({
     verified: [],
-    messages: [nested()],
+    messages: [expect.stringContaining(outside)],
   });
 });
 
@@ -138,7 +143,9 @@ test.each([
   ] as const) {
     const { verified, messages } = await check(plain(first + second + same('a')));
     expect(verified).toEqual([]);
-    expect(messages[0]).toMatch(/^(?:Conflicting field types for a|Field a is declared as .* and also as .*)$/);
+    expect(messages[0]).toMatch(
+      /^(?:Conflicting field types for a|Field a is declared as .* (?:and also as|but holds) .*)$/,
+    );
   }
 });
 
@@ -219,4 +226,192 @@ test('asks for a nested comment on its own line', async () => {
   expect(await check(code)).toMatchObject({ verified: [], messages: [message] });
   const inner = cls(`${zero} set(v) { if (v && (/** @type {Array<number>} */ this.a = v)) return; }`);
   expect(await check(inner)).toMatchObject({ verified: [], messages: [message] });
+});
+
+const other = `class B { constructor() {${array}this.a = []; } }\n`;
+const readA = 'constructor() { this.a = 0; this.b = new B(); }\n';
+test.each([
+  ['a field that holds a new object', cls(`${readA} name(v) {${array}this.b.a = v; }`) + other],
+  [
+    'a declared field',
+    cls(`constructor(b) { this.a = 0;\n/** @type {B} */\nthis.b = b; }\n name(v) {${array}this.b.a = v; }`) + other,
+  ],
+  [
+    'a nullable field',
+    cls(`constructor() { this.a = 0;\n/** @type {?B} */\nthis.b = null; }\n name(v) {${array}this.b.a = v; }`) + other,
+  ],
+  ['a parameter', cls(`${zero}\n/** @param {B} b */\nname(b, v) {${array}b.a = v; }`) + other],
+  ['a new local', cls(`${zero} name(v) { const b = new B();${array}b.a = v; }`) + other],
+  ['a declared local', cls(`${zero} name(v) {\n/** @type {B} */\nconst b = v.b;${array}b.a = v; }`) + other],
+  [
+    'a local that reads a field',
+    cls(`${readA} name(v) { const { a } = v; const b = this.b;${array}b.a = v; }`) + other,
+  ],
+  [
+    'a local that shadows',
+    cls(`${zero}\n/** @param {A} b */\nname(b, v) { { const b = new B();${array}b.a = v; } }`) + other,
+  ],
+  ['a cast', cls(`${zero} name(v) {${array}(/** @type {B} */ (v)).a = v; }`) + other],
+  ['an element', cls(`${zero}\n/** @param {Array<B>} b */\nname(b, v) {${array}b[0].a = v; }`) + other],
+  [
+    'a result',
+    cls(`${zero}\n/** @returns {B} */\nmake() { return new B(); }\n name(v) {${array}this.make().a = v; }`) + other,
+  ],
+  ['a plain object', cls(`${zero} name(v) { const o = {};${array}o.a = v; }`)],
+  ['a class', cls(zero) + `class C {}${array}C.a = [];\n`],
+  ['another function', cls(zero) + `/** @param {B} b */\nexport function f(b, v) {${array}b.a = v; }\n` + other],
+])('ignores the type of a field of another class: %s', async (_, code) => {
+  expect(await check(quick(code))).toMatchObject({ verified: ['A.m'], messages: [] });
+});
+
+test('names an unknown `this`', async () => {
+  const { messages } = await check(cls(`${zero} set(v) { (function () {${array}this.a = v; }).call(this); }`));
+  expect(messages).toEqual([
+    expect.stringMatching(/because the class of this is unknown\. Use an arrow function here$/),
+  ]);
+});
+
+const unknown = (line: number, target: string, object: string) =>
+  `Field a is declared as Array<number> outside the top level of the constructor of its class. ` +
+  `The assignment to ${target} in line ${line} may reach this field, because the class of ${object} is unknown. ` +
+  `Declare the type of ${object} with a class that can be found`;
+test.each([
+  ['untyped parameter', `${zero} name(b, v) {${array}b.a = v; }`, unknown(5, 'b.a', 'b')],
+  [
+    'untyped field',
+    `constructor(b) { this.a = 0; this.b = b; }\n name(v) {${array}this.b.a = v; }`,
+    unknown(5, 'this.b.a', 'this.b'),
+  ],
+  ['reassigned local', `${zero} name(v) { let b = new B(); b = v;${array}b.a = v; }`, unknown(5, 'b.a', 'b')],
+  ['object type', `${zero}\n/** @param {Object} b */\nname(b, v) {${array}b.a = v; }`, unknown(7, 'b.a', 'b')],
+  ['any', `${zero}\n/** @param {any} b */\nname(b, v) {${array}b.a = v; }`, unknown(7, 'b.a', 'b')],
+  [
+    'class that cannot be found',
+    `${zero}\n/** @param {Q} b */\nname(b, v) {${array}b.a = v; }`,
+    unknown(7, 'b.a', 'b'),
+  ],
+  [
+    'field with two types',
+    `constructor() { this.a = 0;\n/** @type {B} */\nthis.b = new B(); }\n name(v) {\n/** @type {A} */\nthis.b = v;${array}this.b.a = v; }`,
+    unknown(9, 'this.b.a', 'this.b'),
+  ],
+  [
+    'field with another store',
+    `${readA} name(v) { this.b = v;${array}this.b.a = v; }`,
+    unknown(5, 'this.b.a', 'this.b'),
+  ],
+  ['constructor that returns', `${zero} name(v) { const b = new C(v);${array}b.a = v; }`, unknown(5, 'b.a', 'b')],
+])('asks for the type of an unknown receiver: %s', async (_, members, message) => {
+  const more = other + 'class C { constructor(v) { return v; } }\n';
+  expect(await check(cls(members) + more)).toMatchObject({ verified: [], messages: [message] });
+});
+
+test.each([
+  ['the class', 'A'],
+  ['a union with the class', 'B|A'],
+  ['a derived class', 'D'],
+])('counts a receiver of a related class: %s', async (_, type) => {
+  const code =
+    cls(`${zero}\n/** @param {${type}} b */\nname(b, v) {${array}b.a = v; }`) + other + 'class D extends A {}\n';
+  expect(await check(code)).toMatchObject({ verified: [], messages: [nested()] });
+});
+
+const typedArray = '/** @type {Array<number>} */';
+const holds = (value: string, declared: boolean) =>
+  declared
+    ? `Field a is declared as number but holds ${value}, which has another type. Declare one type`
+    : `Field a holds ${value}, which is not a number. Declare its type`;
+test.each([
+  ['cast', `set(v) { this.a = ${typedArray} (v); }`, '(v)'],
+  ['local', `set(v) {${array}const w = v; this.a = w; }`, 'w'],
+  ['let', `set(v) {${array}let w = v; w = v; this.a = w; }`, 'w'],
+  ['untyped local', `set(v) { const w = ${typedArray} (v); this.a = w; }`, 'w'],
+  ['late local', `set(v) { let w; w = ${typedArray} (v); this.a = w; }`, 'w'],
+  ['literal local', 'set() { const w = [1, 2]; this.a = w; }', 'w'],
+  ['parameter', '\n/** @param {Array<number>} v */\nset(v) { this.a = v; }', 'v'],
+  ['readonly array', '\n/** @param {ReadonlyArray<number>} v */\nset(v) { this.a = v; }', 'v'],
+  ['typed array', '\n/** @param {Float32Array} v */\nset(v) { this.a = v; }', 'v'],
+  ['object', '\n/** @param {Object} v */\nset(v) { this.a = v; }', 'v'],
+  ['alias', '\n/** @param {P} v */\nset(v) { this.a = v; }', 'v'],
+  ['outer parameter', '\n/** @param {string} v */\nset(v) { const f = () => { this.a = v; }; f(); }', 'v'],
+  ['default', 'set(v = [1, 2]) { this.a = v; }', 'v'],
+  [
+    'method',
+    '\n/** @returns {Array<number>} */\nlist() { return [1]; }\n set() { this.a = this.list(); }',
+    'this.list()',
+  ],
+  ['function', 'set() { this.a = list(); }', 'list()'],
+  [
+    'getter',
+    '\n/** @returns {Array<number>} */\nget list() { return [1]; }\n set() { this.a = this.list; }',
+    'this.list',
+  ],
+  [
+    'field',
+    `constructor2(v) {${array}this.c = v; }\n set() { this.a = this.c; }`.replace('constructor2', 'constructor'),
+    'this.c',
+  ],
+  ['field of another object', '\n/** @param {B} b */\nset(b) { this.a = b.a; }', 'b.a'],
+  ['conditional', `set(v) { this.a = v ? 1 : ${typedArray} (v); }`, `v ? 1 : ${typedArray} (v)`],
+  ['nullish', '\n/** @param {?Array<number>} v */\nset(v) { this.a = v ?? 0; }', 'v ?? 0'],
+  ['new', 'set() { this.a = new B(); }', 'new B()'],
+  ['new local', 'set() { const w = new B(); this.a = w; }', 'w'],
+  ['alias of this', `set(v) { const self = this; self.a = ${typedArray} (v); }`, '(v)'],
+  ['parameter of the class', `\n/** @param {A} b */\nset(b, v) { b.a = ${typedArray} (v); }`, '(v)'],
+  ['addition', '\n/** @param {string} v */\nset(v) { this.a += v; }', 'v'],
+  ['Object.assign', '\n/** @param {string} v */\nset(v) { Object.assign(this, { a: v }); }', 'v'],
+])('does not store a value of another type in a number: %s', async (_, members, value) => {
+  const start = members.startsWith('constructor') ? 'a = 0;\n' : zero;
+  const more =
+    other +
+    '/** @returns {Array<number>} */\nfunction list() { return [1]; }\n/** @typedef {{x: number}} P */\nconst last = 0;\n';
+  for (const type of ['', '\n/** @type {number} */\na = 0;\n']) {
+    const code = cls((type || start) + (type && start === zero ? 'constructor() {}\n' : '') + members) + more;
+    expect(await check(code)).toMatchObject({ verified: [], messages: [holds(value, !!type)] });
+  }
+});
+
+test.each([
+  ['untyped', 'set(v) { this.a = v; }'],
+  ['any', 'set(v) { this.a = /** @type {any} */ (v); }'],
+  ['number cast', 'set(v) { this.a = /** @type {number} */ (v); }'],
+  ['nullish default', '\n/** @param {?number} v */\nset(v) { this.a = v ?? 0; }'],
+  [
+    'length',
+    '\n/** @param {Array<number>} v */\nset(v) { this.a = v && v.length; this.a = v.length; }'.replace(
+      'v && v.length; this.a = ',
+      '',
+    ),
+  ],
+  ['optional with a default', '\n/** @param {number=} v */\nset(v = 1) { this.a = v; }'],
+  ['constant union', '\n/** @param {(Once|Repeat)} v */\nset(v) { this.a = v; }'],
+  ['numeric alias', '\n/** @param {N} v */\nset(v) { this.a = v; }'],
+  ['reused local', 'set(v) { let w = null; w = v; this.a = w; }'],
+  ['shadowed', '\n/** @param {string} v */\nset(v) { { const v = 1; this.a = v; } }'],
+  ['another object', '\n/** @param {B} b\n * @param {Array<number>} v */\nset(b, v) { b.a = v; }'],
+  // A plain object that is filled for export looks the same.
+  ['a store through an unknown object', '\n/** @param {string} v */\nset(b, v) { b.a = v; }'],
+  ['a cycle', 'set() { this.a = this.a; let w = this.a; w = w; this.a = w; }'],
+])('accepts a stored value: %s', async (_, members) => {
+  const more = other + '/** @typedef {number} N */\nconst last = 0;\n';
+  expect(await check(quick(cls(zero + members) + more))).toMatchObject({ verified: ['A.m'], messages: [] });
+});
+
+test.each([
+  ['string', "''", 'number'],
+  ['boolean', 'false', 'string'],
+  ['Array<number>', '[]', 'Array<string>'],
+  ['B', 'new B()', 'C'],
+  ['number|null', 'null', 'string'],
+])('rejects a stored value outside the declared type %s', async (type, value, stored) => {
+  const code = (param: string) =>
+    plain(
+      `${typed(type, value)}\n/** @param {${param}} v */\nset(v) { this.a = v; }\n` +
+        '/** @returns {boolean}\n * @ensures result === (this.a === this.a) */\nget() { return this.a === this.a; }',
+    ) + 'class B { constructor() { this.x = 0; } }\nclass C { constructor() { this.x = 0; } }\nclass D extends B {}\n';
+  expect((await check(code(stored))).messages).toEqual([
+    `Field a is declared as ${type} but holds v, which has another type. Declare one type`,
+  ]);
+  expect((await check(code(type))).messages.join()).not.toContain('which has another type');
+  if (type === 'B') expect((await check(code('D'))).messages.join()).not.toContain('which has another type');
 });

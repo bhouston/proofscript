@@ -200,7 +200,9 @@ test.each([
   expect(changed).not.toBe(flags);
   const result = await check(changed);
   expect(result.verified).toEqual([]);
-  expect(result.diagnostics[0]?.message).toMatch(/^Expected |^Nested accessor /);
+  expect(result.diagnostics[0]?.message).toMatch(
+    /^Expected |^Nested accessor |^Field _reversedDepth is declared as boolean but holds value, which has another type/,
+  );
 });
 
 test('methods read and write declared boolean fields', async () => {

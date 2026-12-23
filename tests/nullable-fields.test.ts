@@ -208,7 +208,7 @@ const text = (method: string) =>
   curve.replace(/\/\*\* @param[^]*return this;\n {2}\}/, () => '/** @return {void}\n * @ensures true */\n ' + method);
 test('a nullable object field holds only a known null or undefined', async () => {
   expect(await failure(text('set() { this.cacheArcLengths = this.arcLengthDivisions; }'))).toBe(
-    'Expected null or undefined for the nullable object field this.cacheArcLengths',
+    'Field cacheArcLengths is declared as ?Array<number> but holds this.arcLengthDivisions, which has another type. Declare one type',
   );
   expect(
     await failure(
