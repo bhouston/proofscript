@@ -45,6 +45,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { text } from './lower-strings.js';
+import { collectionRead, collectionUpdate, newCollection } from './lower-collections.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -64,9 +65,7 @@ import {
   moduleSpecifier,
 } from './module-scope.js';
 import {
-  annotatedCollection,
   arraySort,
-  collectionSort,
   declared,
   numericDefaults,
   parameterSort,
@@ -76,7 +75,7 @@ import {
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
-import { collectionParts, declaredName, isArray, isCollection } from './ir.js';
+import { declaredName, isArray, isCollection } from './ir.js';
 import type { ArrayMethod, ArraySort, Diagnostic, Expr, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
 import { platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
@@ -186,7 +185,7 @@ function lowerBody(signature: Signature, environment: Environment) {
   const lowering = new Lowering(signature, environment, expression, statement);
   const { signatures, checker, libs, constants, functions, projected } = environment;
   const { declaration, fn, objects, returnsVoid, policy, mixed, float64 } = lowering;
-  const { tails, quotients, ghosts, mutated, mutable, collections, fieldsRead, records, recordParams } = lowering;
+  const { tails, quotients, ghosts, mutated, mutable, fieldsRead, records, recordParams } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   function bindRecord(id: ts.Identifier, fields: NonNullable<Fn['fields']>) {
     const binding = checker.getSymbolAtLocation(id);
@@ -521,7 +520,7 @@ function lowerBody(signature: Signature, environment: Environment) {
       (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
     ) {
       const call = ts.isNonNullExpression(inner) ? inner.expression : inner.left;
-      const read = collectionRead(call, scope, mode, ts.isNonNullExpression(inner) ? null! : inner.right);
+      const read = collectionRead(lowering, call, scope, mode, ts.isNonNullExpression(inner) ? null! : inner.right);
       if (read) return read;
       const field = fieldPath(lowering, call);
       const test = field && presence(lowering, call);
@@ -710,7 +709,7 @@ function lowerBody(signature: Signature, environment: Environment) {
       const bound = objectPath(lowering, receiver) ?? lowering.irName(receiver as ts.Identifier);
       const method = node.expression.name.text;
       const receiverSort = scope.get(bound);
-      if (isCollection(receiverSort)) return collectionRead(node, scope, mode)!;
+      if (isCollection(receiverSort)) return collectionRead(lowering, node, scope, mode)!;
       if (isArray(receiverSort)) {
         if (method === 'map' || method === 'filter')
           fail(node, 'Bind a ' + method + ' result directly to a const or return it');
@@ -1265,7 +1264,7 @@ function lowerBody(signature: Signature, environment: Environment) {
         const { expr } = expression(call, scope, contract, { lemma: true });
         return [{ kind: 'lemma', expr, loc }];
       }
-      const updated = collectionUpdate(call, scope);
+      const updated = collectionUpdate(lowering, call, scope);
       if (updated) return updated;
       const pushed = push(call, scope);
       if (pushed) return pushed;
@@ -1311,7 +1310,7 @@ function lowerBody(signature: Signature, environment: Environment) {
         scalarOnly(false);
         return local(d, name, scope);
       }
-      const collection = !ghost && newCollection(d, name, scope);
+      const collection = !ghost && newCollection(lowering, d, name, scope);
       if (collection) {
         scalarOnly(false);
         return collection;
@@ -1352,94 +1351,6 @@ function lowerBody(signature: Signature, environment: Environment) {
         d,
       );
     });
-  }
-
-  // `const m = new Map<K, V>()` or `new Set<K>()`: an empty local that only this function can see.
-  function newCollection(d: ts.VariableDeclaration, name: string, scope: Scope): Stmt[] | undefined {
-    const init = d.initializer!;
-    if (!ts.isNewExpression(init) || !ts.isIdentifier(init.expression)) return;
-    const constructor = init.expression.text;
-    const global = checker.getSymbolAtLocation(init.expression)?.declarations?.[0]?.getSourceFile().hasNoDefaultLib;
-    if ((constructor !== 'Map' && constructor !== 'Set') || !global) return;
-    const declaredType = annotatedCollection(d.type ?? ts.getJSDocType(d), checker, policy);
-    const collection =
-      init.typeArguments || !declaredType
-        ? collectionSort(init.expression, init.typeArguments, checker, policy)!
-        : declaredType;
-    if (declaredType && declaredType.sort !== collection.sort) fail(d, 'Mismatched Map or Set type arguments');
-    if (init.arguments?.length) fail(init, 'Create an empty Map or Set and add entries with set or add');
-    scope.set(name, collection.sort);
-    collections.add(name);
-    const kind = d.parent.flags & ts.NodeFlags.Let ? 'let' : 'const';
-    return [{ loc: location(d), kind, name, expr: { kind: 'collection', loc: location(init), sort: collection.sort } }];
-  }
-
-  // `m.set(k, v)`, `s.add(k)`, `x.delete(k)` and `x.clear()` statements on a local Map or Set.
-  function collectionUpdate(call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
-    const callee = call.expression;
-    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
-    const name = lowering.irName(callee.expression);
-    const sort = scope.get(name);
-    if (!isCollection(sort)) return;
-    const method = callee.name.text;
-    const { key, value } = collectionParts(sort);
-    const arity = { set: 2, add: 1, delete: 1, clear: 0 }[method];
-    // Reports iteration and other unsupported methods with a specific message.
-    if (arity === undefined) collectionRead(call, scope, executable);
-    // TypeScript rejects mutation of a readonly parameter, so only locals remain.
-    if (arity === undefined || !collections.has(name) || (method === 'set' && !value) || (method === 'add' && value))
-      return;
-    if (call.questionDotToken || callee.questionDotToken || call.arguments.length !== arity)
-      fail(call, `Expected ${name}.${method}(${['key', 'value'].slice(0, arity).join(', ')})`);
-    const [k, v] = call.arguments;
-    const loc = location(call);
-    const expr: Expr = {
-      kind: 'update',
-      loc,
-      name,
-      method: method as 'set',
-      ...(k && { key: lowering.expected(k, scope, executable, key) }),
-      ...(v && { value: lowering.expected(v, scope, executable, value!) }),
-    };
-    return [{ loc, kind: 'assign', name, expr }];
-  }
-
-  // A Map or Set read: `m.has(k)`, `m.get(k)!` or `m.get(k) ?? fallback`.
-  function collectionRead(node: ts.Expression, scope: Scope, mode: Mode, fallback?: ts.Expression): Typed | undefined {
-    const callee = ts.isCallExpression(node) ? node.expression : node;
-    const receiver = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
-    const sort = ts.isIdentifier(receiver) ? scope.get(lowering.irName(receiver)) : undefined;
-    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(callee) || !isCollection(sort)) return;
-    const name = lowering.irName(receiver as ts.Identifier);
-    const method = callee.name.text;
-    const { key, value } = collectionParts(sort);
-    const loc = location(node);
-    if (method !== 'has' && (method !== 'get' || !value))
-      fail(
-        node,
-        ['forEach', 'keys', 'values', 'entries'].includes(method)
-          ? 'Iterating a Map or Set is unsupported because insertion order is not modeled'
-          : ['set', 'add', 'delete', 'clear'].includes(method)
-            ? `Call ${method} only as a statement`
-            : 'Unsupported Map or Set method ' + method,
-      );
-    if (node.questionDotToken || callee.questionDotToken || node.arguments.length !== 1)
-      fail(node, `Expected ${name}.${method}(key)`);
-    const k = lowering.expected(node.arguments[0]!, scope, mode, key);
-    if (method === 'has') return { sort: 'boolean', expr: { kind: 'has', loc, name, key: k } };
-    if (fallback === undefined)
-      fail(
-        node,
-        `${name}.get(key) can be undefined. Write ${name}.get(key)! where ${name}.has(key) holds, or ${name}.get(key) ?? fallback`,
-      );
-    const expr: Expr = {
-      kind: 'get',
-      loc,
-      name,
-      key: k,
-      ...(fallback && { fallback: lowering.expected(fallback, scope, mode, value!) }),
-    };
-    return { sort: value!, expr };
   }
 
   // `const r: number[] = []` or `let r = [a, b]` that the body later mutates.
