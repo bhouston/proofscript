@@ -106,8 +106,24 @@ export function checkNumericBindings(
   visit(parse(docs.join('\n')), true);
 }
 
+// The names of the variables and functions at the top level of a module.
+function topLevelValues(source: ts.SourceFile) {
+  const values = new Set<string>();
+  function add(name: ts.BindingName) {
+    if (ts.isIdentifier(name)) values.add(name.text);
+    else for (const element of name.elements) if (ts.isBindingElement(element)) add(element.name);
+  }
+  for (const statement of source.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.name) add(statement.name);
+    if (ts.isVariableStatement(statement)) for (const { name } of statement.declarationList.declarations) add(name);
+  }
+  return values;
+}
+
 // Module-local types keep ordinary TS files and their diagnostics untouched.
 // Append rather than prepend so that original source locations remain valid.
+// TypeScript exports every typedef but no import, so an import cannot reach another module.
+// Only a typedef can share its name with an exported value. `generatedType` recognizes its uses elsewhere.
 const generated = new WeakMap<ts.SourceFile, number>();
 export function withNumericTypes(
   source: ts.SourceFile,
@@ -117,10 +133,25 @@ export function withNumericTypes(
   if (!needed.size) return source;
   for (const name of boundTypes(source)) needed.delete(name);
   if (!needed.size) return source;
-  const text = source.text + [...needed].map((name) => '\n/** @typedef {number} ' + name + ' */').join('');
+  const values = topLevelValues(source);
+  const text =
+    source.text +
+    [...needed]
+      .map((name) =>
+        values.has(name)
+          ? '\n/** @typedef {number} ' + name + ' */'
+          : '\n/** @import { ' + name + " } from '@rattlescript/core' */",
+      )
+      .join('');
   const result = ts.createSourceFile(source.fileName, text, options, true, ts.ScriptKind.JS);
   generated.set(result, source.text.length);
   return result;
+}
+
+/** Whether a declaration is a numeric type that `withNumericTypes` added to its file. */
+export function generatedType(declaration: ts.Declaration) {
+  const start = generated.get(declaration.getSourceFile());
+  return ts.isJSDocTypedefTag(declaration) && start !== undefined && declaration.pos >= start;
 }
 
 export function knownNumericType(name: string) {
@@ -230,13 +261,12 @@ export function jsdocNumericName(type: ts.TypeNode | undefined): string | undefi
 export function numericAnnotationName(type: ts.TypeNode | undefined, checker: ts.TypeChecker): string | undefined {
   if (!type || ts.isImportTypeNode(type)) return jsdocNumericName(type);
   if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
-  const binding = checker.getSymbolAtLocation(type.typeName)?.declarations?.[0];
+  // A constant or function can share the name of the type.
+  const binding = checker
+    .getSymbolAtLocation(type.typeName)
+    ?.declarations?.find((d) => ts.isJSDocTypedefTag(d) || ts.isTypeAliasDeclaration(d) || ts.isImportSpecifier(d));
   if (!binding) return;
-  if (ts.isJSDocTypedefTag(binding)) {
-    const start = generated.get(binding.getSourceFile());
-    if (start !== undefined && binding.pos >= start) return packType(type);
-    return;
-  }
+  if (ts.isJSDocTypedefTag(binding)) return generatedType(binding) ? packType(type) : undefined;
   // The editor types of this package declare the same names globally.
   if (ts.isTypeAliasDeclaration(binding) && resolve(binding.getSourceFile().fileName) === globalTypes)
     return packType(type);

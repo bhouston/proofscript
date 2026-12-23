@@ -309,8 +309,9 @@ export class Lowering {
       if (expr) return { expr, refinement: array ? numericType + '[]' : numericType };
     }
     if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
-    const alias = resolveSymbol(type.typeName, this.checker)?.declarations?.[0];
-    if (!alias || !ts.isTypeAliasDeclaration(alias) || !refinement(alias.getSourceFile(), alias.name.text)) return;
+    // A constant or function can share the name of the alias.
+    const alias = resolveSymbol(type.typeName, this.checker)?.declarations?.find(ts.isTypeAliasDeclaration);
+    if (!alias || !refinement(alias.getSourceFile(), alias.name.text)) return;
     if (this.fn.spec) fail(type, 'Specifications must use unrefined primitive types');
     const loc = location(at);
     const predicate = this.predicates.get(alias);
