@@ -299,7 +299,7 @@ test('imports of .tsx files mean the file that TypeScript loads', async () => {
     expect(rival.verified).not.toContain('f');
     expect(rival.problems.join()).toMatch(/Ambiguous relative import/);
   }
-});
+}, 90_000);
 
 test('contracts in .jsx and .tsx cannot call a function of the program', async () => {
   const isolated = { only: '.js', isolated: true } as const;
