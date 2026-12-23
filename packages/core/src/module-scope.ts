@@ -12,10 +12,34 @@ import { fail } from './unsupported.js';
 // each function interprets it in its own numeric mode with the usual checks.
 export type Constants = Set<ts.Declaration>;
 
-export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): boolean {
+/** The constant that a name or a member of a module such as `m.LIMIT` means, also through imports and re-exports. */
+export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants: Constants) {
+  if (ts.isPropertyAccessExpression(node)) {
+    // A value with the type of a module is not the module.
+    const owner = node.questionDotToken ? undefined : resolveSymbol(node.expression, checker);
+    if (!owner || !(owner.flags & ts.SymbolFlags.Module)) return;
+  } else if (!ts.isIdentifier(node)) return;
+  const symbol = ts.isShorthandPropertyAssignment(node.parent)
+    ? unalias(checker.getShorthandAssignmentValueSymbol(node.parent), checker)
+    : resolveSymbol(node, checker);
+  const declaration = symbol?.valueDeclaration;
+  return declaration && constants.has(declaration) ? (declaration as ts.VariableDeclaration) : undefined;
+}
+
+/** Why a function cannot use an imported name that is no function. */
+export function importedValue(name: string, declaration: ts.Declaration | undefined) {
+  if (!declaration || (!ts.isVariableDeclaration(declaration) && !ts.isBindingElement(declaration)))
+    return 'Import must resolve to a supplied function declaration or constant';
+  return (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+    ? `${name} is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter`
+    : `${name} is an imported variable that can change. Declare it with const, or pass its value as a parameter`;
+}
+
+/** `imports` admits imported constants. A module can run before one that it imports, if they import each other. */
+export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constants, imports = false): boolean {
   const global = (id: ts.Expression) =>
     ts.isIdentifier(id) && !!checker.getSymbolAtLocation(id)?.valueDeclaration?.getSourceFile().hasNoDefaultLib;
-  const recurse = (child: ts.Expression) => closed(child, checker, constants);
+  const recurse = (child: ts.Expression) => closed(child, checker, constants, imports);
   if (
     ts.isNumericLiteral(node) ||
     ts.isBigIntLiteral(node) ||
@@ -50,6 +74,7 @@ export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: 
       recurse(node.right)
     );
   }
+  if (imports && namedConstant(node, checker, constants)) return true;
   if (ts.isIdentifier(node)) {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     return (
@@ -194,7 +219,7 @@ export function constant(
       )
         fail(
           d,
-          'Top-level constants need a closed initializer of literals, operators, earlier constants and Math or Number members',
+          'Top-level constants need a closed initializer of literals, operators, earlier constants of the same file and Math or Number members',
         );
       constants.add(d);
     });

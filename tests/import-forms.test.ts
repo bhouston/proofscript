@@ -336,7 +336,6 @@ test('imports that no checked function uses do not matter', async () => {
     check({ 'a.tsx': component(extra), 'values.ts': values, ...react }, { compilerOptions });
   expect(await run()).toMatchObject({ verified: ['next'], messages: [] });
   const uses: [string, string][] = [
-    ['(): number { return LIMIT; }', 'Import must resolve to a supplied function declaration'],
     ['(): bigint { const [n] = useState(1n); return n; }', "Cannot use useState from 'react': generic"],
     ['(): bigint { const [n] = React.useState(1n); return n; }', "Cannot use useState from 'react': generic"],
     ['(): bigint { const [n] = All.useState(1n); return n; }', "Cannot use useState from 'react': generic"],
@@ -347,6 +346,9 @@ test('imports that no checked function uses do not matter', async () => {
     expect(report.verified, code).toEqual(['next']);
     expect(report.messages.join('\n'), code).toContain(message);
   }
+  const limit = '/** @ensures result === 3 */\nexport function g(): number { return LIMIT; }';
+  expect(await run(limit)).toMatchObject({ verified: ['g', 'next'], messages: [] });
+  expect((await run(limit.replace('=== 3', '=== 4'))).messages).toEqual(['Postcondition failed']);
   const box = '/** @ensures result === b.size */\nexport function g(b: Box): bigint { return b.size; }';
   expect(await run(box)).toMatchObject({ verified: ['g', 'next'], messages: [] });
   expect((await run(box.replace('b.size', '1n'))).messages).toEqual(['Postcondition failed']);

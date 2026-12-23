@@ -337,6 +337,6 @@ test('does not trust functions omitted from the set being verified', () => {
     true,
   );
   expect(lower(source, checker).diagnostics).toEqual([
-    expect.objectContaining({ message: 'Import must resolve to a supplied function declaration' }),
+    expect.objectContaining({ message: 'Import must resolve to a supplied function declaration or constant' }),
   ]);
 });

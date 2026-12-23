@@ -27,8 +27,10 @@ import {
   declarations,
   functionBinding,
   functionNames,
+  importedValue,
   importUse,
   inertArrowBinding,
+  namedConstant,
   resolveSymbol,
   typeImport,
   type CheckedFunction,
@@ -934,6 +936,8 @@ function lowerBody(
     const loc = location(node);
     const wantArray = arrayCall;
     arrayCall = false;
+    const named = namedConstant(node, checker, constants);
+    if (named) return expression(named.initializer!, new Map());
     let inner: ts.Expression = node;
     while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
     if (
@@ -1002,8 +1006,6 @@ function lowerBody(
       if (callbackLocal) return callbackLocal;
       if (binding && callbackDeclared.has(binding)) fail(node, 'Callback local used before its declaration');
       if (binding && ghosts.has(binding) && !proofContext()) fail(node, 'Ghost values cannot affect executable code');
-      const value = binding?.valueDeclaration;
-      if (value && constants.has(value)) return expression((value as ts.VariableDeclaration).initializer!, new Map());
       if (
         float64 &&
         (node.text === 'NaN' || node.text === 'Infinity') &&
@@ -2269,7 +2271,10 @@ export function lower(
       return;
     }
     const name = declaration && names.get(declaration);
-    if (!name) return fail(use.node, 'Import must resolve to a supplied function declaration');
+    if (!name)
+      return declaration && constants.has(declaration)
+        ? undefined
+        : fail(use.node, importedValue(use.node.getText(), declaration));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
   const used = (file: ts.SourceFile) =>
@@ -2373,7 +2378,7 @@ export function lower(
               node.parameters.some((p) => increasingCallback(p.type, checker, !!callbackContext))
             )
               fail(param, 'Defaults are supported only on parameters of first-order executable functions');
-            if (!closed(param.initializer, checker, constants))
+            if (!closed(param.initializer, checker, constants, true))
               fail(
                 param.initializer,
                 'Parameter defaults must be closed constant expressions without parameters or calls',
