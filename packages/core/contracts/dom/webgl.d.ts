@@ -316,6 +316,7 @@ interface WebGLRenderingContext {
   readonly FASTEST: uint32;
   /** @range 4354 4354 */
   readonly NICEST: uint32;
+  readonly drawingBufferColorSpace: string;
 
   // Fixed-function state. GLfloat arguments accept every number unless a clause says otherwise.
 
@@ -1148,6 +1149,7 @@ interface WebGL2RenderingContext {
   readonly ANY_SAMPLES_PASSED_CONSERVATIVE: uint32;
   /** @range 35976 35976 */
   readonly TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN: uint32;
+  readonly drawingBufferColorSpace: string;
 
   // Fixed-function state. GLfloat arguments accept every number unless a clause says otherwise.
 
@@ -1771,6 +1773,7 @@ interface WebGLActiveInfo {
   /** @range 0 Int32.MAX_VALUE */
   readonly size: uint32;
   readonly type: uint32;
+  readonly name: string;
 }
 
 interface WebGLShaderPrecisionFormat {

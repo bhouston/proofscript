@@ -58,6 +58,8 @@ interface DOMMatrixReadOnly {
   readonly m42: float64;
   readonly m43: float64;
   readonly m44: float64;
+  readonly is2D: boolean;
+  readonly isIdentity: boolean;
 }
 
 interface DOMMatrix {
@@ -83,6 +85,8 @@ interface DOMMatrix {
   readonly m42: float64;
   readonly m43: float64;
   readonly m44: float64;
+  readonly is2D: boolean;
+  readonly isIdentity: boolean;
 }
 
 interface DOMRectList {

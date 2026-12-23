@@ -111,7 +111,7 @@ After a NaN check, a value marked as a whole number can be assigned to an `int`.
 
 ## Buffers and views
 
-- `ArrayBuffer`, `SharedArrayBuffer` and `ArrayBufferView` expose `byteLength`. `ArrayBufferView` also exposes `byteOffset`.
+- `ArrayBuffer`, `SharedArrayBuffer` and `ArrayBufferView` expose `byteLength`. `ArrayBufferView` also exposes `byteOffset`. Every view and typed array has its `buffer`, which can be shared memory.
 - `DataView` exposes `byteLength`, `byteOffset`, and the integer readers `getInt8`, `getUint8`, `getInt16`, `getUint16`, `getInt32` and `getUint32`. For a read of width `w`, the caller must establish `0 <= offset && offset <= view.byteLength - w`. Offsets are relative to the view. The optional boolean byte order argument on multibyte reads is evaluated and checked. Both orders have the same output range.
 - `DataView` also has `getFloat32`, `getFloat64`, `getBigInt64` and `getBigUint64` in executable code, with the same offset rule. Pass the byte order explicitly, as in `view.getFloat64(0, false)`. A `getFloat32` result is a `float32`, and both floating-point readers can return NaN or infinity. The BigInt readers return the full signed or unsigned 64-bit range. Two reads of the same bytes are not known to be equal.
 - `Float32Array`, `Float64Array`, `BigInt64Array` and `BigUint64Array` expose the same size fields as the integer arrays below. Read an element with `a.at(i)`. Indexing with `a[i]` is unsupported for these types.
@@ -144,4 +144,4 @@ Searches compare the input directly, so a `Uint8Array` cannot match 256 even tho
 
 ## Regular expression matches
 
-`RegExpExecArray` exposes [`index`](https://tc39.es/ecma262/multipage/text-processing.html#sec-regexpbuiltinexec), the nonnegative position of the match. The matched text is not modeled. The object must come from a match and stay unchanged.
+`RegExpExecArray` exposes [`index`](https://tc39.es/ecma262/multipage/text-processing.html#sec-regexpbuiltinexec), the nonnegative position of the match, and `input`, the string that was searched. The matched text is not modeled. The object must come from a match and stay unchanged.

@@ -5,7 +5,7 @@ import { createReadStream, mkdtempSync, rmSync, statSync, writeFileSync } from '
 import { createServer, get, type ServerResponse } from 'node:http';
 import { SocketAddress, type AddressInfo } from 'node:net';
 import * as os from 'node:os';
-import { join } from 'node:path';
+import path, { join } from 'node:path';
 import { createHistogram, monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { Duplex, Readable, Writable } from 'node:stream';
 import { WriteStream } from 'node:tty';
@@ -164,6 +164,91 @@ test('methods and floating fields give callers their documented guarantees', asy
   expect(report.verified).toHaveLength(17);
 }, 30_000);
 
+// Every boolean field, which can be true or false.
+const booleans: Record<string, string> = {
+  Readable: 'readable readableAborted readableDidRead readableEnded readableObjectMode destroyed closed',
+  Writable:
+    'writable writableEnded writableFinished writableNeedDrain writableObjectMode writableAborted destroyed closed',
+  Duplex:
+    'readable readableAborted readableDidRead readableEnded readableObjectMode writable writableEnded writableFinished ' +
+    'writableNeedDrain writableObjectMode destroyed closed allowHalfOpen',
+  ReadStream: 'readable readableAborted readableDidRead readableEnded readableObjectMode destroyed closed pending',
+  Socket:
+    'readable readableAborted readableDidRead readableEnded readableObjectMode writable writableEnded writableFinished ' +
+    'writableNeedDrain writableObjectMode destroyed closed allowHalfOpen connecting pending',
+  ServerResponse: 'headersSent sendDate strictContentLength writableEnded writableFinished',
+  WriteStream: 'isTTY',
+};
+test('boolean fields can have either value', async () => {
+  const flags = Object.entries(booleans).flatMap(([type, names]) => names.split(' ').map((name) => [type, name]));
+  const declared = [...libs].flatMap(([type, lib]) =>
+    [...lib.fields].filter(([, info]) => info.sort === 'boolean').map(([name]) => type + '.' + name),
+  );
+  expect(flags.map((f) => f.join('.')).toSorted()).toEqual(declared.toSorted());
+  const source = flags.flatMap(([type, name], i) => [
+    `function good${i}(x: ${type}): int ensures (result === 1) === x.${name}; { return x.${name} ? 1 : 0; }`,
+    `function yes${i}(x: ${type}): boolean ensures result; { return x.${name}; }`,
+    `function no${i}(x: ${type}): boolean ensures !result; { return x.${name}; }`,
+  ]);
+  const report = await verify([fixture(source.join('\n'))], pack);
+  expect(report.verified).toEqual(flags.map((_, i) => 'good' + i));
+  expect(report.diagnostics.map((d) => d.message)).toEqual(Array(2 * flags.length).fill('Postcondition failed'));
+}, 60_000);
+
+// Every string field, with no fact about its text.
+const strings: Record<string, string> = {
+  SocketAddress: 'address family',
+  AddressInfo: 'address family',
+  RemoteInfo: 'address family',
+  MxRecord: 'exchange',
+  SrvRecord: 'name',
+  Process: 'arch argv0 execPath platform version',
+  HeapSpaceInfo: 'space_name',
+  NodeOS: 'EOL devNull',
+  NodePath: 'delimiter sep',
+};
+test('string fields can have any text', async () => {
+  const texts = Object.entries(strings).flatMap(([type, names]) => names.split(' ').map((name) => [type, name]));
+  const declared = [...libs].flatMap(([type, lib]) =>
+    [...lib.fields].filter(([, info]) => info.sort === 'string').map(([name]) => type + '.' + name),
+  );
+  expect(texts.map((t) => t.join('.')).toSorted()).toEqual(declared.toSorted());
+  const source = texts.flatMap(([type, name], i) => [
+    `function good${i}(x: ${type}): string ensures result === x.${name}; { return x.${name}; }`,
+    `function some${i}(x: ${type}): string ensures result.length > 0; { return x.${name}; }`,
+    `function none${i}(x: ${type}): string ensures result === ""; { return x.${name}; }`,
+  ]);
+  const report = await verify([fixture(source.join('\n'))], pack);
+  expect(report.verified).toEqual(texts.map((_, i) => 'good' + i));
+  expect(report.diagnostics.map((d) => d.message)).toEqual(Array(2 * texts.length).fill('Postcondition failed'));
+}, 60_000);
+
+test('path methods bound the length of their result, also through a nested object', async () => {
+  const report = await verify(
+    [
+      fixture(`
+    function stem(p: NodePath, file: string): int ensures result >= 0;
+    { return file.length - p.basename(file).length; }
+    function parent(p: NodePath, file: string): string ensures result.length > 0; { return p.dirname(file); }
+    function ext(p: NodePath, file: string): boolean
+      requires file.length > 0; ensures result;
+    { return p.extname(file).length < file.length; }
+    function empty(p: NodePath): boolean ensures !result; { return p.isAbsolute(""); }
+    function whole(p: NodePath, a: string, b: string): boolean ensures result;
+    { return p.join(a, b).length > 0 && p.normalize(a).length > 0; }
+    function temp(o: NodeOS): string ensures result.length > 0; { return o.tmpdir(); }
+    function clock(p: Process): bigint ensures result >= 0n; { return p.hrtime.bigint(); }
+    function windows(p: NodePath): string ensures result.length > 0; { return p.win32.dirname(p.posix.sep); }
+    function size(o: NodeOS): int ensures result <= Number.MAX_SAFE_INTEGER; { return o.hostname().length; }`),
+    ],
+    pack,
+  );
+  expect(report).toMatchObject({
+    verified: ['stem', 'parent', 'ext', 'empty', 'whole', 'temp', 'clock', 'windows', 'size'],
+    diagnostics: [],
+  });
+});
+
 // Each claim goes one step beyond the pack.
 const strong = [
   ['o: NodeOS', 'int', 'result > 0', 'o.freemem()'],
@@ -191,6 +276,21 @@ const strong = [
   ['w: WriteStream', 'int', 'result < 24', 'w.getColorDepth()'],
   ['w: WriteStream', 'boolean', 'result', 'w.hasColors(3)'],
   ['w: WriteStream', 'boolean', '!result', 'w.hasColors(16777216)'],
+  ['p: NodePath', 'string', 'result.length > 0', 'p.basename("a")'],
+  ['p: NodePath', 'string', 'result.length < 1', 'p.basename("a")'],
+  ['p: NodePath', 'string', 'result.length <= 0', 'p.dirname("")'],
+  ['p: NodePath', 'string', 'result.length > 0', 'p.extname("a.b")'],
+  ['p: NodePath', 'string', 'result.length <= 1', 'p.extname("a.b")'],
+  ['p: NodePath', 'boolean', '!result', 'p.isAbsolute("/")'],
+  ['p: NodePath', 'string', 'result.length > 1', 'p.normalize("a")'],
+  ['p: NodePath', 'string', 'result.length > 1', 'p.join("a", "b")'],
+  ...['arch', 'hostname', 'machine', 'release', 'type', 'version'].map((f) => [
+    'o: NodeOS',
+    'string',
+    'result.length > 0',
+    'o.' + f + '()',
+  ]),
+  ['o: NodeOS', 'string', 'result.length > 1', 'o.tmpdir()'],
 ] as const;
 test('claims one step beyond the pack are rejected', async () => {
   const source = strong.map(
@@ -237,14 +337,14 @@ test('rejects float offsets, percentiles and color counts outside their domain',
 });
 
 test('a type that the module declares keeps its own meaning', async () => {
-  const path = join(dir, 'own.ts');
+  const file = join(dir, 'own.ts');
   writeFileSync(
-    path,
+    file,
     `import { ensures } from '@rattlescript/core';
     interface Stats { readonly size: number }
     export function size(s: Stats): number { ensures((result: number) => result >= 0); return s.size; }`,
   );
-  expect((await verify([path], pack)).verified).toEqual([]);
+  expect((await verify([file], pack)).verified).toEqual([]);
 });
 
 test('all bundled packs load together', async () => {
@@ -267,6 +367,7 @@ function evaluate(e: Expr, env: Record<string, unknown>): unknown {
   if (e.kind === 'var') return env[e.name];
   if (e.kind === 'convert') return evaluate(e.operand, env);
   if (e.kind === 'math' && e.method === 'isFinite') return Number.isFinite(evaluate(e.args[0]!, env));
+  if (e.kind === 'string' && e.method === 'length') return (evaluate(e.args[0]!, env) as string).length;
   if (e.kind === 'unary') {
     const value = evaluate(e.operand, env);
     return e.op === '!' ? !value : -(value as number);
@@ -281,6 +382,7 @@ function evaluate(e: Expr, env: Record<string, unknown>): unknown {
   if (e.op === '>') return a > b;
   if (e.op === '>=') return a >= b;
   if (e.op === '===') return a === b;
+  if (e.op === '!==') return a !== b;
   if (e.op === '-') return a - b;
   throw new Error('Unexpected operator ' + e.op);
 }
@@ -294,11 +396,14 @@ function conforms(type: string, object: unknown) {
   for (const [field, { sort, range, refinement }] of lib.fields) {
     const value = (env['this.' + field] = members[field]!);
     const label = type + '.' + field + ' = ' + value;
-    expect(typeof value, label).toBe('number');
+    expect(typeof value, label).toBe(sort === 'boolean' || sort === 'string' ? sort : 'number');
     if (refinement === 'FiniteNumber') expect(Number.isFinite(value), label).toBe(true);
     if (sort === 'number')
       expect(Number.isSafeInteger(value) && value >= range!.min && value <= range!.max, label).toBe(true);
   }
+  // process.hrtime is a function with methods.
+  for (const name of lib.objects.keys())
+    expect(['object', 'function'], type + '.' + name).toContain(typeof members[name]);
   for (const [name, spec] of lib.methods)
     for (let offset = 0; offset <= n - spec.width; offset++) {
       const value = methods[name]!(offset) as number;
@@ -307,11 +412,29 @@ function conforms(type: string, object: unknown) {
   const ints = [0, 1, 2, 3, 6, 7, 8, 255, 256, 2 ** 24, 2 ** 24 + 1, 2 ** 48 - 1, 2 ** 48, safe];
   const numbers = [...new Set([...ints, ...ints.map((x) => -x), n, -n, n - 1, n - 4, n - 6, n - 8])];
   const floats = [NaN, -1, 0, Number.MIN_VALUE, 0.5, 50, 99.9, 100, 100.0001, Infinity];
+  const texts = [
+    '',
+    '.',
+    '..',
+    '/',
+    '//',
+    '\\',
+    'a',
+    '/a',
+    'a/',
+    '.a',
+    'a.b',
+    'a.',
+    '../a/..',
+    'C:',
+    'C:\\a\\',
+    '\\\\h\\s\\',
+  ];
   for (const [name, spec] of lib.external) {
     let calls = 0;
     const visit = (args: unknown[]) => {
       if (args.length < spec.params.length) {
-        const pool = spec.params[args.length]!.sort === 'number' ? numbers : floats;
+        const pool = { number: numbers, string: texts }[spec.params[args.length]!.sort as string] ?? floats;
         for (const value of pool) visit([...args, value]);
         return;
       }
@@ -359,6 +482,8 @@ test('real Node objects satisfy every declaration', async () => {
 
   check('NodeCrypto', crypto);
   check('NodeOS', os);
+  check('NodePath', path.posix);
+  check('NodePath', path.win32);
   check('SignalConstants', os.constants.signals);
   check('ZlibConstants', zlib);
   check('Process', process);
@@ -378,11 +503,17 @@ test('real Node objects satisfy every declaration', async () => {
   // Tests have no terminal, so only the methods are real here.
   check('WriteStream', Object.assign(Object.create(WriteStream.prototype), { columns: 80, rows: 0 }));
 
-  check('Readable', Readable.from(['a', 'b']));
+  const readable = Readable.from(['a', 'b']);
+  check('Readable', readable);
+  for await (const _ of readable) check('Readable', readable);
+  check('Readable', readable);
   const writable = new Writable({ write() {}, highWaterMark: 0 });
   writable.cork();
   writable.write('abc');
   check('Writable', writable);
+  writable.destroy();
+  check('Writable', writable);
+  for (const options of [{ readable: false }, { writable: false }]) check('Duplex', new Duplex(options as object));
   check('Duplex', new Duplex({ objectMode: true, read() {}, write() {} }));
   for (const value of [0, port]) check('SocketAddress', new SocketAddress({ port: value }));
 

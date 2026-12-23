@@ -1,5 +1,6 @@
 /** @elements Int8.MIN_VALUE Int8.MAX_VALUE */
 interface Int8Array {
+  readonly buffer: ArrayBuffer;
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;
   readonly byteOffset: NonNegativeInteger;
@@ -30,6 +31,7 @@ interface Int8Array {
 
 /** @elements 0 Uint8.MAX_VALUE */
 interface Uint8Array {
+  readonly buffer: ArrayBuffer;
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;
   readonly byteOffset: NonNegativeInteger;
@@ -59,6 +61,7 @@ interface Uint8Array {
 
 /** @elements 0 Uint8.MAX_VALUE */
 interface Uint8ClampedArray {
+  readonly buffer: ArrayBuffer;
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;
   readonly byteOffset: NonNegativeInteger;
@@ -88,6 +91,7 @@ interface Uint8ClampedArray {
 
 /** @elements Int16.MIN_VALUE Int16.MAX_VALUE */
 interface Int16Array {
+  readonly buffer: ArrayBuffer;
   /** @range 0 4503599627370495 */
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;
@@ -119,6 +123,7 @@ interface Int16Array {
 
 /** @elements 0 Uint16.MAX_VALUE */
 interface Uint16Array {
+  readonly buffer: ArrayBuffer;
   /** @range 0 4503599627370495 */
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;
@@ -150,6 +155,7 @@ interface Uint16Array {
 
 /** @elements Int32.MIN_VALUE Int32.MAX_VALUE */
 interface Int32Array {
+  readonly buffer: ArrayBuffer;
   /** @range 0 2251799813685247 */
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;
@@ -181,6 +187,7 @@ interface Int32Array {
 
 /** @elements 0 Uint32.MAX_VALUE */
 interface Uint32Array {
+  readonly buffer: ArrayBuffer;
   /** @range 0 2251799813685247 */
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;
@@ -210,6 +217,7 @@ interface Uint32Array {
 }
 
 interface Float32Array {
+  readonly buffer: ArrayBuffer;
   /** @range 0 2251799813685247 */
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;
@@ -237,6 +245,7 @@ interface Float32Array {
 }
 
 interface Float64Array {
+  readonly buffer: ArrayBuffer;
   /** @range 0 1125899906842623 */
   readonly length: NonNegativeInteger;
   readonly byteLength: NonNegativeInteger;
