@@ -190,6 +190,34 @@ test('TypeScript rewriting keeps JSDoc, drops TypeScript-only syntax and reports
   expect(generated.generation.reasons.map((r) => r.diagnostic)).toEqual(generated.generation.reasons.length ? [0] : []);
 }, 120_000);
 
+const scores = (contract: string, body: string) => `export class Scores {
+  scores = new Map<string, number>();
+  names: Set<string> = new Set</* > */ string>();
+  list = Array.of<number>;
+  count = 0;
+  /** @ensures ${contract} */
+  size(): number {
+    return ${body};
+  }
+}
+`;
+
+test.each([
+  ['Object.is(result, this.count)', 'this.count', []],
+  ['Object.is(result, this.count)', 'this.count + 1', ['Postcondition failed']],
+  ['Object.is(result, this.scores.size)', 'this.scores.size', []],
+  ['Object.is(result, this.scores.size)', 'this.names.size', ['Postcondition failed']],
+])(
+  'fields with type arguments: %s for %s',
+  async (contract, body, messages) => {
+    const file = save(scores(contract, body), 'ts');
+    const report = await verify([file]);
+    expect(report.verified).toEqual(messages.length ? [] : ['Scores.size']);
+    expect(report.diagnostics).toMatchObject(messages.map((message) => ({ file, line: 6, message })));
+  },
+  60_000,
+);
+
 test.each([
   ['an untyped field', 'n = 0;', []],
   ['a reserved $ in the invariant', 'n = 0;', ['Reserved $ or escape in class invariant']],
