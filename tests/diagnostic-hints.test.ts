@@ -34,8 +34,8 @@ test.each([
     'Declare Map and Set parameters as ReadonlyMap or ReadonlySet. The caller may hold another reference',
   ],
   [
-    fn('number', 'number', 'result >= 0', 'return x << 1;'),
-    'Unsupported binary operator <<. This operator is only supported in some class methods checked with --isolated',
+    fn('bigint', 'bigint', 'result >= 0n', 'return x << 1n;'),
+    'Bitwise operators require number operands. BigInt operands are unsupported',
   ],
   [
     fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'),
