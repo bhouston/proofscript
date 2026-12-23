@@ -332,6 +332,10 @@ describe('unreadable contracts are errors', () => {
       /Expected a contract tag|it has no contract|ordinary comment|Write numeric types/,
     );
   });
+  test('a library value with the name of a contract limit', async () => {
+    const own = '\nexport declare const Int32: { readonly MAX_VALUE: bigint };';
+    expect(await run(typed('@ensures Number(result) <= Int32.MAX_VALUE') + own)).toContain('would be confused with');
+  });
   test('a suppression comment does not hide a type error', async () => {
     expect(await run('// @ts-nocheck\n' + typed('@requires y > 0n'))).toContain("Cannot find name 'y'");
   });

@@ -1,10 +1,12 @@
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
+import { confusedLimit } from './contract-expression.js';
 import { annotate, contractImports, declaredNames } from './jsdoc.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { ambientModule as ambient } from './library.js';
 import { resolveSymbol } from './module-scope.js';
+import { ownLimit } from './module-writes.js';
 import { withoutAliases } from './project.js';
 
 // Contracts of external libraries. TypeScript resolves the package and its
@@ -123,12 +125,14 @@ export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTa
   const original = ts.createSourceFile(source.fileName, text, options, true);
   const edits: Edit[] = [];
   const found: LibraryFunction[] = [];
+  const limit = ownLimit(original);
   for (const node of functions(original)) {
     const entry: LibraryFunction = { original: node, contract: false };
     found.push(entry);
     const own: Edit[] = [];
     try {
       const calls = contractBody(node, own);
+      if (calls && limit) throw new Error(confusedLimit(limit.text));
       entry.contract = !!calls && /\b__rattlescript_js_(?:requires|ensures)\(/.test(calls);
       edits.push(...own);
     } catch (e) {

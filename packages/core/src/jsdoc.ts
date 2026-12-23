@@ -1,10 +1,10 @@
 import type { MethodFields } from './field-access.js';
-import { confusedLimit, contractEdits, expressionExpected, limitName, tagExpression } from './contract-expression.js';
+import { confusedLimit, contractEdits, expressionExpected, tagExpression } from './contract-expression.js';
 import ts from 'typescript';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import { constArrow } from './module-scope.js';
-import { confused, contractName } from './module-writes.js';
+import { confused, contractName, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
@@ -173,14 +173,6 @@ export function annotate(
     }
     if (ts.isIdentifier(node) && node.text.startsWith(prefix))
       return diagnostic(node.getFullStart(), 'Reserved JSDoc helper identifier');
-    if (
-      ts.isIdentifier(node) &&
-      limitName.test(node.text) &&
-      (ts.isParameter(node.parent) || ts.isVariableDeclaration(node.parent)) &&
-      node.parent.name === node &&
-      input.includes(node.text + '.M')
-    )
-      return diagnostic(node.getStart(), confusedLimit(node.text));
     if (ts.isToken(node)) {
       ts.forEachLeadingCommentRange(input, node.getFullStart(), comment);
       ts.forEachTrailingCommentRange(input, node.end, comment);
@@ -193,6 +185,8 @@ export function annotate(
   }
   const issue = inspect(source);
   if (issue) return issue;
+  const limit = ownLimit(source);
+  if (limit) return diagnostic(limit.getStart(), confusedLimit(limit.text));
   const ignored = ignoredTag(source);
   if (ignored) return diagnostic(ignored.offset, ignored.message);
   if (isolated) {
