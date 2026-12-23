@@ -561,3 +561,49 @@ test('reads through a const that names a nested object run unchanged', async () 
   const { host } = await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
   expect(host({ location: { host: 'a.test' } })).toBe('a.test');
 });
+
+test('names of nested objects follow TypeScript scoping', async () => {
+  const report = await check(`
+    export function shadowed(n: HTMLElement): int
+      ensures result === n.childNodes.length + 1;
+      requires n.childNodes.length < 100;
+    { const nodes = n.childNodes; { const nodes = 1; return nodes + n.childNodes.length; } }
+    export function restored(n: HTMLElement): int
+      ensures result === n.childNodes.length;
+    { const nodes = n.childNodes; if (nodes.length > 5) { const nodes = 7; assert(nodes === 7); } return nodes.length; }
+    export function hides(n: HTMLElement): int
+      ensures result === n.childNodes.length;
+    { const nodes = 1; if (nodes === 1) { const nodes = n.childNodes; return nodes.length; } return n.childNodes.length; }
+    export function rebound(n: HTMLElement): int
+      ensures result === n.children.length;
+    { const nodes = n.childNodes; if (nodes.length >= 0) { const nodes = n.children; return nodes.length; } return n.children.length; }
+    export function parameter(n: HTMLElement): int
+      ensures result === n.classList.length;
+    { if (n.isConnected || !n.isConnected) { const list = n.classList; { const n = list; return n.length; } } return n.classList.length; }
+    export function callback(xs: readonly int[], n: HTMLElement): boolean
+      requires n.childNodes.length > 0;
+      ensures !result || xs.every((x) => x > 0);
+    { const nodes = n.childNodes; return nodes.length > 0 && xs.every((nodes) => nodes > 0); }
+    function confused(xs: readonly int[], n: HTMLElement): boolean
+      ensures !result || xs.every((x) => x === n.childNodes.length);
+    { const nodes = n.childNodes; return xs.every((nodes) => nodes === nodes); }
+    function stale(n: HTMLElement): int ensures result === n.childNodes.length;
+    { const nodes = n.childNodes; { const nodes = n.children; return nodes.length; } }
+  `);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+  expect(report.verified).toEqual(['shadowed', 'restored', 'hides', 'rebound', 'parameter', 'callback']);
+});
+
+test('one parameter name has a type of its own in each file', async () => {
+  const [first, second] = ['first.rts', 'second.rts'].map((name) => join(dir, name)) as [string, string];
+  const source = (type: string, path: string) =>
+    `export function size(x: ${type}): int ensures result === x.${path}.length; { const y = x.${path}; return y.length; }
+     function wrong(x: ${type}): int ensures result > 0; { return x.${path}.length; }`;
+  writeFileSync(first, source('HTMLElement', 'classList'));
+  writeFileSync(second, source('HTMLSelectElement', 'options'));
+  const report = await verify([first, second], { compilerOptions: dom });
+  expect(report.verified).toHaveLength(2);
+  expect(report.diagnostics.map((d) => [d.file, d.message])).toEqual(
+    [first, second].map((file) => [file, 'Postcondition failed']),
+  );
+});

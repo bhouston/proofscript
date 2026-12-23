@@ -449,7 +449,6 @@ test('callback blocks reject unsupported control flow and bindings', async () =>
       'const n: "x" = "x"; return true;',
       'Array callback locals support only primitive or built-in numeric annotations',
     ],
-    ['const xs = 1n; return true;', 'Array callback locals cannot shadow an outer array, collection or record'],
     ['let y = x; return true;', 'Array callbacks support only const declarations, if statements and returns'],
     ['while (x > 0n) {} return true;', 'Array callbacks support only const declarations, if statements and returns'],
     ['if (x > 0n) return true; else return 1n;', 'Expected boolean, got bigint'],
@@ -543,12 +542,15 @@ test('string callback locals shadow scalars without hiding captures after a bloc
 test.each([
   ['m: ReadonlyMap<bigint, bigint>', 'm'],
   ['p: { readonly value: bigint }', 'p'],
-])('callback locals still reject shadowing complex binding %s', async (parameter, name) => {
-  expect(
-    await messagesTs(`export function f(xs: readonly bigint[], ${parameter}): boolean {
-      return xs.every(x => { const ${name} = x; return ${name} === x; });
-    }`),
-  ).toEqual(['Array callback locals cannot shadow an outer array, collection or record']);
+  ['ys: readonly bigint[]', 'xs'],
+])('callback locals can shadow %s', async (parameter, name) => {
+  const source = (ensures: string) => `import { ensures } from '@rattlescript/core';
+    export function f(xs: readonly bigint[], ${parameter}): boolean {
+      ensures((r: boolean) => ${ensures});
+      return xs.every(x => { const ${name} = x + 1n; return ${name} === x + 1n; });
+    }`;
+  expect(await messagesTs(source('r'))).toEqual([]);
+  expect(await messagesTs(source('!r'))).toEqual(['Postcondition failed']);
 });
 
 test('rejects callbacks outside the pure inline subset', async () => {
@@ -568,7 +570,7 @@ test('rejects callbacks outside the pure inline subset', async () => {
     ],
     ['xs.every(x => { const y = x; return y > 0; })', ''],
     ['xs.every(x => pos(x))', 'Array callbacks can only call specification functions in contracts'],
-    ['xs.every(xs => xs > 0)', 'Callback parameters cannot shadow a binding'],
+    ['xs.every(xs => xs > 0)', ''],
     [
       'xs.find(x => x > 0) === 1',
       'Array find is unsupported because its result can be undefined. Use findIndex and an indexed read',

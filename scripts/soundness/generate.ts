@@ -28,6 +28,8 @@ export interface Program {
   epilogue: string;
   /** Class body around a checked method. */
   members?: string;
+  /** Another module of the same check, with functions and constants of the same names and other values. */
+  decoy?: string;
   inputs: Input[];
   result: string;
   body: string;
@@ -124,8 +126,8 @@ export function generate(seed: number): Program {
     const names = (chance(0.03) ? special : pool).filter(
       (n) => !here.has(n) && !helpers.some((h) => h.name === n) && !used.has(n),
     );
-    // Only scalars can be shadowed, so the rest is a rare test of that rule.
-    const kinds = chance(0.15) ? undefined : scalars;
+    // Isolated mode can shadow only scalars, so the rest is a rare test of that rule.
+    const kinds = !isolated || chance(0.15) ? undefined : scalars;
     const shadowed = (n: string) => visible().find((v) => v.name === n);
     const free = names.filter((n) => !kinds || kinds.includes(shadowed(n)?.kind ?? kinds[0]!));
     const outer = free.filter(shadowed);
@@ -142,9 +144,10 @@ export function generate(seed: number): Program {
   }
   const arrow = (kind: Kind, body: () => string) => {
     const unused = pool.filter((x) => !visible().some((v) => v.name === x));
-    const p = pick(unused.length && chance(0.85) ? unused : pool);
+    const fresh = isolated ? 0.85 : 0.5;
+    const p = pick(unused.length && chance(fresh) ? unused : pool);
     const q = chance(0.3)
-      ? pick((unused.length > 1 && chance(0.85) ? unused : pool).filter((x) => x !== p))
+      ? pick((unused.length > 1 && chance(fresh) ? unused : pool).filter((x) => x !== p))
       : undefined;
     const variables: Variable[] = [{ name: p, kind, mutable: false }];
     if (q) variables.push({ name: q, kind: 'int', mutable: false });
@@ -575,6 +578,7 @@ export function generate(seed: number): Program {
       `${typed ? '' : `/** @param {${integer}} a\n * @returns {string} */\n`}function String(a${sort(integer)})${sort('string')} { return "a"; }\n`,
     ]);
   }
+  const decoy = !isolated && (helpers.length || constant) && chance(0.6) ? twin() : undefined;
   const inputs: Input[] = [];
   const count = 1 + Math.floor(next() * 3);
   for (let i = 0; i < count; i++) {
@@ -673,8 +677,33 @@ export function generate(seed: number): Program {
     facts,
     after: [],
     alias: false,
+    ...(decoy && { decoy }),
   };
 
+  function twin() {
+    const same = helpers.map((h) =>
+      declaration(
+        h.name,
+        h.single
+          ? [['n', integer]]
+          : [
+              ['a', integer],
+              ['b', integer, h.optional ? '1' : undefined],
+            ],
+        integer,
+        [],
+        ['result === 77'],
+        'return 77;',
+        extension,
+      ),
+    );
+    if (constant) same.unshift('const LIMIT = 77;');
+    const link =
+      extension === 'rts'
+        ? 'export spec function decoy(): boolean { return true; }'
+        : declaration('decoy', [], 'boolean', [], [], 'return true;', extension, 'export function ');
+    return [...same, link].join('\n').replaceAll(/[«»]/g, '') + '\n';
+  }
   function observe(v: Variable): string[] {
     switch (v.kind) {
       case 'ints':

@@ -26,11 +26,11 @@ test('class methods verify without --isolated in JavaScript and TypeScript', asy
   const report = await verify(['examples/classes/counter.js', 'examples/classes/counter.ts']);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual([
-    'Counter.constructor',
-    'Counter.constructor',
+    'Counter.constructor (counter.js)',
+    'Counter.constructor (counter.ts)',
     'Counter.copyFrom',
-    'Counter.increment',
-    'Counter.increment',
+    'Counter.increment (counter.js)',
+    'Counter.increment (counter.ts)',
     'Counter.incrementTwice',
   ]);
 }, 60_000);

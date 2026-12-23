@@ -19,6 +19,25 @@ export const contractImports = (bound: (name: string) => boolean) =>
 
 const permissions = ['snapshot', 'reads', 'writes', 'preserves'];
 
+/** The names that the clauses of a function use, with the name of the function itself. */
+function contractNames(statement: ts.Statement, own: string) {
+  const names = new Set([own]);
+  for (const tag of ts.getJSDocTags(statement))
+    if (markers.has(tag.tagName.text) && typeof tag.comment === 'string')
+      for (const [name] of tag.comment.matchAll(/(?<![\w$.])[\p{ID_Start}$_][\p{ID_Continue}$]*/gu)) names.add(name);
+  // The result is a parameter of its clause.
+  names.delete('result');
+  return names;
+}
+
+/** Whether a local of the body hides one of the names. A local that repeats a parameter stays an error. */
+function hides(body: ts.Block, params: Set<string>, names: Set<string>) {
+  const locals = body.statements.flatMap((s) =>
+    ts.isVariableStatement(s) ? s.declarationList.declarations.map((d) => d.name.getText()) : [],
+  );
+  return locals.some((name) => names.has(name)) && !locals.some((name) => params.has(name));
+}
+
 /** Names that a statement declares or imports. */
 export function declaredNames(node: ts.Statement): Set<string> {
   const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
@@ -230,6 +249,10 @@ export function annotate(
       : (constArrow(statement) ?? {});
     if (!name || !fn?.body) continue;
     const concise = ts.isBlock(fn.body) ? undefined : fn.body;
+    const params = new Set(fn.parameters.map((p) => p.name.getText()));
+    // Clauses are inserted into the body, where a local could hide the name that a clause means.
+    const block =
+      ts.isBlock(fn.body) && hides(fn.body, params, contractNames(statement, name.text)) ? fn.body : undefined;
     let wrapped = false;
     for (const tag of ts.getJSDocTags(statement)) {
       const kind = tag.tagName.text;
@@ -250,7 +273,9 @@ export function annotate(
       const start = text.length;
       text += prefix + kind + '(';
       if (kind === 'ensures') {
-        const resultType = 'ReturnType<typeof ' + name.text + '>';
+        // A parameter can hide the function itself.
+        const declared = params.has(name.text) && (fn.type ?? ts.getJSDocReturnType(statement));
+        const resultType = declared ? declared.getText() : 'ReturnType<typeof ' + name.text + '>';
         text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '
           : '/** @param {' + resultType + '} result */ (result) => ';
@@ -272,6 +297,12 @@ export function annotate(
         length: text.length - expression - 2,
         edits,
       });
+    }
+    if (block && wrapped) {
+      wrap('{', cursor);
+      text += input.slice(cursor, block.end - 1);
+      cursor = block.end - 1;
+      wrap('}', cursor);
     }
     if (concise && wrapped) {
       wrap('return ', cursor);
