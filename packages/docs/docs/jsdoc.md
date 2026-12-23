@@ -49,6 +49,8 @@ export function head(xs) {
 
 The checker treats this proof syntax as `!condition || consequence`. It checks the array access only when the guard holds. No runtime helper is imported. In executable TypeScript and JavaScript expressions, use the short-circuit form directly.
 
+A contract in JavaScript or TypeScript cannot call the functions of your program. RattleScript reads `implies`, `old`, `uintRange` and its other contract functions by name, so it rejects a contract that calls a name which the file, a parameter or a global declaration also binds. An import of the same name from `@rattlescript/core` is allowed.
+
 ## Prove an array access is in bounds
 
 Save this as `lookup.js`. The caller must supply a valid index. Try removing the upper bound. RattleScript will find a length and index for which the access would fail.
