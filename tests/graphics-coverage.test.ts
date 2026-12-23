@@ -16,8 +16,8 @@ function check(source: string) {
   return verify([file], { numericMode: 'mixed', compilerOptions: dom });
 }
 
-const packFiles = ['webgl', 'webgl-extensions', 'webgpu'].map(
-  (name) => fileURLToPath(new URL(`../packages/core/contracts/dom/${name}.d.ts`, import.meta.url)),
+const packFiles = ['webgl', 'webgl-extensions', 'webgpu'].map((name) =>
+  fileURLToPath(new URL(`../packages/core/contracts/dom/${name}.d.ts`, import.meta.url)),
 );
 const interfaces = new Map<string, ts.InterfaceDeclaration>();
 for (const file of packFiles) {

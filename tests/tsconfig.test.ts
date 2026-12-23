@@ -401,7 +401,7 @@ test('explains configurations that cannot be used', () => {
   expect(project('empty')).toThrow(/TS18002/);
   {
     const readFile = ts.sys.readFile;
-    using unreadable = vi
+    using _unreadable = vi
       .spyOn(ts.sys, 'readFile')
       .mockImplementation((path, encoding) =>
         path.replaceAll('\\', '/') === join(dir, 'broken/tsconfig.json').replaceAll('\\', '/')
