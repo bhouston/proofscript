@@ -30,7 +30,7 @@ export function isStringType(type: ts.TypeNode | undefined) {
 // TypeScript drops a comment that follows other code on the same line.
 // Reading such a field as undeclared would silently make it a number, so only
 // types that agree with a number or with its initializer may be lost.
-export function declaredType(node: ts.PropertyDeclaration | ts.PropertyAssignment | ts.ExpressionStatement) {
+export function declaredType(node: ts.Node) {
   const type = ts.getJSDocType(node) ?? (ts.isExpressionStatement(node) ? ts.getJSDocType(node.expression) : undefined);
   if (type) return type;
   const { text } = node.getSourceFile();
@@ -40,9 +40,12 @@ export function declaredType(node: ts.PropertyDeclaration | ts.PropertyAssignmen
   ];
   const lost = typeComment(node, before) ?? commentAfter(node);
   if (!lost || lost.type.trim() === 'number') return;
-  const value = ts.isExpressionStatement(node)
-    ? ts.isBinaryExpression(node.expression) && node.expression.right
-    : node.initializer;
+  const target = ts.isExpressionStatement(node) ? node.expression : node;
+  const value = ts.isBinaryExpression(target)
+    ? target.right
+    : ts.isPropertyDeclaration(target) || ts.isPropertyAssignment(target)
+      ? target.initializer
+      : undefined;
   if (/^(Array<number>|number\[\])$/.test(lost.type.trim()) && value && ts.isArrayLiteralExpression(value)) return;
   throw new Error('Put the @type comment of ' + node.getText().split(/[=:;]/)[0]!.trim() + ' on its own line');
 }

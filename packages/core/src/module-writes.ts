@@ -26,7 +26,7 @@ export type ModuleWrites = {
 
 // Global values of ES2022. Projections and the solver give several of them a
 // fixed meaning, and a file copied without its imports would find them all.
-const intrinsics = new Set(
+export const intrinsics = new Set(
   (
     'globalThis Infinity NaN undefined eval isFinite isNaN parseFloat parseInt decodeURI decodeURIComponent encodeURI ' +
     'encodeURIComponent escape unescape Object Function Boolean Symbol Error AggregateError EvalError RangeError ' +
@@ -39,7 +39,7 @@ const intrinsics = new Set(
 
 // A name introduced for code: a variable, parameter, import, function, class,
 // enum or namespace. Property names, labels and types introduce none.
-function bindingName(node: ts.Identifier) {
+export function bindingName(node: ts.Identifier) {
   const parent = node.parent;
   return (
     (ts.isVariableDeclaration(parent) ||
