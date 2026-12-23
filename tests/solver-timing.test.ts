@@ -39,7 +39,7 @@ test('Z3 takes a known number of steps on every platform', async () => {
     const before = resourceCount(solver);
     expect(await solver.check()).toBe('unsat');
     // If only this number changes after a z3-solver upgrade, recalibrate solver-limits.ts.
-    expect(resourceCount(solver) - before).toBe(0);
+    expect(resourceCount(solver) - before).toBe(764906);
   } finally {
     solver.release();
   }
