@@ -5,14 +5,17 @@ The `es` pack is always loaded. As in TypeScript, `lib` selects `dom` and
 `types` selects `node`. The verifier assumes the ranges and
 read behavior you declare. It cannot check that the host honors them.
 
+Install the CLI with `npm install -g @rattlescript/cli`. The `node` pack also needs
+`npm install --save-dev @types/node` in your project.
+
 ```sh
-pnpm rts check --lib es2022,dom --types node examples/platform/*.rts
+rts check --lib es2022,dom --types node webgpu.rts buffer.rts
 ```
 
 ```ts
 import { verify } from '@rattlescript/core';
 
-const report = await verify(['examples/platform/buffer.rts'], { compilerOptions: { types: ['node'] } });
+const report = await verify(['buffer.rts'], { compilerOptions: { types: ['node'] } });
 ```
 
 ## JavaScript standard library
@@ -61,7 +64,7 @@ Other supported fields include the following.
 Use the same `dom` pack for both APIs.
 
 ```sh
-pnpm rts check --lib es2022,dom examples/platform/draw.rts examples/platform/webgpu.rts
+rts check --lib es2022,dom draw.rts webgpu.rts
 ```
 
 [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and

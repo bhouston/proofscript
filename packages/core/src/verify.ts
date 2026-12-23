@@ -878,7 +878,13 @@ async function analyze(
       skipped();
       continue;
     }
-    const { functions, diagnostics, signatures, unsupported } = lower(
+    const {
+      functions,
+      diagnostics,
+      signatures,
+      unsupported,
+      skipped: components,
+    } = lower(
       sources,
       checker,
       libs,
@@ -891,6 +897,7 @@ async function analyze(
       skipped();
       continue;
     }
+    if (components) report.unchecked = (report.unchecked ?? 0) + components;
     if (pass && usage)
       for (const fn of functions) {
         const effects = usage.get(resolve(fn.loc.file));

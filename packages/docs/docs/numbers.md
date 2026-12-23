@@ -13,7 +13,7 @@ export function sample(values: readonly float64[], index: int, gain: float32): f
 }
 ```
 
-Save it as `samples.rts` and run `npx rts build samples.rts`. The [full example](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
+Save it as `samples.rts` and run `rts build samples.rts`. The [full example](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
 
 | Declaration | What RattleScript checks                                                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,7 +46,7 @@ On safe integers, `a & mask` is supported when `mask` is a nonnegative integer l
 
 On safe integers, `a >> k` and `a >>> k` with an integer literal `k` follow ToInt32 and ToUint32 exactly. JavaScript uses the low five bits of `k`. For example, `-1 >>> 1` is 2147483647, and `2147483648 >> 0` is −2147483648.
 
-The repository has a [binary search](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) you can download and check with `npx rts check search.js`. It uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+The repository has a [binary search](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) you can download and check with `rts check search.js`. It uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
 
 ### Select a default for each function
 
@@ -56,7 +56,7 @@ Native modules have the three type names in scope. In TypeScript, import them wi
 
 ## Numeric types in JavaScript
 
-Use the short names directly in JSDoc. Save this as `sample.js` and run `npx rts check sample.js`.
+Use the short names directly in JSDoc. Save this as `sample.js` and run `rts check sample.js`.
 
 ```js
 /**
@@ -133,7 +133,7 @@ The selected default applies to imported functions too. All modes emit ordinary 
 
 Fractions round as they do at runtime. Adding `0.1` and `0.2` produces `0.30000000000000004`, so a postcondition `result === 0.3` on that sum fails.
 
-Save the next example as `clamp-unit.rts` and run `npx rts check clamp-unit.rts`. It permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
+Save the next example as `clamp-unit.rts` and run `rts check clamp-unit.rts`. It permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
 
 ```text
 // Accept infinities, exclude NaN, and guarantee a finite normalized result.
