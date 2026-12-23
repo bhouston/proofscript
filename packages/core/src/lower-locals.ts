@@ -1,0 +1,178 @@
+import ts from 'typescript';
+import { arraySort, declared, primitive } from './declared-sorts.js';
+import { isArray, isCollection } from './ir.js';
+import type { ArraySort, Expr, Stmt } from './ir.js';
+import type { Scope } from './loop-inference.js';
+import { aliasing, arrayValue, mutableLocal } from './lower-arrays.js';
+import { newCollection } from './lower-collections.js';
+import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
+import { bindRecord } from './lower-records.js';
+import { contract, convert, elementSort, executable, numericDeclaration, type Lowering } from './lowering.js';
+import { binary as scalarBinary, compoundOperator, type Typed } from './scalar.js';
+import { fail, location } from './unsupported.js';
+
+export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
+  const { signatures, checker, projected, policy, ghosts, mutated } = lowering;
+  const flags = list.flags & ts.NodeFlags.BlockScoped;
+  if (flags !== ts.NodeFlags.Const && flags !== ts.NodeFlags.Let)
+    fail(list, 'Only let and const declarations are supported');
+  return list.declarations.flatMap((d) => {
+    if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
+    // A const can name a library object. Reads through it use the same inputs.
+    if (!ghost && flags === ts.NodeFlags.Const) {
+      const object = objectPath(lowering, d.initializer);
+      const field = object || d.type || ts.getJSDocType(d) ? undefined : fieldPath(lowering, d.initializer);
+      const path = object ?? (field && presence(lowering, d.initializer) && field.join('.'));
+      if (path) {
+        lowering.introduce(d.name, scope, false, path);
+        // The path itself can be null, but not the objects before it.
+        const guard = guardOf(lowering, path.slice(0, path.lastIndexOf('.')));
+        const checked = guard.length && input(lowering, location(d), guard.at(-1)!, guard);
+        return checked ? [{ loc: location(d), kind: 'const', name: '#checked', expr: checked }] : [];
+      }
+    }
+    const shadowed = scope.has('#' + d.name.text);
+    const outer = scope.get(d.name.text);
+    const scalarOnly = (isScalar: boolean) => {
+      if (projected && shadowed && !isScalar)
+        fail(d.name, 'Shadowing is supported only for scalar locals in isolated mode');
+    };
+    scalarOnly(!!outer && !isArray(outer) && !isCollection(outer));
+    const name = lowering.introduce(d.name, scope, true);
+    const symbol = checker.getSymbolAtLocation(d.name);
+    if (symbol && mutated.has(symbol)) {
+      scalarOnly(false);
+      return mutableLocal(lowering, d, name, scope);
+    }
+    const collection = !ghost && newCollection(lowering, d, name, scope);
+    if (collection) {
+      scalarOnly(false);
+      return collection;
+    }
+    const array =
+      !ghost &&
+      arrayValue(lowering, d.initializer, scope, executable, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
+    if (array) {
+      scalarOnly(false);
+      if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
+      scope.set(name, array.sort);
+      return [{ loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
+    }
+    const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
+      bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
+    });
+    if (initial.expr.kind === 'call' && initial.expr.bind) {
+      scalarOnly(false);
+      bindRecord(lowering, d.name, signatures.get(initial.expr.name)!.fn.fields!);
+      return [{ loc: location(d), kind: 'const', name, expr: initial.expr } as Stmt];
+    }
+    const annotation = d.type ?? ts.getJSDocType(d);
+    const sort = annotation
+      ? declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy)
+      : initial.sort;
+    const expr = convert(initial, sort, d);
+    if (flags === ts.NodeFlags.Const) lowering.noteQuotient(d.name, { sort, expr });
+    if (ghost) {
+      const binding = checker.getSymbolAtLocation(d.name);
+      if (!binding) fail(d, 'Unbound ghost local');
+      ghosts.add(binding);
+    }
+    scope.set(name, sort);
+    return lowering.write(
+      { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr },
+      annotation,
+      name,
+      d,
+    );
+  });
+}
+
+// Returns undefined when `update` is not an assignment, ++ or -- expression.
+export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node, scope: Scope): Stmt[] | undefined {
+  const { checker, declaration, policy, mixed, float64, mutable } = lowering;
+  const loc = location(node);
+  const assignment =
+    ts.isBinaryExpression(update) &&
+    (update.operatorToken.kind === ts.SyntaxKind.EqualsToken || compoundOperator(update.operatorToken.kind))
+      ? update
+      : undefined;
+  // `x++`, `++x`, `x--` and `--x` as whole statements desugar to `x = x ± 1`.
+  const step =
+    (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) && compoundOperator(update.operator)
+      ? update
+      : undefined;
+  if (!assignment && !step) return;
+  const left = assignment ? assignment.left : step!.operand;
+  if (ts.isElementAccessExpression(left)) {
+    const receiver = left.expression;
+    const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
+    if (!mutable.has(name)) fail(left, aliasing('Index assignment'));
+    if (assignment?.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+      fail(update, 'Only r[i] = e is supported on a local array. Write r[i] = r[i] + e instead');
+    const sort = scope.get(name) as ArraySort;
+    const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
+    const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
+    return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value } }];
+  }
+  if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals and parameters');
+  const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
+  const name = lowering.irName(left);
+  const sort = scope.get(name);
+  if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
+  if (isCollection(sort)) fail(left, 'A Map or Set cannot be reassigned. Use its update methods');
+  if (
+    !sort ||
+    isArray(sort) ||
+    !binding ||
+    // Postconditions read parameters at entry, so reassigning one is a plain local update.
+    (!(ts.isParameter(binding) && binding.parent === declaration && !left.text.includes('$')) &&
+      (!ts.isVariableDeclaration(binding) ||
+        !ts.isVariableDeclarationList(binding.parent) ||
+        !(binding.parent.flags & ts.NodeFlags.Let)))
+  )
+    fail(left, 'Assignment only supported for let locals and parameters');
+  let expr: Expr;
+  if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+    expr = lowering.expected(assignment.right, scope, executable, sort);
+  else {
+    // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
+    const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator)!;
+    const one: Typed =
+      sort === 'bigint'
+        ? { sort, expr: { loc, kind: 'literal', value: 1n } }
+        : {
+            sort: float64 && !mixed ? 'float64' : 'number',
+            expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
+          };
+    const right = assignment ? assignment.right : left;
+    const value = scalarBinary(
+      update!,
+      loc,
+      op,
+      left,
+      lowering.expression(left, scope, executable),
+      right,
+      assignment ? lowering.expression(right, scope, executable) : one,
+      float64,
+      mixed,
+      fail,
+    );
+    expr = convert(value, sort, update);
+  }
+  if (
+    expr.kind === 'convert' &&
+    expr.target === 'number' &&
+    ts.isVariableDeclaration(binding) &&
+    !binding.type &&
+    !ts.getJSDocType(binding) &&
+    binding.initializer &&
+    ts.isNumericLiteral(binding.initializer)
+  ) {
+    const line = numericDeclaration(policy, 'let', left.text, binding.initializer);
+    expr = {
+      ...expr,
+      message: `Conversion to int requires a safe integer. ${left.text} was inferred as an integer because it starts at ${binding.initializer.getText()}. To let it hold any number, write ${line}`,
+    };
+  }
+  return lowering.write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
+}
