@@ -7,6 +7,7 @@ import {
   singleExpression,
 } from './contract-expression.js';
 import ts from 'typescript';
+import { typescriptFile } from './extensions.js';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import { constArrow } from './module-scope.js';
@@ -269,7 +270,7 @@ export function annotate(
         // A parameter can hide the function itself.
         const declared = params.has(name.text) && (fn.type ?? ts.getJSDocReturnType(statement));
         const resultType = declared ? declared.getText() : 'ReturnType<typeof ' + name.text + '>';
-        text += file.endsWith('.ts')
+        text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '
           : '/** @param {' + resultType + '} result */ (result) => ';
       }
