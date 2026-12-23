@@ -272,7 +272,7 @@ Stronger trial contracts asked whether `set` always stores the signed shift and 
 
 At [a0914b2](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/loaders/ImageBitmapLoader.js#L175-L224), `ImageBitmapLoader.abort()` aborts the fetch signal. Once decoding has begun, resolving the decoder still puts the bitmap in the enabled cache and fulfills `loadAsync`. This is a limit of fetch cancellation. The documented guarantee covers ongoing fetches, so this observation does not establish a violation of the loader contract.
 
-Run `pnpm exec vitest run tests/async.test.ts`. The runtime test calls the actual loader with controlled fetch and decoder promises. It aborts after decoder entry and before resolving the decoder, without timers or rendering. A separate adapted task checks the stronger rule that publication must stop after abort. Rechecking the captured signal after suspension verifies, while a pre-suspension check alone fails. A deterministic cancellation test confirms that cleanup runs and no publication occurs. The model assumes one event loop with interference only at suspension, monotone cancellation and no shared memory. No loader method gains direct proof coverage.
+Run `pnpm exec vitest run packages/three/tests/three-runtime.test.ts`. The runtime test calls the actual loader with controlled fetch and decoder promises. It aborts after decoder entry and before resolving the decoder, without timers or rendering. RattleScript does not check async functions, so no loader method gains direct proof coverage.
 
 ### Limits of camera and keyframe proofs
 
@@ -347,7 +347,7 @@ Runtime comparisons cover three (length, stride, offset, width) layouts (1, 1, 0
 
 At a0914b2 the `DirectRenderPipeline.render` runtime test calls the fork method with a renderer double. It borrows the context node, calls render and restores the original node exactly once on success and on a thrown error. Tone mapping, color space and dithering are restored in both cases. No GPU is used. This does not exercise XR, background changes, callbacks, context replacement by another writer or failures in the property setters.
 
-The separate `verifyCleanup` API in `@rattlescript/core` checks a synchronous JavaScript body such as `acquire(); try { if (early) return; use(); } finally { release(); }`. It explores both outcomes of each identifier guard, treats acquisition and release as total, and permits each use to throw a fresh exception. Every exit must release exactly once. A catch can rethrow its `error` binding. The default contract propagates the first use failure, including through nested finalizers. Set `propagate: false` for handled failures. Only one resource is modeled. Unsupported operations and path exhaustion fail closed. This adapted proof and runtime test add zero direct proofs and found no new fork bug.
+The test is in `packages/three/tests/three-runtime.test.ts`. RattleScript does not support `try`/`finally`, so this adds no direct proofs. The test found no fork bug.
 
 ## Reproduce the checks
 
