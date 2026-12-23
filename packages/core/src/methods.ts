@@ -1,5 +1,13 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
-import { mayWrite, memberKey, moduleWrites, returnsOnly } from './module-writes.js';
+import {
+  mayWrite,
+  memberKey,
+  moduleWrites,
+  instanceClass,
+  returnsOnly,
+  storing,
+  type Stored,
+} from './module-writes.js';
 import { declaredType, stringFields } from './string-tokens.js';
 import { extensionOf, javascriptFile } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
@@ -165,6 +173,9 @@ function isMember(node: ts.Node, key: string): node is ts.PropertyAccessExpressi
   );
 }
 
+const isAbsent = (node: ts.Expression) =>
+  node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined');
+
 // Every value that a class gives its own field `key`.
 function storedValues(cls: ts.ClassDeclaration, key: string) {
   const values: ts.Expression[] = [];
@@ -179,7 +190,7 @@ function storedValues(cls: ts.ClassDeclaration, key: string) {
 }
 
 function assigns(node: ts.Node): node is ts.BinaryExpression {
-  return ts.isBinaryExpression(node) && ['=', '??=', '||=', '&&='].includes(node.operatorToken.getText());
+  return ts.isBinaryExpression(node) && storing.has(node.operatorToken.getText());
 }
 
 // The values an expression may produce: both arms of a conditional or a
@@ -514,7 +525,7 @@ export class Methods {
   }
 
   // The named base class of a declaration, whether or not it can be resolved.
-  private base(cls: ts.ClassDeclaration): ClassRef | undefined {
+  private base(cls: ts.ClassLikeDeclaration): ClassRef | undefined {
     const base = cls.heritageClauses?.[0]?.types[0]?.expression;
     return base && ts.isIdentifier(base) ? { file: cls.getSourceFile(), name: base.text } : undefined;
   }
@@ -654,7 +665,8 @@ export class Methods {
     // A declaration without a class says nothing about accessors, but the
     // objects that the enclosing class stores may.
     if (type?.field && (type.record || !this.classDeclaration(type)))
-      for (const value of this.stored(type.field.owner, type.field.key)) this.plainValue(value, key, false);
+      for (const value of this.stored(type.field.owner, type.field.key))
+        if (value !== 'unseen') this.plainValue(value, key, false);
     if (type?.record) return;
     if (inherited.has(key)) throw new Error('Expected a data field, but every object inherits ' + key);
     if (type && holdsSize(type.name, key)) return;
@@ -697,8 +709,7 @@ export class Methods {
   private plainValue(value: ts.Expression, key: string, strict: boolean): void {
     for (const node of results(value)) {
       const text = node.getText();
-      const absent = node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && text === 'undefined');
-      if (absent || holdsSize(containerOf(node) ?? '', key)) continue;
+      if (isAbsent(node) || holdsSize(containerOf(node) ?? '', key)) continue;
       const param = ts.isIdentifier(node) ? enclosingParameter(node) : undefined;
       const declared = param && ts.getJSDocType(param);
       const type =
@@ -723,24 +734,66 @@ export class Methods {
   }
 
   // The object in a field that has no modeled type must be known to hold `key`
-  // as data. A field that the class never mentions is an input that the caller
+  // as data. A field that the module never stores is an input that the caller
   // supplies, as is an object whose class cannot be found.
   through(type: ClassRef | undefined, field: string, key: string) {
-    if (!type || type.record || type.element || this.field(type, field)) return;
-    const declared = this.fieldTypeNode(type, field);
+    if (type && (type.record || type.element || this.field(type, field))) return;
+    const declared = type && this.fieldTypeNode(type, field);
     if (declared) {
       if (key === 'length' && containerType(declared)) return;
       throw new Error(
         'Cannot tell whether ' + key + ' is a data field of ' + field + ': ' + declared.getText() + '. ' + declareClass,
       );
     }
-    for (const value of this.stored(type, field)) this.plainValue(value, key, true);
+    const values = this.stored(type, field);
+    if (values.includes('unseen'))
+      throw new Error(
+        `Cannot tell whether ${key} is a data field of ${field}, which this file also stores. ${declareClass}`,
+      );
+    const seen = values.filter((value) => value !== 'unseen');
+    for (const value of seen) this.plainValue(value, key, true);
+    // A field declared without a value holds undefined.
+    const cls = type && this.classDeclaration(type);
+    const mentioned = seen.length > 0 || (!!cls && [...this.chain(cls)].some((c) => this.fieldDeclaration(c, field)));
+    if (mentioned && seen.flatMap(results).every(isAbsent))
+      throw new Error(
+        `Cannot tell whether ${key} is a data field of ${field}, which only holds null or undefined. ${declareClass}`,
+      );
   }
 
-  // Every value that a class and its base classes give the field `key`.
-  private stored(type: ClassRef, key: string) {
-    const cls = this.classDeclaration(type);
-    return cls ? [...this.chain(cls)].flatMap((c) => storedValues(c, key)) : [];
+  // Every value that a class and its base classes give the field `key`, and
+  // every value that their files or a checked file store under that name.
+  private stored(type: ClassRef | undefined, key: string): Stored[] {
+    const cls = type && this.classDeclaration(type);
+    const chain = cls ? [...this.chain(cls)] : [];
+    const files = new Set([...chain.map((c) => c.getSourceFile()), ...this.roots]);
+    return [
+      ...chain.flatMap((c) => storedValues(c, key)),
+      ...[...files]
+        .flatMap((file) => moduleWrites(file).stores.get(key) ?? [])
+        .filter((value) => value === 'unseen' || !type || this.mayStore(value, type)),
+    ];
+  }
+
+  // Whether a module-wide store may reach an instance of `type`. In a class,
+  // `this.key = value` only reaches instances of that class and of `type` if
+  // the class derives from it.
+  private mayStore(value: ts.Expression, type: ClassRef) {
+    const { left } = value.parent as Partial<ts.BinaryExpression>;
+    let cls: ts.ClassLikeDeclaration | undefined =
+      left && (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left))
+        ? instanceClass(left.expression)
+        : undefined;
+    const target = this.classDeclaration(type);
+    const seen = new Set<ts.ClassLikeDeclaration>();
+    while (cls && !seen.has(cls)) {
+      seen.add(cls);
+      if (cls === target || !cls.heritageClauses) return cls === target;
+      const base = this.base(cls);
+      if (!base || (!target && base.name === type.name)) return true;
+      cls = this.classDeclaration(base);
+    }
+    return true;
   }
 
   // A path that a projection reads by its spelling must be plain data. `sized`

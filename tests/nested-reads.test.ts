@@ -178,3 +178,105 @@ test.each<[string, string, string?]>([
 ])('verifies a nested read of plain data: %s', async (_, source, name) => {
   expect(await check(source, plain, name)).toEqual({ verified: ['Outer.total'], diagnostics: [] });
 });
+
+const nullOnly = (after: string) => imported + outer('', 'null') + '\n' + after;
+const make = (store: string) => nullOnly(`export function make(o, input) { ${store} return o; }`);
+
+test.each([
+  ['a store', make('o.data = new Inner();'), 'of new Inner()'],
+  ['a store under a quoted name', make("o['data'] = new Inner();"), 'of new Inner()'],
+  ['a logical store', make('o.data ??= new Inner();'), 'of new Inner()'],
+  ['an unknown value', make('o.data = input;'), 'of input'],
+  [
+    'a store in a subclass',
+    nullOnly('class Sub extends Outer { set() { this.data = new Inner(); } }'),
+    'of new Inner()',
+  ],
+  ['Object.assign', make('Object.assign(o, { data: new Inner() });'), 'of new Inner()'],
+  ['Object.assign of a shorthand', make('const data = new Inner(); Object.assign(o, { data });'), 'also stores'],
+  ['a descriptor', make("Object.defineProperty(o, 'data', { value: new Inner() });"), 'of new Inner()'],
+  ['a descriptor without a value', make("Object.defineProperty(o, 'data', { writable: true });"), 'also stores'],
+  ['Reflect.set', make("Reflect.set(o, 'data', new Inner());"), 'also stores'],
+  ['an object pattern', make('({ x: o.data } = input);'), 'also stores'],
+  ['an object pattern with a default', make('({ x: o.data = 1 } = input);'), 'also stores'],
+  ['an object rest pattern', make('({ ...o.data } = input);'), 'also stores'],
+  ['an array pattern', make('[o.data] = input;'), 'also stores'],
+  ['an array rest pattern', make('[...o.data] = input;'), 'also stores'],
+  ['a loop', make('for (o.data of input);'), 'also stores'],
+])('rejects a nested read when the module replaces the object with %s', async (_, source, message) => {
+  const { verified, diagnostics } = await check(source, 'export ' + inner(stateful));
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]?.message).toContain('Cannot tell whether count is a data field of ');
+  expect(diagnostics[0]?.message).toContain(message);
+});
+
+// `this.node.gain.value` reads `gain` from a Node, whose class is not at hand.
+const node = (cls: string) =>
+  `import { Inner } from './inner.js';
+export class Outer {
+  constructor() {
+    /** @type {Node} */
+    this.node = null;
+  }${read('this.node.data.count')}
+${cls}`;
+const store = '{ set() { this.data = new Inner(); } }';
+
+test.each([
+  ['of that name', `class Sub extends Node ${store}`],
+  ['derived from one of that name', `class Mid extends Node {}\nclass Sub extends Mid ${store}`],
+  ['with another base that cannot be found', `class Sub extends Other ${store}`],
+  ['with a computed base', `class Sub extends mixin(Inner) ${store}`],
+  ['with a circular base', `class A extends B ${store}\nclass B extends A {}`],
+])('counts a store in a class that may be the unknown class: %s', async (_, cls) => {
+  const { verified, diagnostics } = await check(node(cls), 'export ' + inner(stateful));
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]?.message).toContain('Cannot tell whether count is a data field of new Inner()');
+});
+
+test('ignores a store that a class makes to its own field of the same name', async () => {
+  for (const cls of [`class Cache ${store}`, `class Parent {}\nclass Cache extends Parent ${store}`])
+    expect(await check(node(cls), 'export ' + inner(stateful))).toEqual({ verified: ['Outer.total'], diagnostics: [] });
+});
+
+test('rejects a computed store, which may replace the method itself', async () => {
+  const { verified, diagnostics } = await check(make('o[input] = new Inner();'), 'export ' + inner(stateful));
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]?.message).toContain('Outer.total may be replaced');
+});
+
+test('counts stores to a field that the class never mentions, or declares with a type that cannot be found', async () => {
+  const store = '\nexport function make(o, input) { o.data = new Inner(); [o.data] = input; return o; }';
+  for (const cls of ['export class Outer {' + read('this.data.count'), outer('Unknown', 'null')]) {
+    const { verified, diagnostics } = await check(imported + cls + store, 'export ' + inner(stateful));
+    expect(verified).toEqual([]);
+    expect(diagnostics[0]?.message).toContain('Cannot tell whether count is a data field of ');
+  }
+});
+
+test.each([
+  ['stored null', outer('', 'null')],
+  ['stored undefined', outer('', 'input ? undefined : null')],
+  ['no value', 'export class Outer {\n  data;' + read('this.data.count')],
+])('rejects a nested read from a field with no object at hand: %s', async (_, source) => {
+  const { verified, diagnostics } = await check(source);
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]?.message).toContain(
+    'Cannot tell whether count is a data field of data, which only holds null or undefined. Declare the field',
+  );
+});
+
+test.each([
+  ['a plain object', make('o.data = new Inner();')],
+  ['a plain literal', make('o.data = { count: 1 };')],
+  [
+    'the field of an unrelated class',
+    make('o.data = new Inner();') + '\nclass Cache { data = 1; set() { this.data = new Map(); } }',
+  ],
+  ['a deletion', make('o.data = new Inner(); delete o.data;')],
+  [
+    'a declared type that cannot be found',
+    imported + outer('Unknown', 'null') + '\nexport function make(o, input) { [o.data] = input; return o; }',
+  ],
+])('verifies a nested read when the module stores %s', async (_, source) => {
+  expect(await check(source, plain)).toEqual({ verified: ['Outer.total'], diagnostics: [] });
+});

@@ -343,7 +343,7 @@ function methodSource(
           if (methods.accessor(ref, key) || union.some((member) => methods.accessor(member, key))) nullable = true;
           for (const owner of holders) methods.through(owner, keys[i - 1]!, key);
           if (i === keys.length - 1) for (const member of union) methods.checkNumber(member, key);
-          holders = [ref, ...union];
+          holders = union.length ? union : [ref];
           union = union.map((member) => {
             const next = member && methods.field(member, key);
             return typeof next === 'string' ? undefined : next;
