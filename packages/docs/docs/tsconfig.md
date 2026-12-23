@@ -55,6 +55,9 @@ An import or re-export can use an alias from `paths`, `baseUrl` or `rootDirs` if
 
 - the name also resolves without `paths` and `baseUrl`, for example to a Node.js module or a package
 - another implementation is next to the target, such as `price.js` next to `price.ts`
+- the target is `price/index.ts`, and a file such as `price.js` is next to the folder or the `package.json` in the folder names another file
+- an earlier target of the same `paths` pattern also has a file with that name
+- only `moduleSuffixes` or the `types` of a `package.json` lead to the target
 
 An alias that leads to a declaration file is rejected, because the contracts there could describe your own code. To describe a library, write [`declare module`](contracts.md#where-contracts-come-from) in a declaration file.
 

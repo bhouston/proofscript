@@ -148,3 +148,61 @@ test.each<[string, Files, object, string]>([
   expect(report.verified).not.toContain('f');
   expect(report.messages.join('\n')).toContain(message);
 });
+
+const alias = { paths: { '@/*': ['./src/*'] } };
+const index = { 'src/b/index.ts': id(1) };
+const inFolder = (json: object, file = 'src/b/c.ts') => ({ 'src/b/package.json': JSON.stringify(json), [file]: id(1) });
+
+// Node.js and bundlers look for a file before they look in a folder, and read package.json before index files.
+test.each<[string, Files, string, object?, string?]>([
+  ...['.js', '.mjs', '.cjs', '.jsx', '.json'].map((extension): [string, Files, string, object] => [
+    'src/b/index.ts',
+    { ...index, ['src/b' + extension]: extension === '.json' ? '{}' : js },
+    'src/b' + extension,
+    { moduleResolution: 'node10' },
+  ]),
+  ['src/b/index.ts', { ...index, 'src/b.mjs': js }, 'src/b.mjs'],
+  ['src/b/index.ts', { ...index, 'src/b.json': '{}' }, 'src/b.json'],
+  ['src/x/b/index.ts', { 'src/x/b/index.ts': id(1), 'src/x/b.mjs': js }, 'src/x/b.mjs', {}, '@/x/b'],
+  ['src/b/index.ts', { ...index, 'src/b.mjs': js }, 'src/b.mjs', {}, '@/b/'],
+  ['src/b/index.ts', { ...index, 'src/b.mjs': js }, 'src/b.mjs', { paths: { '@b': ['./src/b'] } }, '@b'],
+  ['src/b/index.ts', { ...index, 'src/b.mjs': js }, 'src/b.mjs', { paths: undefined, baseUrl: './src' }, 'b'],
+  ['src/b.ts', { 'src/b.ts': id(1), 'gen/b.mjs': js }, 'gen/b.mjs', { paths: { '@/*': ['./gen/*', './src/*'] } }],
+  ['src/b.ios.ts', { 'src/b.ios.ts': id(1), 'src/b.ts': id(2) }, 'src/b.ts', { moduleSuffixes: ['.ios', ''] }],
+  ['src/b.ts', { 'src/b.ts': id(1), 'src/b/index.js': js }, 'src/b/index.js'],
+  ['src/b/c.ts', { ...inFolder({ main: './c.ts' }), 'src/b.mjs': js }, 'src/b.mjs'],
+  ['src/b/c.ts', { ...inFolder({ types: './c.ts', main: './d.js' }), 'src/b/d.js': js }, 'src/b/package.json'],
+  [
+    'src/b/index.ts',
+    { ...inFolder({ exports: { '.': './d.js' } }, 'src/b/index.ts'), 'src/b/d.js': js },
+    'src/b/package.json',
+  ],
+])('an alias to %s with another file is ambiguous', async (target, files, rival, options, path = '@/b') => {
+  const report = await check({ 'src/a.ts': use(path), ...files }, { ...alias, ...options });
+  expect(report.verified).not.toContain('f');
+  expect(report.messages).toContain(`Ambiguous import. '${path}' can mean ${target} or ${rival}`);
+});
+
+test.each<[string, Files, object?, string?]>([
+  ['a folder', index],
+  ['a folder in node10', index, { moduleResolution: 'node10' }],
+  ['the index file itself', { ...index, 'src/b.js': js }, {}, '@/b/index'],
+  ['a package.json without entry points', inFolder({ name: 'b' }, 'src/b/index.ts')],
+  ['a package.json that names the file', inFolder({ main: './c.ts', exports: { '.': { default: './c.ts' } } })],
+  ['a package.json that names the file to build', inFolder({ types: './c.ts', main: './c.js' })],
+  ['a .js file beside a folder', { 'src/b.js': id(1).replace(': number', ''), 'src/b/index.js': js }],
+  ['the most specific pattern', { ...index, 'gen/b.mjs': js }, { paths: { '*': ['./gen/*'], '@/*': ['./src/*'] } }],
+  ['a text after the star', index, { paths: { '@/*/lib': ['./src/*'] } }, '@/b/lib'],
+  ['baseUrl', index, { paths: undefined, baseUrl: './src' }, 'b'],
+  ['paths relative to baseUrl', index, { paths: { '@/*': ['./*'] }, baseUrl: './src' }],
+])('an alias can mean %s', async (_, files, options, path = '@/b') => {
+  const report = await check({ 'src/a.ts': use(path), ...files }, { ...alias, ...options });
+  expect(report).toMatchObject({ verified: ['f', 'id'], messages: [] });
+});
+
+test('an alias that only a suffix leads to is rejected', async () => {
+  const files = { 'src/a.ts': use('@/b'), 'src/b.ios.ts': id(1) };
+  const report = await check(files, { ...alias, moduleSuffixes: ['.ios', ''] });
+  expect(report.verified).not.toContain('f');
+  expect(report.messages.join()).toContain("'@/b' means src/b.ios.ts only through package.json or moduleSuffixes");
+});

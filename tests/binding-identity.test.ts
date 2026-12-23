@@ -1,9 +1,9 @@
 import { dom } from './platforms.js';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { afterAll, describe, expect, test } from 'vitest';
+import { compile, verify } from '../packages/core/src/verify.js';
 
 // A name in a proof must mean the binding that TypeScript resolves.
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-binding-identity-'));
@@ -94,4 +94,135 @@ export function f(Math: { readonly PI: number }): number {
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]!.message).toBe('The no-default-lib reference is unsupported');
   expect((await check(source)).diagnostics[0]!.message).toBe('Expected the global Math object');
+});
+
+let folders = 0;
+function project(files: Record<string, string>) {
+  const folder = join(dir, 'project' + ++folders);
+  mkdirSync(folder);
+  const paths = Object.entries(files).map(([name, code]) => {
+    writeFileSync(join(folder, name), code);
+    return join(folder, name);
+  });
+  return verify(paths);
+}
+const messages = (report: Awaited<ReturnType<typeof verify>>) => report.diagnostics.map((d) => d.message);
+
+describe('numeric types that a module only mentions', () => {
+  const returns = (type: string, value = '0.5') =>
+    `/** @returns {${type}} */\nexport function f() { return ${value}; }\n`;
+  const mentions = 'export const x = 1; // int\n';
+
+  test.each([
+    ['int', '0.5'],
+    ['uint8', '0.5'],
+    ['uint32', '0.5'],
+    ['NonNegativeInteger', '0.5'],
+    ['float32', '0.1'],
+    ['float64', '0.5'],
+    ['FiniteNumber', '1 / 0'],
+    ['NormalizedFloat', '2.5'],
+  ])('%s cannot be imported', async (name, value) => {
+    const report = await project({
+      'a.js': `/** @import { ${name} } from './b.js' */\n${returns(name, value)}`,
+      'b.js': `export const x = 1; // ${name}\n`,
+    });
+    expect(report.verified).toEqual([]);
+    expect(messages(report)).toContain(`TS2459 Module '"./b.js"' declares '${name}' locally, but it is not exported.`);
+  });
+
+  test.each<[string, Record<string, string>, RegExp]>([
+    ['a renamed import', { 'a.js': `/** @import { int as Q } from './b.js' */\n${returns('Q')}` }, /^TS2459 /],
+    ['an import type', { 'a.js': returns("import('./b.js').int") }, /^TS2694 /],
+    ['a typedef', { 'a.js': `/** @typedef {import('./b.js').int} int */\n${returns('int')}` }, /^TS2694 /],
+    ['a namespace import', { 'a.js': `import * as B from './b.js';\n${returns('B.int')}` }, /^TS2694 /],
+    [
+      'a third file',
+      { 'a.js': `/** @import { int } from './c.js' */\n${returns('int')}`, 'c.js': "export * from './b.js';\n" },
+      /^TS2305 /,
+    ],
+    [
+      'an exported value of the same name',
+      { 'a.js': `/** @import { int } from './b.js' */\n${returns('int')}`, 'b.js': 'export const int = 2;\n' },
+      /^The module does not export this type/,
+    ],
+  ])('%s does not reach one', async (_, files, message) => {
+    const report = await project({ 'b.js': mentions, ...files });
+    expect(report.verified).toEqual([]);
+    expect(messages(report)).toContainEqual(expect.stringMatching(message));
+  });
+
+  test('a module can export a type with the name of a numeric type', async () => {
+    const files = { 'a.js': `/** @import { int } from './b.js' */\n${returns('int', "'a'")}` };
+    const own = '/** @typedef {string} int */\nexport const x = 1;\n';
+    expect((await project({ ...files, 'b.js': own })).verified).toEqual(['f']);
+    expect((await project({ ...files, 'b.js': "export * from './c.js'; // int\n", 'c.js': own })).verified).toEqual([
+      'f',
+    ]);
+  });
+
+  test.each(['const', 'export const'])('%s can share the name of a numeric type', async (declare) => {
+    expect((await check(`${declare} int = 2;\n${returns('int', 'int')}`, 'js')).verified).toEqual(['f']);
+    const report = await check(`${declare} int = 0.5;\n${returns('int', 'int')}`, 'js');
+    expect(report.verified).toEqual([]);
+    expect(messages(report)).toEqual(['Conversion to int requires a safe integer']);
+  });
+});
+
+describe('a value that shares the name of a type', () => {
+  const spec = 'spec function isByte(v: bigint): boolean { return 0n <= v && v <= 255n; }\n';
+  const alias = 'type Byte = bigint where isByte;\n';
+  const constant = 'const Byte = 7n;\n';
+  const helper = 'function Byte(): bigint { return 7n; }\n';
+
+  test.each([
+    ['constant before', constant + alias],
+    ['constant after', alias + constant],
+    ['function before', helper + alias],
+    ['function after', alias + helper],
+  ])('keeps a refinement: %s', async (_, declarations) => {
+    const uses = `export function f(): Byte { return 300n; }
+export function g(): bigint { const y: Byte = 300n; return y; }
+function h(x: Byte): bigint { return x; }
+export function k(): bigint { return h(300n); }
+export function good(): Byte { return 255n; }
+`;
+    const report = await check(spec + declarations + uses, 'rts');
+    expect(report.verified.filter((name) => name !== 'Byte')).toEqual(['isByte', 'h', 'good']);
+    expect(messages(report)).toEqual([
+      'Return type invariant failed: Byte',
+      'Type invariant failed: Byte',
+      'Precondition failed calling h',
+    ]);
+  });
+
+  test('keeps a refinement named like its own predicate', async () => {
+    const own = spec.replace('isByte', 'Byte') + alias.replace('isByte', 'Byte');
+    const report = await check(own + 'export function f(): Byte { return 300n; }\n', 'rts');
+    expect(report.verified).toEqual(['Byte']);
+    expect(messages(report)).toEqual(['Return type invariant failed: Byte']);
+  });
+
+  test.each([
+    ['ts', "import { type int, ensures } from '@rattlescript/core';\n"],
+    ['js', "/** @import { int } from '@rattlescript/core' */\n"],
+  ])('keeps an imported numeric type in .%s', async (ext, imported) => {
+    const code = (value: string) =>
+      ext === 'ts'
+        ? `export function f(): int { ensures((r: number) => r === int); return ${value}; }\n`
+        : `/** @returns {int}\n * @ensures result === int */\nexport function f() { return ${value}; }\n`;
+    for (const start of [imported + 'const int = 2;\n', 'const int = 2;\n' + imported]) {
+      expect(await check(start + code('int'), ext)).toEqual({ verified: ['f'], diagnostics: [] });
+      const report = await check(start + code('0.5'), ext);
+      expect(report.verified).toEqual([]);
+      expect(messages(report)).toContain('Conversion to int requires a safe integer');
+    }
+  });
+
+  test('is not used for the type in generated comments', async () => {
+    const path = join(dir, 'shared.rts');
+    writeFileSync(path, spec + constant + alias + 'export function f(x: Byte): Byte { return x; }\n');
+    const { outputs } = await compile([path]);
+    expect(outputs[0]!.javascript).toContain('@param {bigint} x');
+  });
 });
