@@ -203,6 +203,7 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
       expect(report.diagnostics).toEqual([
         {
           ...loc,
+          kind: 'postcondition',
           message: 'Inconclusive solver result for Postcondition failed. The solver gave up. Tighter bounds may help',
         },
       ]);
@@ -255,6 +256,7 @@ test.each([
       diagnostics: [
         {
           ...loc,
+          ...(sort === 'number' && { kind: 'postcondition' }),
           message: `Inconclusive solver result${subject}. The solver gave up. Tighter bounds may help`,
         },
       ],
