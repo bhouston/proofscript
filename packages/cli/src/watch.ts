@@ -28,7 +28,7 @@ function inputs(roots: string[]) {
     } catch {
       return;
     }
-    for (const [, specifier] of text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.\.?\/[^'"]+)['"]/g)) {
+    for (const [, specifier] of text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.\.?(?:\/[^'"]*)?)['"]/g)) {
       const target = resolve(dirname(path), specifier!);
       visit(target);
       const base = target.replace(/\.(?:[cm]?js|jsx)$/, '');

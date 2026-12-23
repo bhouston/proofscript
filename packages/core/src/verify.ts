@@ -28,7 +28,7 @@ import {
 } from './library.js';
 import { aliasProblem, checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
 import { annotateDeclarations, libraryImports } from './library-imports.js';
-import { declarationFile, implementationFile, javascriptFile, typescriptFile } from './extensions.js';
+import { declarationFile, implementationFile, javascriptFile, relativePath, typescriptFile } from './extensions.js';
 import { lower, type Signature } from './frontend.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
@@ -100,7 +100,7 @@ function groups(program: ts.Program, files: string[], aliased: (target: ts.Sourc
       const specifier = moduleSpecifier(node);
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target) continue;
-      if (!/^\.\.?\//.test(specifier.text) && !aliased(target)) continue;
+      if (!relativePath(specifier.text) && !aliased(target)) continue;
       const dependency = resolve(target.fileName);
       links.add(dependency);
       visit(dependency);
@@ -857,7 +857,7 @@ async function analyze(
         const specifier = moduleSpecifier(node);
         if (!specifier) return [];
         const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
-        if (/^\.\.?\//.test(specifier.text) || !target || !implementation(target)) return [];
+        if (relativePath(specifier.text) || !target || !implementation(target)) return [];
         const message = aliasProblem(specifier, source, target.fileName, options, host);
         const { line, character } = source.getLineAndCharacterOfPosition(specifier.getStart());
         return message ? [{ file, line: line + 1, column: character + 1, message }] : [];

@@ -303,6 +303,10 @@ export function libraryImports(
     const reject = (reason: string): never => {
       throw new Error(importProblem(use, reason, node));
     };
+    if (ts.isVariableDeclaration(node))
+      return reject(
+        'it is a constant or variable, whose value is not in its declaration, and only function declarations are supported. Pass the value as a parameter, or declare a constant in your own code',
+      );
     if (!ts.isFunctionDeclaration(node)) return reject('only function declarations are supported');
     if (node.typeParameters) reject('generic functions are unsupported');
     if (node.type && ts.isTypePredicateNode(node.type)) reject('type predicates are unsupported');

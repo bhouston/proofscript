@@ -484,7 +484,7 @@ export function f(): bigint { return half(next); }`,
     expect(messages[0]).toContain('must be the first parameter of a private');
   });
 
-  test('types other than readonly records', async () => {
+  test('types other than readonly records and scalars', async () => {
     const run = async (type: string) =>
       (
         await check({
@@ -493,7 +493,8 @@ export function f(): bigint { return half(next); }`,
         })
       ).messages;
     expect(await run('export interface T { readonly a: bigint }')).toEqual([]);
-    expect(await run('export type T = number')).toEqual(['Type imports are unsupported, except readonly record types']);
+    expect(await run('export type T = number')).toEqual([]);
+    expect((await run('export type T = object')).join()).toContain('Expected bigint, number, boolean or string');
   });
 
   test('calls from class methods and isolated functions', async () => {

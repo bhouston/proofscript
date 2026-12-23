@@ -27,8 +27,10 @@ import {
   declarations,
   functionBinding,
   functionNames,
+  importedValue,
   importUse,
   inertArrowBinding,
+  namedConstant,
   resolveSymbol,
   typeImport,
   type CheckedFunction,
@@ -42,6 +44,7 @@ import {
   numericDefaults,
   parameterSort,
   primitive,
+  scalarAlias,
   type Policy,
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
@@ -943,6 +946,8 @@ function lowerBody(
     const loc = location(node);
     const wantArray = arrayCall;
     arrayCall = false;
+    const named = namedConstant(node, checker, constants);
+    if (named) return expression(named.initializer!, new Map());
     let inner: ts.Expression = node;
     while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
     if (
@@ -1011,8 +1016,6 @@ function lowerBody(
       if (callbackLocal) return callbackLocal;
       if (binding && callbackDeclared.has(binding)) fail(node, 'Callback local used before its declaration');
       if (binding && ghosts.has(binding) && !proofContext()) fail(node, 'Ghost values cannot affect executable code');
-      const value = binding?.valueDeclaration;
-      if (value && constants.has(value)) return expression((value as ts.VariableDeclaration).initializer!, new Map());
       if (
         float64 &&
         (node.text === 'NaN' || node.text === 'Infinity') &&
@@ -2251,7 +2254,10 @@ export function lower(
     if (use.module?.text === '@rattlescript/core')
       fail(node, 'Import the names of @rattlescript/core directly, not through another file');
     const type = ts.isPartOfTypeNode(use.node);
-    let declaration = type ? use.symbol?.declarations?.[0] : use.symbol?.valueDeclaration;
+    // A constant can share the name of a type.
+    let declaration = type
+      ? use.symbol?.declarations?.find((d) => d !== use.symbol!.valueDeclaration)
+      : use.symbol?.valueDeclaration;
     if (use.module && library) {
       if (use.name === '*' && use.node === node)
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
@@ -2274,11 +2280,15 @@ export function lower(
       }
     }
     if (type) {
-      if (!declaration || !recordDeclaration(declaration, checker)) fail(node, typeImport);
+      if (!declaration || (!recordDeclaration(declaration, checker) && !scalarAlias(declaration, checker)))
+        fail(node, typeImport);
       return;
     }
     const name = declaration && names.get(declaration);
-    if (!name) return fail(use.node, 'Import must resolve to a supplied function declaration');
+    if (!name)
+      return declaration && constants.has(declaration)
+        ? undefined
+        : fail(use.node, importedValue(use.node.getText(), declaration));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
   const used = (file: ts.SourceFile) =>
@@ -2328,7 +2338,7 @@ export function lower(
           return;
         }
         if (inert(node)) owner = '';
-        if (recordDeclaration(node, checker)) return checkImports(node);
+        if (recordDeclaration(node, checker) || scalarAlias(node, checker)) return checkImports(node);
         if (
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
@@ -2382,7 +2392,7 @@ export function lower(
               node.parameters.some((p) => increasingCallback(p.type, checker, !!callbackContext))
             )
               fail(param, 'Defaults are supported only on parameters of first-order executable functions');
-            if (!closed(param.initializer, checker, constants))
+            if (!closed(param.initializer, checker, constants, true))
               fail(
                 param.initializer,
                 'Parameter defaults must be closed constant expressions without parameters or calls',
