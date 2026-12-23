@@ -93,7 +93,7 @@ In an existing JavaScript file, `rts check --isolated file.js` checks only the f
 
 ## Or write a `.rts` module
 
-RattleScript modules put the clauses in the syntax. `rts build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the clauses removed. It writes nothing if a check fails.
+RattleScript modules put the clauses in the syntax. `rts build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the contracts as JSDoc comments. It writes nothing if a check fails.
 
 ```ts
 export function amountDue(
@@ -110,12 +110,12 @@ export function amountDue(
 }
 ```
 
-Callers outside the module are not checked unless you turn on [runtime validation](packages/docs/docs/rts.md#validate-callers-of-a-native-module). See the [`.rts` guide](packages/docs/docs/rts.md).
+RattleScript also reads contracts from the type declarations of [packages you import](packages/docs/docs/contracts.md#contracts-of-packages), so a project that installs the built module gets checked calls. Other callers are not checked unless you turn on [runtime validation](packages/docs/docs/rts.md#validate-callers-of-a-native-module). See the [`.rts` guide](packages/docs/docs/rts.md).
 
 ## What it can check today
 
 - **Works on:** synchronous functions using numbers, bigints, booleans, strings, readonly records, arrays that the function only reads, and local `Map` and `Set` values. Branches, loops, recursion and calls between checked functions are supported. Some loops need an invariant that you write, which in JavaScript and TypeScript is a [runtime import with a cost](packages/docs/docs/supported.md#what-invariant-costs).
-- **Does not work on:** general async code, JSDoc functions that return objects (TypeScript ones can), most mutation of shared objects, arbitrary library calls, and much of everyday application code. Unsupported code is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](SECURITY.md).
+- **Does not work on:** general async code, JSDoc functions that return objects (TypeScript ones can), most mutation of shared objects, calls to libraries without contracts, and much of everyday application code. Unsupported code is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](SECURITY.md).
 - **Can give up:** hard arithmetic, especially floating point, can exhaust the solver's time budget. That is reported as inconclusive and fails the check.
 
 [Supported JavaScript](packages/docs/docs/supported.md) has the full list. The [Three.js case study](packages/docs/docs/case-studies/threejs.md) shows what happens on a large codebase.

@@ -15,7 +15,7 @@ Comments, `extends` and error messages work as in TypeScript.
 
 **Without files,** `rts check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.rts` files. As in `tsc`, they match `.js`, `.mjs`, `.cjs` and `.jsx` files only if `allowJs` or `checkJs` is on.
 
-Only files with contracts are checked. The report counts the rest:
+Only files with contracts of their own are checked. A file that only calls functions with contracts is left out too, unless you name it. The report counts the rest:
 
 ```text
 2 verified, 0 diagnostics
@@ -32,7 +32,7 @@ Files that import each other are checked together, and every function in such a 
 
 **Without a `tsconfig.json`,** name the files. The options are then `target` and `lib` ES2022, `module` ESNext, `moduleResolution` Bundler, `jsx` `react-jsx` and no `types`.
 
-`--watch` also checks again when `tsconfig.json` changes or a file is added to the project.
+`--watch` also checks again when `tsconfig.json` or a declaration file of an imported package changes, or a file is added to the project.
 
 ## Project references
 
@@ -49,7 +49,9 @@ A named import can use an alias from `paths`, `baseUrl` or `rootDirs` if it lead
 - the name also resolves without `paths` and `baseUrl`, for example to a Node.js module or a package
 - another implementation is next to the target, such as `price.js` next to `price.ts`
 
-Package imports other than `@rattlescript/core` are not supported. `@rattlescript/core` always means the version that runs the check.
+An alias that leads to a declaration file is rejected, because the contracts there could describe your own code. To describe a library, write [`declare module`](contracts.md#where-contracts-come-from) in a declaration file.
+
+Other imports by name are [packages with contracts](contracts.md#contracts-of-packages). They use the same resolution options. `@rattlescript/core` always means the version that runs the check.
 
 ## Options
 
@@ -72,7 +74,7 @@ These options are fixed, because proofs rely on them:
 | ------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `strict` and every option it turns on | `true`  | A proof relies on types that exclude `null`, `undefined` and implicit `any`.                                               |
 | `allowJs`, `checkJs`                  | `true`  | JavaScript contracts need type checking. The setting in `tsconfig.json` still decides if the project includes `.js` files. |
-| `skipLibCheck`                        | `true`  | Run `tsc` to check declaration files.                                                                                      |
+| `skipLibCheck`                        | `false` | A package function that you import is type checked. Run `tsc` to check the rest of your declaration files.                 |
 | `noLib`, `noCheck`                    | `false` | The checker needs the built-in types and type checking.                                                                    |
 | `libReplacement`                      | `false` | A package cannot replace the built-in types.                                                                               |
 | `moduleDetection`                     | `force` | Each source file is a module.                                                                                              |

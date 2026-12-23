@@ -185,6 +185,8 @@ export interface Fn {
   growthObligation?: Location;
   spec?: boolean;
   lemma?: boolean;
+  // Declared by a library. Calls assume its contract, and the empty body is never checked.
+  trusted?: boolean;
   loc: Location;
   name: string;
   params: Param[];

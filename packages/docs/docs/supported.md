@@ -23,6 +23,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Unsupported or untyped code elsewhere | Reported, and can reject the whole file                                 | Ignored                                                                    |
 | Calling helpers in the same file      | Yes                                                                     | From a function, only if the helper has a contract                         |
 | Calling imported helpers              | Yes, by named relative import or [path alias](tsconfig.md#path-aliases) | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
+| Calling functions of a package        | Yes, if they have [contracts](contracts.md#contracts-of-packages)       | No                                                                         |
 | Array parameters                      | Yes                                                                     | Only in functions, and not with `--float64`                                |
 | `invariant(...)` for loops            | Yes                                                                     | No. Simple loops work without one                                          |
 | `--gen-tests`                         | Exported functions                                                      | Exported class methods                                                     |
@@ -90,6 +91,7 @@ Other code in the file follows the rules of the mode. In default mode, an unsupp
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
 | Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |
 | `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.            |
+| Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
 | Bitwise operators                   | Partial     | `&` with a literal mask, `>>` and `>>>` by a literal count. Others work only in some [class methods](classes.md) in isolated mode.    |

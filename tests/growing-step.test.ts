@@ -19,7 +19,7 @@ test('one parametric proof, two concrete contexts and executable dispatch', asyn
   expect(result.diagnostics).toEqual([]);
   expect(result.verified).toEqual(['twiceWith', 'addSquare', 'addOffset', 'scalarStep', 'recordStep']);
   const { javascript, declarations } = result.outputs[0];
-  expect(javascript + declarations).not.toContain('GrowingStep');
+  expect((javascript + declarations).replace(/\/\*\*.*?\*\//gs, '')).not.toContain('GrowingStep');
   const { scalarStep, recordStep } = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript)
   );
