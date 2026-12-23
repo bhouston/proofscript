@@ -39,7 +39,7 @@ import { bindRecord, recordPath } from './lower-records.js';
 import { arrayValue, iterate, push, reduce } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
-import { call } from './lower-calls.js';
+import { functionCall } from './lower-calls.js';
 import { mathCall, numberConstant } from './lower-math.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
@@ -268,7 +268,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     );
   }
   if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken)
-    return call(lowering, node, scope, mode, use);
+    return functionCall(lowering, node, scope, mode, use);
   return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
 }
 

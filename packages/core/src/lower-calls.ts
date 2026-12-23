@@ -151,7 +151,7 @@ function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
 }
 
 // A call by name: a proof operation, the callback parameter or a verified function.
-export function call(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
+export function functionCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, declaration, fn, mutable } = lowering;
   const loc = location(node);
   const op = marker(checker, node);

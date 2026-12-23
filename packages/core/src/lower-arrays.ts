@@ -215,10 +215,7 @@ export function reduce(
     arrow.parameters.length < 2 ||
     arrow.parameters.length > 3
   )
-    return fail(
-      node,
-      'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow',
-    );
+    return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
   const init = lowering.expression(initial, scope, mode);
   const state = new Map(scope);
   const [acc, element, position] = arrow.parameters.map((p) => lowering.introduce(parameterName(p), state));
