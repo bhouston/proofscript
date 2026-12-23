@@ -9,7 +9,7 @@ import { standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
 import { moduleWrites } from './module-writes.js';
 import { scalar, numeric, binary as scalarBinary, convert as convertScalar, type Typed } from './scalar.js';
-import { guess, inferLoop, type Scope } from './loop-inference.js';
+import { type Scope } from './loop-inference.js';
 import {
   assertion,
   contract,
@@ -18,7 +18,6 @@ import {
   elementSort,
   executable,
   Lowering,
-  loopTest,
   marker,
   parameterName,
   type Environment,
@@ -41,6 +40,7 @@ import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, recordArgument, recordPath } from './lower-records.js';
 import { arrayValue, iterate, push, reduce } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
+import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -654,188 +654,6 @@ function lowerBody(signature: Signature, environment: Environment) {
     return ts.isBlock(node) ? node.statements.flatMap((s) => statement(s, inner)) : statement(node, inner);
   }
 
-  function measure(arg: ts.Expression, scope: Scope): Expr {
-    const value = expression(arg, scope, contract);
-    if (value.sort === 'float64' || value.sort === 'float32')
-      fail(arg, 'Use a bigint termination measure in float64 mode');
-    if (value.sort === 'boolean') fail(arg, 'Expected numeric decreases measure');
-    return value.expr;
-  }
-
-  function condition(node: ts.Expression, scope: Scope): Expr {
-    return lowering.expected(node, scope, loopTest, 'boolean');
-  }
-
-  // Every loop form lowers to the same checked while. `head` runs after the
-  // annotations (so invariants cannot see it) and `tail` after the body.
-  // A for...of counter is hidden, so its bounds are always added.
-  function loop(
-    node: ts.IterationStatement,
-    scope: Scope,
-    test: Expr,
-    head: (inner: Scope) => Stmt[] = () => [],
-    tail: Stmt[] = [],
-    counter = false,
-  ): Stmt {
-    const statements = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
-    const invariants: Expr[] = [];
-    let decreases: Expr | undefined;
-    for (const annotation of statements) {
-      if (!ts.isExpressionStatement(annotation) || !ts.isCallExpression(annotation.expression)) break;
-      const call = annotation.expression;
-      const kind = marker(checker, call);
-      if (kind !== 'invariant' && kind !== 'decreases') break;
-      if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one loop annotation argument');
-      const arg = call.arguments[0]!;
-      if (kind === 'decreases') {
-        decreases = measure(arg, scope);
-        break;
-      }
-      invariants.push(lowering.expected(arg, scope, contract, 'boolean'));
-    }
-    const annotations = invariants.length + (decreases ? 1 : 0);
-    const first = statements[annotations];
-    if (
-      decreases &&
-      first &&
-      ts.isExpressionStatement(first) &&
-      ts.isCallExpression(first.expression) &&
-      marker(checker, first.expression) === 'invariant'
-    )
-      fail(first, 'Unsupported loop. Put invariants before decreases');
-    const inner = new Map(scope);
-    tails.push(tail);
-    const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => statement(s, inner)), ...tail];
-    tails.pop();
-    const inferred: { invariant?: string; decreases?: string } = {};
-    let candidates: Expr[] | undefined;
-    if (!invariants.length || !decreases || counter) {
-      const candidate = inferLoop(test, scope, body);
-      if (!candidate) fail(node, 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)');
-      if (!invariants.length) {
-        inferred.invariant = candidate.bounds;
-        candidates = guess(candidate.index, candidate.sort, candidate.limit, scope, body, fn);
-      }
-      if (!invariants.length || counter) invariants.push(candidate.invariant);
-      if (!decreases) {
-        decreases = candidate.decreases;
-        inferred.decreases = candidate.distance;
-      }
-    }
-    return {
-      kind: 'while',
-      loc: location(node),
-      test,
-      invariants,
-      decreases,
-      inferred,
-      body,
-      ...(candidates?.length && { candidates }),
-    };
-  }
-
-  // `for (const x of xs)` over a readonly array parameter or const array local reads `xs[k]` for a
-  // counter k from 0 to xs.length. `for (const [i, x] of xs.entries())` names k.
-  function forOf(node: ts.ForOfStatement, scope: Scope): Stmt[] {
-    const loc = location(node);
-    const list = node.initializer;
-    if (
-      node.awaitModifier ||
-      !ts.isVariableDeclarationList(list) ||
-      (list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
-      list.declarations.length !== 1
-    )
-      fail(node, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-    const binding = list.declarations[0]!.name;
-    let source = node.expression;
-    let index: ts.Identifier | undefined;
-    let element: ts.Identifier;
-    if (ts.isArrayBindingPattern(binding)) {
-      const [i, x] = binding.elements;
-      if (
-        binding.elements.length !== 2 ||
-        !i ||
-        !x ||
-        !ts.isBindingElement(i) ||
-        !ts.isBindingElement(x) ||
-        i.dotDotDotToken ||
-        x.dotDotDotToken ||
-        i.initializer ||
-        x.initializer ||
-        !ts.isIdentifier(i.name) ||
-        !ts.isIdentifier(x.name) ||
-        !ts.isCallExpression(source) ||
-        source.arguments.length ||
-        source.questionDotToken ||
-        !ts.isPropertyAccessExpression(source.expression) ||
-        source.expression.questionDotToken ||
-        source.expression.name.text !== 'entries'
-      )
-        fail(binding, 'Expected for (const [i, x] of xs.entries()) over a readonly array');
-      index = i.name;
-      element = x.name;
-      source = source.expression.expression;
-    } else if (ts.isIdentifier(binding)) element = binding;
-    else fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-    const array = ts.isIdentifier(source) ? scope.get(lowering.irName(source)) : undefined;
-    if (!isArray(array) || !ts.isIdentifier(source))
-      fail(
-        node.expression,
-        'for...of is only supported over a readonly array parameter or const array local. Strings, Maps, Sets and other iterables are unsupported',
-      );
-    const name = lowering.irName(source);
-    const inner = new Map(scope);
-    const first = index && lowering.introduce(index, inner);
-    const item = lowering.introduce(element, inner);
-    const k = first ?? item + '#index';
-    const kLoc = index ? location(index) : loc;
-    const at = location(element);
-    const counter: Expr = { loc: kLoc, kind: 'var', name: k };
-    inner.set(k, 'number');
-    const test: Expr = {
-      loc: location(node.expression),
-      kind: 'binary',
-      op: '<',
-      left: counter,
-      right: { loc: location(source), kind: 'length', name },
-    };
-    const next: Stmt = {
-      loc: kLoc,
-      kind: 'assign',
-      name: k,
-      expr: { loc: kLoc, kind: 'binary', op: '+', left: counter, right: { loc: kLoc, kind: 'literal', value: 1 } },
-    };
-    const read: Stmt = {
-      loc: at,
-      kind: 'const',
-      name: item,
-      expr: { loc: at, kind: 'index', name, index: counter },
-    };
-    const head = (body: Scope) => {
-      body.set(item, elementSort(array));
-      return [read];
-    };
-    return [
-      { loc: kLoc, kind: 'let', name: k, expr: { loc: kLoc, kind: 'literal', value: 0 } },
-      loop(node, inner, test, head, [next], true),
-    ];
-  }
-
-  // `for (let i = a; test; update) body` is `let i = a; while (test) { body; update }`,
-  // and `continue` is `update; continue`. Without closures the per-iteration binding is unobservable.
-  function forLoop(node: ts.ForStatement, scope: Scope): Stmt[] {
-    const inner = new Map(scope);
-    const init = node.initializer;
-    if (init && (!ts.isVariableDeclarationList(init) || (init.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Let))
-      fail(init, 'Expected a let declaration in the for initializer');
-    if (!node.condition) fail(node, 'Unsupported for loop without a condition');
-    const start = init ? variables(lowering, init, inner, false) : [];
-    const test = condition(node.condition, inner);
-    const update = node.incrementor ? assign(lowering, node.incrementor, node.incrementor, inner) : [];
-    if (!update) fail(node.incrementor!, 'Expected an update such as i++, i--, i += c or i -= c');
-    return [...start, loop(node, inner, test, undefined, update)];
-  }
-
   function returned(value: ts.Expression, scope: Scope, loc: Location): Stmt {
     if (fn.arrayResult) {
       const array = arrayValue(lowering, value, scope, executable, fn.arrayResult, true);
@@ -851,9 +669,9 @@ function lowerBody(signature: Signature, environment: Environment) {
 
   function statement(node: ts.Statement, scope: Scope): Stmt[] {
     const loc = location(node);
-    if (ts.isWhileStatement(node)) return [loop(node, scope, condition(node.expression, scope))];
-    if (ts.isForStatement(node)) return forLoop(node, scope);
-    if (ts.isForOfStatement(node)) return forOf(node, scope);
+    if (ts.isWhileStatement(node)) return [loop(lowering, node, scope, condition(lowering, node.expression, scope))];
+    if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
+    if (ts.isForOfStatement(node)) return forOf(lowering, node, scope);
     if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
     if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
       const jump = ts.isBreakStatement(node) ? 'break' : 'continue';
@@ -988,7 +806,7 @@ function lowerBody(signature: Signature, environment: Environment) {
           fn.requires.push(lowering.expected(arg, params, contract, 'boolean'));
         } else if (kind === 'decreases') {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
-          fn.decreases = measure(arg, params);
+          fn.decreases = measure(lowering, arg, params);
         } else {
           if (returnsVoid && !fn.lemma) fail(call, 'Void functions have no result for ensures');
           if (
