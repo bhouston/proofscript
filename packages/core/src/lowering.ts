@@ -1,0 +1,341 @@
+import ts from 'typescript';
+import type { TrustedDeclaration } from './assumptions.js';
+import { declared, primitive, type Policy } from './declared-sorts.js';
+import { isArray, isCollection } from './ir.js';
+import type { ArraySort, Expr, Fn, Param, Shape, Sort, Stmt } from './ir.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
+import type { Libraries } from './library.js';
+import type { Scope } from './loop-inference.js';
+import { resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
+import { javascriptFile } from './extensions.js';
+import { numericRefinement } from './numeric-refinement.js';
+import { convert as convertScalar, type Typed } from './scalar.js';
+import { refinement } from './syntax.js';
+import { fail, location } from './unsupported.js';
+
+/**
+ * What surrounds an expression, which decides what the expression may contain. A nested expression
+ * gets a new value, so it cannot change what the expressions after it may contain.
+ */
+export interface Mode {
+  /** In a contract, a loop annotation, a loop test, a ghost or the arguments of a lemma. Nothing with an effect may run. */
+  readonly inContract?: boolean;
+  /** In `assert(...)`. Unlike a contract, it can call a verified function. */
+  readonly inAssertion?: boolean;
+  /** In the test of a loop. It is as pure as a contract, but it runs, so nothing proof-only is allowed. */
+  readonly loopTest?: boolean;
+  /** Evaluated for every index of a range or an array. */
+  readonly quantified?: boolean;
+  /** In an inline array callback. Only pure expressions are admitted. */
+  readonly inCallback?: boolean;
+  /** The values of the callback locals declared so far. */
+  readonly callbackLocals?: ReadonlyMap<ts.Symbol, Typed>;
+  /** Every callback local, including those that are not declared yet. */
+  readonly callbackDeclared?: ReadonlySet<ts.Symbol>;
+}
+
+export const executable: Mode = {};
+export const contract: Mode = { inContract: true };
+export const assertion: Mode = { inAssertion: true };
+export const loopTest: Mode = { inContract: true, loopTest: true };
+
+/** What the statement or expression directly around an expression does with its value. */
+export interface Use {
+  /** A standalone statement, which may call a lemma. */
+  lemma?: boolean;
+  /** The const that a record result is bound to. */
+  bind?: string;
+  /** An array result is bound to a const or returned. */
+  array?: boolean;
+}
+
+// Recognize the local binding (including import aliases), never the spelling
+// of a call. A shadowing parameter called "requires" is not a contract.
+export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
+  if (!ts.isIdentifier(call.expression)) return;
+  const binding = checker.getSymbolAtLocation(call.expression)?.declarations?.[0];
+  if (!binding || !ts.isImportSpecifier(binding) || binding.isTypeOnly) return;
+  const clause = binding.parent.parent;
+  const source = clause.parent.moduleSpecifier;
+  if (clause.isTypeOnly || !ts.isStringLiteral(source) || source.text !== '@rattlescript/core') return;
+  return (binding.propertyName ?? binding.name).text;
+}
+
+export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
+  if (param.questionToken && !param.initializer && defaults)
+    fail(param, 'Optional parameters without a default are unsupported. Give the parameter a constant default');
+  if (
+    !ts.isIdentifier(param.name) ||
+    param.dotDotDotToken ||
+    param.questionToken ||
+    (param.initializer && !defaults) ||
+    param.modifiers?.length ||
+    param.name.text === 'this'
+  ) {
+    return fail(param, 'Only simple required parameters are supported');
+  }
+  return param.name;
+}
+
+export function elementSort(sort: ArraySort): Sort {
+  return sort.slice(0, -2) as Sort;
+}
+
+// Signatures are keyed by the name that functionNames gives each function.
+export interface Signature {
+  policy: Policy;
+  returnsVoid: boolean;
+  // Set for a function of a package. Its declaration has a contract and no code.
+  trusted?: TrustedDeclaration;
+  preconditions: number;
+  declaration: CheckedFunction;
+  fn: Fn;
+  // Library parameters retain their original names here, even though the
+  // solver sees only the individual scalar fields.
+  objects: Libraries;
+}
+
+export function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
+  return convertScalar(value, sort, node, fail);
+}
+
+export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<ts.Declaration, string>) {
+  const found = symbol?.declarations?.flatMap((d) => functions.get(d) ?? []);
+  // Scripts share one scope, so a name can have a function in each. Which one runs depends on their order.
+  return found?.length === 1 ? found[0] : undefined;
+}
+
+// A declaration that makes an integer literal an ordinary number. Under
+// `@numeric int`, only float64 has that meaning.
+export function numericDeclaration(policy: Policy, keyword: 'let' | 'const', name: string, value: ts.Expression) {
+  const type = policy.defaultSort === 'float64' ? 'number' : 'float64';
+  return javascriptFile.test(value.getSourceFile().fileName)
+    ? `/** @type {${type}} */ ${keyword} ${name} = ${value.getText()}; on its own line`
+    : `${keyword} ${name}: ${type} = ${value.getText()}`;
+}
+
+/** The declarations that every function of a module group is lowered with. */
+export interface Environment {
+  signatures: Map<string, Signature>;
+  checker: ts.TypeChecker;
+  libs: Libraries;
+  constants: Constants;
+  functions: Map<ts.Declaration, string>;
+  predicates: Map<ts.Declaration, string>;
+  projected: boolean;
+}
+
+/**
+ * The state of lowering one function. The `lower-*` modules each handle one feature and receive it
+ * as their first argument. They lower a nested expression or statement through it.
+ */
+export class Lowering {
+  readonly signatures: Environment['signatures'];
+  readonly checker: ts.TypeChecker;
+  readonly libs: Libraries;
+  readonly constants: Constants;
+  readonly functions: Environment['functions'];
+  readonly predicates: Environment['predicates'];
+  readonly projected: boolean;
+  readonly declaration: CheckedFunction;
+  readonly fn: Fn;
+  readonly objects: Libraries;
+  readonly returnsVoid: boolean;
+  readonly policy: Policy;
+  readonly mixed: boolean;
+  readonly float64: boolean;
+  /** The update of each enclosing loop, innermost last, replayed before a continue. */
+  readonly tails: Stmt[][] = [];
+  /** Constants whose initializer divides two safe integers, with the divisor. */
+  readonly quotients = new Map<ts.Symbol, Expr>();
+  readonly ghosts = new Set<ts.Symbol>();
+  /**
+   * Locals written by `x.push(...)` or `x[i] = e`. Such a local must be a
+   * fresh literal that never escapes, so its state can live in the environment.
+   */
+  readonly mutated = new Set<ts.Symbol>();
+  /** The IR names of the mutated locals in scope. */
+  readonly mutable = new Set<string>();
+  /** The IR names of the local Maps and Sets in scope. */
+  readonly collections = new Set<string>();
+  /** The library fields that the function or a method contract mentions. */
+  readonly fieldsRead = new Set<string>();
+  /**
+   * Record values cannot escape. Only a direct field read on a known binding
+   * can use one, including in the result parameter of a postcondition.
+   */
+  readonly records = new Map<ts.Symbol, NonNullable<Fn['fields']>>();
+  /** Record parameters are never values. A field path names one scalar input. */
+  readonly recordParams = new Map<ts.Symbol, Shape[number]>();
+  /** The flags that must hold before a field of an object can be read. */
+  readonly guards = new Map<string, string[]>();
+  private readonly identifiers = new Set<string>();
+  private callbackBinding = 0;
+  // Scopes are keyed by IR name. `introduce` is the only way a source binding gets
+  // one, and `irName` the only way to look one up, so a name always means the
+  // binding TypeScript resolved. Globals, module bindings and locals that are
+  // not declared yet have no IR name and are never found in a scope.
+  // A binding that shadows an outer one gets a fresh name. The entry `#name` of a
+  // scope says that `name` is taken there.
+  // A const that names a library object has the path of the object as its IR name.
+  private readonly names = new Map<ts.Symbol, string>();
+  private renamed = 0;
+
+  constructor(
+    signature: Signature,
+    environment: Environment,
+    // The dispatchers in frontend.ts, which import every feature.
+    private readonly lowerExpression: (
+      lowering: Lowering,
+      node: ts.Expression,
+      scope: Scope,
+      mode: Mode,
+      use: Use,
+    ) => Typed,
+    private readonly lowerStatement: (lowering: Lowering, node: ts.Statement, scope: Scope) => Stmt[],
+  ) {
+    ({
+      signatures: this.signatures,
+      checker: this.checker,
+      libs: this.libs,
+      constants: this.constants,
+      functions: this.functions,
+      predicates: this.predicates,
+      projected: this.projected,
+    } = environment);
+    ({
+      declaration: this.declaration,
+      fn: this.fn,
+      objects: this.objects,
+      returnsVoid: this.returnsVoid,
+      policy: this.policy,
+    } = signature);
+    this.mixed = this.policy.mixed;
+    this.float64 = this.policy.floating;
+    this.scan(this.declaration);
+    for (const entry of this.fn.records ?? []) {
+      const param = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
+      this.recordParams.set(this.checker.getSymbolAtLocation(param.name)!, entry);
+    }
+  }
+
+  /** Collect the identifiers and the mutated locals of the function. */
+  private scan(node: ts.Node) {
+    if (ts.isIdentifier(node)) this.identifiers.add(node.text);
+    const target =
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'push'
+        ? node.expression.expression
+        : ts.isBinaryExpression(node) &&
+            node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+            node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+            ts.isElementAccessExpression(node.left)
+          ? node.left.expression
+          : undefined;
+    const binding = target && ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target);
+    if (binding) this.mutated.add(binding);
+    ts.forEachChild(node, (child) => this.scan(child));
+  }
+
+  noteQuotient(name: ts.Identifier, { expr }: Typed) {
+    // Division converts each safe-integer operand to binary64.
+    if (expr.kind !== 'binary' || expr.op !== '/') return;
+    const { left, right } = expr;
+    const symbol = this.checker.getSymbolAtLocation(name);
+    if (symbol && left.kind === 'convert' && right.kind === 'convert') this.quotients.set(symbol, right.operand);
+  }
+
+  freshCallbackBinding() {
+    let name: string;
+    do name = '__rts_callback_' + ++this.callbackBinding;
+    while (this.identifiers.has(name));
+    this.identifiers.add(name);
+    return name;
+  }
+
+  // Assume the numeric type of each input.
+  refine(inputs: Param[]) {
+    for (const input of inputs) {
+      if (!input.refinement || input.range) continue;
+      const requirement = numericRefinement(input.refinement, input.name, this.fn.loc, false);
+      if (requirement) this.fn.requires.push(requirement);
+    }
+  }
+
+  proofContext(mode: Mode) {
+    return !mode.loopTest && (mode.inContract || mode.inAssertion || this.fn.spec || this.fn.lemma);
+  }
+
+  introduce(id: ts.Identifier, scope: Scope, allowed = false, path?: string) {
+    let name = id.text;
+    // Projections move code between scopes by text, so a shadowed name there could mean another binding.
+    if (this.projected && !allowed && scope.has('#' + name)) fail(id, 'Shadowing is unsupported in isolated mode');
+    while (scope.has('#' + name)) name = id.text + '#' + ++this.renamed;
+    scope.set('#' + name, 'boolean');
+    // These describe a binding of the same name in a scope that has ended.
+    this.mutable.delete(name);
+    this.collections.delete(name);
+    this.names.set(this.checker.getSymbolAtLocation(id)!, path ?? name);
+    return name;
+  }
+
+  irName(id: ts.Identifier) {
+    const binding = ts.isShorthandPropertyAssignment(id.parent)
+      ? this.checker.getShorthandAssignmentValueSymbol(id.parent)
+      : this.checker.getSymbolAtLocation(id);
+    return (binding && this.names.get(binding)) ?? '#unbound:' + id.text;
+  }
+
+  // The function that a name means. A name that is not a checked function has none.
+  signatureOf(node: ts.Node | undefined) {
+    const name =
+      node &&
+      (ts.isIdentifier(node)
+        ? declaredFunction(resolveSymbol(node, this.checker), this.functions)
+        : this.functions.get(node as ts.PropertyAccessExpression));
+    return name ? this.signatures.get(name) : undefined;
+  }
+
+  // A scalar refinement is a named predicate. Translate it into ordinary
+  // obligations so calls, local writes and returns all use the same solver.
+  obligation(type: ts.TypeNode | undefined, name: string, at: ts.Node) {
+    const inner =
+      type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
+    const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
+    const numericType = numericAnnotationName(array ? array.elementType : type, this.checker);
+    if (numericType) {
+      const expr = numericRefinement(numericType, name, location(at), !!array);
+      if (expr) return { expr, refinement: array ? numericType + '[]' : numericType };
+    }
+    if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
+    const alias = resolveSymbol(type.typeName, this.checker)?.declarations?.[0];
+    if (!alias || !ts.isTypeAliasDeclaration(alias) || !refinement(alias.getSourceFile(), alias.name.text)) return;
+    if (this.fn.spec) fail(type, 'Specifications must use unrefined primitive types');
+    const loc = location(at);
+    const predicate = this.predicates.get(alias);
+    const target = predicate && this.signatures.get(predicate)?.fn.params[0]?.sort;
+    if (!target || isArray(target) || isCollection(target)) fail(type, 'Invalid refinement parameter');
+    const actual = declared(primitive(this.checker.getTypeAtLocation(type), type), type, this.checker, this.policy);
+    const input = convert({ sort: actual, expr: { kind: 'var', name, loc } }, target, type);
+    const expr: Expr = { kind: 'call', name: predicate, args: [input], loc };
+    return { expr, refinement: type.typeName.text };
+  }
+
+  write(stmt: Stmt, type: ts.TypeNode | undefined, name: string, at: ts.Node): Stmt[] {
+    const check = this.obligation(type, name, at);
+    return check ? [stmt, { kind: 'assert', loc: location(at), ...check }] : [stmt];
+  }
+
+  expression(node: ts.Expression, scope: Scope, mode: Mode, use: Use = {}): Typed {
+    return this.lowerExpression(this, node, scope, mode, use);
+  }
+
+  statement(node: ts.Statement, scope: Scope): Stmt[] {
+    return this.lowerStatement(this, node, scope);
+  }
+
+  expected(node: ts.Expression, scope: Scope, mode: Mode, sort: Sort): Expr {
+    return convert(this.expression(node, scope, mode), sort, node);
+  }
+}
