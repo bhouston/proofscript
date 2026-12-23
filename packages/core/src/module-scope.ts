@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
-import { compilesTo, typescriptFile } from './extensions.js';
-import { knownNumericType } from './jsdoc-numeric.js';
+import { compilesTo, javascriptFile, typescriptFile } from './extensions.js';
+import { knownNumericType, lostStatementType } from './jsdoc-numeric.js';
 import type { LibraryImports } from './library-imports.js';
 import { isNative, proofOnly } from './syntax.js';
 import { fail } from './unsupported.js';
@@ -179,6 +179,8 @@ export function constant(
   for (const d of node.declarationList.declarations)
     attempt(() => {
       if (inertArrowBinding(d)) return;
+      const lost = javascriptFile.test(d.getSourceFile().fileName) && lostStatementType(node);
+      if (lost) fail(d, lost);
       const type = d.type ?? ts.getJSDocType(d);
       if (
         !ts.isIdentifier(d.name) ||

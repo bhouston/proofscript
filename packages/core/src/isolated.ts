@@ -1,4 +1,4 @@
-import { checkNumericBindings, jsdocNumericName } from './jsdoc-numeric.js';
+import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
 import { sequenceClass, sequenceMethod } from './sequence.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
@@ -627,6 +627,8 @@ function project(
       } catch (e) {
         return error(statement.getStart(), (e as Error).message);
       }
+      const lost = lostType(arrow ?? (statement as ts.FunctionDeclaration));
+      if (lost) return error(lost.node.getStart(), lost.message);
       if (
         tags.some(
           (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),

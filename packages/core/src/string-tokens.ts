@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { commentAfter, typeComment } from './jsdoc-numeric.js';
 import { memberKey } from './module-writes.js';
 
 // Equality is the only observation on a string. An arbitrary symbolic ID
@@ -26,15 +27,24 @@ export function isStringType(type: ts.TypeNode | undefined) {
 }
 
 // The type a JSDoc comment gives a field, at its declaration or assignment.
-// TypeScript drops a comment that follows an opening brace on the same line.
+// TypeScript drops a comment that follows other code on the same line.
 // Reading such a field as undeclared would silently make it a number, so only
-// types that agree with its initializer or with a number may be lost.
-export function declaredType(node: ts.PropertyDeclaration | ts.ExpressionStatement) {
+// types that agree with a number or with its initializer may be lost.
+export function declaredType(node: ts.PropertyDeclaration | ts.PropertyAssignment | ts.ExpressionStatement) {
   const type = ts.getJSDocType(node) ?? (ts.isExpressionStatement(node) ? ts.getJSDocType(node.expression) : undefined);
-  const lost = /\/\*\*[^]*@type\s*(?:\{([^}]*)\})?/.exec(node.getSourceFile().text.slice(node.pos, node.getStart()));
-  if (!type && lost && !/^(number|Array<number>|number\[\])$/.test(lost[1] ?? ''))
-    throw new Error('Put the @type comment of ' + node.getText().split(/[=;]/)[0]!.trim() + ' on its own line');
-  return type;
+  if (type) return type;
+  const { text } = node.getSourceFile();
+  const before = [
+    ...(ts.getTrailingCommentRanges(text, node.pos) ?? []),
+    ...(ts.getLeadingCommentRanges(text, node.pos) ?? []),
+  ];
+  const lost = typeComment(node, before) ?? commentAfter(node);
+  if (!lost || lost.type.trim() === 'number') return;
+  const value = ts.isExpressionStatement(node)
+    ? ts.isBinaryExpression(node.expression) && node.expression.right
+    : node.initializer;
+  if (/^(Array<number>|number\[\])$/.test(lost.type.trim()) && value && ts.isArrayLiteralExpression(value)) return;
+  throw new Error('Put the @type comment of ' + node.getText().split(/[=:;]/)[0]!.trim() + ' on its own line');
 }
 
 export function stringFields(cls: ts.ClassDeclaration) {
