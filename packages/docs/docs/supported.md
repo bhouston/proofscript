@@ -18,8 +18,8 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 
 |                                       | Default                                                                 | `--isolated`                                                               |
 | ------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Files                                 | `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.rts`                    | `.js`, `.mjs`, `.cjs`                                                      |
-| What is checked                       | Every function in the file                                              | Only functions and methods with contracts                                  |
+| Files                                 | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.rts`    | `.js`, `.mjs`, `.cjs`, `.jsx`                                              |
+| What is checked                       | Every function in the file, except [components](#jsx)                   | Only functions and methods with contracts                                  |
 | Unsupported or untyped code elsewhere | Reported, and can reject the whole file                                 | Ignored                                                                    |
 | Calling helpers in the same file      | Yes                                                                     | From a function, only if the helper has a contract                         |
 | Calling imported helpers              | Yes, by named relative import or [path alias](tsconfig.md#path-aliases) | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
@@ -30,7 +30,16 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 
 Only `import` and `export` declarations are modelled. In a `.cjs` file, `require`, `module` and `exports` are errors in both modes. In a `.cts` file, `import x = require(...)` and `export =` are errors.
 
-`.tsx` and `.jsx` files are not accepted in either mode. `rts build` compiles only `.rts` files. Use `tsc` to compile TypeScript.
+`rts build` compiles only `.rts` files. Use `tsc` to compile TypeScript.
+
+## JSX
+
+Functions with contracts are checked in `.tsx` and `.jsx` files as in other files. JSX itself is not modelled:
+
+- A function with a contract that contains JSX is an error, reported at the JSX expression. Move the calculation to its own function.
+- A top-level function or class that contains JSX and has no contract is skipped. The report counts it as not checked, and checked functions cannot call it.
+
+Other code in the file follows the rules of the mode. In default mode, an unsupported import or a hook is reported, as in any other file. For a `.jsx` file with such code, use `--isolated`. In TypeScript, move the calculation to its own `.ts` file.
 
 ## Values and types
 
