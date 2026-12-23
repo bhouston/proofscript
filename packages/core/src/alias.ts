@@ -92,6 +92,18 @@ export class Aliases {
     return this.roots.flatMap((a, i) => this.roots.slice(i + 1).map((b) => this.identity(a, b)));
   }
 
+  // A root names an entry object by its path, whatever the method stores
+  // there later. The same path from one object leads to one object. The
+  // nearest owners suffice, since farther ones constrain those in turn.
+  private owners(a: string, b: string): string | undefined {
+    const [x, y] = [a.split('$'), b.split('$')];
+    // An empty part belongs to a generated name such as fresh$$0, not a path.
+    while (x.length > 1 && y.length > 1 && x.at(-1) && x.pop() === y.pop()) {
+      const [p, q] = [x.join('$'), y.join('$')];
+      if (this.objects.has(p) && this.objects.has(q)) return this.identity(p, q);
+    }
+  }
+
   constraints(fields: string[], tokens = new Set<string>()): string[] {
     const result: string[] = [];
     for (const [i, a] of this.roots.entries()) {
@@ -106,6 +118,8 @@ export class Aliases {
               ? `!${ab} || ${a}$${field} === ${b}$${field}`
               : `!${ab} || Object.is(${a}$${field}, ${b}$${field})`,
           );
+        const owners = this.owners(a, b);
+        if (owners) result.push(`!${owners} || ${ab}`);
         // Identity is transitive: no triangle may have exactly two equal pairs.
         for (const c of this.roots.slice(j + 1)) {
           const ac = this.identity(a, c);
