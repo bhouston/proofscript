@@ -118,12 +118,11 @@ export class MatrixStorage {
         const x = this.storage(a),
           y = this.storage(b);
         const arrays = roots.has(x.root) && roots.has(y.root);
-        const parents = !this.arrayParams.has(a) && !this.arrayParams.has(b) && roots.has(a) && roots.has(b);
+        // One owner may hold arrays of different lengths in different fields.
+        const parents = this.fields.has(a) && this.fields.get(a) === this.fields.get(b) && roots.has(a) && roots.has(b);
         if (x.width !== y.width) {
           if (arrays) result.push('!' + aliases.identity(x.root, y.root));
           if (parents) result.push('!' + aliases.identity(a, b));
-        } else if (arrays && parents) {
-          result.push('!' + aliases.identity(a, b) + ' || ' + aliases.identity(x.root, y.root));
         }
       }
     return result;
