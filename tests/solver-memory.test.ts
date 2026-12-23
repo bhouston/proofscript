@@ -114,6 +114,29 @@ test('a crash of Z3 at the end of the heap is an inconclusive result', async () 
   expect(control.modules).toBe(2);
 });
 
+// The start of a check runs on the main thread, before there is a promise to await.
+test('a crash of Z3 while a check starts is an inconclusive result', async () => {
+  const unhandled = vi.fn();
+  process.on('unhandledRejection', unhandled);
+  control.inject = (_, em) => {
+    control.inject = undefined;
+    const { ccall } = em;
+    em.ccall = (name: string, ...rest: unknown[]) => {
+      if (name !== 'async_Z3_solver_check_assumptions') return ccall(name, ...rest);
+      const reason = 'Cannot enlarge memory arrays';
+      em.onAbort(reason);
+      throw new Error(reason);
+    };
+  };
+  const file = save(light('good', 'result >= 0') + light('later', 'result >= 0'));
+  const report = await verify([file]);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  process.off('unhandledRejection', unhandled);
+  expect(unhandled).not.toHaveBeenCalled();
+  expect(report.verified).toEqual(['later']);
+  expect(report.diagnostics).toMatchObject([{ message: expect.stringContaining('The solver ran out of memory') }]);
+});
+
 test('a caller of the inconclusive function is not verified', async () => {
   const caller = `/** @returns {float64}
  * @ensures result <= 0.8 */

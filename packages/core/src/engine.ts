@@ -75,9 +75,13 @@ export function getContext() {
         };
     // Without memory the answer is unknown, and only the error tells why.
     const { solver_check_assumptions: solverCheck } = Z3;
-    Z3.solver_check_assumptions = async (c, ...rest) => {
-      const answer = await solverCheck(c, ...rest);
-      check(c, Z3_error_code.Z3_MEMOUT_FAIL);
+    Z3.solver_check_assumptions = (c, ...rest) => {
+      const answer = solverCheck(c, ...rest).then((result) => {
+        check(c, Z3_error_code.Z3_MEMOUT_FAIL);
+        return result;
+      });
+      // After a crash the bindings throw without waiting for this promise.
+      answer.catch(() => {});
       return answer;
     };
     // Z3 can crash instead, when one allocation passes the end of the heap below
@@ -93,6 +97,17 @@ export function getContext() {
       em.async_cancel(error);
     };
     em.onAbort = crash;
+    // A check starts on the main thread. A crash there throws before the caller
+    // has the promise that is rejected, so report it through the promise only.
+    const { async_call: start } = em;
+    em.async_call = (call: (...args: unknown[]) => void, ...args: unknown[]) =>
+      start(() => {
+        try {
+          call(...args);
+        } catch (error) {
+          em.async_cancel(error);
+        }
+      });
     const { loadWasmModuleToWorker: load } = em.PThread;
     em.PThread.loadWasmModuleToWorker = (worker: Worker) => {
       const loaded = load(worker);
