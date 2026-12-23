@@ -72,6 +72,8 @@ On some functions. RattleScript handles a subset of JavaScript and rejects the r
 
 As one data point, 515 of 3,909 eligible declarations in Three.js verify (13.2%), including 369 of 556 in its math code (66.4%). Those contracts were written for this project on a fork, not inferred by RattleScript, and many of them restate the formula. No fix has been accepted upstream. The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 
+Code that was not prepared for RattleScript does much worse. In [five open-source TypeScript projects](case-studies/open-source.md), none of 50 small functions verified in its original file.
+
 ## Why not Dafny?
 
 If you can write the code in a language designed for verification, consider [Dafny](https://dafny.org/). It is mature, much more expressive, and can compile to JavaScript.
