@@ -2095,7 +2095,7 @@ class Execution {
           const advice = q.message.includes(inferredInteger)
             ? ''
             : limit === 'resources'
-              ? '. The solver reached its resource limit, so a rerun gives the same answer. Tighter bounds may help'
+              ? '. The solver reached its resource limit. Tighter bounds may help. A rerun is unlikely to'
               : limit === 'time'
                 ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
                 : '. The solver gave up. Tighter bounds may help';

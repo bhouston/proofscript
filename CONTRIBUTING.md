@@ -72,7 +72,7 @@ pnpm check:core
 
 Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
-Solver budgets count Z3's steps, so a busy machine does not change a verdict. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/core/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite, `pnpm check:core` and `pnpm check:three`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
+Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/core/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite, `pnpm check:core` and `pnpm check:three`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
 
 What to test depends on the change:
 

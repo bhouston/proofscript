@@ -65,6 +65,21 @@ Each call rereads the sources and contract packs, checks types and rebuilds the 
 
 The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count.
 
+## Limit the solver
+
+Every solver attempt has two limits. Reaching either one can make a check inconclusive, never verified, and the diagnostic says which one it was.
+
+| Option               | Default    | Unit                    | Depends on the machine |
+| -------------------- | ---------- | ----------------------- | ---------------------- |
+| `queryResourceLimit` | 10,000,000 | Z3 resource units       | No                     |
+| `queryTimeoutMs`     | 60,000     | Wall-clock milliseconds | Yes                    |
+
+Use `queryResourceLimit` to give a hard query more work, or to fail faster. It applies to the main attempt at each query. Sampling and retries have fixed limits. Z3 counts a resource unit for each internal step, so the limit does not depend on processor speed or on what else is running. It is not a perfect repeat: the count for the same query can differ by some tens of percent between runs, because Z3's search depends on when Node.js frees unused terms. A query that needs nearly the whole limit can therefore end differently. Checks running at the same time in one process also share the counter. Another Z3 version can count differently.
+
+`queryTimeoutMs` applies to every attempt and stops a solver that hangs. A low value makes the result depend on the machine.
+
+`onQuery` and `rts check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
+
 ## Inspect proof evidence and restrict trusted packs
 
 ```sh

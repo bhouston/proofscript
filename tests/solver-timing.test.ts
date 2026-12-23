@@ -66,7 +66,7 @@ test('a resource limit stops the same query at the same step whatever ran before
   const first = await trace({ queryResourceLimit: 200000 });
   expect(first.report.verified).toEqual([]);
   expect(first.report.diagnostics.map((d) => d.message)).toEqual([
-    'Inconclusive solver result for Postcondition failed. The solver reached its resource limit, so a rerun gives the same answer. Tighter bounds may help',
+    'Inconclusive solver result for Postcondition failed. The solver reached its resource limit. Tighter bounds may help. A rerun is unlikely to',
   ]);
   expect(first.main).toMatchObject({ outcome: 'unknown', resourceLimit: 200000, resources: 200000 });
   // The context counts every query, but each check has its own limit.
