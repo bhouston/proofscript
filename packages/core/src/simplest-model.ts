@@ -42,7 +42,7 @@ export async function simplestModel(inputs: FP[], start: FP[], probe: Probe) {
     if (!found) return outcome;
     model?.release();
     model = found;
-    values = inputs.map((x) => found.eval(x, true));
+    values = inputs.map((x) => found.eval(x, true) as FP);
     return outcome;
   };
   const all = (level: (x: FP) => Bool) => attempt(inputs.map(level));

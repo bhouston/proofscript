@@ -1930,13 +1930,14 @@ class Execution {
     );
   }
 
-  private specialHint(special: Special, model: Model, clause: Query['clause']) {
+  private specialHint(special: Special, model: Model | undefined, clause: Query['clause']) {
     const nan = special === 'NaN or infinite';
     // Would the clause hold here with the other kind of equality?
     const swaps = (clause?.equalities ?? []).flatMap(({ op, left, right, test }): [Bool, Bool][] =>
       op === (nan ? '===' : 'is') ? [[test, fp.compare(nan ? 'is' : '===', left, right)!]] : [],
     );
-    const other = swaps.length > 0 && this.ctx.isTrue(model.eval(this.ctx.substitute(clause!.test, ...swaps), true));
+    const other =
+      model && swaps.length && this.ctx.isTrue(model.eval(this.ctx.substitute(clause!.test, ...swaps), true));
     const advice = nan
       ? other
         ? 'NaN === NaN is false, so compare with Object.is if NaN is intended, or require finite inputs'
@@ -2264,7 +2265,7 @@ class Execution {
           let values: FP[];
           try {
             shown = describe(found);
-            values = inputs.map((x) => found.eval(x, true));
+            values = inputs.map((x) => found.eval(x, true) as FP);
           } finally {
             found.release();
           }
@@ -2306,7 +2307,7 @@ class Execution {
               return {
                 ...(model ? describe(model) : shown),
                 ...(irrelevant.length ? { irrelevant } : {}),
-                ...(special && model ? { hint: this.specialHint(special, model, q.clause) } : {}),
+                ...(special ? { hint: this.specialHint(special, model, q.clause) } : {}),
               };
             } finally {
               model?.release();
