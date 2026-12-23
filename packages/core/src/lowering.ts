@@ -182,8 +182,15 @@ export class Lowering {
   constructor(
     signature: Signature,
     environment: Environment,
-    readonly expression: (node: ts.Expression, scope: Scope, mode: Mode, use?: Use) => Typed,
-    readonly statement: (node: ts.Statement, scope: Scope) => Stmt[],
+    // The dispatchers in frontend.ts, which import every feature.
+    private readonly lowerExpression: (
+      lowering: Lowering,
+      node: ts.Expression,
+      scope: Scope,
+      mode: Mode,
+      use: Use,
+    ) => Typed,
+    private readonly lowerStatement: (lowering: Lowering, node: ts.Statement, scope: Scope) => Stmt[],
   ) {
     ({
       signatures: this.signatures,
@@ -316,6 +323,14 @@ export class Lowering {
   write(stmt: Stmt, type: ts.TypeNode | undefined, name: string, at: ts.Node): Stmt[] {
     const check = this.obligation(type, name, at);
     return check ? [stmt, { kind: 'assert', loc: location(at), ...check }] : [stmt];
+  }
+
+  expression(node: ts.Expression, scope: Scope, mode: Mode, use: Use = {}): Typed {
+    return this.lowerExpression(this, node, scope, mode, use);
+  }
+
+  statement(node: ts.Statement, scope: Scope): Stmt[] {
+    return this.lowerStatement(this, node, scope);
   }
 
   expected(node: ts.Expression, scope: Scope, mode: Mode, sort: Sort): Expr {

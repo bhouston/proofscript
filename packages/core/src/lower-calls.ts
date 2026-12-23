@@ -155,15 +155,10 @@ export function call(lowering: Lowering, node: ts.CallExpression, scope: Scope, 
   const { checker, declaration, fn, mutable } = lowering;
   const loc = location(node);
   const op = marker(checker, node);
-  if (op && errorChecks.includes(op)) {
-    return errorBudget(lowering, node, op, scope, mode);
-  }
-  if (op === 'forall' || op === 'exists') {
-    return quantifier(lowering, node, op, scope, mode);
-  }
-  if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0]) {
+  if (op && errorChecks.includes(op)) return errorBudget(lowering, node, op, scope, mode);
+  if (op === 'forall' || op === 'exists') return quantifier(lowering, node, op, scope, mode);
+  if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0])
     return increase(lowering, node, scope, mode);
-  }
   const target = lowering.signatureOf(node.expression);
   if (!target) return fail(node, 'Only direct calls to verified functions are supported');
   if (target.fn.lemma) {
