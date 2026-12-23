@@ -1,4 +1,5 @@
-import { confusedLimit, contractEdits, limitName } from './contract-expression.js';
+import { confusedLimit, contractEdits } from './contract-expression.js';
+import { ownLimit } from './module-writes.js';
 import ts from 'typescript';
 import type { Diagnostic } from './ir.js';
 
@@ -32,6 +33,8 @@ export function proofOnly(node: ts.Node): boolean {
 export interface Parsed {
   imports?: string[];
   isolatedTags?: Map<string, ts.JSDocTag[]>;
+  /** Functions that the contracts of files read outside the program call by name. */
+  dependencyCalls?: string[];
   bind(file: ts.SourceFile): void;
   text: string;
   original(d: Diagnostic): Diagnostic;
@@ -94,12 +97,6 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   );
   for (let i = 0; i < tokens.length; i++) {
     const first = tokens[i]!;
-    if (
-      limitName.test(first.text) &&
-      ['(', ',', 'const', 'let'].includes(tokens[i - 1]?.text) &&
-      [':', '='].includes(tokens[i + 1]?.text)
-    )
-      return error(first.start, confusedLimit(first.text));
     if (first.text === 'type' && tokens[i + 2]?.text === '=' && tokens[i + 4]?.text === 'where') {
       const name = tokens[i + 1].text;
       const predicate = tokens[i + 5];
@@ -256,7 +253,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     '\nimport { type int, type float64, type float32, type IncreasingBigInt, type GrowingStep, forall, exists, ' +
     [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') +
     " } from '@rattlescript/core';\n";
-  const generated = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
+  const generated = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
   const imports: string[] = [];
   for (const node of generated.statements) {
     if (!ts.isImportDeclaration(node) || node.getStart(generated) >= end) continue;
@@ -265,7 +262,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       return error(0, 'Expected a relative .rts proof import');
     imports.push(specifier.text);
   }
-  return {
+  const parsed: Parsed = {
     imports,
     text,
     bind(source) {
@@ -298,4 +295,9 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       return { ...d, file };
     },
   };
+  // Clauses no longer mention the limits here, so look for them in the input.
+  const limit = ownLimit(generated, input);
+  if (!limit) return parsed;
+  const { line, character } = generated.getLineAndCharacterOfPosition(limit.getStart());
+  return parsed.original({ file, line: line + 1, column: character + 1, message: confusedLimit(limit.text) });
 }

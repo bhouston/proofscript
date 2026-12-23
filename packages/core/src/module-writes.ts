@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 
@@ -30,8 +31,8 @@ const intrinsics = new Set(
   ).split(' '),
 );
 
-// A name introduced for code: a variable, parameter, import, function or
-// class. Property names and labels introduce none.
+// A name introduced for code: a variable, parameter, import, function, class,
+// enum or namespace. Property names, labels and types introduce none.
 function bindingName(node: ts.Identifier) {
   const parent = node.parent;
   return (
@@ -41,6 +42,9 @@ function bindingName(node: ts.Identifier) {
       ts.isFunctionDeclaration(parent) ||
       ts.isFunctionExpression(parent) ||
       ts.isClassLike(parent) ||
+      ts.isEnumDeclaration(parent) ||
+      ts.isModuleDeclaration(parent) ||
+      ts.isImportEqualsDeclaration(parent) ||
       ts.isImportClause(parent) ||
       ts.isNamespaceImport(parent) ||
       ts.isImportSpecifier(parent)) &&
@@ -153,10 +157,10 @@ function dataDescriptor(node: ts.Expression | undefined) {
 // Contract functions that projections expand by name.
 const contractFunctions = new Set(['old', 'implies', ...errorChecks]);
 
-export const confused = (name: string) => `The name ${name} would be confused with the contract function ${name}`;
+const confused = (name: string) => `The name ${name} would be confused with the contract function ${name}`;
 
 /** A top-level function, variable or import that a contract would mistake for its own function. */
-export function contractName(file: ts.SourceFile, names: ReadonlySet<string> = contractFunctions) {
+function contractName(file: ts.SourceFile) {
   for (const node of file.statements) {
     const declared: (ts.Node | undefined)[] = ts.isVariableStatement(node)
       ? node.declarationList.declarations.map((d) => d.name)
@@ -165,8 +169,105 @@ export function contractName(file: ts.SourceFile, names: ReadonlySet<string> = c
         : ts.isImportDeclaration(node) && (node.moduleSpecifier as ts.StringLiteral).text !== '@rattlescript/core'
           ? [node.importClause?.name, ...importNames(node)]
           : [];
-    for (const name of declared) if (name && ts.isIdentifier(name) && names.has(name.text)) return name.text;
+    for (const name of declared)
+      if (name && ts.isIdentifier(name) && contractFunctions.has(name.text)) return name.text;
   }
+}
+
+/**
+ * A binding in any scope, or a property of the global object, that has the name of a contract limit, in a file whose contracts may use limits.
+ * Limits are replaced by name, so a contract would read the user's own `Int32` as the limit.
+ */
+export function ownLimit(file: ts.SourceFile, text = file.text): ts.Identifier | undefined {
+  if (!text.includes('_VALUE')) return;
+  const visit = (node: ts.Node): ts.Identifier | undefined =>
+    ts.isIdentifier(node) && limitName.test(node.text) && (bindingName(node) || globalMember(node))
+      ? node
+      : ts.forEachChild(node, visit);
+  return visit(file);
+}
+
+// Another way to write a global that a contract would read by its bare name.
+const globalObjects = new Set(['globalThis', 'window', 'self', 'global']);
+function globalMember(node: ts.Identifier) {
+  const { parent } = node;
+  return (
+    ts.isPropertyAccessExpression(parent) &&
+    parent.name === node &&
+    ts.isIdentifier(parent.expression) &&
+    globalObjects.has(parent.expression.text)
+  );
+}
+
+// An import that keeps the name which this package gives to a contract function.
+function coreImport(node: ts.Node) {
+  const parent = node.parent;
+  if (!ts.isImportSpecifier(parent) || parent.propertyName) return false;
+  const { moduleSpecifier } = parent.parent.parent.parent as ts.ImportDeclaration;
+  return ts.isStringLiteral(moduleSpecifier) && moduleSpecifier.text === '@rattlescript/core';
+}
+
+/**
+ * The functions that the contracts of a file call by their bare name. The checker resolves the calls in a
+ * contract on a top-level function, except for `implies`. Isolated and class contracts read every call by name.
+ */
+export function contractCalls(file: ts.SourceFile, isolated: boolean) {
+  const calls: { name: string; tag: ts.JSDocTag; host: ts.Node }[] = [];
+  for (const statement of file.statements) {
+    const members = ts.isClassDeclaration(statement) ? statement.members : [];
+    for (const host of [statement, ...members])
+      for (const tag of ts.getJSDocTags(host)) {
+        if (!['requires', 'ensures', 'invariant', 'decreases'].includes(tag.tagName.text)) continue;
+        const text = file.text.slice(tag.tagName.end, tag.end);
+        for (const [name] of text.matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*(?=\s*\()/g))
+          if (isolated || ts.isClassDeclaration(statement) || name === 'implies') calls.push({ name, tag, host });
+      }
+  }
+  return calls;
+}
+
+export const ownCall = (name: string) =>
+  `Contracts cannot call ${name}, because the program declares or imports a value with that name`;
+
+/**
+ * A contract call whose name is bound at the top level or by a parameter. No contract in JavaScript or
+ * TypeScript can call the program's own functions, so the call would be read as a contract function.
+ */
+export function ownFunction(file: ts.SourceFile, isolated: boolean) {
+  const calls = contractCalls(file, isolated);
+  if (!calls.length) return;
+  function collect(names: Set<string>, node: ts.Node, nested = false) {
+    if (ts.isIdentifier(node) && (globalMember(node) || (!nested && bindingName(node) && !coreImport(node))))
+      names.add(node.text);
+    const scope = ts.isFunctionLike(node) || ts.isClassLike(node);
+    // A truthy result would stop the walk at the first child.
+    ts.forEachChild(node, (child) => void collect(names, child, nested || (scope && child !== node.name)));
+    return names;
+  }
+  const module = collect(new Set(), file);
+  return calls.find(({ name, host }) => {
+    if (module.has(name)) return true;
+    const fn = ts.isVariableStatement(host) ? host.declarationList.declarations[0]?.initializer : host;
+    return !!fn && ts.isFunctionLike(fn) && fn.parameters.some((p) => collect(new Set(), p).has(name));
+  });
+}
+
+/** Values that a file declares for every other file. */
+export function globalValues(file: ts.SourceFile): ts.Identifier[] {
+  const found: ts.Identifier[] = [];
+  const add = (name: ts.Node | undefined) => {
+    if (name && ts.isIdentifier(name) && bindingName(name)) found.push(name);
+  };
+  const scan = (statements: readonly ts.Statement[], global: boolean) => {
+    for (const node of statements) {
+      if (ts.isModuleDeclaration(node) && node.flags & ts.NodeFlags.GlobalAugmentation && node.body)
+        scan((node.body as ts.ModuleBlock).statements, true);
+      else if (global && ts.isVariableStatement(node)) for (const d of node.declarationList.declarations) add(d.name);
+      else if (global) add((node as ts.DeclarationStatement).name);
+    }
+  };
+  scan(file.statements, !ts.isExternalModule(file));
+  return found;
 }
 
 function importNames(node: ts.ImportDeclaration) {
@@ -477,6 +578,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   const taken = contractName(file);
   if (taken) throw new Error(confused(taken));
+  const limit = ownLimit(file);
+  if (limit) throw new Error(confusedLimit(limit.text));
+  const call = ownFunction(file, false);
+  if (call) throw new Error(ownCall(call.name));
   visit(file);
   cache.set(file, writes);
   return writes;

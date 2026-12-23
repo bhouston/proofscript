@@ -20,7 +20,7 @@ import {
   namedType,
   type ClassRef,
 } from './methods.js';
-import { mayWrite, moduleWrites } from './module-writes.js';
+import { contractCalls, mayWrite, moduleWrites } from './module-writes.js';
 import { mutationSource, type Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -839,5 +839,6 @@ function project(
     return d;
   }
   if ('message' in parsed) return original(parsed);
-  return { ...parsed, isolatedTags, original: (d) => original(parsed.original(d)) };
+  const dependencyCalls = [...methods.sources()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));
+  return { ...parsed, isolatedTags, dependencyCalls, original: (d) => original(parsed.original(d)) };
 }
