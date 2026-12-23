@@ -778,7 +778,9 @@ async function analyze(
   if (pass && !classes)
     pass.declarations = program
       .getSourceFiles()
-      .filter((source) => source.isDeclarationFile && !platformFile(source))
+      .filter(
+        (source) => source.isDeclarationFile && !platformFile(source) && !bundled.includes(resolve(source.fileName)),
+      )
       .map((source) => source.fileName);
   const trustedIndex = (assumptions || evidence) && declarationIndex(declarations);
   const implementation = (source: ts.SourceFile) =>
