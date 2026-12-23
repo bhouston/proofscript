@@ -135,3 +135,11 @@ test.each([
   if (message === 'NonNegativeInteger domain') source = source.replace('return n +', 'return 0 - n +');
   expect((await check(source)).diagnostics[0]?.message).toContain(message);
 });
+
+test('rejects a trailing semicolon in an integer contract', async () => {
+  for (const [from, to] of [
+    ['result >= n', 'result >= n;'],
+    ['n, 100)', 'n, 100);'],
+  ] as const)
+    expect((await check(fixture.replace(from, to))).diagnostics[0]?.message).toContain('single integer contract');
+});

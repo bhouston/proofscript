@@ -1,7 +1,6 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
-import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
-import { singleExpression } from './contract-expression.js';
+import { clauseExpression } from './contract-expression.js';
 import { rejectNumericProjection, type Methods } from './methods.js';
 import type { Piece } from './mutation.js';
 import type { Diagnostic } from './ir.js';
@@ -9,22 +8,8 @@ import type { Diagnostic } from './ir.js';
 type Value = { code: string; fixed?: number; cells?: string[] };
 type Frame = Map<string, Value>;
 
-function parse(tag: ts.JSDocTag) {
-  const text = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
-  const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
-  if (!singleExpression(text) || text.includes('$') || !/^\s+/.test(raw) || !raw.trimStart().startsWith(text))
-    throw new Error('Expected a buffer contract expression');
-  const file = ts.createSourceFile('buffer.js', '(' + expandLimits(text) + ')', ts.ScriptTarget.ES2022, true);
-  const line = file.statements[0];
-  if (
-    (file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length ||
-    !line ||
-    !ts.isExpressionStatement(line) ||
-    !ts.isParenthesizedExpression(line.expression)
-  )
-    throw new Error('Invalid buffer contract');
-  return line.expression.expression;
-}
+const parse = (tag: ts.JSDocTag) =>
+  clauseExpression(tag, 'Expected a buffer contract expression', 'Invalid buffer contract').expression;
 
 const fail = (why: string): never => {
   throw new Error(why);
