@@ -4,12 +4,15 @@ import type { Solver } from 'z3-solver';
 // speed or load of the machine. Checking other files first in the same process
 // renumbers terms and can change a count by some tens of percent, so leave at
 // least that much headroom. The limits were calibrated for z3-solver 5.5.0 on
-// the test suite, `pnpm check:core` and `pnpm check:three`, where the largest
-// proof takes about 7.7 million steps. Recalibrate them from
+// the test suite, `pnpm check:core` and `pnpm check:three`. The largest proofs
+// take about 6 million steps, or 7.7 million in isolated mode. Much higher
+// limits delay the retries, which often answer sooner. Recalibrate from
 // `rts check --trace-solver` when upgrading it.
 export const resourceLimits = {
   /** The main query, unless Options.queryResourceLimit replaces it. */
-  query: 15_000_000,
+  query: 8_000_000,
+  /** The main query in isolated mode, where aliasing makes binary64 proofs longer. */
+  isolated: 12_000_000,
   /** The last retry, which can still prove the goal. */
   retry: 5_000_000,
   /** A retry that can only find a counterexample. */

@@ -1908,8 +1908,8 @@ class Execution {
     let retry: typeof solver | undefined;
     let witness: Model | undefined;
     try {
-      const { queryResourceLimit: budget = resourceLimits.query, queryTimeoutMs: timeoutMs = defaultTimeoutMs } =
-        this.options;
+      const { isolated, queryTimeoutMs: timeoutMs = defaultTimeoutMs } = this.options;
+      const budget = this.options.queryResourceLimit ?? resourceLimits[isolated ? 'isolated' : 'query'];
       limitSolver(solver, budget, timeoutMs);
       let goal = 0;
       const record = async (q: Query) =>

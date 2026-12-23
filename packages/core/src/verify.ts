@@ -179,9 +179,9 @@ function contractSummary(signature: Signature, parsed: Parsed | undefined, name:
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
   /**
-   * Limit per main solver query in Z3 resource units. Defaults to 15000000. It counts solver steps, not time, so
-   * the same run in a new process always gives the same answer. Earlier checks in the process and other Z3 versions
-   * can change the count.
+   * Limit per main solver query in Z3 resource units. Defaults to 8000000, or 12000000 in isolated mode. It counts
+   * solver steps, not time, so the same run in a new process always stops at the same point. Earlier checks in the
+   * process and other Z3 versions can change the count.
    */
   queryResourceLimit?: number;
   /**

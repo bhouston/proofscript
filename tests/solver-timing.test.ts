@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
+import type { Solver } from 'z3-solver';
 import { getContext } from '../packages/core/src/engine.js';
 import { limitSolver, resourceCount } from '../packages/core/src/solver-limits.js';
 import { createVerificationSession, verify, type Options, type QueryTiming } from '../packages/core/src/verify.js';
@@ -75,7 +76,7 @@ test('explicit solver limits apply to main queries and invalidate session reuse'
     const result = await session.verify(paths, { ...options, onQuery: (e) => events.push(e) });
     expect(result.diagnostics).toEqual([]);
     expect(result.reused).toBe(0);
-    const { queryTimeoutMs: timeoutMs = 60000, queryResourceLimit: resourceLimit = 15000000 } = options as Options;
+    const { queryTimeoutMs: timeoutMs = 60000, queryResourceLimit: resourceLimit = 8000000 } = options as Options;
     expect(events).toContainEqual(expect.objectContaining({ strategy: 'solver', timeoutMs, resourceLimit }));
   }
   for (const name of ['queryTimeoutMs', 'queryResourceLimit'])
@@ -126,8 +127,12 @@ export function f(a, b, c, d) { return Math.sqrt(a * a + b * b + c * c + d * d);
   );
   const ctx = await getContext();
   const set = ctx.Solver.prototype.set;
-  const spy = vi.spyOn(ctx.Solver.prototype, 'set').mockImplementation(function (this: any, key: any, value: any) {
-    return set.call(this, key, key === 'rlimit' ? 1 : value);
+  const spy = vi.spyOn(ctx.Solver.prototype, 'set').mockImplementation(function (
+    this: Solver,
+    key: unknown,
+    value?: unknown,
+  ) {
+    return Reflect.apply(set, this, [key, key === 'rlimit' ? 1 : value]);
   });
   try {
     const report = await verify([file], { isolated: true });

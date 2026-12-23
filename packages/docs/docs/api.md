@@ -75,10 +75,10 @@ The report includes the usual `verified` names and `diagnostics`. The `checked` 
 
 Every solver attempt has two limits. Reaching either one can make a check inconclusive, never verified, and the diagnostic says which one it was.
 
-| Option               | Default    | Unit                    | Depends on the machine |
-| -------------------- | ---------- | ----------------------- | ---------------------- |
-| `queryResourceLimit` | 15,000,000 | Z3 resource units       | No                     |
-| `queryTimeoutMs`     | 60,000     | Wall-clock milliseconds | Yes                    |
+| Option               | Default                                   | Unit                    | Depends on the machine |
+| -------------------- | ----------------------------------------- | ----------------------- | ---------------------- |
+| `queryResourceLimit` | 8,000,000, or 12,000,000 in isolated mode | Z3 resource units       | No                     |
+| `queryTimeoutMs`     | 60,000                                    | Wall-clock milliseconds | Yes                    |
 
 Use `queryResourceLimit` to give a hard query more work, or to fail faster. It applies to the main attempt at each query. Sampling and retries have fixed limits. Z3 counts a resource unit for each internal step, so checking the same files with the same options in a new process stops at the same point, however fast or busy the machine is. The count for a query can change if other files are checked first in the same process, if several checks run at the same time in one process, or with another Z3 version.
 
