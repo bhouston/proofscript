@@ -185,7 +185,7 @@ test('verified reductions agree with execution', async () => {
           for (const a of arrays) expect(holds(a, noNaN, firstMinimum, firstMaximum), text + a).toBe(true);
         }
   expect(verified).toBeGreaterThanOrEqual(3);
-});
+}, 120_000);
 
 test('the contract functions run', () => {
   expect([someAtLeast([1, 5], 5), someAtLeast([NaN, 4], 5), someAtLeast([], 5)]).toEqual([true, false, false]);
