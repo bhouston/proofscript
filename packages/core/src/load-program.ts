@@ -32,6 +32,7 @@ import {
   untrustedStatements,
   type Untrusted,
 } from './untrusted.js';
+import { foreignInstance, sourceProgram } from './class-types.js';
 import type { Diagnostic } from './ir.js';
 import type { Options } from './verify.js';
 
@@ -44,6 +45,8 @@ export interface ClassInputs {
   globals: readonly ts.Identifier[];
   /** The classes of each file that no proof may rely on. */
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
+  /** What {@link foreignInstance} finds in the source of a file. */
+  foreign: (path: string) => Diagnostic | undefined;
 }
 
 /** What a caller of {@link loadProgram} needs besides the program itself. */
@@ -155,7 +158,21 @@ function rewriteProgram(
   // Files that exist only in memory.
   const virtual = (path: string) => native.has(resolve(path)) || !!classes?.generated.has(resolve(path));
   host.fileExists = (path) => virtual(path) || ts.sys.fileExists(resolve(path));
-  const read = host.getSourceFile.bind(host);
+  const parse = host.getSourceFile.bind(host);
+  const parsedFiles = new Map<string, ts.SourceFile | undefined>();
+  const read: typeof parse = (path, ...format) => {
+    path = resolve(path);
+    if (!parsedFiles.has(path)) parsedFiles.set(path, parse(path, ...format));
+    return parsedFiles.get(path);
+  };
+  const sourceHost = { ...host, getSourceFile: read };
+  let written: ts.Program | undefined;
+  const foreign = (path: string, source: ts.SourceFile) => {
+    if (classes) return classes.foreign(path);
+    if (!source.statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node))) return;
+    written ??= sourceProgram(inputs.files, options, sourceHost);
+    return foreignInstance(written, written.getSourceFile(path)!);
+  };
   // TypeScript's own library, read before the packs because they add to it.
   const libraryFiles = new Map<string, ts.SourceFile | undefined>();
   let declared: ReturnType<typeof libraryMembers> | undefined;
@@ -227,6 +244,7 @@ function rewriteProgram(
         classes?.distrusted.get(path) ?? (untrusted && new Set(untrusted.keys())),
         methodSources,
       );
+      if (config.isolated && annotated && !('message' in annotated)) annotated = foreign(path, original) ?? annotated;
       if (untrusted?.size) {
         const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));
         const problems = uncheckedFile(original) < 0 ? checked.map((u) => u.problem) : [fileSuppression(original)];
