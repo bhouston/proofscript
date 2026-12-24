@@ -1646,6 +1646,13 @@ test('a value that is there is not undefined', async () => {
   const contract = '@ensures this.x === 1\n@ensures this.y === ';
   expect(await check(point(contract + '2', body), 'Point.change')).toBeUndefined();
   expect(await check(point(contract + '3', body), 'Point.change')).toMatchObject({ message: 'Postcondition failed' });
+  const missing = point('@ensures this.x === 1', 'this.x = a === undefined ? 2 : 1; return this;');
+  expect(await check(missing, 'Point.change')).toBeUndefined();
+});
+
+test('an invariant belongs to a class', async () => {
+  const method = point('@invariant this.x > 0\n@ensures true', 'return this;');
+  await expect(check(method, 'Point.change')).rejects.toThrow('@invariant is unsupported here');
 });
 
 test('a local follows the object that it is given', async () => {
@@ -2293,6 +2300,8 @@ function again(v) { return again(v); }
 function two(v) { if (v > 0) return v; return 0; }
 /** @param {number} v */
 function untyped(v) { return v; }
+/** @param {number} v @param {number} [by=2] @returns {number} */
+function times(v, by = 2) { return v * by; }
 /** @param {number} v @returns {number} */
 function receiver(v) { return this.x; }
 `;
@@ -2311,6 +2320,7 @@ function receiver(v) { return this.x; }
     ['a numeric type', '@ensures result', 'return next(254) === 255;'],
     ['an object', '@ensures result', 'this.x = 1; a.x = 2; return width(a) === 2;'],
     ['no result type', '@ensures result', 'return untyped(1) > 0;'],
+    ['a default', '@ensures result', 'return times(3) === 6 && times(3, 1) === 3;'],
   ])('verifies: %s', async (_, rule, body) => {
     expect(await check(source(rule, body), 'Point.change')).toBeUndefined();
   });
