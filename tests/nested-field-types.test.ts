@@ -559,3 +559,84 @@ test.each(['{ value() {} }', 'd'])('does not check a field that a descriptor hid
   const more = `const d = {};\nclass G { constructor() { Object.defineProperty(this, 'x', ${descriptor}); } }\n`;
   expect(await check(quick(code) + more)).toMatchObject({ verified: ['A.m'], messages: [] });
 });
+
+const literal = '{ v: 1, get() { return 3; } }';
+const holder = (value: string, members = '', more = '') => `export class One {
+  constructor() { /** @type {number} */ this.v = 1; }
+  get() { return 1; }
+  get w() { return this.v; }
+}
+export class Two extends One {}
+export class Other {
+  constructor() { /** @type {number} */ this.v = 1; }
+  get() { return 3; }
+}
+export class H {
+  constructor(v) {
+    this.o = ${literal};
+    /** @type {One} */
+    this.one = ${value};
+  }
+  ${members}
+  /** @returns {number}
+   * @ensures result === 1 */
+  read() { return this.one.get(); }
+}
+${more}
+`;
+const typedH = '/** @param {H} h */\n';
+
+test.each([
+  ['literal', holder(literal), literal],
+  ['data where the class has a getter', holder('{ v: 1, w: 3 }'), '{ v: 1, w: 3 }'],
+  ['other class of the same shape', holder('new Other()'), 'new Other()'],
+  ['built-in object', holder('new Map()'), 'new Map()'],
+  ['string', holder("'a'"), "'a'"],
+  ['cast to any', holder(`/** @type {any} */ (${literal})`), `(${literal})`],
+  ['one arm', holder(`v ? new One() : ${literal}`), `v ? new One() : ${literal}`],
+  ['local', holder('o', '', `const o = ${literal};`), 'o'],
+  ['reassigned local', holder('o', '', `let o = null;\no = ${literal};`), 'o'],
+  ['another field', holder('this.o'), 'this.o'],
+  ['another method', holder('new One()', `set() { this.one = ${literal}; }`), literal],
+  ['a function', holder('new One()', '', `${typedH}export function f(h) { h.one = ${literal}; }`), literal],
+  [
+    'Object.assign',
+    holder('new One()', '', `${typedH}export function f(h) { Object.assign(h, { one: ${literal} }); }`),
+    literal,
+  ],
+])('rejects an object that is no instance of the declared class: %s', async (_, code, value) => {
+  expect(await check(code)).toEqual({
+    verified: [],
+    messages: [
+      `Field one is declared as One but holds ${value}, which is not an instance of that class. Store an instance of it`,
+    ],
+  });
+});
+
+test.each([literal, 'new Other()'])('rejects %s stored through an unknown object', async (value) => {
+  const code = holder('new One()', '', `export function f(h) { h.one = ${value}; }`);
+  expect(await check(code)).toEqual({
+    verified: [],
+    messages: [
+      expect.stringMatching(/is not an instance of that class\. The assignment to h\.one in line \d+ may reach/),
+    ],
+  });
+});
+
+test.each([
+  ['instance', holder('new One()')],
+  ['instance of a derived class', holder('new Two()')],
+  ['null first', holder('null', 'set() { this.one = new One(); }')],
+  ['declared parameter', holder('new One()', '\n/** @param {One} o */\nset(o) { this.one = o; }')],
+  ['untyped parameter', holder('v')],
+  ['literal in another object', holder('new One()', `copy() { const data = {}; data.one = ${literal}; return data; }`)],
+  [
+    'array for export',
+    holder(
+      'new One()',
+      'copy(data) { data.one = this.list(); }\n/** @returns {Array<number>} */\nlist() { return [1]; }',
+    ),
+  ],
+])('accepts an object that may be an instance of the declared class: %s', async (_, code) => {
+  expect(await check(code)).toEqual({ verified: ['H.read'], messages: [] });
+});
