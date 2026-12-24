@@ -19,7 +19,7 @@ export const viewRelations = [
   'writesRow',
   'unchangedRange',
 ];
-/** A clause that only this module can lower. `denseArray` has a `disjointStorage` too. */
+/** A clause that only this module can lower. */
 export const viewClause = /\b(?:float64View|disjointFloat64|stridedFloat64)\s*\(/;
 
 /** What the engine keeps of each view, as fields of the view. An element is a field with an index. */

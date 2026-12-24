@@ -4,22 +4,12 @@ import type { MethodSources } from './method-source.js';
 import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
-import { guardedArraySource } from './array-stability.js';
 import { accessorParameters } from './accessors.js';
 import { stringDefault, isStringType, literalUnion } from './string-tokens.js';
 import ts from 'typescript';
 import { viewClause } from './lower-views.js';
-import {
-  rejectNumericProjection,
-  Methods,
-  scalarDefault,
-  hasMethodCall,
-  stable,
-  namedType,
-  type ClassRef,
-  hasContractTag,
-} from './methods.js';
-import { bindingName, contractCalls, mayWrite, moduleWrites } from './module-writes.js';
+import { Methods, scalarDefault, hasMethodCall, stable, namedType, type ClassRef, hasContractTag } from './methods.js';
+import { bindingName, contractCalls, moduleWrites } from './module-writes.js';
 import { mutationSource, type Piece } from './mutation.js';
 import { failed, type Diagnostic, type ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -49,54 +39,6 @@ function writesField(node: ts.Node): boolean {
   return !!ts.forEachChild(node, writesField);
 }
 
-// The container that each array contract needs.
-const containers = new Map<string, 'Array' | 'typed'>([
-  ['typedView', 'typed'],
-  ['denseArray', 'Array'],
-]);
-
-// The array projection reads fields by their spelling. Every path in the
-// contracts and the body must therefore name plain data.
-function checkPaths(method: ts.MethodDeclaration, owner: ClassRef, tags: readonly ts.JSDocTag[], methods: Methods) {
-  // The fields that lead from the receiver to each name.
-  const paths = new Map<string, string[]>([['this', []]]);
-  // An array contract states that these fields hold a container, whose length is data.
-  const views = new Set<string>();
-  function resolve(node: ts.Expression): string[] | undefined {
-    if (!ts.isPropertyAccessExpression(node)) return paths.get(node.getText());
-    const base = resolve(node.expression);
-    return base && [...base, node.name.text];
-  }
-  function visit(node: ts.Node): void {
-    const expected = ts.isCallExpression(node) && containers.get(node.expression.getText());
-    if (expected) {
-      const path = node.arguments[0] && resolve(node.arguments[0]);
-      if (path?.length === 1) {
-        views.add(path[0]!);
-        methods.checkContainer(owner, path[0]!, expected);
-      }
-    }
-    if (ts.isVariableDeclaration(node) && node.initializer) {
-      const path = resolve(node.initializer);
-      if (path) paths.set(node.name.getText(), path);
-    }
-    const path = ts.isPropertyAccessExpression(node) ? resolve(node) : undefined;
-    if (path) {
-      const called = ts.isCallExpression(node.parent) && node.parent.expression === node;
-      // The projection gives these methods their standard meaning.
-      const name = path.at(-1)!;
-      if (called && ['slice', 'subarray'].includes(name) && mayWrite(moduleWrites(owner.file).properties, name))
-        throw new Error('The array method ' + name + ' may be replaced in this file');
-      const keys = called ? path.slice(0, -1) : path;
-      methods.plain(owner, keys, keys.at(-1) === 'length' && views.has(keys.slice(0, -1).join('.')));
-    } else ts.forEachChild(node, visit);
-  }
-  for (const tag of tags)
-    if (typeof tag.comment === 'string')
-      visit(ts.createSourceFile('contract.js', tag.comment, ts.ScriptTarget.ES2022, true));
-  visit(method.body!);
-}
-
 function methodSource(
   method: ts.MethodDeclaration,
   owner: string,
@@ -114,16 +56,6 @@ function methodSource(
   const name = owner + '$' + method.name.text;
   if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
-  if (
-    tags.some(
-      (t) =>
-        t.tagName.text === 'requires' && typeof t.comment === 'string' && /^(denseArray|typedView)\(/.test(t.comment),
-    )
-  ) {
-    rejectNumericProjection(method);
-    checkPaths(method, { file: source, name: owner }, tags, methods);
-    return guardedArraySource(method, name, tags, methods);
-  }
   const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
   // A literal union or inherited field joins the token model only in a method
   // that names it, so the other methods of its class keep their projection.

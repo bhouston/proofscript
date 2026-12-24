@@ -557,19 +557,19 @@ test('NaN and signed zeros keep binary64 comparison semantics', async () => {
   ).toEqual([]);
 });
 
-// Only the rewriters check a class in the mixed numeric mode.
-test('a setter in the mixed numeric mode writes a field once', async () => {
-  const path = join(dir, 'mixed.js');
+// Only the rewriters check a class in the safe-integer mode.
+test('a setter in the safe-integer mode writes a field once', async () => {
+  const path = join(dir, 'integer.js');
   const run = (body: string, claim: string) => {
     writeFileSync(
       path,
-      `class C {\n  /** @param {number} v\n   * @ensures ${claim} */\n  set x(v) { this.n = v; ${body} }\n}`,
+      `class C {\n  /** @param {number} v\n   * @requires this.version > 0 && this.version < 9\n   * @ensures ${claim} */\n  set x(v) { this.n = v; ${body} }\n}`,
     );
-    return verify([path], { isolated: true, numericMode: 'mixed' });
+    return verify([path], { isolated: true, numericMode: 'safe-integer' });
   };
-  const counted = await run('this.version++;', 'Object.is(this.version, old(this.version) + 1)');
+  const counted = await run('this.version++;', 'this.version === old(this.version) + 1');
   expect(counted).toEqual({ verified: ['C.set.x'], diagnostics: [] });
-  expect((await run('--this.version;', 'Object.is(this.version, old(this.version))')).diagnostics[0]?.message).toBe(
+  expect((await run('--this.version;', 'this.version === old(this.version)')).diagnostics[0]?.message).toBe(
     'Postcondition failed',
   );
   expect((await run('this.n = v;', 'true')).diagnostics[0]?.message).toMatch(

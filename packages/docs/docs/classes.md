@@ -397,36 +397,6 @@ Such a function can use everything else that a checked function can: other preco
 
 Anywhere else in a contract, such as in a class invariant, on a field or on `result`, `uintRange` is an ordinary condition. In TypeScript code, import it from `@rattlescript/core`.
 
-## Guard reads across array effects
-
-In an isolated, no-argument scan, declare ordinary dense receiver arrays with `@requires denseArray(this.items)` or fixed numeric typed views with `@requires typedView(this.values)`. The fields and method bindings must stay stable, with ordinary data properties and standard array methods. In bounds-only checks, elements can be records. For numeric result checks, use elements in the selected numeric domain.
-
-```js
-class List {
-  /** @requires denseArray(this.items)
-   * @ensures validArrayReads()
-   */
-  first() {
-    const saved = this.items;
-    if (saved.length > 0) {
-      this.reset(saved);
-      if (saved.length > 0) {
-        return saved[0];
-      }
-      return 0;
-    }
-    return 0;
-  }
-  reset(alias) {
-    alias.length = 0;
-  }
-}
-```
-
-Every indexed access needs a current bound. Removing the second check makes this example fail. Use block guards with literal indices and terminal returns. For numeric scans, `@ensures result === 7` also checks return values, including under guards like `if (saved[0] === 7)`. Writes invalidate the affected element facts. Truncating to zero invalidates length and element facts. A full `subarray()` shares storage, while a full `slice()` copies it. Distinct receiver fields may share storage unless declared with `@requires disjointStorage(this.a, this.b)` after both inputs.
-
-Synchronous helper bodies are expanded through wrappers. A helper with an empty body preserves facts under static dispatch. Declare replaceable callbacks with `@requires unknownEffects(this.callback)` to forget all array facts, including those reachable via captures. Calls must return normally and retain the declared storage shapes and field bindings. The checker conservatively forgets invalidated facts, so a reported counterexample may require runtime confirmation.
-
 ## Check interleaved views and update ranges
 
 A single view can use `@requires float64View(this.data.array)` with fixed stride, offset, index and length. The checker recognizes a getter that directly returns this view. Verify the selected cells and unchanged neighbors with `old(this.data.array[0])` and other fixed indices.
