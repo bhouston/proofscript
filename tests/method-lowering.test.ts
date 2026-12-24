@@ -1380,6 +1380,50 @@ describe('unrolled loops', () => {
     const failure = await check(point(contract, body + ' return this;'), 'Point.change');
     expect(failure?.message).toBe(message);
   });
+
+  test('decide calls in each iteration without the arithmetic of the calls', async () => {
+    const source = `class Item {
+  constructor() {
+    this.a = 0;
+    this.b = 0;
+  }
+  /** @param {number} x @param {number} y @return {boolean} */
+  below(x, y) {
+    if (this.a * x + this.b * y < 0) return true;
+    return false;
+  }
+}
+class List {
+  constructor() {
+    /** @type {Array<Item>} */
+    this.items = [];
+    this.count = 0;
+  }
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @return {boolean}
+   * @requires this.items.length === 2
+   * @requires Number.isInteger(this.count) && this.count >= 0
+   * @requires this.count <= 2
+   * @ensures result === (this.count > 0 && this.items[0].a * x + this.items[0].b * y < 0 || this.count > 1 && this.items[1].a * x + this.items[1].b * y < 0)
+   */
+  any(x, y) {
+    for (let i = 0; i < this.count; i++) {
+      if (this.items[i].below(x, y)) return true;
+    }
+    return false;
+  }
+}`;
+    const file = ts.createSourceFile('model.js', source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+    let resources = 0;
+    const { diagnostics } = await solve(lowerMethod(file, 'List.any', sources).functions, {
+      isolated: true,
+      onQuery: (query) => (resources += query.resources),
+    });
+    expect(diagnostics).toEqual([]);
+    expect(resources).toBeLessThan(1_000_000);
+  });
 });
 
 describe('arrays of objects', () => {

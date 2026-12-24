@@ -1976,6 +1976,7 @@ class Execution {
     let array: ArrayValue | undefined;
     const loc = call ?? fn.loc;
     const entry = path;
+    const { fresh } = this;
     const postScope = (name: string, value: Term) => {
       const scope = new Map(env).set(name, value);
       if (array) this.arrays.set(name, array);
@@ -2203,8 +2204,11 @@ class Execution {
       });
     }
     // At call sites the symbolic values at loop exits are fresh symbols.
-    // Restrict their use to actual return paths, only if this call ran.
-    if (call) this.queries.push({ assume: entry.implies(path) });
+    // Restrict their use to actual return paths, only if this call ran. Without
+    // such symbols this says nothing new, and Z3 would bit-blast all of it.
+    if (call && this.fresh > fresh) this.queries.push({ assume: entry.implies(path) });
+    // The paths of a caller repeat the comparisons of this body.
+    if (call && this.heap) this.hasExpensiveMath = true;
     this.measures.delete(group);
     return { result, output, array };
   }
