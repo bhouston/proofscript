@@ -149,7 +149,7 @@ JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-type
 
 A plain `number` parameter can now be fractional or NaN. For example, `0 <= x && x <= 1` permits `0.1`, which breaks `(x + 1) - 1 === x`. Use `int` for indices, counters and values whose arithmetic must stay within the safe integer range. Existing integer-only projects can select `--safe-integer` or `{ numericMode: 'safe-integer' }` during migration. Explicit numeric annotations still take precedence.
 
-The selected default applies to imported functions too. All modes emit ordinary JavaScript. Use `bigint` for arbitrary-precision integer arithmetic.
+The selected default applies to imported functions too. With `--isolated`, `--mixed` checks only functions, and reports each class with contracts as unsupported. All modes emit ordinary JavaScript. Use `bigint` for arbitrary-precision integer arithmetic.
 
 Fractions round as they do at runtime. Adding `0.1` and `0.2` produces `0.30000000000000004`, so a postcondition `result === 0.3` on that sum fails.
 

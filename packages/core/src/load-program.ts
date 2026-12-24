@@ -76,6 +76,13 @@ export function diagnostic(error: ts.Diagnostic): Diagnostic {
   };
 }
 
+const mixedClass = (node: ts.ClassDeclaration): Diagnostic => {
+  const source = node.getSourceFile();
+  const { line, character } = source.getLineAndCharacterOfPosition(node.name!.getStart());
+  const message = `Isolated checks do not support classes in mixed mode, so ${node.name!.text} is not checked. Remove --mixed`;
+  return { file: source.fileName, line: line + 1, column: character + 1, message };
+};
+
 // The contracts of a project declaration file, with a diagnostic for a block that nothing reads.
 function readDeclarations(path: string) {
   const text = ts.sys.readFile(path);
@@ -229,6 +236,9 @@ function rewriteProgram(
       const fields: MethodFields | undefined = usage && new Map();
       // A projection has no other code of the file, so read the comments here.
       const untrusted = projected && !classesOnly ? untrustedNames(original) : undefined;
+      if (config.mixed === true)
+        for (const node of untrusted ? original.statements.filter(ts.isClassDeclaration) : [])
+          if (node.name && hasContractTag(node)) untrusted!.set(node.name.text, { node, problem: mixedClass(node) });
       let annotated = annotate(
         path,
         proposal !== undefined && path === inputs.proposed ? proposal : original.text,
