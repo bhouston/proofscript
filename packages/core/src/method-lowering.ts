@@ -37,6 +37,7 @@ import {
 } from './methods.js';
 import { constant, type Constants } from './module-scope.js';
 import { mayWrite, moduleWrites } from './module-writes.js';
+import { nullableDomain, type NullableDomain } from './null-guard.js';
 import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
@@ -108,6 +109,12 @@ type Access = { root?: string; key: string; kind: 'read' | 'write'; element?: tr
 const fresh = '#new';
 /** What an assignment writes. The id names its temporaries. */
 type Place = { object: Expr; key: string; index?: Expr; declared: Declared; id: number };
+/**
+ * A field that can hold null or undefined, or one of these literals, which has no domain. The kind is 0 for null, 1
+ * for undefined and any other integer for a value. Only a number has its value in the field itself.
+ */
+type Nullish = { kind: Expr; domain?: NullableDomain; object?: Expr; value?: Typed; declared?: Declared };
+const notNumber = 'A nullable field is not a number: compare it with === null or === undefined';
 /** What the contract of a method says that a field holds. */
 type Stated = 'sequence' | 'capacity' | 'view' | 'integer' | 'flag' | 'owner';
 
@@ -205,6 +212,8 @@ function lowerWith(
   const own = new Set<ts.Node>();
   /** The fields that a write gives another object, so a path through one need not lead to the object at entry. */
   const replaced = new Set<string>();
+  /** The fields without a type that a precondition says are null. */
+  const absent = new Map<string, ts.Node>();
   let readsCell: ts.Node | undefined;
   let storesCell: ts.Node | undefined;
   let resizes: ts.Node | undefined;
@@ -330,6 +339,7 @@ function lowerWith(
       const record = methods.field(cls, key);
       if (typeof record === 'object') return { sort: 'object', type: record };
     }
+    if (nullableDomain(annotation) && !declaredType(annotation)) fail(node, notNumber);
     const sequence = stated === 'sequence' && (!annotation || methods.arrayField(cls, key));
     const capacity = stated === 'capacity' && (!annotation || annotation.kind === ts.SyntaxKind.NumberKeyword);
     const written: Declared | undefined = annotation
@@ -718,6 +728,12 @@ function lowerWith(
       }
     }
 
+    /** The locals that hold a field that a precondition says is null. */
+    const nullLocals = new Set<ts.Symbol>();
+    const isNullLocal = (node: ts.Node) => ts.isIdentifier(node) && nullLocals.has(checker.getSymbolAtLocation(node)!);
+    const isUndefined = (node: ts.Node) =>
+      ts.isIdentifier(node) && node.text === 'undefined' && !checker.getSymbolAtLocation(node)?.declarations?.length;
+
     /**
      * Whether `x === undefined` or `x !== undefined` holds. Every argument is there, and every local has a value.
      * A field of a parameter with a union type is required to hold a number.
@@ -726,13 +742,138 @@ function lowerWith(
       if (ts.isParenthesizedExpression(node)) return compareUndefined(lowering, node.expression, scope, mode);
       if (!ts.isBinaryExpression(node) || !ts.isIdentifier(node.right)) return;
       const { left, operatorToken, right } = node;
-      if (right.text !== 'undefined' || checker.getSymbolAtLocation(right)?.declarations?.length) return;
+      if (!isUndefined(right)) return;
       if (ts.isPropertyAccessExpression(left) && ts.isIdentifier(left.expression)) {
         if (!objects.get(lowering.irName(left.expression))?.union) return;
         place(lowering, left, scope, mode);
       } else if (!ts.isIdentifier(left) || !scope.has(lowering.irName(left))) return;
       if (operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) return false;
       if (operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) return true;
+    }
+
+    /** The state of `object.key` if its declaration or a precondition says that it can be null or undefined. */
+    function nullableField(object: Typed, key: string, node: ts.Node, mode: Mode, access: Access['kind'] = 'read') {
+      const { type, path } = object.object ?? {};
+      if (!type || type.record || type.element) return;
+      const annotation = methods.fieldTypeNode(type, key);
+      const stated = !annotation && views.nulls.has(path + '.' + key);
+      const domain: NullableDomain | undefined = stated ? { null: true, undefined: false } : nullableDomain(annotation);
+      if (!domain || (!domain.numeric && !stated && declaredType(annotation))) return;
+      if (mode.quantified || mode.inCallback) fail(node, 'Fields are unsupported in a quantifier or a callback');
+      if (methods.accessor(type, key) || (stated && (methods.stringFields(type)?.has(key) || methods.field(type, key))))
+        fail(node, 'Expected an ordinary untyped null field');
+      if (stated) absent.set(key, node);
+      const kind: Declared = { sort: 'bigint' };
+      field(key + '.kind', kind, node);
+      const { numeric } = domain;
+      let declared: Declared | undefined;
+      if (numeric === 'number') declared = number;
+      else if (numeric) {
+        found.numeric = true;
+        const refined = numericRefinement(numeric, '', location(node), false);
+        declared = { sort: numericSort(numeric)!, numeric: true, ...(refined && { refinement: numeric }) };
+      }
+      if (declared) field(key, declared, node);
+      if (!mode.inContract || inLoop(node)) accesses.push({ root: path, key, kind: access });
+      const read = (name: string, as: Declared) => load(object, name, as, location(node), mode.entry);
+      return {
+        domain,
+        declared,
+        object: object.expr,
+        kind: read(key + '.kind', kind).expr,
+        value: declared && read(key, declared),
+      } satisfies Nullish;
+    }
+
+    /** The state of null, undefined or a nullable field, or undefined if the node is something else. */
+    function nullish(
+      lowering: Lowering,
+      node: ts.Expression,
+      scope: Scope,
+      mode: Mode,
+      access?: Access['kind'],
+    ): Nullish | undefined {
+      if (ts.isParenthesizedExpression(node)) return nullish(lowering, node.expression, scope, mode, access);
+      const literal = (value: bigint): Nullish => ({ kind: { kind: 'literal', value, loc: location(node) } });
+      if (node.kind === ts.SyntaxKind.NullKeyword || isNullLocal(node)) return literal(0n);
+      if (isUndefined(node)) return literal(1n);
+      const entry = ts.isCallExpression(node) && entryValue(node, mode);
+      if (entry) return nullish(lowering, entry, scope, { ...mode, post: true, entry: true });
+      if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !refers(lowering, node, scope, mode)) return;
+      return nullableField(lowering.expression(node.expression, scope, mode), node.name.text, node, mode, access);
+    }
+
+    /** `===`, `!==` or Object.is with a nullable field. Null and undefined equal only themselves. */
+    function compareNullish(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+      const same = ts.isCallExpression(node) && node.expression.getText() === 'Object.is' && !scope.has('Object');
+      const operator = ts.isBinaryExpression(node) ? node.operatorToken.kind : undefined;
+      const differs = operator === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+      if (!same && !differs && operator !== ts.SyntaxKind.EqualsEqualsEqualsToken) return;
+      const [x, y] = ts.isBinaryExpression(node) ? [node.left, node.right] : (node as ts.CallExpression).arguments;
+      if (!x || !y) return;
+      const [a, b] = [x, y].map((side) => nullish(lowering, side, scope, mode));
+      if (!a?.domain && !b?.domain && !(a && b)) return;
+      const loc = location(node);
+      const test = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+      const is = (side: Nullish, value: bigint) => test('===', side.kind, { kind: 'literal', value, loc });
+      const not = (operand: Expr): Expr => ({ kind: 'unary', op: '!', operand, loc });
+      const holds = (side: Nullish) => test('&&', not(is(side, 0n)), not(is(side, 1n)));
+      const number = (value: Typed | undefined, side: ts.Expression) =>
+        value
+          ? convert(value, 'float64', side)
+          : fail(
+              side,
+              'Expected null or undefined in a comparison with the nullable object field in ' + node.getText(),
+            );
+      const equal = () =>
+        test(
+          same ? 'is' : '===',
+          number(a ? a.value : lowering.expression(x, scope, mode), x),
+          number(b ? b.value : lowering.expression(y, scope, mode), y),
+        );
+      let expr: Expr;
+      if (!a || !b) expr = test('&&', holds((a ?? b)!), equal());
+      else if (!a.domain || !b.domain) expr = test('===', a.kind, b.kind);
+      else {
+        const both = (value: bigint) => test('&&', is(a, value), is(b, value));
+        expr = test('||', test('||', both(0n), both(1n)), test('&&', test('&&', holds(a), holds(b)), equal()));
+      }
+      return { sort: 'boolean', expr: differs ? not(expr) : expr };
+    }
+
+    /** Store null, undefined or a number in a nullable field. */
+    function storeNullish(lowering: Lowering, to: Nullish, name: string, right: ts.Expression, scope: Scope): Stmt[] {
+      const loc = location(right);
+      const { domain, declared, object, kind } = to as Required<Nullish>;
+      const field = (kind as Extract<Expr, { kind: 'field' }>).field;
+      const mark = (at: Expr, value: Expr): Stmt => ({ kind: 'write', object: at, field, value, loc });
+      const from = nullish(lowering, right, scope, {});
+      if (from?.domain) fail(right, notNumber);
+      if (from) {
+        if (!((from.kind as Extract<Expr, { kind: 'literal' }>).value === 0n ? domain.null : domain.undefined))
+          fail(right, name + ' is not declared to hold ' + right.getText() + ': add it to the @type');
+        return [mark(object, from.kind)];
+      }
+      if (!declared) fail(right, 'Expected null or undefined for the nullable object field ' + name);
+      const id = temporaries++;
+      const owner: Expr = { kind: 'var', name: '#nullable' + id, loc };
+      const place = { object: owner, key: field.replace('.kind', ''), declared, id };
+      return [
+        { kind: 'const', name: owner.name, expr: object, loc },
+        ...assign([place], () => lowering.expression(right, scope, {}), right),
+        mark(owner, { kind: 'literal', value: 2n, loc }),
+      ];
+    }
+
+    /** Whether the test starts with `x !== null` for a field that a precondition says is null. */
+    function absentGuard(test: ts.Expression): ts.Expression | undefined {
+      if (ts.isParenthesizedExpression(test)) return absentGuard(test.expression);
+      if (!ts.isBinaryExpression(test)) return;
+      const { left, operatorToken, right } = test;
+      if (operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return absentGuard(left);
+      const differs = operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+      const known = views.nulls.has(left.getText()) || isNullLocal(left);
+      if (differs && right.kind === ts.SyntaxKind.NullKeyword && known) return test;
     }
 
     /** Whether the callee is a function of the file or of a module that it imports. */
@@ -898,6 +1039,12 @@ function lowerWith(
       }
       const missing = compareUndefined(lowering, node, scope, mode);
       if (missing !== undefined) return { sort: 'boolean', expr: { kind: 'literal', value: missing, loc } };
+      if (ts.isConditionalExpression(node)) {
+        const test = compareUndefined(lowering, node.condition, scope, mode);
+        if (test !== undefined) return lowering.expression(test ? node.whenTrue : node.whenFalse, scope, mode);
+      }
+      const compared = compareNullish(lowering, node, scope, mode);
+      if (compared) return compared;
       const fact =
         ts.isCallExpression(node) &&
         (sequenceFact(lowering, node, scope, mode, slot(node)) ?? viewFact(lowering, node, scope, mode, slot(node)));
@@ -967,6 +1114,8 @@ function lowerWith(
         if (targets.length > 1) fail(node, 'Expected only fields in a chained assignment');
         return [{ kind: 'assign', name, expr: assigned(value(), { sort: 'object', type, view }, right), loc }];
       }
+      const nullable = !op && targets.length === 1 && nullish(lowering, left, scope, {}, 'write');
+      if (nullable && nullable.domain) return storeNullish(lowering, nullable, left.getText(), right, scope);
       const places = targets.map((target) => {
         if (!isAccess(target) || !refers(lowering, target, scope, {})) return fail(target, 'Expected a field');
         const { object, key, index, declared } = place(lowering, target, scope, {}, 'write');
@@ -1030,6 +1179,8 @@ function lowerWith(
         if (!ts.isIdentifier(name) || members.some((m, j) => j < i && m.name?.getText() === name.text))
           return fail(member, 'Expected a field with a name of its own');
         if (!initializer) return [];
+        const nullable = nullableField(self, name.text, member, {}, 'write');
+        if (nullable) return storeNullish(lowering, nullable, 'this.' + name.text, initializer, new Map());
         const declared = use(self, name.text, member);
         accesses.push({ root: 'this', key: name.text, kind: 'write' });
         const place = { object: self.expr, key: name.text, declared, id: temporaries++ };
@@ -1103,6 +1254,14 @@ function lowerWith(
         return [{ kind: 'return', expr: self.expr, loc }];
       if (ts.isReturnStatement(node) && node.expression && result?.sort === 'object')
         return [{ kind: 'return', expr: assigned(lowering.expression(node.expression, scope, {}), result, node), loc }];
+      const [local, other] = ts.isVariableStatement(node) ? node.declarationList.declarations : [];
+      if (local?.initializer && !other && views.nulls.has(local.initializer.getText())) {
+        const state = nullish(lowering, local.initializer, scope, {});
+        if (!state || !(local.parent.flags & ts.NodeFlags.Const)) fail(node, notNumber);
+        nullLocals.add(checker.getSymbolAtLocation(local.name)!);
+        const zero: Expr = { kind: 'literal', value: 0n, loc };
+        return [{ kind: 'assert', expr: { kind: 'binary', op: '===', left: state.kind, right: zero, loc }, loc }];
+      }
       if (ts.isIfStatement(node)) {
         // The default of a parameter that is there.
         const test = compareUndefined(lowering, node.expression, scope, {});
@@ -1111,6 +1270,16 @@ function lowerWith(
           const flag = lowering.expected(node.expression, scope, {}, 'boolean');
           const never: Stmt = { kind: 'assert', expr: { kind: 'literal', value: false, loc }, loc };
           return [{ kind: 'if', test: flag, yes: [never], else: [], loc }];
+        }
+        const guard = absentGuard(node.expression);
+        if (guard) {
+          const hoisted = (n: ts.Node) => ts.isVariableDeclarationList(n) && !(n.flags & ts.NodeFlags.BlockScoped);
+          if (some(node.thenStatement, hoisted)) fail(node, 'A var behind a null guard is unsupported');
+          const never: Stmt = { kind: 'assert', expr: { kind: 'literal', value: false, loc }, loc };
+          const others = node.elseStatement ? lowering.statement(node.elseStatement, scope) : [];
+          return [
+            { kind: 'if', test: lowering.expected(guard, scope, {}, 'boolean'), yes: [never], else: others, loc },
+          ];
         }
         const taken = test ? node.thenStatement : node.elseStatement;
         if (test === undefined) return;
@@ -1225,6 +1394,10 @@ function lowerWith(
   if (ts.isConstructorDeclaration(root)) rejectLostType(root);
   const checked = lowerCallable(type, root, false);
   if (replaced.size && readsCell) fail(readsCell, 'Array elements in a method that stores a reference are unsupported');
+  // A number that is stored in the field would leave it null.
+  for (const [key, node] of absent)
+    if (heap.some(({ name: other }) => other === key))
+      fail(node, 'The field ' + key + ' is null here but a number elsewhere');
   for (const [method, { fn }] of lowered) checkAccess(method, accessed.get(fn)!, replaced);
   const all = [...lowered.values()];
   const written = new Set(all.flatMap(({ file }) => [...moduleWrites(file).properties]));

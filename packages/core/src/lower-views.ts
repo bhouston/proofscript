@@ -43,6 +43,8 @@ export interface Views {
   integers: Map<string, number | undefined>;
   /** Fields that are false at entry. */
   flags: Set<string>;
+  /** Fields that are null at entry. */
+  nulls: Set<string>;
   /** Fields on the way to a view. */
   owners: Set<string>;
   /** The first views of `disjointFloat64`. Without a type, the result of the method is the second one. */
@@ -84,6 +86,7 @@ export function viewPaths(body: ts.Block, checker: ts.TypeChecker, direct: boole
     views: own(caller?.views),
     integers: new Map([...(caller?.integers ?? [])].filter(([path]) => mine(path))),
     flags: own(caller?.flags),
+    nulls: own(caller?.nulls),
     owners: own(caller?.owners),
     inputs: own(caller?.inputs),
   };
@@ -101,6 +104,7 @@ export function viewPaths(body: ts.Block, checker: ts.TypeChecker, direct: boole
           if (path) found.integers.set(path.getText(), found.integers.get(path.getText()));
     } else if (ts.isBinaryExpression(fact) && fact.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) {
       if (fact.right.kind === ts.SyntaxKind.FalseKeyword) found.flags.add(fact.left.getText());
+      if (fact.right.kind === ts.SyntaxKind.NullKeyword) found.nulls.add(fact.left.getText());
       if (ts.isNumericLiteral(fact.right) && /^\d+$/.test(fact.right.text))
         found.integers.set(fact.left.getText(), +fact.right.text);
     }
@@ -109,7 +113,8 @@ export function viewPaths(body: ts.Block, checker: ts.TypeChecker, direct: boole
     for (let end = view.lastIndexOf('.'); end > 0; end = view.lastIndexOf('.', end - 1))
       found.owners.add(view.slice(0, end));
   // In other methods these say nothing about a type.
-  if (!found.views.size && !direct) for (const paths of Object.values(found) as Views[keyof Views][]) paths.clear();
+  if (!found.views.size && !direct)
+    for (const paths of Object.values(found) as Views[keyof Views][]) if (paths !== found.nulls) paths.clear();
   return found;
 }
 
