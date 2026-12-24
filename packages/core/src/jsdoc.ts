@@ -1,3 +1,4 @@
+import { notificationTag } from './notifications.js';
 import type { MethodFields } from './field-access.js';
 import { confusedLimit, contractEdits, expressionExpected, tagExpression } from './contract-expression.js';
 import ts from 'typescript';
@@ -150,7 +151,11 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     let wrapped = false;
     const tags = cls
       ? classInvariants(cls)
-      : ts.getJSDocTags(node).filter(({ tagName }) => (method ? methodMarkers : markers).has(tagName.text));
+      : ts
+          .getJSDocTags(node)
+          .filter(
+            (tag) => (method ? methodMarkers : markers).has(tag.tagName.text) && !(method && notificationTag(tag)),
+          );
     // A postcondition can use a snapshot that is declared after it, and a precondition can use none.
     if (method) {
       const order = [...methodMarkers];

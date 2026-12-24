@@ -67,6 +67,40 @@ export class C {
   expect((await check(wrong)).messages).toEqual(['Precondition failed calling positive']);
 });
 
+test('assumes that a notification keeps every field', async () => {
+  const grant = '@requires preservesState(this.notify)';
+  const members = (value = 'by') => [
+    'notify(): void {}',
+    `/** ${grant}\n * @ensures this.n === 2 */\nset(): C { this.n = 2; this.notify(); return this; }`,
+    `/** ${grant}\n * @ensures Object.is(this.n, by) */\nput(by: number): C { this.set(); this.n = ${value}; return this; }`,
+    // The snapshot has the name of a local, so the body has a block of its own.
+    `/** ${grant}\n * @snapshot v = this.n\n * @ensures this.n === 1 && Object.is(v, old(this.n)) */
+hidden(): C { const v = 1; this.n = v; this.notify(); return this; }`,
+  ];
+  const result = await check(cls(...members()));
+  expect(result).toMatchObject({ messages: [], direct: ['C.set', 'C.put', 'C.hidden'] });
+  expect(result.assumptions[0]).toMatchObject({ permissions: { notification: 'preservesState(this.notify)' } });
+  expect((await check(cls(...members('2')))).messages).toEqual(['Postcondition failed']);
+
+  const replace = (from: string, to: string) => cls(...members().map((member) => member.replace(from, to)));
+  // Each caller states the assumption, about its own receiver.
+  const caller = await check(replace(grant + '\n * @ensures Object', '@ensures Object'));
+  expect(caller.messages).toEqual([expect.stringContaining('Caller must require the same notification')]);
+  const receiver = await check(replace('put(by: number): C { this.', 'put(by: number, o: C): C { o.'));
+  expect(receiver.messages).toEqual([expect.stringContaining('Caller must require the same notification')]);
+  const early = await check(replace('this.n = 2; this.notify();', 'this.notify(); this.n = 2;'));
+  expect(early.messages).toContainEqual(expect.stringContaining('immediately before return this'));
+  const body = await check(replace('notify(): void {}', 'notify(): void { this.n = 5; }'));
+  expect(body.messages).toContainEqual(expect.stringContaining('empty no-argument notification placeholder'));
+  // The replacement writes a field, which only the rewriters model.
+  const field = 'version: number = 0;\nnotify(): void {}';
+  const writes = cls(
+    field,
+    members()[1]!.replace('preservesState(this.notify)', 'writesOnly(this.notify, this.version)'),
+  );
+  expect(await check(writes)).toMatchObject({ verified: ['C.set'], direct: [] });
+});
+
 test('does not try the rewriters after a failed proof', async () => {
   const { verified, messages } = await check(cls('/** @ensures this.n === 3 */\nset(): void { this.n = 2; }'));
   expect(verified).toEqual([]);

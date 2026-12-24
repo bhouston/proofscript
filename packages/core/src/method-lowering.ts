@@ -15,6 +15,7 @@ import { convert, marker, type Lowering, type Mode, type ObjectForms } from './l
 import type { MethodSources } from './method-source.js';
 import { type ClassRef, hasMethodCall, isNumberArray, Methods, namedType, stable } from './methods.js';
 import { moduleWrites } from './module-writes.js';
+import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { binary, compoundOperator, type ObjectType, type Typed, wordOperators } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -149,7 +150,7 @@ function lowerWith(
   /** Every class in use that has invariants, by its name in the clauses. */
   const invariant = new Map<ts.ClassDeclaration, { name: string; known?: true }>();
   const invariants: NonNullable<Fn['invariants']> = [];
-  /** The callees of the method calls that run the body of a method. */
+  /** The callees that need not be the standard methods with their names. */
   const own = new Set<ts.Node>();
   // The width of an array is known for the array that a path leads to at entry.
   let storesReference = false;
@@ -265,6 +266,9 @@ function lowerWith(
     for (const { tagName } of ts.getJSDocTags(method))
       if (['invariant', 'reads', 'writes', 'preserves', 'numeric'].includes(tagName.text))
         fail(method, '@' + tagName.text + ' is unsupported here');
+    // The placeholder of a callback that keeps every field. Each caller has the same requirement.
+    const placeholder = isMethod && !code ? notification(method, new Set(), 'this') : undefined;
+    if (placeholder?.field) fail(method, 'A notification that writes a field is unsupported here');
     const { declaration, checker, file } = code ?? withContract(sources, method);
     const policy = numericDefaults(declaration, checker, true, mixed);
     const returned = ts.getJSDocReturnType(declaration);
@@ -415,6 +419,8 @@ function lowerWith(
       if (!cls) return fail(node, 'Expected an object with a known class');
       const target = ts.isIdentifier(callee) ? methods.helper(cls).fn : methods.method(cls, callee.name.text);
       if (target === root) fail(node, 'Recursive method call');
+      if (ts.isMethodDeclaration(target) && isMethod)
+        notification(target, new Set([method]), receiver!.object!.path ?? '');
       const body = lowerCallable(cls, target, true);
       if (!isStatement && isVoid(target)) fail(node, 'A void method has no value');
       if (node.arguments.length !== target.parameters.length) fail(node, 'Expected every argument of ' + name);
@@ -535,6 +541,11 @@ function lowerWith(
       const effect = node.expression;
       if (ts.isBinaryExpression(effect)) return store(lowering, effect, scope);
       if (!ts.isCallExpression(effect) || !refers(lowering, effect, scope, {})) return;
+      if (placeholder && isNotification((node.parent as ts.Block).statements, node, placeholder.name)) {
+        // The application can replace it, and the contract says what the replacement keeps.
+        own.add(effect.expression);
+        return [];
+      }
       const { expr } = call(lowering, effect, scope, {}, true);
       return [{ kind: 'const', name: '#call' + temporaries++, expr, loc }];
     }

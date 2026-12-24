@@ -801,6 +801,7 @@ function project(
         const lowerable = clauses.length === tags.length;
         const direct = float64 && lowerable && lowerDirectly(statement.name, method);
         if (direct) {
+          if (usage && permissions.notification) checkPermissions(usage, direct.functions[0]!.name, permissions);
           lowered.push(direct);
           continue;
         }

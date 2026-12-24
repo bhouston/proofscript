@@ -110,6 +110,8 @@ The engine enforces this, whatever a frontend produces:
 
 A function with a single `return`, such as `clamp`, is called in the same way. It has no receiver, and it can come from the same file or a relative import. It cannot call another function.
 
+`@requires preservesState(this.notify)` states that a replacement of `notify` keeps every field, so the notification lowers to nothing. Each caller needs the same requirement, about its own receiver. `writesOnly` stays with the rewriters.
+
 An operand of `?:`, `&&` or `||` runs in a state of its own, and the engine merges it like an `if`. The engine evaluates the fallback of `map.get(key) ?? fallback` in the state of the read, so a method call in an operand of `??` is rejected.
 
 **Invariants.** Assume the invariant of a class the first time an entry object of that class is read, and prove it again at each return, for every object that the method read, its contract included. `Fn.invariants` has the clauses of every class in use, over a variable named `this`. A clause is evaluated where the clauses before it hold, and for a nullable field where the value is not `null`.
