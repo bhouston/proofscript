@@ -23,7 +23,102 @@ function check({ isolated = false, ext, source, extra = {} }: Case) {
   return verify([file], { isolated });
 }
 
+// A class with a field that holds an array of `One`.
+const arrayOfInstances = (init: string, members = '', more = '', setup = '') => `export class One {
+  constructor() { /** @type {number} */ this.v = 1; }
+  get() { return 1; }
+}
+export class Other {
+  constructor() { /** @type {number} */ this.v = 1; }
+  get() { return 3; }
+}
+export class Sub extends One {}
+export class H {
+  constructor() {
+    ${setup}
+    /** @type {Array<One>} */
+    this.list = ${init};
+  }
+  ${members}
+  /** @returns {number}
+   * @requires this.list.length === 1
+   * @ensures result === 1 */
+  read() { return this.list[0].get(); }
+}
+${more}`;
+// `V` stands for the value.
+const instances: [name: string, source: string, value?: string, type?: string][] = [
+  ['array literal', arrayOfInstances('[V]')],
+  ['push', arrayOfInstances('[]', 'add() { this.list.push(V); }')],
+  ['splice', arrayOfInstances('[]', 'add() { this.list.splice(0, 0, V); }')],
+  ['index', arrayOfInstances('[]', 'add(i) { this.list[i] = V; }')],
+  ['destructuring', arrayOfInstances('[]', 'add() { [this.list[0]] = [V]; }')],
+  ['Array.of', arrayOfInstances('Array.of(V)'), 'Array.of(V)', 'One[]'],
+  ['Array.from', arrayOfInstances('Array.from([0], () => (V))'), 'Array.from([0], () => (V))', 'One[]'],
+  ['alias', arrayOfInstances('[]', 'add() { const { list } = this; list.push(V); }')],
+  [
+    'nested array',
+    arrayOfInstances(
+      'this.a[0]',
+      'add() { this.a[0].push(V); }',
+      '',
+      '/** @type {Array<Array<One>>} */\nthis.a = [[]];',
+    ),
+  ],
+  ['readonly array', arrayOfInstances('this.a', '', '', '/** @type {readonly One[]} */\nthis.a = [V];')],
+  ['function without a type', arrayOfInstances('make()', '', 'function make() { return [V]; }'), 'make()', 'One[]'],
+  ['Object.freeze', arrayOfInstances('[Object.freeze(V)]'), 'Object.freeze(V)'],
+  ['declared result', arrayOfInstances('[make()]', '', '/** @returns {One} */\nfunction make() { return V; }')],
+  [
+    'declared parameter',
+    arrayOfInstances('[]', '/** @param {One} o */\nadd(o) { this.list.push(o); }\ngo() { this.add(V); }'),
+  ],
+  ['callback', arrayOfInstances('[]', 'add() { [V].forEach((o) => this.list.push(o)); }'), 'o'],
+  ['cast', arrayOfInstances('[/** @type {One} */ (V)]')],
+  [
+    'map',
+    arrayOfInstances('[]', '', '/** @param {Map<string, One>} m */\nfunction f(m) {}\nf(new Map([["a", V]]));'),
+    'new Map([["a", V]])',
+    'Map<string, One>',
+  ],
+  [
+    'descriptor',
+    arrayOfInstances('[]', '', '', 'Object.defineProperties(this, {\n/** @type {One} */ one: { value: V } });'),
+  ],
+];
+const literalOne = '{ v: 1, get() { return 3; } }';
+const foreign = (value: string, type = 'One', name = 'One') =>
+  `Expected ${type}, but ${value} is not or does not hold an instance of ${name}. Use an instance of ${name} or of a subclass`;
+
 const falseClaims: (Case & { message: string })[] = [
+  ...instances.map(([name, source, value = 'V', type]) => ({
+    name: `object literal for an instance: ${name}`,
+    isolated: true,
+    source: source.replace('V', literalOne),
+    message: foreign(value.replace('V', literalOne), type),
+  })),
+  {
+    name: 'instance of another class in an array of instances',
+    isolated: true,
+    source: arrayOfInstances('[new Other()]'),
+    message: foreign('new Other()'),
+  },
+  {
+    name: 'instance of a class that extends a built-in class',
+    isolated: true,
+    source: arrayOfInstances('[new E()]', '', 'class E extends Error {}'),
+    message: foreign('new E()'),
+  },
+  {
+    name: 'array of a base class for an array of a subclass',
+    isolated: true,
+    source: arrayOfInstances(
+      '[]',
+      '',
+      '/** @param {Array<Sub>} l */\nfunction f(l) {}\n/** @param {Array<One>} l */\nfunction g(l) { f(l); }',
+    ),
+    message: foreign('l', 'Sub[]', 'Sub'),
+  },
   {
     name: 'getter over a field the method writes',
     source: `export class Cart {
@@ -4034,6 +4129,45 @@ test.each(falseClaims)('does not verify: $name', async (item) => {
 });
 
 const trueClaims: (Case & { verified: string[] })[] = [
+  ...instances.map(([name, source]) => ({
+    name: `instance: ${name}`,
+    isolated: true,
+    source: source.replace('V', 'new One()'),
+    verified: ['H.read'],
+  })),
+  {
+    name: 'values that may be instances',
+    isolated: true,
+    source: arrayOfInstances(
+      '[null, new Sub()]',
+      `/** @param {One | string} o */
+  add(o) { if (o.isOne) this.list.push(o); }
+  /** @param {One} o */
+  addSub(o) { this.subs.push(o, Object.assign(new Sub(), { q: 1 })); this.list = this.subs; }
+  addUntyped(o) { this.list.push(o, /** @type {One} */ (this.shape)); }
+  /** @template {Sub} T
+   * @template U
+   * @param {T} t
+   * @param {U} u */
+  addAny(t, u) { this.list.push(t, u); }
+  addDerived() { this.list.push(new Unknown(), new Mixed()); }`,
+      `/** @param {One | { v: number }} o */
+function f(o) {}
+f({ v: 1 });
+class Unknown extends Missing {}
+/** @template {new (...args: any[]) => {}} T
+ * @param {T} Base */
+function mix(Base) { return class extends Base {}; }
+class Mixed extends mix(One) {}`,
+      `/** @type {Array<Sub>} */
+    this.subs = [];
+    /** @type {{ v: number, get: () => number }} */
+    this.shape = ${literalOne};
+    Object.defineProperties(this, {
+      /** @type {One} */ two: { get() { return new One(); } } });`,
+    ),
+    verified: ['H.read'],
+  },
   {
     name: 'getter value under a precondition',
     source: `export class Temp {
@@ -4796,6 +4930,34 @@ export class Q {
 
 test.each(trueClaims)('verifies: $name', async (item) => {
   expect((await check(item)).verified).toEqual(item.verified);
+});
+
+test.each([
+  ['js', '@param {One} o\n   * @returns {number}\n   * ', '', ''],
+  ['ts', '', ': One', ': number'],
+])('reports an object literal for an instance at its place in a .%s file', async (ext, comment, type, result) => {
+  const literal = '{ get() { return 3; } }';
+  const code = (value: string) => `/** ${ext === 'js' ? '@returns {number}\n * ' : ''}@ensures result === 1 */
+export function one()${result} { return 1; }
+export class One {
+  /** ${ext === 'js' ? '@returns {number}\n   * ' : ''}@ensures result === 1 */
+  get()${result} { return 1; }
+}
+export class H {
+  use() { return this.read(${value}); }
+  /** ${comment}@ensures result === 1 */
+  read(o${type})${result} { return o.get(); }
+}`;
+  const file = join(directory, 'place.' + ext);
+  const report = (value: string) => {
+    writeFileSync(file, code(value));
+    return verify([file]);
+  };
+  expect(await report('new One()')).toMatchObject({ verified: ['one', 'One.get', 'H.read'], diagnostics: [] });
+  expect(await report(literal)).toMatchObject({
+    verified: ['one'],
+    diagnostics: [{ file, line: ext === 'js' ? 10 : 8, column: 28, message: foreign(literal) }],
+  });
 });
 
 test('does not verify an import that has the name of a library type', async () => {
