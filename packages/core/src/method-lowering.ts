@@ -6,14 +6,14 @@ import { arraySort, declared as declaredSort, numericDefaults, parameterSort, pr
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { lowerBody } from './frontend.js';
 import { declaredName, fieldsRead, isArray, isCollection } from './ir.js';
-import type { Fn, HeapField, Param, Sort, Stmt } from './ir.js';
+import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
 import { standardCalls } from './isolated.js';
 import { invariantMethod } from './jsdoc.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { convert, marker, type Lowering, type Mode, type ObjectForms } from './lowering.js';
 import type { MethodSources } from './method-source.js';
-import { type ClassRef, hasMethodCall, isNumberArray, Methods, namedType, stable } from './methods.js';
+import { type ClassRef, hasMethodCall, isNumberArray, Methods, namedType, scalarDefault, stable } from './methods.js';
 import { moduleWrites } from './module-writes.js';
 import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
@@ -292,8 +292,10 @@ function lowerWith(
     for (const [i, param] of method.parameters.entries()) {
       const annotation = ts.getJSDocType(param);
       const declared = declaredType(annotation);
-      if (!annotation || declared?.nullable || !(declared || plain(annotation)) || param.initializer)
-        fail(param, 'Expected a required parameter with a supported JSDoc type');
+      if (!annotation || declared?.nullable || !(declared || plain(annotation)))
+        fail(param, 'Expected a parameter with a supported JSDoc type');
+      if (param.initializer && !scalarDefault(param) && !(declared?.array && isEmptyArray(param.initializer)))
+        fail(param, 'Unsupported parameter default');
       const name = param.name.getText();
       if (declared?.sort === 'object') objects.set(name, { type: declared.type, array: declared.array, path: name });
       params.push({
@@ -383,15 +385,26 @@ function lowerWith(
         if (!mode.inContract || inLoop(node)) accesses.push({ root: path, key, kind });
         return { object, key, declared };
       }
-      const index = node.argumentExpression;
+      const index = constantIndex(node.argumentExpression);
       const width = object.object?.array && path ? widths.get(path) : undefined;
-      if (width === undefined || !ts.isNumericLiteral(index) || !/^\d+$/.test(index.text) || +index.text >= width)
-        return fail(node, 'Expected a literal index below a length that a precondition states');
+      if (width === undefined || index === undefined || +index >= width)
+        return fail(node, 'Expected a constant index below a length that a precondition states');
       readsCell = node;
       if (kind === 'write') storesCell = node;
-      field(index.text, number, node);
-      if (!mode.inContract || inLoop(node)) accesses.push({ key: index.text, kind });
-      return { object, key: index.text, declared: number };
+      field(index, number, node);
+      if (!mode.inContract || inLoop(node)) accesses.push({ key: index, kind });
+      return { object, key: index, declared: number };
+    }
+
+    /** The value of `2`, or of `offset` or `offset + 2` where a precondition states the value of the parameter. */
+    function constantIndex(node: ts.Expression): string | undefined {
+      if (ts.isNumericLiteral(node)) return /^\d+$/.test(node.text) ? node.text : undefined;
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const [a, b] = [constantIndex(node.left), constantIndex(node.right)];
+        return a && b && String(+a + +b);
+      }
+      const binding = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
+      if (binding && ts.isParameter(binding)) return widths.get(node.getText())?.toString();
     }
 
     /** The value of a property that has a getter, which is a single return of an expression over fields. */
@@ -469,12 +482,18 @@ function lowerWith(
         notification(target, new Set([method]), receiver!.object!.path ?? '');
       const body = lowerCallable(cls, target, true);
       if (!isStatement && isVoid(target)) fail(node, 'A void method has no value');
-      if (node.arguments.length !== target.parameters.length) fail(node, 'Expected every argument of ' + name);
+      const args = target.parameters.map(({ initializer }, i) => {
+        const arg = node.arguments[i];
+        const omitted = !arg || (ts.isIdentifier(arg) && arg.text === 'undefined' && !scope.has(lowering.irName(arg)));
+        return (omitted ? initializer : arg) ?? fail(node, 'Expected every argument of ' + name);
+      });
+      if (node.arguments.length > args.length) fail(node, 'Unexpected argument of ' + name);
       own.add(callee);
       const formals = body.params.slice(Number(!!receiver));
       const paths = new Map([['this', receiver?.object?.path]]);
-      const actuals = node.arguments.map((arg, i) => {
+      const actuals = args.map((arg, i) => {
         const { name, sort } = formals[i]!;
+        // A default has no names, or the body of the method does not lower.
         const value = lowering.expression(arg, scope, mode);
         paths.set(name, value.object?.path);
         const type = declaredType(ts.getJSDocType(target.parameters[i]!));
@@ -524,10 +543,17 @@ function lowerWith(
     }
 
     function store(lowering: Lowering, node: ts.BinaryExpression, scope: Scope): Stmt[] | undefined {
-      const { left, right } = node;
+      const { left } = node;
+      let { right } = node;
       const op = compoundOperator(node.operatorToken.kind);
       if (!op && node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
       if (!refers(lowering, left, scope, {})) return;
+      // `a.x = b.x = value` finds both objects, evaluates the value and writes from right to left.
+      const targets = [left];
+      while (!op && ts.isBinaryExpression(right) && right.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        targets.push(right.left);
+        right = right.right;
+      }
       const loc = location(right);
       // The assignment lowers its target twice.
       if (op && hasMethodCall(left)) fail(left, 'Unsupported call in the target of ' + node.operatorToken.getText());
@@ -544,24 +570,48 @@ function lowerWith(
         const { type, array } = forms.known.get(name)!;
         // The new array need not be the one whose width is known.
         if (array) fail(left, 'Expected a const for an array');
+        if (targets.length > 1) fail(node, 'Expected only fields in a chained assignment');
         return [{ kind: 'assign', name, expr: assigned(value(), { sort: 'object', type }, right), loc }];
       }
-      if (!isAccess(left)) return fail(left, 'Expected a field');
-      const { object, key, declared } = place(lowering, left, scope, {}, 'write');
-      if (object.object?.array && key === 'length') fail(left, 'Expected a field');
-      if (declared.array) fail(left, 'Array fields cannot be replaced');
-      if (declared.sort === 'object') storesReference = true;
-      const expr = assigned(value(), declared, right);
-      const written: Stmt = { kind: 'write', object: object.expr, field: key, value: expr, loc };
-      const [owner, temporary] = ['#owner' + temporaries, '#stored' + temporaries++];
-      const domain = declared.refinement && numericRefinement(declared.refinement, temporary, loc, false);
-      if (!domain) return [written];
-      return [
-        { kind: 'const', name: owner, expr: object.expr, loc },
-        { kind: 'const', name: temporary, expr, loc },
-        { kind: 'assert', expr: domain, refinement: declared.refinement!, loc },
-        { ...written, object: { kind: 'var', name: owner, loc }, value: { kind: 'var', name: temporary, loc } },
-      ];
+      const places = targets.map((target) => {
+        if (!isAccess(target) || !refers(lowering, target, scope, {})) return fail(target, 'Expected a field');
+        const { object, key, declared } = place(lowering, target, scope, {}, 'write');
+        if (object.object?.array && key === 'length') fail(target, 'Expected a field');
+        if (declared.array) fail(target, 'Array fields cannot be replaced');
+        if (declared.sort === 'object') storesReference = true;
+        return { object: object.expr, key, declared, id: temporaries++ };
+      });
+      const name = (id: number | string, kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
+      let stored = value();
+      const [first] = places;
+      if (places.length === 1 && !first!.declared.refinement)
+        return [
+          {
+            kind: 'write',
+            object: first!.object,
+            field: first!.key,
+            value: assigned(stored, first!.declared, right),
+            loc,
+          },
+        ];
+      const statements = places.map(({ object, id }): Stmt => ({
+        kind: 'const',
+        name: '#owner' + id,
+        expr: object,
+        loc,
+      }));
+      if (places.length > 1) {
+        const shared = '#value' + temporaries++;
+        statements.push({ kind: 'const', name: shared, expr: stored.expr, loc });
+        stored = { ...stored, expr: { kind: 'var', name: shared, loc } };
+      }
+      for (const { key, declared, id } of places.toReversed()) {
+        statements.push({ kind: 'const', name: '#stored' + id, expr: assigned(stored, declared, right), loc });
+        const domain = declared.refinement && numericRefinement(declared.refinement, '#stored' + id, loc, false);
+        if (domain) statements.push({ kind: 'assert', expr: domain, refinement: declared.refinement!, loc });
+        statements.push({ kind: 'write', object: name(id, '#owner'), field: key, value: name(id, '#stored'), loc });
+      }
+      return statements;
     }
 
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
@@ -687,7 +737,24 @@ function lowerWith(
   };
 }
 
-/** The lengths that the preconditions state, by the path of the array, as in `this.elements.length === 16`. */
+const isEmptyArray = (node: ts.Expression) => ts.isArrayLiteralExpression(node) && !node.elements.length;
+
+/** Whether the statements assign to the name. */
+const assigns = (body: ts.Node, name: string) =>
+  some(
+    body,
+    (node) =>
+      (ts.isBinaryExpression(node) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+        node.left.getText() === name) ||
+      ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && node.operand.getText() === name),
+  );
+
+/**
+ * The lengths that the preconditions state, by the path of the array, as in `this.elements.length === 16`, and
+ * the values that they state of parameters, as in `offset === 0`.
+ */
 function arrayLengths({ body }: Callable, checker: ts.TypeChecker) {
   const widths = new Map<string, number>();
   for (const node of body!.statements) {
@@ -696,8 +763,11 @@ function arrayLengths({ body }: Callable, checker: ts.TypeChecker) {
     const clause = call.arguments[0];
     if (!clause || !ts.isBinaryExpression(clause) || !ts.isNumericLiteral(clause.right)) continue;
     const { left, operatorToken, right } = clause;
-    if (operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken || !ts.isPropertyAccessExpression(left)) continue;
-    if (left.name.text === 'length') widths.set(left.expression.getText(), Number(right.text));
+    if (operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken) continue;
+    if (ts.isIdentifier(left) && /^\d+$/.test(clause.right.text) && !assigns(body!, left.text))
+      widths.set(left.text, Number(clause.right.text));
+    if (ts.isPropertyAccessExpression(left) && left.name.text === 'length')
+      widths.set(left.expression.getText(), Number(right.text));
   }
   return widths;
 }

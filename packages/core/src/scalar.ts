@@ -104,6 +104,8 @@ export function scalar(
       if (!numeric(sort)) fail(node, wordOperands);
       return word({ loc, kind: 'unary', op, operand }, float64 && !mixed);
     }
+    // It converts to a number, and this is one.
+    if (op === '+' && numeric(sort)) return { sort, expr: operand };
     if (sort === 'string' || (sort === 'boolean' ? op !== '!' : op !== '-')) fail(node, 'Unsupported unary operation');
     return { sort, expr: { loc, kind: 'unary', op: op!, operand } };
   }

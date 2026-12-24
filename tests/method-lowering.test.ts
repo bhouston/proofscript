@@ -807,8 +807,8 @@ describe('class invariants', () => {
 
 test.each([
   ['a name that is used twice', same, 'const k = 1; return this;', 'Expected valid declarations'],
-  ['an index without a known length', same, 'other.elements[0] = 1; return this;', 'Expected a literal index below'],
-  ['an index that is too large', same, 'this.elements[2] = 1; return this;', 'Expected a literal index below'],
+  ['an index without a known length', same, 'other.elements[0] = 1; return this;', 'Expected a constant index below'],
+  ['an index that is too large', same, 'this.elements[2] = 1; return this;', 'Expected a constant index below'],
   ['an array method', same, 'this.elements.fill = 1; return this;', 'Expected the length or an element of an array'],
   ['a write of a length', same, 'this.elements.length = 1; return this;', 'Expected a field'],
   ['a replaced array', same, 'this.elements = other.elements; return this;', 'Array fields cannot be replaced'],
@@ -875,12 +875,12 @@ test.each([
 });
 
 test.each([
-  ['s', 'Expected a required parameter with a supported JSDoc type'],
-  ['{Pair|null} s', 'Expected a required parameter with a supported JSDoc type'],
-  ['{number|boolean} s', 'Expected a required parameter with a supported JSDoc type'],
-  ["{('a'|'b')} s", 'Expected a required parameter with a supported JSDoc type'],
+  ['s', 'Expected a parameter with a supported JSDoc type'],
+  ['{Pair|null} s', 'Expected a parameter with a supported JSDoc type'],
+  ['{number|boolean} s', 'Expected a parameter with a supported JSDoc type'],
+  ["{('a'|'b')} s", 'Expected a parameter with a supported JSDoc type'],
   // This can name a number.
-  ['{Unknown} s', 'Expected a required parameter with a supported JSDoc type'],
+  ['{Unknown} s', 'Expected a parameter with a supported JSDoc type'],
 ])('rejects a parameter %s', async (param, message) => {
   await expect(check(pair(same, 'return this;', '@param ' + param), 'Pair.change')).rejects.toThrow(message);
 });
@@ -1205,6 +1205,146 @@ class B extends A {
     expect((await check(derived('result === 8', 'get twice() { return this.n; }'), 'B.run'))?.message).toBe(
       'Postcondition failed',
     );
+  });
+});
+
+describe('a chained assignment', () => {
+  const source = (contract: string, body: string) =>
+    cart(contract, body).replace(
+      '  get price',
+      '  /** @type {uint8} */ byte = 0;\n  /** @type {Cart} */ cart = this;\n  get price',
+    );
+  test.each([
+    ['one value', '@ensures this.count === 3; @ensures o.count === 3', 'this.count = o.count = 1 + 2; return true;'],
+    [
+      'a value that reads a target',
+      '@ensures Object.is(this.count, old(o.count) + 1)',
+      'this.count = o.count = o.count + 1; return true;',
+    ],
+    [
+      'the left object is found first',
+      '@requires o !== this; @requires o.cart !== this; @requires o.cart !== o; @requires o.cart === this.cart; @ensures old(this.cart).count === 7',
+      'this.cart.count = o.count = 7; this.cart = o; return true;',
+    ],
+    [
+      'both objects are found before a write',
+      '@requires o === this; @ensures old(this.cart).count === 7',
+      'o.cart.count = this.count = 7; return true;',
+    ],
+    [
+      'the last write is on the left',
+      '@requires o === this; @ensures this.count === 2',
+      'this.count = o.count = 2; return true;',
+    ],
+    [
+      'a numeric type on the right',
+      '@ensures this.byte === 5 && this.count === 5',
+      'this.count = this.byte = 5; return true;',
+    ],
+    [
+      'a positive sign',
+      '@ensures this.count === Infinity; @ensures Object.is(this._price, old(this._price))',
+      'this.count = o.count = + Infinity; this._price = +this._price; return true;',
+    ],
+  ])('verifies: %s', async (_, rule, body) => {
+    expect(await check(source(rule, body), 'Cart.run')).toBeUndefined();
+  });
+  test.each([
+    [
+      'one value',
+      '@ensures this.count === 3; @ensures o.count === 2',
+      'this.count = o.count = 3; return true;',
+      'Postcondition failed',
+    ],
+    [
+      'a value that reads a target',
+      '@ensures Object.is(this.count, old(o.count) + 2)',
+      'this.count = o.count = o.count + 1; return true;',
+      'Postcondition failed',
+    ],
+    ['a numeric type on the right', '@ensures true', 'this.count = this.byte = 256; return true;', 'uint8'],
+    ['a numeric type on the left', '@ensures true', 'this.byte = this.count = 256; return true;', 'uint8'],
+  ])('rejects: %s', async (_, rule, body, message) => {
+    expect(JSON.stringify(await check(source(rule, body), 'Cart.run'))).toContain(message);
+  });
+  test.each([
+    ['a local on the left', 'let c = o; c = this.cart = o; return true;', 'Expected only fields'],
+    ['a local on the right', 'let n = 1; this.count = n = 2; return true;', 'Expected a field'],
+    ['a compound update on the right', 'this.count = o.count += 2; return true;', 'Unsupported'],
+    ['a compound update on the left', 'this.count += o.count = 2; return true;', 'Unsupported'],
+    ['a sign before a boolean', 'this.count = +true; return true;', 'Unsupported unary operation'],
+  ])('leaves to the rewriters: %s', async (_, body, message) => {
+    await expect(check(source('@ensures true', body), 'Cart.run')).rejects.toThrow(message);
+  });
+});
+
+describe('a default and a stated index', () => {
+  const source = (body: string, contract = '@ensures Object.is(result, a[1])', more = '') =>
+    `class C {
+  constructor() { this.n = 0; }
+  /** @param {Array<number>} a @param {number} [i=0] @returns {number}
+   * @requires i === 1
+   * @requires a.length === 3 */
+  at(a, i = 1) { return a[i]; }
+  /** @param {number} k @param {number} [by=2] @param {boolean} [twice=false] @returns {number} */
+  add(k, by = 2, twice = false) { return twice ? k + by + by : k + by; }
+  /** @param {uint8} [k=300] @returns {number} */
+  wrong(k = 300) { return k; }
+  /** @param {number} k @param {number} [by=k] @returns {number} */
+  earlier(k, by = k) { return k + by; }
+  /** @param {Array<number>} a @returns {number} @requires a.length === 0 */
+  empty(a = []) { return a.length; }
+  ${more}
+  /** @param {Array<number>} a
+   * @param {number} [i=0]
+   * @returns {number}
+   * @requires i === 1
+   * @requires a.length === 3
+   * ${contract} */
+  run(a = [], i = 0) { ${body} }
+}`.replaceAll(/ (@(?:param|returns|requires)) /g, '\n * $1 ');
+  test.each([
+    ['a parameter', 'return a[i];'],
+    ['a sum', 'return a[i + 1];', '@ensures Object.is(result, a[2])'],
+    ['an index in the contract', 'a[i + 1] = 5; return a[2];', '@ensures result === 5 && a[i + 1] === 5'],
+    ['an omitted argument', 'return this.at(a);'],
+    ['undefined as an argument', 'return this.at(a, undefined);'],
+    ['two defaults', 'return this.add(1);', '@ensures result === 3'],
+    ['one default', 'return this.add(1, undefined, true);', '@ensures result === 5'],
+    ['no default', 'return this.add(1, 1, true);', '@ensures result === 3'],
+  ])('verifies: %s', async (_, body, contract?: string) => {
+    expect(await check(source(body, contract), 'C.run')).toBeUndefined();
+  });
+  test.each([
+    ['another element', 'return a[i + 1];', undefined, 'Postcondition failed'],
+    ['a default that the body does not use', 'return this.add(1);', '@ensures result === 2', 'Postcondition failed'],
+    ['an index that breaks the precondition', 'return this.at(a, 2);', undefined, 'Precondition failed calling C.at'],
+    ['a default outside its type', 'return this.wrong();', '@ensures true', 'Precondition failed calling C.wrong'],
+  ])('rejects: %s', async (_, body, contract, message) => {
+    expect(JSON.stringify(await check(source(body, contract), 'C.run'))).toContain(message);
+  });
+  test.each([
+    ['an index that changes', 'i = 2; return a[i];', 'Expected a constant index'],
+    ['an index that is counted up', 'i++; return a[i];', 'Expected a constant index'],
+    ['an index past the end', 'return a[i + 2];', 'Expected a constant index'],
+    ['another operator', 'return a[i * 1];', 'Expected a constant index'],
+    ['a local', 'const j = 1; return a[j];', 'Expected a constant index'],
+    ['a sum with a local', 'const j = 1; return a[i + j];', 'Expected a constant index'],
+    ['a fraction', 'return a[0.5];', 'Expected a constant index'],
+    ['an argument too many', 'return this.at(a, 1, 2);', 'Unexpected argument of this.at'],
+    ['no argument and no default', 'return this.at();', 'Expected every argument of this.at'],
+    ['a default from another parameter', 'return this.earlier(1);', 'Unknown or unsupported variable'],
+    ['a new array', 'return this.empty();', 'Unsupported expression'],
+  ])('leaves to the rewriters: %s', async (_, body, message) => {
+    await expect(check(source(body), 'C.run')).rejects.toThrow(message);
+  });
+  test('a default that is no constant', async () => {
+    const more = '/** @param {number} [k=1] @returns {number} */\ncall(k = Math.random()) { return k; }';
+    await expect(check(source('return this.call();', undefined, more), 'C.run')).rejects.toThrow('parameter default');
+  });
+  test('a stated value that is no index', async () => {
+    const half = source('return a[i];').replaceAll('i === 1', 'i === 0.5');
+    await expect(check(half, 'C.run')).rejects.toThrow('Expected a constant index');
   });
 });
 

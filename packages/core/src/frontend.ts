@@ -411,7 +411,8 @@ export function lowerBody(signature: Signature, environment: Environment) {
   // A default runs only when the argument is omitted. Evaluate it once at
   // entry so its checks hold even when no verified caller omits it.
   for (const [i, parameter] of declaration.parameters.entries())
-    if (parameter.initializer)
+    // The only default of a method that is no scalar is `[]`, and the parameter stands for any array.
+    if (parameter.initializer && !(methods && ts.isArrayLiteralExpression(parameter.initializer)))
       fn.body.push(
         ...lowering.write(
           {
