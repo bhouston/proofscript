@@ -731,3 +731,83 @@ export class P {
   // The rewriters report their own reason.
   expect((await check(source('number', '@param {A} a', 'a.w(1); b.w(-1);'))).verified).toEqual([]);
 });
+
+const writesFirst = `/**
+   * @param {Float64Array} v
+   * @requires v.length === 6
+   * @returns {void}
+   * @ensures true
+   */
+  w(v) { v[0] = 1; }
+  /**
+   * @requires disjointFloat64(this.a, this.b)
+   * @requires this.a.length === 6
+   * @requires this.b.length === 6
+   * @returns {void}
+   * @ensures true
+   */
+  copy() { this.b[0] = this.a[0]; }`;
+const input = (body: string, clauses = '') => `export class P {
+  constructor() {
+    /** @type {Float64Array} */
+    this.a = new Float64Array(6);
+    /** @type {Float64Array} */
+    this.b = new Float64Array(6);
+    /** @type {Float64Array} */
+    this.c = new Float64Array(6);
+    /** @type {P} */
+    this.o = this;
+  }
+  ${writesFirst}
+  /**
+   * @param {number} t
+   * @requires disjointFloat64(this.a, this.b)
+   * @requires this.a.length === 6
+   * @requires this.b.length === 6
+   * ${clauses}
+   * @returns {void}
+   * @ensures true
+   */
+  m(t) { ${body} }
+}`;
+const other = '@requires this.o.a.length === 6';
+const third = '@requires this.c.length === 6';
+
+test.each([
+  ['its own name', 'this.a[0] = 1;'],
+  ['the other field', 'this.b = this.a; this.b[0] = 1;'],
+  ['a const', 'const v = this.a; v[0] = 1;'],
+  ['a let', 'let v = this.b; v = this.a; v[0] = 1;'],
+  ['a name that then leads elsewhere', 'this.a[0] = 1; this.a = this.b;'],
+  ['another object', 'this.o.a[0] = 1;', other],
+  ['a third view', 'this.c[0] = 1;', third],
+  ['a branch with a return', 'if (t > 0) { this.a[5] = 1; return; } this.b[0] = 1;'],
+  ['a callee', 'this.w(this.a);'],
+  ['a callee that gets an alias', 'this.b = this.a; this.w(this.b);'],
+  [
+    'a callee with an input of its own',
+    'this.o.copy();',
+    '@requires disjointFloat64(this.o.a, this.o.b)\n   * @requires this.o.a.length === 6\n   * @requires this.o.b.length === 6',
+  ],
+])('rejects a write to the input through %s', async (_, body, clauses = '') => {
+  const report = await check(input(body, clauses));
+  expect(report.verified).not.toContain('P.m');
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Cannot write the input Float64Array']);
+});
+
+test.each([
+  ['the output', 'this.b[0] = this.a[0];'],
+  ['the output through another name', 'this.a = this.b; this.a[0] = 1;'],
+  ['the output in a callee', 'this.w(this.b); this.copy();'],
+  [
+    'another object with other storage',
+    'this.o.a[0] = 1;',
+    other + '\n   * @requires disjointStorage(this.a, this.o.a)',
+  ],
+  ['a third view with other storage', 'this.c[0] = 1;', third + '\n   * @requires disjointStorage(this.a, this.c)'],
+  ['a value that it restores', 'const x = this.a[0]; this.a[0] = 1; this.a[0] = x;'],
+])('proves that the input stays the same after a write to %s', async (_, body, clauses = '') => {
+  const report = await check(input(body, clauses));
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toContain('P.m');
+});

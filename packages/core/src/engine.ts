@@ -2167,8 +2167,10 @@ class Execution {
         const test = predicate(value, post.expr.loc);
         this.queries.push({
           loc: post.expr.loc,
-          kind: post.refinement ? undefined : 'postcondition',
-          message: post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition,
+          kind: post.refinement || post.message ? undefined : 'postcondition',
+          message:
+            post.message ??
+            (post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition),
           formula: exit.path.and((this.heap ? given(exit.path, test) : test).not()),
           clause: { test, equalities: this.equalities.slice(known) },
           result: fn.fields ? undefined : exit.result,

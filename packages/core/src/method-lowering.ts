@@ -87,11 +87,8 @@ export function lowerMethod(
   return { ...method, mixed: found.numeric };
 }
 
-/**
- * A field that a body reads or writes, by the path from a parameter. The path is unknown for some locals. An element
- * has the path of its `view` too.
- */
-type Access = { root?: string; key: string; kind: 'read' | 'write'; view?: string };
+/** A field that a body reads or writes, by the path from a parameter. The path is unknown for some locals. */
+type Access = { root?: string; key: string; kind: 'read' | 'write' };
 /** The path of an object in its constructor, for the caller. */
 const fresh = '#new';
 /** What an assignment writes. The id names its temporaries. */
@@ -521,10 +518,9 @@ function lowerWith(
         // Each object of the class would need the elements of the others to stay the same.
         if (code) fail(node, 'The elements of a Float64Array are unsupported in an invariant');
         const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
-        if (kind === 'write' && path && views.inputs.has(path)) fail(node, 'Cannot write the input Float64Array');
         // A permission names the field that holds the view.
         const [, owner, field] = /^(.+)\.(\w+)$/.exec(path ?? '') ?? [];
-        if (!mode.inContract || inLoop(node)) accesses.push({ root: owner, key: field ?? '#cells', kind, view: path });
+        if (!mode.inContract || inLoop(node)) accesses.push({ root: owner, key: field ?? '#cells', kind });
         return { object, key: element(slot(node)), index, declared: number };
       }
       const index = constantIndex(node.argumentExpression);
@@ -723,10 +719,7 @@ function lowerWith(
         const from = param && paths.get(param);
         return from && [from, ...rest].join('.');
       };
-      const inside = accessed.get(body)!.map((access) => {
-        return { ...access, root: moved(access.root), view: moved(access.view) };
-      });
-      accesses.push(...inside);
+      accesses.push(...accessed.get(body)!.map((access) => ({ ...access, root: moved(access.root) })));
       // A precondition that a field holds a view is a type, which nothing proves.
       for (const view of lowered.get(target)!.views.views) {
         const path = moved(view);
@@ -734,8 +727,6 @@ function lowerWith(
         if (!declared && !(path && views.views.has(path)))
           fail(node, 'Expected float64View(' + path + ') in the contract of the caller');
       }
-      if (inside.some(({ kind, view }) => kind === 'write' && view && views.inputs.has(view)))
-        fail(node, 'Cannot write the input Float64Array');
       const { type: returns, array, view } = lowered.get(target)!.result ?? {};
       return {
         sort: body.sort,

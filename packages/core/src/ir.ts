@@ -356,7 +356,8 @@ export interface Fn {
   sort: Sort;
   requires: Expr[];
   decreases?: Expr;
-  ensures: { result: string; expr: Expr; refinement?: string }[];
+  /** A guarantee that another clause implies has its own `message`. */
+  ensures: { result: string; expr: Expr; refinement?: string; message?: string }[];
   body: Stmt[];
 }
 /** Common result of a verification run. An empty diagnostics array means the check passed. */

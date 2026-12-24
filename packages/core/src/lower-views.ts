@@ -45,7 +45,7 @@ export interface Views {
   flags: Set<string>;
   /** Fields on the way to a view. */
   owners: Set<string>;
-  /** Views that the method must not write. */
+  /** The first views of `disjointFloat64`. Without a type, the result of the method is the second one. */
   inputs: Set<string>;
 }
 
@@ -148,12 +148,32 @@ export function viewFact(
   const boolean = (expr: Expr): Typed => ({ sort: 'boolean', expr });
   const view = viewOf(args[0]!);
   if (op === 'float64View') return boolean({ kind: 'literal', value: true, loc });
-  if (op === 'disjointFloat64' || op === 'disjointStorage') return boolean(binary('disjoint', view, viewOf(args[1]!)));
   if (op === 'sharedFloat64')
     return boolean(
       binary('===', read(view, '#start'), binary('+', read(viewOf(args[1]!), '#start'), integer(args[2]!))),
     );
   const length = big(read(view, 'length'));
+  /** A condition holds for every element of the view, with its value at the end and at entry. */
+  function each(of: Expr, holds: (index: Expr, now: Expr, old: Expr) => Expr) {
+    // An arbitrary index stands for all of them. It is a field that nothing else reads, so nothing is known of its
+    // value. Each clause has its own.
+    const name = '#index' + args[0]!.getStart();
+    slot(name, { sort: 'bigint' });
+    const index: Expr = { kind: 'field', object: of, field: name, entry: true, loc };
+    const cell: Expr = { kind: 'field', object: of, field: '#cells', index, loc };
+    const outside = binary('||', binary('<', index, constant(0)), binary('>=', index, big(read(of, 'length'))));
+    return binary('||', outside, holds(index, cell, { ...cell, entry: true }));
+  }
+  if (op === 'disjointFloat64' || op === 'disjointStorage') {
+    // The first view of `disjointFloat64` is an input, whatever name or object a write goes through.
+    if (op === 'disjointFloat64' && !lowering.fn.expanded)
+      lowering.fn.ensures.push({
+        result: '#input',
+        expr: each(viewOf(args[0]!, { ...mode, post: true, entry: true }), (_, now, old) => binary('is', now, old)),
+        message: 'Cannot write the input Float64Array',
+      });
+    return boolean(binary('disjoint', view, viewOf(args[1]!)));
+  }
 
   /** The parts of the row that `stridedFloat64` describes. */
   function layout(call: ts.CallExpression) {
@@ -183,20 +203,8 @@ export function viewFact(
     );
   }
 
-  /** A condition holds for every element of the view. An arbitrary index stands for all of them. */
-  function each(holds: (index: Expr, now: Expr, old: Expr) => Expr) {
-    // Each clause has its own index. It is a field that nothing else reads, so nothing is known of its value.
-    const name = '#index' + args[0]!.getStart();
-    slot(name, { sort: 'bigint' });
-    const index: Expr = { ...read({ kind: 'var', name: 'this', loc }, name), entry: true } as Expr;
-    const cell: Expr = { kind: 'field', object: view, field: '#cells', index, loc };
-    const outside = binary('||', binary('<', index, constant(0)), binary('>=', index, length));
-    // The path must still lead to the view that it led to at entry.
-    return all(
-      binary('===', viewOf(args[0]!, mode), view),
-      binary('||', outside, holds(index, cell, { ...cell, entry: true })),
-    );
-  }
+  // The path of a postcondition must still lead to the view that it led to at entry.
+  const kept = () => binary('===', viewOf(args[0]!, mode), view);
   if (op === 'unchangedRange') {
     const [begin, end] = [integer(args[1]!), integer(args[2]!)];
     const valid = all(binary('<=', constant(0), begin), binary('<=', begin, end), binary('<=', end, length));
@@ -204,7 +212,8 @@ export function viewFact(
     return boolean(
       all(
         valid,
-        each((index, now, old) => binary('||', elsewhere(index), binary('is', now, old))),
+        kept(),
+        each(view, (index, now, old) => binary('||', elsewhere(index), binary('is', now, old))),
       ),
     );
   }
@@ -220,7 +229,7 @@ export function viewFact(
   if (op === 'completeRow') return boolean(binary('<=', binary('+', row, step), length));
   if (args.length !== width + 1) fail(node, 'Expected writesRow(view, ...values) matching the layout width');
   const values = args.slice(1).map((arg) => lowering.expected(arg, scope, mode, 'float64'));
-  const written = each((index, now, old) => {
+  const written = each(view, (index, now, old) => {
     const at = (i: number) => binary('===', index, binary('+', start, constant(i)));
     const expected = values.reduceRight(
       (rest, value, i): Expr => ({ kind: 'conditional', test: at(i), yes: value, else: rest, loc }),
@@ -228,5 +237,5 @@ export function viewFact(
     );
     return binary('is', now, expected);
   });
-  return boolean(all(binary('<=', binary('+', start, constant(width)), length), written));
+  return boolean(all(binary('<=', binary('+', start, constant(width)), length), kept(), written));
 }
