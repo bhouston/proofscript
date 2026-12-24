@@ -1197,6 +1197,13 @@ class Model {
       positiveCell,
     ],
     [
+      'a field that only the other branch sets',
+      'The field n can have no value',
+      N + 'true',
+      'const q = new Cell(); if (test) this.size = 1; else q.n = 1; return q.n;',
+      'constructor() {}\n/** @returns {void} */\nset() { this.n = 1; }',
+    ],
+    [
       'a precondition that reads the new object',
       'The field n can have no value',
       N + 'true',
