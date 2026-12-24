@@ -101,7 +101,8 @@ export type Expr = { loc: Location } & (
   | ExternalCall
   | { kind: 'literal'; value: bigint | boolean | number | string; floating?: boolean; intrinsic?: string }
   // `message` explains that a variable was inferred as an integer.
-  | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr; message?: string }
+  // A 'bigint' is an integer without a limit, for layouts in contracts.
+  | { kind: 'convert'; target: 'number' | 'float64' | 'float32' | 'bigint'; operand: Expr; message?: string }
   | { kind: 'var'; name: string; guard?: Guard }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'unary'; op: string; operand: Expr }
@@ -169,8 +170,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'null' }
   // A new object without any field. Only the first argument of a call of a constructor is one.
   | { kind: 'new' }
-  // The value of a data field now, or at entry for a read inside old(...).
-  | { kind: 'field'; object: Expr; field: string; entry?: boolean }
+  // The value of a data field now, or at entry for a read inside old(...). With an index, an element of a view.
+  | { kind: 'field'; object: Expr; field: string; index?: Expr; entry?: boolean }
 );
 /**
  * Rebuild an expression with `f` applied to each expression directly inside it, in the order that
@@ -216,7 +217,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'index':
       return { ...e, index: f(e.index) };
     case 'field':
-      return { ...e, object: f(e.object) };
+      return { ...e, object: f(e.object), ...(e.index && { index: f(e.index) }) };
     case 'read':
       return { ...e, offset: f(e.offset), ...(e.littleEndian && { littleEndian: f(e.littleEndian) }) };
     case 'quantifier':
@@ -268,7 +269,7 @@ export type Stmt = { loc: Location } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'lemma'; expr: Expr }
-  | { kind: 'write'; object: Expr; field: string; value: Expr }
+  | { kind: 'write'; object: Expr; field: string; index?: Expr; value: Expr }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
       kind: 'while';
@@ -279,6 +280,8 @@ export type Stmt = { loc: Location } & (
       body: Stmt[];
       // Inferred guesses. Verification keeps only those it proves inductive.
       candidates?: Expr[];
+      // Run every iteration instead of using invariants. The count must follow from the preconditions.
+      unroll?: boolean;
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
@@ -353,7 +356,8 @@ export interface Fn {
   sort: Sort;
   requires: Expr[];
   decreases?: Expr;
-  ensures: { result: string; expr: Expr; refinement?: string }[];
+  /** A guarantee that another clause implies has its own `message`. */
+  ensures: { result: string; expr: Expr; refinement?: string; message?: string }[];
   body: Stmt[];
 }
 /** Common result of a verification run. An empty diagnostics array means the check passed. */

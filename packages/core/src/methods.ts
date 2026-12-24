@@ -651,11 +651,15 @@ export class Methods {
     return { fn, body: stmt.expression };
   }
 
-  method(type: ClassRef, name: string) {
-    const cls = this.resolve(type);
-    const m = cls.members.find(
-      (member) => member.name && ts.isIdentifier(member.name) && member.name.text === name && !isStaticMember(member),
-    );
+  /** Set `inherited` to look in the base classes too. */
+  method(type: ClassRef, name: string, inherited = false) {
+    const own = this.resolve(type);
+    const find = (cls: ts.ClassDeclaration) =>
+      cls.members.find(
+        (member) => member.name && ts.isIdentifier(member.name) && member.name.text === name && !isStaticMember(member),
+      );
+    const cls = (inherited && [...this.chain(own)].find(find)) || own;
+    const m = find(cls);
     if (
       !m ||
       !ts.isMethodDeclaration(m) ||
@@ -667,7 +671,7 @@ export class Methods {
       ts.getJSDocTags(m).some((t) => t.tagName.text === 'numeric')
     )
       throw new Error('Expected a unique synchronous instance method ' + type.name + '.' + name);
-    this.checkMember(cls, m);
+    this.checkMember(cls, m, own);
     return m;
   }
 
@@ -919,10 +923,10 @@ export class Methods {
 
   // A path that a projection reads by its spelling must be plain data. `sized`
   // says that a contract makes its last step the length of a container.
-  plain(type: ClassRef | undefined, keys: readonly string[], strict = true, sized = false) {
+  plain(type: ClassRef | undefined, keys: readonly string[], sized = false) {
     let holder: ClassRef | undefined;
     for (const [i, key] of keys.entries()) {
-      if (this.accessor(type, key) && strict)
+      if (this.accessor(type, key))
         throw new Error(
           'Accessor ' + (type?.name ?? '') + '.' + key + ' is unsupported in this specialized projection',
         );
@@ -931,15 +935,6 @@ export class Methods {
       holder = type;
       type = typeof next === 'string' ? undefined : next;
     }
-  }
-
-  // The type of the object that a path of fields leads to, if it is known.
-  holder(type: ClassRef | undefined, keys: readonly string[]) {
-    for (const key of keys) {
-      const next: ClassRef | string | undefined = type && this.field(type, key);
-      type = typeof next === 'string' ? undefined : next;
-    }
-    return type;
   }
 
   // The name denotes a class expression, or another type, in its own file.
@@ -1750,50 +1745,12 @@ function hasNumericType(child: ts.Node): boolean {
   return (ts.isTypeNode(child) && !!jsdocNumericName(child)) || !!ts.forEachChild(child, hasNumericType);
 }
 
-function isFieldDeclaration(owner: ts.Node) {
-  if (ts.isPropertyDeclaration(owner)) return true;
-  const expr = ts.isExpressionStatement(owner) ? owner.expression : owner;
-  if (
-    !ts.isExpressionStatement(expr.parent) ||
-    !ts.isBlock(expr.parent.parent) ||
-    !ts.isConstructorDeclaration(expr.parent.parent.parent)
-  )
-    return false;
-  if (ts.isCallExpression(expr))
-    return (
-      expr.expression.getText() === 'Object.defineProperty' &&
-      expr.arguments[0]?.kind === ts.SyntaxKind.ThisKeyword &&
-      expr.arguments.length === 3 &&
-      ts.isStringLiteral(expr.arguments[1])
-    );
-  return (
-    ts.isBinaryExpression(expr) &&
-    expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isPropertyAccessExpression(expr.left) &&
-    expr.left.expression.kind === ts.SyntaxKind.ThisKeyword
-  );
-}
-
 // Specialized projections replace ordinary JavaScript numeric values with
 // other representations. Reject annotations they cannot carry through.
-export function rejectNumericProjection(
-  node: ts.Node,
-  { allowParams, allowFloat64 }: { allowParams?: boolean; allowFloat64?: boolean } = {},
-) {
+export function rejectNumericProjection(node: ts.Node) {
   function visit(child: ts.Node): void {
-    for (const tag of ts.getJSDocTags(child)) {
-      if (allowParams && ts.isJSDocParameterTag(tag)) continue;
-      // In a binary64 projection, spelling the default explicitly is exact.
-      // Do not exempt nested annotations or other refinements.
-      if (
-        allowFloat64 &&
-        ((ts.isJSDocTypeTag(tag) && isFieldDeclaration(tag.parent.parent)) ||
-          (ts.isJSDocReturnTag(tag) && tag.parent.parent === node)) &&
-        jsdocNumericName(tag.typeExpression?.type) === 'float64'
-      )
-        continue;
-      if (hasNumericType(tag)) throw new Error('Numeric annotations are unsupported in this specialized projection');
-    }
+    if (ts.getJSDocTags(child).some(hasNumericType))
+      throw new Error('Numeric annotations are unsupported in this specialized projection');
     ts.forEachChild(child, visit);
   }
   visit(node);

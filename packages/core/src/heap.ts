@@ -1,11 +1,11 @@
-import type { BitVec, Bool, Context, Expr } from 'z3-solver';
+import type { Arith, BitVec, Bool, Context, Expr } from 'z3-solver';
 import type { HeapField, Sort } from './ir.js';
-import { reference, type Apart, type ObjectTerm, type Term } from './terms.js';
+import { difference, reference, type Apart, type ObjectTerm, type Place, type Term } from './terms.js';
 
-/** The current value of one field in every object. Merging branches and writing a field make a new map. */
+/** The current value of one field in every object, or of every element of the views. Merging branches and writing a field make a new map. */
 export type FieldMap = {
   sort: 'field';
-  read: (object: ObjectTerm) => Term;
+  read: (object: Place) => Term;
   /** Where the object has no value, for {@link Heap.unset}. */
   unset: (object: ObjectTerm) => Bool | undefined;
 };
@@ -51,6 +51,8 @@ export class Heap {
   /** Z3 can use the number of a term again after the last reference to it, so these stay. */
   private readonly terms = new Map<number, Expr>();
   private count = 0;
+  /** The integers whose value a precondition states, by the number of their term. */
+  private readonly values = new Map<number, bigint>();
 
   constructor(
     private readonly host: Host,
@@ -109,9 +111,63 @@ export class Heap {
     );
   }
 
-  /** Whether two terms that are not the same one are distinct objects wherever the current path is taken. */
-  private apart(a: ObjectTerm, b: ObjectTerm) {
-    if (this.distinct.includes(this.pair(a, b))) return true;
+  /** The preconditions of the checked method say that the term has this value. */
+  state(z: Arith, value: bigint) {
+    this.values.set(this.id({ z }), value);
+  }
+
+  /** The difference of two integers, if the preconditions determine it. */
+  difference(a: Arith, b: Arith) {
+    return difference(a, b, this.values);
+  }
+
+  /** The element of a view at an index inside it. */
+  element(view: ObjectTerm, index: Arith): Place {
+    const value = this.difference(index, this.host.ctx.Int.val(0));
+    return { ...view, index: value === undefined ? index : this.host.ctx.Int.val(value) };
+  }
+
+  private start(view: ObjectTerm) {
+    return this.entry.get('#start')!.read({ sort: 'object', z: view.z }).z as Arith;
+  }
+
+  /** Where no element of one view is an element of the other. */
+  disjoint(a: ObjectTerm, b: ObjectTerm) {
+    const [x, y] = [a, b].map((view) => ({ start: this.start(view), size: this.size(view) }));
+    const before = (p: typeof x, q: typeof x) => p!.start.add(p!.size).le(q!.start);
+    return this.host.ctx.Or(before(x, y), before(y, x), x!.size.eq(0), y!.size.eq(0));
+  }
+
+  /** The length of a view, which never changes. */
+  size(view: ObjectTerm) {
+    return this.entry.get('length')!.read(view).z as Arith;
+  }
+
+  /** The name of the fact that two views are {@link disjoint}. */
+  storage(a: ObjectTerm, b: ObjectTerm) {
+    return 'storage ' + this.pair(a, b);
+  }
+
+  /** Whether two terms certainly name the same place. */
+  private same(a: Place, b: Place) {
+    return a.z.eqIdentity(b.z) && (!a.index || this.difference(a.index, b.index!) === 0n);
+  }
+
+  /** Where two terms name the same place. */
+  private equal(a: Place, b: Place) {
+    if (!a.index) return a.z.eq(b.z);
+    if (a.z.eqIdentity(b.z)) return a.index.eq(b.index!);
+    return this.start(a).add(a.index).eq(this.start(b).add(b.index!));
+  }
+
+  /**
+   * Whether two terms that do not name the same place are distinct ones wherever the current path is taken. An index
+   * outside its view is an error of its own, so an element of a view is in no view that is disjoint from it.
+   */
+  private apart(a: Place, b: Place, distinct = this.distinct) {
+    if (a.index)
+      return a.z.eqIdentity(b.z) ? !!this.difference(a.index, b.index!) : distinct.includes(this.storage(a, b));
+    if (distinct.includes(this.pair(a, b))) return true;
     const isMade = ({ z }: ObjectTerm) => this.made.some((object) => object.z.eqIdentity(z));
     const isThere = (object: ObjectTerm) => this.there.has(this.id(object));
     return (isMade(a) && (isThere(b) || isMade(b))) || (isMade(b) && isThere(a));
@@ -128,7 +184,7 @@ export class Heap {
     return this.made.length && !this.there.has(this.id(object)) ? map.unset(object) : undefined;
   }
 
-  private id({ z }: ObjectTerm) {
+  private id({ z }: { z: Expr }) {
     const id = z.id();
     if (!this.terms.has(id)) this.terms.set(id, z);
     return id;
@@ -175,15 +231,16 @@ export class Heap {
    */
   arbitrary(field: HeapField, shown?: [string, Term][], before?: FieldMap): FieldMap {
     const { host } = this;
-    const seen: { object: ObjectTerm; value: Term }[] = [];
-    const read = (object: ObjectTerm) => {
-      const known = seen.find((other) => other.object.z.eqIdentity(object.z));
+    const seen: { object: Place; value: Term }[] = [];
+    const read = (object: Place) => {
+      const known = seen.find((other) => this.same(other.object, object));
       if (known) return known.value;
       // The name of a field that the lowering made up means nothing to the reader.
-      const owner = field.name.startsWith('#')
+      const key = object.index && host.ctx.isIntVal(object.index) ? String(object.index.value()) : field.name;
+      const owner = key.startsWith('#')
         ? undefined
         : this.objects.find(({ value }) => value.z.eqIdentity(object.z))?.name;
-      const name = (owner ?? 'object') + '.' + field.name;
+      const name = (owner ?? 'object') + '.' + key;
       const value =
         field.sort === 'object'
           ? this.reference('object' + ++this.count)
@@ -193,8 +250,8 @@ export class Heap {
             );
       // One object has one value for each field.
       for (const other of seen)
-        if (!this.always.includes(this.pair(other.object, object)))
-          host.assume(other.object.z.eq(object.z).implies(host.same(other.value, value)));
+        if (!this.apart(other.object, object, this.always))
+          host.assume(this.equal(other.object, object).implies(host.same(other.value, value)));
       seen.push({ object, value });
       if (value.sort === 'object') {
         if (!field.nullable) host.assume(this.isNull(value).not());
@@ -211,23 +268,25 @@ export class Heap {
   }
 
   // A chain of writes would otherwise be read again for every later branch.
-  private memo<T>(read: (object: ObjectTerm) => T): (object: ObjectTerm) => T {
+  private memo<T>(read: (object: Place) => T): (object: Place) => T {
     const values = new Map<string, T>();
     return (object) => {
-      const key = [this.id(object), ...this.distinct].join(' ');
+      const key = [this.id(object), object.index && this.id({ z: object.index }), ...this.distinct].join(' ');
       if (!values.has(key)) values.set(key, read(object));
       return values.get(key)!;
     };
   }
 
-  write(map: FieldMap, object: ObjectTerm, value: Term): FieldMap {
+  write(map: FieldMap, object: Place, value: Term): FieldMap {
     const read = this.memo((other) =>
-      other.z.eqIdentity(object.z)
+      this.same(other, object)
         ? value
         : this.apart(other, object)
           ? map.read(other)
-          : this.host.select(other.z.eq(object.z), value, map.read(other)),
+          : this.host.select(this.equal(other, object), value, map.read(other)),
     );
+    // Every element of a view has a value.
+    if (object.index) return { sort: 'field', read, unset: map.unset };
     const unset = this.memo((other) => {
       if (other.z.eqIdentity(object.z)) return;
       const missing = map.unset(other);

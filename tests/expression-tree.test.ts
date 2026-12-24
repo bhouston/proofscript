@@ -65,7 +65,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   update: { name: 'm', method: 'set', key: a, value: b },
   null: {},
   new: {},
-  field: { object: a, field: 'x', entry: false },
+  field: { object: a, field: 'x', index: b, entry: false },
 };
 
 test.each(Object.entries(nested))('finds and replaces every call inside %s', (kind, fields) => {
