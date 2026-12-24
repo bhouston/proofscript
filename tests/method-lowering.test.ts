@@ -1348,6 +1348,38 @@ describe('a default and a stated index', () => {
   });
 });
 
+test('a switch that selects a field', async () => {
+  const source = (ensures: string, requires = 'i === 0 || i === 1', stop = 'break;') => `class P {
+  constructor() { this.x = 0; this.y = 0; }
+  /** @param {number} i
+   * @returns {number}
+   * @requires ${requires}
+   * @ensures ${ensures} */
+  get(i) { switch (i) { case 0: return this.x; case 1: return this.y; default: throw new Error(); } }
+  /** @param {number} i
+   * @param {number} v
+   * @returns {P}
+   * @requires ${requires}
+   * @ensures ${ensures} */
+  set(i, v) { switch (i) { case 0: this.x = v; ${stop} case 1: this.y = v; break; default: throw new Error(); } return this; }
+  /** @returns {number}
+   * @ensures true */
+  use() { return this.get(3); }
+}`;
+  expect(await check(source('Object.is(result, i === 0 ? this.x : this.y)'), 'P.get')).toBeUndefined();
+  expect(await check(source('Object.is(this.x, i === 0 ? v : old(this.x))'), 'P.set')).toBeUndefined();
+  for (const [ensures, name] of [
+    ['Object.is(result, this.y)', 'P.get'],
+    ['Object.is(this.x, v)', 'P.set'],
+  ] as const)
+    expect((await check(source(ensures), name))?.message).toBe('Postcondition failed');
+  // The default throws.
+  expect((await check(source('true', 'i === 0 || i === 2'), 'P.get'))?.message).toBe('Assertion failed');
+  expect((await check(source('true', 'i === 0 || i === 2'), 'P.set'))?.message).toBe('Assertion failed');
+  expect((await check(source('true'), 'P.use'))?.message).toBe('Precondition failed calling P.get');
+  await expect(check(source('true', undefined, ''), 'P.set')).rejects.toThrow('Expected one field assignment');
+});
+
 test('without a result type a method returns a number on every path', async () => {
   const source = (body: string) => `class C {
   constructor() { this.n = 1; }

@@ -2,6 +2,7 @@
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is checked by the rewriters of isolated.ts.
 import ts from 'typescript';
+import { componentSwitch } from './component-switch.js';
 import { arraySort, declared as declaredSort, numericDefaults, parameterSort, primitive } from './declared-sorts.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { lowerBody } from './frontend.js';
@@ -633,6 +634,29 @@ function lowerWith(
         const taken = test ? node.thenStatement : node.elseStatement;
         if (test === undefined) return;
         return taken ? lowering.statement(taken, scope) : [];
+      }
+      if (ts.isSwitchStatement(node) && ts.isMethodDeclaration(method) && componentSwitch(method)) {
+        const selector = lowering.expression(node.expression, scope, {});
+        return node.caseBlock.clauses.reduceRight<Stmt[]>((rest, clause) => {
+          // The default throws, so no call may reach it.
+          if (ts.isDefaultClause(clause))
+            return [{ kind: 'assert', expr: { kind: 'literal', value: false, loc: location(clause) }, loc }];
+          const label = lowering.expression(clause.expression, scope, {});
+          const { expr: test } = binary(
+            node,
+            loc,
+            '===',
+            node.expression,
+            selector,
+            clause.expression,
+            label,
+            true,
+            policy.mixed,
+            fail,
+          );
+          const body = clause.statements.filter((s) => !ts.isBreakStatement(s));
+          return [{ kind: 'if', test, yes: body.flatMap((s) => lowering.statement(s, scope)), else: rest, loc }];
+        }, []);
       }
       if (!ts.isExpressionStatement(node)) return;
       const effect = node.expression;

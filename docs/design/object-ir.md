@@ -141,7 +141,7 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: permissions, `new`, string fields, nullable parameters and results, `switch`, module-level constants, scratch objects, and a default that names another parameter. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
+Direct lowering also rejects these, which the rewriters support in some form: permissions, `new`, string fields, nullable parameters and results, module-level constants, scratch objects, and a default that names another parameter. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
 
 Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 
@@ -214,7 +214,7 @@ The same comparison on all contract methods of 18 files in `src/math`, with one 
 1. **This design**, with the decisions below.
 2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** The engine has the 32-bit operators, and direct lowering checks methods that use masks, also in a class with invariants.
 3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** Needs array elements with a symbolic index. Do `uintRange` and the reductions before anything that stores.
-4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: `switch`; then fresh objects, scratch objects, permissions, strings and nullable parameters.
+4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: fresh objects, scratch objects, permissions, strings and nullable parameters.
 
 While both paths exist, `lowerMethod` either lowers a method completely or throws `Unsupported`, and only then does a rewriter get the method. `pnpm check:three` compares the verdicts on the Three.js files with a baseline.
 
