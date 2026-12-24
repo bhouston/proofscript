@@ -1,11 +1,12 @@
 import ts from 'typescript';
+import { arrayElement } from './declared-sorts.js';
 import type { CheckedFunction } from './module-scope.js';
 import { fail } from './unsupported.js';
 
-/** The array type of a parameter written without `readonly`, such as number[]. */
-function plainArray(param: ts.ParameterDeclaration): ts.ArrayTypeNode | undefined {
+/** The element type of a parameter written without `readonly`, such as number[]. */
+function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
   const type = param.type ?? ts.getJSDocType(param);
-  return type && ts.isArrayTypeNode(type) ? type : undefined;
+  return type && arrayElement(type, checker);
 }
 
 // Lowering models the first seven and explains how to replace the other two.
@@ -37,8 +38,8 @@ export function checkArrayReads(
   functions: ReadonlyMap<ts.Node, string>,
 ) {
   for (const param of declaration.parameters) {
-    const type = plainArray(param);
-    if (!type) continue;
+    const element = plainElement(param, checker);
+    if (!element) continue;
     const symbol = checker.getSymbolAtLocation(param.name);
     const name = param.name.getText();
     const changed = (node: ts.Node): never =>
@@ -78,7 +79,7 @@ export function checkArrayReads(
         return;
       fail(
         node,
-        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, declare it as readonly ${type.getText()}`,
+        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, declare it as readonly ${element.getText()}[]`,
       );
     };
     visit(declaration.body!);

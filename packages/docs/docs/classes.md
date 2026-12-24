@@ -366,7 +366,18 @@ Use `-Float64.MAX_VALUE` for the most negative finite double. A limit expands to
 
 ## Prove dense array reductions
 
-In isolated float64 mode, a top-level function taking one `Array<number>` can specify `@ensures result === someAtLeast(array, Uint16.MAX_VALUE)`. The checker recognizes a reverse unit-step scan from the last element through zero with an immediate true return on a match. For a forward scan initialized from the first element, use `@requires noNaN(array)` and `@ensures Object.is(result, firstMinimum(array))` or `firstMaximum(array)`. The empty minimum is positive infinity and the empty maximum is negative infinity. Elements must be stable ordinary numeric data properties, with no holes. The checker matches the whole loop and proves the induction step. Counterexamples name the current element `x` and, for extrema, the preceding accumulator `best`.
+Four contract functions describe an array of floating-point numbers:
+
+| Function                | Value                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `noNaN(array)`          | True if no element is `NaN`                                                                |
+| `someAtLeast(array, k)` | True if an element is greater than or equal to `k`                                         |
+| `firstMinimum(array)`   | The smallest element, or `Infinity` for an empty array. The first of equal elements counts |
+| `firstMaximum(array)`   | The largest element, or `-Infinity` for an empty array. The first of equal elements counts |
+
+For example, `@ensures result === someAtLeast(array, Uint16.MAX_VALUE)` describes a threshold test. RattleScript verifies it for a forward or a reverse scan that returns on a match. `@requires noNaN(array)` with `@ensures Object.is(result, firstMinimum(array))` describes a forward scan that keeps the smaller element. Because the first of equal elements counts, `Object.is` also fixes the sign of a zero result. Write `result === firstMinimum(array)` if the sign does not matter.
+
+A scan for an extremum must visit the elements from first to last, and its accumulator must start with the first element at index 1 or with the value for an empty array at index 0. The argument must be the name of an array parameter or local whose elements are `number` in float64 mode, or `float64` or `float32`. Other preconditions, parameters and locals can be used as in any function. In TypeScript code, import these functions from `@rattlescript/core`. Array elements must be ordinary data properties, with no holes.
 
 ## Model receiver state
 
@@ -376,9 +387,13 @@ In isolated float64 mode, a top-level function taking one `Array<number>` can sp
 
 ## Check bounded integer layout calculations
 
-For isolated float64 functions, `@requires uintRange(n, Uint32.MAX_VALUE)` means that `n` is an integer in the inclusive range from zero to 4,294,967,295. Provide a bound for every numeric parameter. A contract such as `@ensures result % 16 === 0`, together with `@ensures result >= n` and `@ensures result < n + 16`, proves minimal alignment.
+`@requires uintRange(n, Uint32.MAX_VALUE)` means that `n` is an integer in the inclusive range from zero to 4,294,967,295. The limit is a safe integer literal or a [named limit](#name-numeric-limits-in-contracts). A contract such as `@ensures result % 16 === 0`, together with `@ensures result >= n` and `@ensures result < n + 16`, proves minimal alignment.
 
-RattleScript checks bounds on every intermediate operation in the body and specification before reasoning with exact integers. The subset includes addition, subtraction, multiplication, remainder by a positive constant, and comparisons that cannot distinguish signed zeros. Calls expand simple local functions, checking argument bounds. Numeric imports and helper bindings must remain stable.
+As a whole precondition on a parameter of a function, `uintRange` also selects exact integer arithmetic. The parameter is a safe integer, and a result or an annotated local of type `number` must be one too. RattleScript proves that no operation on such integers leaves the safe range, in the body and in the contract. Declare `@returns {float64}` for a result that can be a fraction. A parameter without a range keeps its declared type.
+
+Such a function can use everything else that a checked function can: other preconditions, locals, branches, loops, numeric constants of the module and imported numeric constants. A call checks the range of each argument and uses the body of the called function together with its guarantees. In isolated mode the called function must be in the same file and have a contract of its own.
+
+Anywhere else in a contract, such as in a class invariant, on a field or on `result`, `uintRange` is an ordinary condition. In TypeScript code, import it from `@rattlescript/core`.
 
 ## Guard reads across array effects
 

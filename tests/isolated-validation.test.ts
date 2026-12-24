@@ -94,7 +94,6 @@ test.each([
     '/** @ensures true */ function f(){const \\u0061 = 1; return `${ a }`}',
     'Reserved $ or escape in isolated function',
   ],
-  ['/** @requires uintRange(x) */ function f(x){return x}', 'uintRange requires float64 mode'],
   ['/** @snapshot before */ function f(){return 0}', 'Snapshots require an instance method'],
   ['/** @reads none */ function f(){return 0}', 'Expected a contract on a function or instance method'],
   ['class A {\n/** @writes none */ get(){return 0}}', 'Field permissions require a method contract'],

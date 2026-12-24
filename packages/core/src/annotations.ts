@@ -119,6 +119,61 @@ export function exists(lower: number, upper: number, test: (i: number) => boolea
 }
 
 /**
+ * Check whether a number is an integer from zero to a limit.
+ *
+ * As a whole precondition on a parameter, it also makes the function an integer function: the
+ * verifier computes with that parameter in exact safe integers instead of binary64.
+ *
+ * @param value - Number to test. Negative zero is in the range.
+ * @param limit - Inclusive bound. A contract needs a safe integer literal or a limit such as `Uint32.MAX_VALUE`.
+ * @returns True when the value is an integer in the range.
+ */
+export function uintRange(value: number, limit: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0 && value <= limit;
+}
+
+/**
+ * Check that an array has no NaN element.
+ *
+ * @param values - Array to test.
+ * @returns True when no element is NaN.
+ */
+export function noNaN(values: readonly number[]): boolean {
+  return !values.some(Number.isNaN);
+}
+
+/**
+ * Check whether an element of an array reaches a limit.
+ *
+ * @param values - Array to test.
+ * @param limit - Smallest value that counts.
+ * @returns True when an element is greater than or equal to the limit. False for an empty array.
+ */
+export function someAtLeast(values: readonly number[], limit: number): boolean {
+  return values.some((x) => x >= limit);
+}
+
+/**
+ * Find the smallest element of an array. The first of several equal elements wins, so the sign of zero is exact.
+ *
+ * @param values - Array to search. A NaN element is never selected.
+ * @returns The first smallest element, or `Infinity` for an empty array.
+ */
+export function firstMinimum(values: readonly number[]): number {
+  return values.reduce((best, x) => (x < best ? x : best), Infinity);
+}
+
+/**
+ * Find the largest element of an array. The first of several equal elements wins, so the sign of zero is exact.
+ *
+ * @param values - Array to search. A NaN element is never selected.
+ * @returns The first largest element, or `-Infinity` for an empty array.
+ */
+export function firstMaximum(values: readonly number[]): number {
+  return values.reduce((best, x) => (x > best ? x : best), -Infinity);
+}
+
+/**
  * Check the data property assumptions of an isolated method on an ordinary object.
  *
  * Use the field lists from {@link Assumptions.fields} in a runtime test. This helper
