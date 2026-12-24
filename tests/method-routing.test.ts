@@ -514,3 +514,15 @@ test('reports a clause and a statement on the line of a brace at their own posit
     'Precondition failed calling Math.sqrt',
   ]);
 });
+
+test('the error checks of a contract are known in a method, unless the file has its own', async () => {
+  const near = (claim: string) =>
+    cls(`/** @requires this.n >= 0 && this.n <= 1\n * @ensures ${claim} */\nnear(): number { return this.n; }`);
+  expect(await check(near('withinAbsolute(result, 0, 1)'))).toMatchObject({ verified: ['C.near'], direct: ['C.near'] });
+  expect((await check(near('withinAbsolute(result, 0, 0.5)'))).messages).toEqual(['Postcondition failed']);
+  const own = near('withinAbsolute(result, 0, 0.5)')['c.ts'];
+  const shadowed = await check({
+    'c.ts': own + 'function withinAbsolute(a: number, b: number, c: number) { return true; }',
+  });
+  expect(shadowed.verified).toEqual([]);
+});
