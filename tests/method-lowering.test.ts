@@ -643,6 +643,12 @@ test('a parameter can be an array of numbers', async () => {
   const good = 'if (e === undefined) return this; this.elements[0] = e[1]; return this;';
   expect(await check(source(good), 'Pair.change')).toBeUndefined();
   expect(await check(source('e[1] = 0; ' + good), 'Pair.change')).toMatchObject({ message: 'Postcondition failed' });
+  const output = pair(
+    contract.replace('this.elements[0]', 'e[0]'),
+    'e[0] = e[1]; return e;',
+    '@param {Array<number>} e',
+  );
+  expect(await check(output.replace('@return {Pair}', '@return {Array<number>}'), 'Pair.change')).toBeUndefined();
 });
 
 const span = (body: string, { params = '', contract = '@ensures true', result = 'void', invariants = '' } = {}) => {

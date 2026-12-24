@@ -421,8 +421,8 @@ function lowerWith(
       if (!getter) return;
       methods.checkMember(getter.parent as ts.ClassDeclaration, getter);
       // The copy maps the position of a failed check to the source.
-      const line = withContract(sources, getter).declaration.body?.statements ?? [];
-      const value = line.length === 1 && ts.isReturnStatement(line[0]!) ? line[0].expression : undefined;
+      const line = withContract(sources, getter).declaration.body?.statements.at(-1);
+      const value = getter.body?.statements.length === 1 && ts.isReturnStatement(line!) ? line.expression : undefined;
       // The checker of this file does not know the names of another one.
       const named = (n: ts.Node) =>
         ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n);

@@ -36,8 +36,11 @@ export function checkArrayReads(
   declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration,
   checker: ts.TypeChecker,
   functions: ReadonlyMap<ts.Node, string>,
+  /** The parameters that are objects. A method can write an array that is one. */
+  objects?: ReadonlyMap<string, unknown>,
 ) {
   for (const param of declaration.parameters) {
+    if (objects?.has(param.name.getText())) continue;
     const element = plainElement(param, checker);
     if (!element) continue;
     const symbol = checker.getSymbolAtLocation(param.name);

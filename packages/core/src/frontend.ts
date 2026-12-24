@@ -367,7 +367,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
 }
 
 export function lowerBody(signature: Signature, environment: Environment) {
-  checkArrayReads(signature.declaration, environment.checker, environment.functions);
+  checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.methods?.known);
   const lowering = new Lowering(signature, environment, expression, statement);
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
