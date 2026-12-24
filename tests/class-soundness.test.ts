@@ -1708,25 +1708,6 @@ export class C {
     message: 'Expected a field declared nullable, such as @type {number|null}, in this.p === null',
   },
   {
-    name: 'number array getter',
-    isolated: true,
-    source: `export class C {
-  n = 0;
-  get list() {
-    this.n += 1;
-    return [this.n];
-  }
-  /** @requires denseArray(this.list)
-   * @ensures validArrayReads() */ a() {
-    if (this.list.length > 0) {
-      return this.list[0];
-    }
-    return 0;
-  }
-}`,
-    message: 'Accessor C.list is unsupported in this specialized projection',
-  },
-  {
     name: 'accessor entry inherited',
     isolated: true,
     source: `class B {

@@ -921,22 +921,6 @@ export class Methods {
     return true;
   }
 
-  // A path that a projection reads by its spelling must be plain data. `sized`
-  // says that a contract makes its last step the length of a container.
-  plain(type: ClassRef | undefined, keys: readonly string[], sized = false) {
-    let holder: ClassRef | undefined;
-    for (const [i, key] of keys.entries()) {
-      if (this.accessor(type, key))
-        throw new Error(
-          'Accessor ' + (type?.name ?? '') + '.' + key + ' is unsupported in this specialized projection',
-        );
-      if (i && !(sized && i === keys.length - 1)) this.through(holder, keys[i - 1]!, key);
-      const next: ClassRef | string | undefined = type && this.field(type, key);
-      holder = type;
-      type = typeof next === 'string' ? undefined : next;
-    }
-  }
-
   // The name denotes a class expression, or another type, in its own file.
   private bound({ file, name }: ClassRef) {
     const aliases = (tag: ts.JSDocTag) => {
@@ -1064,22 +1048,15 @@ export class Methods {
 
   // A layout contract states the container of a field. The class must not say
   // that the field holds another one: a store into it could round the value.
-  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array' | 'typed') {
+  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array') {
     if (!type || type.record || type.element) return;
     const cls = this.classDeclaration(type);
     if (!cls) return;
     const declared = containerType(this.fieldTypeNode(type, key));
     const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key)).flatMap(results);
     for (const found of [declared, ...values.map(containerOf)])
-      if (found && (expected === 'typed' ? found === 'Array' : found !== expected))
-        throw new Error(
-          'Field ' +
-            key +
-            ' holds ' +
-            found +
-            ', but the contract needs ' +
-            (expected === 'typed' ? 'a typed array' : expected),
-        );
+      if (found && found !== expected)
+        throw new Error('Field ' + key + ' holds ' + found + ', but the contract needs ' + expected);
   }
 
   // Both names denote the same declaration, or the same undeclared host type.
@@ -1741,24 +1718,4 @@ export function overloadDefault(target: ts.MethodDeclaration, id: string) {
     !ts.getJSDocTags(target).some((t) => t.tagName.text === 'requires')
   )
     return assign.right;
-}
-
-function hasNumericType(child: ts.Node): boolean {
-  return (ts.isTypeNode(child) && !!jsdocNumericName(child)) || !!ts.forEachChild(child, hasNumericType);
-}
-
-// Specialized projections replace ordinary JavaScript numeric values with
-// other representations. Reject annotations they cannot carry through.
-export function rejectNumericProjection(node: ts.Node) {
-  function visit(child: ts.Node): void {
-    if (ts.getJSDocTags(child).some(hasNumericType))
-      throw new Error('Numeric annotations are unsupported in this specialized projection');
-    ts.forEachChild(child, visit);
-  }
-  visit(node);
-  if (ts.isMethodDeclaration(node) && ts.isClassDeclaration(node.parent))
-    for (const member of node.parent.members) {
-      if (ts.isPropertyDeclaration(member)) visit(member);
-      if (ts.isConstructorDeclaration(member) && member.body) visit(member.body);
-    }
 }

@@ -170,10 +170,19 @@ test.each([
 
 test('a postcondition without a counterexample keeps its wording and position but has no test', async () => {
   using files = fixture();
-  writeFileSync(files.source, swap);
+  writeFileSync(
+    files.source,
+    `export class Point {
+  /** @param {number} v
+   * @requires 0 <= v && v <= 9
+   * @ensures xSet: this.x % 3 < 3
+   */
+  set(v) { this.x = v; return this; }
+}`,
+  );
   // A method that is lowered from its source fails on an earlier proof without a certificate.
-  const mixed = { ...options, numericMode: 'mixed', requireCertificates: true } as const;
-  const report = await verifyWithTests([files.source], files.output, mixed);
+  const certified = { ...options, numericMode: 'safe-integer', requireCertificates: true } as const;
+  const report = await verifyWithTests([files.source], files.output, certified);
   expect(report.diagnostics).toEqual([
     {
       file: resolve(files.source),

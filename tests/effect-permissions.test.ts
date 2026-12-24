@@ -102,9 +102,11 @@ test('fork Quaternion replacement may preserve or invalidate the set postconditi
   q.set(1, 2, 3, 4);
   expect(q._x).toBe(9);
 });
-// The direct lowering checks the class in float64 mode and the rewriter in mixed mode.
-test.each(['float64', 'mixed'] as const)('the default of a parameter is a read in %s mode', async (numericMode) => {
-  const text = (reads: string) => `class Item {
+// The direct lowering checks the class in float64 mode and the rewriter in safe-integer mode.
+test.each(['float64', 'safe-integer'] as const)(
+  'the default of a parameter is a read in %s mode',
+  async (numericMode) => {
+    const text = (reads: string) => `class Item {
   constructor() {
     /** @type {string} */
     this.kind = 'a';
@@ -118,9 +120,10 @@ test.each(['float64', 'mixed'] as const)('the default of a parameter is a read i
    */
   put(t = this.kind) { this.last = t; return this; }
 }`;
-  const run = (reads: string) => verifyWithAssumptions(write(text(reads)), { ...options, numericMode });
-  expect((await run('this.kind')).diagnostics).toEqual([]);
-  expect((await run('none')).diagnostics.map((d) => d.message)).toEqual([
-    expect.stringContaining('Undeclared read of this.kind'),
-  ]);
-});
+    const run = (reads: string) => verifyWithAssumptions(write(text(reads)), { ...options, numericMode });
+    expect((await run('this.kind')).diagnostics).toEqual([]);
+    expect((await run('none')).diagnostics.map((d) => d.message)).toEqual([
+      expect.stringContaining('Undeclared read of this.kind'),
+    ]);
+  },
+);

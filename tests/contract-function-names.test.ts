@@ -76,15 +76,15 @@ export function f(array) {
 `,
   'boundedSequence validCapacity appended shifted': readFileSync('examples/isolated/queue.js', 'utf8'),
   'stridedFloat64 completeRow writesRow': readFileSync('examples/isolated/strided-write.js', 'utf8'),
-  'denseArray disjointStorage validArrayReads': `export class List {
-  /** @requires denseArray(this.a)
-   * @requires denseArray(this.b)
+  'float64View disjointStorage': `export class Views {
+  /** @param {float64} x
+   * @requires float64View(this.a)
+   * @requires float64View(this.b)
+   * @requires this.a.length === 2
+   * @requires this.b.length === 2
    * @requires disjointStorage(this.a, this.b)
-   * @ensures validArrayReads() */
-  scan() {
-    if (this.a.length > 0) { return this.a[0]; }
-    return 0;
-  }
+   * @ensures Object.is(this.b[1], old(this.b[1])) */
+  store(x) { this.a[1] = x; }
 }
 `,
   disjointFloat64: `export class Samples {

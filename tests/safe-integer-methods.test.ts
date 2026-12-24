@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, verifyWithTests } from '../packages/core/src/verify.js';
 
-// Only the rewriters check a class in the mixed numeric mode.
-const options = { isolated: true, numericMode: 'mixed' } as const;
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-mixed-'));
+// Only the rewriters check a class in the safe-integer mode.
+const options = { isolated: true, numericMode: 'safe-integer' } as const;
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-safe-integer-'));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 writeFileSync(join(directory, 'limits.js'), 'export const LIMIT = 7;\n');
 const path = join(directory, 'point.js');
@@ -41,7 +41,7 @@ export class Point {
   notify() {}
   /** @param {number} n
    * @requires writesOnly(this.notify, this.y)
-   * @ensures Object.is(this.x, n)
+   * @ensures this.x === n
    */
   tell(n) { this.x = n; this.notify(); return this; }
   /** ${contract.split('; ').join('\n   * ')}
@@ -54,10 +54,9 @@ const one = new Temporary();
 const two = new Temporary();
 `.replaceAll(/^( *)\/\*\* (@param .*) (@param .*) \*\//gm, '$1/** $2\n$1 * $3 */');
 
-const p = '@param {Point} p; ';
 const n = '@param {number} n; ';
 test.each([
-  ['a constant of a module', '@ensures Object.is(result, ', '7)', '8)', 'return LIMIT;'],
+  ['a constant of a module', '@ensures result > ', '6', '7', 'return LIMIT;'],
   [
     'a component that is read',
     n + '@requires n === 1 && this.y === 4; @ensures result === ',
@@ -80,20 +79,7 @@ test.each([
     '4',
     'return this.y;',
   ],
-  [
-    'a loop of calls',
-    '@ensures Object.is(this.x, ',
-    '2)',
-    '1)',
-    'for (let i = 0; i < 3; i++) { this.set(i); } return this;',
-  ],
-  [
-    'a branch on identity',
-    p + '@requires this.x === 1 && p.x === 2; @ensures this.x === ',
-    '(this === p ? 1 : 2)',
-    '1',
-    'if (this !== p) this.copy(p); return this;',
-  ],
+  ['a loop of calls', '@ensures this.x > ', '1', '2', 'for (let i = 0; i < 3; i++) { this.set(i); } return this;'],
   [
     'a result of two branches',
     n + '@ensures result === ',
@@ -109,7 +95,6 @@ test.each([
     'false',
     'return this.name === this.name;',
   ],
-  ['infinity', '@requires this.x === 1; @ensures result === ', '1', '0', 'return Math.min(this.x, +Infinity);'],
   [
     'a search that succeeds',
     n + '@ensures result === ',
@@ -126,12 +111,12 @@ test.each([
   ],
   [
     'a notification',
-    n + '@requires writesOnly(this.notify, this.y); @ensures Object.is(this.',
-    'x, n)',
-    'y, old(this.y))',
+    n + '@requires writesOnly(this.notify, this.y); @ensures this.',
+    'x === n',
+    'y === old(this.y)',
     'return this.tell(n);',
   ],
-  ['a new object', n + '@ensures Object.is(result, ', 'n)', 'this.x)', 'const p = new Pair(n); return p.x;'],
+  ['a new object', n + '@ensures result === ', 'n', '0', 'const p = new Pair(n); return p.x;'],
 ])('%s', async (_, contract, right, wrong, body) => {
   writeFileSync(path, point(contract + right, body));
   expect(await verify([path], options)).toEqual({ verified: ['Point.tell', 'Point.run'], diagnostics: [] });
@@ -143,10 +128,10 @@ test('a counterexample becomes a test of the original method', async () => {
   writeFileSync(
     path,
     `export class Point {
-  /** @param {Point} p
-   * @ensures Object.is(this.x, old(this.x))
+  /** @param {number} v
+   * @ensures this.x === old(this.x)
    */
-  copy(p) { this.x = p.x; return this; }
+  set(v) { this.x = v; return this; }
 }`,
   );
   const report = await verifyWithTests([path], join(directory, 'point.test.mjs'), options);
@@ -164,12 +149,30 @@ test.each([
 test('a setter with a guard in parentheses and a block', async () => {
   const setter = (claim: string) => `class Flag {
   /** @param {number} v
-   * @ensures Object.is(this.version, ${claim})
+   * @requires this.version > 0 && this.version < 9
+   * @ensures this.version === ${claim}
    */
   set value(v) { if ((v > 0)) { this.version++; } }
 }`;
-  writeFileSync(path, setter('v > 0 ? old(this.version) + 1 : old(this.version)'));
+  writeFileSync(path, setter('(v > 0 ? old(this.version) + 1 : old(this.version))'));
   expect(await verify([path], options)).toEqual({ verified: ['Flag.set.value'], diagnostics: [] });
   writeFileSync(path, setter('old(this.version)'));
   expect((await verify([path], options)).diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test('an isolated check in mixed mode reports each class with contracts and checks the functions', async () => {
+  const body = `  /** @ensures result === 1 */\n  one() { return 1; }\n}\n`;
+  writeFileSync(
+    path,
+    `class A {\n${body}class B extends A {\n${body}class Plain {}\n/** @ensures result === 1 */\nfunction one() { return 1; }\n`,
+  );
+  const message = (name: string) =>
+    `Isolated checks do not support classes in mixed mode, so ${name} is not checked. Remove --mixed`;
+  expect(await verify([path], { isolated: true, numericMode: 'mixed' })).toEqual({
+    verified: ['one'],
+    diagnostics: [
+      { file: path, line: 1, column: 7, message: message('A') },
+      { file: path, line: 5, column: 7, message: message('B') },
+    ],
+  });
 });

@@ -81,10 +81,8 @@ test('buffer snapshots capture entry expressions and remain unavailable in execu
 test('requires binary64 mode and rejects shadowed intrinsics and generated field names', async () => {
   const path = join(dir, 'unsafe.js');
   writeFileSync(path, fixture);
-  for (const numericMode of ['safe-integer', 'mixed'] as const)
-    expect((await verify([path], { isolated: true, numericMode })).diagnostics[0]?.message).toContain(
-      'require float64 mode',
-    );
+  const report = await verify([path], { isolated: true, numericMode: 'safe-integer' });
+  expect(report.diagnostics[0]?.message).toContain('require float64 mode');
   expect((await check('const Object = {};\n' + fixture)).diagnostics[0]?.message).toContain('Shadowed intrinsics');
   expect((await check(fixture.replaceAll('this.input', 'this.in$put'))).verified).toEqual([]);
 });
