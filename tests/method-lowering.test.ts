@@ -899,6 +899,159 @@ test.each([
   await expect(check(pair(contract, body), 'Pair.change')).rejects.toThrow(message);
 });
 
+describe('unrolled loops', () => {
+  test.each([
+    ['@ensures this.x === 2', 'for (let i = 0; i < 3; i++) this.x = i;', undefined],
+    ['@ensures this.x === 2', 'for (let i = 1; i < 3; ++i) { const n = i; this.x = n; }', undefined],
+    [
+      '@ensures this.x === 6',
+      'this.x = 0; for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) this.x += 1;',
+      undefined,
+    ],
+    ['@ensures this.x === 3', 'for (let i = 0; i < 3; i++) this.x = i;', 'Postcondition failed'],
+    [
+      '@ensures this.x === 1',
+      'for (let i = 0; i < 3; i++) { if (a.x === i) return this; this.x = 1; }',
+      'Postcondition failed',
+    ],
+    // The number of iterations has only an upper bound, and the loop must not pass it.
+    [
+      '@requires a.x <= 2\n@requires a.x > 1\n@ensures this.y === 1',
+      'for (let i = 0; i < a.x; i++) this.y = i;',
+      undefined,
+    ],
+    ['@requires a.x <= 2\n@ensures this.y === 1', 'for (let i = 0; i < a.x; i++) this.y = i;', 'Postcondition failed'],
+    [
+      '@requires a.x <= 2\n@requires a !== this\n@ensures true',
+      'a.x = 9; for (let i = 0; i < a.x; i++) this.y = i;',
+      'Assertion failed',
+    ],
+  ])('%s: %s', async (contract, body, message) => {
+    const failure = await check(point(contract, body + ' return this;'), 'Point.change');
+    expect(failure?.message).toBe(message);
+  });
+});
+
+describe('arrays of objects', () => {
+  // Any two elements can be one object, and an element can be a parameter or an object in a field.
+  const lane = (contract: string, body: string) => `/** @invariant this.weight >= 0 */
+class Stone {
+  constructor() {
+    this.weight = 1;
+  }
+  /** @return {Stone} */
+  drop() {
+    this.weight = 0;
+    return this;
+  }
+  /** @return {number} */
+  get length() {
+    return 5;
+  }
+}
+class Lane {
+  constructor() {
+    /** @type {Array<Stone>} */
+    this.stones = [new Stone(), new Stone()];
+    /** @type {Array<Array<Stone>>} */
+    this.deep = [[]];
+    /** @type {Array<number>} */
+    this.marks = [1, 2];
+    /** @type {Stone} */
+    this.first = this.stones[0];
+  }
+  /** @return {Array<Stone>} */
+  all() {
+    return this.stones;
+  }
+  /**
+   * @param {Array<Stone>} row
+   * @requires row.length === 2
+   * @return {void}
+   */
+  clear(row) {
+    for (let i = 0; i < 2; i++) row[i].drop();
+  }
+  /**
+   * @param {Stone} s
+   * @param {Array<Stone>} row
+   * @return {Lane}
+   * @requires this.stones.length === 2
+   * ${contract.split('\n').join('\n   * ')}
+   */
+  change(s, row) {
+    ${body}
+    return this;
+  }
+}`;
+  const cleared = '@ensures this.stones[0].weight === 0 && this.stones[1].weight === 0';
+  const other = '@requires this.stones[0] !== this.stones[1]\n';
+
+  test.each([
+    ['a loop', cleared, 'for (let i = 0; i < 2; i++) this.stones[i].drop();'],
+    ['a call', cleared, 'this.clear(this.stones);'],
+    ['a local', cleared, 'const all = this.stones; all[0].weight = 0; all[1].weight = all[0].weight;'],
+    [
+      'an element that is not written',
+      other + '@ensures Object.is(this.stones[0].weight, old(this.stones[0].weight))',
+      'this.stones[1].drop();',
+    ],
+    ['the length', '@ensures this.first.weight === 2', 'this.first.weight = this.stones.length;'],
+    ['a permission', '@writes this.stones.1.weight\n@ensures true', 'this.stones[1].weight = 1;'],
+    ['the invariant of an element', '@ensures this.stones[1].weight >= 0', ''],
+  ])('verifies %s', async (_, contract, body) => {
+    expect(await check(lane(contract, body), 'Lane.change')).toBeUndefined();
+  });
+
+  test.each([
+    ['a loop that is too short', cleared, 'for (let i = 0; i < 1; i++) this.stones[i].drop();', 'Postcondition failed'],
+    [
+      'an element that can be another one',
+      '@ensures Object.is(this.stones[0].weight, old(this.stones[0].weight))',
+      'this.stones[1].drop();',
+      'Postcondition failed',
+    ],
+    [
+      'a parameter that can be an element',
+      '@ensures Object.is(s.weight, old(s.weight))',
+      'this.stones[1].drop();',
+      'Postcondition failed',
+    ],
+    [
+      'a field that can hold an element',
+      '@ensures Object.is(this.first.weight, old(this.first.weight))',
+      'this.stones[1].drop();',
+      'Postcondition failed',
+    ],
+    [
+      'an array that can be another one',
+      '@requires row.length === 2\n@ensures Object.is(row[1].weight, old(row[1].weight))',
+      'this.stones[1].drop();',
+      'Postcondition failed',
+    ],
+    [
+      'a broken invariant',
+      '@ensures true',
+      'this.stones[1].weight = -1;',
+      'Precondition failed calling Stone invariant at exit',
+    ],
+  ])('rejects %s', async (_, contract, body, message) => {
+    expect(await check(lane(contract, body), 'Lane.change')).toMatchObject({ message });
+  });
+
+  test.each([
+    ['an index that is too large', 'this.stones[2].drop();', 'Expected a constant index below a length'],
+    ['an unknown length', 'row[0].drop();', 'Expected a constant index below a length'],
+    ['a new element', 'this.stones[0] = s;', 'Array elements in a method that stores a reference are unsupported'],
+    ['numbers for objects', 'this.clear(this.marks);', 'Expected the declared class'],
+    ['a field of an array', 'this.stones.weight = 1;', 'Expected the length or an element of an array'],
+    ['an array of arrays', 'this.deep = [];', 'Unsupported type of the field deep'],
+    ['a returned array', 'this.all()[0].drop();', 'Expected a constant index below a length'],
+  ])('does not lower %s', async (_, body, message) => {
+    await expect(check(lane('@ensures true', body), 'Lane.change')).rejects.toThrow(message);
+  });
+});
+
 describe('preserved fields', () => {
   const kept = '@preserves this.scale, this.on\n' + same;
 
@@ -1054,7 +1207,33 @@ test('a local follows the object that it is given', async () => {
 });
 
 test.each([
-  ['a loop', 'for (let i = 0; i < 3; i++) this.x = 1; return this;', 'Expected a loop with an invariant'],
+  ...[
+    'while (true) this.x = 1;',
+    'for (;;) this.x = 1;',
+    'let k = 0; for (k = 0; k < 3; k++) this.x = 1;',
+    'for (let i = this.x; i < 3; i++) this.x = 1;',
+    'for (let i = 0, j = 0; i < 3; i++) this.x = 1;',
+    'for (let i = 0; ; i++) this.x = 1;',
+    'for (let i = 0; i <= 3; i++) this.x = 1;',
+    'for (let i = 0; i < 3; ) this.x = 1;',
+    'for (let i = 0; i < 3; i += 1) this.x = 1;',
+    'for (let i = 0; i < 3; i--) this.x = 1;',
+    'for (let i = 0, j; i < 3; i++) this.x = 1;',
+    'let k = 0; for (let i = 0; i < 3; k++) this.x = 1;',
+    'for (let i = 0; i < 3; i++) if (this.x > i) break;',
+    'for (let i = 0; i < 3; i++) if (this.x > i) continue;',
+    'for (let i = 0; i < 65; i++) this.x = 1;',
+    'for (let i = 0; i < a.x; i++) this.x = 1;',
+  ].map((loop): [string, string, string] => [
+    loop,
+    loop + ' return this;',
+    'Expected a loop with an invariant or a constant number of iterations',
+  ]),
+  [
+    'a write of a counter',
+    'for (let i = 0; i < 3; i++) i = 2; return this;',
+    'Assignment only supported for let locals',
+  ],
   [
     'a field in a callback',
     'const xs = [1]; if (xs.every((x) => a.x < x)) this.x = 1; return this;',

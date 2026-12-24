@@ -92,6 +92,8 @@ Methods and functions share `lowerBody` in `frontend.ts`, with the `lower-*` mod
 
 A method that uses no object at all is an ordinary function without `this`. In a method that uses objects, loops, readonly arrays, local arrays, `Map` and `Set` work as in a function. A readonly array parameter can be the array of a field, so a method that has one cannot write an array element. An array or collection cannot be passed to another method.
 
+A loop without an `invariant` is unrolled if it has the form `for (let i = 0; i < n; i++)`, contains no `break` or `continue`, and runs at most 64 times. The bound is a literal, or a field for which a precondition states an upper limit, as in `@requires this.count <= 2`. With a field, each iteration is an `if` around the next one, and the lowering asserts after the last one that the test is false. So a body that raises the bound fails. The counter is a literal in each iteration, and an assignment to it is rejected.
+
 In a method with a loop that is unsupported otherwise, integer literals are integers even if no numeric type is in use, so that a counter can start at `0`.
 
 ## Calls, invariants and permissions
@@ -140,9 +142,11 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: string fields, nullable parameters and results, module-level constants without a tag, a default that names another parameter, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
+Direct lowering also rejects these, which the rewriters support in some form: string fields, nullable parameters and results, module-level constants without a tag, a default that names another parameter, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
 
-Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
+Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. The index can also be the counter of an unrolled loop. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
+
+An array of objects, `Array<Plane>`, has a reference in each of these fields. Any two of them can be the same object, and one can be a parameter or the value of another field. So a write through one element is visible through all the others, and only a precondition such as `a[0] !== a[1]` separates them. A method cannot store an element in such an array.
 
 An array of records has no elements in the IR. [lower-sequences.ts](../../packages/core/src/lower-sequences.ts) gives such an array three fields: its `length`, an opaque value for its contents, and whether it is an ordinary dense array. An operation such as `push({ a, b })` is an uninterpreted function of the values and the contents before it. `appended` and `shifted` compare the contents with the same functions of the contents at entry, so they hold only if they hold for every meaning of the functions. A method can treat an array this way only if a precondition or an invariant declares it with `writableRanges` or `boundedSequence`. `this.items = []` makes a fresh object with the length 0 and stores it. No other expression can be the new value of an array field.
 

@@ -39,6 +39,7 @@ import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
 import { binary, compoundOperator, type ObjectType, type Typed, wordOperators } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { validLoopCount } from './verified-es.js';
 
 type Declared = ObjectType & {
   sort: Sort;
@@ -51,6 +52,12 @@ type Declared = ObjectType & {
 };
 
 const number: Declared = { sort: 'float64' };
+const reference = ({ type, array, sequence, elements }: ObjectType): ObjectType => ({
+  type,
+  array,
+  sequence,
+  elements,
+});
 
 /** A method with a contract. Its callees follow it in `functions`, and calls run their bodies. */
 export interface LoweredMethod {
@@ -206,6 +213,9 @@ function lowerWith(
       return only?.sort === 'object' ? { ...only, nullable: true } : undefined;
     }
     const type = namedType(node);
+    const elements = type?.element;
+    if (elements && !elements.element && !elements.generic && methods.classDeclaration(elements))
+      return { sort: 'object', array: true, elements };
     // Any other name can stand for a number, or for a class with accessors.
     if (!type || type.element || type.generic || !methods.classDeclaration(type)) return;
     const invariantClass = classOf(type, node);
@@ -290,11 +300,12 @@ function lowerWith(
   }
 
   /** The value as one of the declared type. */
-  function assigned(value: Typed, declared: Pick<Declared, 'sort' | 'type' | 'array' | 'nullable'>, node: ts.Node) {
+  function assigned(value: Typed, declared: Omit<Declared, 'class'>, node: ts.Node) {
     if (declared.sort !== 'object') return convert(value, declared.sort, node);
-    const { type, array, sequence } = value.object ?? {};
-    const numbers = array && !sequence && declared.array;
-    const same = type && declared.type ? methods.sameType(type, declared.type) : numbers;
+    const { type, array, sequence, elements } = value.object ?? {};
+    const arrays = array && !sequence && declared.array;
+    const [a, b] = arrays ? [elements, declared.elements] : [type, declared.type];
+    const same = a && b ? methods.sameType(a, b) : arrays && a === b;
     if (value.expr.kind === 'null' ? !declared.nullable : !same) fail(node, 'Expected the declared class');
     return value.expr;
   }
@@ -350,7 +361,7 @@ function lowerWith(
       if (param.initializer && !scalarDefault(param) && !(declared?.array && isEmptyArray(param.initializer)))
         fail(param, 'Unsupported parameter default');
       const name = param.name.getText();
-      if (declared?.sort === 'object') objects.set(name, { type: declared.type, array: declared.array, path: name });
+      if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name });
       params.push({
         name,
         // Every argument is there, so `[x]` in a tag does not add undefined to its type.
@@ -403,7 +414,11 @@ function lowerWith(
       object: { type, path: 'this' },
     };
     let inGetter = false;
-    const widths = arrayLengths(declaration, checker);
+    const { widths, bounds } = statedSizes(declaration, checker);
+    /** The counters of the loops that are unrolled, and their values in this iteration. */
+    const counters = new Map<ts.Symbol, number>();
+    const counterValue = (node: ts.Node) =>
+      ts.isIdentifier(node) ? counters.get(checker.getSymbolAtLocation(node)!) : undefined;
     const sequences = sequencePaths(declaration.body!, checker);
     let temporaries = 0;
 
@@ -416,12 +431,12 @@ function lowerWith(
 
     /** The value that a field has now, or at entry. */
     function load(object: Typed, key: string, declared: Declared, loc: Expr['loc'], entry?: boolean): Typed {
-      const { sort, type, array, sequence } = declared;
+      const { sort } = declared;
       const path = object.object?.path && object.object.path + '.' + key;
       return {
         sort,
         expr: { kind: 'field', loc, object: object.expr, field: key, ...(entry && { entry }) },
-        ...(sort === 'object' && { object: { type, array, sequence, path } }),
+        ...(sort === 'object' && { object: { ...reference(declared), path } }),
       };
     }
 
@@ -488,9 +503,14 @@ function lowerWith(
         return fail(node, 'Expected a constant index below a length that a precondition states');
       readsCell = node;
       if (kind === 'write') storesCell = node;
-      field(index, number, node);
-      if (!mode.inContract || inLoop(node)) accesses.push({ key: index, kind });
-      return { object, key: index, declared: number };
+      const type = object.object?.elements;
+      const invariantClass = type && classOf(type, node);
+      const declared: Declared = type
+        ? { sort: 'object', type, ...(invariantClass && { class: invariantClass }) }
+        : number;
+      field(index, declared, node);
+      if (!mode.inContract || inLoop(node)) accesses.push({ root: type && path, key: index, kind });
+      return { object, key: index, declared };
     }
 
     /** The hidden fields of a sequence. */
@@ -522,6 +542,8 @@ function lowerWith(
         const [a, b] = [constantIndex(node.left), constantIndex(node.right)];
         return a && b && String(+a + +b);
       }
+      const count = counterValue(node);
+      if (count !== undefined) return String(count);
       const binding = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
       if (binding && ts.isParameter(binding)) return widths.get(node.getText())?.toString();
     }
@@ -677,7 +699,7 @@ function lowerWith(
         return { ...access, root: from && [from, ...rest].join('.') };
       });
       accesses.push(...inside);
-      const result = created ? { type: created, array: undefined } : declaredType(ts.getJSDocReturnType(target));
+      const result = created ? { type: created } : declaredType(ts.getJSDocReturnType(target));
       return {
         sort: body.sort,
         expr: {
@@ -686,7 +708,7 @@ function lowerWith(
           name: body.name,
           args: [...(receiver ? [receiver.expr] : []), ...actuals],
         },
-        ...(body.sort === 'object' && { object: { type: result!.type, array: result!.array } }),
+        ...(body.sort === 'object' && { object: reference(result!) }),
       };
     }
 
@@ -696,6 +718,11 @@ function lowerWith(
       const shared = ts.isIdentifier(node) && !scope.has(lowering.irName(node)) && global(node, mode);
       if (shared) return shared;
       if (node.kind === ts.SyntaxKind.NullKeyword) return { sort: 'object', expr: { kind: 'null', loc } };
+      const count = counterValue(node);
+      if (count !== undefined) {
+        const floating = !policy.mixed;
+        return { sort: floating ? 'float64' : 'number', expr: { kind: 'literal', value: count, floating, loc } };
+      }
       const missing = compareUndefined(lowering, node, scope);
       if (missing !== undefined) return { sort: 'boolean', expr: { kind: 'literal', value: missing, loc } };
       const fact = ts.isCallExpression(node) && sequenceFact(lowering, node, scope, mode, slot(node));
@@ -816,14 +843,45 @@ function lowerWith(
       });
     }
 
+    /** Repeat the body of `for (let i = 0; i < n; i++)`, where n is a number or has an upper bound in a precondition. */
+    function unroll(lowering: Lowering, node: ts.ForStatement, scope: Scope): Stmt[] | undefined {
+      const { initializer: init, condition: test, incrementor: update, statement: body } = node;
+      const [counter, other] = init && ts.isVariableDeclarationList(init) ? init.declarations : [];
+      const isCounter = (x: ts.Node) => x.getText() === counter?.name.getText();
+      if (!counter?.initializer || !ts.isNumericLiteral(counter.initializer) || other) return;
+      if (!test || !ts.isBinaryExpression(test) || test.operatorToken.kind !== ts.SyntaxKind.LessThanToken) return;
+      if (!update || !(ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update))) return;
+      if (update.operator !== ts.SyntaxKind.PlusPlusToken || ![test.left, update.operand].every(isCounter)) return;
+      if (some(body, (x) => ts.isBreakStatement(x) || ts.isContinueStatement(x))) return;
+      const fixed = ts.isNumericLiteral(test.right);
+      const start = Number(counter.initializer.text);
+      const end = fixed ? Number(test.right.text) : bounds.get(test.right.getText());
+      if (end === undefined || !validLoopCount(end - start)) return;
+      const loc = location(test);
+      // An assignment to the counter does not lower, because the counter is not in scope.
+      const iterate = (value: number): Stmt[] => {
+        counters.set(checker.getSymbolAtLocation(counter.name)!, value);
+        const expr = fixed ? undefined : lowering.expected(test, scope, {}, 'boolean');
+        if (value === end)
+          return expr ? [{ kind: 'assert', expr: { kind: 'unary', op: '!', operand: expr, loc }, loc }] : [];
+        const inner = new Map(scope);
+        const statements = (ts.isBlock(body) ? body.statements : [body]).flatMap((s) => lowering.statement(s, inner));
+        const all = [...statements, ...iterate(value + 1)];
+        return expr ? [{ kind: 'if', test: expr, yes: all, else: [], loc }] : all;
+      };
+      return iterate(start);
+    }
+
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
       const loc = location(node);
       if (ts.isIterationStatement(node, false)) {
         const first = ts.isBlock(node.statement) ? node.statement.statements[0] : undefined;
         const annotation = first && ts.isExpressionStatement(first) ? first.expression : undefined;
-        // The rewriters can unroll such a loop.
         if (!annotation || !ts.isCallExpression(annotation) || marker(checker, annotation) !== 'invariant')
-          fail(node, 'Expected a loop with an invariant');
+          return (
+            (ts.isForStatement(node) && unroll(lowering, node, scope)) ||
+            fail(node, 'Expected a loop with an invariant or a constant number of iterations')
+          );
         found.loop = true;
         return;
       }
@@ -881,7 +939,7 @@ function lowerWith(
 
     const forms: ObjectForms = {
       known: objects,
-      ...(result?.sort === 'object' && { result: { type: result.type, array: result.array } }),
+      ...(result?.sort === 'object' && { result: reference(result) }),
       refers,
       expression,
       statement,
@@ -1022,22 +1080,26 @@ const assigns = (body: ts.Node, name: string) =>
   );
 
 /**
- * The lengths that the preconditions state, by the path of the array, as in `this.elements.length === 16`, and
- * the values that they state of parameters, as in `offset === 0`.
+ * `widths` has the lengths that the preconditions state, by the path of the array, as in `this.elements.length === 16`,
+ * and the values that they state of parameters, as in `offset === 0`. `bounds` has the upper bounds of fields by their
+ * text, as in `this.count <= 2`.
  */
-function arrayLengths({ body }: Callable, checker: ts.TypeChecker) {
+function statedSizes({ body }: Callable, checker: ts.TypeChecker) {
   const widths = new Map<string, number>();
+  const bounds = new Map<string, number>();
   for (const node of body!.statements) {
     const call = ts.isExpressionStatement(node) ? node.expression : undefined;
     if (!call || !ts.isCallExpression(call) || marker(checker, call) !== 'requires') break;
     const clause = call.arguments[0];
     if (!clause || !ts.isBinaryExpression(clause) || !ts.isNumericLiteral(clause.right)) continue;
     const { left, operatorToken, right } = clause;
+    const value = Number(right.text);
+    if (operatorToken.kind === ts.SyntaxKind.LessThanEqualsToken) bounds.set(left.getText(), value);
     if (operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken) continue;
-    if (ts.isIdentifier(left) && /^\d+$/.test(clause.right.text) && !assigns(body!, left.text))
-      widths.set(left.text, Number(clause.right.text));
+    if (ts.isIdentifier(left) && /^\d+$/.test(right.text) && !assigns(body!, left.text)) widths.set(left.text, value);
     if (ts.isPropertyAccessExpression(left) && left.name.text === 'length')
-      widths.set(left.expression.getText(), Number(right.text));
+      // The path of an element has its index as a name.
+      widths.set(left.expression.getText().replaceAll(/\[\s*(\d+)\s*\]/g, '.$1'), value);
   }
-  return widths;
+  return { widths, bounds };
 }
