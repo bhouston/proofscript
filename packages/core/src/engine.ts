@@ -400,6 +400,8 @@ class Execution {
   private invariants: NonNullable<Fn['invariants']> = [];
   /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
+  /** What the methods that run now preserve. */
+  private preserved: { object: ObjectTerm; field: string; path: string }[] = [];
   /** The objects whose constructor runs now. Their invariants need not hold yet. */
   private readonly unfinished: Term[] = [];
 
@@ -1772,6 +1774,9 @@ class Execution {
         this.refuse(this.heap!.isGlobal(object, true), 'Cannot mutate a @fixed object', stmt.loc, path);
         if (value.sort === 'object')
           this.refuse(this.heap!.isGlobal(value), 'Cannot store a scratch object in a field', stmt.value.loc, path);
+        for (const { object: kept, field: name, path: at } of this.preserved)
+          if (name === stmt.field)
+            this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
         const field = this.heap!.fields.find(({ name }) => name === stmt.field);
         if (map?.sort !== 'field' || value.sort !== this.termSort(field!.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
@@ -2057,7 +2062,11 @@ class Execution {
       return { result, output, array };
     }
     const exits: Exit[] = [];
+    const outer = this.preserved;
+    const kept = fn.preserves?.map((slot) => ({ ...slot, object: this.object(slot.object, env, path) }));
+    if (kept) this.preserved = [...outer, ...kept];
     const fallthrough = this.block(fn.body, new Map(env), path, exits);
+    this.preserved = outer;
     if (!exits.length) throw new Unsupported(loc, 'Missing return');
     this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
     let result = exits[0]!.result;

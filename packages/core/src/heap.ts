@@ -118,7 +118,7 @@ export class Heap {
   }
 
   /** Where the object is one of these, or undefined if it is none. */
-  private among(object: ObjectTerm, objects: ObjectTerm[]): Bool | undefined {
+  among(object: ObjectTerm, objects: ObjectTerm[]): Bool | undefined {
     const possible = objects.filter((other) => other.z.eqIdentity(object.z) || !this.apart(other, object));
     return possible.length ? this.host.ctx.Or(...possible.map((other) => other.z.eq(object.z))) : undefined;
   }

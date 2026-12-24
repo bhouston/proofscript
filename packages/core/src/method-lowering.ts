@@ -310,12 +310,8 @@ function lowerWith(
     const isMethod = !ts.isFunctionDeclaration(method);
     const constructs = ts.isConstructorDeclaration(method);
     const receiverClass = code || !isMethod ? undefined : classOf(type, method);
-    const unknown = [
-      'invariant',
-      'preserves',
-      'numeric',
-      ...(ts.isMethodDeclaration(method) ? [] : ['reads', 'writes']),
-    ];
+    const permissions = ts.isMethodDeclaration(method) ? [] : ['reads', 'writes', 'preserves'];
+    const unknown = ['invariant', 'numeric', ...permissions];
     for (const { tagName } of ts.getJSDocTags(method))
       if (unknown.includes(tagName.text)) fail(method, '@' + tagName.text + ' is unsupported here');
     // The placeholder of a callback that keeps every field. Each caller has the same requirement.
@@ -411,6 +407,37 @@ function lowerWith(
     const sequences = sequencePaths(declaration.body!, checker);
     let temporaries = 0;
 
+    /** The type of a field, which the method then uses. */
+    function use(object: Typed, key: string, node: ts.Node, stated?: 'sequence' | 'capacity') {
+      const declared = data(object, key, node, stated);
+      field(key, declared, node);
+      return declared;
+    }
+
+    /** The value that a field has now, or at entry. */
+    function load(object: Typed, key: string, declared: Declared, loc: Expr['loc'], entry?: boolean): Typed {
+      const { sort, type, array, sequence } = declared;
+      const path = object.object?.path && object.object.path + '.' + key;
+      return {
+        sort,
+        expr: { kind: 'field', loc, object: object.expr, field: key, ...(entry && { entry }) },
+        ...(sort === 'object' && { object: { type, array, sequence, path } }),
+      };
+    }
+
+    /** The field that a path such as `this.min.x` in `@preserves` names. */
+    function preserved(path: string) {
+      const [root, ...keys] = path.split('.') as [string, ...string[]];
+      const key = keys.pop();
+      const { loc } = self.expr;
+      const known = root === 'this' ? self.object : objects.get(root);
+      if (!key || !known) return fail(method, 'Expected paths to fields in @preserves');
+      const param: Typed = { sort: 'object', expr: { kind: 'var', name: root, loc }, object: known };
+      const object = keys.reduce((from, step) => load(from, step, use(from, step, method), loc), param);
+      if (use(object, key, method).sort === 'object') fail(method, 'A reference is unsupported in @preserves');
+      return { object: object.expr, field: key, path };
+    }
+
     /** The operand of `old(...)` or of a snapshot. */
     function entryValue(node: ts.CallExpression, mode: Mode) {
       const { expression: callee } = node;
@@ -448,10 +475,9 @@ function lowerWith(
         const states = (kind: 'arrays' | 'capacities') =>
           sequences[kind].has(path + '.' + key) || own?.[kind].has('this.' + key);
         const stated = states('arrays') ? 'sequence' : states('capacities') ? 'capacity' : undefined;
-        const declared = data(object, key, node, stated);
         // The capacity and the length are integers.
         if (stated) found.numeric = true;
-        field(key, declared, node);
+        const declared = use(object, key, node, stated);
         if (!mode.inContract || inLoop(node)) accesses.push({ root: path, key, kind });
         return { object, key, declared };
       }
@@ -569,9 +595,8 @@ function lowerWith(
       const value: Typed = { sort: 'object', expr: { kind: 'var', name, loc }, object: { type: found.type } };
       if (globals.some((other) => other.name === name)) return value;
       const fields = [...scratch.fixedFields(found.root)].map(([key, text]): [string, Expr] => {
-        const declared = data(value, key, node);
+        const declared = use(value, key, node);
         if (declared.sort !== 'float64' || declared.refinement) fail(node, 'Expected numbers in a @fixed object');
-        field(key, declared, node);
         return [key, { kind: 'literal', value: Number(text), floating: true, loc }];
       });
       globals.push({ name, fields });
@@ -686,13 +711,7 @@ function lowerWith(
       const value = expandGetter(lowering, node, scope, mode);
       if (value) return value;
       const { object, key, declared } = place(lowering, node, scope, mode);
-      const { sort, type, array, sequence } = declared;
-      const path = object.object?.path && object.object.path + '.' + key;
-      return {
-        sort,
-        expr: { kind: 'field', loc, object: object.expr, field: key, ...(mode.entry && { entry: true }) },
-        ...(sort === 'object' && { object: { type, array, sequence, path } }),
-      };
+      return load(object, key, declared, loc, mode.entry);
     }
 
     function store(lowering: Lowering, node: ts.BinaryExpression, scope: Scope): Stmt[] | undefined {
@@ -790,8 +809,7 @@ function lowerWith(
         if (!ts.isIdentifier(name) || members.some((m, j) => j < i && m.name?.getText() === name.text))
           return fail(member, 'Expected a field with a name of its own');
         if (!initializer) return [];
-        const declared = data(self, name.text, member);
-        field(name.text, declared, member);
+        const declared = use(self, name.text, member);
         accesses.push({ root: 'this', key: name.text, kind: 'write' });
         const place = { object: self.expr, key: name.text, declared, id: temporaries++ };
         return assign([place], () => lowering.expression(initializer, new Map(), {}), initializer);
@@ -881,6 +899,8 @@ function lowerWith(
         projected: false,
       },
     );
+    const slots = ts.getJSDocTags(method).filter(({ tagName }) => tagName.text === 'preserves');
+    if (slots.length) fn.preserves = slots.flatMap(({ comment }) => permittedPaths(String(comment)).map(preserved));
     if (constructs) fn.body.push({ kind: 'return', expr: self.expr, loc: location(declaration) });
     if (!expanded && !constructs && !ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'ensures'))
       fail(method, 'Expected a method postcondition');
@@ -931,6 +951,7 @@ function lowerWith(
     delete checked.heap;
     delete checked.invariants;
     delete checked.globals;
+    delete checked.preserves;
     checked.params = checked.params.filter(({ sort }) => sort !== 'object');
   } else if ((storesCell || resizes) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort))))
     // A readonly array can be the array of a field.
@@ -964,14 +985,16 @@ function lowerWith(
   };
 }
 
+/** The paths in a tag such as `@writes this.x, other.y`, or in `@writes none`. */
+export const permittedPaths = (comment: string) =>
+  comment.trim() === 'none' ? [] : comment.split(',').map((path) => path.trim());
+
 /** Check `@reads` and `@writes` against the paths that a body and its callees use. */
 function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet<string>) {
   for (const { tagName, comment } of ts.getJSDocTags(method)) {
     const kind = ({ reads: 'read', writes: 'write' } as const)[tagName.text];
     if (!kind) continue;
-    const allowed = String(comment)
-      .split(',')
-      .map((path) => path.trim());
+    const allowed = permittedPaths(String(comment));
     for (const { root, key, kind: used } of accesses) {
       // Nobody else has the object of a constructor yet.
       if (used !== kind || root === fresh) continue;

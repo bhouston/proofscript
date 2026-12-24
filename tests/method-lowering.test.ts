@@ -875,7 +875,6 @@ test.each([
   ['a null local', same, 'const c = null; return this;', 'Expected an object of a known class'],
   ['a call in an assignment target', same, 'this.change(k, this).scale += 1; return this;', 'Unsupported call in'],
   ['another statement', same, 'k; return this;', 'Unsupported statement: ExpressionStatement'],
-  ['a protected field', same + '\n@preserves this.scale', 'return this;', '@preserves is unsupported here'],
   [
     'a snapshot without a name',
     '@snapshot old(k)\n' + same,
@@ -884,12 +883,71 @@ test.each([
   ],
   ['a conditional snapshot', '@snapshot s = k > 0 ? 1 : 2\n' + same, 'return this;', 'Conditional snapshots are'],
   ['a snapshot of a used name', '@snapshot k = 1\n' + same, 'return this;', 'Expected valid declarations'],
+  [
+    'a preserved reference',
+    '@preserves this.link\n' + same,
+    'return this;',
+    'A reference is unsupported in @preserves',
+  ],
+  ['a preserved object', '@preserves this\n' + same, 'return this;', 'Expected paths to fields in @preserves'],
+  ['a preserved field of a number', '@preserves k.x\n' + same, 'return this;', 'Expected paths to fields'],
   ['two expressions', '@ensures true; false', 'return this;', 'Expected one contract argument'],
   ['two groups', '@ensures true) + (false', 'return this;', 'Expected one contract argument'],
   ['a clause without an expression', '@ensures', 'return this;', 'Expected one contract argument'],
   ['a missing postcondition', '', 'return this;', 'Expected a method postcondition'],
 ])('rejects %s', async (_, contract, body, message) => {
   await expect(check(pair(contract, body), 'Pair.change')).rejects.toThrow(message);
+});
+
+describe('preserved fields', () => {
+  const kept = '@preserves this.scale, this.on\n' + same;
+
+  test.each([
+    ['a write of another field', kept, 'this.elements[0] = 1;'],
+    ['a write to another object', '@requires other !== this\n' + kept, 'other.rescale(1);'],
+    ['a guarded write', kept, 'if (other !== this) other.scale = 1;'],
+    [
+      'a new object in the field',
+      '@requires this.link !== null && this.link !== other\n@preserves this.link.scale\n' + same,
+      'this.link = other; this.link.scale = 1;',
+    ],
+    ['a field of a parameter', '@requires other !== this\n@preserves other.scale\n' + same, 'this.scale = 1;'],
+    ['nothing', '@preserves none\n' + same, 'this.scale = 1;'],
+  ])('allow %s', async (_, contract, body) => {
+    expect(await check(pair(contract, body + ' return this;'), 'Pair.change')).toBeUndefined();
+  });
+
+  test.each([
+    ['a write that is undone', kept, 'const s = this.scale; this.scale = 1; this.scale = s;', 'this.scale'],
+    ['a write to an alias', kept, 'other.scale = 1;', 'this.scale'],
+    ['a write of a callee', kept, 'other.rescale(1);', 'this.scale'],
+    [
+      'a write to the object at entry',
+      '@requires this.link !== null && this.link !== other\n@preserves this.link.scale\n' + same,
+      'const o = this.link; this.link = other; if (o !== null) o.scale = 1;',
+      'this.link.scale',
+    ],
+  ])('reject %s', async (_, contract, body, path) => {
+    expect(await check(pair(contract, body + ' return this;'), 'Pair.change')).toMatchObject({
+      message: 'Cannot prove the preservation of ' + path,
+    });
+  });
+
+  test('a callee preserves the fields of its own objects', async () => {
+    const source = pair(same, 'other.rescale(1); return this;');
+    const tagged = (path: string) =>
+      source.replace('* @return {void}', '* @preserves ' + path + '\n   * @return {void}');
+    expect(await check(tagged('this.on'), 'Pair.change')).toBeUndefined();
+    expect(await check(tagged('this.scale'), 'Pair.change')).toMatchObject({
+      message: 'Cannot prove the preservation of this.scale',
+    });
+  });
+
+  test('a method without objects has nothing to preserve', async () => {
+    const source = point('@preserves a.x\n@ensures true', 'return 1;', 'number').replace('change(a, b)', 'change()');
+    const alone = source.replace(/ {3}\* @param {Point} [ab]\n/g, '').replace('a.x', 'this.x');
+    expect(await check(alone, 'Point.change')).toBeUndefined();
+  });
 });
 
 describe('field permissions', () => {

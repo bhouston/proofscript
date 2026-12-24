@@ -338,6 +338,8 @@ export interface Fn {
   invariants?: { class: string; expr: Expr }[];
   // The private objects of the module, by the variable that holds each one everywhere. They have only these fields.
   globals?: { name: string; fields: [string, Expr][] }[];
+  // The fields that no write may reach while the method runs. Each object is the one at the start of the method.
+  preserves?: { object: Expr; field: string; path: string }[];
   // A method that is only a callee. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
