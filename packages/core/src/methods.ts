@@ -1090,6 +1090,7 @@ export class Methods {
   // Both names denote the same declaration, or the same undeclared host type.
   // The checked file is read again if another module leads back to it.
   sameType(a: ClassRef, b: ClassRef) {
+    if (a.record || b.record) return false;
     const [x, y] = [this.classDeclaration(a), this.classDeclaration(b)];
     if (!x || !y) return x === y && a.name === b.name;
     return (

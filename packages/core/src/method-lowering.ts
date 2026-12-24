@@ -285,7 +285,12 @@ function lowerWith(
     // An accessor has no caller whose proof could show that another object has the field.
     if (ts.isAccessor(root) && object.object!.path !== 'this' && !methods.dataField(cls, key))
       fail(node, 'Expected a class without a base class that declares ' + key);
+    if (cls.record && !cls.record.has(key)) fail(node, 'Undeclared numeric record field ' + key);
     const annotation = methods.fieldTypeNode(cls, key);
+    if (annotation && ts.isTypeLiteralNode(annotation)) {
+      const record = methods.field(cls, key);
+      if (typeof record === 'object') return { sort: 'object', type: record };
+    }
     const sequence = stated === 'sequence' && (!annotation || methods.arrayField(cls, key));
     const capacity = stated === 'capacity' && (!annotation || annotation.kind === ts.SyntaxKind.NumberKeyword);
     const declared = sequence

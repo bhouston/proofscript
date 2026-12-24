@@ -152,6 +152,8 @@ Array elements are fields named by a constant index, which needs a length in `@r
 
 An array of objects, `Array<Plane>`, has a reference in each of these fields. Any two of them can be the same object, and one can be a parameter or the value of another field. So a write through one element is visible through all the others, and only a precondition such as `a[0] !== a[1]` separates them. A method cannot store an element in such an array.
 
+A field with a record type such as `{start:number,count:number}` holds an object with these fields. It can be the same object as any other. A method cannot give the field another value.
+
 An array of records has no elements in the IR. [lower-sequences.ts](../../packages/core/src/lower-sequences.ts) gives such an array three fields: its `length`, an opaque value for its contents, and whether it is an ordinary dense array. An operation such as `push({ a, b })` is an uninterpreted function of the values and the contents before it. `appended` and `shifted` compare the contents with the same functions of the contents at entry, so they hold only if they hold for every meaning of the functions. A method can treat an array this way only if a precondition or an invariant declares it with `writableRanges` or `boundedSequence`. `this.items = []` makes a fresh object with the length 0 and stores it. No other expression can be the new value of an array field.
 
 ## Soundness assumptions

@@ -1172,6 +1172,48 @@ export class Wall {
   });
 });
 
+describe('fields with a record type', () => {
+  const geometry = (contract: string, body: string) => `class Geometry {
+  constructor() {
+    /** @type {{start:number,count:number}} */
+    this.range = { start: 0, count: Infinity };
+    /** @type {{start:number,count:number}} */
+    this.other = { start: 0, count: 1 };
+    /** @type {{start:string}} */
+    this.label = { start: '' };
+    this.start = 0;
+  }
+  /**
+   * @param {number} a
+   * @return {Geometry}
+   * ${contract.split('\n').join('\n   * ')}
+   */
+  change(a) {
+    ${body}
+    return this;
+  }
+}`;
+  const other = '@ensures Object.is(this.other.start, old(this.other.start))';
+
+  test.each([
+    ['@ensures Object.is(this.range.start, a)', 'this.range.start = a;', undefined],
+    [other, 'this.range.start = a;', 'Postcondition failed'],
+    ['@requires this.range !== this.other\n' + other, 'const range = this.range; range.start = a;', undefined],
+    ['@writes this.range.start\n@ensures true', 'this.range.start = a;', undefined],
+  ])('%s: %s', async (contract, body, message) => {
+    expect((await check(geometry(contract, body), 'Geometry.change'))?.message).toBe(message);
+  });
+
+  test.each([
+    ['@ensures true', 'this.range.end = a;', 'Undeclared numeric record field end'],
+    ['@ensures true', 'this.range = this.other;', 'Expected the declared class'],
+    ['@ensures true', "this.label.start = '';", 'Unsupported type of the field label'],
+    ['@writes this.range.count\n@ensures true', 'this.range.start = a;', 'Undeclared write of this.range.start'],
+  ])('rejects %s: %s', async (contract, body, message) => {
+    await expect(check(geometry(contract, body), 'Geometry.change')).rejects.toThrow(message);
+  });
+});
+
 describe('unrolled loops', () => {
   test.each([
     ['@ensures this.x === 2', 'for (let i = 0; i < 3; i++) this.x = i;', undefined],
