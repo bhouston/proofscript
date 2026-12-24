@@ -464,6 +464,7 @@ function lowerWith(
       object: { type, path: 'this' },
     };
     let inGetter = false;
+    let given: ReadonlyMap<string, Typed> | undefined;
     const { widths, bounds } = statedSizes(declaration, checker);
     /** The counters of the loops that are unrolled, and their values in this iteration. */
     const counters = new Map<ts.Symbol, number>();
@@ -624,20 +625,21 @@ function lowerWith(
         fail(node, 'Unsupported getter ' + node.name.text);
       inGetter = true;
       try {
-        return on(object, () => lowering.expression(value, new Map(), mode));
+        return on(object, new Map(), () => lowering.expression(value, new Map(), mode));
       } finally {
         inGetter = false;
       }
     }
 
-    /** Lower code of another method, in which `this` is the object. */
-    function on(object: Typed, lower: () => Typed): Typed {
-      const outer = self;
+    /** Lower an expression of another method, in which `this` is the object and `values` are its parameters. */
+    function on(object: Typed, values: ReadonlyMap<string, Typed>, lower: () => Typed): Typed {
+      const outer = [self, given] as const;
       self = object;
+      given = values;
       try {
         return lower();
       } finally {
-        self = outer;
+        [self, given] = outer;
       }
     }
 
@@ -753,17 +755,22 @@ function lowerWith(
       const formals = body.params.slice(Number(!!receiver));
       const paths = new Map([['this', receiver?.object?.path]]);
       const calls = [callee, ...(node.arguments ?? [])].some(hasMethodCall);
+      const values = new Map<string, Typed>();
       const actuals = args.map(({ arg, omitted }, i) => {
-        const { name, sort } = formals[i]!;
-        // A default reads a field of the receiver or has no names, or the body of the method does not lower.
+        const { name, sort: kind } = formals[i]!;
+        const sort = kind as Sort;
+        // A default can read a field of the receiver and the arguments before it.
         const value = omitted
-          ? on(receiver ?? self, () => lowering.expression(arg, new Map(), mode))
+          ? on(receiver ?? self, values, () => lowering.expression(arg, new Map(), mode))
           : lowering.expression(arg, scope, mode);
-        // The field is read after the calls in the arguments, and the receiver is evaluated once.
-        if (omitted && value.expr.kind === 'field' && calls) fail(node, 'Unsupported default after another call');
+        // It is evaluated after the calls in the arguments, and each of them runs once.
+        if (omitted && calls && some(arg, (n) => ts.isIdentifier(n)))
+          fail(node, 'Unsupported default after another call');
         paths.set(name, value.object?.path);
         const type = declaredType(ts.getJSDocType(target.parameters[i]!));
-        return assigned(value, { ...type, sort: sort as Sort }, arg);
+        const expr = assigned(value, { ...type, sort }, arg);
+        values.set(name, { sort, expr });
+        return expr;
       });
       // A callee that calls itself has this list, and the engine rejects it.
       const inside = accessed.get(body)!.map(({ root: path, ...access }) => {
@@ -787,6 +794,8 @@ function lowerWith(
 
     function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
       const loc = location(node);
+      const argument = given && ts.isIdentifier(node) && given.get(node.text);
+      if (argument) return argument;
       if (isMethod && node.kind === ts.SyntaxKind.ThisKeyword) return { ...self, expr: { ...self.expr, loc } };
       const shared = ts.isIdentifier(node) && !scope.has(lowering.irName(node)) && global(node, mode);
       if (shared) return shared;

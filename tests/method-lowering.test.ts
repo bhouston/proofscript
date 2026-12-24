@@ -2615,11 +2615,17 @@ describe('a default and a stated index', () => {
     ['two defaults', 'return this.add(1);', '@ensures result === 3'],
     ['one default', 'return this.add(1, undefined, true);', '@ensures result === 5'],
     ['no default', 'return this.add(1, 1, true);', '@ensures result === 3'],
+    [
+      'a default from an earlier argument',
+      'return this.earlier(a[1] + 1);',
+      '@ensures Object.is(result, a[1] + 1 + (a[1] + 1))',
+    ],
   ])('verifies: %s', async (_, body, contract?: string) => {
     expect(await check(source(body, contract), 'C.run')).toBeUndefined();
   });
   test.each([
     ['another element', 'return a[i + 1];', undefined, 'Postcondition failed'],
+    ['a default from an earlier argument', 'return this.earlier(3);', '@ensures result === 3', 'Postcondition failed'],
     ['a default that the body does not use', 'return this.add(1);', '@ensures result === 2', 'Postcondition failed'],
     ['an index that breaks the precondition', 'return this.at(a, 2);', undefined, 'Precondition failed calling C.at'],
     ['a default outside its type', 'return this.wrong();', '@ensures true', 'Precondition failed calling C.wrong'],
@@ -2636,10 +2642,17 @@ describe('a default and a stated index', () => {
     ['a fraction', 'return a[0.5];', 'Expected a constant index'],
     ['an argument too many', 'return this.at(a, 1, 2);', 'Unexpected argument of this.at'],
     ['no argument and no default', 'return this.at();', 'Expected every argument of this.at'],
-    ['a default from another parameter', 'return this.earlier(1);', 'Unknown or unsupported variable'],
+    ['a dependent default after a call', 'return this.earlier(this.add(1));', 'Unsupported default after another call'],
     ['a new array', 'return this.empty();', 'Unsupported expression'],
   ])('leaves to the rewriters: %s', async (_, body, message) => {
     await expect(check(source(body), 'C.run')).rejects.toThrow(message);
+  });
+  test('a default of the checked method reads an earlier parameter', async () => {
+    const more = (claim: string) =>
+      `/** @param {number} k\n * @param {number} [by=k]\n * @returns {number}\n * @ensures ${claim} */\nown(k, by = k * 2) { return by; }`;
+    const own = (claim: string) => check(source('return a[i];', undefined, more(claim)), 'C.own');
+    expect(await own('Object.is(result, by)')).toBeUndefined();
+    expect((await own('Object.is(result, k * 2)'))?.message).toBe('Postcondition failed');
   });
   test('a default that is no constant', async () => {
     const more = '/** @param {number} [k=1] @returns {number} */\ncall(k = Math.random()) { return k; }';

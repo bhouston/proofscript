@@ -410,6 +410,9 @@ export function lowerBody(signature: Signature, environment: Environment) {
   }
   // A default runs only when the argument is omitted. Evaluate it once at
   // entry so its checks hold even when no verified caller omits it.
+  // In a method, it can name the parameters before it.
+  const before = (i: number): Scope =>
+    new Map(fn.params.slice(0, fn.params.length - declaration.parameters.length + i).map((p) => [p.name, p.sort]));
   for (const [i, parameter] of declaration.parameters.entries())
     // The only default of a method that is no scalar is `[]`, and the parameter stands for any array.
     if (parameter.initializer && !(methods && ts.isArrayLiteralExpression(parameter.initializer)))
@@ -421,7 +424,7 @@ export function lowerBody(signature: Signature, environment: Environment) {
             name: '#default:' + i,
             expr: lowering.expected(
               parameter.initializer,
-              new Map(),
+              methods ? before(i) : new Map(),
               contract,
               fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort,
             ),
