@@ -12,7 +12,8 @@ import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTi
 import { showString } from './strings.js';
 import { bool, type Term } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
-import type { Options, QueryTiming } from './verify.js';
+import type { Settings } from './settings.js';
+import type { QueryTiming } from './verify.js';
 
 /** One successful query recorded by {@link verifyWithEvidence}. */
 export interface GoalEvidence extends Location {
@@ -145,7 +146,7 @@ export class Answering {
   constructor(
     private ctx: Context,
     private problem: Problem,
-    private options: Options,
+    private options: Partial<Settings>,
     private houdini = false,
   ) {
     if (problem.heap) this.problem = withHeap(problem, problem.heap);
@@ -160,8 +161,8 @@ export class Answering {
       formula?.sexpr().match(new RegExp('\\b' + symbol + '\\b', 'g'))?.length ?? 0;
     const name = [...folds].find(([symbol, { known }]) => uses(q.formula, symbol) > uses(known, symbol))?.[1].name;
     if (!name) return '';
-    // Isolated functions cannot import invariant.
-    const until = this.options.isolated
+    // A projected function cannot import invariant.
+    const until = this.options.projected
       ? 'between reduce steps'
       : 'until the reduce callback starts with invariant(...)';
     return `. Nothing is known about ${sourceNames(name)} ${until}`;
@@ -214,8 +215,8 @@ export class Answering {
     let retry: typeof solver | undefined;
     let witness: Model | undefined;
     try {
-      const { isolated, queryTimeoutMs: timeoutMs = defaultTimeoutMs } = this.options;
-      const budget = this.options.queryResourceLimit ?? resourceLimits[isolated ? 'isolated' : 'query'];
+      const { queryResourceLimit: budget = resourceLimits.query, queryTimeoutMs: timeoutMs = defaultTimeoutMs } =
+        this.options;
       limitSolver(solver, budget, timeoutMs);
       let goal = 0;
       const record = async (q: Query) =>
@@ -317,7 +318,9 @@ export class Answering {
         // Simplify repeated FP expressions before bit-blasting. Certificate
         // checking below always uses the original obligation.
         solver.add(
-          this.options.isolated && !requireCertificates ? ((await this.ctx.simplify(q.formula)) as Bool) : q.formula,
+          this.options.simplifyGoals && !requireCertificates
+            ? ((await this.ctx.simplify(q.formula)) as Bool)
+            : q.formula,
         );
         // Finding one model is enough for a non-vacuity check. Try unit
         // inputs before bit-blasting products of many symbolic coordinates.

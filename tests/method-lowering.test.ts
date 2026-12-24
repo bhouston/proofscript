@@ -10,8 +10,10 @@ import { contractFiles, loadLibraries } from '../packages/core/src/library.js';
 import { lowerMethod } from '../packages/core/src/method-lowering.js';
 import { MethodSources } from '../packages/core/src/method-source.js';
 import { checkerOptions, resolveImports } from '../packages/core/src/project.js';
+import { checkSettings } from '../packages/core/src/settings.js';
 
 const options = checkerOptions();
+const settings = checkSettings({ isolated: true });
 const host = ts.createCompilerHost(options, true);
 resolveImports(host, options, new Map());
 const read = (path: string) => host.getSourceFile(path, ts.ScriptTarget.ES2022);
@@ -20,7 +22,7 @@ const sources = new MethodSources(options, host, read, () => libs);
 
 async function check(source: string, name: string) {
   const file = ts.createSourceFile('model.js', source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-  const { verified, diagnostics } = await solve(lowerMethod(file, name, sources).functions, { isolated: true });
+  const { verified, diagnostics } = await solve(lowerMethod(file, name, sources).functions, settings);
   expect(verified).toEqual(diagnostics.length ? [] : [name.replace('.', '$')]);
   return diagnostics[0] && { ...diagnostics[0], file: diagnostics[0].file.replace('#methods', '') };
 }
@@ -472,7 +474,7 @@ describe('the engine rejects IR that no lowering produces', () => {
       'Expected the body of g',
     ],
   ])('%s', async (_, functions, message) => {
-    const { verified, diagnostics } = await solve(functions, { isolated: true });
+    const { verified, diagnostics } = await solve(functions, settings);
     expect(verified).not.toContain('f');
     expect(diagnostics).toMatchObject([{ message }]);
   });
@@ -499,16 +501,16 @@ describe('the engine rejects IR that no lowering produces', () => {
 
   test('an expanded function with a postcondition still runs at each call', async () => {
     const callee = writer({ ensures: ensures(yes) });
-    const unchanged = await solve([callee, caller(binary('is', read(self, 'x'), old))], { isolated: true });
+    const unchanged = await solve([callee, caller(binary('is', read(self, 'x'), old))], settings);
     expect(unchanged).toMatchObject({ verified: [], diagnostics: [post] });
-    const written = await solve([callee, caller(binary('is', read(self, 'x'), one))], { isolated: true });
+    const written = await solve([callee, caller(binary('is', read(self, 'x'), one))], settings);
     expect(written).toEqual({ verified: ['f'], diagnostics: [] });
   });
 
   test.each([false, true])(
     'the postcondition of an expanded function is not assumed, inlineCalls %s',
     async (inlineCalls) => {
-      const report = await solve([writer({ ensures: ensures(no) }), caller(no)], { isolated: true, inlineCalls });
+      const report = await solve([writer({ ensures: ensures(no) }), caller(no)], { ...settings, inlineCalls });
       expect(report).toMatchObject({ verified: [], diagnostics: [post] });
     },
   );
@@ -544,7 +546,7 @@ describe('the engine rejects IR that no lowering produces', () => {
       [f, g],
       [g, f],
     ])
-      expect(await solve(functions, { isolated: true })).toMatchObject({
+      expect(await solve(functions, settings)).toMatchObject({
         verified: [],
         diagnostics: [{ message: recursion }],
       });
@@ -556,9 +558,9 @@ describe('the engine rejects IR that no lowering produces', () => {
       [wrong, h, g],
       [g, h, wrong],
     ])
-      expect((await solve(functions, { isolated: true })).verified).toEqual([]);
+      expect((await solve(functions, settings)).verified).toEqual([]);
     const trusted = countdown('g', 'f', { trusted: true, body: [], ensures: ensures(call('f', n)) });
-    expect(await solve([trusted, f], { isolated: true })).toMatchObject({
+    expect(await solve([trusted, f], settings)).toMatchObject({
       verified: [],
       diagnostics: [{ message: 'Circular induction contract or measure' }],
     });
@@ -568,7 +570,7 @@ describe('the engine rejects IR that no lowering produces', () => {
     const self = countdown('g', 'g', { expanded: true });
     const f = countdown('f', 'g', { decreases: undefined, ensures: ensures(yes) });
     const verdict = async (functions: Fn[]) => {
-      const { verified, diagnostics } = await solve(functions, { isolated: true });
+      const { verified, diagnostics } = await solve(functions, settings);
       expect(verified).toEqual([]);
       return diagnostics.map(({ message }) => message);
     };
@@ -585,7 +587,7 @@ describe('the engine rejects IR that no lowering produces', () => {
       expanded: true,
       growthObligation: loc,
     });
-    const { diagnostics } = await solve([callback], { isolated: true });
+    const { diagnostics } = await solve([callback], settings);
     expect(diagnostics[0]!.message).toContain('Callback obligation failed');
   });
 
@@ -600,15 +602,16 @@ describe('the engine rejects IR that no lowering produces', () => {
       loc,
     };
     const either = (value: Expr) =>
-      solve([fn({ body: [early, constant('v', value), done], ensures: ensures(binary('is', variable('v'), one)) })], {
-        isolated: true,
-      });
+      solve(
+        [fn({ body: [early, constant('v', value), done], ensures: ensures(binary('is', variable('v'), one)) })],
+        settings,
+      );
     expect(await either(two)).toMatchObject({ verified: [], diagnostics: [post] });
     expect(await either(one)).toEqual({ verified: ['f'], diagnostics: [] });
   });
 
   test('a local cannot replace a parameter or the result in the postcondition', async () => {
-    const wrong = (change: Partial<Fn>) => solve([fn(change)], { isolated: true });
+    const wrong = (change: Partial<Fn>) => solve([fn(change)], settings);
     const a = variable('a');
     const other = { name: 'a', sort: 'float64' } as const;
     expect(
@@ -1159,7 +1162,7 @@ export class Wall {
 }`;
     writeFileSync(path, source);
     const file = ts.createSourceFile(path, source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-    return (await solve(lowerMethod(file, 'Wall.' + name, sources).functions, { isolated: true })).diagnostics;
+    return (await solve(lowerMethod(file, 'Wall.' + name, sources).functions, settings)).diagnostics;
   };
 
   test('a class that is reached through another module is the same class', async () => {
@@ -1418,7 +1421,7 @@ class List {
     const file = ts.createSourceFile('model.js', source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
     let resources = 0;
     const { diagnostics } = await solve(lowerMethod(file, 'List.any', sources).functions, {
-      isolated: true,
+      ...settings,
       onQuery: (query) => (resources += query.resources),
     });
     expect(diagnostics).toEqual([]);
