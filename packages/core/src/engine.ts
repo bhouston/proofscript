@@ -344,6 +344,8 @@ interface Live {
   /** The class of its invariants. */
   type: string;
   nullable?: boolean;
+  /** Where it was made, if it was not there at entry. */
+  path?: Bool;
 }
 
 // Analyze one function at a time. A path formula records exactly when a
@@ -396,8 +398,10 @@ class Execution {
   /** The objects that exist at entry, for a method. */
   private heap?: Heap;
   private invariants: NonNullable<Fn['invariants']> = [];
-  /** The objects at entry whose class has invariants, in the order that the method reaches them. */
+  /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
+  /** The objects whose constructor runs now. Their invariants need not hold yet. */
+  private readonly unfinished: Term[] = [];
 
   constructor(
     private ctx: Context,
@@ -430,7 +434,7 @@ class Execution {
           if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
           return facts.length ? this.ctx.And(...facts) : undefined;
         },
-        // No object is made while a method runs, so each one that it reaches satisfied its invariants at entry.
+        // Every object that is there at entry satisfied its invariants then.
         entered: (object, { class: type, nullable }) => {
           if (!type) return;
           this.live.push({ object, type, nullable });
@@ -459,10 +463,13 @@ class Execution {
   }
 
   /** Oblige the fields in `env` to satisfy the invariants of an object, and return where they do. */
-  private maintain({ object, type, nullable }: Live, env: Env, path: Bool, loc: Location, at: 'call' | 'exit') {
+  private maintain(live: Live, env: Env, path: Bool, loc: Location, at: 'call' | 'created' | 'exit') {
+    const { object, type, nullable } = live;
+    if (this.unfinished.some(({ z }) => object.z.eqIdentity(z))) return path;
     const fields = new Map(this.heap!.fields.map(({ name }) => [name, env.get('.' + name) as FieldMap]));
     // They hold at entry, and nothing that they read was written since.
     if (
+      at !== 'created' &&
       this.invariants.every(
         ({ class: owner, expr }) =>
           owner !== type || fieldsRead(expr).every((name) => fields.get(name) === this.heap!.entry.get(name)),
@@ -972,10 +979,22 @@ class Execution {
       case 'null':
         if (!this.heap) throw new Unsupported(loc, 'Expected a method');
         return this.heap.null;
+      case 'new':
+        if (!this.heap) throw new Unsupported(loc, 'Expected a method');
+        // ponytail: after a loop nothing would say which fields an object of an earlier iteration has.
+        if (this.jumps.length) throw new Unsupported(loc, 'A new object in a loop is unsupported');
+        return this.heap.make();
       case 'field': {
         const object = this.object(e.object, env, path);
         const map = e.entry ? this.heap!.entry.get(e.field) : (env.get('.' + e.field) as FieldMap | undefined);
         if (!map) throw new Unsupported(loc, 'Unknown field ' + e.field);
+        const unset = this.heap!.unset(map, object);
+        if (unset)
+          this.queries.push({
+            loc,
+            message: `The field ${e.field} can have no value` + (e.entry ? ' at entry' : ' here'),
+            formula: path.and(unset),
+          });
         return map.read(object);
       }
       case 'length':
@@ -1606,7 +1625,7 @@ class Execution {
       if (!written.has(field.name)) continue;
       // Its values are not inputs, so a model can be unreachable.
       this.fresh++;
-      env.set('.' + field.name, this.heap!.arbitrary(field, start));
+      env.set('.' + field.name, this.heap!.arbitrary(field, start, env.get('.' + field.name) as FieldMap));
     }
     for (const name of modified) {
       const old = env.get(name);
@@ -1942,6 +1961,8 @@ class Execution {
     const passed = fn.expanded
       ? fn.params.flatMap(({ class: type }, i) => (type ? [{ object: args[i] as ObjectTerm, type }] : []))
       : [];
+    const made = fn.constructs ? (args[0] as ObjectTerm) : undefined;
+    if (made) this.unfinished.push(made);
     for (const object of passed) path = this.maintain(object, env, path, loc, 'call');
     // Nothing is proved about an expanded function on its own, so each call must run its body.
     if (fn.expanded && previous)
@@ -2096,12 +2117,22 @@ class Execution {
       for (const object of this.live)
         for (const exit of exits)
           this.within(exit.apart, () =>
-            this.maintain(object, exit.state!, exit.path, fn.ensures.at(-1)!.expr.loc, 'exit'),
+            this.maintain(
+              object,
+              exit.state!,
+              object.path ? exit.path.and(object.path) : exit.path,
+              fn.ensures.at(-1)!.expr.loc,
+              'exit',
+            ),
           );
       // The invariants of an object that the body reaches are preconditions too.
       if (this.live.length > assumed) satisfiable();
     }
-    for (const object of passed) path = this.maintain(object, caller!, path, loc, 'exit');
+    if (made) this.unfinished.pop();
+    for (const live of passed) {
+      path = this.maintain(live, caller!, path, loc, live.object === made ? 'created' : 'exit');
+      if (live.object === made) this.live.push({ ...live, path });
+    }
     if (!call && fn.growthObligation) {
       const input = args[0];
       if (input?.sort !== 'bigint' || result.sort !== 'bigint')

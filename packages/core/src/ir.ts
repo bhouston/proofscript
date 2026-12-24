@@ -164,6 +164,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'collection'; sort: CollectionSort }
   | { kind: 'update'; name: string; method: 'set' | 'add' | 'delete' | 'clear'; key?: Expr; value?: Expr }
   | { kind: 'null' }
+  // A new object without any field. Only the first argument of a call of a constructor is one.
+  | { kind: 'new' }
   // The value of a data field now, or at entry for a read inside old(...).
   | { kind: 'field'; object: Expr; field: string; entry?: boolean }
 );
@@ -181,6 +183,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'size':
     case 'collection':
     case 'null':
+    case 'new':
       return e;
     case 'external':
     case 'math':
@@ -331,6 +334,8 @@ export interface Fn {
   invariants?: { class: string; expr: Expr }[];
   // A method that is only a callee. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
+  // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
+  constructs?: boolean;
   /** A call uses the body together with the guarantees, at any depth. */
   inline?: boolean;
   // Declared by a library. Calls assume its contract, and the empty body is never checked.

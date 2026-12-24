@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { describe, expect, test } from 'vitest';
 import { solve } from '../packages/core/src/engine.js';
 import type { Expr, Fn, Stmt } from '../packages/core/src/ir.js';
+import type { MethodFields } from '../packages/core/src/field-access.js';
 import { contractFiles, loadLibraries } from '../packages/core/src/library.js';
 import { lowerMethod } from '../packages/core/src/method-lowering.js';
 import { MethodSources } from '../packages/core/src/method-source.js';
@@ -450,6 +451,11 @@ describe('the engine rejects IR that no lowering produces', () => {
     [
       'null in a function',
       [fn({ params: [], heap: undefined, body: local({ kind: 'null', loc })[0]!.body })],
+      'Expected a method',
+    ],
+    [
+      'a new object in a function',
+      [fn({ params: [], heap: undefined, body: local({ kind: 'new', loc })[0]!.body })],
       'Expected a method',
     ],
     [
@@ -948,9 +954,336 @@ test.each([
     'Method calls in the operand of ??',
   ],
   ['a conditional reference that can be null', 'const o = a.x > 0 ? a : null; return this;', 'Objects support only'],
-  ['a new object', 'return new Point(1, 2);', 'Unsupported expression: NewExpression'],
 ])('%s stays unsupported', async (_, body, message) => {
   await expect(check(point('@ensures result === this', body), 'Point.change')).rejects.toThrow(message);
+});
+
+describe('a new object', () => {
+  const kept = `/** @returns {Point} */
+  clone() {
+    return new this.constructor(this.x, this.y);
+  }`;
+  const cell = `/** @param {number} n */
+  constructor(n) {
+    /** @type {number} */
+    this.n = n;
+  }`;
+  /** A class whose method `make` is checked, next to a class `Cell` with the given members and tags. */
+  const source = (
+    contract: string,
+    body: string,
+    members = cell,
+    tags = '',
+    rest = '',
+  ) => `import { invariant } from '@rattlescript/core';
+${rest}
+class Point {
+  /**
+   * @param {number} x
+   * @param {number} y
+   */
+  constructor(x = 0, y = 0) {
+    this.x = x;
+    this.y = y;
+  }
+  /** @returns {Point} */
+  move() {
+    this.x = 5;
+    return this;
+  }
+  ${kept}
+}
+/** ${tags} */
+class Cell {
+  ${members}
+}
+class Model {
+  constructor() {
+    /** @type {number} */
+    this.size = 0;
+    /** @type {Point} */
+    this.at = new Point();
+    /** @type {Cell|null} */
+    this.cell = null;
+  }
+  /**
+   * @param {boolean} test
+   * @param {Point} p
+   * @param {Model} m
+   * ${contract.split('\n').join('\n   * ')}
+   */
+  make(test, p, m) {
+    ${body}
+  }
+}`;
+  const N = '@returns {number}\n@ensures ';
+  const B = '@returns {boolean}\n@ensures ';
+  const V = '@returns {void}\n@ensures ';
+  const positive = '@invariant this.n >= 0';
+
+  test.each<[string, string, string, string?, string?]>([
+    ['has the arguments', N + 'result === 3', 'const q = new Point(1, 2); return q.x + q.y;'],
+    ['has the defaults', N + 'result === 0', 'const q = new Point; return q.y;'],
+    ['is not a parameter', B + 'result === false', 'return new Point() === p;'],
+    ['is not an object that is read later', B + 'result === false', 'const q = new Point(); return q === this.at;'],
+    ['is not another new one', B + 'result === false', 'return new Point() === new Point();'],
+    ['is not null', B + 'result === false', 'return new Point() === null;'],
+    ['leaves the others alone', V + 'Object.is(p.x, old(p.x))', 'const q = new Point(1); q.x = 2;'],
+    ['can be stored', N + 'result === 9', 'const q = new Point(); this.at = q; this.at.x = 9; return q.x;'],
+    ['can come from a class of an object', V + 'Object.is(this.at.y, p.y)', 'this.at = p.clone();'],
+    [
+      'can be made in a branch',
+      N + 'result === (test ? 1 : 2)',
+      'let q = p; if (test) q = new Point(1); else q = new Point(2); return q.x;',
+    ],
+    [
+      'can be stored in a branch',
+      N + 'result === (test ? 9 : 1)',
+      'const q = new Point(1); if (test) this.at = q; this.at.x = 9; return q.x;',
+    ],
+    ['gets its arguments first', N + 'Object.is(result, old(p.x))', 'return new Point(p.x, p.move().x).x;'],
+    [
+      'keeps its fields in a loop',
+      N + 'result === 1',
+      'const q = new Point(1); for (let i = 0; i < 3; i++) { invariant(i >= 0); this.size = i; } return q.x;',
+    ],
+    [
+      'is changed by its constructor',
+      N + 'result === 2',
+      'return new Cell(true).n;',
+      '/** @param {boolean} b */\nconstructor(b) { this.n = 1; if (b) { this.grow(); return; } this.n = 7; }\n/** @returns {void} */\ngrow() { this.n = 2; }',
+    ],
+    [
+      'has its declared fields first',
+      N + 'result === 5',
+      'return new Cell(1).n;',
+      "a = 3;\nb = this.a + 1;\n'c' () {}\nstatic d = 1;\nn;\n" + cell.replace('= n;', '= n + this.b;'),
+    ],
+    [
+      'has declared objects',
+      B + 'result === false',
+      'return new Cell().p === new Cell().p;',
+      '/** @type {Point} */\np = new Point();\nconstructor() {}',
+    ],
+    ['satisfies its invariant', N + 'result === 1', 'return new Cell(1).n;', undefined, positive],
+    [
+      'need not satisfy it in the constructor',
+      N + 'result === 1',
+      'return new Cell().n;',
+      'constructor() {\nthis.n = -1;\nthis.set(); }\n/** @returns {void} */\nset() { this.n = 1; }',
+      positive,
+    ],
+  ])('%s', async (_, contract, body, members, tags) => {
+    expect(await check(source(contract, body, members, tags), 'Model.make')).toBeUndefined();
+  });
+
+  const unset = 'can have no value here';
+  test.each<[string, string, string, string, string?, string?]>([
+    ['can be the argument', 'Postcondition', B + 'result === true', 'return new Point() === p;'],
+    [
+      'can become an alias',
+      'Postcondition',
+      N + 'result === 1',
+      'const q = new Point(1); m.at = q; this.at.x = 9; return q.x;',
+    ],
+    [
+      'can be made in one branch only',
+      'Postcondition',
+      N + 'result === 1',
+      'let q = p; if (test) q = new Point(1); return q.x;',
+    ],
+    [
+      'was not there at entry',
+      'The field x can have no value at entry',
+      '@returns {Point}\n@ensures old(result.x) === 1',
+      'return new Point(1);',
+    ],
+    [
+      'may not have been there at entry',
+      'The field x can have no value at entry',
+      '@returns {Point}\n@ensures Object.is(result.x, old(result.x))',
+      'if (test) return p; return new Point();',
+    ],
+    [
+      'cannot be made in a loop',
+      'A new object in a loop is unsupported',
+      N + 'true',
+      'let q = p; for (let i = 0; i < 3; i++) { invariant(i >= 0); q = new Point(1); } return q.x;',
+    ],
+    [
+      'loses its fields in a loop',
+      'Postcondition',
+      N + 'result === 1',
+      'const q = new Point(1); for (let i = 0; i < 3; i++) { invariant(i >= 0); q.x = i; } return q.x;',
+    ],
+    [
+      'lacks a field that is read too early',
+      unset,
+      N + 'true',
+      'return new Cell().n;',
+      'constructor() { this.n = this.k; this.k = 1; }',
+    ],
+    [
+      'lacks a field that is set in one branch',
+      unset,
+      N + 'true',
+      'return new Cell(test).n;',
+      '/** @param {boolean} b */\nconstructor(b) { if (b) this.n = 1; }',
+    ],
+    [
+      'lacks a field without a value',
+      unset,
+      N + 'true',
+      'return new Cell().n;',
+      '/** @type {number} */\nn;\nconstructor() {}',
+    ],
+    [
+      'can escape before it has its fields',
+      unset,
+      N + 'true',
+      'return new Cell(this).n;',
+      '/** @param {Model} o */\nconstructor(o) { o.cell = this; this.n = o.cell.n; }',
+    ],
+    [
+      'can change an argument',
+      'Postcondition',
+      V + 'Object.is(p.x, old(p.x))',
+      'const q = new Cell(p);',
+      '/** @param {Point} o */\nconstructor(o) { this.n = 1; o.x = 2; }',
+    ],
+    [
+      'can break its invariant',
+      'Precondition failed calling Cell invariant at created',
+      V + 'true',
+      'const q = new Cell(-1);',
+      undefined,
+      positive,
+    ],
+    [
+      'can break its invariant later',
+      'Precondition failed calling Cell invariant at exit',
+      V + 'true',
+      'if (test) { this.cell = new Cell(1); this.cell.n = -1; }',
+      undefined,
+      positive,
+    ],
+    [
+      'can lack a field of its invariant',
+      unset,
+      V + 'true',
+      'const q = new Cell(); this.cell = q; q.set();',
+      'constructor() { this.k = 1; }\n/** @returns {void} */\nset() { this.n = 1; }',
+      positive,
+    ],
+    [
+      'cannot be made by its own constructor',
+      'requires decreases',
+      N + 'true',
+      'return new Cell().n;',
+      'constructor() { this.n = 1; this.k = new Cell().n; }',
+    ],
+  ])('%s', async (_, message, contract, body, members, tags) => {
+    const diagnostic = await check(source(contract, body, members, tags), 'Model.make');
+    expect(diagnostic?.message).toContain(message);
+  });
+
+  const made = 'const q = new Cell(1);';
+  const dynamic = 'const q = p.clone();';
+  const inherited = 'Cannot tell which class Point.constructor is';
+  test.each<[string, string, string, string?, string?]>([
+    [
+      'another value of the constructor',
+      'returns a value, so its instances are unknown',
+      made,
+      'constructor() { this.n = 1; return new Point(); }',
+    ],
+    [
+      'a constructor with a contract',
+      'Expected only @param tags on a constructor',
+      'const q = new Cell();',
+      '/** @requires true */\nconstructor() {}',
+    ],
+    ['no constructor', 'Expected a class with one constructor and no base class', made, 'n = 1;'],
+    [
+      'a base class',
+      'Expected a class with one constructor and no base class',
+      'const q = new Far();',
+      undefined,
+      'class Far extends Point { constructor() { super(); } }',
+    ],
+    ['a class that is assigned', 'assigned or declared again', made, undefined, 'export function set(c) { Cell = c; }'],
+    ['a class that is not known', 'Unsupported expression: NewExpression', 'const q = new Date();'],
+    ['a derived class', inherited, dynamic, undefined, 'class Far extends Point {}'],
+    ['a constructor that is replaced', inherited, dynamic, undefined, 'Point.prototype.constructor = Model;'],
+    ['a field that is declared again', 'Expected a field with a name of its own', made, 'n = 1;\nn;\n' + cell],
+    ['a field with a computed name', 'Expected a field with a name of its own', made, "['n'] = 1;\n" + cell],
+    ['an array field', 'Array fields cannot be replaced', made, '/** @type {Array<number>} */\nxs = [1];\n' + cell],
+    ['too many arguments', 'Unexpected argument of Cell', 'const q = new Cell(1, 2);'],
+    ['too few arguments', 'Expected every argument of Cell', 'const q = new Cell();'],
+  ])('%s stays unsupported', async (_, message, body, members, rest) => {
+    await expect(check(source(V + 'true', body, members, '', rest), 'Model.make')).rejects.toThrow(message);
+  });
+
+  test('new this.constructor needs a constructor that nothing replaces', async () => {
+    const own = source(V + 'true', dynamic).replace(kept, '"constructor" = Model;\n' + kept);
+    await expect(check(own, 'Model.make')).rejects.toThrow(inherited);
+  });
+
+  test('a new object of a class in a field can be cloned', async () => {
+    const code = source(N + 'Object.is(result, this.at.x)', 'const q = this.at.clone(); return q.x;');
+    expect(await check(code, 'Model.make')).toBeUndefined();
+  });
+});
+
+test.each([
+  ['needs only the fields that its constructor reads', 'this.n = q.x;', [{ root: 'p', read: ['x'], write: [] }]],
+  // The object in the field was there before.
+  ['can have a constructor with unknown needs', 'this.q = q; this.q.x = 1;', undefined],
+])('a new object %s', (_, body, fields) => {
+  const code = `class Point {
+  constructor() {
+    this.x = 1;
+  }
+}
+class Cell {
+  /** @param {Point} q */
+  constructor(q) {
+    /** @type {Point|null} */
+    this.q = null;
+    ${body}
+  }
+}
+class Model {
+  /**
+   * @param {Point} p
+   * @returns {void}
+   * @ensures true
+   */
+  make(p) {
+    const cell = new Cell(p);
+  }
+}`;
+  const usage: MethodFields = new Map();
+  const file = ts.createSourceFile('model.js', code, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+  lowerMethod(file, 'Model.make', sources, undefined, usage);
+  expect(usage.get('Model$make')).toEqual(fields);
+});
+
+test('a callee that calls itself is rejected', async () => {
+  const code = point('@ensures true', 'return a.again(b);').replace(
+    '/** @return {void} */',
+    `/**
+   * @param {Point} p
+   * @return {Point}
+   */
+  again(p) {
+    this.x = p.x;
+    return this.again(p);
+  }
+  /** @return {void} */`,
+  );
+  const diagnostic = await check(code, 'Point.change');
+  expect(diagnostic?.message).toContain('requires decreases');
 });
 
 describe('a call in only one operand or branch', () => {

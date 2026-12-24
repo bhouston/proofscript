@@ -676,6 +676,24 @@ export class Methods {
     return m;
   }
 
+  // The constructor that `new C(...)` runs. `new this.constructor(...)` can also run that of a derived class.
+  // ponytail: a class without a constructor has no node to lower. Add an empty one to its copy if methods need it.
+  creator(type: ClassRef, inherited: boolean) {
+    const cls = this.resolve(type, !inherited);
+    const [found, ...more] = cls.members.filter(ts.isConstructorDeclaration);
+    if (cls.heritageClauses || !found?.body || more.length)
+      throw new Error('Expected a class with one constructor and no base class: ' + type.name);
+    const key = 'constructor';
+    if (
+      inherited &&
+      (this.derived(cls, () => true) ||
+        cls.members.some((m) => m.name && couldBe(m.name, key)) ||
+        [...this.writers(this.chain(cls))].some(({ properties }) => mayWrite(properties, key)))
+    )
+      throw new Error('Cannot tell which class ' + type.name + '.' + key + ' is');
+    return found;
+  }
+
   // The classes an instance is built from, most derived first. The whole chain
   // must be known: a base class can add accessors and replace methods.
   private *chain(cls: ts.ClassDeclaration) {
@@ -713,12 +731,18 @@ export class Methods {
   // Whether a class in the same file or a checked file derives from `cls` and
   // declares `key`.
   private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean) {
+    return this.derived(cls, ({ members }) =>
+      members.some((m) => !isStaticMember(m) && match(m) && m.name && couldBe(m.name, key)),
+    );
+  }
+
+  private derived(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean) {
     const visit = (other: ts.Node): ts.ClassLikeDeclaration | undefined => {
       if (
         ts.isClassLike(other) &&
         other !== cls &&
         other.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword) &&
-        other.members.some((m) => !isStaticMember(m) && match(m) && m.name && couldBe(m.name, key)) &&
+        match(other) &&
         // The base of a nested class or a class expression can be a parameter
         // or a local alias, so it is assumed to be this class.
         (!ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent) || [...this.chain(other)].includes(cls))

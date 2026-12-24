@@ -431,6 +431,7 @@ export function lowerBody(signature: Signature, environment: Environment) {
           parameter.initializer,
         ),
       );
+  if (methods?.initializers) fn.body.push(...methods.initializers(lowering));
   const locals = new Map(params);
   if (!ts.isBlock(implementation)) {
     if (returnsVoid) fail(implementation, 'Return value does not match the function return type');
