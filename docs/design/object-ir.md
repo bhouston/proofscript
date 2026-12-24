@@ -108,6 +108,8 @@ The engine enforces this, whatever a frontend produces:
 - Recursion through an expanded function is rejected. Without `decreases` it is rejected before anything runs. With `decreases` the second call is rejected, because only a summary could stand for it.
 - In a postcondition, each return has its own fields and locals, and a local never replaces a parameter or the result.
 
+A function with a single `return`, such as `clamp`, is called in the same way. It has no receiver, and it can come from the same file or a relative import. It cannot call another function.
+
 An operand of `?:`, `&&` or `||` runs in a state of its own, and the engine merges it like an `if`. The engine evaluates the fallback of `map.get(key) ?? fallback` in the state of the read, so a method call in an operand of `??` is rejected.
 
 **Invariants.** Assume the invariant of a class the first time an entry object of that class is read, and prove it again at each return, for every object that the method read, its contract included. `Fn.invariants` has the clauses of every class in use, over a variable named `this`. A clause is evaluated where the clauses before it hold, and for a nullable field where the value is not `null`.
@@ -135,7 +137,7 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: permissions, `new`, accessors, string fields, nullable parameters and results, `switch`, chained assignment, module-level constants and scratch objects, parameters with a default, and helpers such as `clamp`. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
+Direct lowering also rejects these, which the rewriters support in some form: permissions, `new`, accessors, string fields, nullable parameters and results, `switch`, chained assignment, module-level constants and scratch objects, and parameters with a default. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
 
 Array elements are fields named by a literal index, which needs a length in `@requires`, as today. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 

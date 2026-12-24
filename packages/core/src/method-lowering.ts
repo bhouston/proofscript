@@ -80,8 +80,11 @@ const isWord = (node: ts.Node) =>
     ? wordOperators.includes(compoundOperator(node.operatorToken.kind) ?? node.operatorToken.getText())
     : ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.TildeToken;
 
+/** A method, or a function with one return that a method calls. */
+type Callable = ts.MethodDeclaration | ts.FunctionDeclaration;
+
 /** Whether the method is declared void, or has no result type and returns no value. */
-function isVoid(method: ts.MethodDeclaration): boolean {
+function isVoid(method: Callable): boolean {
   const type = ts.getJSDocReturnType(method);
   if (type) return type.kind === ts.SyntaxKind.VoidKeyword;
   return !some(method.body!, (node) => ts.isReturnStatement(node) && !!node.expression);
@@ -110,19 +113,21 @@ function plain(node: ts.TypeNode): boolean {
 /** The test and the annotations of a loop run, and the contract of a method does not. */
 const inLoop = (node: ts.Node) => !!ts.findAncestor(node, (parent) => ts.isIterationStatement(parent, false));
 
-/** The class in the file that has the contracts as code. Both files have the same classes in the same places. */
-function withContracts(sources: MethodSources, cls: ts.ClassDeclaration) {
-  const file = cls.getSourceFile();
+/** The statement in the file that has the contracts as code. Both files have the same statements in the same places. */
+function withContracts<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(sources: MethodSources, statement: T) {
+  const file = statement.getSourceFile();
   const { source, checker } = sources.read(file);
-  return { file, checker, copy: source.statements[file.statements.indexOf(cls)] as ts.ClassDeclaration };
+  return { file, checker, copy: source.statements[file.statements.indexOf(statement)] as T };
 }
 
 /** The method in the file that has the contracts as code. */
-function withContract(sources: MethodSources, method: ts.MethodDeclaration) {
-  const cls = method.parent as ts.ClassDeclaration;
-  const { file, checker, copy } = withContracts(sources, cls);
+function withContract(sources: MethodSources, method: Callable) {
+  const statement = ts.isMethodDeclaration(method) ? (method.parent as ts.ClassDeclaration) : method;
+  const { file, checker, copy } = withContracts(sources, statement);
   const source = copy.getSourceFile();
-  const declaration = copy.members[cls.members.indexOf(method)] as ts.MethodDeclaration;
+  const declaration = ts.isClassDeclaration(copy)
+    ? (copy.members[(statement as ts.ClassDeclaration).members.indexOf(method as ts.MethodDeclaration)] as Callable)
+    : copy;
   // Such as a local that is declared twice.
   const { bindDiagnostics } = source as ts.SourceFile & { bindDiagnostics: readonly ts.Diagnostic[] };
   if (bindDiagnostics.some(({ start = 0 }) => declaration.pos <= start && start < declaration.end))
@@ -140,7 +145,7 @@ function lowerWith(
 ) {
   const accessed = new Map<Fn, Access[]>();
   const heap: HeapField[] = [];
-  const lowered = new Map<ts.MethodDeclaration, { fn: Fn; copy: ts.MethodDeclaration; file: ts.SourceFile }>();
+  const lowered = new Map<Callable, { fn: Fn; copy: Callable; file: ts.SourceFile }>();
   /** Every class in use that has invariants, by its name in the clauses. */
   const invariant = new Map<ts.ClassDeclaration, { name: string; known?: true }>();
   const invariants: NonNullable<Fn['invariants']> = [];
@@ -249,13 +254,14 @@ function lowerWith(
 
   function lowerCallable(
     type: ClassRef,
-    method: ts.MethodDeclaration,
+    method: Callable,
     expanded: boolean,
     code?: ReturnType<typeof withContract>,
   ): Fn {
     const known = lowered.get(method);
     if (known) return known.fn;
-    const receiverClass = code ? undefined : classOf(type, method);
+    const isMethod = ts.isMethodDeclaration(method);
+    const receiverClass = code || !isMethod ? undefined : classOf(type, method);
     for (const { tagName } of ts.getJSDocTags(method))
       if (['invariant', 'reads', 'writes', 'preserves', 'numeric'].includes(tagName.text))
         fail(method, '@' + tagName.text + ' is unsupported here');
@@ -270,7 +276,9 @@ function lowerWith(
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
     if (some(method.body!, typedLocal)) fail(method, 'Expected plain types of locals');
-    const params: Param[] = [{ name: 'this', sort: 'object', ...(receiverClass && { class: receiverClass }) }];
+    const params: Param[] = isMethod
+      ? [{ name: 'this', sort: 'object', ...(receiverClass && { class: receiverClass }) }]
+      : [];
     const objects = new Map<string, ObjectType>();
     for (const [i, param] of method.parameters.entries()) {
       const annotation = ts.getJSDocType(param);
@@ -291,7 +299,7 @@ function lowerWith(
     found.numeric ||= policy.mixed || sequences;
 
     // Each checked method has its own fields, so it needs its own copy of a callee.
-    let id = expanded ? type.name + '.' + method.name.getText() : name.replace('.', '$');
+    let id = expanded ? type.name + (isMethod ? '.' + method.name.getText() : '') : name.replace('.', '$');
     // Two files can declare classes of one name.
     while ([...lowered.values()].some(({ fn }) => declaredName(fn.name) === id)) id += "'";
     // Another file can have a class of the same name.
@@ -380,11 +388,21 @@ function lowerWith(
       if (operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) return true;
     }
 
-    /** The callee is a method of an object. */
+    /** Whether the callee is a function of the file or of a module that it imports. */
+    function isHelper({ expression: callee }: ts.CallExpression): boolean {
+      const binding = ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.[0];
+      return !!binding && (ts.isFunctionDeclaration(binding) || ts.isImportSpecifier(binding));
+    }
+
+    /** The callee is a method of an object, or a function with a single return. */
     function call(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, isStatement = false): Typed {
-      const callee = node.expression as ts.PropertyAccessExpression;
+      const callee = node.expression as ts.PropertyAccessExpression | ts.Identifier;
       const name = callee.getText();
-      if (callee.questionDotToken || node.questionDotToken || node.typeArguments)
+      if (
+        (ts.isPropertyAccessExpression(callee) && callee.questionDotToken) ||
+        node.questionDotToken ||
+        node.typeArguments
+      )
         fail(node, 'Unsupported call of ' + name);
       if (mode.inContract || mode.inAssertion || mode.quantified || mode.inCallback)
         fail(node, 'Unsupported call of ' + name + ' outside executable code');
@@ -392,18 +410,19 @@ function lowerWith(
       for (let at: ts.Node = node; !ts.isStatement(at); at = at.parent)
         if (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
           fail(node, 'Method calls in the operand of ?? are unsupported here');
-      const receiver = lowering.expression(callee.expression, scope, mode);
-      const cls = receiver.object?.type;
+      const receiver = ts.isIdentifier(callee) ? undefined : lowering.expression(callee.expression, scope, mode);
+      const cls = receiver ? receiver.object?.type : { file, name };
       if (!cls) return fail(node, 'Expected an object with a known class');
-      const target = methods.method(cls, callee.name.text);
+      const target = ts.isIdentifier(callee) ? methods.helper(cls).fn : methods.method(cls, callee.name.text);
       if (target === root) fail(node, 'Recursive method call');
       const body = lowerCallable(cls, target, true);
       if (!isStatement && isVoid(target)) fail(node, 'A void method has no value');
       if (node.arguments.length !== target.parameters.length) fail(node, 'Expected every argument of ' + name);
       own.add(callee);
-      const paths = new Map([['this', receiver.object?.path]]);
+      const formals = body.params.slice(Number(!!receiver));
+      const paths = new Map([['this', receiver?.object?.path]]);
       const actuals = node.arguments.map((arg, i) => {
-        const { name, sort } = body.params[i + 1]!;
+        const { name, sort } = formals[i]!;
         const value = lowering.expression(arg, scope, mode);
         paths.set(name, value.object?.path);
         const type = declaredType(ts.getJSDocType(target.parameters[i]!));
@@ -417,14 +436,19 @@ function lowerWith(
       const result = declaredType(ts.getJSDocReturnType(target));
       return {
         sort: body.sort,
-        expr: { kind: 'call', loc: location(node), name: body.name, args: [receiver.expr, ...actuals] },
+        expr: {
+          kind: 'call',
+          loc: location(node),
+          name: body.name,
+          args: [...(receiver ? [receiver.expr] : []), ...actuals],
+        },
         ...(body.sort === 'object' && { object: { type: result!.type, array: result!.array } }),
       };
     }
 
     function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
       const loc = location(node);
-      if (node.kind === ts.SyntaxKind.ThisKeyword)
+      if (isMethod && node.kind === ts.SyntaxKind.ThisKeyword)
         return { sort: 'object', expr: { kind: 'var', name: 'this', loc }, object: receiver };
       if (node.kind === ts.SyntaxKind.NullKeyword) return { sort: 'object', expr: { kind: 'null', loc } };
       const missing = compareUndefined(lowering, node, scope);
@@ -432,7 +456,9 @@ function lowerWith(
       const entry = ts.isCallExpression(node) && entryValue(node, mode);
       if (entry) return lowering.expression(entry, scope, { ...mode, post: true, entry: true });
       if (ts.isCallExpression(node))
-        return refers(lowering, node, scope, mode) ? call(lowering, node, scope, mode) : undefined;
+        return (!lowering.proofContext(mode) && isHelper(node)) || refers(lowering, node, scope, mode)
+          ? call(lowering, node, scope, mode)
+          : undefined;
       if (!isAccess(node) || !refers(lowering, node, scope, mode)) return;
       const { object, key, declared } = place(lowering, node, scope, mode);
       const { sort, type, array } = declared;
@@ -537,7 +563,8 @@ function lowerWith(
     // The two files must agree on the numeric types.
     for (const [i, param] of method.parameters.entries()) {
       const refinement = declaredType(ts.getJSDocType(param))?.refinement;
-      if (refinement && params[i + 1]!.refinement !== refinement) fail(param, 'Expected the declared numeric type');
+      if (refinement && params[i + Number(isMethod)]!.refinement !== refinement)
+        fail(param, 'Expected the declared numeric type');
     }
     if (result?.refinement && !fn.ensures.some(({ refinement }) => refinement === result.refinement))
       fail(method, 'Expected the declared numeric type');
@@ -558,7 +585,7 @@ function lowerWith(
   const all = [...lowered.values()];
   const written = new Set(all.flatMap(({ file }) => [...moduleWrites(file).properties]));
   for (const { copy } of all) standardCalls(copy, written, own);
-  const bodies = all.filter(({ copy }) => copy.name.getText() !== invariantMethod);
+  const bodies = all.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
   const usesObjects = bodies.some(
     ({ fn, copy }) =>
       fn.params.some(({ name, sort }) => sort === 'object' && name !== 'this') ||
@@ -596,7 +623,7 @@ function lowerWith(
 }
 
 /** The lengths that the preconditions state, by the path of the array, as in `this.elements.length === 16`. */
-function arrayLengths({ body }: ts.MethodDeclaration, checker: ts.TypeChecker) {
+function arrayLengths({ body }: Callable, checker: ts.TypeChecker) {
   const widths = new Map<string, number>();
   for (const node of body!.statements) {
     const call = ts.isExpressionStatement(node) ? node.expression : undefined;

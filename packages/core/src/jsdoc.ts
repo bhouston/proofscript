@@ -252,18 +252,19 @@ function insertClauses(file: string, input: string, functions: readonly Contract
 }
 
 /**
- * The text of a file with the contract of each method in its body and the invariants of each class in a
+ * The text of a file with the contract of each method and function in its body and the invariants of each class in a
  * method of their own, and the position in the file of each position in the text.
  */
 export function methodContracts(source: ts.SourceFile) {
-  const functions = source.statements
-    .filter(ts.isClassDeclaration)
-    .flatMap((cls) => [
-      ...cls.members.flatMap((node): Contracted[] =>
-        ts.isMethodDeclaration(node) && node.body ? [{ node, name: node.name.getText(), fn: node }] : [],
-      ),
-      { node: cls, name: '' },
-    ]);
+  const functions = source.statements.flatMap((statement): Contracted[] => {
+    if (ts.isFunctionDeclaration(statement) && statement.name && statement.body)
+      return [{ node: statement, name: statement.name.text, fn: statement }];
+    if (!ts.isClassDeclaration(statement)) return [];
+    const members = statement.members.flatMap((node): Contracted[] =>
+      ts.isMethodDeclaration(node) && node.body ? [{ node, name: node.name.getText(), fn: node }] : [],
+    );
+    return [...members, { node: statement, name: '' }];
+  });
   const inserted = insertClauses(source.fileName, source.text, functions);
   // Only a function has a malformed clause.
   if (inserted.malformed) throw new Error('Malformed contract');

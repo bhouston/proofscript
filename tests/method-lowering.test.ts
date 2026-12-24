@@ -1010,6 +1010,75 @@ describe('a call in only one operand or branch', () => {
   });
 });
 
+describe('a function with a single return', () => {
+  const helpers = `
+/** @param {number} v @param {number} lo @param {number} hi @returns {number} */
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+/** @param {number} v @returns {number} @requires v >= 0 @ensures result === 12 */
+function root(v) { return Math.sqrt(v); }
+/** @param {number} v @returns {boolean} */
+function inside(v) { return 0 <= v && v <= 1; }
+/** @param {uint8} v @returns {uint8} */
+function next(v) { return v + 1; }
+/** @param {Point} p @returns {number} */
+function width(p) { return p.x; }
+/** @param {number} v @returns {number} */
+function again(v) { return again(v); }
+/** @param {number} v @returns {number} */
+function two(v) { if (v > 0) return v; return 0; }
+/** @param {number} v */
+function untyped(v) { return v; }
+/** @param {number} v @returns {number} */
+function receiver(v) { return this.x; }
+`;
+  const source = (contract: string, body: string) =>
+    point(contract.replaceAll('; ', '\n'), body, 'boolean') + helpers.replaceAll(' @', '\n * @');
+  test.each([
+    ['its body', '@requires a.x > 3; @ensures this.x === 3', 'this.x = clamp(a.x, 2, 3); return true;'],
+    [
+      'arguments before a write',
+      '@requires a.x < 9; @ensures result',
+      'const v = clamp(a.x, 1, 2); this.x = 5; a.x = 5; return v < 3;',
+    ],
+    ['its precondition', '@requires a.x > 1; @ensures result', 'return root(a.x) >= 1;'],
+    ['a branch', '@ensures result === a.x >= 4', 'return a.x >= 4 && root(a.x) > 1;'],
+    ['two calls', '@ensures result', 'return inside(1) && !inside(2);'],
+    ['a numeric type', '@ensures result', 'return next(254) === 255;'],
+    ['an object', '@ensures result', 'this.x = 1; a.x = 2; return width(a) === 2;'],
+  ])('verifies: %s', async (_, rule, body) => {
+    expect(await check(source(rule, body), 'Point.change')).toBeUndefined();
+  });
+  test.each([
+    [
+      'its body',
+      '@requires a.x > 3; @ensures this.x === 2',
+      'this.x = clamp(a.x, 2, 3); return true;',
+      'Postcondition',
+    ],
+    ['its own postcondition says nothing', '@ensures result', 'return root(4) === 12;', 'Postcondition'],
+    ['its precondition', '@requires a.x > -1; @ensures true', 'return root(a.x) >= 0;', 'Precondition'],
+    ['NaN', '@ensures result', 'return inside(clamp(a.x, 0, 1));', 'Postcondition'],
+    ['a branch', '@ensures true', 'return a.x < 0 && root(a.x) > 1;', 'Precondition'],
+    ['a numeric type', '@ensures true', 'return next(255) === 256;', ''],
+    ['an object', '@ensures result', 'this.x = 1; a.x = 2; return width(this) === 1;', 'Postcondition'],
+  ])('rejects: %s', async (_, rule, body, message) => {
+    const found = await check(source(rule, body), 'Point.change');
+    expect(found?.message).toContain(message);
+    if (message === 'Precondition') expect(found!.message).toBe('Precondition failed calling root');
+  });
+  test.each([
+    ['two returns', 'return two(1) > 0;', 'Expected a pure single-return helper: two'],
+    ['no result type', 'return untyped(1) > 0;', 'Expected a supported @return type'],
+    ['a local with its name', 'const root = 1; return root(1) > 0;', 'Only direct calls'],
+    ['a later local with its name', 'const v = clamp(1, 2, 3); const clamp = 1; return v > 0;', 'Only direct calls'],
+    ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
+    ['a receiver', 'return receiver(1) > 0;', 'ThisKeyword'],
+    ['recursion', 'return again(1) > 0;', 'Expected a pure single-return helper: again'],
+  ])('leaves to the rewriters: %s', async (_, body, message) => {
+    await expect(check(source('@ensures true', body), 'Point.change')).rejects.toThrow(message);
+  });
+});
+
 const counter = (
   contract: string,
   body: string,

@@ -45,6 +45,28 @@ test('lowers each supported method from its source and leaves the others to the 
   expect((await check(cls(root))).messages).toEqual(['Precondition failed calling Math.sqrt']);
 });
 
+test('calls a function of another file', async () => {
+  const files = (ensures: string) => ({
+    'math.js': `/** @param {number} v @returns {number} @requires v >= 0 */
+export function root(v) { return Math.sqrt(v); }`.replaceAll(' @', '\n * @'),
+    'c.js': `import { root as positive } from './math.js';
+export class C {
+  /**
+   * @param {number} v
+   * @returns {number}
+   * @requires v >= 1
+   * @ensures ${ensures}
+   */
+  run(v) { return positive(v); }
+}`,
+  });
+  expect(await check(files('result >= 1'))).toMatchObject({ verified: ['root', 'C.run'], messages: [], direct: [] });
+  expect((await check(files('result > 1'))).messages).toEqual(['Postcondition failed']);
+  const wrong = files('true');
+  wrong['c.js'] = wrong['c.js'].replace('v >= 1', 'v <= 1');
+  expect((await check(wrong)).messages).toEqual(['Precondition failed calling positive']);
+});
+
 test('does not try the rewriters after a failed proof', async () => {
   const { verified, messages } = await check(cls('/** @ensures this.n === 3 */\nset(): void { this.n = 2; }'));
   expect(verified).toEqual([]);
