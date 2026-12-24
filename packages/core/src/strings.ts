@@ -1,4 +1,4 @@
-import type { Arith, Bool, Context, Model, Seq } from 'z3-solver';
+import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Model, type Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
@@ -46,6 +46,21 @@ export function showString(ctx: Context, model: Model, z: Seq): string {
 const num = (z: Arith): Result => ({ sort: 'number', z });
 const str = (z: Seq): Result => ({ sort: 'string', z });
 
+// A character of a concatenation comes from one of its parts. Under a quantifier, the solver does not always find out.
+function charAt(ctx: Context, s: Seq, i: Arith): Seq {
+  if (!ctx.isApp(s) || s.decl().kind() !== Op.Z3_OP_SEQ_CONCAT) return s.at(i);
+  const parts = s.children() as Seq[];
+  let start = i;
+  const starts = parts.map((part) => {
+    const own = start;
+    start = start.sub(part.length());
+    return own;
+  });
+  return parts
+    .map((part, k) => charAt(ctx, part, starts[k]!))
+    .reduceRight((rest, char, k) => ctx.If(starts[k]!.lt(parts[k]!.length()), char, rest));
+}
+
 /**
  * Exact String.prototype semantics (ECMA-262 §22.1.3) on safe-integer
  * arguments. `obligation` records a state in which the JS result would not be
@@ -76,15 +91,15 @@ export function stringOperation(
     case 'index': {
       const i = int(1);
       obligation('String index out of bounds', i.lt(0).or(i.ge(n)));
-      return str(s.at(i));
+      return str(charAt(ctx, s, i));
     }
     case 'charAt':
       // str.at is "" outside [0, length), exactly like charAt.
-      return str(s.at(int(1)));
+      return str(charAt(ctx, s, int(1)));
     case 'charCodeAt': {
       const i = int(1);
       obligation('String index out of bounds in charCodeAt (the result would be NaN)', i.lt(0).or(i.ge(n)));
-      return num(s.at(i).toCode());
+      return num(charAt(ctx, s, i).toCode());
     }
     case 'indexOf': {
       // §22.1.3.9: the start clamps to [0, length]; an empty needle matches there.

@@ -2,7 +2,7 @@ import { jsdocNumericName } from './jsdoc-numeric.js';
 import { errorChecks } from './error-budget.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { nullField, absentGuard, Nullable, nullLiteral, nullableEquals } from './null-guard.js';
-import type { Accessor } from './accessors.js';
+import { returnType, type Accessor } from './accessors.js';
 import { StringToken, stringDefault, literalUnion, isStringType } from './string-tokens.js';
 import { notification, notificationTag, isNotification } from './notifications.js';
 import { componentSwitch } from './component-switch.js';
@@ -150,6 +150,8 @@ export function mutationSource(
     if (isStringType(ts.getJSDocType(p))) {
       stringInputs.add(id);
       scope.set(id, new StringToken(id));
+      // The default of a string is a field of the receiver.
+      if (p.initializer) accesses.add('this', (p.initializer as ts.PropertyAccessExpression).name.text, 'read');
       // A literal union parameter is one of its listed values.
       const domain = literalUnion(ts.getJSDocType(p));
       if (domain) requires.push({ origin: start, text: ' * @requires ' + oneOf(id, domain) + '\n' });
@@ -1347,11 +1349,19 @@ export function mutationSource(
             undefined,
             voidEntry || ts.isSetAccessorDeclaration(method),
           ),
-      ts.isGetAccessorDeclaration(method) ? jsdocNumericName(ts.getJSDocReturnType(method)) : undefined,
+      ts.isGetAccessorDeclaration(method) ? jsdocNumericName(returnType(method)) : undefined,
     );
     // A string result needs a string result type, and a declared union must hold.
-    const declared = ts.isSetAccessorDeclaration(method) ? undefined : ts.getJSDocReturnType(method);
-    if (result instanceof StringToken ? declared && !isStringType(declared) : isStringType(declared))
+    const declared = ts.isSetAccessorDeclaration(method) ? undefined : returnType(method);
+    const kind = declared?.kind;
+    if (
+      result instanceof StringToken
+        ? declared && !isStringType(declared)
+        : isStringType(declared) ||
+          (typeof result === 'string'
+            ? kind === ts.SyntaxKind.VoidKeyword && !voidEntry
+            : kind === ts.SyntaxKind.NumberKeyword || kind === ts.SyntaxKind.BooleanKeyword)
+    )
       throw new Error('Expected a result of the declared type ' + declared!.getText());
     if (result instanceof StringToken) {
       const domain = literalUnion(declared);

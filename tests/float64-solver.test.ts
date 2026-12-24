@@ -14,6 +14,15 @@ test('propositional relaxation preserves shared atoms across both conditional br
   expect(await booleanContradiction(a.and(b))).toBe(false);
 });
 
+test('propositional relaxation keeps comparisons of an integer with a literal', async () => {
+  const ctx = await getContext();
+  const n = ctx.Int.const('n');
+  expect(await booleanContradiction(n.le(0).and(n.gt(1)))).toBe(true);
+  expect(await booleanContradiction(n.ge(0).and(n.le(1)))).toBe(false);
+  // Other integer predicates are independent atoms.
+  expect(await booleanContradiction(n.mul(n).lt(0))).toBe(false);
+});
+
 test('rejects unknown numeric predicates instead of manufacturing bounds', async () => {
   const ctx = await getContext();
   const x = ctx.Float.const('x', ctx.Float.sort64());

@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
 import * as markers from '../packages/core/src/annotations.js';
-import { getContext } from '../packages/core/src/engine.js';
+import { contexts, getContext } from '../packages/core/src/engine.js';
 import { verify, type Options } from '../packages/core/src/verify.js';
+import { sharedContext } from './shared-context.js';
 
 // Compare the meaning of every built-in operation with Node. Each case pins the
 // inputs, evaluates the body in Node, then asks for two proofs: that the result
@@ -573,6 +574,7 @@ test('concurrent runs do not share solver state', { timeout: 120000 }, async () 
 test('an unexpected solver error rejects the run and discards the solver', async () => {
   const file = save(sum(2));
   const before = await getContext();
+  vi.spyOn(contexts, 'create').mockResolvedValueOnce(before);
   const failure = vi.spyOn(before.Solver.prototype, 'check').mockRejectedValueOnce(new Error('Z3 module aborted'));
   const [first, second] = await Promise.allSettled([verify([file]), verify([file])]);
   failure.mockRestore();
@@ -588,7 +590,7 @@ test('a retried proof does not leave its solver to the next query', async () => 
  * @ensures result > 5 */
 export function f(x) { return x; }
 `);
-  const { Solver } = await getContext();
+  const { Solver } = await sharedContext();
   const once = vi.spyOn(Solver.prototype, 'check').mockResolvedValueOnce('unsat').mockResolvedValueOnce('unknown');
   const { verified, diagnostics } = await verify([file]);
   once.mockRestore();

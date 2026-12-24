@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, expect, test, vi } from 'vitest';
-import { getContext } from '../packages/core/src/engine.js';
 import { resourceLimits } from '../packages/core/src/solver-limits.js';
 import { verify, type Options, type QueryTiming } from '../packages/core/src/verify.js';
+import { sharedContext } from './shared-context.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-simple-'));
 const limits = { ...resourceLimits };
@@ -169,7 +169,7 @@ test('arrays and collections are always shown', async () => {
 });
 
 test('a simpler number does not replace an array that prints in full', async () => {
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   using check = vi.spyOn(ctx.Solver.prototype, 'check');
   const queries: QueryTiming[] = [];
   const d = await failure(

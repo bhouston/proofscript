@@ -5040,6 +5040,7 @@ test.each([
   ['/** @typedef {number} Num */', 'Num | B', 'k === k', false],
   ['/** @typedef {number | undefined} Num */', 'Num', 'k === k', false],
   ['/** @typedef {number} A */\n/** @typedef {A} Num */', 'Num', 'k === k', false],
+  ['/** @typedef {number | B} A */\n/** @typedef {A} Num */', 'Num', 'k === k', false],
   ["/** @typedef {import('./x.js').Num} Num */", 'Num', 'k === k', false],
   ['', 'Number', 'k === k', false],
   ['', 'B', 'k === k', true],

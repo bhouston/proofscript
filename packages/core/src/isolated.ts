@@ -1,5 +1,5 @@
 import { methodFile } from './extensions.js';
-import { lowerMethod, type LoweredMethod } from './method-lowering.js';
+import { lowerMethod, permittedPaths, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
 import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
@@ -516,18 +516,13 @@ function project(
    * Without a method, lower the constructor. Set `only` if the rewriters know nothing of what the method uses, so
    * that the reader gets the message from here.
    */
-  function lowerDirectly(
-    cls: ts.Identifier,
-    method?: ts.MethodDeclaration | ts.AccessorDeclaration,
-    only = false,
-    summary = usage,
-  ) {
+  function lowerDirectly(cls: ts.Identifier, method?: ts.MethodDeclaration | ts.AccessorDeclaration, only = false) {
     if (!methodSources) return;
     try {
       const kind =
         !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
       const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
-      const result = lowerMethod(source, name, methodSources, direct, method && summary);
+      const result = lowerMethod(source, name, methodSources, direct, method && usage);
       const read = new Set([source, ...direct.sources()]);
       for (const file of read) checkNumericBindings(file.fileName, file.text, read, packTypes);
       return result;
@@ -701,40 +696,36 @@ function project(
             permissions.notification = tag.comment;
           if (kind !== 'reads' && kind !== 'writes' && kind !== 'preserves') return true;
           if (permissions[kind] || typeof tag.comment !== 'string') throw new Error('Expected one ' + kind + ' list');
-          const paths = tag.comment.trim() === 'none' ? [] : tag.comment.split(',').map((p) => p.trim());
+          const paths = permittedPaths(tag.comment);
           if (paths.some((p) => !/^\w+(?:\.\w+)+$/.test(p))) throw new Error('Expected field paths in ' + kind);
           permissions[kind] = paths;
           return false;
         });
         if (!clauses.length) throw new Error('Field permissions require a method contract');
         // Fall back to the rewriters only if the method has something unsupported, never on a failed proof.
-        const lowerable = clauses.length === tags.length;
         const views =
           clauses.some((tag) => viewClause.test(String(tag.comment))) ||
           method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array');
         if (views && !float64) throw new Error('Float64Array contracts require float64 mode');
         if (views && permissions.preserves) throw new Error('Float64Array contracts do not support @preserves');
         const only = views || sequences(clauses);
-        const summary = usage ?? new Map();
-        const direct =
-          (float64 || only) &&
-          (lowerable || views) &&
-          lowerDirectly(statement.name, method, only, views ? summary : usage);
+        const direct = (float64 || only) && lowerDirectly(statement.name, method, only);
         if (direct) {
           if (clauses.some((tag) => /\bstridedFloat64\s*\(/.test(String(tag.comment))))
             permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
-          if (views ? Object.keys(permissions).length : usage && permissions.notification)
-            checkPermissions(summary, direct.functions[0]!.name, permissions);
+          if (usage && Object.keys(permissions).length)
+            (usage.permissions ??= new Map()).set(direct.functions[0]!.name, permissions);
           lowered.push(direct);
           continue;
         }
+        const summary = usage ?? new Map();
         const parts = methodSource(method, statement.name.text, clauses, error, methods, summary);
         if (Array.isArray(parts) && Object.keys(permissions).length)
           checkPermissions(summary, statement.name.text + '$' + method.name.getText(), permissions);
         if (!Array.isArray(parts)) {
           // The rewriters have no assignment such as `this.mask |= bit`. These operators accept every number,
           // so only here does a check of safe integers read a plain number as any number.
-          const words = !float64 && lowerable && lowerDirectly(statement.name, method);
+          const words = !float64 && lowerDirectly(statement.name, method);
           if (!words || !words.words) return parts;
           lowered.push(words);
           continue;

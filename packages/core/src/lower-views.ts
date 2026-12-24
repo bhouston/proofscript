@@ -39,8 +39,8 @@ export function element(slot: Slot) {
 /** What the clauses of a method say about paths such as `this.array`. */
 export interface Views {
   views: Set<string>;
-  /** Parameters and fields that a layout or an integer literal makes integers. */
-  integers: Set<string>;
+  /** Parameters and fields that a layout or an integer literal makes integers, with the value of the literal. */
+  integers: Map<string, number | undefined>;
   /** Fields that are false at entry. */
   flags: Set<string>;
   /** Fields on the way to a view. */
@@ -78,10 +78,11 @@ function* stated(body: ts.Block, checker: ts.TypeChecker): Generator<ts.Expressi
 
 /** `caller` has the paths of a method that calls this one on the same object. A helper need not repeat its clauses. */
 export function viewPaths(body: ts.Block, checker: ts.TypeChecker, direct: boolean, caller?: Views): Views {
-  const own = (paths?: Set<string>) => new Set([...(paths ?? [])].filter((path) => path.startsWith('this.')));
+  const mine = (path: string) => path.startsWith('this.');
+  const own = (paths?: Set<string>) => new Set([...(paths ?? [])].filter(mine));
   const found: Views = {
     views: own(caller?.views),
-    integers: own(caller?.integers),
+    integers: new Map([...(caller?.integers ?? [])].filter(([path]) => mine(path))),
     flags: own(caller?.flags),
     owners: own(caller?.owners),
     inputs: own(caller?.inputs),
@@ -97,17 +98,18 @@ export function viewPaths(body: ts.Block, checker: ts.TypeChecker, direct: boole
       if (op === 'disjointFloat64') found.inputs.add(view.getText());
       if (op === 'stridedFloat64')
         for (const path of [rest[0], ...(rest[1] ? terms(unwrap(rest[1])) : []), rest[3]])
-          if (path) found.integers.add(path.getText());
+          if (path) found.integers.set(path.getText(), found.integers.get(path.getText()));
     } else if (ts.isBinaryExpression(fact) && fact.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) {
       if (fact.right.kind === ts.SyntaxKind.FalseKeyword) found.flags.add(fact.left.getText());
-      if (ts.isNumericLiteral(fact.right) && /^\d+$/.test(fact.right.text)) found.integers.add(fact.left.getText());
+      if (ts.isNumericLiteral(fact.right) && /^\d+$/.test(fact.right.text))
+        found.integers.set(fact.left.getText(), +fact.right.text);
     }
   }
   for (const view of found.views)
     for (let end = view.lastIndexOf('.'); end > 0; end = view.lastIndexOf('.', end - 1))
       found.owners.add(view.slice(0, end));
   // In other methods these say nothing about a type.
-  if (!found.views.size && !direct) for (const paths of Object.values(found) as Set<string>[]) paths.clear();
+  if (!found.views.size && !direct) for (const paths of Object.values(found) as Views[keyof Views][]) paths.clear();
   return found;
 }
 

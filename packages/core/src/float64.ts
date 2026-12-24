@@ -442,7 +442,11 @@ export async function booleanContradiction(formula: Bool, timeoutMs?: number) {
         result = ctx.If(relax(t.arg(0)), relax(t.arg(1)), relax(t.arg(2)));
         break;
       default:
-        result = ctx.Bool.const('atom' + t.id());
+        // The comparison of an integer constant with a literal costs nothing and decides the paths of an unrolled loop.
+        result =
+          (op === Op.Z3_OP_LE || op === Op.Z3_OP_GE) && ctx.isIntVal(t.arg(1)) && ctx.isConst(t.arg(0))
+            ? (t as Bool)
+            : ctx.Bool.const('atom' + t.id());
     }
     cache.set(t.id(), result);
     return result;

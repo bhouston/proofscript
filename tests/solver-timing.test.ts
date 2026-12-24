@@ -6,6 +6,7 @@ import type { Solver } from 'z3-solver';
 import { getContext } from '../packages/core/src/engine.js';
 import { limitSolver, resourceCount } from '../packages/core/src/solver-limits.js';
 import { createVerificationSession, verify, type Options, type QueryTiming } from '../packages/core/src/verify.js';
+import { sharedContext } from './shared-context.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-limits-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
@@ -25,7 +26,7 @@ async function trace(options: Options) {
   return { report, main };
 }
 
-// This must stay the first test: earlier solver work in the process can change the count.
+// This must stay the first test: it uses a context that later tests share, where earlier work can change the count.
 test('Z3 takes a known number of steps on every platform', async () => {
   const ctx = await getContext();
   const sort = ctx.Float.sort64();
@@ -66,6 +67,36 @@ test('reports attempts and reuses completed proofs even with a different trace l
     },
   });
   expect(warm.reused).toBe(cold.checked);
+});
+
+test('the work for a function does not depend on earlier checks', async () => {
+  const options = { queryResourceLimit: 200_000 };
+  const work = async () => {
+    const events: QueryTiming[] = [];
+    await verify([hard], { ...options, onQuery: (event) => events.push(event) });
+    return events.map(({ strategy, outcome, resources }) => ({ strategy, outcome, resources }));
+  };
+  const first = await work();
+  await verify(['examples/native/samples.rts']);
+  expect(await work()).toEqual(first);
+});
+
+test('an ordering shows cheaply that a sum of squares is not NaN', async () => {
+  const file = join(directory, 'squares.js');
+  writeFileSync(
+    file,
+    `/**
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ * @param {number} r
+ * @returns {boolean}
+ * @ensures !result
+ */
+export function f(x, y, z, r) { const s = x * x + y * y + z * z; return s > r * r && Number.isNaN(s); }`,
+  );
+  const report = await verify([file], { numericMode: 'float64', queryResourceLimit: 10_000 });
+  expect(report.diagnostics).toEqual([]);
 });
 
 test('explicit solver limits apply to main queries and invalidate session reuse', async () => {
@@ -125,7 +156,7 @@ test('an exhausted attempt never proves a contract', async () => {
  */
 export function f(a, b, c, d) { return Math.sqrt(a * a + b * b + c * c + d * d); }`,
   );
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   const set = ctx.Solver.prototype.set;
   const spy = vi.spyOn(ctx.Solver.prototype, 'set').mockImplementation(function (
     this: Solver,

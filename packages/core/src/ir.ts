@@ -269,7 +269,8 @@ export type Stmt = { loc: Location } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'lemma'; expr: Expr }
-  | { kind: 'write'; object: Expr; field: string; index?: Expr; value: Expr }
+  // Without a value, the field gets an unknown one.
+  | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
       kind: 'while';
@@ -280,8 +281,6 @@ export type Stmt = { loc: Location } & (
       body: Stmt[];
       // Inferred guesses. Verification keeps only those it proves inductive.
       candidates?: Expr[];
-      // Run every iteration instead of using invariants. The count must follow from the preconditions.
-      unroll?: boolean;
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
@@ -341,6 +340,8 @@ export interface Fn {
   invariants?: { class: string; expr: Expr }[];
   // The private objects of the module, by the variable that holds each one everywhere. They have only these fields.
   globals?: { name: string; fields: [string, Expr][] }[];
+  // The fields that no write may reach while the method runs. Each object is the one at the start of the method.
+  preserves?: { object: Expr; field: string; path: string }[];
   // A method that is only a callee. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.

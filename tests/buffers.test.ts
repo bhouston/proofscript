@@ -41,8 +41,9 @@ test.each([
   ['index === 1', 'index === 2', 'out of bounds'],
   ['index === 1', 'index > 0', 'safe integer'],
   ['this.output.length === 2', 'this.output.length === 1', 'out of bounds'],
-  ['this.stride === 2', 'this.stride === 0', 'Postcondition failed'],
-  ['++i', '--i', 'stride'],
+  ['this.stride === 2', 'this.stride === 0', 'a constant number of iterations'],
+  ['++i', '--i', 'a constant number of iterations'],
+  ['this.stride === 2', 'this.stride <= 2', 'a constant number of iterations'],
   ['output[i]=', 'input[i]=', 'Cannot write'],
   ['return output', 'return input', 'Postcondition failed'],
   ['this.output.length === 2', 'this.output.length > 0', 'out of bounds'],
@@ -464,7 +465,7 @@ test.each([
     /** @type {Float64Array} */
     this.a = new Float64Array(4);
   }
-  ${inner('@requires float64View(this.a)', '')}
+  ${inner('@requires float64View(this.a)', 'const n = this.a.length;')}
   /**
    * @returns {void}
    * @ensures true
@@ -569,12 +570,12 @@ test.each([
     'Expected only fields in a chained assignment',
   ],
   [
-    'an index that a loop changes',
+    'a bound that a loop changes',
     views(
       ['@requires this.k === 2', '@ensures this.a[0] === 1'],
       'm() { for (let i = 0; i !== this.k; i++) { this.a[0] = i; this.k = 1; } }',
     ),
-    'Postcondition failed',
+    'Assertion failed',
   ],
   [
     'a loop that never ends',
@@ -648,7 +649,11 @@ export class P {
   ],
   [
     'a callee whose view the caller does not declare',
-    views(['@param {P} p', '@ensures true'], 'm(p) { p.w(); }', inner('@requires float64View(this.a)', '')),
+    views(
+      ['@param {P} p', '@ensures true'],
+      'm(p) { p.w(); }',
+      inner('@requires float64View(this.a)', 'const n = this.a.length;'),
+    ),
     'Expected float64View(p.a) in the contract of the caller',
   ],
   [
@@ -687,7 +692,12 @@ export class P {
    */
   m(a) { a[0] = 1; }
 }`,
-    'complete effect summary',
+    'Cannot name the object in a write of #cells',
+  ],
+  [
+    'a write to the view of another field',
+    views(['@writes this.a', '@ensures true'], 'm() { this.a = this.b; this.a[0] = 1; }'),
+    'Cannot name the object in a write of a',
   ],
   [
     'a write without permission through a local',

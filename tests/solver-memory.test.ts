@@ -105,7 +105,7 @@ test('a crash of Z3 at the end of the heap is an inconclusive result', async () 
   control.megabytes = 1500;
   control.inject = (_, em) => {
     control.inject = undefined;
-    expect(em._malloc(2_050_000_000)).toBeGreaterThan(0);
+    expect(em._malloc(2_030_000_000)).toBeGreaterThan(0);
   };
   const file = save(light('good', 'result >= 0') + heavy('heavy') + light('later', 'result >= 0', 'result >= 5'));
   const report = await verify([file], { queryResourceLimit: 3_000_000 });

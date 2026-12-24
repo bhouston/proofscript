@@ -1,9 +1,10 @@
 import type { Solver } from 'z3-solver';
 
 // Z3 counts the steps it takes. The same run takes the same steps whatever the
-// speed or load of the machine. Checking other files first in the same process
-// renumbers terms and can change a count by some tens of percent, so leave at
-// least that much headroom. The limits were calibrated for z3-solver 5.5.0 on
+// speed or load of the machine. Each function is checked in its own context, so
+// other files do not matter either. But an edit to the function renumbers its
+// terms and can change a count by some tens of percent, so leave at least that
+// much headroom. The limits were calibrated for z3-solver 5.5.0 on
 // the test suite, `pnpm check:core` and `pnpm check:three`. The largest proofs
 // take about 6 million steps, or 7.7 million in isolated mode. Much higher
 // limits delay the retries, which often answer sooner. Recalibrate from

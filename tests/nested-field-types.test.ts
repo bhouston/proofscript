@@ -640,3 +640,61 @@ test.each([
 ])('accepts an object that may be an instance of the declared class: %s', async (_, code) => {
   expect(await check(code)).toEqual({ verified: ['H.read'], messages: [] });
 });
+
+// A number is comparable with zero or NaN. A string or an object can be neither.
+test.each([
+  ["type E = 'x' | 'y'; type F = 'z';", false],
+  ["type E = F; type F = 'z';", false],
+  ["type E = 1; type F = 'z';", false],
+  ['type E = number; type F = boolean;', false],
+  ["enum E { A = 'a' } enum F { B }", false],
+  ["import type { E } from './other.js'; type F = 1;", false],
+  ['type E = 1 | 2; type F = 3;', true],
+  ['enum E { A } enum F { B = 2, C }', true],
+])('takes a union of names for a number only if each can be one: %s', async (types, valid) => {
+  const contract = '@ensures result <= 0 || result > 0 || Number.isNaN(result)';
+  const code = `${types}
+export class A {
+  e: E | F = null as any;
+  /** ${contract} */
+  m() { return this.e; }
+}`;
+  const { verified, messages } = await check(code, false, 'ts', { 'other.ts': "export type E = 'x' | 'y';" });
+  expect(verified).toEqual(valid ? ['A.m'] : []);
+  if (!valid) expect(messages).toContain('Field e has the type E | F, which is not modeled as a number');
+});
+
+test('does not compare an alias that can be a number by identity', async () => {
+  const code = `class V { x: number = 0; }
+type E = V | number;
+export class A {
+  e: E = null as any;
+  /** @ensures result === false */
+  m(): boolean { return this.e !== this.e; }
+}`;
+  const { verified, messages } = await check(code, false, 'ts');
+  expect(verified).toEqual([]);
+  expect(messages).toContain('Cannot compare a value whose type may name a number by identity');
+});
+
+test.each([
+  ['string', 'E', false],
+  ['F', 'string', false],
+  ['E', 'F', false],
+  ['number', 'E', true],
+])('follows an alias of an alias to its type: %s, %s', async (first, second, valid) => {
+  const code = `/** @typedef {${first}} E */
+/** @typedef {${second}} F */
+export class A {
+  constructor(e) {
+    /** @type {(E|F)} */
+    this.e = e;
+  }
+  /** @returns {number}
+   * @ensures result <= 0 || result > 0 || Number.isNaN(result) */
+  m() { return this.e; }
+}`;
+  const { verified, messages } = await check(code);
+  expect(verified).toEqual(valid ? ['A.m'] : []);
+  expect(messages).toEqual(valid ? [] : ['Field e has the type (E|F), which is not modeled as a number']);
+});

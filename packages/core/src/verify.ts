@@ -70,8 +70,8 @@ export interface ContractSummary extends Location, NumericAssumptions {
 export interface Options {
   /**
    * Limit per main solver query in Z3 resource units. Defaults to 8000000, or 12000000 in isolated mode. It counts
-   * solver steps, not time, so the same run in a new process always stops at the same point. Earlier checks in the
-   * process and other Z3 versions can change the count.
+   * solver steps, not time, so the same function always stops at the same point, whatever else is checked. Other Z3
+   * versions can change the count.
    */
   queryResourceLimit?: number;
   /**
