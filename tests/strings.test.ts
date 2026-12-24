@@ -101,6 +101,11 @@ test.each([
      export function f(s: string, t: string): string { ensures((r: string) => forall(0, s.length, (i: number) => r[i] === s[i])); return s + t; }`,
   ],
   [
+    'quantified contracts over the later parts of a concatenation',
+    `import { forall } from '@rattlescript/core';
+     export function f(s: string, t: string): string { ensures((r: string) => forall(0, t.length, (i: number) => r[s.length + 1 + i] === t[i] && r.charAt(s.length) === '-')); return s + '-' + t; }`,
+  ],
+  [
     'quantified preconditions over string indices',
     `import { forall } from '@rattlescript/core';
      export function f(s: string): boolean { requires(forall(0, s.length, (i: number) => s[i] === 'a')); ensures((r: boolean) => r); return s.length === 0 || s[0] === 'a'; }`,
@@ -491,4 +496,12 @@ export function tail(xs: readonly int[]): string {
   expect(report.diagnostics).toMatchObject([
     { message: 'Postcondition failed', counterexample: { $result: expect.stringMatching(/^(<string.*>|"-vip")$/) } },
   ]);
+});
+
+test('a character of a concatenation is not taken from the wrong part', async () => {
+  const body = (claim: string) =>
+    `export function f(s: string, t: string, i: number): string { requires(Number.isSafeInteger(i)); ensures((r: string) => r === ${claim}); return (s + t).charAt(i); }`;
+  expect((await check(body('s.charAt(i)'))).verified).toEqual([]);
+  expect((await check(body('t.charAt(i - s.length)'))).verified).toEqual([]);
+  expect((await check(body('(i < s.length ? s.charAt(i) : t.charAt(i - s.length))'))).verified).toEqual(['f']);
 });

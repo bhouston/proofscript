@@ -228,6 +228,8 @@ export const contexts = {
 async function discardContext() {
   context = undefined;
   current = undefined;
+  // These closures hold the module.
+  make = remove = undefined!;
   await release?.();
   release = undefined;
 }
