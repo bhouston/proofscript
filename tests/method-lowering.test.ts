@@ -2544,6 +2544,43 @@ describe('a chained assignment', () => {
   });
 });
 
+describe('a field that is counted up or down', () => {
+  const source = (contract: string, body: string) =>
+    cart(contract, body).replace(
+      '  get price',
+      "  /** @type {string} */ label = '';\n  /** @type {uint8} */ byte = 0;\n  get price",
+    );
+  test.each([
+    [
+      'an alias',
+      '@ensures Object.is(this.count, o === this ? old(this.count) + 1 + 1 : old(this.count) + 1)',
+      'this.count++; ++o.count; return true;',
+      '@ensures Object.is(this.count, old(this.count) + 1)',
+    ],
+    [
+      'down',
+      '@ensures Object.is(o.count, old(o.count) - 1)',
+      'o.count--; return true;',
+      '@ensures Object.is(o.count, old(o.count) + 1)',
+    ],
+  ])('verifies: %s', async (_, rule, body, wrong) => {
+    expect(await check(source(rule, body), 'Cart.run')).toBeUndefined();
+    expect((await check(source(wrong, body), 'Cart.run'))?.message).toBe('Postcondition failed');
+  });
+  test('stays in its type', async () => {
+    expect(JSON.stringify(await check(source('@ensures true', 'this.byte++; return true;'), 'Cart.run'))).toContain(
+      'uint8',
+    );
+  });
+  test.each([
+    ['a string becomes a number', 'this.label++; return true;', 'Expected a number'],
+    ['the value of an update', 'return this.count++ > 0;', 'Unsupported expression'],
+    ['an accessor', 'this.price--; return true;', 'accessor'],
+  ])('leaves to the rewriters: %s', async (_, body, message) => {
+    await expect(check(source('@ensures true', body), 'Cart.run')).rejects.toThrow(message);
+  });
+});
+
 describe('a default and a stated index', () => {
   const source = (body: string, contract = '@ensures Object.is(result, a[1])', more = '') =>
     `class C {

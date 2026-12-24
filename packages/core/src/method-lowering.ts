@@ -792,10 +792,7 @@ function lowerWith(
       if (shared) return shared;
       if (node.kind === ts.SyntaxKind.NullKeyword) return { sort: 'object', expr: { kind: 'null', loc } };
       const count = counterValue(node);
-      if (count !== undefined) {
-        const floating = !policy.mixed;
-        return { sort: floating ? 'float64' : 'number', expr: { kind: 'literal', value: count, floating, loc } };
-      }
+      if (count !== undefined) return integer(count, loc);
       const imported =
         ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.declarations?.some(ts.isImportSpecifier);
       const text = imported ? methods.numericImport(node) : undefined;
@@ -822,11 +819,24 @@ function lowerWith(
       return load(object, key, declared, loc, mode.entry);
     }
 
-    function store(lowering: Lowering, node: ts.BinaryExpression, scope: Scope): Stmt[] | undefined {
-      const { left } = node;
-      let { right } = node;
-      const op = compoundOperator(node.operatorToken.kind);
-      if (!op && node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+    /** An integer in the number mode of the method. */
+    function integer(value: number, loc: Expr['loc']): Typed {
+      const floating = !policy.mixed;
+      return { sort: floating ? 'float64' : 'number', expr: { kind: 'literal', value, floating, loc } };
+    }
+
+    /** An assignment to a reference or a field, also `a.x++` as a statement. */
+    function store(
+      lowering: Lowering,
+      node: ts.BinaryExpression | ts.PrefixUnaryExpression | ts.PostfixUnaryExpression,
+      scope: Scope,
+    ): Stmt[] | undefined {
+      const assignment = ts.isBinaryExpression(node);
+      const left: ts.Expression = assignment ? node.left : node.operand;
+      let right = assignment ? node.right : left;
+      const operator = assignment ? node.operatorToken.kind : node.operator;
+      const op = compoundOperator(operator);
+      if (!op && operator !== ts.SyntaxKind.EqualsToken) return;
       if (!refers(lowering, left, scope, {})) return;
       if (!op && ts.isPropertyAccessExpression(left)) {
         const resized = left.name.text === 'length' && resize(lowering, left, [right], scope);
@@ -840,11 +850,14 @@ function lowerWith(
       }
       const loc = location(right);
       // The assignment lowers its target twice.
-      if (op && hasMethodCall(left)) fail(left, 'Unsupported call in the target of ' + node.operatorToken.getText());
+      if (op && hasMethodCall(left)) fail(left, 'Unsupported call in the target of ' + ts.tokenToString(operator));
       const value = () => {
         if (!op) return lowering.expression(right, scope, {});
         const old = lowering.expression(left, scope, {});
-        return binary(node, loc, op, left, old, right, lowering.expression(right, scope, {}), true, policy.mixed, fail);
+        // `++` makes a number of a string, but `+=` joins it.
+        if (!assignment && old.sort === 'string') fail(node, 'Expected a number');
+        const operand = assignment ? lowering.expression(right, scope, {}) : integer(1, loc);
+        return binary(node, loc, op, left, old, right, operand, true, policy.mixed, fail);
       };
       if (ts.isIdentifier(left)) {
         const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
@@ -1021,6 +1034,8 @@ function lowerWith(
       }
       if (!ts.isExpressionStatement(node)) return;
       const effect = node.expression;
+      if (ts.isPrefixUnaryExpression(effect) || ts.isPostfixUnaryExpression(effect))
+        return store(lowering, effect, scope);
       if (ts.isBinaryExpression(effect))
         return declare(lowering, effect, scope, node.parent) ?? store(lowering, effect, scope);
       if (!ts.isCallExpression(effect) || !refers(lowering, effect, scope, {})) return;

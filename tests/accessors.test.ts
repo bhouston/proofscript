@@ -122,9 +122,8 @@ test('boolean fields, getter results and setter arguments keep their declared ty
     ],
     'Camera.get.isCamera': [],
     'Camera.set.needsUpdate': [
+      { name: 'this', sort: 'object' },
       { name: 'value', sort: 'boolean' },
-      { name: 'this$version', sort: 'float64' },
-      { name: 'this$_reversedDepth', sort: 'boolean' },
     ],
   });
   const constant = flags.replace('return true', 'return false');
@@ -143,6 +142,8 @@ test.each([
   ['if (value === true)', 'if (value !== true)', {}],
   ['if (value === true)', 'if ((value || this._reversedDepth) && !value)', {}],
   ['if (value === true) this.version++', 'if (value === true) this.version--', { value: 'true' }],
+  ['if (value === true) this.version++', 'if (value === true) this.version++; else this.version--', { value: 'false' }],
+  ['if (value === true) this.version++;', 'if (value === true) { this.version++; this.version++; }', { value: 'true' }],
   ['if (value === true) this.version++;', 'if (value) { this._reversedDepth = !value; }', { value: 'true' }],
 ])('finds a counterexample for the boolean accessor %s replaced by %s', async (from, to, inputs) => {
   expect(await failure(flags.replace(from, to))).toMatchObject({
@@ -187,8 +188,6 @@ test.each([
   ],
   ['if (value === true) this.version++', 'if (value === 1) this.version++'],
   ['if (value === true) this.version++', 'if (this.version) this.version++'],
-  ['if (value === true) this.version++', 'if (value === true) this.version++; else this.version--'],
-  ['if (value === true) this.version++;', 'if (value === true) { this.version++; this.version++; }'],
   ['if (value === true) this.version++', 'if (value === true) this.reversedDepth = value'],
 ])('rejects mixed or unsupported boolean accessor %s replaced by %s', async (from, to) => {
   const changed = flags.replace(from, to);
@@ -518,6 +517,9 @@ test.each([
   ['guard on the old value alone', increment, 'if (this._alphaTest > 0) this.version++;'],
   ['inclusive threshold', 'this._alphaTest > 0 !==', 'this._alphaTest >= 0 !=='],
   ['decrement', 'this.version++', 'this.version--'],
+  ['a double increment', 'this._alphaTest = value;', 'this.version++; this._alphaTest = value;'],
+  ['an else branch', increment, increment + ' else this.version--;'],
+  ['an early return', 'this._alphaTest = value;', 'return; this._alphaTest = value;'],
   ['wrong amount in the contract', 'old(this.version) + 1', 'old(this.version) + 2'],
   ['store before the guard', /(if .*;)\n\s*(this\._alphaTest = value;)/, '$2\n    $1'],
   ['stored value', 'this._alphaTest = value', 'this._alphaTest = -value'],
@@ -555,30 +557,47 @@ test('NaN and signed zeros keep binary64 comparison semantics', async () => {
   ).toEqual([]);
 });
 
+// Only the rewriters check a class in the mixed numeric mode.
+test('a setter in the mixed numeric mode writes a field once', async () => {
+  const path = join(dir, 'mixed.js');
+  const run = (body: string, claim: string) => {
+    writeFileSync(
+      path,
+      `class C {\n  /** @param {number} v\n   * @ensures ${claim} */\n  set x(v) { this.n = v; ${body} }\n}`,
+    );
+    return verify([path], { isolated: true, numericMode: 'mixed' });
+  };
+  const counted = await run('this.version++;', 'Object.is(this.version, old(this.version) + 1)');
+  expect(counted).toEqual({ verified: ['C.set.x'], diagnostics: [] });
+  expect((await run('--this.version;', 'Object.is(this.version, old(this.version))')).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+  expect((await run('this.n = v;', 'true')).diagnostics[0]?.message).toMatch(
+    /^Expected at most one write to this\.n in/,
+  );
+});
+
 test.each([
-  ['a double increment', 'this._alphaTest = value;', 'this.version++; this._alphaTest = value;'],
-  ['a repeated store', 'this._alphaTest = value;', 'this._alphaTest = 0; this._alphaTest = value;'],
-])('rejects %s to one setter field', async (_, from, to) => {
-  expect((await failure(material.replace(from, to)))?.message).toMatch(/^Expected at most one write to this\.\w+ in/);
+  ['two writes under one guard', 'this.version++;', '{ this.version++; this._alphaTest = value; }'],
+  ['a loose comparison', '!== value > 0', '!= value > 0'],
+  ['a constant after a write', 'this._alphaTest = value;', 'const next = value; this._alphaTest = next;'],
+])('verifies a threshold setter with %s', async (_, from, to) => {
+  expect(await check(material.replace(from, to))).toEqual({ verified: ['Material.set.alphaTest'], diagnostics: [] });
 });
 
 test('a setter can write a field twice and use a compound update', async () => {
   const twice = material.replace('this._alphaTest = value;', 'this._alphaTest = 0; this._alphaTest = value;');
+  expect((await check(twice)).diagnostics).toEqual([]);
   expect((await check(twice.replace('this.version++', 'this.version += 1'))).diagnostics).toEqual([]);
 });
 
 test.each([
-  ['an else branch', increment, increment + ' else this.version--;'],
-  ['two writes under one guard', 'this.version++;', '{ this.version++; this._alphaTest = value; }'],
   ['a numeric guard', '(this._alphaTest > 0 !== value > 0)', '(value)'],
   ['a guard mixing sorts', '!== value > 0', '!== value'],
-  ['a loose comparison', '!== value > 0', '!= value > 0'],
   ['an increment used as a value', 'this._alphaTest = value', 'this._alphaTest = this.version++'],
   ['a guard with a side effect', 'this._alphaTest > 0 !==', 'this.version++ > 0 !=='],
   ['a nested setter call', 'this._alphaTest = value', 'this.alphaTest = value'],
   ['a method call', 'this.version++', 'this.bump()'],
-  ['a constant after a write', 'this._alphaTest = value;', 'const next = value; this._alphaTest = next;'],
-  ['an early return', 'this._alphaTest = value;', 'return; this._alphaTest = value;'],
 ])('rejects a threshold setter with %s', async (_, from, to) => {
   const changed = material.replace(from, to);
   expect(changed).not.toBe(material);
