@@ -62,6 +62,19 @@ export function loop(
   const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => lowering.statement(s, inner)), ...tail];
   tails.pop();
   const inferred: { invariant?: string; decreases?: string } = {};
+  if (!annotations && lowering.methods?.unrolls) {
+    const loc = location(node);
+    return {
+      kind: 'while',
+      loc,
+      test,
+      invariants: [],
+      decreases: { kind: 'literal', value: 0, loc },
+      inferred,
+      body,
+      unroll: true,
+    };
+  }
   let candidates: Expr[] | undefined;
   if (!invariants.length || !decreases || counter) {
     const candidate = inferLoop(test, scope, body);

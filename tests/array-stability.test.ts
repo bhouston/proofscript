@@ -113,6 +113,7 @@ test.each([
   ['alias=this.a', 'alias=this.a.subarray()', 'Unsupported array view operation'],
   ['alias=this.a', 'alias=this.a, alias=this.a', 'fresh array alias'],
   ['denseArray', 'typedView', 'Cannot assign typed view length'],
+  ['denseArray(this.a)', 'denseArray(other)', 'Expected an array identity'],
   ['this.wrapper(alias)', 'this.a()', 'Cannot call array storage'],
   ['this.wrapper(alias)', 'this.wrapper()', 'unconditional array helper'],
   ['wrapper(arg)', 'wrapper(arg=this.a)', 'array helper parameters'],
@@ -120,6 +121,11 @@ test.each([
   ['x.length=0', 'x.length=1', 'Unsupported array effect'],
   ['x.length=0', 'while(true){}', 'Unsupported guarded scan statement'],
   ['return 0;', '', 'Each scan path must return'],
+  [
+    'wrapper(arg)',
+    'constructor() {\n/** @type {float64} */\nthis.z = 0; }\nwrapper(arg)',
+    'Numeric annotations are unsupported',
+  ],
 ])('rejects unsupported scan change %s → %s', async (before, after, message) => {
   const issues = await check(scan.replace(before, after));
   expect(issues[0]?.message).toContain(message);

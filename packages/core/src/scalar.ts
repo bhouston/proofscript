@@ -39,6 +39,10 @@ export interface ObjectType {
   array?: true;
   /** An array of records that a contract declares. See lower-sequences.ts. */
   sequence?: true;
+  /** A Float64Array. See lower-views.ts. */
+  view?: true;
+  /** The field of an object without a declared class, which a contract uses as the owner of a view. */
+  field?: { owner?: ClassRef; key: string };
   /** How the object is reached from a parameter at entry, such as `this.center`. */
   path?: string;
 }

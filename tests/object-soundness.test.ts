@@ -305,7 +305,7 @@ const falseClaims: (Case & { message: string })[] = [
   {
     name: 'protected input that a strided store writes',
     source: view('array', 'this.array = new Float64Array(9);', strided + '\n   * @preserves this.array'),
-    message: 'Strided stores do not support @preserves',
+    message: 'Float64Array contracts do not support @preserves',
   },
   ...[
     'export const leak = () => _v;',

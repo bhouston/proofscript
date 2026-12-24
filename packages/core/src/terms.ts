@@ -1,9 +1,11 @@
-import type { Arith, Bool, Context, Expr } from 'z3-solver';
+import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr } from 'z3-solver';
 import type { FloatTerm, IntegerTerm } from './float64.js';
 import type { StringTerm } from './strings.js';
 
 /** A reference. Equal terms denote one object, and null is a value of the same sort. */
 export type ObjectTerm = { sort: 'object'; z: Expr };
+/** An element of a view. It is the storage at the address of the view plus the index. */
+export type Place = ObjectTerm & { index?: Arith };
 /**
  * Pairs of references, as `Heap.pair` names them, that are distinct if a Boolean has this value.
  * An `exact` one compares a single pair, so it has this value whenever they are distinct.
@@ -19,6 +21,38 @@ export function bool(z: Bool, apart?: Apart): Term {
 
 export function safe(x: Arith): Bool {
   return x.ge(Number.MIN_SAFE_INTEGER).and(x.le(Number.MAX_SAFE_INTEGER));
+}
+
+/**
+ * The difference of two integers if it is the same for every input. `known` has the value of each term that a
+ * precondition states, by its number.
+ */
+export function difference(a: Arith, b: Arith, known: ReadonlyMap<number, bigint>): bigint | undefined {
+  const { ctx } = a;
+  let constant = 0n;
+  const parts = new Map<number, bigint>();
+  const value = (z: Arith) => difference(z, ctx.Int.val(0), known);
+  const add = (z: Arith, scale: bigint): void => {
+    const stated = known.get(z.id());
+    const kind = z.decl().kind();
+    const operands = z.children() as Arith[];
+    if (stated !== undefined) constant += scale * stated;
+    else if (ctx.isIntVal(z)) constant += scale * z.value();
+    else if (kind === Op.Z3_OP_ADD) operands.forEach((child) => add(child, scale));
+    else if (kind === Op.Z3_OP_SUB) operands.forEach((child, i) => add(child, i ? -scale : scale));
+    else {
+      const factors = kind === Op.Z3_OP_MUL ? operands.map(value) : [];
+      const rest = operands.filter((_, i) => factors[i] === undefined);
+      const factor = factors.reduce<bigint>((x, y) => x * (y ?? 1n), scale);
+      if (factors.length && rest.length < 2) {
+        if (rest[0] && factor) add(rest[0], factor);
+        else constant += rest[0] ? 0n : factor;
+      } else parts.set(z.id(), (parts.get(z.id()) ?? 0n) + scale);
+    }
+  };
+  add(a, 1n);
+  add(b, -1n);
+  return [...parts.values()].some(Boolean) ? undefined : constant;
 }
 
 export function minusZero(value: IntegerTerm) {
