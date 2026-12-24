@@ -22,6 +22,13 @@ export function literalUnion(type: ts.TypeNode | undefined): string[] | undefine
   return literals;
 }
 
+/** A literal union as a refinement of a string: its values in JSON, as in `"high"|"low"`. */
+export const listedValues = (type: ts.TypeNode | undefined) =>
+  literalUnion(type)
+    ?.toSorted()
+    .map((value) => JSON.stringify(value))
+    .join('|');
+
 export function isStringType(type: ts.TypeNode | undefined) {
   return type?.kind === ts.SyntaxKind.StringKeyword || !!literalUnion(type);
 }
@@ -66,11 +73,7 @@ export function stringFields(cls: ts.ClassDeclaration) {
       )
     )
       throw new Error('Only plain string or string literal union fields are supported');
-    const domain = String(
-      literalUnion(type)
-        ?.toSorted()
-        .map((value) => JSON.stringify(value)),
-    );
+    const domain = String(listedValues(type));
     if ((string ? other : fields).has(name) || (string && (domains.get(name) ?? domain) !== domain))
       throw new Error('Conflicting field types for ' + name);
     if (string) domains.set(name, domain);

@@ -59,7 +59,6 @@ test('maps failures to the specific postcondition and shows entry values', async
 });
 
 test.each([
-  ['@ensures true', 'p.x = s;'],
   ['@ensures true', 'this.x = s; this.child.x = 1;'],
   ['@ensures true', 'this.x = this.child.x;'],
   ['@ensures true', 'this.x = s; if (s) return p;'],
@@ -81,6 +80,12 @@ test.each([
   const report = await check(contract, body);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+test('a write to a class that is not found can reach the receiver', async () => {
+  expect((await check('@ensures Object.is(p.x, s)', 'p.x = s;')).verified).toEqual(['Vector.update']);
+  const report = await check('@ensures Object.is(this.x, old(this.x))', 'p.x = s;');
+  expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test('pairs guarded field assignments with a stable test and sequential reads', async () => {

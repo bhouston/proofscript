@@ -173,14 +173,6 @@ export function unrollLoop(loop: ts.ForStatement, bound: (target: ts.Expression)
     if (limit) throw new Error('Variable loop bounds require a read-only search');
     return { index, count, copy: { left: test.expression.left, right: test.expression.right } };
   }
-  if (
-    !limit &&
-    statement.statements.length === 1 &&
-    test &&
-    ts.isExpressionStatement(test) &&
-    ts.isCallExpression(test.expression)
-  )
-    return { index, count, call: test.expression };
   if (!test || !ts.isIfStatement(test) || test.elseStatement) throw new Error('Expected a final conditional exit');
   const exits = ts.isBlock(test.thenStatement) ? test.thenStatement.statements : [test.thenStatement];
   const exit = exits[0];

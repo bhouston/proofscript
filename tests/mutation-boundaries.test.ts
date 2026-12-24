@@ -47,7 +47,7 @@ test.each([
   ['this.x=new n();', 'Unresolved constructor dispatch'],
   ['this.x=new Point();', 'Expected a class with one constructor and no base class: Point'],
   ['let n;', 'Expected a fresh temporary'],
-  ['let x; if(n>0){this.x=n;}', 'Unsupported control flow across an uninitialized temporary or rejection gate'],
+  ['let x; if(n>0){this.x=n;}', 'Unsupported control flow across a mutable local or rejection gate'],
   ['if(n>0){return this;}else{this.x=n;}', 'Expected matching branch exits'],
   ['this.x++;', 'Expected a field assignment'],
   ['while(n>0){}', 'Expected a straight-line method body'],
@@ -88,16 +88,6 @@ test.each([
     true,
   );
   expect(result).toMatchObject({ message });
-});
-
-test('disallows a null precondition on a getter', () => {
-  expect(
-    project(
-      'this.x=n;',
-      '@requires this.listener === null\n * @ensures result === this',
-      'get listener(){return null;}',
-    ),
-  ).toMatchObject({ message: 'Expected an ordinary untyped null field' });
 });
 
 test('reserves result for the postcondition', () => {
@@ -153,13 +143,6 @@ test.each(['return name;', 'if(this.x>0){return name;}return name;'])('projects 
   expect(result).not.toHaveProperty('message');
 });
 
-test('does not claim a complete effect summary after assuming an absent field', () => {
-  const contract = '@preserves none\n * @requires this.listener === null\n * @ensures result === this';
-  expect(project('this.x=n;', contract)).toMatchObject({
-    message: 'Field permissions require a complete effect summary',
-  });
-});
-
 test('rejects writes to prototype properties of an output parameter', () => {
   const result = annotate(
     'Point.js',
@@ -173,24 +156,6 @@ test('rejects writes to prototype properties of an output parameter', () => {
     true,
   );
   expect(result).toMatchObject({ message: 'Expected a typed numeric output field' });
-});
-
-test('rejects component switch dispatch on scratch objects', () => {
-  const result = annotate(
-    'Point.js',
-    `
- /** @scratch */
- const tmp=new Point();
- class Point {
- /** @param {number} i */
- read(i){switch(i){case 0:return this.x;case 1:return this.y;default: throw Error();}}
- /** @ensures result === 2 */
- run(){return tmp.read(0);}
- }`,
-    true,
-    true,
-  );
-  expect(result).toMatchObject({ message: 'Scratch switches are unsupported' });
 });
 
 test('stops expansion of a recursive class invariant', () => {

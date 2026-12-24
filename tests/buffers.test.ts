@@ -47,7 +47,7 @@ test.each([
   ['output[i]=', 'input[i]=', 'Cannot write'],
   ['return output', 'return input', 'Postcondition failed'],
   ['this.output.length === 2', 'this.output.length > 0', 'out of bounds'],
-  ['this.input, this.output', 'this.input, this.input', 'Expected an object'],
+  ['this.input, this.output', 'this.input, this.input', 'Conflicting declared types for the field input'],
 ])('rejects invalid shape or loop %s -> %s', async (from, to, message) => {
   const report = await check(fixture.replace(from, to));
   expect(report.verified).toEqual([]);

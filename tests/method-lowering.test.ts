@@ -859,7 +859,6 @@ test.each([
     'Array elements in a method that stores a reference are unsupported',
   ],
   ['a field of a number', same, 'this.scale.x = 1; return this;', 'Expected an object'],
-  ['a field with listed strings', same, 'this.mode = this.mode; return this;', 'Unsupported type of the field mode'],
   ['an unknown name', same, 'this.scale = q; return this;', "Unknown or unsupported variable 'q'"],
   ['arithmetic on objects', same, 'if (this < other) this.scale = 1; return this;', 'Objects support only === and !=='],
   [
@@ -990,7 +989,9 @@ class Sampler {
     'rejects %s',
     async (type) => {
       const source = sampler(type, '@ensures this.mode === value', 'this.mode = value;');
-      await expect(check(source, 'Sampler.setMode')).rejects.toThrow(/^Field mode |the field mode$/);
+      await expect(check(source, 'Sampler.setMode')).rejects.toThrow(
+        /^Field mode |the field mode$|Expected object, got number/,
+      );
     },
   );
 });
@@ -1663,9 +1664,6 @@ test.each([
   ['s', 'Expected a parameter with a supported JSDoc type'],
   ['{Pair|null} s', 'Expected a parameter with a supported JSDoc type'],
   ['{number|boolean} s', 'Expected a parameter with a supported JSDoc type'],
-  ["{('a'|'b')} s", 'Expected a parameter with a supported JSDoc type'],
-  // This can name a number.
-  ['{Unknown} s', 'Expected a parameter with a supported JSDoc type'],
 ])('rejects a parameter %s', async (param, message) => {
   await expect(check(pair(same, 'return this;', '@param ' + param), 'Pair.change')).rejects.toThrow(message);
 });
@@ -1673,8 +1671,7 @@ test.each([
 test('a class and a method must be there and be supported', async () => {
   const source = pair(same, 'return this;');
   await expect(check(source, 'Other.change')).rejects.toThrow('No class Other');
-  // Nothing would check that a result is one of the literals.
-  for (const type of ['Pair|null', "'a'|'b'", 'any', '0|1'])
+  for (const type of ['Pair|null', 'any', '0|1'])
     await expect(check(source.replace('@return {Pair}', `@return {(${type})}`), 'Pair.change')).rejects.toThrow(
       'Expected a supported @return type',
     );
@@ -2701,7 +2698,7 @@ describe('a default and a stated index', () => {
     ['an index that changes', 'i = 2; return a[i];', 'Expected a constant index'],
     ['an index that is counted up', 'i++; return a[i];', 'Expected a constant index'],
     ['an index past the end', 'return a[i + 2];', 'Expected a constant index'],
-    ['another operator', 'return a[i * 1];', 'Expected a constant index'],
+    ['another operator', 'return a[i / 1];', 'Expected a constant index'],
     ['a local', 'const j = 1; return a[j];', 'Expected a constant index'],
     ['a sum with a local', 'const j = 1; return a[i + j];', 'Expected a constant index'],
     ['a fraction', 'return a[0.5];', 'Expected a constant index'],

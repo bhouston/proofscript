@@ -47,16 +47,6 @@ test('variable search bounds cannot be used for writes', () => {
   expect(() => unrollLoop(loop, () => ({ count: 4, limit: 'n' }))).toThrow(/read-only search/);
 });
 
-test('a constant loop may invoke a helper once per iteration', () => {
-  const loop = statement('for (let i=0;i<4;i++){ this.visit(i); }');
-  if (!ts.isForStatement(loop)) throw Error('Expected a loop');
-  const result = unrollLoop(loop, () => {
-    throw Error('Expected a literal bound');
-  });
-  expect(result).toMatchObject({ index: 'i', count: 4 });
-  expect(result.call?.getText()).toBe('this.visit(i)');
-});
-
 test('one owner cannot declare two different storage fields', () => {
   const storage = new MatrixStorage(ts.factory.createNodeArray([]));
   const owners = new Set(['a']);

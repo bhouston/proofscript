@@ -109,3 +109,26 @@ test('the null precondition of a callee must hold for the object of the call', a
   expect(report.verified).toEqual(['Cell.read']);
   expect(report.diagnostics[0]?.message).toBe('Precondition failed calling Cell.read');
 });
+
+test('a null precondition covers constant locals and only fields that hold no number', async () => {
+  const local = (kind: string) =>
+    timer.replace('if(this.listener!==null && this.listener', `${kind} l=this.listener; if(l!==null && l`);
+  expect(await check(local('const'))).toEqual({ verified: ['Timer.tick'], diagnostics: [] });
+  expect((await check(local('let'))).verified).toEqual([]);
+  const number = timer.replace('this.value=0;}', 'this.value=0;} if(this.other===1){this.value=this.other;}');
+  const claim = number.replace('* @ensures', '* @requires this.other === null\n  * @ensures');
+  expect((await check(claim)).verified).toEqual([]);
+});
+test('a null precondition of a callee does not make a number null', async () => {
+  const source = `class Timer {
+ constructor() { this.last = 0; this.value = 0; }
+ /** @requires this.last === null
+  * @ensures this.value === 1 */
+ reset() { this.value = 1; return this; }
+ /** @param {Timer} other
+  * @requires this.last === null
+  * @ensures this.value === 1 */
+ run(other) { other.last = 1; this.value = 1; return this; }
+}`;
+  expect((await check(source)).verified).not.toContain('Timer.run');
+});

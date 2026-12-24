@@ -393,7 +393,7 @@ test.each([
   // Only an ordinary array has a modeled length, and nothing else of it is modeled.
   ['this._instanceInfo = [];', 'this._instanceInfo = new Proxy([], {});', /^Expected an object field$/],
   ['{Array<number>}', '{Float32Array}', /^Delegated read this\._availableInstanceIds\.length needs Float32Array /],
-  ['{Array<number>}', '{?Array<number>}', /^Expected an object field$/],
+  ['{Array<number>}', '{?Array<number>}', /^A nullable field is not a number/],
   ['return this._instanceInfo.length;', 'return this._instanceInfo.size;', /^Expected only the length of array/],
   [
     'return this._instanceInfo.length;',

@@ -1687,7 +1687,7 @@ export class C {
     return this;
   }
 }`,
-    message: 'Accessor C.x cannot be written or listed as a field',
+    message: 'Unsupported getter x',
   },
   {
     name: 'size of null getter',

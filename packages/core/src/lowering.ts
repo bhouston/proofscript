@@ -9,6 +9,7 @@ import type { Scope } from './loop-inference.js';
 import { resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { javascriptFile } from './extensions.js';
 import { numericRefinement } from './numeric-refinement.js';
+import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
@@ -329,7 +330,10 @@ export class Lowering {
     const inner =
       type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
     const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
-    const numericType = numericAnnotationName(array ? array.elementType : type, this.checker);
+    const numericType =
+      numericAnnotationName(array ? array.elementType : type, this.checker) ??
+      // Only the calls and the writes of methods are checked against a literal union.
+      (this.fn.heap && listedValues(type));
     if (numericType) {
       const expr = numericRefinement(numericType, name, location(at), !!array);
       if (expr) return { expr, refinement: array ? numericType + '[]' : numericType };

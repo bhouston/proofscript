@@ -217,3 +217,15 @@ test.each([
   writeFileSync(path, only(left + wrong));
   expect((await verify([path], certified)).diagnostics[0]?.message).toBe('Postcondition failed');
 });
+
+test('a nullable field in the safe-integer mode', async () => {
+  const cell = (body: string) =>
+    `class C {\n  constructor() {\n    /** @type {number|null} */\n    this.n = null;\n  }\n  /** @ensures result === (this.n === 0) */\n  f() { return ${body}; }\n}`;
+  writeFileSync(path, cell('this.n === 0'));
+  expect(await verify([path], options)).toEqual({ verified: ['C.f'], diagnostics: [] });
+  // Object.is tells the two zeros apart.
+  writeFileSync(path, cell('Object.is(this.n, 0)'));
+  expect((await verify([path], options)).diagnostics[0]?.message).toBe(
+    'Unsupported library method ObjectConstructor.is',
+  );
+});

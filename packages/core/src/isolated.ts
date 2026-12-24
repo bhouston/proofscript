@@ -604,7 +604,7 @@ function project(
             methods,
             usage,
           );
-          if (!Array.isArray(parts)) return parts;
+          if (!Array.isArray(parts)) return { ...parts, message: parts.message || reason };
           methods.checkMember(statement, method);
           pieces.push(...parts);
         } catch (e) {
@@ -654,7 +654,7 @@ function project(
         const parts = methodSource(method, statement.name.text, clauses, error, methods, summary);
         if (Array.isArray(parts) && Object.keys(permissions).length)
           checkPermissions(summary, statement.name.text + '$' + method.name.getText(), permissions);
-        if (!Array.isArray(parts)) return parts;
+        if (!Array.isArray(parts)) return { ...parts, message: parts.message || reason };
         pieces.push(...parts);
       } catch (err) {
         if (err instanceof Unsupported) return { ...location(err.node), message: err.message };
@@ -696,9 +696,6 @@ function project(
     for (const piece of pieces) {
       if (offset < piece.text.length) {
         const mapped = { ...d, ...error(Math.min(source.end, piece.origin + offset), d.message) };
-        if (piece.abstract) mapped.abstract = true;
-        if (piece.generatedPostOrigin !== undefined && d.kind === 'postcondition')
-          Object.assign(mapped, error(piece.generatedPostOrigin, d.message));
         const reword = (text: string) =>
           d.kind === 'assertion' ? d.message.replace(failed.assertion, text) : d.message;
         if (piece.precondition)
