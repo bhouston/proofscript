@@ -4,6 +4,10 @@ import ts from 'typescript';
 
 export type Accessor = ts.GetAccessorDeclaration | ts.SetAccessorDeclaration;
 
+/** The declared type of the result. A getter can declare it with `@type`. */
+export const returnType = (method: ts.Node) =>
+  ts.getJSDocReturnType(method) ?? (ts.isGetAccessorDeclaration(method) ? ts.getJSDocType(method) : undefined);
+
 function field(node: ts.Expression): node is ts.PropertyAccessExpression {
   return (
     ts.isPropertyAccessExpression(node) &&
@@ -170,7 +174,7 @@ export function accessorParameters(member: Accessor, methods: Methods, booleanFi
       written.add(key);
     }
   } else {
-    const declared = ts.getJSDocReturnType(member) ?? ts.getJSDocType(member);
+    const declared = returnType(member);
     const want =
       declared?.kind === ts.SyntaxKind.BooleanKeyword
         ? 'boolean'

@@ -2,6 +2,7 @@
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is checked by the rewriters of isolated.ts.
 import ts from 'typescript';
+import { returnType } from './accessors.js';
 import { componentSwitch } from './component-switch.js';
 import { arraySort, declared as declaredSort, numericDefaults, parameterSort, primitive } from './declared-sorts.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
@@ -128,10 +129,6 @@ const isWord = (node: ts.Node) =>
 type Member = ts.MethodDeclaration | ts.AccessorDeclaration;
 /** A method or an accessor, or a constructor or a function with one return that a method calls. */
 type Callable = Member | ts.ConstructorDeclaration | ts.FunctionDeclaration;
-
-/** The declared type of the result. A getter can declare it with `@type`. */
-const returnType = (method: ts.Node) =>
-  ts.getJSDocReturnType(method) ?? (ts.isGetAccessorDeclaration(method) ? ts.getJSDocType(method) : undefined);
 
 /** Whether the method is declared void, or has no result type and returns no value. */
 function isVoid(method: Callable): boolean {

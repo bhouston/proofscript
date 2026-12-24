@@ -605,3 +605,41 @@ test.each([
   expect(result.verified).toEqual([]);
   expect(result.diagnostics[0]?.message).toMatch(/^Expected |^Nested accessor /);
 });
+
+test.each([
+  ['number', 'name', false],
+  ['void', 'count', false],
+  ['string', 'count', false],
+  ['string', 'on', false],
+  ['uint8', 'count', false],
+  ['number', 'part', false],
+  ['number', 'count', true],
+  ['string', 'name', true],
+  ['Part', 'part', true],
+])('a getter with @type {%s} returns this.%s: %s', async (type, field, valid) => {
+  const { verified, diagnostics } = await check(`export class Part { constructor() { this.x = 0; } }
+export class Box {
+  constructor() {
+    /** @type {string} */
+    this.name = 'a';
+    this.count = 1;
+    /** @type {boolean} */
+    this.on = true;
+    /** @type {Part} */
+    this.part = new Part();
+  }
+  /** @type {${type}}
+   * @ensures true */
+  get value() { return this.${field}; }
+}`);
+  expect(verified).toHaveLength(valid ? 1 : 0);
+  expect(diagnostics.map((d) => d.message)).toEqual(
+    valid
+      ? []
+      : [
+          type === 'uint8'
+            ? 'Conversion to int requires a safe integer'
+            : 'Expected a result of the declared type ' + type,
+        ],
+  );
+});
