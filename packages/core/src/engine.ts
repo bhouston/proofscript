@@ -366,8 +366,6 @@ class Execution {
   readonly refuted = new Map<Expr, Loop>();
   /** The objects that exist at entry, for a method. */
   private heap?: Heap;
-  /** Whether a loop can forget fields, which then have only their declared types. */
-  private forgets = false;
 
   constructor(
     private ctx: Context,
@@ -1621,8 +1619,8 @@ class Execution {
         const field = this.heap!.fields.find(({ name }) => name === stmt.field);
         if (map?.sort !== 'field' || value.sort !== this.termSort(field!.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
-        // A forgotten field is not null if its type says so, and the lowering compares only the classes of a write.
-        if (this.forgets && value.sort === 'object' && !field!.nullable)
+        // Every read relies on the declared type, and the lowering compares only the classes of a write.
+        if (value.sort === 'object' && !field!.nullable)
           this.notNull(value, 'The value can be null', stmt.value.loc, path);
         env.set(key, this.heap!.write(map, object, value));
         continue;
@@ -2011,10 +2009,7 @@ class Execution {
       domains.push(domain);
       path = path.and(domain);
     };
-    if (fn.heap) {
-      this.heap = this.createHeap(fn.heap, fn.params.length);
-      this.forgets = [...this.running(fn.body)].some((s) => s.kind === 'while');
-    }
+    if (fn.heap) this.heap = this.createHeap(fn.heap, fn.params.length);
     const args = fn.params.map(({ name, sort, range }, i): Term | Coll => {
       const symbol = 'p' + i;
       if (sort === 'object' && this.heap) return this.heap.object(name);

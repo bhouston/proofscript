@@ -998,7 +998,13 @@ describe('a loop that writes fields', () => {
       `let c = this; ${times('', 'c = c.link;')}`,
       'The object can be null',
     ],
-    // Without these checks, a forgotten field would hold a value that its type excludes.
+    // Without these checks, a field would hold a value that its type excludes.
+    [
+      'null in a field of another type without a loop',
+      '@ensures true',
+      'this.next = this.link;',
+      'The value can be null',
+    ],
     ['null in a field of another type', '@ensures true', times('', 'this.next = this.link;'), 'The value can be null'],
     [
       'such a write before the loop',

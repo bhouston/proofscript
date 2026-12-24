@@ -71,7 +71,7 @@ interface Fn {
 
 **Loops.** A loop with an `invariant` is checked as in a function. Before an arbitrary iteration, the engine forgets each field that the loop can write, in every object. This includes writes in nested loops and in the bodies of called methods. The other fields keep their values. A forgotten field gets a new map, a total function like the entry map, and the invariant restores what the proof needs. An object-valued `let` that the loop assigns is forgotten too, and can then be `null`. A `break` leaves with its own maps, merged like a branch, and a `return` keeps the state of its path.
 
-The type of a forgotten field is an invariant of the whole method, so each write must keep it. The lowering checks the domain of a number at every write. It compares only the class of a reference, so in a method with a loop the engine also checks that no write stores `null` in a field whose type excludes it, before the loop, in it or in a called method. Such a write is not checked in a method without a loop, because nothing there relies on it.
+The type of a field holds at entry and after a loop forgets it, so each write must keep it. The lowering checks the domain of a number at every write. It compares only the class of a reference, so the engine checks that no write stores `null` in a field whose type excludes it, also in a called method. Other methods rely on that type at entry.
 
 The annotations and the test of a loop run, unlike the contract. They can read fields, and those reads count as field assumptions. They cannot use `old`, because nothing declares it when the loop runs. A `const` before the loop keeps an entry value.
 
