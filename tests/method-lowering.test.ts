@@ -682,6 +682,21 @@ test.each([
   ['a string field', same, 'this.name = this.name; return this;', 'Unsupported type of the field name'],
   ['an unknown name', same, 'this.scale = q; return this;', "Unknown or unsupported variable 'q'"],
   ['arithmetic on objects', same, 'if (this < other) this.scale = 1; return this;', 'Objects support only === and !=='],
+  [
+    'a test of an unknown name',
+    same,
+    'if (q === undefined) return this; return this;',
+    "Unknown or unsupported variable 'q'",
+  ],
+  ['an optional field', same, 'this.scale = other?.scale; return this;', 'Optional access is unsupported here'],
+  ['a call of itself', same, 'this.change(k, other); return this;', 'Recursive method call'],
+  ['a comparison as a statement', same, 'this === other; return this;', 'Unsupported statement'],
+  ['a write of a call', same, 'this.change(k, other) = this; return this;', 'Expected a field'],
+  ['a write of this', same, 'this = other; return this;', 'Expected a field'],
+  ['a replaced const', same, 'const o = this; o = other; return this;', 'Expected a let local'],
+  ['a replaced parameter', same, 'other = this; return this;', 'Expected a let local'],
+  ['a number and an object', same, 'this.scale = 1 + other; return this;', 'Expected float64, got object'],
+  ['a negated object', same, 'this.scale = -other; return this;', 'Objects support only === and !=='],
   ['an optional call', same, 'this.rescale?.(1); return this;', 'Unsupported call'],
   ['an unknown function', same, 'this.scale = Math.half(k); return this;', 'Unsupported library method Math.half'],
   ['a call in a contract', '@ensures this.rescale(1) === true', 'return this;', 'Unsupported call of this.rescale'],
@@ -746,6 +761,21 @@ test('a parameter that is there does not take its default', async () => {
   const body = 'if (a === undefined) return b; else this.x = 1; return this;';
   expect(await check(point('@ensures result === this\n@ensures this.x === 1', body), 'Point.change')).toBeUndefined();
   expect(await check(point('@ensures result === b', body), 'Point.change')).toMatchObject({
+    message: 'Postcondition failed',
+  });
+});
+
+test('a value that is there is not undefined', async () => {
+  const body = 'if (a !== undefined) this.x = 1; const there = b !== undefined; if (there) this.y = 2; return this;';
+  const contract = '@ensures this.x === 1\n@ensures this.y === ';
+  expect(await check(point(contract + '2', body), 'Point.change')).toBeUndefined();
+  expect(await check(point(contract + '3', body), 'Point.change')).toMatchObject({ message: 'Postcondition failed' });
+});
+
+test('a local follows the object that it is given', async () => {
+  const body = 'let o = a; o = b; o.x = 1; return this;';
+  expect(await check(point('@ensures b.x === 1', body), 'Point.change')).toBeUndefined();
+  expect(await check(point('@ensures a.x === 1', body), 'Point.change')).toMatchObject({
     message: 'Postcondition failed',
   });
 });

@@ -122,6 +122,41 @@ test('keeps callees apart in two files with a class of one name', async () => {
   expect(messages).toEqual(['Postcondition failed']);
 });
 
+test('keeps callees apart that one method reaches in two classes of one name', async () => {
+  const part = (value: number) => `/// <reference types="missing" />
+export class Part {
+  constructor() { this.n = 0; }
+  /** @returns {number} */
+  value() { return this.n * 0 === 0 ? ${value} : ${value}; }
+}
+`;
+  const files = (result: number) => ({
+    'a.js': part(5),
+    'b.js': `${part(6)}export class Box {
+  constructor() {
+    /** @type {Part} */
+    this.part = new Part();
+  }
+  /** @returns {number} */
+  value() { return this.part.value(); }
+}
+`,
+    'c.js': `import { Part } from './a.js';
+import { Box } from './b.js';
+export class C {
+  constructor() { this.n = 0; }
+  /** @param {Part} part
+   * @param {Box} box
+   * @returns {number}
+   * @ensures result === ${result} */
+  sum(part, box) { return part.value() + box.value(); }
+}
+`,
+  });
+  expect(await check(files(11), { isolated: true })).toMatchObject({ verified: ['C.sum'], direct: ['C.sum'] });
+  for (const wrong of [10, 12]) expect((await check(files(wrong), { isolated: true })).verified).toEqual([]);
+});
+
 test('multiplication and division by one keep NaN and the sign of zero', async () => {
   const get = (value: string) => `/** @ensures Object.is(result, this.n) */\nget(): number { return ${value}; }`;
   for (const value of ['this.n * 1', '1 * this.n', 'this.n / 1'])
