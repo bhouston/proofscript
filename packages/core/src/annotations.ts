@@ -119,6 +119,20 @@ export function exists(lower: number, upper: number, test: (i: number) => boolea
 }
 
 /**
+ * Check whether a number is an integer from zero to a limit.
+ *
+ * As a whole precondition on a parameter, it also makes the function an integer function: the
+ * verifier computes with that parameter in exact safe integers instead of binary64.
+ *
+ * @param value - Number to test. Negative zero is in the range.
+ * @param limit - Inclusive bound. A contract needs a safe integer literal or a limit such as `Uint32.MAX_VALUE`.
+ * @returns True when the value is an integer in the range.
+ */
+export function uintRange(value: number, limit: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0 && value <= limit;
+}
+
+/**
  * Check the data property assumptions of an isolated method on an ordinary object.
  *
  * Use the field lists from {@link Assumptions.fields} in a runtime test. This helper

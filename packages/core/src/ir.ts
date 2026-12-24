@@ -323,6 +323,8 @@ export interface Fn {
   invariants?: { class: string; expr: Expr }[];
   // A method that is only a callee. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
+  /** A call uses the body together with the guarantees, at any depth. */
+  inline?: boolean;
   // Declared by a library. Calls assume its contract, and the empty body is never checked.
   trusted?: boolean;
   loc: Location;

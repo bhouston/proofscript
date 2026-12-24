@@ -902,10 +902,13 @@ class Execution {
           };
         }
         if (e.target === 'float32') {
+          const whole = source.sort === 'float64' ? source.integer : source;
+          // Every integer of this magnitude is a binary32 value.
+          const small = whole?.z.ge(-(2 ** 24)).and(whole.z.le(2 ** 24));
           this.queries.push({
             loc,
             message: 'Conversion to float32 loses precision. Use Math.fround',
-            formula: path.and(value.neq(fp.fround(value))),
+            formula: (small ? path.and(small.not()) : path).and(value.neq(fp.fround(value))),
           });
         }
         // Conversion preserves the JS value. Retain the original term so
@@ -1882,7 +1885,12 @@ class Execution {
       throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
     // Measured functions keep their induction boundary.
     const inline =
-      !fn.expanded && this.options.inlineCalls && this.callDepth === 1 && !fn.decreases && !fn.lemma && !fn.trusted;
+      call &&
+      !fn.expanded &&
+      (fn.inline || (this.options.inlineCalls && this.callDepth === 1)) &&
+      !fn.decreases &&
+      !fn.lemma &&
+      !fn.trusted;
     const summary = call && !fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline;
     if (fn.decreases && (previous || !summary)) {
       const rank = this.expr(fn.decreases, env, path);

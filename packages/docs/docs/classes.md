@@ -376,9 +376,13 @@ In isolated float64 mode, a top-level function taking one `Array<number>` can sp
 
 ## Check bounded integer layout calculations
 
-For isolated float64 functions, `@requires uintRange(n, Uint32.MAX_VALUE)` means that `n` is an integer in the inclusive range from zero to 4,294,967,295. Provide a bound for every numeric parameter. A contract such as `@ensures result % 16 === 0`, together with `@ensures result >= n` and `@ensures result < n + 16`, proves minimal alignment.
+`@requires uintRange(n, Uint32.MAX_VALUE)` means that `n` is an integer in the inclusive range from zero to 4,294,967,295. The limit is a safe integer literal or a [named limit](#name-numeric-limits-in-contracts). A contract such as `@ensures result % 16 === 0`, together with `@ensures result >= n` and `@ensures result < n + 16`, proves minimal alignment.
 
-RattleScript checks bounds on every intermediate operation in the body and specification before reasoning with exact integers. The subset includes addition, subtraction, multiplication, remainder by a positive constant, and comparisons that cannot distinguish signed zeros. Calls expand simple local functions, checking argument bounds. Numeric imports and helper bindings must remain stable.
+As a whole precondition on a parameter of a function, `uintRange` also selects exact integer arithmetic. The parameter is a safe integer, and a result or an annotated local of type `number` must be one too. RattleScript proves that no operation on such integers leaves the safe range, in the body and in the contract. Declare `@returns {float64}` for a result that can be a fraction. A parameter without a range keeps its declared type.
+
+Such a function can use everything else that a checked function can: other preconditions, locals, branches, loops, numeric constants of the module and imported numeric constants. A call checks the range of each argument and uses the body of the called function together with its guarantees. In isolated mode the called function must be in the same file and have a contract of its own.
+
+Anywhere else in a contract, such as in a class invariant, on a field or on `result`, `uintRange` is an ordinary condition. In TypeScript code, import it from `@rattlescript/core`.
 
 ## Guard reads across array effects
 

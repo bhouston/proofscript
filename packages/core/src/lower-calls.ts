@@ -6,8 +6,9 @@ import { isArray, isCollection } from './ir.js';
 import type { Expr, Shape, Sort } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { recordArgument } from './lower-records.js';
+import type { CheckedFunction } from './module-scope.js';
 import { marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
-import type { Typed } from './scalar.js';
+import { numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // Admit a small syntactic subset whose runtime behaviour cannot depend on
@@ -129,6 +130,36 @@ function quantifier(
   return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: index, lower: start, upper, body } };
 }
 
+// `uintRange(e, n)`: an integer from 0 to n.
+function uintRange(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
+  const loc = location(node);
+  if (!lowering.proofContext(mode)) fail(node, 'uintRange is proof-only');
+  const [arg, limit] = node.arguments;
+  if (node.arguments.length !== 2 || !ts.isNumericLiteral(limit!) || !Number.isSafeInteger(Number(limit.text)))
+    return fail(node, 'Expected uintRange(value, limit) with a safe integer literal as the limit');
+  const { sort, expr: value } = lowering.expression(arg!, scope, mode);
+  if (!numeric(sort)) fail(arg!, `Expected number, got ${sort}`);
+  const floating = sort !== 'number';
+  const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+  const bound = (n: number): Expr => ({ kind: 'literal', value: n, floating, loc });
+  const inside = binary('&&', binary('<=', bound(0), value), binary('<=', value, bound(Number(limit.text))));
+  const whole: Expr = { kind: 'math', method: 'isSafeInteger', args: [value], loc };
+  return { sort: 'boolean', expr: floating ? binary('&&', whole, inside) : inside };
+}
+
+/** The parameters that a precondition `uintRange(p, n)` makes integers. */
+export function rangedParameters(node: CheckedFunction, checker: ts.TypeChecker) {
+  const found = new Set<ts.Node | undefined>();
+  for (const stmt of ts.isBlock(node.body!) ? node.body.statements : []) {
+    if (!ts.isExpressionStatement(stmt) || !ts.isCallExpression(stmt.expression)) break;
+    const [clause] = stmt.expression.arguments;
+    if (marker(checker, stmt.expression) !== 'requires' || !clause || !ts.isCallExpression(clause)) continue;
+    const [arg] = clause.arguments;
+    if (marker(checker, clause) === 'uintRange' && arg) found.add(checker.getSymbolAtLocation(arg)?.valueDeclaration);
+  }
+  return node.parameters.filter((p) => found.has(p));
+}
+
 // A call of the callback parameter.
 function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
   const { checker, declaration, fn } = lowering;
@@ -157,6 +188,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const op = marker(checker, node);
   if (op && errorChecks.includes(op)) return errorBudget(lowering, node, op, scope, mode);
   if (op === 'forall' || op === 'exists') return quantifier(lowering, node, op, scope, mode);
+  if (op === 'uintRange') return uintRange(lowering, node, scope, mode);
   if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0])
     return increase(lowering, node, scope, mode);
   const target = lowering.signatureOf(node.expression);

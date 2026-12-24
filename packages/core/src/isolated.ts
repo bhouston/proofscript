@@ -4,7 +4,6 @@ import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeri
 import { sequenceClass, sequenceMethod } from './sequence.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
 import { arrayReduction } from './array-reductions.js';
-import { boundedIntegers } from './bounded-integers.js';
 import { guardedArraySource } from './array-stability.js';
 import { rangeListSource } from './range-list.js';
 import { accessorParameters } from './accessors.js';
@@ -21,7 +20,7 @@ import {
   namedType,
   type ClassRef,
 } from './methods.js';
-import { contractCalls, mayWrite, moduleWrites } from './module-writes.js';
+import { bindingName, contractCalls, mayWrite, moduleWrites } from './module-writes.js';
 import { mutationSource, type Piece } from './mutation.js';
 import { failed, type Diagnostic, type ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -460,24 +459,20 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
 }
 
 // Copy only closed numeric initializers, including those of imported consts.
-// A single return has no local declarations, and a parameter with the same
-// name takes precedence.
+// A parameter or a local with the same name takes precedence.
 function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   const body = fn.body;
-  if (
-    !body ||
-    (ts.isBlock(body) && (body.statements.length !== 1 || !ts.isReturnStatement(body.statements[0]!))) ||
-    fn.parameters.some((p) => !ts.isIdentifier(p.name))
-  )
-    return [];
+  if (!body || fn.parameters.some((p) => !ts.isIdentifier(p.name))) return [];
   const names = new Map<string, ts.Identifier>();
+  const own = new Set(fn.parameters.map((p) => p.name.getText()));
   function visit(node: ts.Node) {
+    if (ts.isIdentifier(node) && bindingName(node)) own.add(node.text);
     if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node))
       names.set(node.text, node);
     ts.forEachChild(node, visit);
   }
   visit(body);
-  for (const param of fn.parameters) names.delete(param.name.getText());
+  for (const name of own) names.delete(name);
   const parts: Piece[] = [];
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
@@ -667,17 +662,6 @@ function project(
       if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
         return error(statement.getStart(), 'Snapshots require an instance method');
       if (reserved(statement)) return error(statement.getStart(), 'Reserved $ or escape in isolated function');
-      if (tags.some((t) => typeof t.comment === 'string' && t.comment.startsWith('uintRange('))) {
-        if (!float64) return error(statement.getStart(), 'uintRange requires float64 mode');
-        if (!ts.isFunctionDeclaration(statement))
-          return error(statement.getStart(), 'uintRange requires a function declaration');
-        try {
-          pieces.push(...boundedIntegers(statement, tags, methods));
-        } catch (e) {
-          return error(statement.getStart(), (e as Error).message);
-        }
-        continue;
-      }
       const origin = statement.getFullStart();
       let bindings: Piece[];
       try {

@@ -147,7 +147,7 @@ test('rejects assignments to a checked arrow', async () => {
   expect(report.diagnostics[0]!.message).toContain('TS2588');
 });
 
-test('isolated scan contracts still need a function declaration', async () => {
+test('isolated scan contracts need a function declaration and ranges do not', async () => {
   const scan = await check(
     '/** @param {Array<number>} xs\n * @returns {number}\n * @ensures result === someAtLeast(xs, 3)\n */\nexport const f = (xs) => 1;',
     { isolated: true },
@@ -157,7 +157,7 @@ test('isolated scan contracts still need a function declaration', async () => {
     '/** @param {number} n\n * @returns {number}\n * @requires uintRange(n, 5)\n * @ensures result >= n\n */\nexport const f = (n) => n;',
     { isolated: true },
   );
-  expect(range.diagnostics).toMatchObject([{ message: 'uintRange requires a function declaration', line: 6 }]);
+  expect(range).toEqual({ verified: ['f'], diagnostics: [] });
 });
 
 test('TypeScript arrows accept JSDoc clauses and concise record results', async () => {

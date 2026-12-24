@@ -1,6 +1,6 @@
 import { checkArrayReads } from './array-reads.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { lostType } from './jsdoc-numeric.js';
+import { lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { genericStep } from './callback-context.js';
 import { standardCalls } from './isolated.js';
@@ -40,7 +40,7 @@ import { bindRecord, recordPath } from './lower-records.js';
 import { arrayValue, iterate, push, reduce } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
-import { functionCall } from './lower-calls.js';
+import { functionCall, rangedParameters } from './lower-calls.js';
 import { mathCall, numberConstant } from './lower-math.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
@@ -754,7 +754,7 @@ export function lower(
         if (node.typeParameters && !callbackContext) fail(node, 'Expected a generic step with one opaque context');
         const array = (type: ts.TypeNode | undefined, plain?: 'parameter') =>
           !!arraySort(type, checker, float64Policy, plain);
-        const numericPolicy = numericDefaults(
+        const general = numericDefaults(
           node,
           checker,
           float64,
@@ -767,6 +767,8 @@ export function lower(
                   array(node.type ?? ts.getJSDocReturnType(node)))
               : forceMixed,
         );
+        const ranged = general.floating ? rangedParameters(node, checker) : [];
+        const numericPolicy: Policy = ranged.length ? { ...general, mixed: true, defaultSort: 'number' } : general;
         const taken = new Set<string>();
         for (const param of node.parameters) {
           const id = parameterName(param, true).text;
@@ -824,7 +826,13 @@ export function lower(
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
-            const sort = parameterSort(param, checker, numericPolicy);
+            const annotated = parameterSort(param, checker, general);
+            // The domain of NormalizedFloat is stated in binary64.
+            const integer =
+              ranged.includes(param) &&
+              (annotated === 'float64' || annotated === 'float32') &&
+              numericAnnotationName(type, checker) !== 'NormalizedFloat';
+            const sort = integer ? 'number' : annotated;
             if (float64 && !numericPolicy.mixed && isArray(sort))
               fail(param, 'Array parameters are unsupported in float64 mode');
             params.push({ name: id, sort });
@@ -875,6 +883,7 @@ export function lower(
             ...(arrayResult && { arrayResult }),
             ...(callback && { callback }),
             ...(callbackContext && { callbackContext }),
+            ...(ranged.length && { inline: true }),
             lemma,
             ...(external && { trusted: true }),
             spec: proofOnly(node) && !lemma,
