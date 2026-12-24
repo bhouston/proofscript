@@ -405,6 +405,15 @@ test('a local can have the name of a snapshot', async () => {
   });
 });
 
+test('a snapshot can choose between values that a branch of the body computes', async () => {
+  const contract =
+    '@snapshot root = Math.sqrt(k > 1 ? k : 1)\n@snapshot half = 0.5 / root\n@ensures Object.is(this.scale, half * (k + 1))';
+  const body = (less: string) =>
+    `if (k > 1) { this.scale = (0.5 / Math.sqrt(k)) * (k + 1); } else { this.scale = (0.5 / ${less}) * (k + 1); } return this;`;
+  expect(await check(pair(contract, body('Math.sqrt(1)')), 'Pair.change')).toBeUndefined();
+  expect(await check(pair(contract, body('2')), 'Pair.change')).toMatchObject({ message: 'Postcondition failed' });
+});
+
 test('a parameter of a numeric type is in its domain', async () => {
   const source = (type: string) =>
     pair('@ensures this.scale >= 0', 'this.scale = k; return this;', `@param {${type}} k`);
@@ -911,7 +920,6 @@ test.each([
     'return this;',
     'Unsupported statement: ExpressionStatement',
   ],
-  ['a conditional snapshot', '@snapshot s = k > 0 ? 1 : 2\n' + same, 'return this;', 'Conditional snapshots are'],
   ['a snapshot of a used name', '@snapshot k = 1\n' + same, 'return this;', 'Expected valid declarations'],
   [
     'a preserved reference',

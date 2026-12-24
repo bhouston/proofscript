@@ -434,13 +434,6 @@ function lowerWith(
           : resultOf(type, method, declaration, checker));
     const unsupported = result?.nullable || !(result || returnsVoid || plain(returnType(method)!));
     if (!returnsVoid && unsupported) return fail(method, 'Expected a supported @return type');
-    // ponytail: the engine does not carry a branch of the body into a snapshot, so the terms stay different and
-    // the solver runs out of memory on hard arithmetic. Lift this once equal branches compare arm by arm.
-    const conditional = (node: ts.Node) =>
-      ts.isCallExpression(node) && marker(checker, node) === 'snapshot' && some(node, ts.isConditionalExpression);
-    // The rewriters do not know the layout of a Float64Array.
-    if (!expanded && !layout && some(declaration.body!, conditional))
-      fail(method, 'Conditional snapshots are unsupported here');
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
     if (some(method.body!, typedLocal)) fail(method, 'Expected plain types of locals');
