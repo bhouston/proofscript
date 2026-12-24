@@ -110,7 +110,7 @@ The engine enforces this, whatever a frontend produces:
 
 An operand of `?:`, `&&` or `||` that calls a writing method needs a state of its own, merged like an `if`. Direct lowering rejects it. This is the largest group of unsupported methods in the Three.js files, and it belongs in the engine, where functions with local mutation can use it too.
 
-**Invariants.** Assume the invariant of a class the first time an entry object of that class is read, and and prove it again at each return, for every object that the method read, its contract included. `Fn.invariants` has the clauses of every class in use, over a variable named `this`. A clause is evaluated where the clauses before it hold, and for a nullable field where the value is not `null`.
+**Invariants.** Assume the invariant of a class the first time an entry object of that class is read, and prove it again at each return, for every object that the method read, its contract included. `Fn.invariants` has the clauses of every class in use, over a variable named `this`. A clause is evaluated where the clauses before it hold, and for a nullable field where the value is not `null`.
 
 - The assumption is always about the entry maps. No object is made while a method runs, so each object that it reaches was there at entry. Constructors and `new` stay with the rewriters.
 - The aliases come from the same maps. A write through a parameter of another class breaks the invariant of an object that is the same one.
