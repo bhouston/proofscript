@@ -290,6 +290,8 @@ const pair = (contract: string, body: string, params = '@param {number} k\n@para
     this.link = null;
     /** @type {string} */
     this.name = '';
+    /** @type {('on'|'off')} */
+    this.mode = 'on';
   }
   /**
    * @return {number}
@@ -842,7 +844,7 @@ test.each([
     'Array elements in a method that stores a reference are unsupported',
   ],
   ['a field of a number', same, 'this.scale.x = 1; return this;', 'Expected an object'],
-  ['a string field', same, 'this.name = this.name; return this;', 'Unsupported type of the field name'],
+  ['a field with listed strings', same, 'this.mode = this.mode; return this;', 'Unsupported type of the field mode'],
   ['an unknown name', same, 'this.scale = q; return this;', "Unknown or unsupported variable 'q'"],
   ['arithmetic on objects', same, 'if (this < other) this.scale = 1; return this;', 'Objects support only === and !=='],
   [
@@ -977,6 +979,85 @@ class Sampler {
       await expect(check(source, 'Sampler.setMode')).rejects.toThrow(/^Field mode |the field mode$/);
     },
   );
+});
+
+describe('string fields', () => {
+  const tag = (contract: string, body: string) => `class Tag {
+  constructor() {
+    /** @type {string} */
+    this.name = '';
+    /** @type {string} */
+    this.kind = '';
+  }
+  /** @return {number} */
+  reset() {
+    this.kind = '';
+    return 1;
+  }
+  /**
+   * @param {number} n
+   * @param {string} [name]
+   * @return {Tag}
+   * @reads this.name
+   * @ensures this.name === name
+   */
+  put(n, name = this.kind) {
+    this.name = name;
+    return this;
+  }
+  /**
+   * @param {Tag} other
+   * @param {string} text
+   * @return {Tag}
+   * ${contract.split('\n').join('\n   * ')}
+   */
+  change(other, text) {
+    ${body}
+    return this;
+  }
+}`;
+  const fromOther = '@ensures other.name === old(other.kind)';
+
+  test.each([
+    ['a copy', '@ensures this.name === old(other.name)', 'this.name = other.name;', undefined],
+    ['a literal', "@ensures this.name === 'a' && this.name !== 'b'", "this.name = 'a';", undefined],
+    [
+      'a parameter that can be this',
+      '@ensures other.name === old(other.name)',
+      'this.name = text;',
+      'Postcondition failed',
+    ],
+    ['a default', fromOther, 'other.put(1);', undefined],
+    ['a default for undefined', fromOther, 'other.put(1, undefined);', undefined],
+    ['a default of another object', '@ensures other.name === old(this.kind)', 'other.put(1);', 'Postcondition failed'],
+    ['an argument', '@ensures other.name === text', 'other.put(1, text);', undefined],
+    [
+      'an argument in place of the default',
+      '@reads other.name\n@writes other.name\n@ensures true',
+      'other.put(1, text);',
+      undefined,
+    ],
+  ])('%s', async (_, contract, body, message) => {
+    const failure = await check(tag(contract, body), 'Tag.change');
+    expect(failure?.message).toBe(message);
+  });
+
+  test.each([
+    [
+      'a read by a default',
+      '@reads other.name\n@ensures true',
+      'other.put(1);',
+      'Undeclared read of other.kind in change',
+    ],
+    ['a default after a call', fromOther, 'other.put(other.reset());', 'Unsupported default after another call'],
+    ['a default of a returned object', fromOther, 'other.put(1).put(2);', 'Unsupported default after another call'],
+  ])('rejects %s', async (_, contract, body, message) => {
+    await expect(check(tag(contract, body), 'Tag.change')).rejects.toThrow(message);
+  });
+
+  test('the permissions of a method cover its default', async () => {
+    await expect(check(tag('@ensures true', ''), 'Tag.put')).rejects.toThrow('Undeclared read of this.kind in put');
+  });
 });
 
 describe('unrolled loops', () => {

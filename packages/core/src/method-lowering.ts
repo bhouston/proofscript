@@ -39,6 +39,7 @@ import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
 import { binary, compoundOperator, type ObjectType, type Typed, wordOperators } from './scalar.js';
+import { stringDefault } from './string-tokens.js';
 import { fail, location } from './unsupported.js';
 import { validLoopCount } from './verified-es.js';
 
@@ -206,6 +207,7 @@ function lowerWith(
     }
     if (node.kind === ts.SyntaxKind.NumberKeyword) return number;
     if (node.kind === ts.SyntaxKind.BooleanKeyword) return { sort: 'boolean' };
+    if (node.kind === ts.SyntaxKind.StringKeyword) return { sort: 'string' };
     if (isNumberArray(node)) return { sort: 'object', array: true };
     if (ts.isUnionTypeNode(node)) {
       const isNull = (t: ts.TypeNode) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword;
@@ -295,7 +297,8 @@ function lowerWith(
           : methods.arrayField(cls, key)
             ? { sort: 'object' as const, array: true as const }
             : number;
-    if (!declared || methods.stringFields(cls)?.has(key)) return fail(node, 'Unsupported type of the field ' + key);
+    if (!declared || (declared.sort === 'string') !== !!methods.stringFields(cls)?.has(key))
+      return fail(node, 'Unsupported type of the field ' + key);
     if (declared === number || capacity) methods.checkNumber(cls, key);
     if (declared.array) methods.checkContainer(cls, key, 'Array');
     return declared;
@@ -355,12 +358,20 @@ function lowerWith(
       ? [{ name: 'this', sort: 'object', ...(receiverClass && { class: receiverClass }) }]
       : [];
     const objects = new Map<string, ObjectType>();
+    const accesses: Access[] = [];
     for (const [i, param] of method.parameters.entries()) {
       const annotation = ts.getJSDocType(param);
       const declared = declaredType(annotation);
       if (!annotation || declared?.nullable || !(declared || plain(annotation)))
         fail(param, 'Expected a parameter with a supported JSDoc type');
-      if (param.initializer && !scalarDefault(param) && !(declared?.array && isEmptyArray(param.initializer)))
+      // An omitted string is a field of the receiver.
+      const fallback = param.initializer;
+      const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
+      const readsField = !!fields && stringDefault(param, fields);
+      // A call records what the default reads. The method itself can be called without the argument too.
+      if (readsField && !expanded)
+        accesses.push({ root: 'this', key: (fallback as ts.PropertyAccessExpression).name.text, kind: 'read' });
+      if (fallback && !scalarDefault(param) && !readsField && !(declared?.array && isEmptyArray(fallback)))
         fail(param, 'Unsupported parameter default');
       const name = param.name.getText();
       if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name });
@@ -407,7 +418,6 @@ function lowerWith(
       ...(constructs && { constructs }),
     };
     lowered.set(method, { fn, copy: declaration, file });
-    const accesses: Access[] = [];
     accessed.set(fn, accesses);
     /** What `this` is: the receiver, or in a getter that is expanded the object that is read. */
     let self: Typed = {
@@ -574,14 +584,22 @@ function lowerWith(
       const required = ts.getJSDocTags(getter).some(({ tagName }) => ['requires', 'numeric'].includes(tagName.text));
       if (inGetter || required || !value || some(value, named) || !reads(value) || hasMethodCall(node.expression))
         fail(node, 'Unsupported getter ' + node.name.text);
-      const outer = self;
-      self = object;
       inGetter = true;
       try {
-        return lowering.expression(value, new Map(), mode);
+        return on(object, () => lowering.expression(value, new Map(), mode));
+      } finally {
+        inGetter = false;
+      }
+    }
+
+    /** Lower code of another method, in which `this` is the object. */
+    function on(object: Typed, lower: () => Typed): Typed {
+      const outer = self;
+      self = object;
+      try {
+        return lower();
       } finally {
         self = outer;
-        inGetter = false;
       }
     }
 
@@ -680,16 +698,21 @@ function lowerWith(
       const args = target.parameters.map(({ initializer }, i) => {
         const arg = node.arguments?.[i];
         const omitted = !arg || (ts.isIdentifier(arg) && arg.text === 'undefined' && !scope.has(lowering.irName(arg)));
-        return (omitted ? initializer : arg) ?? fail(node, 'Expected every argument of ' + name);
+        return { arg: (omitted ? initializer : arg) ?? fail(node, 'Expected every argument of ' + name), omitted };
       });
       if ((node.arguments?.length ?? 0) > args.length) fail(node, 'Unexpected argument of ' + name);
       own.add(callee);
       const formals = body.params.slice(Number(!!receiver));
       const paths = new Map([['this', receiver?.object?.path]]);
-      const actuals = args.map((arg, i) => {
+      const calls = [callee, ...(node.arguments ?? [])].some(hasMethodCall);
+      const actuals = args.map(({ arg, omitted }, i) => {
         const { name, sort } = formals[i]!;
-        // A default has no names, or the body of the method does not lower.
-        const value = lowering.expression(arg, scope, mode);
+        // A default reads a field of the receiver or has no names, or the body of the method does not lower.
+        const value = omitted
+          ? on(receiver ?? self, () => lowering.expression(arg, new Map(), mode))
+          : lowering.expression(arg, scope, mode);
+        // The field is read after the calls in the arguments, and the receiver is evaluated once.
+        if (omitted && value.expr.kind === 'field' && calls) fail(node, 'Unsupported default after another call');
         paths.set(name, value.object?.path);
         const type = declaredType(ts.getJSDocType(target.parameters[i]!));
         return assigned(value, { ...type, sort: sort as Sort }, arg);

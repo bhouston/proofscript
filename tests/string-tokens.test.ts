@@ -205,9 +205,7 @@ const predicate = (ensures: string) => clause('string} type', 'boolean', ensures
 
 test('returns a string on every branch', async () => {
   const body = "pick(x) { if (x > 0) { return this.order; } return 'none'; }";
-  expect(await method(branching("result === (x > 0 ? this.order : 'none')") + body)).toMatchObject({
-    message: 'Expected a scalar expression',
-  });
+  expect(await method(branching("result === (x > 0 ? this.order : 'none')") + body)).toEqual(['Node.pick']);
   expect(await method(branching("x > 0 || result === 'none'") + body)).toEqual(['Node.pick']);
   expect(await method(branching("result === 'none'") + body)).toMatchObject({ message: 'Postcondition failed' });
   expect(await method(branching('true') + 'mixed(x) { if (x > 0) { return this.order; } return 1; }')).toMatchObject({
