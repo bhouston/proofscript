@@ -865,6 +865,7 @@ test.each([
     'return this;',
     'Unsupported statement: ExpressionStatement',
   ],
+  ['a conditional snapshot', '@snapshot s = k > 0 ? 1 : 2\n' + same, 'return this;', 'Conditional snapshots are'],
   ['a snapshot of a used name', '@snapshot k = 1\n' + same, 'return this;', 'Expected valid declarations'],
   ['two expressions', '@ensures true; false', 'return this;', 'Expected one contract argument'],
   ['two groups', '@ensures true) + (false', 'return this;', 'Expected one contract argument'],
@@ -1346,6 +1347,18 @@ describe('a default and a stated index', () => {
     const half = source('return a[i];').replaceAll('i === 1', 'i === 0.5');
     await expect(check(half, 'C.run')).rejects.toThrow('Expected a constant index');
   });
+});
+
+test('a return is compared with its own branch of the postcondition', async () => {
+  const difference = '(this.x - this.y)';
+  const source = (first: string) => `class P {
+  constructor() { this.x = 0; this.y = 0; }
+  /** @returns {number}
+   * @ensures Object.is(result, ${difference} === 0 ? 2 : this.x > 1 ? 3 : this.x / ${difference}) */
+  run() { const d = ${difference}; if (d === 0) return ${first}; if (this.x > 1) return 3; return this.x / d; }
+}`;
+  expect(await check(source('2'), 'P.run')).toBeUndefined();
+  expect((await check(source('1'), 'P.run'))?.message).toBe('Postcondition failed');
 });
 
 test('a switch that selects a field', async () => {

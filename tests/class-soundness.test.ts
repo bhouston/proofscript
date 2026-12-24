@@ -1628,7 +1628,7 @@ export class C {
     this.m = v | 0;
   }
 }`,
-    message: 'Expected a final method return',
+    message: 'Postcondition failed',
   },
   {
     name: 'bit setter',

@@ -141,7 +141,7 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: permissions, `new`, string fields, nullable parameters and results, module-level constants, scratch objects, and a default that names another parameter. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
+Direct lowering also rejects these, which the rewriters support in some form: permissions, `new`, string fields, nullable parameters and results, module-level constants, scratch objects, a default that names another parameter, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
 
 Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 

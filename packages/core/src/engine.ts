@@ -59,6 +59,7 @@ import type {
 } from './ir.js';
 import {
   init,
+  Z3_decl_kind as Op,
   Z3_error_code,
   type Z3_context,
   type Context,
@@ -276,6 +277,25 @@ function apart(term: Term): Apart {
 }
 
 type Jumps = Record<'break' | 'continue', { path: Bool; env: Env; loc: Location; apart?: readonly string[] }[]>;
+
+/**
+ * The test with each condition of the path replaced by its value. The result of a return is then the same term
+ * as the branch of `@ensures result === (test ? a : b)` that belongs to it, however hard the arithmetic is.
+ */
+function given(path: Bool, test: Bool): Bool {
+  const facts: [Bool, Bool][] = [];
+  const visit = (fact: Bool) => {
+    const kind = fact.ctx.isApp(fact) && fact.decl().kind();
+    // An `if` that returns leaves `false` for the branch that does not go on.
+    const arms = kind === Op.Z3_OP_OR ? (fact.children() as Bool[]).filter((arm) => !fact.ctx.isFalse(arm)) : [];
+    if (arms.length === 1) visit(arms[0]!);
+    else if (kind === Op.Z3_OP_AND) (fact.children() as Bool[]).forEach(visit);
+    else if (kind === Op.Z3_OP_NOT) facts.push([fact.children()[0] as Bool, fact.ctx.Bool.val(false)]);
+    else facts.push([fact, fact.ctx.Bool.val(true)]);
+  };
+  visit(path);
+  return test.ctx.substitute(test, ...facts) as Bool;
+}
 
 function select<T extends Term | Cells | Coll>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
 function select(
@@ -2030,7 +2050,7 @@ class Execution {
           loc: post.expr.loc,
           kind: post.refinement ? undefined : 'postcondition',
           message: post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition,
-          formula: exit.path.and(test.not()),
+          formula: exit.path.and((this.heap ? given(exit.path, test) : test).not()),
           clause: { test, equalities: this.equalities.slice(known) },
           result: fn.fields ? undefined : exit.result,
           fields: fn.fields && output,

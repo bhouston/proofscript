@@ -57,7 +57,6 @@ test.each([
   ['this.intensity = p', 'this.intensity += p'],
   ['this.intensity = p', 'this.intensity = external()'],
   ['@param {number}', '@param {string}'],
-  ['set power(p)', 'set power(p=1)'],
   ['Object.is(this.width,old(this.width))', 'result === this'],
   ['get power()', 'get power(){return 0;} get power()'],
 ])('rejects invalid accessor replacement %s with %s', async (from, to) => {

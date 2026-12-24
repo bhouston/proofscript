@@ -283,6 +283,11 @@ function lowerWith(
     const result = returned || returnsVoid ? declaredType(ts.getJSDocReturnType(method)) : number;
     const unsupported = result?.nullable || !(result || returnsVoid || plain(ts.getJSDocReturnType(method)!));
     if (!returnsVoid && unsupported) return fail(method, 'Expected a supported @return type');
+    // ponytail: the engine does not carry a branch of the body into a snapshot, so the terms stay different and
+    // the solver runs out of memory on hard arithmetic. Lift this once equal branches compare arm by arm.
+    const conditional = (node: ts.Node) =>
+      ts.isCallExpression(node) && marker(checker, node) === 'snapshot' && some(node, ts.isConditionalExpression);
+    if (!expanded && some(declaration.body!, conditional)) fail(method, 'Conditional snapshots are unsupported here');
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
     if (some(method.body!, typedLocal)) fail(method, 'Expected plain types of locals');
