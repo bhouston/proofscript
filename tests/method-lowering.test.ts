@@ -875,7 +875,7 @@ test.each([
   ['a null local', same, 'const c = null; return this;', 'Expected an object of a known class'],
   ['a call in an assignment target', same, 'this.change(k, this).scale += 1; return this;', 'Unsupported call in'],
   ['another statement', same, 'k; return this;', 'Unsupported statement: ExpressionStatement'],
-  ['a permission', same + '\n@writes this.scale', 'return this;', '@writes is unsupported here'],
+  ['a protected field', same + '\n@preserves this.scale', 'return this;', '@preserves is unsupported here'],
   [
     'a snapshot without a name',
     '@snapshot old(k)\n' + same,
@@ -890,6 +890,57 @@ test.each([
   ['a missing postcondition', '', 'return this;', 'Expected a method postcondition'],
 ])('rejects %s', async (_, contract, body, message) => {
   await expect(check(pair(contract, body), 'Pair.change')).rejects.toThrow(message);
+});
+
+describe('field permissions', () => {
+  // `Slot` keeps the object of its argument, and `link` can name an object that a parameter names too.
+  const permitted = (tags: string, body: string) => `class Slot {
+  /**
+   * @param {Pair} held
+   */
+  constructor(held) {
+    /** @type {Pair} */
+    this.held = held;
+    this.held.scale = 1;
+  }
+}
+${pair(same + '\n' + tags, body)}`;
+
+  test.each([
+    ['a write', '@writes this.scale', 'this.scale = 1;'],
+    [
+      'a write through a field',
+      '@requires this.link !== null\n@reads this.link\n@writes this.link.scale',
+      'this.link.scale = 1;',
+    ],
+    ['a compound assignment', '@reads this.scale\n@writes this.scale', 'this.scale += 1;'],
+    ['a local name', '@writes other.scale', 'const o = other; o.scale = 1;'],
+    ['a callee', '@writes other.scale', 'other.rescale(1);'],
+    ['a stored reference', '@writes this.link', 'this.link = other;'],
+    ['no access', '@reads none\n@writes none', ''],
+  ])('allow %s', async (_, tags, body) => {
+    expect(await check(permitted(tags, body + ' return this;'), 'Pair.change')).toBeUndefined();
+  });
+
+  test.each([
+    ['another field', '@writes this.link', 'this.link.scale = 1;', 'Undeclared write of this.link.scale in change'],
+    ['another object', '@writes this.scale', 'other.scale = 1;', 'Undeclared write of other.scale in change'],
+    ['the read of a compound assignment', '@reads none', 'this.scale += 1;', 'Undeclared read of this.scale'],
+    ['the read of an object', '@reads none', 'this.link.scale = 1;', 'Undeclared read of this.link'],
+    ['a callee', '@writes this.scale', 'other.rescale(1);', 'Undeclared write of other.scale in change'],
+    // The path no longer leads to the object that the contract means.
+    [
+      'a replaced object',
+      '@writes this.link, this.link.scale',
+      'this.link = other; this.link.scale = 1;',
+      'Cannot name',
+    ],
+    ['a local that changes', '@writes this.scale', 'let o = this; o = other; o.scale = 1;', 'Cannot name the object'],
+    ['a constructor', '@writes this.scale', 'const s = new Slot(other);', 'Cannot name the object in a write of scale'],
+    ['an element', '@requires this.elements.length === 2\n@writes none', 'this.elements[0] = 1;', 'in a write of 0'],
+  ])('reject %s', async (_, tags, body, message) => {
+    await expect(check(permitted(tags, body + ' return this;'), 'Pair.change')).rejects.toThrow(message);
+  });
 });
 
 test.each([

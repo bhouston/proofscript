@@ -756,11 +756,12 @@ function project(
         });
         if (!clauses.length) throw new Error('Field permissions require a method contract');
         // Fall back to the rewriters only if the method has something unsupported, never on a failed proof.
-        const lowerable = clauses.length === tags.length;
+        const lowerable = !permissions.preserves;
         const only = sequences(clauses);
         const direct = (float64 || only) && lowerable && lowerDirectly(statement.name, method, only);
         if (direct) {
-          if (usage && permissions.notification) checkPermissions(usage, direct.functions[0]!.name, permissions);
+          if (usage && Object.keys(permissions).length)
+            (usage.permissions ??= new Map()).set(direct.functions[0]!.name, permissions);
           lowered.push(direct);
           continue;
         }

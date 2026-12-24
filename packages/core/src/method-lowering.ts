@@ -179,8 +179,8 @@ function lowerWith(
   const scratch = new Scratch();
   /** The callees that need not be the standard methods with their names. */
   const own = new Set<ts.Node>();
-  // The width of an array is known for the array that a path leads to at entry.
-  let storesReference = false;
+  /** The fields that a write gives another object, so a path through one need not lead to the object at entry. */
+  const replaced = new Set<string>();
   let readsCell: ts.Node | undefined;
   let storesCell: ts.Node | undefined;
   let resizes: ts.Node | undefined;
@@ -310,9 +310,14 @@ function lowerWith(
     const isMethod = !ts.isFunctionDeclaration(method);
     const constructs = ts.isConstructorDeclaration(method);
     const receiverClass = code || !isMethod ? undefined : classOf(type, method);
+    const unknown = [
+      'invariant',
+      'preserves',
+      'numeric',
+      ...(ts.isMethodDeclaration(method) ? [] : ['reads', 'writes']),
+    ];
     for (const { tagName } of ts.getJSDocTags(method))
-      if (['invariant', 'reads', 'writes', 'preserves', 'numeric'].includes(tagName.text))
-        fail(method, '@' + tagName.text + ' is unsupported here');
+      if (unknown.includes(tagName.text)) fail(method, '@' + tagName.text + ' is unsupported here');
     // The placeholder of a callback that keeps every field. Each caller has the same requirement.
     const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
     if (placeholder?.field) fail(method, 'A notification that writes a field is unsupported here');
@@ -739,7 +744,7 @@ function lowerWith(
       const loc = location(right);
       const name = (id: number | string, kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
       const [first] = places;
-      storesReference ||= places.some(({ declared }) => declared.sort === 'object');
+      for (const { key, declared } of places) if (declared.sort === 'object') replaced.add(key);
       if (places.some(({ declared }) => declared.array)) {
         if (places.length > 1 || !isEmptyArray(right)) fail(right, 'Expected [] as the new value of an array field');
         const { object, key: field, id } = first!;
@@ -908,8 +913,8 @@ function lowerWith(
     accessor ?? (methodName === 'constructor' ? methods.creator(type, false) : methods.method(type, methodName));
   if (ts.isConstructorDeclaration(root)) rejectLostType(root);
   const checked = lowerCallable(type, root, false);
-  if (storesReference && readsCell)
-    fail(readsCell, 'Array elements in a method that stores a reference are unsupported');
+  if (replaced.size && readsCell) fail(readsCell, 'Array elements in a method that stores a reference are unsupported');
+  for (const [method, { fn }] of lowered) checkAccess(method, accessed.get(fn)!, replaced);
   const all = [...lowered.values()];
   const written = new Set(all.flatMap(({ file }) => [...moduleWrites(file).properties]));
   for (const { copy } of all) standardCalls(copy, written, own);
@@ -957,6 +962,26 @@ function lowerWith(
     words: all.some(({ copy }) => some(copy.body!, isWord)),
     accesses,
   };
+}
+
+/** Check `@reads` and `@writes` against the paths that a body and its callees use. */
+function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet<string>) {
+  for (const { tagName, comment } of ts.getJSDocTags(method)) {
+    const kind = ({ reads: 'read', writes: 'write' } as const)[tagName.text];
+    if (!kind) continue;
+    const allowed = String(comment)
+      .split(',')
+      .map((path) => path.trim());
+    for (const { root, key, kind: used } of accesses) {
+      // Nobody else has the object of a constructor yet.
+      if (used !== kind || root === fresh) continue;
+      const [first, ...steps] = root?.split('.') ?? [];
+      if (!first || first === fresh || steps.some((step) => replaced.has(step)))
+        fail(method, `Cannot name the object in a ${kind} of ${key}`);
+      if (!allowed.includes(root + '.' + key))
+        fail(method, `Undeclared ${kind} of ${root}.${key} in ${method.name!.getText()}`);
+    }
+  }
 }
 
 const isEmptyArray = (node: ts.Expression) => ts.isArrayLiteralExpression(node) && !node.elements.length;
