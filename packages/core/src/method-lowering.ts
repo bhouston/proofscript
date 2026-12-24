@@ -203,7 +203,7 @@ function lowerWith(
   const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
   const number: Declared = { sort: plainSort };
   /** A type that says nothing about the value but that it is a number. */
-  const isPlain = (declared?: Declared) => declared?.sort === plainSort && !declared.numeric && !declared.refinement;
+  const isPlain = (declared?: Declared) => declared?.sort === plainSort && !declared.refinement;
   const accessed = new Map<Fn, Access[]>();
   const heap: HeapField[] = [];
   const lowered = new Map<
