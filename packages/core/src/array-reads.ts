@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { arrayElement } from './declared-sorts.js';
+import type { Param } from './ir.js';
 import type { CheckedFunction } from './module-scope.js';
 import { fail } from './unsupported.js';
 
@@ -33,15 +34,17 @@ function written(node: ts.Expression): boolean {
 // that a callee is a checked function. Its own array parameters are either
 // readonly or limited to the same uses.
 export function checkArrayReads(
-  declaration: CheckedFunction | ts.MethodDeclaration,
+  declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration,
   checker: ts.TypeChecker,
   functions: ReadonlyMap<ts.Node, string>,
+  params: readonly Param[],
 ) {
   for (const param of declaration.parameters) {
     const element = plainElement(param, checker);
-    if (!element) continue;
-    const symbol = checker.getSymbolAtLocation(param.name);
     const name = param.name.getText();
+    // A method can write to an array that it takes as an object.
+    if (!element || params.some((p) => p.name === name && p.sort === 'object')) continue;
+    const symbol = checker.getSymbolAtLocation(param.name);
     const changed = (node: ts.Node): never =>
       fail(
         node,

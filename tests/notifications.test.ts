@@ -109,5 +109,5 @@ test('object literal methods cannot assume a notification contract', () => {
   expect(() => notification(method, new Set(), 'this')).toThrow(/class notification/);
   const assignment = method.body!.statements[0];
   if (!ts.isExpressionStatement(assignment)) throw Error('Expected an assignment');
-  expect(isNotification(method, assignment, 'notify')).toBe(false);
+  expect(isNotification(method.body!.statements, assignment, 'notify')).toBe(false);
 });

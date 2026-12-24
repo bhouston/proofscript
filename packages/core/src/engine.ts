@@ -59,6 +59,7 @@ import type {
 } from './ir.js';
 import {
   init,
+  Z3_decl_kind as Op,
   Z3_error_code,
   type Z3_context,
   type Context,
@@ -277,6 +278,25 @@ function apart(term: Term): Apart {
 
 type Jumps = Record<'break' | 'continue', { path: Bool; env: Env; loc: Location; apart?: readonly string[] }[]>;
 
+/**
+ * The test with each condition of the path replaced by its value. The result of a return is then the same term
+ * as the branch of `@ensures result === (test ? a : b)` that belongs to it, however hard the arithmetic is.
+ */
+function given(path: Bool, test: Bool): Bool {
+  const facts: [Bool, Bool][] = [];
+  const visit = (fact: Bool) => {
+    const kind = fact.ctx.isApp(fact) && fact.decl().kind();
+    // An `if` that returns leaves `false` for the branch that does not go on.
+    const arms = kind === Op.Z3_OP_OR ? (fact.children() as Bool[]).filter((arm) => !fact.ctx.isFalse(arm)) : [];
+    if (arms.length === 1) visit(arms[0]!);
+    else if (kind === Op.Z3_OP_AND) (fact.children() as Bool[]).forEach(visit);
+    else if (kind === Op.Z3_OP_NOT) facts.push([fact.children()[0] as Bool, fact.ctx.Bool.val(false)]);
+    else facts.push([fact, fact.ctx.Bool.val(true)]);
+  };
+  visit(path);
+  return test.ctx.substitute(test, ...facts) as Bool;
+}
+
 function select<T extends Term | Cells | Coll>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
 function select(
   ctx: Context,
@@ -285,7 +305,8 @@ function select(
   b: Term | Cells | Coll,
   loc: Location,
 ): Term | Cells | Coll {
-  if (a.sort === 'object' && b.sort === 'object') return { sort: 'object', z: ctx.If(test, a.z, b.z) };
+  if (a.sort === 'object' && b.sort === 'object')
+    return a.z.eqIdentity(b.z) ? a : { sort: 'object', z: ctx.If(test, a.z, b.z) };
   if (a.sort === 'collection' && b.sort === 'collection' && a.type === b.type) {
     const pick = (x?: SMTArray, y?: SMTArray) => x && y && (ctx.If(test, x, y) as SMTArray);
     return {
@@ -1025,13 +1046,21 @@ class Execution {
         const a = evaluate(e.left);
         if (e.op === '||' && a.sort === 'float64') {
           const fallback = a.z.isZero().or(fp.classify('isNaN', a));
-          return select(this.ctx, fallback, evaluate(e.right, path.and(fallback)), a, loc);
+          const right = new Map(env);
+          const other = this.expr(e.right, right, path.and(fallback));
+          this.join(env, fallback, right, env, {}, loc);
+          return select(this.ctx, fallback, other, a, loc);
         }
         if (e.op === '&&' || e.op === '||') {
           const left = predicate(a, loc);
           const side = e.op === '&&' ? 'yes' : 'no';
           const known = apart(a)[side];
-          const other = this.within(known, () => evaluate(e.right, path.and(e.op === '&&' ? left : left.not())));
+          const scope = new Map(env);
+          const other = this.within(known, () =>
+            this.expr(e.right, scope, path.and(e.op === '&&' ? left : left.not())),
+          );
+          const [yes, no] = e.op === '&&' ? [scope, env] : [env, scope];
+          this.join(env, left, yes, no, apart(a), loc);
           let right = predicate(other, loc);
           // In a guarded property (t !== 0 || ...), the second operand can
           // use the known value of t. Keep the original guard on all paths.
@@ -1239,8 +1268,11 @@ class Execution {
       case 'conditional': {
         const value = evaluate(e.test);
         const test = predicate(value, loc);
-        const yes = this.within(apart(value).yes, () => evaluate(e.yes, path.and(test)));
-        const no = this.within(apart(value).no, () => evaluate(e.else, path.and(test.not())));
+        const left = new Map(env),
+          right = new Map(env);
+        const yes = this.within(apart(value).yes, () => this.expr(e.yes, left, path.and(test)));
+        const no = this.within(apart(value).no, () => this.expr(e.else, right, path.and(test.not())));
+        this.join(env, test, left, right, apart(value), loc);
         return select(this.ctx, test, yes, no, loc);
       }
       case 'binding': {
@@ -1670,6 +1702,18 @@ class Execution {
     return exit;
   }
 
+  /** Merge what the two arms of a branch or of an expression left. An operand can call a method that writes fields. */
+  private join(env: Env, test: Bool, left: Env, right: Env, sides: Apart, loc: Location) {
+    for (const name of env.keys()) {
+      const a = left.get(name)!,
+        b = right.get(name)!;
+      if (a === b) continue;
+      if (a.sort === 'field' && b.sort === 'field') {
+        env.set(name, this.heap!.merge(test, a, b, sides));
+      } else env.set(name, select(this.ctx, test, a as Term, b as Term, loc));
+    }
+  }
+
   // Only assignments to outer bindings escape a block. Merge them on
   // fallthrough and keep early returns as separate guarded outcomes.
   private block(body: Stmt[], parent: Env, path: Bool, exits: Exit[]): Bool {
@@ -1683,14 +1727,7 @@ class Execution {
           right = new Map(env);
         const yes = this.within(sides.yes, () => this.block(stmt.yes, left, path.and(test), exits));
         const no = this.within(sides.no, () => this.block(stmt.else, right, path.and(test.not()), exits));
-        for (const name of env.keys()) {
-          const a = left.get(name)!,
-            b = right.get(name)!;
-          if (a === b) continue;
-          if (a.sort === 'field' && b.sort === 'field') {
-            env.set(name, this.heap!.merge(test, a, b, sides));
-          } else env.set(name, select(this.ctx, test, a as Term, b as Term, stmt.loc));
-        }
+        this.join(env, test, left, right, sides, stmt.loc);
         path = yes.or(no);
         continue;
       }
@@ -2047,7 +2084,7 @@ class Execution {
           loc: post.expr.loc,
           kind: post.refinement ? undefined : 'postcondition',
           message: post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition,
-          formula: exit.path.and(test.not()),
+          formula: exit.path.and((this.heap ? given(exit.path, test) : test).not()),
           clause: { test, equalities: this.equalities.slice(known) },
           result: fn.fields ? undefined : exit.result,
           fields: fn.fields && output,

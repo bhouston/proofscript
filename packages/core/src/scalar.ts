@@ -104,6 +104,8 @@ export function scalar(
       if (!numeric(sort)) fail(node, wordOperands);
       return word({ loc, kind: 'unary', op, operand }, float64 && !mixed);
     }
+    // It converts to a number, and this is one.
+    if (op === '+' && numeric(sort)) return { sort, expr: operand };
     if (sort === 'string' || (sort === 'boolean' ? op !== '!' : op !== '-')) fail(node, 'Unsupported unary operation');
     return { sort, expr: { loc, kind: 'unary', op: op!, operand } };
   }
@@ -128,10 +130,14 @@ export function scalar(
     const a = expression(node.whenTrue),
       b = expression(node.whenFalse);
     const sort = common(a.sort, b.sort, node, fail);
-    if (sort === 'object') fail(node, references);
+    const [one, two] = [a.object, b.object];
+    // ponytail: compares names, so a class that only one of two files declares is unsupported.
+    if (sort === 'object' && !(one?.type && one.type.name === two?.type?.name && one.type.file === two.type.file))
+      fail(node, references);
     const yes = convert(a, sort, node.whenTrue, fail),
       other = convert(b, sort, node.whenFalse, fail);
-    return { sort, expr: { loc, kind: 'conditional', test, yes, else: other } };
+    const object = one && { type: one.type, path: one.path === two?.path ? one.path : undefined };
+    return { sort, expr: { loc, kind: 'conditional', test, yes, else: other }, ...(object && { object }) };
   }
 }
 

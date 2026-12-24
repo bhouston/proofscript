@@ -1083,7 +1083,7 @@ export function mutationSource(
       }
       if (!ts.isExpressionStatement(stmt)) throw new Error('Expected a straight-line method body');
       if (ts.isCallExpression(stmt.expression)) {
-        if (notify && ts.isMethodDeclaration(m) && isNotification(m, stmt, notify.name)) {
+        if (notify && ts.isMethodDeclaration(m) && isNotification(m.body!.statements, stmt, notify.name)) {
           if (notify.field) {
             // An installed replacement can produce any numeric value. Write
             // through the alias store so snapshots and all paths see it.

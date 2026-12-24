@@ -92,12 +92,12 @@ export function notification(method: ts.MethodDeclaration, callers: Set<ts.Metho
   return spec;
 }
 
-export function isNotification(method: ts.MethodDeclaration, stmt: ts.ExpressionStatement, name: string) {
+/** `statements` is the block of the statement. */
+export function isNotification(statements: readonly ts.Statement[], stmt: ts.ExpressionStatement, name: string) {
   const call = stmt.expression;
   if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
   const fn = call.expression;
   if (fn.expression.kind !== ts.SyntaxKind.ThisKeyword || fn.name.text !== name) return false;
-  const statements = method.body!.statements;
   const last = statements.at(-1);
   if (
     fn.questionDotToken ||

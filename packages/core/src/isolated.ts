@@ -590,10 +590,11 @@ function project(
   const lowered: LoweredMethod[] = [];
   // An attempt can read files that the rewriters would not, so it has its own.
   const direct = new Methods([source]);
-  function lowerDirectly(cls: ts.Identifier, method: ts.MethodDeclaration) {
+  function lowerDirectly(cls: ts.Identifier, method: ts.MethodDeclaration | ts.AccessorDeclaration) {
     if (!methodSources) return;
     try {
-      const result = lowerMethod(source, cls.text + '.' + method.name.getText(), methodSources, direct, usage);
+      const kind = ts.isGetAccessorDeclaration(method) ? 'get$' : ts.isSetAccessorDeclaration(method) ? 'set$' : '';
+      const result = lowerMethod(source, cls.text + '.' + kind + method.name.getText(), methodSources, direct, usage);
       const read = new Set([source, ...direct.sources()]);
       for (const file of read) checkNumericBindings(file.fileName, file.text, read, packTypes);
       return result;
@@ -720,6 +721,11 @@ function project(
         try {
           if (statement.name.text.includes('$') || ts.getJSDocTags(method).some((t) => t.tagName.text === 'numeric'))
             throw new Error('Expected a plain accessor without a numeric mode override');
+          const direct = float64 && lowerDirectly(statement.name, method);
+          if (direct) {
+            lowered.push(direct);
+            continue;
+          }
           const name =
             statement.name.text + (ts.isGetAccessorDeclaration(method) ? '$get$' : '$set$') + method.name.getText();
           const owner = { file: source, name: statement.name.text };
@@ -767,6 +773,7 @@ function project(
         const lowerable = clauses.length === tags.length;
         const direct = float64 && lowerable && lowerDirectly(statement.name, method);
         if (direct) {
+          if (usage && permissions.notification) checkPermissions(usage, direct.functions[0]!.name, permissions);
           lowered.push(direct);
           continue;
         }

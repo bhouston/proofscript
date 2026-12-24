@@ -807,8 +807,8 @@ describe('class invariants', () => {
 
 test.each([
   ['a name that is used twice', same, 'const k = 1; return this;', 'Expected valid declarations'],
-  ['an index without a known length', same, 'other.elements[0] = 1; return this;', 'Expected a literal index below'],
-  ['an index that is too large', same, 'this.elements[2] = 1; return this;', 'Expected a literal index below'],
+  ['an index without a known length', same, 'other.elements[0] = 1; return this;', 'Expected a constant index below'],
+  ['an index that is too large', same, 'this.elements[2] = 1; return this;', 'Expected a constant index below'],
   ['an array method', same, 'this.elements.fill = 1; return this;', 'Expected the length or an element of an array'],
   ['a write of a length', same, 'this.elements.length = 1; return this;', 'Expected a field'],
   ['a replaced array', same, 'this.elements = other.elements; return this;', 'Array fields cannot be replaced'],
@@ -825,7 +825,6 @@ test.each([
     'Array elements in a method that stores a reference are unsupported',
   ],
   ['a field of a number', same, 'this.scale.x = 1; return this;', 'Expected an object'],
-  ['an accessor', same, 'this.scale = this.size; return this;', 'Accessors are unsupported here'],
   ['a string field', same, 'this.name = this.name; return this;', 'Unsupported type of the field name'],
   ['an unknown name', same, 'this.scale = q; return this;', "Unknown or unsupported variable 'q'"],
   ['arithmetic on objects', same, 'if (this < other) this.scale = 1; return this;', 'Objects support only === and !=='],
@@ -847,7 +846,7 @@ test.each([
   ['an optional call', same, 'this.rescale?.(1); return this;', 'Unsupported call'],
   ['an unknown function', same, 'this.scale = Math.half(k); return this;', 'Unsupported library method Math.half'],
   ['a call in a contract', '@ensures this.rescale(1) === true', 'return this;', 'Unsupported call of this.rescale'],
-  ['a call in an operand', same, 'const b = k > 0 && this.rescale(k); return this;', 'Conditional method calls'],
+  ['a void call in an operand', same, 'const b = k > 0 && this.rescale(k); return this;', 'A void method has no value'],
   ['a call of a number', same, 'this.scale.rescale(1); return this;', 'Expected an object with a known class'],
   ['a missing argument', same, 'this.rescale(); return this;', 'Expected every argument of this.rescale'],
   ['a value of another class', same, 'this.link = this.elements; return this;', 'Expected the declared class'],
@@ -866,6 +865,7 @@ test.each([
     'return this;',
     'Unsupported statement: ExpressionStatement',
   ],
+  ['a conditional snapshot', '@snapshot s = k > 0 ? 1 : 2\n' + same, 'return this;', 'Conditional snapshots are'],
   ['a snapshot of a used name', '@snapshot k = 1\n' + same, 'return this;', 'Expected valid declarations'],
   ['two expressions', '@ensures true; false', 'return this;', 'Expected one contract argument'],
   ['two groups', '@ensures true) + (false', 'return this;', 'Expected one contract argument'],
@@ -876,12 +876,12 @@ test.each([
 });
 
 test.each([
-  ['s', 'Expected a required parameter with a supported JSDoc type'],
-  ['{Pair|null} s', 'Expected a required parameter with a supported JSDoc type'],
-  ['{number|boolean} s', 'Expected a required parameter with a supported JSDoc type'],
-  ["{('a'|'b')} s", 'Expected a required parameter with a supported JSDoc type'],
+  ['s', 'Expected a parameter with a supported JSDoc type'],
+  ['{Pair|null} s', 'Expected a parameter with a supported JSDoc type'],
+  ['{number|boolean} s', 'Expected a parameter with a supported JSDoc type'],
+  ["{('a'|'b')} s", 'Expected a parameter with a supported JSDoc type'],
   // This can name a number.
-  ['{Unknown} s', 'Expected a required parameter with a supported JSDoc type'],
+  ['{Unknown} s', 'Expected a parameter with a supported JSDoc type'],
 ])('rejects a parameter %s', async (param, message) => {
   await expect(check(pair(same, 'return this;', '@param ' + param), 'Pair.change')).rejects.toThrow(message);
 });
@@ -936,10 +936,492 @@ test.each([
   ],
   ['the value of a void method', 'const v = this.clear(); return this;', 'A void method has no value'],
   ['a literal type', "/** @type {'a'} */\nconst s = 'b'; return this;", 'Expected plain types of locals'],
-  ['a conditional call', 'return a.x > 0 ? this.copyFrom(a) : this;', 'Conditional method calls'],
+  [
+    'a call in the fallback of a read',
+    '/** @type {Map<number, number>} */\nconst m = new Map(); const v = m.get(1) ?? this.copyFrom(a).x; return this;',
+    'Method calls in the operand of ??',
+  ],
+  ['a conditional reference that can be null', 'const o = a.x > 0 ? a : null; return this;', 'Objects support only'],
   ['a new object', 'return new Point(1, 2);', 'Unsupported expression: NewExpression'],
 ])('%s stays unsupported', async (_, body, message) => {
   await expect(check(point('@ensures result === this', body), 'Point.change')).rejects.toThrow(message);
+});
+
+describe('a call in only one operand or branch', () => {
+  const contract = '@requires a !== this\n@ensures ';
+  const kept = contract + 'Object.is(this.x, old(this.x))';
+  const copied = contract + 'Object.is(this.x, a.x)';
+  const source = (rule: string, body: string) =>
+    point(rule, body, 'boolean').replace(
+      '  /** @return {void} */',
+      `  /**
+   * @param {Point} p
+   * @return {boolean}
+   */
+  take(p) {
+    this.x = p.x;
+    return true;
+  }
+  /** @return {void} */`,
+    );
+  test.each([
+    ['&& is taken', '@requires a.y > 0\n' + copied, 'return a.y > 0 && this.take(a);'],
+    ['&& is not taken', '@requires a.y < 0\n' + kept, 'return a.y > 0 && this.take(a);'],
+    ['|| is taken', '@requires a.y < 0\n' + copied, 'return a.y > 0 || this.take(a);'],
+    ['|| is not taken', '@requires a.y > 0\n' + kept, 'return a.y > 0 || this.take(a);'],
+    ['the left operand of || always runs', copied, 'return this.take(a) || a.y > 0;'],
+    ['a number stands in for 0', '@requires a.x === 0\n' + kept, 'const v = a.x || this.x; return v === this.x;'],
+    [
+      'a number does not stand in for 1',
+      '@requires a.x === 1\n' + kept,
+      'const v = a.x || this.copyFrom(a).x; return v === 1;',
+    ],
+    [
+      'both branches return the same object',
+      copied,
+      'const o = a.y > 0 ? this.copyFrom(a) : this.copyFrom(a); o.y = 2; return this.y === 2;',
+    ],
+    [
+      'a branch keeps the fields of its own object',
+      '@requires b !== this\n@requires b !== a\n' + contract + 'a.y > 0 ? Object.is(b.x, old(b.x)) : b.x === 3',
+      'const o = a.y > 0 ? this : b; o.x = 3; return true;',
+    ],
+  ])('verifies: %s', async (_, rule, body) => {
+    expect(await check(source(rule, body), 'Point.change')).toBeUndefined();
+  });
+  test.each([
+    ['&& need not run', copied, 'return a.y > 0 && this.take(a);'],
+    ['&& can run', kept, 'return a.y > 0 && this.take(a);'],
+    ['|| need not run', copied, 'return a.y > 0 || this.take(a);'],
+    ['|| can run', kept, 'return a.y > 0 || this.take(a);'],
+    ['the left operand of || always runs', kept, 'return this.take(a) || a.y > 0;'],
+    ['a number stands in for NaN', kept, 'const v = a.x || this.copyFrom(a).x; return v === 1;'],
+    ['one branch writes', kept, 'const o = a.y > 0 ? this.copyFrom(a) : this; return true;'],
+    ['a write goes to either object', kept, 'const o = a.y > 0 ? this : a; o.x = 3; return true;'],
+  ])('rejects: %s', async (_, rule, body) => {
+    expect(await check(source(rule, body), 'Point.change')).toMatchObject({ message: 'Postcondition failed' });
+  });
+  test('a precondition holds where the call runs', async () => {
+    const body = 'return a !== this && this.copyFrom(a) === this;';
+    expect(await check(source('@ensures result === (a !== this)', body), 'Point.change')).toBeUndefined();
+    expect(await check(source('@ensures true', body.replace('a !== this', 'a !== b')), 'Point.change')).toMatchObject({
+      message: 'Precondition failed calling Point.copyFrom',
+    });
+  });
+});
+
+describe('a function with a single return', () => {
+  const helpers = `
+/** @param {number} v @param {number} lo @param {number} hi @returns {number} */
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+/** @param {number} v @returns {number} @requires v >= 0 @ensures result === 12 */
+function root(v) { return Math.sqrt(v); }
+/** @param {number} v @returns {boolean} */
+function inside(v) { return 0 <= v && v <= 1; }
+/** @param {uint8} v @returns {uint8} */
+function next(v) { return v + 1; }
+/** @param {Point} p @returns {number} */
+function width(p) { return p.x; }
+/** @param {number} v @returns {number} */
+function again(v) { return again(v); }
+/** @param {number} v @returns {number} */
+function two(v) { if (v > 0) return v; return 0; }
+/** @param {number} v */
+function untyped(v) { return v; }
+/** @param {number} v @returns {number} */
+function receiver(v) { return this.x; }
+`;
+  const source = (contract: string, body: string) =>
+    point(contract.replaceAll('; ', '\n'), body, 'boolean') + helpers.replaceAll(' @', '\n * @');
+  test.each([
+    ['its body', '@requires a.x > 3; @ensures this.x === 3', 'this.x = clamp(a.x, 2, 3); return true;'],
+    [
+      'arguments before a write',
+      '@requires a.x < 9; @ensures result',
+      'const v = clamp(a.x, 1, 2); this.x = 5; a.x = 5; return v < 3;',
+    ],
+    ['its precondition', '@requires a.x > 1; @ensures result', 'return root(a.x) >= 1;'],
+    ['a branch', '@ensures result === a.x >= 4', 'return a.x >= 4 && root(a.x) > 1;'],
+    ['two calls', '@ensures result', 'return inside(1) && !inside(2);'],
+    ['a numeric type', '@ensures result', 'return next(254) === 255;'],
+    ['an object', '@ensures result', 'this.x = 1; a.x = 2; return width(a) === 2;'],
+    ['no result type', '@ensures result', 'return untyped(1) > 0;'],
+  ])('verifies: %s', async (_, rule, body) => {
+    expect(await check(source(rule, body), 'Point.change')).toBeUndefined();
+  });
+  test.each([
+    [
+      'its body',
+      '@requires a.x > 3; @ensures this.x === 2',
+      'this.x = clamp(a.x, 2, 3); return true;',
+      'Postcondition',
+    ],
+    ['its own postcondition says nothing', '@ensures result', 'return root(4) === 12;', 'Postcondition'],
+    ['its precondition', '@requires a.x > -1; @ensures true', 'return root(a.x) >= 0;', 'Precondition'],
+    ['NaN', '@ensures result', 'return inside(clamp(a.x, 0, 1));', 'Postcondition'],
+    ['a branch', '@ensures true', 'return a.x < 0 && root(a.x) > 1;', 'Precondition'],
+    ['a numeric type', '@ensures true', 'return next(255) === 256;', ''],
+    ['an object', '@ensures result', 'this.x = 1; a.x = 2; return width(this) === 1;', 'Postcondition'],
+  ])('rejects: %s', async (_, rule, body, message) => {
+    const found = await check(source(rule, body), 'Point.change');
+    expect(found?.message).toContain(message);
+    if (message === 'Precondition') expect(found!.message).toBe('Precondition failed calling root');
+  });
+  test.each([
+    ['two returns', 'return two(1) > 0;', 'Expected a pure single-return helper: two'],
+    ['a local with its name', 'const root = 1; return root(1) > 0;', 'Only direct calls'],
+    ['a later local with its name', 'const v = clamp(1, 2, 3); const clamp = 1; return v > 0;', 'Only direct calls'],
+    ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
+    ['a receiver', 'return receiver(1) > 0;', 'ThisKeyword'],
+    ['recursion', 'return again(1) > 0;', 'Expected a pure single-return helper: again'],
+  ])('leaves to the rewriters: %s', async (_, body, message) => {
+    await expect(check(source('@ensures true', body), 'Point.change')).rejects.toThrow(message);
+  });
+});
+
+const cart = (contract: string, body: string, members = '', after = '') => `class Cart {
+  constructor() {
+    this._price = 1;
+    this.count = 1;
+    /** @type {Cart} */
+    this.other = this;
+    /** @type {Cart|null} */
+    this.link = null;
+  }
+  get price() { return this._price; }
+  set price(v) { this._price = v; this.count = 0; }
+  /** @ensures Object.is(result, this._price * this.count) */
+  get total() { return this._price * this.count; }
+  get safe() { return this.count > 0 && this._price > 0; }
+  /** @returns {Cart} */
+  self() { return this; }
+  ${members}
+  /**
+   * @param {Cart} o
+   * @returns {boolean}
+   * ${contract.replaceAll('; ', '\n   * ')}
+   */
+  run(o) { ${body} }
+}
+${after}`;
+
+describe('a getter in a method', () => {
+  test.each([
+    ['its value', '@ensures result', 'this._price = 2; this.count = 3; return this.total === 6;'],
+    [
+      'a contract',
+      '@ensures Object.is(this.total, old(o.total))',
+      'this._price = o._price; this.count = o.count; return true;',
+      '@requires o !== this; ',
+    ],
+    [
+      'a read before a write',
+      '@requires this.count === 2; @ensures result',
+      'const t = this.count; this.count = 5; return t === 2;',
+    ],
+    ['an alias', '@ensures implies(o === this, this.price === 3)', 'o._price = 3; return true;'],
+    ['a path', '@ensures result', 'this.other._price = 4; return this.other.price === 4;'],
+    ['a branch', '@requires this.count > 0; @requires this._price > 0; @ensures result', 'return this.safe;'],
+    [
+      'no write through a null link',
+      '@ensures true',
+      'const l = this.link; if (l === null) return true; return l.price > 0;',
+    ],
+  ])('verifies: %s', async (_, rule, body, first = '') => {
+    expect(await check(cart(first + rule, body), 'Cart.run')).toBeUndefined();
+  });
+  test.each([
+    ['its value', '@ensures result', 'this._price = 2; this.count = 3; return this.total === 5;', 'Postcondition'],
+    [
+      'a stale value',
+      '@ensures result',
+      'const t = this.total; this.count = 5; return t === this.total;',
+      'Postcondition',
+    ],
+    [
+      'the entry value',
+      '@ensures Object.is(this.total, old(this.total))',
+      'this.count = 5; return true;',
+      'Postcondition',
+    ],
+    [
+      'an alias',
+      '@requires this._price === 1; @ensures this.price === 1',
+      'o._price = 3; return true;',
+      'Postcondition',
+    ],
+    ['null', '@ensures true', 'const l = this.link; return l.price > 0;', 'null'],
+  ])('rejects: %s', async (_, rule, body, message) => {
+    expect((await check(cart(rule, body), 'Cart.run'))?.message).toContain(message);
+  });
+  const uses = 'return this.bad > 0;';
+  test.each([
+    ['a write to a property with a setter', 'this.price = 2; return true;', '', '', 'An accessor cannot be written'],
+    ['a compound write', 'this.price += 2; return true;', '', '', 'An accessor cannot be written'],
+    ['a constant, which needs no object', uses, 'get bad() { return 1; }', '', 'Unsupported getter bad'],
+    ['a read on one path', uses, 'get bad() { return 1 > 2 && this.count; }', '', 'Unsupported getter bad'],
+    ['a call', uses, 'get bad() { return Math.abs(this.count); }', '', 'Unsupported getter bad'],
+    ['a module name', uses, 'get bad() { return this.count + k; }', 'const k = 1;', 'Unsupported getter bad'],
+    [
+      'a precondition',
+      uses,
+      '/** @requires this.count > 0 */ get bad() { return this.count; }',
+      '',
+      'Unsupported getter bad',
+    ],
+    ['two statements', uses, 'get bad() { this.count = 1; return this.count; }', '', 'Unsupported getter bad'],
+    ['an update', uses, 'get bad() { return this.count++; }', '', 'Unsupported'],
+    ['itself', uses, 'get bad() { return this.bad; }', '', 'Unsupported getter bad'],
+    ['a call before it', 'return this.self().total > 0;', '', '', 'Unsupported getter total'],
+    [
+      'an override',
+      uses,
+      'get bad() { return this.count; }',
+      'class D extends Cart { get bad() { return 0; } }',
+      'overridden in D',
+    ],
+    [
+      'a replacement',
+      uses,
+      'get bad() { return this.count; }',
+      "Object.defineProperty(Cart.prototype, 'bad', { get: () => 1 });",
+      'bad',
+    ],
+  ])('leaves to the rewriters: %s', async (_, body, members, after, message) => {
+    await expect(check(cart('@ensures true', body, members, after), 'Cart.run')).rejects.toThrow(message);
+  });
+  test('a getter of a base class', async () => {
+    const derived = (
+      ensures: string,
+      own = '',
+    ) => `class A { constructor() { this.n = 1; } get twice() { return this.n * 2; } }
+class B extends A {
+  ${own}
+  /** @returns {number}
+   * @ensures ${ensures} */
+  run() { this.n = 4; return this.twice; }
+}`;
+    expect(await check(derived('result === 8'), 'B.run')).toBeUndefined();
+    expect(await check(derived('result === 4', 'get twice() { return this.n; }'), 'B.run')).toBeUndefined();
+    expect((await check(derived('result === 8', 'get twice() { return this.n; }'), 'B.run'))?.message).toBe(
+      'Postcondition failed',
+    );
+  });
+});
+
+describe('a chained assignment', () => {
+  const source = (contract: string, body: string) =>
+    cart(contract, body).replace(
+      '  get price',
+      '  /** @type {uint8} */ byte = 0;\n  /** @type {Cart} */ cart = this;\n  get price',
+    );
+  test.each([
+    ['one value', '@ensures this.count === 3; @ensures o.count === 3', 'this.count = o.count = 1 + 2; return true;'],
+    [
+      'a value that reads a target',
+      '@ensures Object.is(this.count, old(o.count) + 1)',
+      'this.count = o.count = o.count + 1; return true;',
+    ],
+    [
+      'the left object is found first',
+      '@requires o !== this; @requires o.cart !== this; @requires o.cart !== o; @requires o.cart === this.cart; @ensures old(this.cart).count === 7',
+      'this.cart.count = o.count = 7; this.cart = o; return true;',
+    ],
+    [
+      'both objects are found before a write',
+      '@requires o === this; @ensures old(this.cart).count === 7',
+      'o.cart.count = this.count = 7; return true;',
+    ],
+    [
+      'the last write is on the left',
+      '@requires o === this; @ensures this.count === 2',
+      'this.count = o.count = 2; return true;',
+    ],
+    [
+      'a numeric type on the right',
+      '@ensures this.byte === 5 && this.count === 5',
+      'this.count = this.byte = 5; return true;',
+    ],
+    [
+      'a positive sign',
+      '@ensures this.count === Infinity; @ensures Object.is(this._price, old(this._price))',
+      'this.count = o.count = + Infinity; this._price = +this._price; return true;',
+    ],
+  ])('verifies: %s', async (_, rule, body) => {
+    expect(await check(source(rule, body), 'Cart.run')).toBeUndefined();
+  });
+  test.each([
+    [
+      'one value',
+      '@ensures this.count === 3; @ensures o.count === 2',
+      'this.count = o.count = 3; return true;',
+      'Postcondition failed',
+    ],
+    [
+      'a value that reads a target',
+      '@ensures Object.is(this.count, old(o.count) + 2)',
+      'this.count = o.count = o.count + 1; return true;',
+      'Postcondition failed',
+    ],
+    ['a numeric type on the right', '@ensures true', 'this.count = this.byte = 256; return true;', 'uint8'],
+    ['a numeric type on the left', '@ensures true', 'this.byte = this.count = 256; return true;', 'uint8'],
+  ])('rejects: %s', async (_, rule, body, message) => {
+    expect(JSON.stringify(await check(source(rule, body), 'Cart.run'))).toContain(message);
+  });
+  test.each([
+    ['a local on the left', 'let c = o; c = this.cart = o; return true;', 'Expected only fields'],
+    ['a local on the right', 'let n = 1; this.count = n = 2; return true;', 'Expected a field'],
+    ['a compound update on the right', 'this.count = o.count += 2; return true;', 'Unsupported'],
+    ['a compound update on the left', 'this.count += o.count = 2; return true;', 'Unsupported'],
+    ['a sign before a boolean', 'this.count = +true; return true;', 'Unsupported unary operation'],
+  ])('leaves to the rewriters: %s', async (_, body, message) => {
+    await expect(check(source('@ensures true', body), 'Cart.run')).rejects.toThrow(message);
+  });
+});
+
+describe('a default and a stated index', () => {
+  const source = (body: string, contract = '@ensures Object.is(result, a[1])', more = '') =>
+    `class C {
+  constructor() { this.n = 0; }
+  /** @param {Array<number>} a @param {number} [i=0] @returns {number}
+   * @requires i === 1
+   * @requires a.length === 3 */
+  at(a, i = 1) { return a[i]; }
+  /** @param {number} k @param {number} [by=2] @param {boolean} [twice=false] @returns {number} */
+  add(k, by = 2, twice = false) { return twice ? k + by + by : k + by; }
+  /** @param {uint8} [k=300] @returns {number} */
+  wrong(k = 300) { return k; }
+  /** @param {number} k @param {number} [by=k] @returns {number} */
+  earlier(k, by = k) { return k + by; }
+  /** @param {Array<number>} a @returns {number} @requires a.length === 0 */
+  empty(a = []) { return a.length; }
+  ${more}
+  /** @param {Array<number>} a
+   * @param {number} [i=0]
+   * @returns {number}
+   * @requires i === 1
+   * @requires a.length === 3
+   * ${contract} */
+  run(a = [], i = 0) { ${body} }
+}`.replaceAll(/ (@(?:param|returns|requires)) /g, '\n * $1 ');
+  test.each([
+    ['a parameter', 'return a[i];'],
+    ['a sum', 'return a[i + 1];', '@ensures Object.is(result, a[2])'],
+    ['an index in the contract', 'a[i + 1] = 5; return a[2];', '@ensures result === 5 && a[i + 1] === 5'],
+    ['an omitted argument', 'return this.at(a);'],
+    ['undefined as an argument', 'return this.at(a, undefined);'],
+    ['two defaults', 'return this.add(1);', '@ensures result === 3'],
+    ['one default', 'return this.add(1, undefined, true);', '@ensures result === 5'],
+    ['no default', 'return this.add(1, 1, true);', '@ensures result === 3'],
+  ])('verifies: %s', async (_, body, contract?: string) => {
+    expect(await check(source(body, contract), 'C.run')).toBeUndefined();
+  });
+  test.each([
+    ['another element', 'return a[i + 1];', undefined, 'Postcondition failed'],
+    ['a default that the body does not use', 'return this.add(1);', '@ensures result === 2', 'Postcondition failed'],
+    ['an index that breaks the precondition', 'return this.at(a, 2);', undefined, 'Precondition failed calling C.at'],
+    ['a default outside its type', 'return this.wrong();', '@ensures true', 'Precondition failed calling C.wrong'],
+  ])('rejects: %s', async (_, body, contract, message) => {
+    expect(JSON.stringify(await check(source(body, contract), 'C.run'))).toContain(message);
+  });
+  test.each([
+    ['an index that changes', 'i = 2; return a[i];', 'Expected a constant index'],
+    ['an index that is counted up', 'i++; return a[i];', 'Expected a constant index'],
+    ['an index past the end', 'return a[i + 2];', 'Expected a constant index'],
+    ['another operator', 'return a[i * 1];', 'Expected a constant index'],
+    ['a local', 'const j = 1; return a[j];', 'Expected a constant index'],
+    ['a sum with a local', 'const j = 1; return a[i + j];', 'Expected a constant index'],
+    ['a fraction', 'return a[0.5];', 'Expected a constant index'],
+    ['an argument too many', 'return this.at(a, 1, 2);', 'Unexpected argument of this.at'],
+    ['no argument and no default', 'return this.at();', 'Expected every argument of this.at'],
+    ['a default from another parameter', 'return this.earlier(1);', 'Unknown or unsupported variable'],
+    ['a new array', 'return this.empty();', 'Unsupported expression'],
+  ])('leaves to the rewriters: %s', async (_, body, message) => {
+    await expect(check(source(body), 'C.run')).rejects.toThrow(message);
+  });
+  test('a default that is no constant', async () => {
+    const more = '/** @param {number} [k=1] @returns {number} */\ncall(k = Math.random()) { return k; }';
+    await expect(check(source('return this.call();', undefined, more), 'C.run')).rejects.toThrow('parameter default');
+  });
+  test('a stated value that is no index', async () => {
+    const half = source('return a[i];').replaceAll('i === 1', 'i === 0.5');
+    await expect(check(half, 'C.run')).rejects.toThrow('Expected a constant index');
+  });
+});
+
+test('a return is compared with its own branch of the postcondition', async () => {
+  const difference = '(this.x - this.y)';
+  const source = (first: string) => `class P {
+  constructor() { this.x = 0; this.y = 0; }
+  /** @returns {number}
+   * @ensures Object.is(result, ${difference} === 0 ? 2 : this.x > 1 ? 3 : this.x / ${difference}) */
+  run() { const d = ${difference}; if (d === 0) return ${first}; if (this.x > 1) return 3; return this.x / d; }
+}`;
+  expect(await check(source('2'), 'P.run')).toBeUndefined();
+  expect((await check(source('1'), 'P.run'))?.message).toBe('Postcondition failed');
+});
+
+test('a switch that selects a field', async () => {
+  const source = (ensures: string, requires = 'i === 0 || i === 1', stop = 'break;') => `class P {
+  constructor() { this.x = 0; this.y = 0; }
+  /** @param {number} i
+   * @returns {number}
+   * @requires ${requires}
+   * @ensures ${ensures} */
+  get(i) { switch (i) { case 0: return this.x; case 1: return this.y; default: throw new Error(); } }
+  /** @param {number} i
+   * @param {number} v
+   * @returns {P}
+   * @requires ${requires}
+   * @ensures ${ensures} */
+  set(i, v) { switch (i) { case 0: this.x = v; ${stop} case 1: this.y = v; break; default: throw new Error(); } return this; }
+  /** @returns {number}
+   * @ensures true */
+  use() { return this.get(3); }
+}`;
+  expect(await check(source('Object.is(result, i === 0 ? this.x : this.y)'), 'P.get')).toBeUndefined();
+  expect(await check(source('Object.is(this.x, i === 0 ? v : old(this.x))'), 'P.set')).toBeUndefined();
+  for (const [ensures, name] of [
+    ['Object.is(result, this.y)', 'P.get'],
+    ['Object.is(this.x, v)', 'P.set'],
+  ] as const)
+    expect((await check(source(ensures), name))?.message).toBe('Postcondition failed');
+  // The default throws.
+  expect((await check(source('true', 'i === 0 || i === 2'), 'P.get'))?.message).toBe('Assertion failed');
+  expect((await check(source('true', 'i === 0 || i === 2'), 'P.set'))?.message).toBe('Assertion failed');
+  expect((await check(source('true'), 'P.use'))?.message).toBe('Precondition failed calling P.get');
+  await expect(check(source('true', undefined, ''), 'P.set')).rejects.toThrow('Expected one field assignment');
+});
+
+test('without a result type a method returns a number on every path', async () => {
+  const source = (body: string) => `class C {
+  constructor() { this.n = 1; }
+  /** @ensures result === 2 */
+  run() { ${body} }
+}`;
+  expect(await check(source('return this.n > 0 ? 2 : 1 + 1;'), 'C.run')).toBeUndefined();
+  expect((await check(source('if (this.n > 0) return 2;'), 'C.run'))?.message).toBe('Missing return');
+  for (const body of ['if (this.n > 0) return; return 2;', 'return this;', 'return true;'])
+    await expect(check(source(body), 'C.run')).rejects.toThrow(/Expected|return/);
+});
+
+test('an accessor with a contract', async () => {
+  const source = (ensures: string, body: string, modifier = '') => `class C {
+  constructor() { this.n = 1; this.m = 1; }
+  /** @ensures result === this.n + 1 */
+  get next() { return this.n + 1; }
+  /** @param {number} v
+   * @requires v > 0
+   * @ensures ${ensures} */
+  ${modifier}set n2(v) { ${body} }
+}`;
+  expect(await check(source('this.n === v', 'this.m = v; this.n = this.m;'), 'C.set$n2')).toBeUndefined();
+  expect(await check(source('this.n === v', ''), 'C.get$next')).toMatchObject({ message: 'Postcondition failed' });
+  // The setter writes another field too.
+  expect(await check(source('this.m === old(this.m)', 'this.m = v; this.n = v;'), 'C.set$n2')).toMatchObject({
+    message: 'Postcondition failed',
+  });
+  await expect(check(source('true', '', 'static '), 'C.set$n2')).rejects.toThrow('Expected an instance accessor');
 });
 
 const counter = (
