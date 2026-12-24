@@ -46,12 +46,14 @@ export function lowerMethod(
   usage?: MethodFields,
 ): LoweredMethod {
   // Whether the method uses a numeric type shows only while it is lowered.
-  const found = { numeric: false };
+  const found = { numeric: false, loop: false };
   let lowered: ReturnType<typeof lowerWith> | undefined;
   try {
     lowered = lowerWith(source, name, false, sources, methods, found);
   } catch (e) {
-    if (!found.numeric) throw e;
+    // A counter that starts at 0 is an integer only if numeric types are in use.
+    if (!found.numeric && !found.loop) throw e;
+    found.numeric = true;
   }
   if (!lowered || found.numeric) lowered = lowerWith(source, name, true, sources, methods, found);
   const { accesses, ...method } = lowered;
@@ -88,6 +90,9 @@ function plain(node: ts.TypeNode): boolean {
   return !!node.typeArguments?.every(plain);
 }
 
+/** The test and the annotations of a loop run, and the contract of a method does not. */
+const inLoop = (node: ts.Node) => !!ts.findAncestor(node, (parent) => ts.isIterationStatement(parent, false));
+
 /** The method in the file that has the contracts as code. Both files have the same classes and members. */
 function withContract(sources: MethodSources, method: ts.MethodDeclaration) {
   const cls = method.parent as ts.ClassDeclaration;
@@ -108,7 +113,7 @@ function lowerWith(
   mixed: boolean,
   sources: MethodSources,
   methods: Methods,
-  found: { numeric: boolean },
+  found: { numeric: boolean; loop: boolean },
 ) {
   const accessed = new Map<Fn, Access[]>();
   const heap: HeapField[] = [];
@@ -118,6 +123,7 @@ function lowerWith(
   // The width of an array is known for the array that a path leads to at entry.
   let storesReference = false;
   let readsCell: ts.Node | undefined;
+  let storesCell: ts.Node | undefined;
 
   /** The type of a JSDoc annotation, or undefined if it is neither a scalar nor an object of a known class. */
   function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
@@ -283,7 +289,7 @@ function lowerWith(
         const key = node.name.text;
         const declared = data(object, key, node);
         field(key, declared, node);
-        if (!mode.inContract) accesses.push({ root: path, key, kind });
+        if (!mode.inContract || inLoop(node)) accesses.push({ root: path, key, kind });
         return { object, key, declared };
       }
       const index = node.argumentExpression;
@@ -291,8 +297,9 @@ function lowerWith(
       if (width === undefined || !ts.isNumericLiteral(index) || !/^\d+$/.test(index.text) || +index.text >= width)
         return fail(node, 'Expected a literal index below a length that a precondition states');
       readsCell = node;
+      if (kind === 'write') storesCell = node;
       field(index.text, number, node);
-      if (!mode.inContract) accesses.push({ key: index.text, kind });
+      if (!mode.inContract || inLoop(node)) accesses.push({ key: index.text, kind });
       return { object, key: index.text, declared: number };
     }
 
@@ -424,6 +431,7 @@ function lowerWith(
         // The rewriters can unroll such a loop.
         if (!annotation || !ts.isCallExpression(annotation) || marker(checker, annotation) !== 'invariant')
           fail(node, 'Expected a loop with an invariant');
+        found.loop = true;
         return;
       }
       if (ts.isReturnStatement(node) && node.expression && result?.sort === 'object')
@@ -498,18 +506,9 @@ function lowerWith(
     // The method is an ordinary function.
     delete checked.heap;
     checked.params = checked.params.filter(({ sort }) => sort !== 'object');
-  } else
-    for (const [method, { fn, copy }] of bodies)
-      if (
-        fn.arrayResult ||
-        fn.params.some(({ sort }) => isArray(sort) || isCollection(sort)) ||
-        some(
-          copy.body!,
-          (node) =>
-            ts.isIterationStatement(node, false) || ts.isArrayLiteralExpression(node) || ts.isNewExpression(node),
-        )
-      )
-        fail(method, 'Loops, arrays and collections are unsupported in a method that uses objects');
+  } else if (storesCell && bodies.some(([, { fn }]) => fn.params.some(({ sort }) => isArray(sort))))
+    // A readonly array can be the array of a field.
+    fail(storesCell, 'A write to an array element is unsupported in a method with a readonly array');
   const accesses = new FieldUsage();
   for (const { root: path, key, kind } of accessed.get(checked)!)
     if (path) accesses.add(path, key, kind);

@@ -277,7 +277,7 @@ export interface Field {
 export interface HeapField {
   name: string;
   sort: Sort;
-  /** A numeric type such as uint8 that every value has at entry. */
+  /** A numeric type such as uint8 that every value has at entry. The lowering checks it at every write. */
   refinement?: string;
   /** Whether a reference can be null. */
   nullable?: boolean;

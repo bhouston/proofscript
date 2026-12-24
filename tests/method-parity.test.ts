@@ -426,6 +426,29 @@ const methodRows: MethodRow[] = [
     body: 'let r = 0; for (let i = 0; i < n; i++) { r += 2; } this.total = r; return r;',
   },
   {
+    name: 'loop over a field with a written invariant',
+    fields: total,
+    params: { n: 'int' },
+    returns: 'int',
+    requires: '0 <= n && n <= 100',
+    ensures: 'this.total === 2 * n && result === n',
+    wrong: 'this.total === n',
+    body: `this.total = 0; let i = 0;
+while (i < n) { invariant(0 <= i && i <= n && this.total === 2 * i); decreases(n - i); this.total += 2; i++; }
+return i;`,
+  },
+  {
+    name: 'for...of over an array that updates a field',
+    fields: total,
+    params: { xs: 'readonly int[]' },
+    returns: 'int',
+    ensures: '0 <= this.total && this.total <= xs.length',
+    wrong: 'this.total === xs.length',
+    body: `this.total = 0;
+for (const [i, x] of xs.entries()) { invariant(0 <= this.total && this.total <= i); if (x > 0) this.total += 1; }
+return this.total;`,
+  },
+  {
     name: 'loop in a class with an unrelated invariant',
     gap: 'Expected a fixed loop bound or bounded receiver field',
     invariant: 'this.total >= 0',

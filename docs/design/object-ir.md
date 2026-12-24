@@ -67,7 +67,13 @@ interface Fn {
 
 **`old`.** `old(e)` evaluates `e` with every field read from the entry maps. A parameter in a postcondition always has its value at entry. `old(this.f).g` is the current `g` of the object that `f` held at entry, and `old(this.f.g)` is its `g` at entry. A `@snapshot` is a constant at the start of the body.
 
-**Entry facts.** For each entry value that is read, the engine assumes what the declared type says: a non-nullable reference is not `null`, and a refined number is in its domain. It assumes this only for entry values, never for values the method wrote.
+**Entry facts.** For each entry value that is read, the engine assumes what the declared type says: a non-nullable reference is not `null`, and a refined number is in its domain. It assumes this for entry values and for values that a loop forgets, never for values the method wrote.
+
+**Loops.** A loop with an `invariant` is checked as in a function. Before an arbitrary iteration, the engine forgets each field that the loop can write, in every object. This includes writes in nested loops and in the bodies of called methods. The other fields keep their values. A forgotten field gets a new map, a total function like the entry map, and the invariant restores what the proof needs. An object-valued `let` that the loop assigns is forgotten too, and can then be `null`. A `break` leaves with its own maps, merged like a branch, and a `return` keeps the state of its path.
+
+The type of a forgotten field is an invariant of the whole method, so each write must keep it. The lowering checks the domain of a number at every write. It compares only the class of a reference, so in a method with a loop the engine also checks that no write stores `null` in a field whose type excludes it, before the loop, in it or in a called method. Such a write is not checked in a method without a loop, because nothing there relies on it.
+
+The annotations and the test of a loop run, unlike the contract. They can read fields, and those reads count as field assumptions. They cannot use `old`, because nothing declares it when the loop runs. A `const` before the loop keeps an entry value.
 
 **Null.** Reading or writing a field of a reference that can be `null` is a proof obligation at that access. If no field in use is nullable there is nothing to prove.
 
@@ -85,7 +91,9 @@ Methods and functions share `lowerBody` in `frontend.ts`, with the `lower-*` mod
 - A class, a field or a call target comes only from `Methods`. A name that is not a known class is not the type of an object, because it could stand for a number.
 - Conversions between sorts, the domains of numeric types and a path without a `return` are checked by the lowering and the engine.
 
-A method that uses no object at all is an ordinary function without `this`, so loops, sequences, `Map` and `Set` work there. In a method that uses objects they need engine support, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
+A method that uses no object at all is an ordinary function without `this`. In a method that uses objects, loops, readonly arrays, local arrays, `Map` and `Set` work as in a function. A readonly array parameter can be the array of a field, so a method that has one cannot write an array element. An array or collection cannot be passed to another method.
+
+In a method with a loop that is unsupported otherwise, integer literals are integers even if no numeric type is in use, so that a counter can start at `0`.
 
 ## Calls, invariants and permissions
 
@@ -115,7 +123,7 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: class invariants, permissions, `new`, accessors, string fields, nullable parameters and results, calls in a conditional operand, `switch`, chained assignment, module-level constants and scratch objects, parameters with a default, and helpers such as `clamp`. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and every loop, array literal, sequence and collection in a method that uses objects. One field name with two declared types in one method is rejected too.
+Direct lowering also rejects these, which the rewriters support in some form: class invariants, permissions, `new`, accessors, string fields, nullable parameters and results, calls in a conditional operand, `switch`, chained assignment, module-level constants and scratch objects, parameters with a default, and helpers such as `clamp`. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
 
 Array elements are fields named by a literal index, which needs a length in `@requires`, as today. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 
@@ -126,7 +134,7 @@ The first three are the same as for the current path.
 - Declared types hold for arguments and for every object reachable from them at entry. Callers outside the checked code must respect them.
 - Fields are ordinary data properties, and `Methods` finds the only possible target of each call.
 - No other code runs during the method.
-- Entry maps are total functions. A fact about an entry value can therefore be assumed on every path. This is true only while no fresh object can reach an entry map.
+- Entry maps are total functions. A fact about an entry value can therefore be assumed on every path. The same holds for the maps that a loop makes. This is true only while no fresh object can reach an entry map.
 - A value read with the knowledge that two references differ is used only where they do. `Heap.within` is the single place that enters such a scope, and a mistake there could produce a false proof.
 - Maps are cached by the number of a Z3 term. Z3 reuses the number of a term that nobody holds, so the heap keeps every such term.
 
@@ -187,7 +195,7 @@ The same comparison on all contract methods of 18 files in `src/math`, with one 
 
 1. **This design**, with the decisions below.
 2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** Add the 32-bit operators to the engine for functions first. That part does not depend on objects. Then route the methods that `bitwise.ts` accepts through the lowering here, which only needs reads, writes and `@requires`. The three variations in #422 also need locals, which direct lowering has, and invariants, so invariants come in this step.
-3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** Needs loops over objects (a loop forgets the maps it writes) and array elements with a symbolic index. Do `uintRange` and the reductions before anything that stores.
+3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** Needs array elements with a symbolic index. Do `uintRange` and the reductions before anything that stores.
 4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: chained assignment, `switch` and conditional calls, which cover most of what direct lowering rejects; then fresh objects, scratch objects, accessors, permissions, strings and nullable parameters.
 
 While both paths exist, `lowerMethod` either lowers a method completely or throws `Unsupported`, and only then does a rewriter get the method. `pnpm check:three` compares the verdicts on the Three.js files with a baseline.

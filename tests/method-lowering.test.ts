@@ -448,11 +448,6 @@ describe('the engine rejects IR that no lowering produces', () => {
       'Incorrect write of x',
     ],
     [
-      'a loop',
-      statement({ kind: 'while', test: yes, invariants: [], decreases: one, inferred: {}, body: [], loc }),
-      'Loops in methods are unsupported',
-    ],
-    [
       'null in a function',
       [fn({ params: [], heap: undefined, body: local({ kind: 'null', loc })[0]!.body })],
       'Expected a method',
@@ -758,7 +753,6 @@ test('a parameter that is there does not take its default', async () => {
 test.each([
   ['an invariant', 'return this;', '@invariant this.x >= 0', 'Class invariants are unsupported here'],
   ['a loop', 'for (let i = 0; i < 3; i++) this.x = 1; return this;', '', 'Expected a loop with an invariant'],
-  ['an array', 'const xs = [a.x]; return this;', '', 'unsupported in a method that uses objects'],
   [
     'a field in a callback',
     'const xs = [1]; if (xs.every((x) => a.x < x)) this.x = 1; return this;',
@@ -772,4 +766,286 @@ test.each([
 ])('%s stays unsupported', async (_, body, tag, message) => {
   const source = (tag ? `/** ${tag} */\n` : '') + point('@ensures result === this', body);
   await expect(check(source, 'Point.change')).rejects.toThrow(message);
+});
+
+const counter = (
+  contract: string,
+  body: string,
+  members = '',
+) => `import { decreases, invariant } from '@rattlescript/core';
+class Counter {
+  constructor() {
+    /** @type {int} */
+    this.n = 0;
+    /** @type {uint8} */
+    this.byte = 0;
+    this.x = 0;
+    this.cells = [0, 0];
+    /** @type {Counter} */
+    this.next = this;
+    /** @type {Counter|null} */
+    this.link = null;
+  }
+  /**
+   * @param {int} by
+   * @return {void}
+   */
+  add(by) {
+    this.n += by;
+  }
+  /** @return {void} */
+  indirect() {
+    this.add(1);
+  }
+  /** @return {void} */
+  unlink() {
+    this.next = this.link;
+  }
+  /**
+   * @param {int} k
+   * @return {boolean}
+   */
+  fill(k) {
+    for (let i = 0; i < k; i++) {
+      invariant(0 <= i && (i === 0 || this.n === 5));
+      this.n = 5;
+      if (this.link === null) return true;
+    }
+    return false;
+  }
+  ${members}
+  /**
+   * @param {Counter} o
+   * @param {int} k
+   * @param {number} v
+   * @return {Counter}
+   * @requires 0 <= k && k <= 100 && 0 <= this.n && this.n <= 100
+   * ${contract.split('\n').join('\n   * ')}
+   */
+  run(o, k, v) {
+    ${body}
+  }
+}`;
+/** Runs the statements k times. The invariant follows the bounds of i. */
+const times = (rule: string, body: string) =>
+  `for (let i = 0; i < k; i++) { invariant(0 <= i && i <= k${rule && ' && ' + rule}); ${body} }`;
+const start = 'const s = this.n;';
+
+describe('a loop that writes fields', () => {
+  test.each([
+    [
+      'an invariant over a field',
+      '@ensures this.n === old(this.n) + 2 * k',
+      `${start} ${times('this.n === s + 2 * i', 'this.n += 2;')} return this;`,
+    ],
+    [
+      'a field that the loop does not write',
+      '@ensures Object.is(o.x, old(o.x)) && this.n === 0',
+      `this.n = 0; ${times('this.n === 0', 'o.n = 0; this.n = 0;')} return this;`,
+    ],
+    [
+      'another object',
+      '@requires o !== this\n@ensures o.n === old(o.n)',
+      `const s = o.n; ${times('o.n === s', 'this.n = i;')} return this;`,
+    ],
+    [
+      'a field in the test and the measure',
+      '@ensures this.n === 0',
+      'while (this.n > 0) { invariant(this.n >= 0); decreases(this.n); this.n -= 1; } return this;',
+    ],
+    [
+      'a called method',
+      '@ensures this.n === old(this.n) + k',
+      `${start} ${times('this.n === s + i', 'this.indirect();')} return this;`,
+    ],
+    ['a loop in a called method', '@requires k > 0\n@ensures this.n === 5', 'this.fill(k); return this;'],
+    [
+      'an early return and a break',
+      '@requires o !== this\n@ensures this.n === (result === o ? 1 : 2) || this.n === 3',
+      `this.n = 3; ${times('this.n === 3', 'if (i === 4) { this.n = 1; return o; } if (i > v) { this.n = 2; break; }')} return this;`,
+    ],
+    [
+      'nested loops and continue',
+      '@ensures 0 <= this.n && this.n <= 3 * k',
+      `this.n = 0; ${times('0 <= this.n && this.n <= 3 * i', 'if (i === 2) continue; for (let j = 0; j < 3; j++) { invariant(0 <= j && j <= 3 && 0 <= this.n && this.n <= 3 * i + j); this.n += 1; }')} return this;`,
+    ],
+    ['the type of a forgotten field', '@ensures this.byte <= 255', `${times('', 'o.byte = 7;')} return this;`],
+    [
+      'a forgotten reference that cannot be null',
+      '@ensures this.next !== null',
+      `${times('', 'if (this.link !== null) this.next = this.link;')} this.next.x = 1; return this;`,
+    ],
+    [
+      'a local that moves to another object',
+      '@ensures result !== null',
+      `let c = this; ${times('c !== null', 'if (c.link !== null) c = c.link; c.x = 1;')} return c;`,
+    ],
+    [
+      'NaN',
+      '@ensures Object.is(this.x, v)',
+      `this.x = v; ${times('Object.is(this.x, v)', 'this.x = v;')} return this;`,
+    ],
+    [
+      'an array element',
+      '@requires this.cells.length === 2\n@ensures Object.is(this.cells[0], old(this.cells[0]))',
+      `${times('', 'this.cells[1] = v;')} return this;`,
+    ],
+  ])('verifies %s', async (_, contract, body) => {
+    expect(await check(counter(contract, body), 'Counter.run')).toBeUndefined();
+  });
+
+  const post = 'Postcondition failed';
+  const kept = 'Loop invariant not preserved';
+  const unchanged = '@ensures this.n === old(this.n)';
+  test.each([
+    ['a stale value', unchanged, times('', 'this.n = 7;'), post],
+    ['a write through another name', unchanged, times('', 'const p = o; p.n = 7;'), post],
+    ['a write to a possible alias', '@ensures o.n === old(o.n)', times('', 'this.n = 7;'), post],
+    ['an invariant that an alias breaks', '@ensures true', `const s = o.n; ${times('o.n === s', 'this.n = 7;')}`, kept],
+    ['a write in a called method', unchanged, times('0 <= this.n && this.n <= 100 + i', 'this.indirect();'), post],
+    ['a write in a loop of a called method', unchanged, 'this.fill(k);', post],
+    [
+      'a write in a nested loop',
+      unchanged,
+      times('', 'for (let j = 0; j < 2; j++) { invariant(0 <= j && j <= 2); this.n = 7; }'),
+      post,
+    ],
+    [
+      'an array element',
+      '@requires this.cells.length === 2\n@ensures Object.is(this.cells[1], old(this.cells[1]))',
+      times('', 'this.cells[1] = v;'),
+      post,
+    ],
+    ['no iteration', '@ensures this.n === 7', times('', 'this.n = 7;'), post],
+    [
+      'a break',
+      '@ensures this.n === 0',
+      `this.n = 0; ${times('this.n === 0', 'if (i > 2) { this.n = 7; break; }')}`,
+      post,
+    ],
+    [
+      'an early return',
+      '@ensures this.n === 0',
+      `this.n = 0; ${times('this.n === 0', 'if (i > 2) { this.n = 7; return o; }')}`,
+      post,
+    ],
+    ['NaN', '@ensures this.x === v', `this.x = v; ${times('Object.is(this.x, v)', 'this.x = v;')}`, post],
+    [
+      'a false start',
+      '@ensures true',
+      `this.n = 1; ${times('this.n === 0', 'this.n = 0;')}`,
+      'Loop invariant failed on entry',
+    ],
+    ['a wrong step', '@ensures true', `this.n = 0; ${times('this.n === 0', 'this.n = i;')}`, kept],
+    [
+      'a wrong step before continue',
+      '@ensures true',
+      `this.n = 0; ${times('this.n === 0', 'if (i > 2) { this.n = 7; continue; }')}`,
+      kept + ' at continue',
+    ],
+    [
+      'a measure that an alias changes',
+      '@ensures true',
+      'while (this.n > 0) { invariant(this.n >= 0); decreases(this.n); this.n -= 1; o.n = 7; }',
+      'Loop measure did not strictly decrease',
+    ],
+    [
+      'a write outside the numeric type',
+      '@ensures true',
+      times('', 'this.byte = i + 200;'),
+      'Type invariant failed: uint8',
+    ],
+    [
+      'a null reference',
+      '@ensures true',
+      `this.link = this; ${times('', 'this.link = null;')} this.link.x = 1;`,
+      'The object can be null',
+    ],
+    ['a null reference in an invariant', '@ensures true', times('this.link.n >= 0', ''), 'The object can be null'],
+    [
+      'a local that becomes null',
+      '@ensures true',
+      `let c = this; ${times('', 'c = c.link;')}`,
+      'The object can be null',
+    ],
+    // Without these checks, a forgotten field would hold a value that its type excludes.
+    ['null in a field of another type', '@ensures true', times('', 'this.next = this.link;'), 'The value can be null'],
+    [
+      'such a write before the loop',
+      '@ensures true',
+      `this.next = this.link; ${times('', 'this.next = this;')}`,
+      'The value can be null',
+    ],
+    ['such a write in a called method', '@ensures true', times('', 'this.unlink();'), 'The value can be null'],
+  ])('rejects %s', async (_, contract, body, message) => {
+    const failure = await check(counter(contract, body + ' return this;'), 'Counter.run');
+    expect(failure).toMatchObject({ message });
+  });
+
+  test('a counterexample has the fields at the start of the iteration', async () => {
+    const source = counter('@ensures true', `this.n = 0; ${times('this.n <= 2', 'this.n += 1;')} return this;`);
+    const failure = await check(source, 'Counter.run');
+    expect(failure).toMatchObject({ message: kept, counterexample: { 'this.n (iteration start)': '2' } });
+  });
+
+  test('old has no value in a loop annotation', async () => {
+    // The annotation runs, and nothing declares old there.
+    const source = counter('@ensures true', `${times('old(this.n) === 0', '')} return this;`);
+    await expect(check(source, 'Counter.run')).rejects.toThrow('Only direct calls to verified functions');
+  });
+});
+
+describe('arrays and collections in a method that uses objects', () => {
+  const source = (type: string, contract: string, body: string, returns = 'void') =>
+    counter(
+      '@ensures true',
+      'return this;',
+      `/**
+   * @param {${type}} xs
+   * @return {${returns}}
+   * ${contract.split('\n').join('\n   * ')}
+   */
+  read(xs) {
+    ${body}
+  }`,
+    );
+  const ints = 'readonly int[]';
+  test.each([
+    [
+      'for...of',
+      source(
+        ints,
+        '@ensures this.n === xs.length',
+        'this.n = 0; for (const [i, x] of xs.entries()) { invariant(this.n === i); this.n += 1; }',
+      ),
+      source(ints, '@ensures this.n === 0', 'this.n = 0; for (const x of xs) { invariant(this.n >= 0); this.n = 1; }'),
+    ],
+    [
+      'an array result with fields',
+      source(ints, '@ensures result.length === 1 && this.n === 4', 'this.n = 4; return [this.n];', ints),
+      source(ints, '@ensures this.n === old(this.n)', 'this.n = 4; return [this.n];', ints),
+    ],
+    [
+      'a Set',
+      source(
+        'int',
+        '@ensures this.n === 1',
+        '/** @type {Set<int>} */\nconst s = new Set(); s.add(xs); this.n = s.size;',
+      ),
+      source(
+        'int',
+        '@ensures this.n === 0',
+        '/** @type {Set<int>} */\nconst s = new Set(); s.add(xs); this.n = s.size;',
+      ),
+    ],
+  ])('checks %s', async (_, right, wrong) => {
+    expect(await check(right, 'Counter.read')).toBeUndefined();
+    expect(await check(wrong, 'Counter.read')).toMatchObject({ message: 'Postcondition failed' });
+  });
+
+  test('a write to an array element can change a readonly array', async () => {
+    const contract = '@requires xs.length === 1\n@requires this.cells.length === 1\n@ensures Object.is(result, 0)';
+    const aliased = source('readonly number[]', contract, 'this.cells[0] = 9; return xs[0];', 'number');
+    await expect(check(aliased, 'Counter.read')).rejects.toThrow('in a method with a readonly array');
+  });
 });

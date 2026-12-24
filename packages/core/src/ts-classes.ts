@@ -89,7 +89,12 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
       const bindings = s.importClause?.namedBindings;
       if (s.importClause?.name) declare(s.importClause.name);
       if (bindings && ts.isNamespaceImport(bindings)) declare(bindings.name);
-      else for (const e of bindings?.elements ?? []) if (!core || e.propertyName) declare(e.name);
+      else
+        for (const e of bindings?.elements ?? [])
+          if (!core || e.propertyName) declare(e.name);
+          // The annotations of a loop are calls in the body of a method.
+          else if (['invariant', 'decreases'].includes(e.name.text))
+            text += 'import { ' + e.name.text + " } from '@rattlescript/core';\n";
     } else if (
       (ts.isClassDeclaration(s) && s.name && !kept.has(s.name.text)) ||
       ts.isInterfaceDeclaration(s) ||

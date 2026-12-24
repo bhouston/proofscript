@@ -41,7 +41,7 @@ export class Heap {
     private readonly params: number,
   ) {
     this.null = this.reference('null');
-    for (const field of fields) this.entry.set(field.name, this.initial(field));
+    for (const field of fields) this.entry.set(field.name, this.arbitrary(field));
   }
 
   private reference(name: string): ObjectTerm {
@@ -51,13 +51,9 @@ export class Heap {
   /** An object that is there at entry. Any two of these can be the same object. */
   object(name: string, nullable = false): ObjectTerm {
     const value = this.reference('object' + ++this.count);
-    this.introduce(name, value, nullable);
-    return value;
-  }
-
-  private introduce(name: string, value: ObjectTerm, nullable: boolean) {
     this.objects.push({ name, value });
     if (!nullable) this.host.assume(this.isNull(value).not());
+    return value;
   }
 
   private id({ z }: ObjectTerm) {
@@ -100,7 +96,12 @@ export class Heap {
     return object.z.eq(this.null.z);
   }
 
-  private initial(field: HeapField): FieldMap {
+  /**
+   * A map that can have any value of the declared type in each object. It is the map at entry, or with `shown`
+   * the one at the start of an iteration, which needs a check of that type at every write. `shown` gets the
+   * scalar values that are read from the objects in {@link objects}.
+   */
+  arbitrary(field: HeapField, shown?: [string, Term][]): FieldMap {
     const { host } = this;
     const seen: { object: ObjectTerm; value: Term }[] = [];
     const read = (object: ObjectTerm) => {
@@ -111,14 +112,22 @@ export class Heap {
       const value =
         field.sort === 'object'
           ? this.reference('object' + ++this.count)
-          : host.symbol(field.sort, owner ? 'p' + (this.params + this.inputs.length) : 'unnamed' + this.count++);
+          : host.symbol(
+              field.sort,
+              owner && !shown ? 'p' + (this.params + this.inputs.length) : 'unnamed' + this.count++,
+            );
       // One object has one value for each field.
       for (const other of seen)
         if (!this.always.includes(this.pair(other.object, object)))
           host.assume(other.object.z.eq(object.z).implies(host.same(other.value, value)));
       seen.push({ object, value });
-      if (value.sort === 'object') this.introduce(name, value, !!field.nullable);
-      else if (owner) this.inputs.push({ name, value });
+      if (value.sort === 'object') {
+        if (!shown) this.objects.push({ name, value });
+        if (!field.nullable) host.assume(this.isNull(value).not());
+      } else if (owner) {
+        if (shown) shown.push([name + ' (iteration start)', value]);
+        else this.inputs.push({ name, value });
+      }
       const domain = host.domain(field, value);
       if (domain) host.assume(domain);
       return value;
