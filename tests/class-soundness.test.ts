@@ -1673,7 +1673,7 @@ export class C {
     return this.e;
   }
 }`,
-    message: 'Expected a scalar expression',
+    message: 'Cannot compare a value whose type may name a number by identity',
   },
   {
     name: 'js brace',
@@ -4853,6 +4853,36 @@ test.each([
   expect((await verify([file], { compilerOptions: dom })).verified).toEqual(['Range.put']);
   writeFileSync(file, source('this.end = n; return 0;'));
   expect((await verify([file], { compilerOptions: dom })).verified).toEqual([]);
+});
+
+test.each([
+  ['/** @typedef {number} Num */', 'Num', 'k === k', false],
+  ['/** @typedef {number} Num */', 'Num', '!(k !== k)', false],
+  ['/** @typedef {number} Num */', 'Num | B', 'k === k', false],
+  ['/** @typedef {number | undefined} Num */', 'Num', 'k === k', false],
+  ['/** @typedef {number} A */\n/** @typedef {A} Num */', 'Num', 'k === k', false],
+  ["/** @typedef {import('./x.js').Num} Num */", 'Num', 'k === k', false],
+  ['', 'Number', 'k === k', false],
+  ['', 'B', 'k === k', true],
+  ['', 'B | C', 'k === k', true],
+])('compares by identity only what is no number: %s %s %s', async (alias, type, result, valid) => {
+  const file = join(directory, 'identity.js');
+  writeFileSync(
+    file,
+    `${alias}
+export class B {
+  constructor() { this.n = 0; }
+}
+export class C {
+  constructor() { this.n = 0; }
+  /** @param {${type}} k
+   * @returns {boolean}
+   * @ensures result */
+  same(k) { this.n = 1; return ${result}; }
+}`,
+  );
+  for (const isolated of [true, false])
+    expect((await verify([file], { isolated })).verified).toEqual(valid ? ['C.same'] : []);
 });
 
 test('does not give a class the fields of a library type with the same name', async () => {

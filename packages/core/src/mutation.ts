@@ -586,6 +586,10 @@ export function mutationSource(
         return '(' + a.id + ' ' + op + ' ' + b.id + ')';
       }
       if (typeof a !== 'string' && typeof b !== 'string' && (op === '===' || op === '!==')) {
+        // NaN is not equal to itself, unlike an object.
+        for (const { type, union } of [a, b])
+          if ((union ?? [type]).some((ref) => ref && methods.mayBeNumber(ref)))
+            throw new Error('Cannot compare a value whose type may name a number by identity');
         if (a.root === b.root) return op === '===' ? 'true' : 'false';
         if (scratch.owns(a.root) || scratch.owns(b.root)) return op === '===' ? 'false' : 'true';
         comparesIdentity = true;
