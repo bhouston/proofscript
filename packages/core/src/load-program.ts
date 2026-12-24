@@ -399,7 +399,9 @@ export function loadProgram(paths: string[], config: Options, request: LoadReque
   const ambient = inputs.filter((path) => declarationFile.test(path));
   const diagnostics: Diagnostic[] = [];
   const { files, native } = nativeSources(roots, diagnostics);
-  const options = checkerOptions(config.compilerOptions, config.isolated);
+  // A projection holds only checked functions, so project types must not stand
+  // in for the imports and local types that it leaves out.
+  const options = checkerOptions(config.isolated ? {} : config.compilerOptions);
   const packs = selectPacks(ambient, config);
   diagnostics.push(...packs.diagnostics);
   const { program, calls, packSources, annotations, ...rewritten } = rewriteProgram(

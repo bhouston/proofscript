@@ -60,12 +60,10 @@ const honoured = [
 ];
 
 /** The options of one checker run. A proof relies on every fixed option. */
-export function checkerOptions(project: ts.CompilerOptions = {}, isolated = false): ts.CompilerOptions {
-  // An isolated projection holds only checked functions, so project types must
-  // not stand in for the imports and local types that it leaves out.
-  const chosen = isolated
-    ? {}
-    : Object.fromEntries(honoured.flatMap((key) => (project[key] === undefined ? [] : [[key, project[key]]])));
+export function checkerOptions(project: ts.CompilerOptions = {}): ts.CompilerOptions {
+  const chosen = Object.fromEntries(
+    honoured.flatMap((key) => (project[key] === undefined ? [] : [[key, project[key]]])),
+  );
   return {
     // A tsconfig.json that omits an option gets the default of tsc.
     ...(chosen.configFilePath ? {} : defaults),

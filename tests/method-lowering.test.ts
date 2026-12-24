@@ -11,7 +11,7 @@ import { lowerMethod } from '../packages/core/src/method-lowering.js';
 import { MethodSources } from '../packages/core/src/method-source.js';
 import { checkerOptions, resolveImports } from '../packages/core/src/project.js';
 
-const options = checkerOptions({}, true);
+const options = checkerOptions();
 const host = ts.createCompilerHost(options, true);
 resolveImports(host, options, new Map());
 const read = (path: string) => host.getSourceFile(path, ts.ScriptTarget.ES2022);
