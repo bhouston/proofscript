@@ -7,6 +7,7 @@ import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import type { MethodSources } from './method-source.js';
 import { classInvariants } from './methods.js';
+import { sequenceRelations } from './lower-sequences.js';
 import { constArrow } from './module-scope.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
@@ -15,7 +16,17 @@ const markers = new Set(['requires', 'ensures', 'decreases']);
 /** In the order of their calls in the body. */
 const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
 const quantifiers = ['forall', 'exists'];
-const operations = [...quantifiers, 'uintRange', 'noNaN', 'someAtLeast', 'firstMinimum', 'firstMaximum'];
+const operations = [
+  ...quantifiers,
+  'uintRange',
+  'noNaN',
+  'someAtLeast',
+  'firstMinimum',
+  'firstMaximum',
+  'validCapacity',
+  'writableRanges',
+  'boundedSequence',
+];
 const prefix = '__rattlescript_js_';
 /** The method that {@link methodContracts} adds to the end of a class for its invariants. */
 export const invariantMethod = prefix + 'invariants';
@@ -24,7 +35,12 @@ interface Contracted {
   node: ts.Node;
   name: string;
   /** Absent for a class, whose invariants go into a method of their own. */
-  fn?: ts.FunctionDeclaration | ts.ArrowFunction | ts.MethodDeclaration | ts.AccessorDeclaration;
+  fn?:
+    | ts.FunctionDeclaration
+    | ts.ArrowFunction
+    | ts.MethodDeclaration
+    | ts.AccessorDeclaration
+    | ts.ConstructorDeclaration;
 }
 /** The names that inserted contract calls use. A module's own `forall` or `exists` wins. */
 export const contractImports = (bound: (name: string) => boolean) =>
@@ -267,8 +283,8 @@ export function methodContracts(source: ts.SourceFile) {
       return [{ node: statement, name: statement.name.text, fn: statement }];
     if (!ts.isClassDeclaration(statement)) return [];
     const members = statement.members.flatMap((node): Contracted[] =>
-      (ts.isMethodDeclaration(node) || ts.isAccessor(node)) && node.body
-        ? [{ node, name: node.name.getText(), fn: node }]
+      (ts.isMethodDeclaration(node) || ts.isAccessor(node) || ts.isConstructorDeclaration(node)) && node.body
+        ? [{ node, name: node.name?.getText() ?? 'constructor', fn: node }]
         : [],
     );
     return [...members, { node: statement, name: '' }];
@@ -276,7 +292,10 @@ export function methodContracts(source: ts.SourceFile) {
   const inserted = insertClauses(source.fileName, source.text, functions);
   // Only a function has a malformed clause.
   if (inserted.malformed) throw new Error('Malformed contract');
-  const imports = contractImports((name) => source.statements.some((s) => declaredNames(s).has(name)));
+  const bound = (name: string) => source.statements.some((s) => declaredNames(s).has(name));
+  // Only the verifier knows the state at entry, so these are no exports.
+  const relations = sequenceRelations.filter((name) => !bound(name)).map((name) => name + ', ');
+  const imports = relations.join('') + contractImports(bound);
   const text =
     inserted.text + '\nimport { snapshot as ' + prefix + 'snapshot, ' + imports + " } from '@rattlescript/core';\n";
   return { text, origin: inserted.origin };

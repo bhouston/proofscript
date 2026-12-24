@@ -344,6 +344,8 @@ interface Live {
   /** The class of its invariants. */
   type: string;
   nullable?: boolean;
+  /** Where it was made, if it was not there at entry. */
+  path?: Bool;
 }
 
 // Analyze one function at a time. A path formula records exactly when a
@@ -396,8 +398,10 @@ class Execution {
   /** The objects that exist at entry, for a method. */
   private heap?: Heap;
   private invariants: NonNullable<Fn['invariants']> = [];
-  /** The objects at entry whose class has invariants, in the order that the method reaches them. */
+  /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
+  /** The objects whose constructor runs now. Their invariants need not hold yet. */
+  private readonly unfinished: Term[] = [];
 
   constructor(
     private ctx: Context,
@@ -430,7 +434,7 @@ class Execution {
           if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
           return facts.length ? this.ctx.And(...facts) : undefined;
         },
-        // No object is made while a method runs, so each one that it reaches satisfied its invariants at entry.
+        // Every object that is there at entry satisfied its invariants then.
         entered: (object, { class: type, nullable }) => {
           if (!type) return;
           this.live.push({ object, type, nullable });
@@ -459,10 +463,13 @@ class Execution {
   }
 
   /** Oblige the fields in `env` to satisfy the invariants of an object, and return where they do. */
-  private maintain({ object, type, nullable }: Live, env: Env, path: Bool, loc: Location, at: 'call' | 'exit') {
+  private maintain(live: Live, env: Env, path: Bool, loc: Location, at: 'call' | 'created' | 'exit') {
+    const { object, type, nullable } = live;
+    if (this.unfinished.some(({ z }) => object.z.eqIdentity(z))) return path;
     const fields = new Map(this.heap!.fields.map(({ name }) => [name, env.get('.' + name) as FieldMap]));
     // They hold at entry, and nothing that they read was written since.
     if (
+      at !== 'created' &&
       this.invariants.every(
         ({ class: owner, expr }) =>
           owner !== type || fieldsRead(expr).every((name) => fields.get(name) === this.heap!.entry.get(name)),
@@ -473,7 +480,10 @@ class Execution {
     for (const { test, path: before } of this.invariantsOf(object, type, fields, there)) {
       this.queries.push({
         loc,
-        message: `Precondition failed calling ${type} invariant at ${at}`,
+        message:
+          at === 'created'
+            ? `The constructor of ${type} does not establish the class invariant`
+            : `Precondition failed calling ${type} invariant at ${at}`,
         formula: before.and(test.not()),
       });
       path = path.and(this.ctx.Or(there.not(), test));
@@ -507,6 +517,11 @@ class Execution {
       seen.add(name);
       yield* this.running(this.functions.find((fn) => fn.name === name)?.body ?? [], seen);
     }
+  }
+
+  /** Oblige something never to happen on this path. */
+  private refuse(where: Bool | undefined, message: string, loc: Location, path: Bool) {
+    if (where) this.queries.push({ loc, message, formula: path.and(where) });
   }
 
   /** Evaluate where the pairs are distinct. */
@@ -972,10 +987,17 @@ class Execution {
       case 'null':
         if (!this.heap) throw new Unsupported(loc, 'Expected a method');
         return this.heap.null;
+      case 'new':
+        if (!this.heap) throw new Unsupported(loc, 'Expected a method');
+        // ponytail: after a loop nothing would say which fields an object of an earlier iteration has.
+        if (this.jumps.length) throw new Unsupported(loc, 'A new object in a loop is unsupported');
+        return this.heap.make();
       case 'field': {
         const object = this.object(e.object, env, path);
         const map = e.entry ? this.heap!.entry.get(e.field) : (env.get('.' + e.field) as FieldMap | undefined);
         if (!map) throw new Unsupported(loc, 'Unknown field ' + e.field);
+        const when = e.entry ? ' at entry' : ' here';
+        this.refuse(this.heap!.unset(map, object), `The field ${e.field} can have no value` + when, loc, path);
         return map.read(object);
       }
       case 'length':
@@ -1429,6 +1451,16 @@ class Execution {
         );
         return result.sort === 'string' && e.method === 'replace' ? this.concat(result.z, path) : result;
       }
+      case 'sequence': {
+        const args = e.args.map((x) => evaluate(x).z);
+        const apply = this.ctx.Function.declare(
+          '#' + e.op,
+          ...args.map((arg) => arg.sort),
+          // oxlint-disable-next-line unicorn/no-array-sort
+          this.ctx.Int.sort(),
+        );
+        return { sort: 'bigint', z: apply.call(...args) as Arith };
+      }
       case 'external': {
         const result = this.external(e, env, path);
         if (!result) throw new Unsupported(loc, 'Expected a non-void external method');
@@ -1606,7 +1638,7 @@ class Execution {
       if (!written.has(field.name)) continue;
       // Its values are not inputs, so a model can be unreachable.
       this.fresh++;
-      env.set('.' + field.name, this.heap!.arbitrary(field, start));
+      env.set('.' + field.name, this.heap!.arbitrary(field, start, env.get('.' + field.name) as FieldMap));
     }
     for (const name of modified) {
       const old = env.get(name);
@@ -1737,6 +1769,9 @@ class Execution {
         const value = this.expr(stmt.value, env, path);
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
+        this.refuse(this.heap!.isGlobal(object, true), 'Cannot mutate a @fixed object', stmt.loc, path);
+        if (value.sort === 'object')
+          this.refuse(this.heap!.isGlobal(value), 'Cannot store a scratch object in a field', stmt.value.loc, path);
         const field = this.heap!.fields.find(({ name }) => name === stmt.field);
         if (map?.sort !== 'field' || value.sort !== this.termSort(field!.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
@@ -1928,6 +1963,7 @@ class Execution {
         throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
+    for (const { name, value } of this.heap?.globals ?? []) env.set(name, value);
     for (const field of this.heap?.fields ?? []) {
       const key = '.' + field.name;
       env.set(key, caller?.get(key) ?? this.heap!.entry.get(field.name)!);
@@ -1938,10 +1974,12 @@ class Execution {
     const satisfiable = () =>
       this.queries.push({ loc, message: 'Unsatisfiable preconditions', formula: feasible, expectSat: true });
     if (!call && (fn.requires.length || assumed)) satisfiable();
-    // The receiver and the arguments of a method that is called.
-    const passed = fn.expanded
-      ? fn.params.flatMap(({ class: type }, i) => (type ? [{ object: args[i] as ObjectTerm, type }] : []))
-      : [];
+    // The receiver and the arguments of a method that is called, and the object of a constructor.
+    const passed = fn.params.flatMap(({ class: type }, i) =>
+      type && (fn.expanded || (fn.constructs && !i)) ? [{ object: args[i] as ObjectTerm, type }] : [],
+    );
+    const made = fn.constructs ? (args[0] as ObjectTerm) : undefined;
+    if (made) this.unfinished.push(made);
     for (const object of passed) path = this.maintain(object, env, path, loc, 'call');
     // Nothing is proved about an expanded function on its own, so each call must run its body.
     if (fn.expanded && previous)
@@ -2092,16 +2130,29 @@ class Execution {
       }
     }
     if (!call) {
+      for (const exit of exits)
+        if (exit.result.sort === 'object')
+          this.refuse(this.heap!.isGlobal(exit.result), 'Cannot return a scratch object', loc, exit.path);
       // An invariant can lead to more objects.
       for (const object of this.live)
         for (const exit of exits)
           this.within(exit.apart, () =>
-            this.maintain(object, exit.state!, exit.path, fn.ensures.at(-1)!.expr.loc, 'exit'),
+            this.maintain(
+              object,
+              exit.state!,
+              object.path ? exit.path.and(object.path) : exit.path,
+              fn.ensures.at(-1)?.expr.loc ?? loc,
+              'exit',
+            ),
           );
       // The invariants of an object that the body reaches are preconditions too.
       if (this.live.length > assumed) satisfiable();
     }
-    for (const object of passed) path = this.maintain(object, caller!, path, loc, 'exit');
+    if (made) this.unfinished.pop();
+    for (const live of passed) {
+      path = this.maintain(live, caller!, path, loc, live.object === made ? 'created' : 'exit');
+      if (live.object === made) this.live.push({ ...live, path });
+    }
     if (!call && fn.growthObligation) {
       const input = args[0];
       if (input?.sort !== 'bigint' || result.sort !== 'bigint')
@@ -2149,10 +2200,15 @@ class Execution {
       path = path.and(domain);
     };
     if (fn.heap) this.heap = this.createHeap(fn.heap, fn.params.length);
+    for (const { name, fields } of fn.globals ?? [])
+      this.heap!.global(
+        name,
+        fields.map(([field, value]) => [field, this.expr(value, new Map(), path)]),
+      );
     this.invariants = fn.invariants ?? [];
     const args = fn.params.map(({ name, sort, range, class: type }, i): Term | Coll => {
       const symbol = 'p' + i;
-      if (sort === 'object' && this.heap) return this.heap.object(name, type);
+      if (sort === 'object' && this.heap) return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type);
       if (isCollection(sort)) {
         const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
         path = path.and(facts);
@@ -2187,7 +2243,8 @@ class Execution {
       if (term.sort === 'string') narrow(lengthBound(term));
       return term;
     });
-    this.invoke(fn, args, path);
+    // The new object is proved against the fields that the constructor leaves, as at a call.
+    this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
     const { heap, queries, refuted, arrays, inputs, reads, folds, hasExpensiveMath, unitTests } = this;
     return {
       fn,

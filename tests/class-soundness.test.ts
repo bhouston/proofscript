@@ -90,7 +90,23 @@ const literalOne = '{ v: 1, get() { return 3; } }';
 const foreign = (value: string, type = 'One', name = 'One') =>
   `Expected ${type}, but ${value} is not or does not hold an instance of ${name}. Use an instance of ${name} or of a subclass`;
 
-const falseClaims: (Case & { message: string })[] = [
+/** Only a constructor in `verified` keeps its claim. */
+const falseClaims: (Case & { message: string; verified?: string[] })[] = [
+  ...[true, false].map((isolated) => ({
+    name: 'this.constructor in a class with a derived class' + (isolated ? ', isolated' : ''),
+    isolated,
+    source: `export class P {
+  /** @param {number} x */
+  constructor(x = 0) { this.x = x; }
+  /** @returns {P}
+   * @ensures Object.is(result.x, this.x) */
+  clone() { return new this.constructor(this.x); }
+}
+export class Q extends P {
+  constructor() { super(9); }
+}`,
+    message: 'Cannot tell which class P.constructor is',
+  })),
   ...instances.map(([name, source, value = 'V', type]) => ({
     name: `object literal for an instance: ${name}`,
     isolated: true,
@@ -2134,6 +2150,7 @@ export class C {
     return this;
   }
 }`,
+    verified: ['C.constructor'],
     message: 'Precondition failed calling C invariant at exit',
   },
   {
@@ -4124,7 +4141,7 @@ export class Q {
 
 test.each(falseClaims)('does not verify: $name', async (item) => {
   const report = await check(item);
-  expect(report.verified).toEqual([]);
+  expect(report.verified).toEqual(item.verified ?? []);
   expect(report.diagnostics.map((d) => d.message)).toContain(item.message);
 });
 

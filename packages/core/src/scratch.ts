@@ -27,6 +27,11 @@ export class Scratch {
       )
         return;
     }
+    return this.declared(file, name, methods);
+  }
+
+  /** The object of a private constant that the statements of the file declare. */
+  declared(file: ts.SourceFile, name: string, methods: Methods) {
     const id = file.fileName + '#' + name;
     const cached = this.objects.get(id);
     if (cached) return cached;
@@ -92,13 +97,18 @@ export class Scratch {
       if (fixed) {
         value.arguments!.forEach((n, i) => {
           if (!ts.isNumericLiteral(n)) throw new Error('Expected literal @fixed arguments');
-          cells.set(fixed[i]!, n.getText());
+          cells.set(fixed[i]!, n.text);
         });
         this.fixed.add(root);
       }
       this.values.set(root, cells);
       return ref;
     }
+  }
+
+  /** The fields that nothing changes. */
+  fixedFields(root: string) {
+    return this.fixed.has(root) ? this.values.get(root)! : new Map<string, string>();
   }
 
   // Keep only snapshots created during this invocation. A field must be

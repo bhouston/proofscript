@@ -45,7 +45,7 @@ test.each([
   ['this.x=n[0];', 'Expected matrix storage'],
   ['this.x=(n=1);', 'Expected a pure expression'],
   ['this.x=new n();', 'Unresolved constructor dispatch'],
-  ['this.x=new Point();', 'Expected a simple numeric constructor'],
+  ['this.x=new Point();', 'Expected a class with one constructor and no base class: Point'],
   ['let n;', 'Expected a fresh temporary'],
   ['let x; if(n>0){this.x=n;}', 'Unsupported control flow across an uninitialized temporary or rejection gate'],
   ['if(n>0){return this;}else{this.x=n;}', 'Expected matching branch exits'],

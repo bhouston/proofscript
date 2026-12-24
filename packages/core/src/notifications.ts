@@ -15,13 +15,13 @@ export function notificationTag(tag: ts.JSDocTag) {
   return { name: name ?? grant![1], field: grant?.[2] };
 }
 
-function effect(method: ts.MethodDeclaration) {
+function effect(method: ts.Node) {
   const names = ts.getJSDocTags(method).map(notificationTag).filter(Boolean);
   if (names.length > 1) throw new Error('Expected just one notification contract');
   return names[0];
 }
 
-export function notification(method: ts.MethodDeclaration, callers: Set<ts.MethodDeclaration>, receiver: string) {
+export function notification(method: ts.MethodDeclaration, callers: Set<ts.Node>, receiver: string) {
   const spec = effect(method);
   if (!spec) return;
   const { name, field } = spec;

@@ -257,18 +257,14 @@ export function mutationSource(
           ? (env.get('this') as Reference).type
           : undefined;
     if (!type) throw new Error('Unresolved constructor dispatch');
-    const cls = methods.resolve(type, ts.isIdentifier(ctor));
-    const constructors = cls.members.filter(ts.isConstructorDeclaration);
-    const target = constructors[0];
+    const target = methods.creator(type, !ts.isIdentifier(ctor));
+    const cls = target.parent as ts.ClassDeclaration;
     if (
-      cls.heritageClauses ||
       cls.members.some(
         (m) =>
           ts.isPropertyDeclaration(m) ||
           (m.name && !ts.isIdentifier(m.name) && m.name.getText().replaceAll(' ', '') !== '[Symbol.iterator]'),
       ) ||
-      constructors.length !== 1 ||
-      !target?.body ||
       ts.getJSDocTags(target).some((t) => t.tagName.text === 'requires') ||
       /[$\\]/.test(target.getText())
     )
@@ -280,7 +276,7 @@ export function mutationSource(
     fresh.set(root, initialized);
     roots.add(root);
     for (const other of roots) if (other !== root) aliases.exclude(aliases.identity(root, other));
-    for (const stmt of target.body.statements) {
+    for (const stmt of target.body!.statements) {
       if (!ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression))
         throw new Error('Unsupported constructor statement');
       const { left, right, operatorToken } = stmt.expression;

@@ -266,7 +266,10 @@ async function checkGroup(
   const mode = numericMode(config);
   const lowered = lower(
     // Nothing is left of a file if each of its methods was lowered from the source itself.
-    sources.filter((source) => !parsedSource(source.fileName)?.methods?.length || source.statements.length),
+    sources.filter((source) => {
+      const { methods, problems } = parsedSource(source.fileName) ?? {};
+      return source.statements.length || !(methods?.length || problems?.length);
+    }),
     checker,
     libs,
     mode === 'float64',
@@ -299,7 +302,7 @@ async function checkGroup(
       .map(({ fn }) => fn);
     functions.push(...expanded);
   }
-  diagnostics.push(...lowered.diagnostics);
+  diagnostics.push(...lowered.diagnostics, ...files.flatMap((file) => parsedSource(file)?.problems ?? []));
   for (const type of lowered.unmodeled) unmodeled.add(type);
   if (lowered.diagnostics.length && (config.failFast || !functions.length)) return rejected();
   if (pass && usage)

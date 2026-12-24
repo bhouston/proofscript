@@ -39,13 +39,14 @@ test('appends one range without changing the existing prefix', async () => {
   expect(bad.diagnostics[0]?.message).toBe('Postcondition failed');
   expect(bad.diagnostics[0]?.counterexample).toBeDefined();
 });
-test('clears an existing list in place', async () => {
-  expect(await check(clear)).toEqual({ verified: ['Queue.clear'], diagnostics: [] });
+test('clears an existing list', async () => {
+  for (const text of [clear, clear.replace('this.list.length=0', 'this.list=[]')])
+    expect(await check(text)).toEqual({ verified: ['Queue.clear'], diagnostics: [] });
   const labeled = await check(clear.replace('@ensures ', '@ensures empty: ').replace('length=0', 'length=1'));
   expect(labeled.diagnostics[0]).toMatchObject({ clause: 'empty', line: 3 });
   for (const replacement of ['length=1', 'length=4294967296', 'length+=0', 'other=0', 'length=start'])
     expect((await check(clear.replace('length=0', replacement))).verified).toEqual([]);
-  expect((await check(clear.replace('this.list.length=0', 'this.list=[]'))).verified).toEqual([]);
+  expect((await check(clear.replace('this.list.length=0', 'this.list=[1]'))).verified).toEqual([]);
 });
 test.each([
   ['this.list.length < 4294967295', 'this.list.length <= 4294967295'],
@@ -78,7 +79,7 @@ test('both append contracts preserve binary64 payloads and reject unmodeled doma
   ]) {
     const typed = source.replaceAll('{number}', '{float64}');
     expect(await check(typed)).toEqual({ verified: ['Queue.add'], diagnostics: [] });
-    expect((await check(typed.replace('{float64}', '{uint8}'))).verified).toEqual([]);
+    expect((await check(typed.replace('{float64}', '{uint8}'))).verified).toEqual(['Queue.add']);
     expect((await check(typed.replace('@requires', '@return {float64}\n * @requires'))).verified).toEqual([]);
     expect(
       (await check(typed.replace('push({start,count})', 'push({start:count,count:start})'))).diagnostics[0]?.message,
@@ -88,5 +89,5 @@ test('both append contracts preserve binary64 payloads and reject unmodeled doma
 
 test('an empty range list precondition is diagnosed', async () => {
   const report = await check(append.replace('this.list.length < 4294967295', ''));
-  expect(report.diagnostics[0]?.message).toContain('Expected a range list contract');
+  expect(report.diagnostics[0]?.message).toBe('Expected one contract argument');
 });

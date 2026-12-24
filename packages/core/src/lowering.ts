@@ -96,6 +96,8 @@ export interface ObjectForms {
   /** Both return undefined for the forms that a function has too. */
   expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
+  /** The field initializers that run before the body of a constructor. */
+  initializers?(lowering: Lowering): Stmt[];
 }
 
 // Signatures are keyed by the name that functionNames gives each function.
@@ -105,7 +107,7 @@ export interface Signature {
   // Set for a function of a package. Its declaration has a contract and no code.
   trusted?: TrustedDeclaration;
   preconditions: number;
-  declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration;
+  declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration;
   /** Set for a method that is lowered from its class. */
   methods?: ObjectForms;
   fn: Fn;

@@ -17,7 +17,8 @@ type Sort = … | 'object'; // a reference or null
 
 type Expr = …
   | { kind: 'null' }
-  | { kind: 'field'; object: Expr; field: string; entry?: boolean }; // entry: inside old(...)
+  | { kind: 'field'; object: Expr; field: string; entry?: boolean } // entry: inside old(...)
+  | { kind: 'sequence'; op: string; args: Expr[] }; // the contents of an array of records after an operation
 
 type Stmt = …
   | { kind: 'write'; object: Expr; field: string; value: Expr };
@@ -40,12 +41,11 @@ interface Fn {
 
 A method is an `Fn` whose first parameter is `this`. A call of a method is an ordinary `call` with the receiver as the first argument. `===` and `!==` compare references through the existing `binary` kind.
 
-These are needed later and do not exist yet:
+`new C(…)` is a `call` of the constructor too. Its first argument is `{ kind: 'new' }`, a new object without fields, and the `Fn` of the constructor has `constructs` and returns that object.
+
+This is needed later and does not exist yet:
 
 ```ts
-type Expr = …
-  | { kind: 'new'; name: string; args: Expr[] }; // name is the Fn of the constructor
-
 interface Fn {
   …
   preserves?: { object: Expr; field: string }[]; // slots that no write may reach
@@ -78,7 +78,13 @@ The annotations and the test of a loop run, unlike the contract. They can read f
 
 **Null.** Reading or writing a field of a reference that can be `null` is a proof obligation at that access. If no field in use is nullable there is nothing to prove.
 
-**Fresh objects** (not implemented). `new C(…)` makes a constant that differs from `null`, from every parameter and from every reference read from an entry map, before or after the allocation, and from every other fresh object. The engine keeps the list, so most of these comparisons never reach the solver. The constructor then runs as an expanded callee with the fresh object as `this`. A field that the constructor leaves out must be rejected, not read from the entry map, because entry facts do not hold for a fresh object.
+**Fresh objects.** A reference is a word of 32 bits. The words of `null`, of every parameter and of every reference read from an entry map are below 2^31, whether they are read before or after the allocation, and the `k`th object that the method makes is 2^31 + `k`. So a fresh object differs from all of these and from every other fresh object, and the engine knows most of that without the solver. The constructor then runs as an expanded callee with the fresh object as `this`, after the initializers of the declared fields.
+
+A fresh object has no fields yet, and the entry maps say nothing about it. Each map also says where an object has no value in it, and each read has the obligation that this is not the case. This covers a field that a constructor leaves out or reads too early, an object that escapes from its constructor, and `old(…)` of an object that was not there at entry. A loop keeps the fields that an object had before it. An object made in a loop is rejected, because after the loop nothing would say which fields it has.
+
+**Private objects of the module.** A `@scratch` or `@fixed` constant is an object like a fresh one, but the method starts with it. `Fn.globals` lists these objects, and each is a variable in the method and its callees. An earlier call may have written its fields, so at entry it has none, and a read before a write is rejected like one of a fresh object. A `@fixed` object has the fields that its literals give in the entry maps.
+
+Such an object differs from every other one only while the tag holds. `scratch.ts` checks the text of the file for the constant leaving it, and the engine has three obligations: no write stores the object in a field, the method does not return it, and no write reaches a `@fixed` object. That callers have no reference to it, and that no called code outside the verified methods keeps one, stays an assumption of the tag.
 
 ## How the frontend finds methods and types
 
@@ -118,7 +124,8 @@ An operand of `?:`, `&&` or `||` runs in a state of its own, and the engine merg
 
 **Invariants.** Assume the invariant of a class the first time an entry object of that class is read, and prove it again at each return, for every object that the method read, its contract included. `Fn.invariants` has the clauses of every class in use, over a variable named `this`. A clause is evaluated where the clauses before it hold, and for a nullable field where the value is not `null`.
 
-- The assumption is always about the entry maps. No object is made while a method runs, so each object that it reaches was there at entry. Constructors and `new` stay with the rewriters.
+- The assumption is always about the entry maps. An object that the method makes gets no assumption. Its invariants are proved when its constructor returns, and again at each return of the method.
+- A constructor with a contract is checked as a method of its own, and outside isolated mode so is every constructor of a class with invariants. Its receiver is an object that is not there at entry, and the proof is the one that a call makes when the constructor returns. A constructor that cannot be lowered gets a diagnostic, and the methods of the class are still checked.
 - The aliases come from the same maps. A write through a parameter of another class breaks the invariant of an object that is the same one.
 - An object that only an invariant leads to is an entry object too, and its own invariant counts.
 - A check is skipped if every field that the invariant reads still has its entry map.
@@ -141,9 +148,11 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: permissions, `new`, string fields, nullable parameters and results, module-level constants, scratch objects, a default that names another parameter, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
+Direct lowering also rejects these, which the rewriters support in some form: permissions, string fields, nullable parameters and results, module-level constants without a tag, a default that names another parameter, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
 
 Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
+
+An array of records has no elements in the IR. [lower-sequences.ts](../../packages/core/src/lower-sequences.ts) gives such an array three fields: its `length`, an opaque value for its contents, and whether it is an ordinary dense array. An operation such as `push({ a, b })` is an uninterpreted function of the values and the contents before it. `appended` and `shifted` compare the contents with the same functions of the contents at entry, so they hold only if they hold for every meaning of the functions. A method can treat an array this way only if a precondition or an invariant declares it with `writableRanges` or `boundedSequence`. `this.items = []` makes a fresh object with the length 0 and stores it. No other expression can be the new value of an array field.
 
 ## Soundness assumptions
 
@@ -152,7 +161,7 @@ The first three are the same as for the current path.
 - Declared types hold for arguments and for every object reachable from them at entry. Callers outside the checked code must respect them.
 - Fields are ordinary data properties, and `Methods` finds the only possible target of each call.
 - No other code runs during the method.
-- Entry maps are total functions. A fact about an entry value can therefore be assumed on every path. The same holds for the maps that a loop makes. This is true only while no fresh object can reach an entry map.
+- Entry maps are total functions. A fact about an entry value can therefore be assumed on every path. The same holds for the maps that a loop makes. The values that an entry map gives for a fresh object mean nothing, so no read may use one.
 - A value read with the knowledge that two references differ is used only where they do. `Heap.within` is the single place that enters such a scope, and a mistake there could produce a false proof.
 - Maps are cached by the number of a Z3 term. Z3 reuses the number of a term that nobody holds, so the heap keeps every such term.
 
@@ -213,7 +222,7 @@ The same comparison on all contract methods of 18 files in `src/math`, with one 
 
 1. **This design**, with the decisions below.
 2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** The engine has the 32-bit operators, and direct lowering checks methods that use masks, also in a class with invariants.
-3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** `uintRange` is a condition that `lower-calls.ts` lowers, and as a precondition it makes a parameter an integer. `someAtLeast` and `noNaN` lower to quantifiers over the indices. `firstMinimum` and `firstMaximum` lower to a fold, for which the engine keeps the sequence of intermediate values. The other layouts store to array elements with a symbolic index or read them through fields.
+3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** `uintRange` is a condition that `lower-calls.ts` lowers, and as a precondition it makes a parameter an integer. `someAtLeast` and `noNaN` lower to quantifiers over the indices. `firstMinimum` and `firstMaximum` lower to a fold, for which the engine keeps the sequence of intermediate values. `writableRanges` and `boundedSequence` declare [arrays of records](#unsupported). The other layouts store to array elements with a symbolic index or read them through fields.
 4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: fresh objects, scratch objects, permissions, strings and nullable parameters.
 
 While both paths exist, `lowerMethod` either lowers a method completely or throws `Unsupported`, and only then does a rewriter get the method. `pnpm check:three` compares the verdicts on the Three.js files with a baseline.

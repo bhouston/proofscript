@@ -154,6 +154,9 @@ export type Expr = { loc: Location } & (
   | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
   | { kind: 'push'; name: string; values: Expr[] }
   | { kind: 'store'; name: string; index: Expr; value: Expr }
+  // A function of the contents of an array of records, such as the contents after a `shift`. The contents are the
+  // last argument. Only the fact that it is a function is known.
+  | { kind: 'sequence'; op: string; args: Expr[] }
   // Map and Set reads. `get` without a fallback obliges the key to be present,
   // as in `m.get(k)!`; with one it is `m.get(k) ?? fallback`.
   | { kind: 'size'; name: string }
@@ -164,6 +167,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'collection'; sort: CollectionSort }
   | { kind: 'update'; name: string; method: 'set' | 'add' | 'delete' | 'clear'; key?: Expr; value?: Expr }
   | { kind: 'null' }
+  // A new object without any field. Only the first argument of a call of a constructor is one.
+  | { kind: 'new' }
   // The value of a data field now, or at entry for a read inside old(...).
   | { kind: 'field'; object: Expr; field: string; entry?: boolean }
 );
@@ -181,10 +186,12 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'size':
     case 'collection':
     case 'null':
+    case 'new':
       return e;
     case 'external':
     case 'math':
     case 'string':
+    case 'sequence':
     case 'call':
       return { ...e, args: e.args.map((x) => f(x)) };
     case 'elements':
@@ -329,8 +336,12 @@ export interface Fn {
   heap?: HeapField[];
   // What every object of a class satisfies at entry, over a variable `this`. Shared like the heap.
   invariants?: { class: string; expr: Expr }[];
+  // The private objects of the module, by the variable that holds each one everywhere. They have only these fields.
+  globals?: { name: string; fields: [string, Expr][] }[];
   // A method that is only a callee. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
+  // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
+  constructs?: boolean;
   /** A call uses the body together with the guarantees, at any depth. */
   inline?: boolean;
   // Declared by a library. Calls assume its contract, and the empty body is never checked.
