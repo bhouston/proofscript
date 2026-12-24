@@ -15,7 +15,7 @@ import {
 } from './extensions.js';
 import { lower } from './frontend.js';
 import type { CheckedSignature } from './lowering.js';
-import { diagnostic, loadProgram, numericMode, type ClassInputs, type LoadedProgram } from './load-program.js';
+import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
 import { ignoredTag } from './jsdoc.js';
 import { guardExports } from './guards.js';
@@ -29,6 +29,7 @@ import { contractClass } from './methods.js';
 import { foreignInstance } from './class-types.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import { fileSuppression, uncheckedFile } from './untrusted.js';
+import { checkSettings, type Settings } from './settings.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
 import { functionNames, moduleSpecifier } from './module-scope.js';
@@ -119,8 +120,8 @@ function contractSummary(signature: CheckedSignature, parsed: Parsed | undefined
   };
 }
 
-function displayName(name: string, isolated: boolean) {
-  if (!isolated) return name;
+function displayName(name: string, { methodNames }: Settings) {
+  if (!methodNames) return name;
   const method = declaredName(name);
   return method.replaceAll('$', '.') + name.slice(method.length);
 }
@@ -244,7 +245,7 @@ async function checkGroup(
   loaded: LoadedProgram,
   names: ReturnType<typeof functionNames>,
   library: LibraryImports,
-  config: Options,
+  config: Settings,
   { tape, pass, review, evidence }: Collectors,
 ): Promise<GroupResult> {
   const { program, checker, libs, untrusted, usage, rejectedSources, parsedSource } = loaded;
@@ -263,7 +264,6 @@ async function checkGroup(
     unmodeled,
   });
   if (sources.length !== files.length) return rejected();
-  const mode = numericMode(config);
   const lowered = lower(
     // Nothing is left of a file if each of its methods was lowered from the source itself.
     sources.filter((source) => {
@@ -272,10 +272,10 @@ async function checkGroup(
     }),
     checker,
     libs,
-    mode === 'float64',
-    mode === 'mixed' || (config.isolated && mode === 'float64' ? 'arrays' : false),
+    config.float64,
+    config.mixed,
     names,
-    config.isolated,
+    config.projected,
     library,
     untrusted,
   );
@@ -317,7 +317,7 @@ async function checkGroup(
     }
   const goals = evidence && new Map<string, ProofGoal[]>();
   const summarize = (fn: Fn) =>
-    contractSummary(signatures.get(fn.name)!, parsedSource(fn.loc.file), displayName(fn.name, !!config.isolated));
+    contractSummary(signatures.get(fn.name)!, parsedSource(fn.loc.file), displayName(fn.name, config));
   const policy = (fn: Fn) => {
     const summary = summarize(fn);
     if (summary.requiresPostcondition && summary.postconditions === summary.trivialPostconditions)
@@ -351,19 +351,19 @@ function describeProofs(
   { verified, signatures, goals }: GroupResult,
   { libs, usage, parsedSource }: LoadedProgram,
   index: ReturnType<typeof declarationIndex>,
-  isolated: boolean,
+  config: Settings,
 ) {
   const assumptions: Assumptions[] = [];
   const evidence: Evidence[] = [];
-  for (const item of collectAssumptions(verified, signatures, libs, index, isolated, usage)) {
+  for (const item of collectAssumptions(verified, signatures, libs, index, config.projected, usage)) {
     const loc = parsedSource(item.file)?.original({ ...item, message: '' }) ?? item;
     const inputs = {
       ...item,
       file: loc.file,
       line: loc.line,
       column: loc.column,
-      name: displayName(item.name, isolated),
-      callees: item.callees.map((name) => displayName(name, isolated)),
+      name: displayName(item.name, config),
+      callees: item.callees.map((name) => displayName(name, config)),
     };
     assumptions.push(inputs);
     if (goals)
@@ -389,7 +389,7 @@ function replayTests(
   original: ProofDiagnostic[],
   groups: GroupResult[],
   { program, native, originals }: LoadedProgram,
-  isolated: boolean,
+  projected: boolean,
 ) {
   const cases: string[] = [];
   const reasons: SkipReason[] = [];
@@ -403,7 +403,7 @@ function replayTests(
     if (native.has(file)) skip('native-module');
     else if (!functions || mapped.kind !== 'postcondition' || !mapped.counterexample) skip('not-postcondition');
     else if (mapped.abstract) skip('abstract-model');
-    else if (isolated) {
+    else if (projected) {
       // Mutation checks are assertions in the projection. Replay needs the
       // original method, mapped property names and the failing JSDoc tag.
       const direct = sourceOfMethod(file);
@@ -438,7 +438,7 @@ interface Checked {
 // Load one program, check its groups in order and map the results to the original source.
 async function checkProgram(
   paths: string[],
-  config: Options,
+  config: Settings,
   collectors: Collectors,
   {
     classes,
@@ -448,7 +448,6 @@ async function checkProgram(
   }: { classes?: ClassInputs; proposal?: string; kinds?: boolean; firstCase?: number },
 ): Promise<Checked> {
   const { pass, tests } = collectors;
-  const isolated = !!config.isolated;
   const describe = !!(collectors.assumptions || collectors.evidence);
   const loaded = loadProgram(paths, config, {
     classes,
@@ -482,11 +481,11 @@ async function checkProgram(
   for (const files of connected) {
     const group = await checkGroup(files, loaded, names, library, config, collectors);
     groups.push(group);
-    result.verified.push(...group.verified.map((name) => displayName(name, isolated)));
+    result.verified.push(...group.verified.map((name) => displayName(name, config)));
     result.unchecked += group.unchecked;
     for (const type of group.unmodeled) result.unmodeled.add(type);
     if (trusted) {
-      const { assumptions, evidence } = describeProofs(group, loaded, trusted, isolated);
+      const { assumptions, evidence } = describeProofs(group, loaded, trusted, config);
       result.assumptions.push(...assumptions);
       result.evidence.push(...evidence);
     }
@@ -502,7 +501,7 @@ async function checkProgram(
   if (tests)
     Object.assign(
       result,
-      replayTests(tests.file, firstCase, [...found, ...suppressed], original, groups, loaded, isolated),
+      replayTests(tests.file, firstCase, [...found, ...suppressed], original, groups, loaded, config.projected),
     );
   if (!kinds) for (const d of original) delete d.kind;
   return { ...result, diagnostics: original, checked: { loaded, groups, names } };
@@ -558,16 +557,11 @@ function classInputs({ program, checker, classFiles, untrusted, globals, parsedS
 // TypeScript source, not the generated JavaScript.
 async function checkClasses(
   classes: ClassInputs,
-  config: Options,
+  config: Settings,
   collectors: Collectors,
   firstCase: number,
 ): Promise<Checked> {
-  const result = await checkProgram(
-    classes.roots,
-    { ...config, isolated: true, numericMode: config.numericMode === 'safe-integer' ? 'safe-integer' : 'float64' },
-    collectors,
-    { classes, firstCase },
-  );
+  const result = await checkProgram(classes.roots, config, collectors, { classes, firstCase });
   const lines = new Map<string, ts.SourceFile>();
   const locate = <T extends Location>(loc: T): T => {
     const entry = classes.generated.get(resolve(loc.file));
@@ -635,7 +629,7 @@ function validate(paths: string[], build: boolean, config: Options) {
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 2147483647))
       throw new Error('Expected ' + name + ' in the range 1 to 2147483647');
   }
-  const mode = numericMode(config);
+  const mode = config.numericMode ?? 'mixed';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
   const roots = paths.map((path) => resolve(path)).filter((path) => !declarationFile.test(path));
   if (config.isolated && (build || roots.some((file) => !javascriptFile.test(file))))
@@ -657,7 +651,7 @@ export async function analyze(
   validate(paths, build, config);
   const { verified, diagnostics, unchecked, unmodeled, checked, ...found } = await checkProgram(
     paths,
-    config,
+    checkSettings(config),
     collectors,
     {
       proposal,
@@ -677,7 +671,7 @@ export async function analyze(
   const selected = classInputs(loaded);
   diagnostics.push(...selected.diagnostics);
   if (selected.classes.roots.length) {
-    const methods = await checkClasses(selected.classes, config, collectors, found.cases.length);
+    const methods = await checkClasses(selected.classes, checkSettings(config, true), collectors, found.cases.length);
     assumptions?.push(...methods.assumptions);
     evidence?.push(...methods.evidence);
     tests?.cases.push(...methods.cases);

@@ -97,7 +97,7 @@ export function collectAssumptions(
   signatures: Map<string, CheckedSignature>,
   libs: Libraries,
   index: ReturnType<typeof declarationIndex>,
-  isolated: boolean,
+  projected: boolean,
   usage?: Map<string, MethodFields>,
 ): Assumptions[] {
   const types = new Map([...libs].map(([name, lib]) => [lib, name]));
@@ -154,7 +154,7 @@ export function collectAssumptions(
       ...(fields && { fields }),
       ...(permissions && { permissions }),
       name,
-      scope: isolated ? 'isolated' : 'module',
+      scope: projected ? 'isolated' : 'module',
       ...numericAssumptions(policy),
       parameters: [
         ...(fn.callback

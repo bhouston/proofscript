@@ -34,7 +34,7 @@ import {
 } from './untrusted.js';
 import { foreignInstance, sourceProgram } from './class-types.js';
 import type { Diagnostic } from './ir.js';
-import type { Options } from './verify.js';
+import type { Settings } from './settings.js';
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
@@ -62,10 +62,6 @@ interface LoadRequest {
 
 /** A program with rewritten contracts, which TypeScript has bound but not yet checked. */
 export type LoadedProgram = Exclude<ReturnType<typeof loadProgram>, { rejected: Diagnostic[] }>;
-
-export function numericMode(config: Options) {
-  return config.numericMode ?? (config.isolated ? 'float64' : 'mixed');
-}
 
 export function diagnostic(error: ts.Diagnostic): Diagnostic {
   const position = error.file?.getLineAndCharacterOfPosition(error.start ?? 0);
@@ -98,7 +94,7 @@ function readDeclarations(path: string) {
 }
 
 // Choose the contract packs of the platform and of the project's declaration files.
-function selectPacks(ambient: string[], config: Options) {
+function selectPacks(ambient: string[], config: Settings) {
   const approved = config.approvedContracts && approvals(config.approvedContracts);
   const bundled = platformPacks(config.compilerOptions).flatMap(contractFiles);
   // The contracts of project declaration files, by path.
@@ -111,8 +107,8 @@ function selectPacks(ambient: string[], config: Options) {
     diagnostics.push(...read.diagnostics);
     if (read.missing && ambient.includes(path))
       diagnostics.push({ file: path, line: 1, column: 1, message: 'Cannot read input file' });
-    // An isolated program leaves these files out.
-    if (read.source && config.isolated) globals.push(...globalValues(read.source));
+    // A projection leaves these files out.
+    if (read.source && config.projected) globals.push(...globalValues(read.source));
     if (read.contracts) projectPacks.set(path, read.contracts);
   }
   // An unapproved pack is not loaded, so no proof can depend on it.
@@ -128,13 +124,13 @@ function rewriteProgram(
   inputs: { files: string[]; ambient: string[]; proposed?: string; native: ReadonlyMap<string, Parsed> },
   options: ts.CompilerOptions,
   packs: Packs,
-  config: Options,
+  config: Settings,
   { classes, proposal, trackFields, keepOriginals }: LoadRequest,
 ) {
   const { native } = inputs;
   const { projectPacks, definitions } = packs;
-  const float64 = numericMode(config) === 'float64';
-  // Types described by a pack, which an isolated projection must not confuse
+  const { projected, classesOnly, float64 } = config;
+  // Types described by a pack, which a projection must not confuse
   // with a type of the same name in the checked file.
   let packNames: Set<string> | undefined;
   let packFiles: Map<string, ts.SourceFile> | undefined;
@@ -195,7 +191,7 @@ function rewriteProgram(
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
   const originals = new Map<string, string>();
-  const usage = trackFields && config.isolated ? new Map<string, MethodFields>() : undefined;
+  const usage = trackFields && projected ? new Map<string, MethodFields>() : undefined;
   const packSources = new Map<string, ts.SourceFile>();
   // Project classes from the original source before inserting function contracts.
   const classFiles = new Map<string, ts.SourceFile>();
@@ -223,28 +219,29 @@ function rewriteProgram(
         packSources.set(path, original);
         return packForChecker(original, (declared ??= libraryMembers(options, readLibrary)));
       }
-      if (!config.isolated && original && implementationFile(path) && original.statements.some(contractClass))
+      if (!projected && original && implementationFile(path) && original.statements.some(contractClass))
         classFiles.set(path, original);
       if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);
       if (!original || original.isDeclarationFile || !implementationFile(path)) return original;
-      if (config.isolated && !javascriptFile.test(path)) return original;
-      if (keepOriginals && config.isolated) originals.set(path, original.text);
-      for (const { name } of contractCalls(original, !!config.isolated)) calls.add(name);
+      if (projected && !javascriptFile.test(path)) return original;
+      if (keepOriginals && projected) originals.set(path, original.text);
+      for (const { name } of contractCalls(original, projected)) calls.add(name);
       const fields: MethodFields | undefined = usage && new Map();
-      // An isolated program has no other code of the file, so read the comments here.
-      const untrusted = config.isolated && !classes ? untrustedNames(original) : undefined;
+      // A projection has no other code of the file, so read the comments here.
+      const untrusted = projected && !classesOnly ? untrustedNames(original) : undefined;
       let annotated = annotate(
         path,
         proposal !== undefined && path === inputs.proposed ? proposal : original.text,
-        classes ? 'classes' : config.isolated,
+        projected,
         float64,
         fields,
         packTypes(),
         false,
         classes?.distrusted.get(path) ?? (untrusted && new Set(untrusted.keys())),
         methodSources,
+        classesOnly,
       );
-      if (config.isolated && annotated && !('message' in annotated)) annotated = foreign(path, original) ?? annotated;
+      if (projected && annotated && !('message' in annotated)) annotated = foreign(path, original) ?? annotated;
       if (untrusted?.size) {
         const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));
         const problems = uncheckedFile(original) < 0 ? checked.map((u) => u.problem) : [fileSuppression(original)];
@@ -255,7 +252,7 @@ function rewriteProgram(
       if (!annotated) return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
       if ('message' in annotated) {
         annotationErrors.set(path, annotated);
-        if (config.isolated) {
+        if (projected) {
           rejectedSources.set(path, original);
           return ts.createSourceFile(path, '', format, true);
         }
@@ -266,7 +263,7 @@ function rewriteProgram(
       parsed = annotated;
     }
     // A comment copied into a projection must not hide an error there.
-    const text = config.isolated ? parsed.text.replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_') : parsed.text;
+    const text = projected ? parsed.text.replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_') : parsed.text;
     const ast = ts.createSourceFile(path, text, format, true);
     const source = javascriptFile.test(path) ? withNumericTypes(ast, format) : ast;
     parsed.bind(source);
@@ -274,7 +271,7 @@ function rewriteProgram(
   };
   const program = ts.createProgram(
     // checkTypes reports a missing file.
-    [...inputs.files, ...definitions, ...(config.isolated ? [] : inputs.ambient)].filter(host.fileExists),
+    [...inputs.files, ...definitions, ...(projected ? [] : inputs.ambient)].filter(host.fileExists),
     options,
     host,
   );
@@ -301,7 +298,7 @@ function inspectProgram(
   ambient: string[],
   { bundled, projectPacks }: Packs,
   taken: ts.Identifier[],
-  isolated: boolean,
+  projected: boolean,
 ) {
   const overloads = new Set<ts.Declaration>();
   const problems = [...redeclarations(program, bundled, projectPacks.size > 0, overloads), ...taken].map(
@@ -328,7 +325,7 @@ function inspectProgram(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
-  const untrusted: Untrusted = isolated ? new Map() : untrustedStatements(program, overloads);
+  const untrusted: Untrusted = projected ? new Map() : untrustedStatements(program, overloads);
   // An augmentation changes the types of other files, so every proof may depend on it.
   for (const [node, distrust] of untrusted)
     if (
@@ -392,14 +389,16 @@ function unlistedContracts(program: ts.Program, { bundled, projectDeclarations }
  * Rewrite the contracts of the inputs as typed calls and create one program from them.
  * The result is `rejected` when the types that every check relies on are wrong, so nothing can be checked.
  */
-export function loadProgram(paths: string[], config: Options, request: LoadRequest) {
+export function loadProgram(paths: string[], config: Settings, request: LoadRequest) {
   const { classes } = request;
   const inputs = [...new Set(paths.map((path) => resolve(path)))];
   const roots = inputs.filter((path) => !declarationFile.test(path));
   const ambient = inputs.filter((path) => declarationFile.test(path));
   const diagnostics: Diagnostic[] = [];
   const { files, native } = nativeSources(roots, diagnostics);
-  const options = checkerOptions(config.compilerOptions, config.isolated);
+  // A projection holds only checked functions, so project types must not stand
+  // in for the imports and local types that it leaves out.
+  const options = checkerOptions(config.projected ? {} : config.compilerOptions);
   const packs = selectPacks(ambient, config);
   diagnostics.push(...packs.diagnostics);
   const { program, calls, packSources, annotations, ...rewritten } = rewriteProgram(
@@ -412,7 +411,7 @@ export function loadProgram(paths: string[], config: Options, request: LoadReque
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
   const globals = [...(classes?.globals ?? []), ...packs.globals];
-  if (!config.isolated)
+  if (!config.projected)
     globals.push(
       ...program
         .getSourceFiles()
@@ -420,7 +419,7 @@ export function loadProgram(paths: string[], config: Options, request: LoadReque
         .flatMap(globalValues),
     );
   const taken = globals.filter(({ text }) => limitName.test(text) || calls.has(text));
-  const { problems, untrusted } = inspectProgram(program, options, ambient, packs, taken, !!config.isolated);
+  const { problems, untrusted } = inspectProgram(program, options, ambient, packs, taken, config.projected);
   if (problems.length) return { rejected: [...diagnostics, ...problems] };
   const contracts = loadContracts(packSources, packs);
   diagnostics.push(...contracts.diagnostics);

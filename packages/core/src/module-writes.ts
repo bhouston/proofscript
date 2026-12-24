@@ -233,9 +233,9 @@ function coreImport(node: ts.Node) {
 
 /**
  * The functions that the contracts of a file call by their bare name. The checker resolves the calls in a
- * contract on a top-level function, except for `implies`. Isolated and class contracts read every call by name.
+ * contract on a top-level function, except for `implies`. A projection, like a class contract, reads every call by name.
  */
-export function contractCalls(file: ts.SourceFile, isolated: boolean) {
+export function contractCalls(file: ts.SourceFile, byName: boolean) {
   const calls: { name: string; tag: ts.JSDocTag; host: ts.Node }[] = [];
   for (const statement of file.statements) {
     const members = ts.isClassDeclaration(statement) ? statement.members : [];
@@ -244,7 +244,7 @@ export function contractCalls(file: ts.SourceFile, isolated: boolean) {
         if (!['requires', 'ensures', 'invariant', 'decreases'].includes(tag.tagName.text)) continue;
         const text = file.text.slice(tag.tagName.end, tag.end);
         for (const [name] of text.matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*(?=\s*\()/g))
-          if (isolated || ts.isClassDeclaration(statement) || name === 'implies') calls.push({ name, tag, host });
+          if (byName || ts.isClassDeclaration(statement) || name === 'implies') calls.push({ name, tag, host });
       }
   }
   return calls;
@@ -257,8 +257,8 @@ export const ownCall = (name: string) =>
  * A contract call whose name is bound at the top level or by a parameter. No contract in JavaScript or
  * TypeScript can call the program's own functions, so the call would be read as a contract function.
  */
-export function ownFunction(file: ts.SourceFile, isolated: boolean) {
-  const calls = contractCalls(file, isolated);
+export function ownFunction(file: ts.SourceFile, byName: boolean) {
+  const calls = contractCalls(file, byName);
   if (!calls.length) return;
   function collect(names: Set<string>, node: ts.Node, nested = false) {
     if (ts.isIdentifier(node) && (globalMember(node) || (!nested && bindingName(node) && !coreImport(node))))

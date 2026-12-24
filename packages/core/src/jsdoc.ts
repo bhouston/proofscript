@@ -308,7 +308,8 @@ export function methodContracts(source: ts.SourceFile) {
 export function annotate(
   file: string,
   input: string,
-  isolated: boolean | 'classes' = false,
+  // Rewrite the declarations with contracts as a projection, which leaves out the rest of the file.
+  project = false,
   float64 = false,
   usage?: MethodFields,
   packTypes?: ReadonlySet<string>,
@@ -318,8 +319,10 @@ export function annotate(
   // Declarations that an isolated projection leaves out, because a comment hides a type error.
   untrusted?: ReadonlySet<string>,
   methodSources?: MethodSources,
+  // Leave top-level functions out of the projection.
+  classesOnly = false,
 ): Parsed | Diagnostic | undefined {
-  if (!isolated && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, contractTags))) return;
+  if (!project && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, contractTags))) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
@@ -360,7 +363,7 @@ export function annotate(
     return label ? { ...d, clause: label.clause } : d;
   }
 
-  if (isolated) {
+  if (project) {
     // Reject malformed input before the projection can drop parser recovery nodes.
     const { parseDiagnostics } = source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
     const issue = parseDiagnostics[0];
@@ -373,7 +376,7 @@ export function annotate(
   // cannot put a standalone scanner out of sync with later comments.
   function comment(start: number, end: number, kind: ts.CommentKind) {
     if (kind !== ts.SyntaxKind.MultiLineCommentTrivia || !input.startsWith('/**', start)) return;
-    const pattern = isolated
+    const pattern = project
       ? /@(?:requires|ensures|decreases|invariant|snapshot|reads|writes|preserves)\b/g
       : /@(?:requires|ensures|decreases|invariant)\b/g;
     for (const match of input.slice(start, end).matchAll(pattern)) unbound.add(start + match.index);
@@ -381,7 +384,7 @@ export function annotate(
   function inspect(node: ts.Node): Diagnostic | undefined {
     if (ts.isJSDoc(node)) {
       // Field permissions apply only to class members.
-      const member = isolated && ts.isClassElement(node.parent);
+      const member = project && ts.isClassElement(node.parent);
       for (const tag of node.tags ?? []) {
         const name = tag.tagName.text;
         const suggestion = intended(name, member ? [...contractTags, ...permissions] : contractTags);
@@ -409,11 +412,11 @@ export function annotate(
   if (issue) return issue;
   const limit = ownLimit(source);
   if (limit) return diagnostic(limit.getStart(), confusedLimit(limit.text));
-  const call = ownFunction(source, isolated === true);
+  const call = ownFunction(source, project && !classesOnly);
   if (call) return diagnostic(call.tag.getStart(), ownCall(call.name));
   const ignored = ignoredTag(source);
   if (ignored) return diagnostic(ignored.offset, ignored.message);
-  if (isolated) {
+  if (project) {
     const parsed = isolate(
       source,
       unbound,
@@ -421,7 +424,7 @@ export function annotate(
       (text) => annotate(file, text, false, false, undefined, undefined, true),
       float64,
       usage,
-      isolated === 'classes',
+      classesOnly,
       packTypes,
       untrusted,
       methodSources,

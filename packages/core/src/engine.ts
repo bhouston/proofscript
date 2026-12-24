@@ -41,7 +41,7 @@ import {
   type Cells,
 } from './arrays.js';
 import { emptied, freshCollection, has, inserted, keyOf, removed, valueAt, type Coll } from './collections.js';
-import type { Options } from './verify.js';
+import type { Settings } from './settings.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
 import { children, declaredName, failed, fieldsRead, isArray, isCollection } from './ir.js';
@@ -447,7 +447,7 @@ class Execution {
   constructor(
     private ctx: Context,
     private functions: Fn[],
-    private options: Options,
+    private options: Partial<Settings>,
     private groups: Map<string, Fn[]>,
     // Candidates dropped by earlier rounds. The lowered IR stays unchanged
     // so that incremental sessions can still compare it.
@@ -2421,7 +2421,7 @@ export function solve(...args: Parameters<typeof solveAlone>): Promise<ProofRepo
 
 async function solveAlone(
   functions: Fn[],
-  options: Options = {},
+  options: Partial<Settings> = {},
   {
     pass,
     review,
@@ -2448,7 +2448,13 @@ async function solveAlone(
   // Running out of memory leaves this function without an answer. Nothing from
   // that context is used again, so the others are checked in a new one.
   let simplify: (() => Promise<Simpler>) | undefined;
-  const execute = async (fn: Fn, settings: Options, houdini?: boolean, items?: ProofGoal[], proof?: ProofTape) => {
+  const execute = async (
+    fn: Fn,
+    settings: Partial<Settings>,
+    houdini?: boolean,
+    items?: ProofGoal[],
+    proof?: ProofTape,
+  ) => {
     let execution: Execution | undefined;
     let answering: Answering | undefined;
     try {
@@ -2578,8 +2584,8 @@ async function solveAlone(
   }
   if (review && !report.diagnostics.length) {
     for (const fn of functions) {
-      // Isolated methods can encode writes as synthetic return values.
-      if (fn.trusted || (options.isolated && declaredName(fn.name).includes('$'))) continue;
+      // Projected methods can encode writes as synthetic return values.
+      if (fn.trusted || (options.methodNames && declaredName(fn.name).includes('$'))) continue;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
           return (await execute(variant, options)).diagnostic;

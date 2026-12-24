@@ -546,7 +546,7 @@ export function lower(
   checker: ts.TypeChecker,
   libs: Libraries = new Map(),
   float64 = false,
-  // 'arrays' is isolated float64 mode. Array indices and lengths are integers,
+  // 'arrays' is the float64 mode of a projection. Array indices and lengths are integers,
   // so a top-level function with a readonly array needs mixed mode. Projected
   // methods, whose names contain $, keep float64 mode.
   forceMixed: boolean | 'arrays' = false,
