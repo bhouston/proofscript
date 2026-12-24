@@ -66,7 +66,7 @@ test.each([
   ['@param {number} x', 'get(x,x){return x}', 'Duplicate method parameter'],
   ['@param {number[]} x', 'get(x){return 0}', 'Unsupported isolated method parameter type'],
   ['@param {Float64Array} x', 'get(x){return 0}', 'Float64Array contracts require float64 mode'],
-  ['@requires stridedFloat64(x)', 'get(){return 0}', 'Strided stores require float64 mode'],
+  ['@requires stridedFloat64(x)', 'get(){return 0}', 'Float64Array contracts require float64 mode'],
   ['@reads this', 'get(){return 0}', 'Expected field paths in reads'],
   ['@reads none @reads none', 'get(){return 0}', 'Expected one reads list'],
 ])('checks isolated method tags: %s on %s', (tag, method, message) => {
@@ -100,18 +100,18 @@ test.each([
   expect(annotate('example.js', source, true)).toMatchObject({ file: 'example.js', message });
 });
 
-test.each([
-  ['@param {uint8|Other} x', 'x', 'Unsupported numeric union'],
-  ['@requires stridedFloat64(this.data) @returns {float64}', 'x', 'Expected the receiver as the strided store result'],
-])('prevents specialized projections from dropping constraints: %s', (tag, expr, message) => {
-  const source = `class A {
+test.each([['@param {uint8|Other} x', 'x', 'Unsupported numeric union']])(
+  'prevents specialized projections from dropping constraints: %s',
+  (tag, expr, message) => {
+    const source = `class A {
     /** ${tag}
      * @ensures true
      */
     get(${tag.includes('@param') ? 'x' : ''}){return ${expr}}
   }`;
-  expect(annotate('example.js', source, true, true)).toMatchObject({ message });
-});
+    expect(annotate('example.js', source, true, true)).toMatchObject({ message });
+  },
+);
 
 test.each([
   ['/** @invariant this.x >= 0 */ class B {}', 'Ambiguous type invariant on union parameter'],

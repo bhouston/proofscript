@@ -9,6 +9,7 @@ import type { MethodSources } from './method-source.js';
 import { classInvariants } from './methods.js';
 import { errorChecks } from './error-budget.js';
 import { sequenceRelations } from './lower-sequences.js';
+import { viewRelations } from './lower-views.js';
 import { constArrow } from './module-scope.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
@@ -295,7 +296,9 @@ export function methodContracts(source: ts.SourceFile) {
   if (inserted.malformed) throw new Error('Malformed contract');
   const bound = (name: string) => source.statements.some((s) => declaredNames(s).has(name));
   // Only the verifier knows the state at entry, so these are no exports.
-  const relations = [...sequenceRelations, ...errorChecks].filter((name) => !bound(name)).map((name) => name + ', ');
+  const relations = [...sequenceRelations, ...viewRelations, ...errorChecks]
+    .filter((name) => !bound(name))
+    .map((name) => name + ', ');
   const imports = relations.join('') + contractImports(bound);
   const text =
     inserted.text + '\nimport { snapshot as ' + prefix + 'snapshot, ' + imports + " } from '@rattlescript/core';\n";

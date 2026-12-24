@@ -8,8 +8,7 @@ import { guardedArraySource } from './array-stability.js';
 import { accessorParameters } from './accessors.js';
 import { stringDefault, isStringType, literalUnion } from './string-tokens.js';
 import ts from 'typescript';
-import { stridedStore } from './strided-store.js';
-import { bufferSource } from './buffers.js';
+import { viewClause } from './lower-views.js';
 import {
   rejectNumericProjection,
   Methods,
@@ -50,78 +49,52 @@ function writesField(node: ts.Node): boolean {
   return !!ts.forEachChild(node, writesField);
 }
 
-function isStridedLayout(tag: ts.JSDocTag) {
-  return (
-    tag.tagName.text === 'requires' && typeof tag.comment === 'string' && tag.comment.startsWith('stridedFloat64(')
-  );
-}
-
-// The container that each argument of a layout contract must be.
-const layouts = new Map<string, readonly ('Array' | 'Float64Array' | 'typed')[]>([
-  ['float64View', ['Float64Array']],
-  ['disjointFloat64', ['Float64Array', 'Float64Array']],
-  ['stridedFloat64', ['Float64Array']],
-  ['sharedFloat64', ['Float64Array', 'Float64Array']],
-  ['unchangedRange', ['Float64Array']],
-  ['typedView', ['typed']],
-  ['denseArray', ['Array']],
+// The container that each array contract needs.
+const containers = new Map<string, 'Array' | 'typed'>([
+  ['typedView', 'typed'],
+  ['denseArray', 'Array'],
 ]);
 
-// Specialised projections read fields by their spelling. Every path in the
-// contracts and the body must therefore name plain data. Buffer methods may
-// also read a getter in the body, which they resolve to a declared view.
-function checkPaths(
-  method: ts.FunctionLikeDeclaration,
-  owner: ClassRef,
-  tags: readonly ts.JSDocTag[],
-  methods: Methods,
-  getters = false,
-) {
-  type Path = { root: string; type?: ClassRef; keys: string[] };
-  const paths = new Map<string, Path>([['this', { root: 'this', type: owner, keys: [] }]]);
-  // A layout contract states that these paths hold a container, whose length is data.
+// The array projection reads fields by their spelling. Every path in the
+// contracts and the body must therefore name plain data.
+function checkPaths(method: ts.MethodDeclaration, owner: ClassRef, tags: readonly ts.JSDocTag[], methods: Methods) {
+  // The fields that lead from the receiver to each name.
+  const paths = new Map<string, string[]>([['this', []]]);
+  // An array contract states that these fields hold a container, whose length is data.
   const views = new Set<string>();
-  const spell = (path: Path) => [path.root, ...path.keys].join('.');
-  for (const param of method.parameters)
-    paths.set(param.name.getText(), {
-      root: param.name.getText(),
-      type: namedType(ts.getJSDocType(param)),
-      keys: [],
-    });
-  function resolve(node: ts.Expression): Path | undefined {
-    if (ts.isParenthesizedExpression(node)) return resolve(node.expression);
+  function resolve(node: ts.Expression): string[] | undefined {
     if (!ts.isPropertyAccessExpression(node)) return paths.get(node.getText());
     const base = resolve(node.expression);
-    return base && { ...base, keys: [...base.keys, node.name.text] };
+    return base && [...base, node.name.text];
   }
-  function visit(node: ts.Node, strict: boolean): void {
-    if (strict && ts.isCallExpression(node))
-      for (const [i, expected] of (layouts.get(node.expression.getText()) ?? []).entries()) {
-        const path = node.arguments[i] && resolve(node.arguments[i]);
-        const key = path?.keys.at(-1);
-        if (path) views.add(spell(path));
-        if (path && key) methods.checkContainer(methods.holder(path.type, path.keys.slice(0, -1)), key, expected);
+  function visit(node: ts.Node): void {
+    const expected = ts.isCallExpression(node) && containers.get(node.expression.getText());
+    if (expected) {
+      const path = node.arguments[0] && resolve(node.arguments[0]);
+      if (path?.length === 1) {
+        views.add(path[0]!);
+        methods.checkContainer(owner, path[0]!, expected);
       }
+    }
     if (ts.isVariableDeclaration(node) && node.initializer) {
       const path = resolve(node.initializer);
-      if (path && ts.isIdentifier(node.name)) paths.set(node.name.text, path);
+      if (path) paths.set(node.name.getText(), path);
     }
     const path = ts.isPropertyAccessExpression(node) ? resolve(node) : undefined;
     if (path) {
       const called = ts.isCallExpression(node.parent) && node.parent.expression === node;
-      // The projections give these methods their standard meaning.
-      const name = path.keys.at(-1)!;
+      // The projection gives these methods their standard meaning.
+      const name = path.at(-1)!;
       if (called && ['slice', 'subarray'].includes(name) && mayWrite(moduleWrites(owner.file).properties, name))
         throw new Error('The array method ' + name + ' may be replaced in this file');
-      const keys = called ? path.keys.slice(0, -1) : path.keys;
-      const sized = keys.at(-1) === 'length' && views.has(spell({ ...path, keys: keys.slice(0, -1) }));
-      methods.plain(path.type, keys, strict, sized);
-    } else ts.forEachChild(node, (child) => visit(child, strict));
+      const keys = called ? path.slice(0, -1) : path;
+      methods.plain(owner, keys, keys.at(-1) === 'length' && views.has(keys.slice(0, -1).join('.')));
+    } else ts.forEachChild(node, visit);
   }
   for (const tag of tags)
     if (typeof tag.comment === 'string')
-      visit(ts.createSourceFile('contract.js', tag.comment, ts.ScriptTarget.ES2022, true), true);
-  if (method.body) visit(method.body, !getters);
+      visit(ts.createSourceFile('contract.js', tag.comment, ts.ScriptTarget.ES2022, true));
+  visit(method.body!);
 }
 
 function methodSource(
@@ -130,7 +103,6 @@ function methodSource(
   tags: readonly ts.JSDocTag[],
   error: ErrorAt,
   methods: Methods,
-  float64: boolean,
   usage?: MethodFields,
 ) {
   const source = method.getSourceFile();
@@ -140,19 +112,8 @@ function methodSource(
   if (!ts.isIdentifier(method.name) || method.modifiers?.length || method.asteriskToken || /[$\\]/.test(raw + owner))
     return error(method.getStart(), 'Expected a simple instance method without $ or escapes');
   const name = owner + '$' + method.name.text;
-  const plain = (getters = false) => checkPaths(method, { file: source, name: owner }, tags, methods, getters);
   if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
     return error(method.getStart(), 'Use the numeric mode option for isolated methods');
-  if (tags.some(isStridedLayout)) {
-    if (!float64) return error(method.getStart(), 'Strided stores require float64 mode');
-    if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'preserves'))
-      return error(method.getStart(), 'Strided stores do not support @preserves');
-    rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
-    if (jsdocNumericName(ts.getJSDocReturnType(method)))
-      return error(method.getStart(), 'Expected the receiver as the strided store result');
-    plain();
-    return stridedStore(method, name, tags, usage);
-  }
   if (
     tags.some(
       (t) =>
@@ -160,7 +121,7 @@ function methodSource(
     )
   ) {
     rejectNumericProjection(method);
-    plain();
+    checkPaths(method, { file: source, name: owner }, tags, methods);
     return guardedArraySource(method, name, tags, methods);
   }
   const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
@@ -228,20 +189,6 @@ function methodSource(
   }
   if (invariant || ts.getJSDocTags(method).some((t) => t.tagName.text === 'preserves'))
     return mutationSource(method, name, tags, objects, params, error, methods, usage);
-  if (
-    method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array') ||
-    tags.some(
-      (t) =>
-        t.tagName.text === 'requires' &&
-        typeof t.comment === 'string' &&
-        /^(disjointFloat64|float64View)\(/.test(t.comment),
-    )
-  ) {
-    if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
-    rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
-    plain(true);
-    return bufferSource(method, name, tags, params, error, methods, tokens);
-  }
   const last = body.statements.at(-1);
   if (
     useTokens ||
@@ -569,13 +516,18 @@ function project(
    * Without a method, lower the constructor. Set `only` if the rewriters know nothing of what the method uses, so
    * that the reader gets the message from here.
    */
-  function lowerDirectly(cls: ts.Identifier, method?: ts.MethodDeclaration | ts.AccessorDeclaration, only = false) {
+  function lowerDirectly(
+    cls: ts.Identifier,
+    method?: ts.MethodDeclaration | ts.AccessorDeclaration,
+    only = false,
+    summary = usage,
+  ) {
     if (!methodSources) return;
     try {
       const kind =
         !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
       const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
-      const result = lowerMethod(source, name, methodSources, direct, method && usage);
+      const result = lowerMethod(source, name, methodSources, direct, method && summary);
       const read = new Set([source, ...direct.sources()]);
       for (const file of read) checkNumericBindings(file.fileName, file.text, read, packTypes);
       return result;
@@ -756,18 +708,23 @@ function project(
         });
         if (!clauses.length) throw new Error('Field permissions require a method contract');
         // Fall back to the rewriters only if the method has something unsupported, never on a failed proof.
-        const only = sequences(clauses);
+        const views =
+          clauses.some((tag) => viewClause.test(String(tag.comment))) ||
+          method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array');
+        if (views && !float64) throw new Error('Float64Array contracts require float64 mode');
+        if (views && permissions.preserves) throw new Error('Float64Array contracts do not support @preserves');
+        const only = views || sequences(clauses);
         const direct = (float64 || only) && lowerDirectly(statement.name, method, only);
         if (direct) {
+          if (clauses.some((tag) => /\bstridedFloat64\s*\(/.test(String(tag.comment))))
+            permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
           if (usage && Object.keys(permissions).length)
             (usage.permissions ??= new Map()).set(direct.functions[0]!.name, permissions);
           lowered.push(direct);
           continue;
         }
-        if (clauses.some(isStridedLayout))
-          permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
         const summary = usage ?? new Map();
-        const parts = methodSource(method, statement.name.text, clauses, error, methods, float64, summary);
+        const parts = methodSource(method, statement.name.text, clauses, error, methods, summary);
         if (Array.isArray(parts) && Object.keys(permissions).length)
           checkPermissions(summary, statement.name.text + '$' + method.name.getText(), permissions);
         if (!Array.isArray(parts)) {

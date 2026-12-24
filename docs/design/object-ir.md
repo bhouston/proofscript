@@ -94,7 +94,7 @@ A constant of the module with a closed initializer is lowered as in a function, 
 
 A method that uses no object at all is an ordinary function without `this`. In a method that uses objects, loops, readonly arrays, local arrays, `Map` and `Set` work as in a function. A readonly array parameter can be the array of a field, so a method that has one cannot write an array element. An array or collection cannot be passed to another method.
 
-A loop without an `invariant` is unrolled if it has the form `for (let i = 0; i < n; i++)`, contains no `break` or `continue`, and runs at most 64 times. The bound is a literal, or a field for which a precondition states an upper limit, as in `@requires this.count <= 2`. With a field, each iteration is an `if` around the next one, and the lowering asserts after the last one that the test is false. So a body that raises the bound fails. The counter is a literal in each iteration, and an assignment to it is rejected.
+A loop without an `invariant` is unrolled if it has the form `for (let i = 0; i < n; i++)`, contains no `break` or `continue`, and runs 1 to 64 times. The bound is a literal, or a field for which a precondition states an upper limit, as in `@requires this.count <= 2`. With such a field, each iteration is an `if` around the next one, and the lowering asserts after the last one that the test is false. So a body that raises the bound fails. In a method with a Float64Array the test can also be `i !== n`, the counter can go down, and the bound can be a field or parameter whose value a precondition states, as in `@requires this.stride === 3`, or a `const` for it. There the lowering asserts that the test has the expected value before each iteration and after the last one. The counter is a literal in each iteration, and an assignment to it is rejected.
 
 The first assignment to `let x;` declares the local if it is a statement of the same block. A read before it, or a first assignment in a nested block, is rejected.
 
@@ -134,7 +134,7 @@ An operand of `?:`, `&&` or `||` runs in a state of its own, and the engine merg
 
 In a method with a loop, the engine does not know every object that an iteration reached. So a write there to a field that an invariant reads must go through a parameter or `this`, or through a path of fields that the method never writes. Those objects are checked at the end.
 
-**Permissions.** `@reads` and `@writes` restrict paths in the source text, so the frontend checks them while it lowers, with no solver. A path through a field that the method gives another object no longer names the object at entry, and some locals have no path, so an access through one is rejected. The fields that a constructor gives its own object need no permission. `@preserves` is about identity: `Fn.preserves` lists the slots, and each `write` to such a field, also in a callee, gets the obligation that its object is not the one that the path names when the method starts.
+**Permissions.** `@reads` and `@writes` restrict paths in the source text, so the frontend checks them while it lowers, with no solver. A path through a field that the method gives another object, or an element of a view in such a field, no longer names the object at entry, and some locals have no path, so an access through one is rejected. The fields that a constructor gives its own object need no permission. `@preserves` is about identity: `Fn.preserves` lists the slots, and each `write` to such a field, also in a callee, gets the obligation that its object is not the one that the path names when the method starts.
 
 ## Counterexamples
 
@@ -146,15 +146,35 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: fields and parameters with listed strings such as `('low'|'high')`, nullable parameters and results, a default that names another parameter in a call with other calls in its arguments, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a field in a quantifier or an array callback. A parameter with several classes, such as `Vector3|Vector4`, can be compared and used for fields that hold a number in each class, but it cannot be passed on or receive a call. The method is checked for objects that have these fields, so `v.w !== undefined` holds. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
+Direct lowering also rejects these, which the rewriters support in some form: fields and parameters with listed strings such as `('low'|'high')`, nullable parameters and results, a default that names another parameter in a call with other calls in its arguments, and a `@snapshot` with a conditional, which can be too hard for the solver but is allowed in a method with a Float64Array. It rejects a field in a quantifier or an array callback. A parameter with several classes, such as `Vector3|Vector4`, can be compared and used for fields that hold a number in each class, but it cannot be passed on or receive a call. The method is checked for objects that have these fields, so `v.w !== undefined` holds. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
 
-Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. The index can also be the counter of an unrolled loop. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
+Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. The index can also be the counter of an unrolled loop. Only a [Float64Array](#elements-of-a-float64array) has elements at a symbolic index.
 
 An array of objects, `Array<Plane>`, has a reference in each of these fields. Any two of them can be the same object, and one can be a parameter or the value of another field. So a write through one element is visible through all the others, and only a precondition such as `a[0] !== a[1]` separates them. A method cannot store an element in such an array.
 
 A field with a record type such as `{start:number,count:number}` holds an object with these fields. It can be the same object as any other. A method cannot give the field another value.
 
 An array of records has no elements in the IR. [lower-sequences.ts](../../packages/core/src/lower-sequences.ts) gives such an array three fields: its `length`, an opaque value for its contents, and whether it is an ordinary dense array. An operation such as `push({ a, b })` is an uninterpreted function of the values and the contents before it. `appended` and `shifted` compare the contents with the same functions of the contents at entry, so they hold only if they hold for every meaning of the functions. A method can treat an array this way only if a precondition or an invariant declares it with `writableRanges` or `boundedSequence`. `this.items = []` makes a fresh object with the length 0 and stores it. No other expression can be the new value of an array field.
+
+## Elements of a Float64Array
+
+A field or parameter holds a Float64Array, or view, if its type or a clause such as `float64View` says so. [lower-views.ts](../../packages/core/src/lower-views.ts) lowers these clauses. The heap keeps three fields of a view:
+
+| Field    | Sort      | Meaning                                                                           |
+| -------- | --------- | --------------------------------------------------------------------------------- |
+| `length` | `number`  | A nonnegative safe integer. Nothing writes it                                     |
+| `#start` | `bigint`  | The address of the first element on one line of 64-bit cells. Nothing writes it   |
+| `#cells` | `float64` | The elements. Only this field has an `index` in the IR, in `field` and in `write` |
+
+**One place for each address.** Two accesses of `#cells` name the same place if `#start` plus the index is equal, so views can share storage at any offset. Views of separate buffers have separate intervals on the line. An index outside `0 <= index < length` is an obligation of its own, which is why the address of a valid access is always inside its view.
+
+**Fewer cases for the solver.** A read skips a write to the same view if the difference of the indices is a known number other than zero, and a write to a view that a condition separates from it. The difference uses the integers that preconditions compare with a literal, as in `this.stride === 3`. Everything else is a condition for the solver.
+
+**Clauses.** `disjointFloat64` and `disjointStorage` say that two intervals do not overlap, `sharedFloat64` relates two starts, and `stridedFloat64` and `completeRow` compare unbounded integers, so they cannot overflow. `writesRow` and `unchangedRange` hold for every element. The proof uses one arbitrary index for each clause, a hidden field that nothing else reads. They also require that the path still leads to the view it led to at entry. `disjointFloat64` adds a guarantee of the same kind, but about the view that its first argument led to at entry. A call does not use the guarantee, because it runs the body. A loop with an invariant that writes a view forgets every element, so the invariant must state those of the input.
+
+**Types from clauses.** A clause makes the paths in it views, and the parts of a layout or a value compared with an integer literal integers. The value of a field is trusted like a declared type. A caller must have the same view in its contract, or a declaration of the field.
+
+A store rounds nothing, because every other element type is rejected. The view must be attached and must not be resized, which is an assumption.
 
 ## Soundness assumptions
 
@@ -224,7 +244,7 @@ The same comparison on all contract methods of 18 files in `src/math`, with one 
 
 1. **This design**, with the decisions below.
 2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** The engine has the 32-bit operators, and direct lowering checks methods that use masks, also in a class with invariants.
-3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** `uintRange` is a condition that `lower-calls.ts` lowers, and as a precondition it makes a parameter an integer. `someAtLeast` and `noNaN` lower to quantifiers over the indices. `firstMinimum` and `firstMaximum` lower to a fold, for which the engine keeps the sequence of intermediate values. `writableRanges` and `boundedSequence` declare [arrays of records](#unsupported). The other layouts store to array elements with a symbolic index or read them through fields.
+3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** `uintRange` is a condition that `lower-calls.ts` lowers, and as a precondition it makes a parameter an integer. `someAtLeast` and `noNaN` lower to quantifiers over the indices. `firstMinimum` and `firstMaximum` lower to a fold, for which the engine keeps the sequence of intermediate values. `writableRanges` and `boundedSequence` declare [arrays of records](#unsupported). The clauses about a Float64Array declare [views](#elements-of-a-float64array). `denseArray` and `typedView` still have a rewriter, `array-stability.ts`. They need arrays whose length changes, copies and unknown calls.
 4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: fresh objects, scratch objects, permissions, strings and nullable parameters.
 
 While both paths exist, `lowerMethod` either lowers a method completely or throws `Unsupported`, and only then does a rewriter get the method. `pnpm check:three` compares the verdicts on the Three.js files with a baseline.

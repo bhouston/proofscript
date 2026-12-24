@@ -28,7 +28,7 @@ import {
   word,
   type Word,
 } from './int32.js';
-import { bool, minusZero, reference, safe, type Apart, type ObjectTerm, type Term } from './terms.js';
+import { bool, minusZero, reference, safe, type Apart, type ObjectTerm, type Place, type Term } from './terms.js';
 import {
   filtered,
   firstMatch,
@@ -493,6 +493,19 @@ class Execution {
     return path;
   }
 
+  /** The object of a field access, or the element of a view, which must be inside it. */
+  private place({ object, index }: { object: Expr; index?: Expr }, env: Env, path: Bool): Place {
+    const value = this.object(object, env, path);
+    if (!index) return value;
+    const at = this.expr(index, env, path).z as Arith;
+    this.queries.push({
+      loc: index.loc,
+      message: 'Array index out of bounds',
+      formula: path.and(at.lt(0).or(at.ge(this.heap!.size(value)))),
+    });
+    return this.heap!.element(value, at);
+  }
+
   // The object of a field access, which must not be null.
   private object(e: Expr, env: Env, path: Bool): ObjectTerm {
     const value = this.expr(e, env, path);
@@ -908,6 +921,7 @@ class Execution {
         return { sort: 'number', z: this.ctx.Int.val(e.value) };
       case 'convert': {
         const source = evaluate(e.operand);
+        if (e.target === 'bigint' && source.sort === 'number') return { sort: 'bigint', z: source.z };
         if (source.sort !== 'number' && source.sort !== 'float64')
           throw new Unsupported(loc, 'Expected a numeric conversion');
         // Keep the integer term for safe-integer guards, division and round
@@ -995,7 +1009,7 @@ class Execution {
         if (this.jumps.length) throw new Unsupported(loc, 'A new object in a loop is unsupported');
         return this.heap.make();
       case 'field': {
-        const object = this.object(e.object, env, path);
+        const object = this.place(e, env, path);
         const map = e.entry ? this.heap!.entry.get(e.field) : (env.get('.' + e.field) as FieldMap | undefined);
         if (!map) throw new Unsupported(loc, 'Unknown field ' + e.field);
         const when = e.entry ? ' at entry' : ' here';
@@ -1214,6 +1228,7 @@ class Execution {
           const pairs = [this.heap.pair(a, b)];
           if (e.op === '===') return bool(a.z.eq(b.z), { no: pairs, exact: true });
           if (e.op === '!==') return bool(a.z.neq(b.z), { yes: pairs, exact: true });
+          if (e.op === 'disjoint') return bool(this.heap.disjoint(a, b), { yes: [this.heap.storage(a, b)] });
         }
         if (a.sort !== 'number' || b.sort !== 'number') {
           if (e.op === '===') return bool(a.z.eq(b.z));
@@ -1766,7 +1781,7 @@ class Execution {
         continue;
       }
       if (stmt.kind === 'write') {
-        const object = this.object(stmt.object, env, path);
+        const object = this.place(stmt, env, path);
         const key = '.' + stmt.field;
         const field = this.heap!.fields.find(({ name }) => name === stmt.field)!;
         const value = stmt.value ? this.expr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
@@ -1850,6 +1865,15 @@ class Execution {
     return path;
   }
 
+  /** Remember each integer that a precondition compares with a literal. */
+  private stated(fact: Bool) {
+    if (!this.heap || !this.ctx.isApp(fact)) return;
+    const kind = fact.decl().kind();
+    const [term, value] = fact.children() as Arith[];
+    if (kind === Op.Z3_OP_AND) (fact.children() as Bool[]).forEach((child) => this.stated(child));
+    if (kind === Op.Z3_OP_EQ && this.ctx.isIntVal(value!)) this.heap.state(term!, value.value());
+  }
+
   private preconditions(fn: Pick<Fn, 'name' | 'requires' | 'expanded'>, env: Env, path: Bool, call?: Location) {
     for (const e of fn.requires) {
       const value = this.expr(e, env, path);
@@ -1860,7 +1884,10 @@ class Execution {
           message: 'Precondition failed calling ' + (fn.expanded ? declaredName(fn.name) : fn.name),
           formula: path.and(test.not()),
         });
-      } else this.heap?.separate(apart(value).yes);
+      } else {
+        this.heap?.separate(apart(value).yes);
+        this.stated(test);
+      }
       path = path.and(test);
     }
     return path;
@@ -2129,8 +2156,10 @@ class Execution {
         const test = predicate(value, post.expr.loc);
         this.queries.push({
           loc: post.expr.loc,
-          kind: post.refinement ? undefined : 'postcondition',
-          message: post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition,
+          kind: post.refinement || post.message ? undefined : 'postcondition',
+          message:
+            post.message ??
+            (post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition),
           formula: exit.path.and((this.heap ? given(exit.path, test) : test).not()),
           clause: { test, equalities: this.equalities.slice(known) },
           result: fn.fields ? undefined : exit.result,
@@ -2314,6 +2343,7 @@ export function dependencies(
       s.else.forEach(stmt);
     } else if (s.kind === 'write') {
       expr(s.object);
+      if (s.index) expr(s.index);
       if (s.value) expr(s.value);
     } else if (s.kind === 'external') expr(s);
     else if (s.kind !== 'break' && s.kind !== 'continue') {
