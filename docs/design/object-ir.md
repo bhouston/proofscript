@@ -124,6 +124,7 @@ An operand of `?:`, `&&` or `||` runs in a state of its own, and the engine merg
 **Invariants.** Assume the invariant of a class the first time an entry object of that class is read, and prove it again at each return, for every object that the method read, its contract included. `Fn.invariants` has the clauses of every class in use, over a variable named `this`. A clause is evaluated where the clauses before it hold, and for a nullable field where the value is not `null`.
 
 - The assumption is always about the entry maps. An object that the method makes gets no assumption. Its invariants are proved when its constructor returns, and again at each return of the method.
+- Outside isolated mode, the constructor of a class with invariants is checked as a method of its own. Its receiver is an object that is not there at entry, and the proof is the one that a call makes when the constructor returns. A constructor that cannot be lowered gets a diagnostic, and the methods of the class are still checked.
 - The aliases come from the same maps. A write through a parameter of another class breaks the invariant of an object that is the same one.
 - An object that only an invariant leads to is an entry object too, and its own invariant counts.
 - A check is skipped if every field that the invariant reads still has its entry map.

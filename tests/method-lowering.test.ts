@@ -1153,7 +1153,7 @@ class Model {
     ],
     [
       'can break its invariant',
-      'Precondition failed calling Cell invariant at created',
+      'The constructor of Cell does not establish the class invariant',
       V + 'true',
       'const q = new Cell(-1);',
       undefined,
@@ -1370,6 +1370,18 @@ class Model {
       'The field x can have no value here',
       N + 'true',
       'if (test) temp.x = 1; return temp.x;',
+    ],
+    [
+      'can be written in the other branch only',
+      'The field x can have no value here',
+      N + 'true',
+      'if (!test) temp.x = 1; else other.x = 1; return temp.x;',
+    ],
+    [
+      'does not get a field of another one',
+      'The field x can have no value here',
+      N + 'true',
+      'other.x = 1; return temp.x;',
     ],
     [
       'is changed by a called method',

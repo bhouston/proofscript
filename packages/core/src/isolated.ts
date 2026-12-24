@@ -1,3 +1,4 @@
+import { methodFile } from './extensions.js';
 import { lowerMethod, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
 import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
@@ -590,18 +591,23 @@ function project(
   const lowered: LoweredMethod[] = [];
   // An attempt can read files that the rewriters would not, so it has its own.
   const direct = new Methods([source]);
-  function lowerDirectly(cls: ts.Identifier, method: ts.MethodDeclaration | ts.AccessorDeclaration) {
+  const problems: Diagnostic[] = [];
+  let reason = '';
+  /** Without a method, lower the constructor. */
+  function lowerDirectly(cls: ts.Identifier, method?: ts.MethodDeclaration | ts.AccessorDeclaration) {
     if (!methodSources) return;
     try {
-      const kind = ts.isGetAccessorDeclaration(method) ? 'get$' : ts.isSetAccessorDeclaration(method) ? 'set$' : '';
-      const result = lowerMethod(source, cls.text + '.' + kind + method.name.getText(), methodSources, direct, usage);
+      const kind =
+        !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
+      const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
+      const result = lowerMethod(source, name, methodSources, direct, method && usage);
       const read = new Set([source, ...direct.sources()]);
       for (const file of read) checkNumericBindings(file.fileName, file.text, read, packTypes);
       return result;
     } catch (e) {
       // Anything else is a bug.
-      if (e instanceof Unsupported || (e as Error).constructor === Error) return;
-      throw e;
+      if (!(e instanceof Unsupported) && (e as Error).constructor !== Error) throw e;
+      reason = (e as Error).message;
     }
   }
   // Some projections turn postconditions into assertions. Retain the source
@@ -706,12 +712,21 @@ function project(
     }
     // With --isolated, existing instances are assumed to satisfy invariants.
     const invariants = classesOnly ? methods.invariants({ file: source, name: statement.name.text }) : [];
-    if (invariants.length && !statement.heritageClauses && !statement.members.some(ts.isConstructorDeclaration)) {
-      try {
-        pieces.push(...construction(statement, invariants));
-      } catch (e) {
-        return error(invariants[0]!.getStart(), (e as Error).message);
-      }
+    if (invariants.length) {
+      const at = invariants[0]!.getStart();
+      if (statement.heritageClauses || statement.members.some(ts.isConstructorDeclaration)) {
+        const constructor = lowerDirectly(statement.name);
+        if (constructor) lowered.push(constructor);
+        else {
+          const message = 'Cannot check that the constructor establishes the class invariant. ' + reason;
+          problems.push({ ...error(at, message), file: methodFile(source.fileName) });
+        }
+      } else
+        try {
+          pieces.push(...construction(statement, invariants));
+        } catch (e) {
+          return error(at, (e as Error).message);
+        }
       isolatedTags.set(statement.name.text + '$constructor', invariants);
     }
     for (const method of statement.members) {
@@ -815,7 +830,9 @@ function project(
     });
   const input = pieces.map((p) => p.text).join('');
   const parsed: ReturnType<typeof annotate> =
-    pieces.length || !lowered.length ? annotate(input) : { text: '', bind() {}, original: (d) => d };
+    pieces.length || !(lowered.length || problems.length)
+      ? annotate(input)
+      : { text: '', bind() {}, original: (d) => d };
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
   // The projection holds only checked functions, so an import is out of scope.
@@ -863,6 +880,7 @@ function project(
   return {
     ...parsed,
     methods: lowered,
+    problems,
     isolatedTags,
     imported,
     dependencyCalls,

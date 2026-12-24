@@ -40,6 +40,8 @@ export interface Parsed {
   dependencyCalls?: string[];
   /** Methods lowered from the source itself, which the rewritten text leaves out. */
   methods?: LoweredMethod[];
+  /** Constructors that could not be checked. They reject nothing else. */
+  problems?: Diagnostic[];
   /** Restore the label of a failure at a position of the source itself. */
   labeled?(d: ProofDiagnostic): ProofDiagnostic;
   bind(file: ts.SourceFile): void;

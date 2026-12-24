@@ -45,7 +45,7 @@ const number: Declared = { sort: 'float64' };
 
 /** A method with a contract. Its callees follow it in `functions`, and calls run their bodies. */
 export interface LoweredMethod {
-  declaration: Member;
+  declaration: Member | ts.ConstructorDeclaration;
   functions: Fn[];
   returnsVoid: boolean;
   /** Whether integer literals are integers, because a numeric type is in use. */
@@ -54,7 +54,7 @@ export interface LoweredMethod {
   words: boolean;
 }
 
-/** Lower `Class.method`. Throws if anything in the method or its callees is unsupported. */
+/** Lower `Class.method` or `Class.constructor`. Throws if anything in the method or its callees is unsupported. */
 export function lowerMethod(
   source: ts.SourceFile,
   name: string,
@@ -807,7 +807,7 @@ function lowerWith(
       },
     );
     if (constructs) fn.body.push({ kind: 'return', expr: self.expr, loc: location(declaration) });
-    if (!expanded && !ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'ensures'))
+    if (!expanded && !constructs && !ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'ensures'))
       fail(method, 'Expected a method postcondition');
     // The two files must agree on the numeric types.
     for (const [i, param] of method.parameters.entries()) {
@@ -834,7 +834,8 @@ function lowerWith(
   );
   if (accessor?.modifiers?.length) fail(accessor, 'Expected an instance accessor');
   if (accessor) methods.checkMember(cls, accessor);
-  const root = accessor ?? methods.method(type, methodName);
+  const root =
+    accessor ?? (methodName === 'constructor' ? methods.creator(type, false) : methods.method(type, methodName));
   const checked = lowerCallable(type, root, false);
   if (storesReference && readsCell)
     fail(readsCell, 'Array elements in a method that stores a reference are unsupported');
@@ -877,7 +878,7 @@ function lowerWith(
   return {
     declaration: root,
     functions: bodies.map(({ fn }) => fn),
-    returnsVoid: isVoid(root),
+    returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
     words: all.some(({ copy }) => some(copy.body!, isWord)),
     accesses,
   };

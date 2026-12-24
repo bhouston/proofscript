@@ -480,7 +480,10 @@ class Execution {
     for (const { test, path: before } of this.invariantsOf(object, type, fields, there)) {
       this.queries.push({
         loc,
-        message: `Precondition failed calling ${type} invariant at ${at}`,
+        message:
+          at === 'created'
+            ? `The constructor of ${type} does not establish the class invariant`
+            : `Precondition failed calling ${type} invariant at ${at}`,
         formula: before.and(test.not()),
       });
       path = path.and(this.ctx.Or(there.not(), test));
@@ -1961,10 +1964,10 @@ class Execution {
     const satisfiable = () =>
       this.queries.push({ loc, message: 'Unsatisfiable preconditions', formula: feasible, expectSat: true });
     if (!call && (fn.requires.length || assumed)) satisfiable();
-    // The receiver and the arguments of a method that is called.
-    const passed = fn.expanded
-      ? fn.params.flatMap(({ class: type }, i) => (type ? [{ object: args[i] as ObjectTerm, type }] : []))
-      : [];
+    // The receiver and the arguments of a method that is called, and the object of a constructor.
+    const passed = fn.params.flatMap(({ class: type }, i) =>
+      type && (fn.expanded || (fn.constructs && !i)) ? [{ object: args[i] as ObjectTerm, type }] : [],
+    );
     const made = fn.constructs ? (args[0] as ObjectTerm) : undefined;
     if (made) this.unfinished.push(made);
     for (const object of passed) path = this.maintain(object, env, path, loc, 'call');
@@ -2128,7 +2131,7 @@ class Execution {
               object,
               exit.state!,
               object.path ? exit.path.and(object.path) : exit.path,
-              fn.ensures.at(-1)!.expr.loc,
+              fn.ensures.at(-1)?.expr.loc ?? loc,
               'exit',
             ),
           );
@@ -2195,7 +2198,7 @@ class Execution {
     this.invariants = fn.invariants ?? [];
     const args = fn.params.map(({ name, sort, range, class: type }, i): Term | Coll => {
       const symbol = 'p' + i;
-      if (sort === 'object' && this.heap) return this.heap.object(name, type);
+      if (sort === 'object' && this.heap) return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type);
       if (isCollection(sort)) {
         const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
         path = path.and(facts);
@@ -2230,7 +2233,8 @@ class Execution {
       if (term.sort === 'string') narrow(lengthBound(term));
       return term;
     });
-    this.invoke(fn, args, path);
+    // The new object is proved against the fields that the constructor leaves, as at a call.
+    this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
     const { heap, queries, refuted, arrays, inputs, reads, folds, hasExpensiveMath, unitTests } = this;
     return {
       fn,

@@ -91,6 +91,81 @@ test('field initializers must establish the class invariant', async () => {
   );
 }, 60_000);
 
+const floor = (body: string, parameters = '', heritage = '') => `class Base {
+  /** @ensures result === 1 */
+  one() {
+    return 1;
+  }
+}
+/** @invariant this.n >= 0 */
+export class Floor${heritage} {
+  /**
+   * @param {number} v
+   */
+  constructor(${parameters}) {
+    ${body}
+  }
+  /**
+   * @returns {number}
+   * @ensures result >= 0
+   */
+  get() {
+    return this.n;
+  }
+}
+`;
+const declared = '/** @type {number} */\n    this.n = ';
+
+test.each([
+  ['a constant', declared + '0;', undefined],
+  ['a value that it limits', declared + 'v > 0 ? v : 0;', undefined],
+  ['a value that a later statement replaces', declared + '-1;\n    this.n = 1;', undefined],
+  ['a constant that breaks it', declared + '-1;', 'The constructor of Floor does not establish the class invariant'],
+  ['an unknown argument', declared + 'v;', 'The constructor of Floor does not establish the class invariant'],
+  ['a field that it leaves out', 'if (v > 0) {\n      ' + declared + '1;\n    }', 'The field n can have no value here'],
+])(
+  'a constructor with %s is checked against the class invariant',
+  async (_, body, message) => {
+    const file = save(floor(body, 'v'));
+    const summaries: ContractSummary[] = [];
+    const report = await verify([file], { onSummary: (s) => summaries.push(s), requirePostconditions: true });
+    expect(report.diagnostics).toMatchObject(message ? [{ file, message }] : []);
+    expect(report.verified).toEqual(['Base.one', ...(message ? [] : ['Floor.constructor']), 'Floor.get']);
+    if (!message) expect(summaries.find((s) => s.name === 'Floor.constructor')).toMatchObject({ postconditions: 1 });
+    // The mode for existing instances relies on the invariant.
+    expect((await verify([file], { isolated: true })).verified).toEqual(['Base.one', 'Floor.get']);
+  },
+  60_000,
+);
+
+test('a constructor must keep the invariant of an argument', async () => {
+  const code = floor(declared + 'other.n;', 'other').replace('{number} v', '{Floor} other');
+  expect((await verify([save(code)])).verified).toContain('Floor.constructor');
+  const report = await verify([save(code.replace('other.n;', '0;\n    other.n = -1;'))]);
+  expect(report.diagnostics).toMatchObject([
+    { line: 12, message: 'Precondition failed calling Floor invariant at exit' },
+  ]);
+}, 60_000);
+
+const unchecked = 'Cannot check that the constructor establishes the class invariant. ';
+test('a constructor that cannot be checked is reported and the methods are still checked', async () => {
+  const thrown = save(floor("if (v < 0) throw new Error('v');\n    " + declared + 'v;', 'v'));
+  const report = await verify([thrown]);
+  expect(report.diagnostics).toMatchObject([
+    { file: thrown, line: 7, message: expect.stringContaining(unchecked + 'Unsupported statement') },
+  ]);
+  expect(report.verified).toEqual(['Base.one', 'Floor.get']);
+  const derived = await verify([save(floor('super();\n    ' + declared + '1;', '', ' extends Base'))]);
+  expect(derived.diagnostics.map((d) => d.message)).toContain(
+    unchecked + 'Expected a class with one constructor and no base class: Floor',
+  );
+  // Nothing else in the file is checked.
+  const alone = await verify([
+    save('/** @invariant this.n >= 0 */\nexport class Only {\n  constructor() {\n    this.n = Date.now();\n  }\n}\n'),
+  ]);
+  expect(alone).toMatchObject({ verified: [], diagnostics: [{ message: expect.stringContaining(unchecked) }] });
+}, 60_000);
+
 test('calls between methods of one instance are expanded', async () => {
   const report = await verify([
     save(typescript.replace('result === old(this.count) + 2 * step', 'result === old(this.count) + step'), 'ts'),
