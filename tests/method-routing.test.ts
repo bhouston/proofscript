@@ -157,6 +157,42 @@ export class C {
   for (const wrong of [10, 12]) expect((await check(files(wrong), { isolated: true })).verified).toEqual([]);
 });
 
+test('keeps the invariants apart of two classes of one name', async () => {
+  const part = (invariant: string) => `/** @invariant ${invariant} */
+export class Part {
+  constructor() { this.n = 6; }
+}
+`;
+  const files = (requires: string, result: string) => ({
+    'a.js': part('this.n >= 5'),
+    'b.js': `${part('this.n >= 6')}export class Box {
+  constructor() {
+    /** @type {Part} */
+    this.part = new Part();
+  }
+}
+`,
+    'c.js': `import { Part } from './a.js';
+import { Box } from './b.js';
+export class C {
+  /** @param {Part} part
+   * @param {Box} box
+   * @returns {number}
+   * @requires ${requires}
+   * @ensures ${result} */
+  least(part, box) { return Math.min(part.n, box.part.n); }
+}
+`,
+  });
+  const options = { isolated: true };
+  expect(await check(files('true', 'result >= 5'), options)).toMatchObject({
+    verified: ['C.least'],
+    direct: ['C.least'],
+  });
+  expect(await check(files('part === box.part', 'result >= 6'), options)).toMatchObject({ verified: ['C.least'] });
+  expect((await check(files('true', 'result >= 6'), options)).messages).toContain('Postcondition failed');
+});
+
 test('multiplication and division by one keep NaN and the sign of zero', async () => {
   const get = (value: string) => `/** @ensures Object.is(result, this.n) */\nget(): number { return ${value}; }`;
   for (const value of ['this.n * 1', '1 * this.n', 'this.n / 1'])

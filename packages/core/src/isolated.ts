@@ -8,7 +8,6 @@ import { boundedIntegers } from './bounded-integers.js';
 import { guardedArraySource } from './array-stability.js';
 import { rangeListSource } from './range-list.js';
 import { accessorParameters } from './accessors.js';
-import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
 import { stringDefault, isStringType, literalUnion } from './string-tokens.js';
 import ts from 'typescript';
 import { stridedStore } from './strided-store.js';
@@ -272,13 +271,6 @@ function methodSource(
     }
     return rangeListSource(method, name, tags, params, tokens);
   }
-  if (!useTokens && maskMethod(body, tags)) {
-    rejectNumericProjection(method, { allowParams: true, allowFloat64: float64 });
-    if (jsdocNumericName(ts.getJSDocReturnType(method)))
-      return error(method.getStart(), 'Unsupported numeric result in specialized projection');
-    plain();
-    return bitwiseSource(method, name, tags, objects, params);
-  }
   const last = body.statements.at(-1);
   if (
     useTokens ||
@@ -507,8 +499,6 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   }
   return parts;
 }
-
-const word = (key: string) => key.replace(/\$\$bit\d+$/, '');
 
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
 // property of that name may have replaced it on a built-in prototype. A key
@@ -808,7 +798,8 @@ function project(
         });
         if (!clauses.length) throw new Error('Field permissions require a method contract');
         // Fall back to the rewriters only if the method has something unsupported, never on a failed proof.
-        const direct = float64 && clauses.length === tags.length && lowerDirectly(statement.name, method);
+        const lowerable = clauses.length === tags.length;
+        const direct = float64 && lowerable && lowerDirectly(statement.name, method);
         if (direct) {
           lowered.push(direct);
           continue;
@@ -819,7 +810,14 @@ function project(
         const parts = methodSource(method, statement.name.text, clauses, error, methods, float64, summary);
         if (Array.isArray(parts) && Object.keys(permissions).length)
           checkPermissions(summary, statement.name.text + '$' + method.name.getText(), permissions);
-        if (!Array.isArray(parts)) return parts;
+        if (!Array.isArray(parts)) {
+          // The rewriters have no assignment such as `this.mask |= bit`. These operators accept every number,
+          // so only here does a check of safe integers read a plain number as any number.
+          const words = !float64 && lowerable && lowerDirectly(statement.name, method);
+          if (!words || !words.words) return parts;
+          lowered.push(words);
+          continue;
+        }
         pieces.push(...parts);
       } catch (err) {
         return error(method.getStart(), (err as Error).message);
@@ -873,19 +871,12 @@ function project(
           Object.assign(mapped, error(piece.origin, 'Field initializers do not establish the class invariant'));
         if (d.counterexample)
           mapped.counterexample = Object.fromEntries(
-            Object.entries(maskInputs(d.counterexample)).map(([k, v]) => [
+            Object.entries(d.counterexample).map(([k, v]) => [
               k.startsWith('$') ? k : k.replaceAll('$', '.'),
               piece.stringInputs?.has(k) ? JSON.stringify(piece.literals?.[Number(v)] ?? 'token' + v) : v,
             ]),
           );
-        if (d.irrelevant) {
-          // A masked word matters if any of its bits does.
-          const unused = new Set(d.irrelevant);
-          const used = new Set(Object.keys(d.counterexample!).flatMap((k) => (unused.has(k) ? [] : [word(k)])));
-          mapped.irrelevant = [...new Set(d.irrelevant.map(word))]
-            .filter((k) => !used.has(k))
-            .map((k) => (k.startsWith('$') ? k : k.replaceAll('$', '.')));
-        }
+        if (d.irrelevant) mapped.irrelevant = d.irrelevant.map((k) => (k.startsWith('$') ? k : k.replaceAll('$', '.')));
         return mapped;
       }
       offset -= piece.text.length;

@@ -1628,7 +1628,7 @@ export class C {
     this.m = v | 0;
   }
 }`,
-    message: 'Accessor C.mask is unsupported in this specialized projection',
+    message: 'Expected a final method return',
   },
   {
     name: 'bit setter',
@@ -1643,7 +1643,7 @@ export class C {
     this.mask = v | 0;
   }
 }`,
-    message: 'Accessor C.mask is unsupported in this specialized projection',
+    message: 'Expected a final method return',
   },
   {
     name: 'switch getter',
@@ -3197,7 +3197,7 @@ export class C {
     this.d.mask = v | 0;
   }
 }`,
-    message: 'Accessor I.mask is unsupported in this specialized projection',
+    message: 'Expected a final method return',
   },
   {
     name: 'ts unparsed class',

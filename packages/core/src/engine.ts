@@ -44,7 +44,7 @@ import { emptied, freshCollection, has, inserted, keyOf, removed, valueAt, type 
 import type { Options } from './verify.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
-import { children, declaredName, failed, isArray, isCollection } from './ir.js';
+import { children, declaredName, failed, fieldsRead, isArray, isCollection } from './ir.js';
 import type {
   Expr,
   ExternalCall,
@@ -318,6 +318,13 @@ function select(
   throw new Unsupported(loc, 'Mismatched branch types');
 }
 
+interface Live {
+  object: ObjectTerm;
+  /** The class of its invariants. */
+  type: string;
+  nullable?: boolean;
+}
+
 // Analyze one function at a time. A path formula records exactly when a
 // subexpression is evaluated, including short-circuiting in contracts.
 class Execution {
@@ -366,6 +373,9 @@ class Execution {
   readonly refuted = new Map<Expr, Loop>();
   /** The objects that exist at entry, for a method. */
   private heap?: Heap;
+  private invariants: NonNullable<Fn['invariants']> = [];
+  /** The objects at entry whose class has invariants, in the order that the method reaches them. */
+  private readonly live: Live[] = [];
 
   constructor(
     private ctx: Context,
@@ -398,10 +408,55 @@ class Execution {
           if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
           return facts.length ? this.ctx.And(...facts) : undefined;
         },
+        // No object is made while a method runs, so each one that it reaches satisfied its invariants at entry.
+        entered: (object, { class: type, nullable }) => {
+          if (!type) return;
+          this.live.push({ object, type, nullable });
+          let path = nullable ? this.heap!.isNull(object).not() : this.ctx.Bool.val(true);
+          for (const { test } of this.invariantsOf(object, type, this.heap!.entry, path)) {
+            this.queries.push({ assume: path.implies(test) });
+            path = path.and(test);
+          }
+        },
       },
       fields,
       params,
     );
+  }
+
+  /** The invariants of a class for one object. Each is evaluated where those before it hold. */
+  private *invariantsOf(object: ObjectTerm, type: string, fields: ReadonlyMap<string, FieldMap>, path: Bool) {
+    const env: Env = new Map([['this', object]]);
+    for (const [name, map] of fields) env.set('.' + name, map);
+    for (const { class: owner, expr } of this.invariants) {
+      if (owner !== type) continue;
+      const test = predicate(this.expr(expr, env, path), expr.loc);
+      yield { test, path };
+      path = path.and(test);
+    }
+  }
+
+  /** Oblige the fields in `env` to satisfy the invariants of an object, and return where they do. */
+  private maintain({ object, type, nullable }: Live, env: Env, path: Bool, loc: Location, at: 'call' | 'exit') {
+    const fields = new Map(this.heap!.fields.map(({ name }) => [name, env.get('.' + name) as FieldMap]));
+    // They hold at entry, and nothing that they read was written since.
+    if (
+      this.invariants.every(
+        ({ class: owner, expr }) =>
+          owner !== type || fieldsRead(expr).every((name) => fields.get(name) === this.heap!.entry.get(name)),
+      )
+    )
+      return path;
+    const there = nullable ? path.and(this.heap!.isNull(object).not()) : path;
+    for (const { test, path: before } of this.invariantsOf(object, type, fields, there)) {
+      this.queries.push({
+        loc,
+        message: `Precondition failed calling ${type} invariant at ${at}`,
+        formula: before.and(test.not()),
+      });
+      path = path.and(this.ctx.Or(there.not(), test));
+    }
+    return path;
   }
 
   // The object of a field access, which must not be null.
@@ -1812,14 +1867,16 @@ class Execution {
       env.set(key, caller?.get(key) ?? this.heap!.entry.get(field.name)!);
     }
     path = this.preconditions(fn, env, path, call);
-    if (!call && fn.requires.length) {
-      this.queries.push({
-        loc,
-        message: 'Unsatisfiable preconditions',
-        formula: path,
-        expectSat: true,
-      });
-    }
+    const feasible = path;
+    const assumed = this.live.length;
+    const satisfiable = () =>
+      this.queries.push({ loc, message: 'Unsatisfiable preconditions', formula: feasible, expectSat: true });
+    if (!call && (fn.requires.length || assumed)) satisfiable();
+    // The receiver and the arguments of a method that is called.
+    const passed = fn.expanded
+      ? fn.params.flatMap(({ class: type }, i) => (type ? [{ object: args[i] as ObjectTerm, type }] : []))
+      : [];
+    for (const object of passed) path = this.maintain(object, env, path, loc, 'call');
     // Nothing is proved about an expanded function on its own, so each call must run its body.
     if (fn.expanded && previous)
       throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
@@ -1963,6 +2020,17 @@ class Execution {
         });
       }
     }
+    if (!call) {
+      // An invariant can lead to more objects.
+      for (const object of this.live)
+        for (const exit of exits)
+          this.within(exit.apart, () =>
+            this.maintain(object, exit.state!, exit.path, fn.ensures.at(-1)!.expr.loc, 'exit'),
+          );
+      // The invariants of an object that the body reaches are preconditions too.
+      if (this.live.length > assumed) satisfiable();
+    }
+    for (const object of passed) path = this.maintain(object, caller!, path, loc, 'exit');
     if (!call && fn.growthObligation) {
       const input = args[0];
       if (input?.sort !== 'bigint' || result.sort !== 'bigint')
@@ -2010,9 +2078,10 @@ class Execution {
       path = path.and(domain);
     };
     if (fn.heap) this.heap = this.createHeap(fn.heap, fn.params.length);
-    const args = fn.params.map(({ name, sort, range }, i): Term | Coll => {
+    this.invariants = fn.invariants ?? [];
+    const args = fn.params.map(({ name, sort, range, class: type }, i): Term | Coll => {
       const symbol = 'p' + i;
-      if (sort === 'object' && this.heap) return this.heap.object(name);
+      if (sort === 'object' && this.heap) return this.heap.object(name, type);
       if (isCollection(sort)) {
         const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
         path = path.and(facts);
@@ -2116,6 +2185,7 @@ export function dependencies(
     }
   }
   fn.requires.forEach(expr);
+  fn.invariants?.forEach((invariant) => expr(invariant.expr));
   fn.ensures.forEach((post) => expr(post.expr));
   if (fn.decreases) expr(fn.decreases);
   fn.body.forEach(stmt);

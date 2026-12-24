@@ -80,6 +80,8 @@ export interface Param {
   range?: Range;
   name: string;
   sort: Sort | ArraySort | CollectionSort;
+  /** The class of an object, if the class has invariants. */
+  class?: string;
 }
 export interface ExternalCall {
   kind: 'external';
@@ -230,6 +232,12 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
   }
 }
 
+/** The fields that an expression reads from any object. */
+export const fieldsRead = (e: Expr): string[] => [
+  ...(e.kind === 'field' ? [e.field] : []),
+  ...children(e).flatMap(fieldsRead),
+];
+
 /** The expressions directly inside an expression. */
 export function children(e: Expr): Expr[] {
   const found: Expr[] = [];
@@ -281,6 +289,8 @@ export interface HeapField {
   refinement?: string;
   /** Whether a reference can be null. */
   nullable?: boolean;
+  /** The class of a reference, if the class has invariants. */
+  class?: string;
 }
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
@@ -309,6 +319,8 @@ export interface Fn {
   lemma?: boolean;
   // The fields of the objects that a method uses, shared with its callees.
   heap?: HeapField[];
+  // What every object of a class satisfies at entry, over a variable `this`. Shared like the heap.
+  invariants?: { class: string; expr: Expr }[];
   // A method that is only a callee. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
   // Declared by a library. Calls assume its contract, and the empty body is never checked.

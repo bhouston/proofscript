@@ -207,18 +207,6 @@ test('isolated methods map omitted fields to their source names', async () => {
   expect(d.irrelevant ?? []).not.toContain('v.x');
 });
 
-test('a masked word matters if any of its bits does', async () => {
-  // Only the low five bits of the index matter, and none of the old bits.
-  const code = `class Mask {
-    /** @param {number} index
-     * @ensures this.bits === (1 << index) */
-    set(index) { this.bits = (1 << index) >>> 0; }
-  }`;
-  const d = await failure(code, { isolated: true, numericMode: 'float64' }, '.js');
-  expect(d.irrelevant).toEqual(['this.bits']);
-  expect(Object.keys(d.counterexample!).toSorted()).toEqual(['index', 'this.bits']);
-});
-
 test.each([
   ['each attempt', { simpler: 1 }],
   ['the total', { simplest: 0 }],

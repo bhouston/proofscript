@@ -645,17 +645,164 @@ test('a parameter can be an array of numbers', async () => {
   expect(await check(source('e[1] = 0; ' + good), 'Pair.change')).toMatchObject({ message: 'Postcondition failed' });
 });
 
-test.each([
-  ['a field', 'this.f = a; return this;'],
-  ['a called method', 'a.keep(); return this;'],
-])('rejects an object with an invariant in %s', async (_, body) => {
-  const source = holder('result === this', body)
-    .replace('\nclass Attr {', '\n/** @invariant this.n >= 0 */\nclass Attr {')
-    .replace(
-      '    this.g = new Leaf();\n  }',
-      '    this.g = new Leaf();\n    this.n = 0;\n  }\n  /** @return {void} */\n  keep() {}',
+const span = (body: string, { params = '', contract = '@ensures true', result = 'void', invariants = '' } = {}) => {
+  const names = [...params.matchAll(/\} (\w+)/g)].map((match) => match[1]).join(', ');
+  return `import { invariant } from '@rattlescript/core';
+/** @invariant this.x >= 0 */
+class Leaf {
+  constructor() {
+    this.x = 0;
+  }
+  /** @param {number} v */
+  put(v) { this.x = v; }
+}
+class Free {
+  constructor() {
+    this.x = 0;
+  }
+}
+/**
+ * @invariant this.lo <= this.hi
+ * ${invariants}
+ */
+class Span {
+  constructor() {
+    this.lo = 0;
+    this.hi = 1;
+    /** @type {Leaf} */
+    this.leaf = new Leaf();
+    /** @type {Free} */
+    this.free = new Free();
+    /** @type {Span} */
+    this.next = this;
+    /** @type {Span|null} */
+    this.link = null;
+  }
+  /** @returns {number} */
+  size() { return this.hi - this.lo; }
+  /** @param {number} v */
+  low(v) { this.lo = v; }
+  /**
+   * ${params.replaceAll('@', '\n   * @')}
+   * ${contract.split('\n').join('\n   * ')}
+   * @returns {${result}}
+   */
+  change(${names}) { ${body} }
+}`;
+};
+const thrice = (body: string, rule = '') =>
+  `for (let i = 0; i < 3; i++) { invariant(0 <= i && i <= 3${rule}); ${body} }`;
+const [spanAtExit, spanAtCall, leafAtExit, leafAtCall] = ['Span', 'Leaf'].flatMap((name) =>
+  ['exit', 'call'].map((at) => `Precondition failed calling ${name} invariant at ${at}`),
+);
+
+describe('class invariants', () => {
+  const bounds = { params: '@param {number} v', contract: '@requires v === v\n@ensures true' };
+  const other = { params: '@param {Span} o' };
+  const free = { params: '@param {Free} f' };
+  const zero = { contract: '@requires this.hi === 0\n@ensures true' };
+  const small = { invariants: '@invariant this.leaf.x <= 3' };
+  const size = { result: 'number', contract: '@ensures !(result < 0)' };
+
+  test.each([
+    ['the invariant of the receiver at entry', 'return this.hi - this.lo;', size],
+    ['the invariant of an object in a field', 'return this.leaf.x;', { ...size, contract: '@ensures result >= 0' }],
+    ['the invariant of a nullable field', 'return this.link === null ? 0 : this.link.hi - this.link.lo;', size],
+    ['a write that keeps the order', 'this.lo = this.hi;', {}],
+    ['an invariant that does not hold for a while', 'this.lo = 9; this.hi = 9;', {}],
+    ['an early return', 'this.lo = v; if (v > 3) { this.hi = v; return; } this.hi = v;', bounds],
+    ['a call after a write', 'this.lo = this.hi; const s = this.size();', {}],
+    ['a callee that writes', 'this.low(this.hi);', {}],
+    ['a write through a nullable field', 'if (this.link !== null) this.link.lo = this.link.hi;', {}],
+    ['a class without an invariant', 'this.free.x = -1;', {}],
+    [
+      'a replaced object',
+      'this.leaf = p;',
+      { ...small, params: '@param {Leaf} p', contract: '@requires p.x === 2\n@ensures true' },
+    ],
+    ['a loop that states the invariant', thrice('this.lo = this.hi;', ' && this.lo <= this.hi'), {}],
+    ['a loop that only reads', `let o = this.next; ${thrice('o = o.next;')}`, {}],
+  ])('verifies %s', async (_, body, options) => {
+    expect(await check(span(body, options), 'Span.change')).toBeUndefined();
+  });
+
+  test.each([
+    [
+      'a wrong result',
+      'return this.hi - this.lo;',
+      { ...size, contract: '@ensures result > 0' },
+      'Postcondition failed',
+    ],
+    ['a write that breaks the order', 'this.lo = this.hi + 1;', zero, spanAtExit],
+    ['an early return', 'this.lo = v; if (v > 3) return; this.hi = v;', bounds, spanAtExit],
+    ['NaN', 'this.lo = v; this.hi = v;', { params: '@param {number} v' }, spanAtExit],
+    ['a call while it is broken', 'this.lo = 1; const s = this.size(); this.lo = this.hi;', zero, spanAtCall],
+    ['a callee that breaks it', 'this.low(1); this.lo = this.hi;', zero, spanAtExit],
+    ['a callee of another object', 'this.leaf.x = -1; this.leaf.put(1);', {}, leafAtCall],
+    ['a parameter', 'o.lo = 1; o.hi = 0;', other, spanAtExit],
+    ['an alias', 'this.lo = 0; this.hi = 0; o.lo = 1; o.hi = 2; this.hi = 0;', other, spanAtExit],
+    ['an alias of another class', 'const x = this.leaf.x; f.x = -1;', free, leafAtExit],
+    ['a read after a write to an alias', 'f.x = -1; return this.leaf.x;', { ...free, ...size }, 'Postcondition failed'],
+    ['a stored reference', 'this.next = o; this.next.lo = 1; this.next.hi = 0;', other, spanAtExit],
+    ['a nullable field', 'if (this.link !== null) { this.link.lo = 1; this.link.hi = 0; }', {}, spanAtExit],
+    ['a field of an object in a field', 'this.leaf.x = 4;', small, spanAtExit],
+    ['an alias of an object in a field', 'p.x = 4;', { ...small, params: '@param {Leaf} p' }, spanAtExit],
+    ['a replaced object', 'this.leaf = p;', { ...small, params: '@param {Leaf} p' }, spanAtExit],
+    ['a loop that does not state it', thrice('this.lo = this.hi;'), {}, spanAtExit],
+    [
+      'a break',
+      thrice('this.lo = 1; if (this.hi < 1) break; this.lo = this.hi;', ' && this.lo <= this.hi'),
+      {},
+      spanAtExit,
+    ],
+    [
+      'a return in a loop',
+      thrice('if (this.hi === 0) { this.lo = 1; return; }', ' && this.lo <= this.hi'),
+      {},
+      spanAtExit,
+    ],
+    ['a contradiction', 'this.lo = 1;', { invariants: '@invariant this.lo > this.hi' }, 'Unsatisfiable preconditions'],
+    // Only the body reaches the object.
+    [
+      'a contradiction in a field',
+      'this.leaf.x = -1;',
+      { invariants: '@invariant this.leaf.x < 0' },
+      'Unsatisfiable preconditions',
+    ],
+  ])('rejects %s', async (_, body, options, message) => {
+    const failure = await check(span(body, options), 'Span.change');
+    expect(failure).toMatchObject({ message });
+  });
+
+  // The end of the method does not know every object that an iteration reached.
+  test.each([
+    ['in an iteration', thrice('o.lo = 1; o.hi = 0; o = o.next;')],
+    ['after the loop', `${thrice('o = o.next;')} o.lo = 1; o.hi = 0;`],
+    ['in a callee', `${thrice('o = o.next;')} o.leaf.put(-1);`],
+    ['through a replaced field', `${thrice('this.next = this.next.next;')} this.next.lo = 1;`],
+  ])('leaves a write in a method with a loop to the rewriters: %s', async (_, body) => {
+    await expect(check(span(`let o = this.next; ${body}`), 'Span.change')).rejects.toThrow(
+      'A write that can break the invariant of another object',
     );
-  await expect(check(source, 'Holder.touch')).rejects.toThrow('Class invariants are unsupported here');
+  });
+
+  test('an invariant cannot lead to an object of its own class', async () => {
+    const source = span('this.lo = this.hi;', { invariants: '@invariant this.next.lo <= this.hi' });
+    await expect(check(source, 'Span.change')).rejects.toThrow('leads to an object of its own class');
+  });
+
+  test('a field name has one meaning in a method', async () => {
+    const source = span('f.leaf = f.leaf; this.leaf.x = 1;', free).replace(
+      'class Free {\n  constructor() {',
+      'class Free {\n  constructor() {\n    /** @type {Free} */\n    this.leaf = this;',
+    );
+    await expect(check(source, 'Span.change')).rejects.toThrow('Conflicting declared types for the field leaf');
+  });
+
+  test('a method without objects assumes no invariant', async () => {
+    const source = span('return v;', { ...bounds, contract: '@ensures Object.is(result, v)', result: 'number' });
+    expect(await check(source, 'Span.change')).toBeUndefined();
+  });
 });
 
 test.each([
@@ -781,21 +928,18 @@ test('a local follows the object that it is given', async () => {
 });
 
 test.each([
-  ['an invariant', 'return this;', '@invariant this.x >= 0', 'Class invariants are unsupported here'],
-  ['a loop', 'for (let i = 0; i < 3; i++) this.x = 1; return this;', '', 'Expected a loop with an invariant'],
+  ['a loop', 'for (let i = 0; i < 3; i++) this.x = 1; return this;', 'Expected a loop with an invariant'],
   [
     'a field in a callback',
     'const xs = [1]; if (xs.every((x) => a.x < x)) this.x = 1; return this;',
-    '',
     'in a quantifier or a callback',
   ],
-  ['the value of a void method', 'const v = this.clear(); return this;', '', 'A void method has no value'],
-  ['a literal type', "/** @type {'a'} */\nconst s = 'b'; return this;", '', 'Expected plain types of locals'],
-  ['a conditional call', 'return a.x > 0 ? this.copyFrom(a) : this;', '', 'Conditional method calls'],
-  ['a new object', 'return new Point(1, 2);', '', 'Unsupported expression: NewExpression'],
-])('%s stays unsupported', async (_, body, tag, message) => {
-  const source = (tag ? `/** ${tag} */\n` : '') + point('@ensures result === this', body);
-  await expect(check(source, 'Point.change')).rejects.toThrow(message);
+  ['the value of a void method', 'const v = this.clear(); return this;', 'A void method has no value'],
+  ['a literal type', "/** @type {'a'} */\nconst s = 'b'; return this;", 'Expected plain types of locals'],
+  ['a conditional call', 'return a.x > 0 ? this.copyFrom(a) : this;', 'Conditional method calls'],
+  ['a new object', 'return new Point(1, 2);', 'Unsupported expression: NewExpression'],
+])('%s stays unsupported', async (_, body, message) => {
+  await expect(check(point('@ensures result === this', body), 'Point.change')).rejects.toThrow(message);
 });
 
 const counter = (

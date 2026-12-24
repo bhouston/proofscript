@@ -5,9 +5,10 @@ import ts from 'typescript';
 import { arraySort, declared as declaredSort, numericDefaults, parameterSort, primitive } from './declared-sorts.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { lowerBody } from './frontend.js';
-import { declaredName, isArray, isCollection } from './ir.js';
+import { declaredName, fieldsRead, isArray, isCollection } from './ir.js';
 import type { Fn, HeapField, Param, Sort, Stmt } from './ir.js';
 import { standardCalls } from './isolated.js';
+import { invariantMethod } from './jsdoc.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { convert, marker, type Lowering, type Mode, type ObjectForms } from './lowering.js';
@@ -15,7 +16,7 @@ import type { MethodSources } from './method-source.js';
 import { type ClassRef, hasMethodCall, isNumberArray, Methods, namedType, stable } from './methods.js';
 import { moduleWrites } from './module-writes.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
-import { binary, compoundOperator, type ObjectType, type Typed } from './scalar.js';
+import { binary, compoundOperator, type ObjectType, type Typed, wordOperators } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 type Declared = ObjectType & {
@@ -24,6 +25,8 @@ type Declared = ObjectType & {
   numeric?: true;
   refinement?: string;
   nullable?: boolean;
+  /** Set if the class has invariants. */
+  class?: string;
 };
 
 const number: Declared = { sort: 'float64' };
@@ -35,6 +38,8 @@ export interface LoweredMethod {
   returnsVoid: boolean;
   /** Whether integer literals are integers, because a numeric type is in use. */
   mixed: boolean;
+  /** Whether the method, its contract or a callee uses a 32-bit operator. */
+  words: boolean;
 }
 
 /** Lower `Class.method`. Throws if anything in the method or its callees is unsupported. */
@@ -70,6 +75,18 @@ const isAccess = (node: ts.Node): node is ts.AccessExpression =>
 const some = (node: ts.Node, test: (node: ts.Node) => boolean): boolean =>
   test(node) || !!ts.forEachChild(node, (child) => some(child, test));
 
+const isWord = (node: ts.Node) =>
+  ts.isBinaryExpression(node)
+    ? wordOperators.includes(compoundOperator(node.operatorToken.kind) ?? node.operatorToken.getText())
+    : ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.TildeToken;
+
+/** Whether the method is declared void, or has no result type and returns no value. */
+function isVoid(method: ts.MethodDeclaration): boolean {
+  const type = ts.getJSDocReturnType(method);
+  if (type) return type.kind === ts.SyntaxKind.VoidKeyword;
+  return !some(method.body!, (node) => ts.isReturnStatement(node) && !!node.expression);
+}
+
 const scalars = new Set([
   ts.SyntaxKind.NumberKeyword,
   ts.SyntaxKind.BooleanKeyword,
@@ -93,18 +110,24 @@ function plain(node: ts.TypeNode): boolean {
 /** The test and the annotations of a loop run, and the contract of a method does not. */
 const inLoop = (node: ts.Node) => !!ts.findAncestor(node, (parent) => ts.isIterationStatement(parent, false));
 
-/** The method in the file that has the contracts as code. Both files have the same classes and members. */
-function withContract(sources: MethodSources, method: ts.MethodDeclaration) {
-  const cls = method.parent as ts.ClassDeclaration;
+/** The class in the file that has the contracts as code. Both files have the same classes in the same places. */
+function withContracts(sources: MethodSources, cls: ts.ClassDeclaration) {
   const file = cls.getSourceFile();
   const { source, checker } = sources.read(file);
-  const copy = source.statements[file.statements.indexOf(cls)] as ts.ClassDeclaration;
+  return { file, checker, copy: source.statements[file.statements.indexOf(cls)] as ts.ClassDeclaration };
+}
+
+/** The method in the file that has the contracts as code. */
+function withContract(sources: MethodSources, method: ts.MethodDeclaration) {
+  const cls = method.parent as ts.ClassDeclaration;
+  const { file, checker, copy } = withContracts(sources, cls);
+  const source = copy.getSourceFile();
   const declaration = copy.members[cls.members.indexOf(method)] as ts.MethodDeclaration;
   // Such as a local that is declared twice.
   const { bindDiagnostics } = source as ts.SourceFile & { bindDiagnostics: readonly ts.Diagnostic[] };
   if (bindDiagnostics.some(({ start = 0 }) => declaration.pos <= start && start < declaration.end))
     fail(method, 'Expected valid declarations');
-  return { declaration, checker };
+  return { declaration, checker, file };
 }
 
 function lowerWith(
@@ -117,7 +140,10 @@ function lowerWith(
 ) {
   const accessed = new Map<Fn, Access[]>();
   const heap: HeapField[] = [];
-  const lowered = new Map<ts.MethodDeclaration, { fn: Fn; copy: ts.MethodDeclaration }>();
+  const lowered = new Map<ts.MethodDeclaration, { fn: Fn; copy: ts.MethodDeclaration; file: ts.SourceFile }>();
+  /** Every class in use that has invariants, by its name in the clauses. */
+  const invariant = new Map<ts.ClassDeclaration, { name: string; known?: true }>();
+  const invariants: NonNullable<Fn['invariants']> = [];
   /** The callees of the method calls that run the body of a method. */
   const own = new Set<ts.Node>();
   // The width of an array is known for the array that a path leads to at entry.
@@ -148,15 +174,47 @@ function lowerWith(
     const type = namedType(node);
     // Any other name can stand for a number, or for a class with accessors.
     if (!type || type.element || type.generic || !methods.classDeclaration(type)) return;
-    if (methods.invariants(type).length) fail(node, 'Class invariants are unsupported here');
-    return { sort: 'object', type };
+    const invariantClass = classOf(type, node);
+    return { sort: 'object', type, ...(invariantClass && { class: invariantClass }) };
+  }
+
+  /** Lower the invariants of a class. Returns its name in them, or undefined if it has none. */
+  function classOf(type: ClassRef, node: ts.Node): string | undefined {
+    if (!methods.invariants(type).length) return;
+    const cls = methods.resolve(type);
+    const found = invariant.get(cls);
+    // Each object would lead to another one.
+    if (found && !found.known) fail(node, 'An invariant that leads to an object of its own class is unsupported');
+    if (found) return found.name;
+    let id = type.name;
+    while ([...invariant.values()].some((other) => other.name === id)) id += "'";
+    const entry: { name: string; known?: true } = { name: id };
+    invariant.set(cls, entry);
+    const { copy, checker, file } = withContracts(sources, cls);
+    const declaration = copy.members.at(-1) as ts.MethodDeclaration;
+    const { requires } = lowerCallable(type, declaration, true, { declaration, checker, file });
+    invariants.push(...requires.map((expr) => ({ class: id, expr })));
+    entry.known = true;
+    return id;
   }
 
   function field(name: string, declared: Declared, node: ts.Node) {
-    const { sort, refinement, nullable } = declared;
+    const { sort, refinement, nullable, class: type } = declared;
     const known = heap.find((other) => other.name === name);
-    if (!known) heap.push({ name, sort, ...(refinement && { refinement }), ...(nullable && { nullable }) });
-    else if (known.sort !== sort || known.refinement !== refinement || !!known.nullable !== !!nullable)
+    if (!known)
+      heap.push({
+        name,
+        sort,
+        ...(refinement && { refinement }),
+        ...(nullable && { nullable }),
+        ...(type && { class: type }),
+      });
+    else if (
+      known.sort !== sort ||
+      known.refinement !== refinement ||
+      !!known.nullable !== !!nullable ||
+      known.class !== type
+    )
       fail(node, 'Conflicting declared types for the field ' + name);
   }
 
@@ -189,24 +247,30 @@ function lowerWith(
     return value.expr;
   }
 
-  function lowerCallable(type: ClassRef, method: ts.MethodDeclaration, expanded: boolean): Fn {
+  function lowerCallable(
+    type: ClassRef,
+    method: ts.MethodDeclaration,
+    expanded: boolean,
+    code?: ReturnType<typeof withContract>,
+  ): Fn {
     const known = lowered.get(method);
     if (known) return known.fn;
+    const receiverClass = code ? undefined : classOf(type, method);
     for (const { tagName } of ts.getJSDocTags(method))
       if (['invariant', 'reads', 'writes', 'preserves', 'numeric'].includes(tagName.text))
         fail(method, '@' + tagName.text + ' is unsupported here');
-    const { declaration, checker } = withContract(sources, method);
+    const { declaration, checker, file } = code ?? withContract(sources, method);
     const policy = numericDefaults(declaration, checker, true, mixed);
     const returned = ts.getJSDocReturnType(declaration);
-    const returnsVoid = returned?.kind === ts.SyntaxKind.VoidKeyword;
+    const returnsVoid = isVoid(method);
     const arrayResult = arraySort(returned, checker, policy);
     const result = declaredType(ts.getJSDocReturnType(method));
-    if (!returned || result?.nullable || !(result || returnsVoid || plain(ts.getJSDocReturnType(method)!)))
-      return fail(method, 'Expected a supported @return type');
+    const unsupported = !returned || result?.nullable || !(result || plain(ts.getJSDocReturnType(method)!));
+    if (!returnsVoid && unsupported) return fail(method, 'Expected a supported @return type');
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
     if (some(method.body!, typedLocal)) fail(method, 'Expected plain types of locals');
-    const params: Param[] = [{ name: 'this', sort: 'object' }];
+    const params: Param[] = [{ name: 'this', sort: 'object', ...(receiverClass && { class: receiverClass }) }];
     const objects = new Map<string, ObjectType>();
     for (const [i, param] of method.parameters.entries()) {
       const annotation = ts.getJSDocType(param);
@@ -219,6 +283,7 @@ function lowerWith(
         name,
         // Every argument is there, so `[x]` in a tag does not add undefined to its type.
         sort: declared?.sort ?? parameterSort(declaration.parameters[i]!, checker, policy),
+        ...(declared?.class && { class: declared.class }),
       });
     }
     // An array is a sequence of integer length, and its index is an integer.
@@ -241,15 +306,16 @@ function lowerWith(
           ? 'boolean'
           : result?.sort === 'object'
             ? 'object'
-            : declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy),
+            : declaredSort(primitive(checker.getTypeFromTypeNode(returned!), returned!), returned, checker, policy),
       ...(arrayResult && { arrayResult }),
       requires: [],
       ensures: [],
       body: [],
       heap,
+      invariants,
       ...(expanded && { expanded }),
     };
-    lowered.set(method, { fn, copy: declaration });
+    lowered.set(method, { fn, copy: declaration, file });
     const accesses: Access[] = [];
     accessed.set(fn, accesses);
     const receiver: ObjectType = { type, path: 'this' };
@@ -335,8 +401,7 @@ function lowerWith(
       const target = methods.method(cls, callee.name.text);
       if (target === root) fail(node, 'Recursive method call');
       const body = lowerCallable(cls, target, true);
-      if (!isStatement && ts.getJSDocReturnType(target)?.kind === ts.SyntaxKind.VoidKeyword)
-        fail(node, 'A void method has no value');
+      if (!isStatement && isVoid(target)) fail(node, 'A void method has no value');
       if (node.arguments.length !== target.parameters.length) fail(node, 'Expected every argument of ' + name);
       own.add(callee);
       const paths = new Map([['this', receiver.object?.path]]);
@@ -489,34 +554,46 @@ function lowerWith(
   if (!cls) throw new Error('No class ' + className);
   stable(cls);
   const type = { file: source, name: className };
-  if (methods.invariants(type).length) fail(cls, 'Class invariants are unsupported here');
   const root = methods.method(type, methodName);
   const checked = lowerCallable(type, root, false);
   if (storesReference && readsCell)
     fail(readsCell, 'Array elements in a method that stores a reference are unsupported');
-  const bodies = [...lowered];
-  const written = new Set(bodies.flatMap(([method]) => [...moduleWrites(method.getSourceFile()).properties]));
-  for (const [, { copy }] of bodies) standardCalls(copy, written, own);
+  const all = [...lowered.values()];
+  const written = new Set(all.flatMap(({ file }) => [...moduleWrites(file).properties]));
+  for (const { copy } of all) standardCalls(copy, written, own);
+  const bodies = all.filter(({ copy }) => copy.name.getText() !== invariantMethod);
   const usesObjects = bodies.some(
-    ([, { fn, copy }]) =>
+    ({ fn, copy }) =>
       fn.params.some(({ name, sort }) => sort === 'object' && name !== 'this') ||
       some(copy.body!, ({ kind }) => kind === ts.SyntaxKind.ThisKeyword || kind === ts.SyntaxKind.NullKeyword),
   );
   if (!usesObjects) {
     // The method is an ordinary function.
     delete checked.heap;
+    delete checked.invariants;
     checked.params = checked.params.filter(({ sort }) => sort !== 'object');
-  } else if (storesCell && bodies.some(([, { fn }]) => fn.params.some(({ sort }) => isArray(sort))))
+  } else if (storesCell && bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort))))
     // A readonly array can be the array of a field.
     fail(storesCell, 'A write to an array element is unsupported in a method with a readonly array');
+  const used = accessed.get(checked)!;
+  if (found.loop) {
+    // At the end the engine knows the parameters and the objects that were read from fields as they were at
+    // entry, but not every object that an iteration reached. So a loop cannot break an invariant of those.
+    const stored = new Set(used.flatMap(({ key, kind }) => (kind === 'write' ? key : [])));
+    const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr)));
+    const fixed = (path?: string) => path?.split('.').every((key, i) => !i || !stored.has(key));
+    if (used.some(({ root: path, key, kind }) => kind === 'write' && relevant.has(key) && !fixed(path)))
+      fail(root, 'A write that can break the invariant of another object is unsupported in a method with a loop');
+  }
   const accesses = new FieldUsage();
-  for (const { root: path, key, kind } of accessed.get(checked)!)
+  for (const { root: path, key, kind } of used)
     if (path) accesses.add(path, key, kind);
     else accesses.unsupported();
   return {
     declaration: root,
-    functions: bodies.map(([, { fn }]) => fn),
-    returnsVoid: ts.getJSDocReturnType(root)?.kind === ts.SyntaxKind.VoidKeyword,
+    functions: bodies.map(({ fn }) => fn),
+    returnsVoid: isVoid(root),
+    words: all.some(({ copy }) => some(copy.body!, isWord)),
     accesses,
   };
 }

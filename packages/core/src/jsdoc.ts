@@ -5,6 +5,7 @@ import { typescriptFile } from './extensions.js';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import type { MethodSources } from './method-source.js';
+import { classInvariants } from './methods.js';
 import { constArrow } from './module-scope.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
@@ -14,11 +15,14 @@ const markers = new Set(['requires', 'ensures', 'decreases']);
 const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
 const quantifiers = ['forall', 'exists'];
 const prefix = '__rattlescript_js_';
+/** The method that {@link methodContracts} adds to the end of a class for its invariants. */
+export const invariantMethod = prefix + 'invariants';
 /** A function or method with a contract, and the node that has its comment. */
 interface Contracted {
   node: ts.Node;
   name: string;
-  fn: ts.FunctionDeclaration | ts.ArrowFunction | ts.MethodDeclaration;
+  /** Absent for a class, whose invariants go into a method of their own. */
+  fn?: ts.FunctionDeclaration | ts.ArrowFunction | ts.MethodDeclaration;
 }
 /** The names that inserted contract calls use. A module's own `forall` or `exists` wins. */
 export const contractImports = (bound: (name: string) => boolean) =>
@@ -136,21 +140,24 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     spans.push({ start, end: text.length, tag: origin, expression: start, origin, length: 0, edits: [] });
   }
   for (const { node, name, fn } of functions) {
-    const body = fn.body!;
-    const method = ts.isMethodDeclaration(fn);
-    const concise = ts.isBlock(body) ? undefined : body;
-    const params = new Set(fn.parameters.map((p) => p.name.getText()));
+    const body = fn?.body;
+    const cls = ts.isClassDeclaration(node) ? node : undefined;
+    const method = !fn || ts.isMethodDeclaration(fn);
+    const concise = body && !ts.isBlock(body) ? body : undefined;
+    const params = new Set(fn?.parameters.map((p) => p.name.getText()));
     // Clauses are inserted into the body, where a local could hide the name that a clause means.
-    const block = ts.isBlock(body) && hides(body, params, contractNames(node, name)) ? body : undefined;
+    const block = body && ts.isBlock(body) && hides(body, params, contractNames(node, name)) ? body : undefined;
     let wrapped = false;
-    const tags = ts.getJSDocTags(node).filter(({ tagName }) => (method ? methodMarkers : markers).has(tagName.text));
+    const tags = cls
+      ? classInvariants(cls)
+      : ts.getJSDocTags(node).filter(({ tagName }) => (method ? methodMarkers : markers).has(tagName.text));
     // A postcondition can use a snapshot that is declared after it, and a precondition can use none.
     if (method) {
       const order = [...methodMarkers];
       tags.sort((a, b) => order.indexOf(a.tagName.text) - order.indexOf(b.tagName.text));
     }
     for (const tag of tags) {
-      const kind = tag.tagName.text;
+      const kind = cls ? 'requires' : tag.tagName.text;
       const raw = input.slice(tag.tagName.end, tag.end);
       const value = typeof tag.comment === 'string' ? tag.comment.trim() : '';
       const assigned = kind === 'snapshot' ? (/^[A-Za-z_]\w*\s*=(?!=)\s*/.exec(value)?.[0] ?? '') : '';
@@ -167,16 +174,17 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         expr = '';
       }
 
-      const brace = body.getStart() + (concise ? 0 : 1);
+      const brace = body ? body.getStart() + (concise ? 0 : 1) : node.end - 1;
       text += input.slice(cursor, brace);
       cursor = brace;
+      if (cls && !wrapped) wrap(';' + invariantMethod + '() {', brace);
       if (concise && !wrapped) wrap('{', brace);
       wrapped = true;
       const start = text.length;
       text += (assigned && 'const ' + assigned) + prefix + kind + '(';
       if (kind === 'ensures' && expr) {
         // A parameter can hide the function itself.
-        const declared = (method || params.has(name)) && (fn.type ?? ts.getJSDocReturnType(node));
+        const declared = (method || params.has(name)) && (fn?.type ?? ts.getJSDocReturnType(node));
         const resultType = declared ? declared.getText() : 'ReturnType<typeof ' + name + '>';
         text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '
@@ -200,6 +208,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         edits,
       });
     }
+    if (cls && wrapped) wrap('}', cursor);
     if (block && wrapped) {
       wrap('{', cursor);
       text += input.slice(cursor, block.end - 1);
@@ -243,17 +252,18 @@ function insertClauses(file: string, input: string, functions: readonly Contract
 }
 
 /**
- * The text of a file with the contract of each method in its body, and the position in the file of each
- * position in the text.
+ * The text of a file with the contract of each method in its body and the invariants of each class in a
+ * method of their own, and the position in the file of each position in the text.
  */
 export function methodContracts(source: ts.SourceFile) {
   const functions = source.statements
     .filter(ts.isClassDeclaration)
-    .flatMap((cls) =>
-      cls.members.flatMap((node): Contracted[] =>
+    .flatMap((cls) => [
+      ...cls.members.flatMap((node): Contracted[] =>
         ts.isMethodDeclaration(node) && node.body ? [{ node, name: node.name.getText(), fn: node }] : [],
       ),
-    );
+      { node: cls, name: '' },
+    ]);
   const inserted = insertClauses(source.fileName, source.text, functions);
   // Only a function has a malformed clause.
   if (inserted.malformed) throw new Error('Malformed contract');
