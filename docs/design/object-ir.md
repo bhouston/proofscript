@@ -27,11 +27,13 @@ interface HeapField {
   sort: Sort;
   refinement?: string; // such as uint8
   nullable?: boolean;
+  class?: string; // the class of a reference, if it has invariants
 }
 
 interface Fn {
   …
   heap?: HeapField[]; // the fields in use, shared by a method and its callees
+  invariants?: { class: string; expr: Expr }[]; // over a variable named this, shared like the heap
   expanded?: boolean; // only a callee: run its body at each call, with no proof of its own
 }
 ```
@@ -46,7 +48,6 @@ type Expr = …
 
 interface Fn {
   …
-  invariants?: { class: string; expr: Expr }[]; // over a variable named this
   preserves?: { object: Expr; field: string }[]; // slots that no write may reach
 }
 ```
@@ -109,7 +110,18 @@ The engine enforces this, whatever a frontend produces:
 
 An operand of `?:`, `&&` or `||` that calls a writing method needs a state of its own, merged like an `if`. Direct lowering rejects it. This is the largest group of unsupported methods in the Three.js files, and it belongs in the engine, where functions with local mutation can use it too.
 
-**Invariants.** Assume the invariant of a class the first time an entry object of that class is read, and check it at the end of the constructor, before a call on the object and at each return, for every object whose invariant reads a field that the method wrote through any alias. The aliases come from the same maps, so this needs no extra model.
+**Invariants.** Assume the invariant of a class the first time an entry object of that class is read, and prove it again at each return, for every object that the method read, its contract included. `Fn.invariants` has the clauses of every class in use, over a variable named `this`. A clause is evaluated where the clauses before it hold, and for a nullable field where the value is not `null`.
+
+- The assumption is always about the entry maps. No object is made while a method runs, so each object that it reaches was there at entry. Constructors and `new` stay with the rewriters.
+- The aliases come from the same maps. A write through a parameter of another class breaks the invariant of an object that is the same one.
+- An object that only an invariant leads to is an entry object too, and its own invariant counts.
+- A check is skipped if every field that the invariant reads still has its entry map.
+- At a call, the invariants of the receiver and the arguments are proved before and after the body runs. Nothing is assumed there.
+- The invariants are preconditions, so together with `@requires` they must be satisfiable, also with those of the objects that only the body reaches.
+- An invariant that leads to an object of its own class is rejected, because each object would lead to another one.
+- Only the invariants of the declared class count, not those of a base class or a derived class. An object whose invariant a write can break but that the method never reads stays an obligation of the caller.
+
+In a method with a loop, the engine does not know every object that an iteration reached. So a write there to a field that an invariant reads must go through a parameter or `this`, or through a path of fields that the method never writes. Those objects are checked at the end.
 
 **Permissions.** `@reads` and `@writes` restrict paths in the source text, so the frontend checks them while it lowers, with no solver. `@preserves` is about identity: each `write` to the field gets the obligation that its object is not a preserved one, evaluated at entry.
 
@@ -123,7 +135,7 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: class invariants, permissions, `new`, accessors, string fields, nullable parameters and results, calls in a conditional operand, `switch`, chained assignment, module-level constants and scratch objects, parameters with a default, and helpers such as `clamp`. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
+Direct lowering also rejects these, which the rewriters support in some form: permissions, `new`, accessors, string fields, nullable parameters and results, calls in a conditional operand, `switch`, chained assignment, module-level constants and scratch objects, parameters with a default, and helpers such as `clamp`. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
 
 Array elements are fields named by a literal index, which needs a length in `@requires`, as today. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 
@@ -189,12 +201,12 @@ The same comparison on all contract methods of 18 files in `src/math`, with one 
 
 **The pruning of distinct references is necessary.** Without it for `if (this.end !== this.start)`, `Line3.applyMatrix4` runs out of memory with scalars too.
 
-**What this does not show.** The 129 unsupported methods include those with scratch objects, trigonometry and conditional calls. Their cost is unknown. The files outside `src/math` were not measured, and neither were invariants, fresh objects or methods with many nullable references. #425 should repeat the comparison for each feature it adds.
+**What this does not show.** The 129 unsupported methods include those with scratch objects, trigonometry and conditional calls. Their cost is unknown. The files outside `src/math` were not measured, and neither were fresh objects or methods with many nullable references. #425 should repeat the comparison for each feature it adds.
 
 ## Migration
 
 1. **This design**, with the decisions below.
-2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** Add the 32-bit operators to the engine for functions first. That part does not depend on objects. Then route the methods that `bitwise.ts` accepts through the lowering here, which only needs reads, writes and `@requires`. The three variations in #422 also need locals, which direct lowering has, and invariants, so invariants come in this step.
+2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** The engine has the 32-bit operators, and direct lowering checks methods that use masks, also in a class with invariants.
 3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** Needs array elements with a symbolic index. Do `uintRange` and the reductions before anything that stores.
 4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: chained assignment, `switch` and conditional calls, which cover most of what direct lowering rejects; then fresh objects, scratch objects, accessors, permissions, strings and nullable parameters.
 

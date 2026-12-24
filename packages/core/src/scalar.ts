@@ -136,7 +136,7 @@ export function scalar(
 }
 
 const references = 'Objects support only === and !==';
-const wordOperators = ['&', '|', '^', '<<', '>>', '>>>'];
+export const wordOperators = ['&', '|', '^', '<<', '>>', '>>>'];
 const wordOperands = 'Bitwise operators require number operands. BigInt operands are unsupported';
 /** The result of a 32-bit operator, which is an integer. Without mixed arithmetic every number is binary64. */
 function word(expr: Expr, floating: boolean): Typed {

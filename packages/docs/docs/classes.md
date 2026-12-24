@@ -105,7 +105,7 @@ class Counter {
 }
 ```
 
-After a loop, a field that the loop can write has only its declared type and what the invariant says, in every object. A method called in the loop counts too. If `other` can be `this`, a loop that writes `this.total` also forgets `other.total`. Other fields keep their values. The invariant runs with the loop, so it cannot use `old`. Keep an entry value in a `const`, as `start` above.
+After a loop, a field that the loop can write has only its declared type and what the invariant says, in every object. A method called in the loop counts too. If `other` can be `this`, a loop that writes `this.total` also forgets `other.total`. Other fields keep their values. The invariant runs with the loop, so it cannot use `old`. Keep an entry value in a `const`, as `start` above. The same holds for a class `@invariant`: if the loop writes a field that it uses, repeat it in the invariant of the loop. In a method with a loop, a write to such a field must go through `this`, a parameter, or a field path that the method does not replace.
 
 Readonly arrays, local arrays, `Map` and `Set` work as in a function, but a method with a readonly array parameter cannot write an array element. A loop without an invariant must have a fixed bound or one of the forms on this page.
 
@@ -137,7 +137,7 @@ const objects = { this: point, p: source };
 for (const entry of fields) assertDataFields(objects[entry.root], entry);
 ```
 
-Each entry groups the named data fields a method body may read or write across branches and inlined calls. Compound assignments appear in both lists. A nested path such as `this.min.x` requires checking `min` on `this` before checking `x` on `this.min`. Map each root to its instance explicitly. The lists exclude contracts, default argument evaluation and method lookup. Check those assumptions separately. An empty list means no modeled body field accesses. Missing `fields` means the information is unavailable, including for specialized buffer, bitmask and indexed storage projections, scratch objects, null guards and notification callbacks.
+Each entry groups the named data fields a method body may read or write across branches and inlined calls. Compound assignments appear in both lists. A nested path such as `this.min.x` requires checking `min` on `this` before checking `x` on `this.min`. Map each root to its instance explicitly. The lists exclude contracts, default argument evaluation and method lookup. Check those assumptions separately. An empty list means no modeled body field accesses. Missing `fields` means the information is unavailable, including for specialized buffer and indexed storage projections, scratch objects, null guards and notification callbacks.
 
 ## Copy and compare string fields
 
@@ -348,7 +348,7 @@ A nullable field is never a number. Arithmetic, ordering, truthiness and a local
 
 ## Verify layer masks and camera constants
 
-Methods can use the [32-bit operators](numbers.md#32-bit-operators) and their compound assignments, also with locals and branches. In a class with an `@invariant` or a method with field permissions, only `&`, `|`, `^`, `~`, `1 << layer` and `mask >>> 0` work, in one assignment or return. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.
+Methods can use the [32-bit operators](numbers.md#32-bit-operators) and their compound assignments, also with locals and branches. A method with field permissions must write `this.mask = this.mask | bit` instead of `this.mask |= bit`. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.
 
 Isolated methods can reference named constants from relative JavaScript imports when the exported constant is a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic. RattleScript reads the declaration without executing the module.
 

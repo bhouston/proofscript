@@ -7,10 +7,10 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-bitwise-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
-function check(text: string) {
+function check(text: string, numericMode: 'float64' | 'safe-integer' = 'float64') {
   const path = join(dir, 'bitwise' + id++ + '.js');
   writeFileSync(path, text);
-  return verify([path], { isolated: true, numericMode: 'float64' });
+  return verify([path], { isolated: true, numericMode });
 }
 const fixture = `class Mask {
   /** @param {number} index
@@ -63,12 +63,27 @@ test.each([
   expect(report.diagnostics).toHaveLength(1);
 });
 
-test('typed shift counts retain all low bits and reject unsupported parameter domains', async () => {
-  const source = fixture.replace('{number}', '{NonNegativeInteger}');
+test.each(['NonNegativeInteger', 'uint8'])('a shift count of type %s', async (type) => {
+  const source = fixture.replace('{number}', `{${type}}`);
   expect(await check(source)).toEqual({ verified: ['Mask.set'], diagnostics: [] });
   expect((await check(source.replace('|=', '^='))).diagnostics[0]?.message).toBe('Postcondition failed');
-  expect((await check(source.replace('NonNegativeInteger', 'uint8'))).diagnostics[0]?.message).toMatch(
-    /mask parameters/,
+});
+
+test('a mask can be any number in a check of safe integers', async () => {
+  expect(await check(fixture, 'safe-integer')).toEqual({ verified: ['Mask.set'], diagnostics: [] });
+  expect((await check(fixture.replace('|=', '^='), 'safe-integer')).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+  // Other methods stay with the rewriters.
+  const count = 'class Count {\n  /** @ensures this.n === 1 */\n  set() { this.n = 1; }\n}';
+  expect((await check(count, 'safe-integer')).diagnostics[0]?.message).toBe('Expected a final method return');
+});
+
+test('a mask in a class with an invariant', async () => {
+  const source = fixture.replace('class', '/** @invariant this.lo <= this.hi */\nclass');
+  expect(await check(source)).toEqual({ verified: ['Mask.set'], diagnostics: [] });
+  expect((await check(source.replace(';}', '; this.lo = this.hi + 1;}'))).diagnostics[0]?.message).toBe(
+    'Precondition failed calling Mask invariant at exit',
   );
 });
 
@@ -78,17 +93,21 @@ test('boolean operations on mask comparisons preserve the selected bit', async (
   expect((await check(fixture.replace(selected, combined))).diagnostics).toEqual([]);
 });
 
+test('a return at the end changes nothing', async () => {
+  expect((await check(fixture.replace('1 << index;', '1 << index; return;'))).diagnostics).toEqual([]);
+});
+
 test.each([
-  ['1 << index;', '1 << index; return;', 'one mask assignment'],
-  ['this.bits |=', 'index |=', 'receiver mask assignment'],
-  ['this.bits |=', 'this.bits +=', 'receiver mask assignment'],
-  ['this.bits |= 1 << index;', 'if (index) this.bits |= 1 << index;', 'mask assignment or return'],
-  ['1 << index;', '4294967296 | index;', 'unsigned 32-bit literal'],
-  ['1 << index;', '((index | 0) === 0) | 1;', 'bitwise number'],
-  ['!== 0', '!==', 'Invalid mask postcondition'],
-  ['!== 0', '|| 0', 'boolean in mask contract'],
-  ['!== 0', '!== 0; true', 'single mask postcondition'],
-])('rejects ill-typed or unsupported mask change %s → %s', async (before, after, message) => {
+  ['this.bits |=', 'index |=', 'Postcondition failed'],
+  ['this.bits |=', 'this.bits +=', 'Postcondition failed'],
+  ['this.bits |= 1 << index;', 'if (index > 0) this.bits |= 1 << index;', 'Postcondition failed'],
+  ['1 << index;', '4294967296 | index;', 'Postcondition failed'],
+  ['1 << index;', '((index | 0) === 0) | 1;', 'final method return'],
+  ['!== 0', '!==', 'final method return'],
+  ['!== 0', '|| 0', 'final method return'],
+  ['!== 0', '!== 0; true', 'final method return'],
+])('rejects the mask change %s → %s', async (before, after, message) => {
   const report = await check(fixture.replace(before, after));
+  expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toContain(message);
 });

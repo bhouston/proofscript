@@ -87,6 +87,15 @@ export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
   return ts.isClassDeclaration(node) && inert(node) && hasContractTag(node);
 }
 
+/** The invariants that every method of a class assumes. {@link sequenceClass} checks the others. */
+export const classInvariants = (cls: ts.ClassDeclaration) =>
+  ts
+    .getJSDocTags(cls)
+    .filter(
+      ({ tagName, comment }) =>
+        tagName.text === 'invariant' && !(typeof comment === 'string' && comment.startsWith('boundedSequence(')),
+    );
+
 export const hasContractTag = (node: ts.Node) =>
   /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText());
 
@@ -588,14 +597,7 @@ export class Methods {
 
   invariants(type: ClassRef) {
     const cls = this.classDeclaration(type);
-    if (!cls) return [];
-    return ts
-      .getJSDocTags(cls)
-      .filter(
-        (t) =>
-          t.tagName.text === 'invariant' &&
-          !(typeof t.comment === 'string' && t.comment.startsWith('boundedSequence(')),
-      );
+    return cls ? classInvariants(cls) : [];
   }
 
   private tokens = new Map<ts.ClassDeclaration, Set<string>>();

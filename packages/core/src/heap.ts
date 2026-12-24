@@ -14,6 +14,8 @@ interface Host {
   assume(fact: Bool): void;
   /** What the declared type of a field says about its entry value. */
   domain(field: HeapField, value: Term): Bool | undefined;
+  /** Called once for each object that is there at entry, when it is first read. */
+  entered(object: ObjectTerm, declared: Pick<HeapField, 'class' | 'nullable'>): void;
 }
 
 // The entry heap is a total function of each field, so these facts hold on
@@ -49,10 +51,11 @@ export class Heap {
   }
 
   /** An object that is there at entry. Any two of these can be the same object. */
-  object(name: string, nullable = false): ObjectTerm {
+  object(name: string, type?: string): ObjectTerm {
     const value = this.reference('object' + ++this.count);
     this.objects.push({ name, value });
-    if (!nullable) this.host.assume(this.isNull(value).not());
+    this.host.assume(this.isNull(value).not());
+    this.host.entered(value, { class: type });
     return value;
   }
 
@@ -122,8 +125,11 @@ export class Heap {
           host.assume(other.object.z.eq(object.z).implies(host.same(other.value, value)));
       seen.push({ object, value });
       if (value.sort === 'object') {
-        if (!shown) this.objects.push({ name, value });
         if (!field.nullable) host.assume(this.isNull(value).not());
+        if (!shown) {
+          this.objects.push({ name, value });
+          host.entered(value, field);
+        }
       } else if (owner) {
         if (shown) shown.push([name + ' (iteration start)', value]);
         else this.inputs.push({ name, value });
