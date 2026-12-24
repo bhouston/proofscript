@@ -34,6 +34,7 @@ import {
   scalarDefault,
   stable,
 } from './methods.js';
+import { constant, type Constants } from './module-scope.js';
 import { mayWrite, moduleWrites } from './module-writes.js';
 import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
@@ -748,6 +749,14 @@ function lowerWith(
         const floating = !policy.mixed;
         return { sort: floating ? 'float64' : 'number', expr: { kind: 'literal', value: count, floating, loc } };
       }
+      const imported =
+        ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.declarations?.some(ts.isImportSpecifier);
+      const text = imported ? methods.numericImport(node) : undefined;
+      if (text) {
+        // The initializer is lowered as it is, so that it has the terms of a contract that repeats it.
+        const [initializer] = ts.createSourceFile(file.fileName, text, ts.ScriptTarget.ES2022, true).statements;
+        return lowering.expression((initializer as ts.ExpressionStatement).expression, scope, mode);
+      }
       const missing = compareUndefined(lowering, node, scope);
       if (missing !== undefined) return { sort: 'boolean', expr: { kind: 'literal', value: missing, loc } };
       const fact = ts.isCallExpression(node) && sequenceFact(lowering, node, scope, mode, slot(node));
@@ -996,7 +1005,7 @@ function lowerWith(
         signatures: new Map(),
         checker,
         libs: sources.libs(),
-        constants: new Set(),
+        constants: moduleConstants(declaration.getSourceFile(), checker),
         functions: new Map(),
         predicates: new Map(),
         projected: false,
@@ -1111,6 +1120,19 @@ function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet
 }
 
 const isEmptyArray = (node: ts.Expression) => ts.isArrayLiteralExpression(node) && !node.elements.length;
+
+/** The constants of the file with a closed initializer, as in a function. Any other name stays unknown. */
+function moduleConstants(source: ts.SourceFile, checker: ts.TypeChecker) {
+  const constants: Constants = new Set();
+  const attempt = (action: () => void) => {
+    try {
+      action();
+    } catch {}
+  };
+  for (const node of source.statements)
+    if (ts.isVariableStatement(node)) attempt(() => constant(node, checker, constants, attempt));
+  return constants;
+}
 
 /** Whether a declaration is `let x;`. */
 const isOpen = (node: ts.VariableDeclaration) =>

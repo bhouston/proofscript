@@ -90,6 +90,8 @@ Methods and functions share `lowerBody` in `frontend.ts`, with the `lower-*` mod
 - A class, a field or a call target comes only from `Methods`. A name that is not a known class is not the type of an object, because it could stand for a number.
 - Conversions between sorts, the domains of numeric types and a path without a `return` are checked by the lowering and the engine.
 
+A constant of the module with a closed initializer is lowered as in a function, and so is an imported number that `numericImport` finds.
+
 A method that uses no object at all is an ordinary function without `this`. In a method that uses objects, loops, readonly arrays, local arrays, `Map` and `Set` work as in a function. A readonly array parameter can be the array of a field, so a method that has one cannot write an array element. An array or collection cannot be passed to another method.
 
 A loop without an `invariant` is unrolled if it has the form `for (let i = 0; i < n; i++)`, contains no `break` or `continue`, and runs at most 64 times. The bound is a literal, or a field for which a precondition states an upper limit, as in `@requires this.count <= 2`. With a field, each iteration is an `if` around the next one, and the lowering asserts after the last one that the test is false. So a body that raises the bound fails. The counter is a literal in each iteration, and an assignment to it is rejected.
@@ -144,7 +146,7 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: fields and parameters with listed strings such as `('low'|'high')`, nullable parameters and results, module-level constants without a tag, a default that names another parameter, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
+Direct lowering also rejects these, which the rewriters support in some form: fields and parameters with listed strings such as `('low'|'high')`, nullable parameters and results, a default that names another parameter, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
 
 Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. The index can also be the counter of an unrolled loop. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 

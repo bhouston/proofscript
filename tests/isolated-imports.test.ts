@@ -63,23 +63,19 @@ test('getters return imported numeric constants', async () => {
   });
 });
 
-// TypeScript rejects a literal mismatch under ===. Object.is reaches the solver.
-test.each([
-  ['result === $1', 'TS2367'],
-  ['Object.is(result, $1)', 'Postcondition failed'],
-])('swapped coordinate systems fail both getters under %s', async (contract, message) => {
-  const swapped = backends
-    .replace('return WebGLCoordinateSystem', 'return WebGPU')
-    .replace('return WebGPUCoordinateSystem', 'return WebGLCoordinateSystem')
-    .replace('return WebGPU;', 'return WebGPUCoordinateSystem;')
-    .replace(/result === (\d+)/g, contract);
-  const { verified, diagnostics } = await check({ 'constants.js': constants, 'main.js': swapped });
-  expect(verified).toEqual([]);
-  expect(diagnostics.map((d) => d.message)).toEqual([
-    expect.stringContaining(message),
-    expect.stringContaining(message),
-  ]);
-});
+test.each(['result === $1', 'Object.is(result, $1)'])(
+  'swapped coordinate systems fail both getters under %s',
+  async (contract) => {
+    const swapped = backends
+      .replace('return WebGLCoordinateSystem', 'return WebGPU')
+      .replace('return WebGPUCoordinateSystem', 'return WebGLCoordinateSystem')
+      .replace('return WebGPU;', 'return WebGPUCoordinateSystem;')
+      .replace(/result === (\d+)/g, contract);
+    const { verified, diagnostics } = await check({ 'constants.js': constants, 'main.js': swapped });
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+  },
+);
 
 test('follows aliases, renamed imports and named re-exports', async () => {
   const files = {

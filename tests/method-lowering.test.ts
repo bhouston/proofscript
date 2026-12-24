@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
 import ts from 'typescript';
-import { describe, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { solve } from '../packages/core/src/engine.js';
 import type { Expr, Fn, Stmt } from '../packages/core/src/ir.js';
 import type { MethodFields } from '../packages/core/src/field-access.js';
@@ -1057,6 +1060,47 @@ describe('string fields', () => {
 
   test('the permissions of a method cover its default', async () => {
     await expect(check(tag('@ensures true', ''), 'Tag.put')).rejects.toThrow('Undeclared read of this.kind in put');
+  });
+});
+
+describe('constants of modules', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'rattlescript-lowering-'));
+  afterAll(() => rmSync(folder, { force: true, recursive: true }));
+  const library = join(folder, 'library.js');
+  writeFileSync(library, "export const K = 2, D = Math.PI / 180, N = 0 * (0 - 1), S = 's';\nexport let M = 3;");
+  const head = `import { K, D as degree, N, S, M } from '${relative('.', library)}';
+const five = 5, eleven = five * 2 + 1, negative = -5, on = true, word = 'a', list = [5];
+let changing = 5;
+`;
+
+  test.each([
+    ['this.x === 2', 'this.x = K;', undefined],
+    ['this.x === 3', 'this.x = K;', 'Postcondition failed'],
+    ['this.x === K', 'this.x = 2;', undefined],
+    ['Object.is(this.x, Math.PI / 180)', 'this.x = degree;', undefined],
+    ['Object.is(this.x, -0)', 'this.x = N;', undefined],
+    ['Object.is(this.x, 0)', 'this.x = N;', 'Postcondition failed'],
+    ['this.x === 11', 'this.x = eleven;', undefined],
+    ['this.x === five', 'this.x = 5;', undefined],
+    ['this.x === -5', 'this.x = negative;', undefined],
+    ['this.x === 6', 'this.x = five;', 'Postcondition failed'],
+    ['this.x === 1', "this.x = on && word === 'a' ? 1 : 2;", undefined],
+    ['this.x === 5', 'const five = a.x; this.x = five;', 'Postcondition failed'],
+    ['this.x === 2', 'const K = a.x; this.x = K;', 'Postcondition failed'],
+  ])('%s: %s', async (postcondition, body, message) => {
+    const source = head + point('@ensures ' + postcondition, body + ' return this;');
+    expect((await check(source, 'Point.change'))?.message).toBe(message);
+  });
+
+  test.each([
+    ['this.x = M;', 'Mutable numeric import M'],
+    ['this.x = S;', 'Expected a closed numeric import'],
+    ['this.x = changing;', "Unknown or unsupported variable 'changing'"],
+    ['this.x = list[0];', 'Expected a readonly array parameter'],
+    ['five = 6;', 'Assignment only supported for let locals'],
+    ['K = 6;', 'Assignment only supported for let locals'],
+  ])('rejects %s', async (body, message) => {
+    await expect(check(head + point('@ensures true', body + ' return this;'), 'Point.change')).rejects.toThrow(message);
   });
 });
 
