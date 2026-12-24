@@ -13,7 +13,8 @@ import type { Parsed } from './syntax.js';
 const markers = new Set(['requires', 'ensures', 'decreases']);
 /** In the order of their calls in the body. */
 const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
-const operations = ['forall', 'exists', 'uintRange'];
+const quantifiers = ['forall', 'exists'];
+const operations = [...quantifiers, 'uintRange', 'noNaN', 'someAtLeast', 'firstMinimum', 'firstMaximum'];
 const prefix = '__rattlescript_js_';
 /** The method that {@link methodContracts} adds to the end of a class for its invariants. */
 export const invariantMethod = prefix + 'invariants';
@@ -281,7 +282,7 @@ export function annotate(
   usage?: MethodFields,
   packTypes?: ReadonlySet<string>,
   // A projection drops a module's own forall, which must not become the quantifier. `ownFunction` has rejected
-  // a contract that calls the module's own uintRange, and code cannot call the contract function.
+  // a contract that calls the module's own version of the others, and code cannot call the contract function.
   projected = false,
   // Declarations that an isolated projection leaves out, because a comment hides a type error.
   untrusted?: ReadonlySet<string>,
@@ -417,7 +418,7 @@ export function annotate(
     inserted.text +
     '\nimport { ' +
     contractImports(
-      (name) => (projected && name !== 'uintRange') || source.statements.some((s) => declaredNames(s).has(name)),
+      (name) => (projected && quantifiers.includes(name)) || source.statements.some((s) => declaredNames(s).has(name)),
     ) +
     " } from '@rattlescript/core';\n";
   let generated: ts.SourceFile | undefined;

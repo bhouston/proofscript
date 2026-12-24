@@ -126,7 +126,7 @@ The proof assumes every field is an own data property whose value does not chang
 
 ## Check array callbacks
 
-Array parameters may contain numeric, bigint, boolean or string elements. The type can be `readonly number[]` or `number[]`. With `number[]`, the function can only read the array or pass it directly to another checked function. Record elements remain unsupported. String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
+Array parameters may contain numeric, bigint, boolean or string elements. The type can be `readonly number[]`, `number[]` or `Array<number>`. Without `readonly`, the function can only read the array or pass it directly to another checked function. Record elements remain unsupported. String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
 
 In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 
@@ -291,6 +291,8 @@ while (i < items.length && items[i] === 0n) {
 For an integer guard starting with `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
 
 A final update such as `i += 3` or `i = i + 3` (or `i++` for a step of one) lets a zero-based scan infer `i % 3 === 0` and `i - 2 <= limit` under `i < limit`. The guard `i + 2 < limit` strengthens the upper bound to `i <= limit`. Indexing all three coordinates requires that stronger guard or a separate fact such as `limit % 3 === 0`. Safe-integer remainder accepts a variable divisor when it can prove the divisor is nonzero. A return inside a loop must satisfy the function postconditions. Only paths continuing to the next iteration must preserve invariants and decrease the measure.
+
+A guard `i >= 0` with a final `i--` also needs no annotations. The invariant is `-1 <= i` and the measure is `i`. The guessed invariants then describe the elements after `i`.
 
 The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. The first-match example also verifies without its loop annotations, because the [guessed invariants](#infer-invariants-for-sums-counts-maxima-and-searches) include `allZero(items, index)`. Inferred clauses add no runtime checks.
 

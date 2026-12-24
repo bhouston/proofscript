@@ -366,7 +366,18 @@ Use `-Float64.MAX_VALUE` for the most negative finite double. A limit expands to
 
 ## Prove dense array reductions
 
-In isolated float64 mode, a top-level function taking one `Array<number>` can specify `@ensures result === someAtLeast(array, Uint16.MAX_VALUE)`. The checker recognizes a reverse unit-step scan from the last element through zero with an immediate true return on a match. For a forward scan initialized from the first element, use `@requires noNaN(array)` and `@ensures Object.is(result, firstMinimum(array))` or `firstMaximum(array)`. The empty minimum is positive infinity and the empty maximum is negative infinity. Elements must be stable ordinary numeric data properties, with no holes. The checker matches the whole loop and proves the induction step. Counterexamples name the current element `x` and, for extrema, the preceding accumulator `best`.
+Four contract functions describe an array of floating-point numbers:
+
+| Function                | Value                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `noNaN(array)`          | True if no element is `NaN`                                                                |
+| `someAtLeast(array, k)` | True if an element is greater than or equal to `k`                                         |
+| `firstMinimum(array)`   | The smallest element, or `Infinity` for an empty array. The first of equal elements counts |
+| `firstMaximum(array)`   | The largest element, or `-Infinity` for an empty array. The first of equal elements counts |
+
+For example, `@ensures result === someAtLeast(array, Uint16.MAX_VALUE)` describes a threshold test. RattleScript verifies it for a forward or a reverse scan that returns on a match. `@requires noNaN(array)` with `@ensures Object.is(result, firstMinimum(array))` describes a forward scan that keeps the smaller element. Because the first of equal elements counts, `Object.is` also fixes the sign of a zero result. Write `result === firstMinimum(array)` if the sign does not matter.
+
+A scan for an extremum must visit the elements from first to last, and its accumulator must start with the first element at index 1 or with the value for an empty array at index 0. The argument must be the name of an array parameter or local whose elements are `number` in float64 mode, or `float64` or `float32`. Other preconditions, parameters and locals can be used as in any function. In TypeScript code, import these functions from `@rattlescript/core`. Array elements must be ordinary data properties, with no holes.
 
 ## Model receiver state
 

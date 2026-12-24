@@ -97,7 +97,7 @@ function contractSummary(signature: CheckedSignature, parsed: Parsed | undefined
   const { fn, returnsVoid } = signature;
   const loc = parsed?.original({ ...fn.loc, message: '' }) ?? fn.loc;
   const explicit = fn.ensures.filter((post) => !post.refinement);
-  const tags = parsed?.isolatedTags?.get(fn.name.replace(/\$\$scan$/, ''));
+  const tags = parsed?.isolatedTags?.get(fn.name);
   // A construction check guarantees the class invariants.
   const guarantees = tags?.filter((t) => t.tagName.text === 'ensures' || t.tagName.text === 'invariant');
   return {
@@ -122,7 +122,7 @@ function contractSummary(signature: CheckedSignature, parsed: Parsed | undefined
 function displayName(name: string, isolated: boolean) {
   if (!isolated) return name;
   const method = declaredName(name);
-  return method.replace(/\$\$scan$/, '').replaceAll('$', '.') + name.slice(method.length);
+  return method.replaceAll('$', '.') + name.slice(method.length);
 }
 
 const isImplementation = (program: ts.Program) => (source: ts.SourceFile) =>
@@ -270,7 +270,7 @@ async function checkGroup(
     checker,
     libs,
     mode === 'float64',
-    mode === 'mixed' || (config.isolated && config.numericMode === undefined ? 'arrays' : false),
+    mode === 'mixed' || (config.isolated && mode === 'float64' ? 'arrays' : false),
     names,
     config.isolated,
     library,

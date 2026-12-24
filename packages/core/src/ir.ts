@@ -142,6 +142,8 @@ export type Expr = { loc: Location } & (
       init: Expr;
       body: Expr;
       invariants: Expr[];
+      /** Only in contracts: the exact value after this number of elements. */
+      upper?: Expr;
     }
   // Array-valued forms: an existing binding or a literal.
   | { kind: 'array'; name: string }
@@ -215,7 +217,13 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'iterate':
       return { ...e, body: f(e.body) };
     case 'reduce':
-      return { ...e, init: f(e.init), body: f(e.body), invariants: e.invariants.map((x) => f(x)) };
+      return {
+        ...e,
+        init: f(e.init),
+        body: f(e.body),
+        invariants: e.invariants.map((x) => f(x)),
+        ...(e.upper && { upper: f(e.upper) }),
+      };
     case 'store':
       return { ...e, index: f(e.index), value: f(e.value) };
     case 'has':

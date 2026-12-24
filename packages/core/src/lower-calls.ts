@@ -8,7 +8,7 @@ import type { Scope } from './loop-inference.js';
 import { recordArgument } from './lower-records.js';
 import type { CheckedFunction } from './module-scope.js';
 import { marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
-import { numeric, type Typed } from './scalar.js';
+import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // Admit a small syntactic subset whose runtime behaviour cannot depend on
@@ -130,6 +130,8 @@ function quantifier(
   return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: index, lower: start, upper, body } };
 }
 
+const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
+
 // `uintRange(e, n)`: an integer from 0 to n.
 function uintRange(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
   const loc = location(node);
@@ -138,13 +140,43 @@ function uintRange(lowering: Lowering, node: ts.CallExpression, scope: Scope, mo
   if (node.arguments.length !== 2 || !ts.isNumericLiteral(limit!) || !Number.isSafeInteger(Number(limit.text)))
     return fail(node, 'Expected uintRange(value, limit) with a safe integer literal as the limit');
   const { sort, expr: value } = lowering.expression(arg!, scope, mode);
-  if (!numeric(sort)) fail(arg!, `Expected number, got ${sort}`);
   const floating = sort !== 'number';
-  const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
   const bound = (n: number): Expr => ({ kind: 'literal', value: n, floating, loc });
   const inside = binary('&&', binary('<=', bound(0), value), binary('<=', value, bound(Number(limit.text))));
   const whole: Expr = { kind: 'math', method: 'isSafeInteger', args: [value], loc };
   return { sort: 'boolean', expr: floating ? binary('&&', whole, inside) : inside };
+}
+
+// The contract functions over the elements of an array of floats.
+const arrayFacts = ['noNaN', 'someAtLeast', 'firstMinimum', 'firstMaximum'];
+function arrayFact(lowering: Lowering, node: ts.CallExpression, op: string, scope: Scope, mode: Mode): Typed {
+  const loc = location(node);
+  if (!lowering.proofContext(mode)) fail(node, op + ' is proof-only');
+  const [array, bound] = node.arguments;
+  const name = array && ts.isIdentifier(array) ? lowering.irName(array) : '';
+  const sort = scope.get(name);
+  if (sort !== 'float64[]' && sort !== 'float32[]') return fail(array ?? node, 'Expected an array of float64 values');
+  const variable = (id: string): Expr => ({ kind: 'var', name: id, loc });
+  const upper: Expr = { kind: 'length', name, loc };
+  if (op === 'firstMinimum' || op === 'firstMaximum') {
+    const [less, empty] = op === 'firstMinimum' ? ['<', Infinity] : ['>', -Infinity];
+    const [x, best] = [variable('#element'), variable('#best')];
+    const body: Expr = { kind: 'conditional', test: binary(less, x, best), yes: x, else: best, loc };
+    const init: Expr = { kind: 'literal', value: empty, floating: true, loc };
+    const fold = { name, acc: '#best', element: '#element', init, body, invariants: [], upper };
+    return { sort: 'float64', expr: { kind: 'reduce', loc, ...fold } };
+  }
+  const index = '#index';
+  const element: Expr = { kind: 'index', name, index: variable(index), loc };
+  const some = op === 'someAtLeast';
+  const body = some
+    ? binary('>=', element, lowering.expected(bound!, scope, { ...mode, quantified: true }, 'float64'))
+    : binary('===', element, element);
+  const lower: Expr = { kind: 'literal', value: 0, loc };
+  return {
+    sort: 'boolean',
+    expr: { kind: 'quantifier', loc, op: some ? 'exists' : 'forall', name: index, lower, upper, body },
+  };
 }
 
 /** The parameters that a precondition `uintRange(p, n)` makes integers. */
@@ -189,6 +221,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   if (op && errorChecks.includes(op)) return errorBudget(lowering, node, op, scope, mode);
   if (op === 'forall' || op === 'exists') return quantifier(lowering, node, op, scope, mode);
   if (op === 'uintRange') return uintRange(lowering, node, scope, mode);
+  if (op && arrayFacts.includes(op)) return arrayFact(lowering, node, op, scope, mode);
   if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0])
     return increase(lowering, node, scope, mode);
   const target = lowering.signatureOf(node.expression);

@@ -3,7 +3,6 @@ import type { MethodSources } from './method-source.js';
 import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
 import { sequenceClass, sequenceMethod } from './sequence.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
-import { arrayReduction } from './array-reductions.js';
 import { guardedArraySource } from './array-stability.js';
 import { rangeListSource } from './range-list.js';
 import { accessorParameters } from './accessors.js';
@@ -642,23 +641,6 @@ function project(
       }
       const lost = lostType(arrow ?? (statement as ts.FunctionDeclaration));
       if (lost) return error(lost.node.getStart(), lost.message);
-      if (
-        tags.some(
-          (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),
-        )
-      ) {
-        if (!ts.isFunctionDeclaration(statement))
-          return error(statement.getStart(), 'Array scan contracts require a function declaration');
-        try {
-          rejectNumericProjection(statement, { allowParams: true, allowFloat64: float64 });
-        } catch (e) {
-          return error(statement.getStart(), (e as Error).message);
-        }
-        const parts = arrayReduction(statement, tags, float64, error);
-        if (!Array.isArray(parts)) return parts;
-        pieces.push(...parts);
-        continue;
-      }
       if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
         return error(statement.getStart(), 'Snapshots require an instance method');
       if (reserved(statement)) return error(statement.getStart(), 'Reserved $ or escape in isolated function');

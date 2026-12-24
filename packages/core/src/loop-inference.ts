@@ -1,4 +1,14 @@
-import { children, mapChildren, sourceNames, type Expr, type Fn, type Param, type Sort, type Stmt } from './ir.js';
+import {
+  children,
+  isArray,
+  mapChildren,
+  sourceNames,
+  type Expr,
+  type Fn,
+  type Param,
+  type Sort,
+  type Stmt,
+} from './ir.js';
 
 export type Scope = Map<string, Param['sort']>;
 
@@ -7,7 +17,9 @@ export type Scope = Map<string, Param['sort']>;
 export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
   let guard = test;
   while (guard.kind === 'binary' && guard.op === '&&') guard = guard.left;
-  if (guard.kind !== 'binary' || guard.op !== '<') return;
+  if (guard.kind !== 'binary') return;
+  if (guard.op === '>=') return countdown(guard, scope, body);
+  if (guard.op !== '<') return;
   const { right, loc } = guard;
   const offset =
     guard.left.kind === 'binary' &&
@@ -78,6 +90,36 @@ export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
   };
 }
 
+// `i >= 0` with a final decrement: the visited elements are those after the index.
+function countdown({ left, right, loc }: Extract<Expr, { kind: 'binary' }>, scope: Scope, body: Stmt[]) {
+  const last = body.at(-1);
+  if (
+    left.kind !== 'var' ||
+    scope.get(left.name) !== 'number' ||
+    right.kind !== 'literal' ||
+    right.value !== 0 ||
+    last?.kind !== 'assign' ||
+    last.name !== left.name ||
+    last.expr.kind !== 'binary' ||
+    last.expr.op !== '-' ||
+    last.expr.right.kind !== 'literal' ||
+    last.expr.right.value !== 1
+  )
+    return;
+  const minus: Expr = { kind: 'unary', op: '-', operand: last.expr.right, loc };
+  const name = sourceNames(left.name);
+  return {
+    index: left.name,
+    sort: 'number' as const,
+    limit: right,
+    down: true,
+    invariant: { kind: 'binary', op: '<=', left: minus, right: left, loc } as Expr,
+    bounds: '-1 <= ' + name,
+    decreases: left,
+    distance: name,
+  };
+}
+
 // Houdini-style candidate invariants for a loop without explicit ones. These
 // are guesses: the engine drops each candidate it cannot prove inductive
 // (refuted or inconclusive) and rechecks the survivors like user clauses.
@@ -90,6 +132,7 @@ export function guess(
   scope: Scope,
   body: Stmt[],
   fn: Fn,
+  down = false,
 ): Expr[] {
   const { loc } = limit;
   const num = (value: number, s: Sort | undefined = sort): Expr => ({
@@ -169,6 +212,8 @@ export function guess(
     seen.add(k);
     out.push(e);
   };
+  // The first index of a countdown is a common read of an array.
+  if (down) for (const [name, s] of scope) if (isArray(s)) add(bin('<', i, { kind: 'length', name, loc }));
   // Weaken each postcondition conjunct and its quantified parts: the visited
   // prefix replaces the whole array and a modified local replaces the result.
   const parts: { result: string; expr: Expr }[] = [];
@@ -184,11 +229,18 @@ export function guess(
   const results = [...modified, index].filter((v) => scope.get(v) === fn.sort);
   let fresh = 0;
   for (const { result, expr } of parts) {
+    // A limit that the contract does not name can be a local with the length of an array.
+    const local = limit.kind === 'var' && !mentions(expr, limit.name);
     for (const v of [undefined, ...results]) {
       let changed = false;
       const weak = rewrite(expr, (e) => {
         if (e.kind === 'var' && e.name === result && v) return ((changed = true), ref(v));
-        if (key(e) === key(limit) || (limit.kind === 'length' && e.kind === 'length' && e.name === limit.name))
+        if (down)
+          return e.kind === 'quantifier' && e.lower.kind === 'literal' && e.lower.value === 0
+            ? ((changed = true), { ...e, lower: bin('+', i, num(1)) })
+            : undefined;
+        if (key(e) === key(limit)) return ((changed = true), i);
+        if (e.kind === 'length' && (local || (limit.kind === 'length' && e.name === limit.name)))
           return ((changed = true), i);
         // xs.every/some over the scanned array becomes forall/exists over the prefix.
         if (
