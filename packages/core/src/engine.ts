@@ -275,7 +275,7 @@ function apart(term: Term): Apart {
   return (term.sort === 'boolean' && term.apart) || {};
 }
 
-type Jumps = Record<'break' | 'continue', { path: Bool; env: Env; loc: Location }[]>;
+type Jumps = Record<'break' | 'continue', { path: Bool; env: Env; loc: Location; apart?: readonly string[] }[]>;
 
 function select<T extends Term | Cells | Coll>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
 function select(
@@ -408,14 +408,28 @@ class Execution {
   private object(e: Expr, env: Env, path: Bool): ObjectTerm {
     const value = this.expr(e, env, path);
     if (value.sort !== 'object' || !this.heap) throw new Unsupported(e.loc, 'Expected an object');
-    // Only a field that can be null, or a null literal, leads to null.
-    if (this.heap.fields.some((field) => field.nullable))
-      this.queries.push({
-        loc: e.loc,
-        message: 'The object can be null',
-        formula: path.and(this.heap.isNull(value)),
-      });
+    this.notNull(value, 'The object can be null', e.loc, path);
     return value;
+  }
+
+  private notNull(value: ObjectTerm, message: string, loc: Location, path: Bool) {
+    // Only a field that can be null, or a null literal, leads to null.
+    if (this.heap!.fields.some((field) => field.nullable))
+      this.queries.push({ loc, message, formula: path.and(this.heap!.isNull(value)) });
+  }
+
+  /** The statements that a body can run, also in the functions that it calls. */
+  private *running(body: Stmt[], seen = new Set<string>()): Generator<Stmt> {
+    for (const stmt of body) {
+      yield stmt;
+      if (stmt.kind === 'while') yield* this.running(stmt.body, seen);
+      if (stmt.kind === 'if') yield* this.running([...stmt.yes, ...stmt.else], seen);
+    }
+    for (const name of dependencies({ requires: [], ensures: [], body }).keys()) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      yield* this.running(this.functions.find((fn) => fn.name === name)?.body ?? [], seen);
+    }
   }
 
   /** Evaluate where the pairs are distinct. */
@@ -1468,6 +1482,16 @@ class Execution {
       }
     };
     visit(body);
+    // What an iteration starts with, for counterexamples.
+    const start: [string, Term][] = [];
+    // A write can reach any object, so a written field is forgotten in all of them. The other fields keep their values.
+    const written = new Set([...this.running([stmt])].flatMap((s) => (s.kind === 'write' ? s.field : [])));
+    for (const field of this.heap?.fields ?? []) {
+      if (!written.has(field.name)) continue;
+      // Its values are not inputs, so a model can be unreachable.
+      this.fresh++;
+      env.set('.' + field.name, this.heap!.arbitrary(field, start));
+    }
     for (const name of modified) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
@@ -1489,11 +1513,12 @@ class Execution {
       path = bounded(fresh, path);
       env.set(name, fresh);
     }
-    const start = [...modified].flatMap((name) => {
+    for (const name of modified) {
       const value = env.get(name);
-      // ponytail: mutable local arrays are not printed.
-      return value && value.sort !== 'cells' ? [[name + ' (iteration start)', value] as [string, Term]] : [];
-    });
+      // ponytail: mutable local arrays are not printed. The identity of an object has no text.
+      if (value && value.sort !== 'cells' && value.sort !== 'object')
+        start.push([name + ' (iteration start)', value as Term]);
+    }
     const first = this.queries.length;
     for (const inv of invariants) {
       // Definedness of the invariant is proved on entry and after the body.
@@ -1534,9 +1559,11 @@ class Execution {
         ...clause('decreases', 'Loop measure did not strictly decrease' + suffix),
         formula: guard.and(after.z.ge(before.z)),
       });
-      const finish = start.map(([key]): [string, Term] => {
+      const finish = start.flatMap(([key]): [string, Term][] => {
         const name = key.slice(0, key.indexOf(' ('));
-        return [name + ' (iteration end)', state.get(name) as Term];
+        const value = state.get(name);
+        // ponytail: only the start value of a field is printed. Its end value needs the object here.
+        return value ? [[name + ' (iteration end)', value as Term]] : [];
       });
       for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...finish];
     };
@@ -1549,7 +1576,10 @@ class Execution {
     for (const jump of jumps.break) {
       for (const [name, value] of env) {
         const taken = jump.env.get(name)!;
-        if (taken !== value) env.set(name, select(this.ctx, jump.path, taken as Term, value as Term, jump.loc));
+        if (taken === value) continue;
+        if (taken.sort === 'field' && value.sort === 'field')
+          env.set(name, this.heap!.merge(jump.path, taken, value, { yes: jump.apart }));
+        else env.set(name, select(this.ctx, jump.path, taken as Term, value as Term, jump.loc));
       }
       exit = exit.or(jump.path);
     }
@@ -1589,11 +1619,13 @@ class Execution {
         const field = this.heap!.fields.find(({ name }) => name === stmt.field);
         if (map?.sort !== 'field' || value.sort !== this.termSort(field!.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
+        // Every read relies on the declared type, and the lowering compares only the classes of a write.
+        if (value.sort === 'object' && !field!.nullable)
+          this.notNull(value, 'The value can be null', stmt.value.loc, path);
         env.set(key, this.heap!.write(map, object, value));
         continue;
       }
       if (stmt.kind === 'while') {
-        if (this.heap) throw new Unsupported(stmt.loc, 'Loops in methods are unsupported');
         path = this.loop(stmt, env, path, exits);
         continue;
       }
@@ -1602,7 +1634,7 @@ class Execution {
         continue;
       }
       if (stmt.kind === 'break' || stmt.kind === 'continue') {
-        this.jumps.at(-1)![stmt.kind].push({ path, env: new Map(env), loc: stmt.loc });
+        this.jumps.at(-1)![stmt.kind].push({ path, env: new Map(env), loc: stmt.loc, apart: this.heap?.known });
         return this.ctx.Bool.val(false);
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
@@ -1611,7 +1643,12 @@ class Execution {
           this.arrays.set(stmt.name, array);
           continue;
         }
-        exits.push({ path, result: { sort: 'number', z: array.length }, array });
+        exits.push({
+          path,
+          result: { sort: 'number', z: array.length },
+          array,
+          ...(this.heap && { state: env, apart: this.heap.known }),
+        });
         return this.ctx.Bool.val(false);
       }
       if ('name' in stmt && ['fresh', 'push', 'store'].includes(stmt.expr.kind)) {
@@ -2046,7 +2083,10 @@ function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
 }
 
 // Specification functions can be referenced from any contract.
-export function dependencies(fn: Fn, visit?: (expr: Expr) => void) {
+export function dependencies(
+  fn: Partial<Fn> & Pick<Fn, 'requires' | 'ensures' | 'body'>,
+  visit?: (expr: Expr) => void,
+) {
   const calls = new Map<string, Location>();
   function expr(e: Expr) {
     visit?.(e);

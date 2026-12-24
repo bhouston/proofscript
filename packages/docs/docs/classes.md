@@ -78,7 +78,36 @@ This contract includes `point.swapFrom(point)`. Try reading `p.x` again after th
 
 A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. RattleScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
 
-A method that uses no object, not even `this`, supports the syntax of a function: loops that start with `invariant(...)`, readonly arrays, local arrays and `Map` and `Set`. In a method that uses objects, a loop must have a fixed bound or one of the forms on this page.
+A method can also contain the loops of a function if each starts with `invariant(...)`. Write `decreases(...)` after it unless an integer counts up to an integer parameter, local, literal or array length.
+
+```js
+import { invariant } from '@rattlescript/core';
+
+class Counter {
+  constructor() {
+    /** @type {int} */
+    this.total = 0;
+  }
+  /**
+   * @param {int} n
+   * @return {void}
+   * @requires 0 <= n && n <= 100
+   * @requires 0 <= this.total && this.total <= 1000
+   * @ensures this.total === old(this.total) + 2 * n
+   */
+  addPairs(n) {
+    const start = this.total;
+    for (let i = 0; i < n; i++) {
+      invariant(0 <= i && i <= n && this.total === start + 2 * i);
+      this.total += 2;
+    }
+  }
+}
+```
+
+After a loop, a field that the loop can write has only its declared type and what the invariant says, in every object. A method called in the loop counts too. If `other` can be `this`, a loop that writes `this.total` also forgets `other.total`. Other fields keep their values. The invariant runs with the loop, so it cannot use `old`. Keep an entry value in a `const`, as `start` above.
+
+Readonly arrays, local arrays, `Map` and `Set` work as in a function, but a method with a readonly array parameter cannot write an array element. A loop without an invariant must have a fixed bound or one of the forms on this page.
 
 ## Check field assumptions in library tests
 

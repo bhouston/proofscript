@@ -96,7 +96,7 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 The first query is the only one here that should be satisfiable. It rejects contracts that no input can meet. Run `pnpm rts check --trace-solver clamp.js` to see each attempt as JSON on stderr.
 
-At a call, the caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed. A loop is checked through its invariant and a decreasing measure. The engine checks any guessed loop invariant like one the user wrote and drops those it cannot prove.
+At a call, the caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed. A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns, and in a method each field that the loop or a method called in it can write, in every object. The engine checks any guessed loop invariant like one the user wrote and drops those it cannot prove.
 
 ### 5. Ask Z3
 

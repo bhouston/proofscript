@@ -51,6 +51,58 @@ test('does not try the rewriters after a failed proof', async () => {
   expect(messages).toEqual(['Postcondition failed']);
 });
 
+test('lowers a loop over fields and does not try the rewriters after it fails', async () => {
+  const loop = (ensures: string) => ({
+    'c.js': `import { invariant } from '@rattlescript/core';
+export class C {
+  /** @type {int} */
+  n = 1;
+  /** @param {int} k
+   * @requires 0 <= k && k <= 9
+   * @returns {void}
+   * @ensures ${ensures} */
+  count(k) {
+    this.n = 0;
+    for (let i = 0; i < k; i++) { invariant(0 <= i && i <= k && this.n === i); this.n += 1; }
+  }
+}
+`,
+  });
+  expect(await check(loop('this.n === k'))).toMatchObject({ verified: ['C.count'], messages: [], direct: ['C.count'] });
+  expect(await check(loop('this.n === 0'))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('lowers a loop in a TypeScript class, and a counter is an integer without numeric types', async () => {
+  const loop = (ensures: string) => ({
+    'c.ts': `import { invariant } from '@rattlescript/core';
+export class C {
+  private x: number = 0;
+  /** @requires n >= 0
+   * @ensures ${ensures} */
+  add(n: number): void {
+    this.x = 0;
+    for (let i = 0; i < 3; i++) { invariant(0 <= i && i <= 3 && this.x >= 0); this.x += n; }
+  }
+}
+`,
+  });
+  expect(await check(loop('this.x >= 0'))).toMatchObject({ verified: ['C.add'], messages: [], direct: ['C.add'] });
+  expect(await check(loop('this.x > 0'))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('lists the fields that the annotations of a loop read, because they run', async () => {
+  const { assumptions } = await check(
+    js(
+      '@returns {void}\n@ensures this.byte <= 255',
+      'f()',
+      'for (let i = 0; i < 3; i++) { invariant(0 <= i && i <= 3 && this.byte >= 0); this.n = 1; }',
+      "import { invariant } from '@rattlescript/core';",
+    ),
+    { isolated: true },
+  );
+  expect(assumptions[0]!.fields).toEqual([{ root: 'this', read: ['byte'], write: ['n'] }]);
+});
+
 test('records the declarations that a method trusts through a callee', async () => {
   const floor = 'low(): number { return Math.floor(this.n); }';
   const get = '/** @ensures Object.is(result, Math.floor(this.n)) */\nget(): number { return this.low(); }';
