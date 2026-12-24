@@ -1,7 +1,16 @@
 // Run-time meaning of the contract helpers. The replayed modules import this
 // file in place of @rattlescript/core.
 export { withinAbsolute, withinRelative, withinUlps, withinMidpoint } from '../../packages/core/src/error-budget.js';
-export { firstMaximum, firstMinimum, noNaN, someAtLeast, uintRange } from '../../packages/core/src/annotations.js';
+export {
+  boundedSequence,
+  firstMaximum,
+  firstMinimum,
+  noNaN,
+  someAtLeast,
+  uintRange,
+  validCapacity,
+  writableRanges,
+} from '../../packages/core/src/annotations.js';
 
 export const state = { active: false, ticks: 0 };
 /** A promise of the checker that did not hold while the code ran. */

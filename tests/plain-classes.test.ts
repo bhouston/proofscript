@@ -147,7 +147,7 @@ test('a constructor must keep the invariant of an argument', async () => {
   ]);
 }, 60_000);
 
-const unchecked = 'Cannot check that the constructor establishes the class invariant. ';
+const unchecked = 'Cannot check the constructor. ';
 test('a constructor that cannot be checked is reported and the methods are still checked', async () => {
   const thrown = save(floor("if (v < 0) throw new Error('v');\n    " + declared + 'v;', 'v'));
   const report = await verify([thrown]);

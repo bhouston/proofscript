@@ -67,7 +67,6 @@ test.each([
   ['@param {number[]} x', 'get(x){return 0}', 'Unsupported isolated method parameter type'],
   ['@param {Float64Array} x', 'get(x){return 0}', 'Float64Array contracts require float64 mode'],
   ['@requires stridedFloat64(x)', 'get(){return 0}', 'Strided stores require float64 mode'],
-  ['@requires writableRanges(this.list)', 'get(){return 0}', 'Range lists require float64 mode'],
   ['@reads this', 'get(){return 0}', 'Expected field paths in reads'],
   ['@reads none @reads none', 'get(){return 0}', 'Expected one reads list'],
 ])('checks isolated method tags: %s on %s', (tag, method, message) => {
@@ -104,7 +103,6 @@ test.each([
 test.each([
   ['@param {uint8|Other} x', 'x', 'Unsupported numeric union'],
   ['@requires stridedFloat64(this.data) @returns {float64}', 'x', 'Expected the receiver as the strided store result'],
-  ['@requires writableRanges(other.list) @ensures appended(this.list)', '0', 'Expected a writable sequence'],
 ])('prevents specialized projections from dropping constraints: %s', (tag, expr, message) => {
   const source = `class A {
     /** ${tag}

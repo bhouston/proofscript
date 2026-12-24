@@ -133,6 +133,50 @@ export function uintRange(value: number, limit: number): boolean {
 }
 
 /**
+ * Check whether a number can be the length of an array: an integer from 0 to 4294967295.
+ *
+ * @param value - Number to test.
+ * @returns True when the value is an integer in the range.
+ */
+export function validCapacity(value: number): boolean {
+  return uintRange(value, 0xffffffff);
+}
+
+/**
+ * Check that a value is an ordinary dense array that a method can extend, shift and clear in place.
+ *
+ * As a precondition on a field, it also declares that the field holds an array of records. It cannot
+ * tell a proxy from an array.
+ *
+ * @param values - Array to test.
+ * @returns True when the array has no holes, a writable length, the standard `push` and `shift`, and only
+ * elements that can be changed and removed.
+ */
+export function writableRanges(values: readonly unknown[]): boolean {
+  return (
+    Array.isArray(values) &&
+    Object.isExtensible(values) &&
+    values.push === Array.prototype.push &&
+    values.shift === Array.prototype.shift &&
+    Object.getOwnPropertyDescriptor(values, 'length')!.writable === true &&
+    Array.from(values, (_, i) => Object.getOwnPropertyDescriptor(values, i)).every(
+      (element) => !!element?.writable && !!element.configurable,
+    )
+  );
+}
+
+/**
+ * Check that an array satisfies {@link writableRanges} and has no more elements than a capacity.
+ *
+ * @param values - Array to test.
+ * @param capacity - Largest number of elements. It must satisfy {@link validCapacity}.
+ * @returns True when the capacity is valid and the array fits.
+ */
+export function boundedSequence(values: readonly unknown[], capacity: number): boolean {
+  return writableRanges(values) && validCapacity(capacity) && values.length <= capacity;
+}
+
+/**
  * Check that an array has no NaN element.
  *
  * @param values - Array to test.

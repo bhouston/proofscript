@@ -27,16 +27,23 @@ export const expressionExpected = (tag: string) =>
 
 // A complete literal is inert text, unless it could end the comment or start
 // another tag. Blank the others, so that their contents are not read as syntax.
+// The braces of an object literal are a pair like any other. Those of a block stay.
 function blankLiterals(text: string): string {
   const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
   let output = text;
+  const replace = (node: ts.Node, blank: string) => {
+    output = output.slice(0, node.getStart() - 1) + blank + output.slice(node.end - 1);
+  };
   (function visit(node: ts.Node) {
     if (
       (ts.isStringLiteral(node) || ts.isRegularExpressionLiteral(node) || ts.isTemplateLiteralToken(node)) &&
       !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText())
     )
-      output =
-        output.slice(0, node.getStart() - 1) + '0'.repeat(node.end - node.getStart()) + output.slice(node.end - 1);
+      replace(node, '0'.repeat(node.end - node.getStart()));
+    if (ts.isObjectLiteralExpression(node)) {
+      replace(node.getFirstToken()!, '(');
+      replace(node.getLastToken()!, ')');
+    }
     ts.forEachChild(node, visit);
   })(source);
   return output;

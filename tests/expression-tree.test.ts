@@ -47,6 +47,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   elements: { values: [a, b], sort: 'number[]' },
   fresh: { values: [a, b], sort: 'number[]' },
   push: { name: 'xs', values: [a, b] },
+  sequence: { op: 'shift', args: [a, b] },
   convert: { target: 'number', operand: a, message: '' },
   unary: { op: '!', operand: a },
   increase: { operand: a },

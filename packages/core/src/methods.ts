@@ -87,14 +87,9 @@ export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
   return ts.isClassDeclaration(node) && inert(node) && hasContractTag(node);
 }
 
-/** The invariants that every method of a class assumes. {@link sequenceClass} checks the others. */
+/** The invariants that every method of a class assumes. */
 export const classInvariants = (cls: ts.ClassDeclaration) =>
-  ts
-    .getJSDocTags(cls)
-    .filter(
-      ({ tagName, comment }) =>
-        tagName.text === 'invariant' && !(typeof comment === 'string' && comment.startsWith('boundedSequence(')),
-    );
+  ts.getJSDocTags(cls).filter(({ tagName }) => tagName.text === 'invariant');
 
 export const hasContractTag = (node: ts.Node) =>
   /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText());

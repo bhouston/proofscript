@@ -823,7 +823,12 @@ test.each([
   ['an index that is too large', same, 'this.elements[2] = 1; return this;', 'Expected a constant index below'],
   ['an array method', same, 'this.elements.fill = 1; return this;', 'Expected the length or an element of an array'],
   ['a write of a length', same, 'this.elements.length = 1; return this;', 'Expected a field'],
-  ['a replaced array', same, 'this.elements = other.elements; return this;', 'Array fields cannot be replaced'],
+  [
+    'a replaced array',
+    same,
+    'this.elements = other.elements; return this;',
+    'Expected [] as the new value of an array field',
+  ],
   [
     'a replaced array local',
     same,
@@ -1197,12 +1202,6 @@ class Model {
       made,
       'constructor() { this.n = 1; return new Point(); }',
     ],
-    [
-      'a constructor with a contract',
-      'Expected only @param tags on a constructor',
-      'const q = new Cell();',
-      '/** @requires true */\nconstructor() {}',
-    ],
     ['no constructor', 'Expected a class with one constructor and no base class', made, 'n = 1;'],
     [
       'a base class',
@@ -1217,7 +1216,12 @@ class Model {
     ['a constructor that is replaced', inherited, dynamic, undefined, 'Point.prototype.constructor = Model;'],
     ['a field that is declared again', 'Expected a field with a name of its own', made, 'n = 1;\nn;\n' + cell],
     ['a field with a computed name', 'Expected a field with a name of its own', made, "['n'] = 1;\n" + cell],
-    ['an array field', 'Array fields cannot be replaced', made, '/** @type {Array<number>} */\nxs = [1];\n' + cell],
+    [
+      'an array field',
+      'Expected [] as the new value of an array field',
+      made,
+      '/** @type {Array<number>} */\nxs = [1];\n' + cell,
+    ],
     ['too many arguments', 'Unexpected argument of Cell', 'const q = new Cell(1, 2);'],
     ['too few arguments', 'Expected every argument of Cell', 'const q = new Cell();'],
   ])('%s stays unsupported', async (_, message, body, members, rest) => {

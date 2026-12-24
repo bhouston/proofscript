@@ -17,7 +17,8 @@ type Sort = … | 'object'; // a reference or null
 
 type Expr = …
   | { kind: 'null' }
-  | { kind: 'field'; object: Expr; field: string; entry?: boolean }; // entry: inside old(...)
+  | { kind: 'field'; object: Expr; field: string; entry?: boolean } // entry: inside old(...)
+  | { kind: 'sequence'; op: string; args: Expr[] }; // the contents of an array of records after an operation
 
 type Stmt = …
   | { kind: 'write'; object: Expr; field: string; value: Expr };
@@ -124,7 +125,7 @@ An operand of `?:`, `&&` or `||` runs in a state of its own, and the engine merg
 **Invariants.** Assume the invariant of a class the first time an entry object of that class is read, and prove it again at each return, for every object that the method read, its contract included. `Fn.invariants` has the clauses of every class in use, over a variable named `this`. A clause is evaluated where the clauses before it hold, and for a nullable field where the value is not `null`.
 
 - The assumption is always about the entry maps. An object that the method makes gets no assumption. Its invariants are proved when its constructor returns, and again at each return of the method.
-- Outside isolated mode, the constructor of a class with invariants is checked as a method of its own. Its receiver is an object that is not there at entry, and the proof is the one that a call makes when the constructor returns. A constructor that cannot be lowered gets a diagnostic, and the methods of the class are still checked.
+- A constructor with a contract is checked as a method of its own, and outside isolated mode so is every constructor of a class with invariants. Its receiver is an object that is not there at entry, and the proof is the one that a call makes when the constructor returns. A constructor that cannot be lowered gets a diagnostic, and the methods of the class are still checked.
 - The aliases come from the same maps. A write through a parameter of another class breaks the invariant of an object that is the same one.
 - An object that only an invariant leads to is an entry object too, and its own invariant counts.
 - A check is skipped if every field that the invariant reads still has its entry map.
@@ -150,6 +151,8 @@ The current limits stay: Proxies, dynamic property names, `delete`, `definePrope
 Direct lowering also rejects these, which the rewriters support in some form: permissions, string fields, nullable parameters and results, module-level constants without a tag, a default that names another parameter, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
 
 Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
+
+An array of records has no elements in the IR. [lower-sequences.ts](../../packages/core/src/lower-sequences.ts) gives such an array three fields: its `length`, an opaque value for its contents, and whether it is an ordinary dense array. An operation such as `push({ a, b })` is an uninterpreted function of the values and the contents before it. `appended` and `shifted` compare the contents with the same functions of the contents at entry, so they hold only if they hold for every meaning of the functions. A method can treat an array this way only if a precondition or an invariant declares it with `writableRanges` or `boundedSequence`. `this.items = []` makes a fresh object with the length 0 and stores it. No other expression can be the new value of an array field.
 
 ## Soundness assumptions
 
@@ -219,7 +222,7 @@ The same comparison on all contract methods of 18 files in `src/math`, with one 
 
 1. **This design**, with the decisions below.
 2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** The engine has the 32-bit operators, and direct lowering checks methods that use masks, also in a class with invariants.
-3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** `uintRange` is a condition that `lower-calls.ts` lowers, and as a precondition it makes a parameter an integer. `someAtLeast` and `noNaN` lower to quantifiers over the indices. `firstMinimum` and `firstMaximum` lower to a fold, for which the engine keeps the sequence of intermediate values. The other layouts store to array elements with a symbolic index or read them through fields.
+3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** `uintRange` is a condition that `lower-calls.ts` lowers, and as a precondition it makes a parameter an integer. `someAtLeast` and `noNaN` lower to quantifiers over the indices. `firstMinimum` and `firstMaximum` lower to a fold, for which the engine keeps the sequence of intermediate values. `writableRanges` and `boundedSequence` declare [arrays of records](#unsupported). The other layouts store to array elements with a symbolic index or read them through fields.
 4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: fresh objects, scratch objects, permissions, strings and nullable parameters.
 
 While both paths exist, `lowerMethod` either lowers a method completely or throws `Unsupported`, and only then does a rewriter get the method. `pnpm check:three` compares the verdicts on the Three.js files with a baseline.

@@ -154,6 +154,9 @@ export type Expr = { loc: Location } & (
   | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
   | { kind: 'push'; name: string; values: Expr[] }
   | { kind: 'store'; name: string; index: Expr; value: Expr }
+  // A function of the contents of an array of records, such as the contents after a `shift`. The contents are the
+  // last argument. Only the fact that it is a function is known.
+  | { kind: 'sequence'; op: string; args: Expr[] }
   // Map and Set reads. `get` without a fallback obliges the key to be present,
   // as in `m.get(k)!`; with one it is `m.get(k) ?? fallback`.
   | { kind: 'size'; name: string }
@@ -188,6 +191,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'external':
     case 'math':
     case 'string':
+    case 'sequence':
     case 'call':
       return { ...e, args: e.args.map((x) => f(x)) };
     case 'elements':
