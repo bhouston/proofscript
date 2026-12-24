@@ -872,6 +872,20 @@ function lowerWith(
       return iterate(start);
     }
 
+    /** The first assignment to `let x;` declares it. Until then it is not in scope, so nothing can read it. */
+    function declare(lowering: Lowering, node: ts.BinaryExpression, scope: Scope, block: ts.Node): Stmt[] | undefined {
+      const { left, operatorToken, right } = node;
+      const name = ts.isIdentifier(left) && lowering.irName(left);
+      if (!name || scope.has(name) || operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+      const local = checker.getSymbolAtLocation(left)?.valueDeclaration;
+      // In a nested block, the assignment might not run.
+      if (!local || !ts.isVariableDeclaration(local) || !isOpen(local) || local.parent.parent.parent !== block) return;
+      const { sort, expr } = lowering.expression(right, scope, {});
+      if (sort === 'object') return fail(node, 'Expected an object local with initializer');
+      scope.set(name, sort);
+      return [{ kind: 'let', name, expr, loc: location(node) }];
+    }
+
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
       const loc = location(node);
       if (ts.isIterationStatement(node, false)) {
@@ -919,9 +933,15 @@ function lowerWith(
           return [{ kind: 'if', test, yes: body.flatMap((s) => lowering.statement(s, scope)), else: rest, loc }];
         }, []);
       }
+      if (ts.isVariableStatement(node) && node.declarationList.declarations.every(isOpen)) {
+        for (const { name } of node.declarationList.declarations)
+          lowering.introduce(name as ts.Identifier, scope, true);
+        return [];
+      }
       if (!ts.isExpressionStatement(node)) return;
       const effect = node.expression;
-      if (ts.isBinaryExpression(effect)) return store(lowering, effect, scope);
+      if (ts.isBinaryExpression(effect))
+        return declare(lowering, effect, scope, node.parent) ?? store(lowering, effect, scope);
       if (!ts.isCallExpression(effect) || !refers(lowering, effect, scope, {})) return;
       const callee = effect.expression as ts.PropertyAccessExpression;
       const optional = effect.questionDotToken || callee.questionDotToken;
@@ -1066,6 +1086,10 @@ function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet
 }
 
 const isEmptyArray = (node: ts.Expression) => ts.isArrayLiteralExpression(node) && !node.elements.length;
+
+/** Whether a declaration is `let x;`. */
+const isOpen = (node: ts.VariableDeclaration) =>
+  !node.initializer && !!(node.parent.flags & ts.NodeFlags.Let) && !ts.getJSDocType(node);
 
 /** Whether the statements assign to the name. */
 const assigns = (body: ts.Node, name: string) =>

@@ -871,7 +871,29 @@ test.each([
   ['a write of a const', same, 'const c = 1; c = 2; return this;', 'Assignment only supported for let locals'],
   ['a return without a value', same, 'return;', 'Return value does not match'],
   ['a var', same, 'var c = 1; return this;', 'Only let and const declarations are supported'],
-  ['a local without a value', same, 'let c; return this;', 'Expected local with initializer'],
+  ['a var without a value', same, 'var c; return this;', 'Only let and const declarations are supported'],
+  [
+    'a typed local without a value',
+    same,
+    '/** @type {number} */ let c; return this;',
+    'Expected local with initializer',
+  ],
+  ['a local without a value in a loop', same, 'for (let i; ; ) return this;', 'Expected a loop with an invariant'],
+  ['a read of a local without a value', same, 'let c; this.scale = c; return this;', 'Unknown or unsupported variable'],
+  ['a local that needs itself', same, 'let c; c = c + 1; return this;', 'Unknown or unsupported variable'],
+  ['an update of a local without a value', same, 'let c; c += 1; return this;', 'Assignment only supported for let'],
+  [
+    'a first value in a branch',
+    same,
+    'let c; if (k > 0) c = 1; this.scale = c; return this;',
+    'Assignment only supported',
+  ],
+  [
+    'an object local without a value',
+    same,
+    'let c; c = this; return this;',
+    'Expected an object local with initializer',
+  ],
   ['a null local', same, 'const c = null; return this;', 'Expected an object of a known class'],
   ['a call in an assignment target', same, 'this.change(k, this).scale += 1; return this;', 'Unsupported call in'],
   ['another statement', same, 'k; return this;', 'Unsupported statement: ExpressionStatement'],
@@ -897,6 +919,28 @@ test.each([
   ['a missing postcondition', '', 'return this;', 'Expected a method postcondition'],
 ])('rejects %s', async (_, contract, body, message) => {
   await expect(check(pair(contract, body), 'Pair.change')).rejects.toThrow(message);
+});
+
+describe('locals without an initializer', () => {
+  test.each([
+    ['@ensures this.x === 3', 'let c, d; c = 1; d = c + 1; this.x = c + d;', undefined],
+    ['@ensures this.x === 2', 'let c; c = 1; if (a.x > 0) c = 2; this.x = c;', 'Postcondition failed'],
+    ['@ensures this.x === 1', 'let c; { let c; c = 2; this.x = c; } c = 1; this.x = c;', undefined],
+    [
+      '@ensures this.x === 1',
+      'let c; { let c; c = 2; this.y = c; } c = 1; this.x = c + this.y;',
+      'Postcondition failed',
+    ],
+    ['@ensures this.x === 1', 'for (let i = 0; i < 2; i++) { let c; c = i; this.x = c; }', undefined],
+    [
+      '@ensures Object.is(this.x, old(this.y)) && Object.is(this.y, old(this.x))',
+      'let c; c = this.x; this.x = this.y; this.y = c;',
+      undefined,
+    ],
+  ])('%s: %s', async (contract, body, message) => {
+    const failure = await check(point(contract, body + ' return this;'), 'Point.change');
+    expect(failure?.message).toBe(message);
+  });
 });
 
 describe('unrolled loops', () => {

@@ -94,6 +94,8 @@ A method that uses no object at all is an ordinary function without `this`. In a
 
 A loop without an `invariant` is unrolled if it has the form `for (let i = 0; i < n; i++)`, contains no `break` or `continue`, and runs at most 64 times. The bound is a literal, or a field for which a precondition states an upper limit, as in `@requires this.count <= 2`. With a field, each iteration is an `if` around the next one, and the lowering asserts after the last one that the test is false. So a body that raises the bound fails. The counter is a literal in each iteration, and an assignment to it is rejected.
 
+The first assignment to `let x;` declares the local if it is a statement of the same block. A read before it, or a first assignment in a nested block, is rejected.
+
 In a method with a loop that is unsupported otherwise, integer literals are integers even if no numeric type is in use, so that a counter can start at `0`.
 
 ## Calls, invariants and permissions
