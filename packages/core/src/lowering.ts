@@ -9,7 +9,7 @@ import type { Scope } from './loop-inference.js';
 import { resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { javascriptFile } from './extensions.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { convert as convertScalar, type Typed } from './scalar.js';
+import { convert as convertScalar, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
 
@@ -32,10 +32,15 @@ export interface Mode {
   readonly callbackLocals?: ReadonlyMap<ts.Symbol, Typed>;
   /** Every callback local, including those that are not declared yet. */
   readonly callbackDeclared?: ReadonlySet<ts.Symbol>;
+  /** In a postcondition, where `old` has a meaning. */
+  readonly post?: boolean;
+  /** Fields have their values at entry, as in `old(...)`. */
+  readonly entry?: boolean;
 }
 
 export const executable: Mode = {};
 export const contract: Mode = { inContract: true };
+export const postcondition: Mode = { inContract: true, post: true };
 export const assertion: Mode = { inAssertion: true };
 export const loopTest: Mode = { inContract: true, loopTest: true };
 
@@ -81,6 +86,18 @@ export function elementSort(sort: ArraySort): Sort {
   return sort.slice(0, -2) as Sort;
 }
 
+/** The forms that only a method has, because they use objects. The others are lowered as in a function. */
+export interface ObjectForms {
+  /** The parameters and locals that are references, by IR name. */
+  known: Map<string, ObjectType>;
+  result?: ObjectType;
+  /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
+  refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
+  /** Both return undefined for the forms that a function has too. */
+  expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined;
+  statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
+}
+
 // Signatures are keyed by the name that functionNames gives each function.
 export interface Signature {
   policy: Policy;
@@ -88,7 +105,9 @@ export interface Signature {
   // Set for a function of a package. Its declaration has a contract and no code.
   trusted?: TrustedDeclaration;
   preconditions: number;
-  declaration: CheckedFunction;
+  declaration: CheckedFunction | ts.MethodDeclaration;
+  /** Set for a method that is lowered from its class. */
+  methods?: ObjectForms;
   fn: Fn;
   // Library parameters retain their original names here, even though the
   // solver sees only the individual scalar fields.
@@ -140,7 +159,8 @@ export class Lowering {
   readonly functions: Environment['functions'];
   readonly predicates: Environment['predicates'];
   readonly projected: boolean;
-  readonly declaration: CheckedFunction;
+  readonly declaration: Signature['declaration'];
+  readonly methods?: ObjectForms;
   readonly fn: Fn;
   readonly objects: Libraries;
   readonly returnsVoid: boolean;
@@ -208,6 +228,7 @@ export class Lowering {
     } = environment);
     ({
       declaration: this.declaration,
+      methods: this.methods,
       fn: this.fn,
       objects: this.objects,
       returnsVoid: this.returnsVoid,

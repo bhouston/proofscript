@@ -1247,7 +1247,10 @@ export class Methods {
     if (kind) return kind;
     if (elementType(type)) return 'Array';
     if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
-    const ref = { file: type.getSourceFile(), name: type.typeName.text };
+    return this.kindOfName({ file: type.getSourceFile(), name: type.typeName.text });
+  }
+
+  private kindOfName(ref: ClassRef): ts.ClassDeclaration | string | undefined {
     if (this.bound(ref) || typedef(ref)) return;
     const cls = this.known(() => this.classDeclaration(ref));
     // Any object of its shape may stand for an interface.
@@ -1303,7 +1306,18 @@ export class Methods {
     if (kind) return kind === 'number';
     if (!ts.isTypeReferenceNode(type) || type.typeArguments) return false;
     const ref = namedType(type);
-    if (!ref || (ref.name === 'Object' && !this.bound(ref)) || ref.name === 'Function' || this.classDeclaration(ref))
+    return !!ref && this.numericName(ref);
+  }
+
+  // Whether a value of a named type may be a number.
+  mayBeNumber(ref: ClassRef) {
+    if (ref.record || ref.element) return false;
+    const kind = this.kindOfName(ref);
+    return kind ? kind === 'number' : !ref.generic && this.numericName(ref, 'some');
+  }
+
+  private numericName(ref: ClassRef, members: 'every' | 'some' = 'every'): boolean {
+    if ((ref.name === 'Object' && !this.bound(ref)) || ref.name === 'Function' || this.classDeclaration(ref))
       return false;
     const alias = typedef(ref);
     if (
@@ -1317,7 +1331,7 @@ export class Methods {
         !inner ||
         ts.isTypeReferenceNode(inner) ||
         /\bimport\s*\(/.test(inner.getText()) ||
-        unionMembers(inner).every((m) => this.numeric(m))
+        unionMembers(inner)[members]((m) => this.numeric(m))
       );
     }
     return false;

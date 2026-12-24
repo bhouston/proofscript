@@ -32,7 +32,7 @@ function written(node: ts.Expression): boolean {
 // that a callee is a checked function. Its own array parameters are either
 // readonly or limited to the same uses.
 export function checkArrayReads(
-  declaration: CheckedFunction,
+  declaration: CheckedFunction | ts.MethodDeclaration,
   checker: ts.TypeChecker,
   functions: ReadonlyMap<ts.Node, string>,
 ) {

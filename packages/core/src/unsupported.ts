@@ -1,8 +1,16 @@
 import ts from 'typescript';
 import type { Location } from './ir.js';
 
+// Files that hold the text of another one with contracts inserted. Their locations are those of the original.
+const inserted = new WeakMap<ts.SourceFile, (offset: number) => Location>();
+export function locate(source: ts.SourceFile, original: (offset: number) => Location) {
+  inserted.set(source, original);
+}
+
 export function location(node: ts.Node): Location {
   const source = node.getSourceFile();
+  const original = inserted.get(source);
+  if (original) return original(node.getStart());
   const { line, character } = source.getLineAndCharacterOfPosition(node.getStart());
   return { file: source.fileName, line: line + 1, column: character + 1 };
 }

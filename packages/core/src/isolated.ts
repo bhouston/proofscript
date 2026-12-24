@@ -1,4 +1,5 @@
 import { lowerMethod, type LoweredMethod } from './method-lowering.js';
+import type { MethodSources } from './method-source.js';
 import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
 import { sequenceClass, sequenceMethod } from './sequence.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
@@ -555,9 +556,10 @@ export function isolate(
   classesOnly = false,
   packTypes: ReadonlySet<string> = new Set(),
   untrusted: ReadonlySet<string> = new Set(),
+  methodSources?: MethodSources,
 ): Parsed | Diagnostic {
   try {
-    return project(source, unbound, error, annotate, float64, usage, classesOnly, packTypes, untrusted);
+    return project(source, unbound, error, annotate, float64, usage, classesOnly, packTypes, untrusted, methodSources);
   } catch (e) {
     return error(0, (e as Error).message);
   }
@@ -584,6 +586,7 @@ function project(
   classesOnly: boolean,
   packTypes: ReadonlySet<string>,
   untrusted: ReadonlySet<string>,
+  methodSources: MethodSources | undefined,
 ): Parsed | Diagnostic {
   const methods = new Methods([source]);
   try {
@@ -604,8 +607,9 @@ function project(
   // An attempt can read files that the rewriters would not, so it has its own.
   const direct = new Methods([source]);
   function lowerDirectly(cls: ts.Identifier, method: ts.MethodDeclaration) {
+    if (!methodSources) return;
     try {
-      const result = lowerMethod(source, cls.text + '.' + method.name.getText(), direct, usage, packTypes);
+      const result = lowerMethod(source, cls.text + '.' + method.name.getText(), methodSources, direct, usage);
       const read = new Set([source, ...direct.sources()]);
       for (const file of read) checkNumericBindings(file.fileName, file.text, read, packTypes);
       return result;

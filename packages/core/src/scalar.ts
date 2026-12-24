@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { Expr, Location, Sort } from './ir.js';
+import type { ClassRef } from './methods.js';
 
 const binaryOperators = {
   [ts.SyntaxKind.PlusToken]: '+',
@@ -29,6 +30,15 @@ const binaryOperators = {
 export interface Typed {
   expr: Expr;
   sort: Sort;
+  /** What is known of a reference. Without it, the reference can only be compared. */
+  object?: ObjectType;
+}
+/** A reference to an instance of a class or to an array of numbers. Only methods have them. */
+export interface ObjectType {
+  type?: ClassRef;
+  array?: true;
+  /** How the object is reached from a parameter at entry, such as `this.center`. */
+  path?: string;
 }
 
 type Numeric = 'number' | 'float64' | 'float32';
@@ -89,6 +99,7 @@ export function scalar(
   if (ts.isPrefixUnaryExpression(node)) {
     const { sort, expr: operand } = expression(node.operand);
     const op = ts.tokenToString(node.operator);
+    if (sort === 'object') fail(node, references);
     if (op === '~') {
       if (!numeric(sort)) fail(node, wordOperands);
       return word({ loc, kind: 'unary', op, operand }, float64 && !mixed);
@@ -117,12 +128,14 @@ export function scalar(
     const a = expression(node.whenTrue),
       b = expression(node.whenFalse);
     const sort = common(a.sort, b.sort, node, fail);
+    if (sort === 'object') fail(node, references);
     const yes = convert(a, sort, node.whenTrue, fail),
       other = convert(b, sort, node.whenFalse, fail);
     return { sort, expr: { loc, kind: 'conditional', test, yes, else: other } };
   }
 }
 
+const references = 'Objects support only === and !==';
 const wordOperators = ['&', '|', '^', '<<', '>>', '>>>'];
 const wordOperands = 'Bitwise operators require number operands. BigInt operands are unsupported';
 /** The result of a 32-bit operator, which is an integer. Without mixed arithmetic every number is binary64. */
@@ -159,6 +172,7 @@ export function compoundOperator(kind: ts.SyntaxKind): string | undefined {
 export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
   if (value.sort === 'string') return value.expr;
   if (value.sort === 'boolean') fail(node, 'Boolean to string conversion is unsupported');
+  if (value.sort === 'object') fail(node, references);
   const { loc } = value.expr;
   const operand: Expr =
     value.sort === 'number' || value.sort === 'bigint'
@@ -197,6 +211,7 @@ export function binary(
     return { sort: 'string', expr: { loc, kind: 'binary', op, left, right: toText(b, rightNode, fail) } };
   }
   let sort = common(a.sort, b.sort, node, fail);
+  if (sort === 'object' && op !== '===' && op !== '!==') fail(node, references);
   if (sort === 'string' && !['+', '===', '!==', '<', '<=', '>', '>='].includes(op))
     fail(node, `Unsupported string operator ${op}`);
   if (op === '||' && (sort === 'float64' || sort === 'float32')) {

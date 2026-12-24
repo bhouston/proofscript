@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import type { MethodFields } from './field-access.js';
 import {
@@ -20,6 +20,7 @@ import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
 import { annotate } from './jsdoc.js';
+import { MethodSources } from './method-source.js';
 import { contractClass, hasContractTag } from './methods.js';
 import { confusedLimit, limitName } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
@@ -123,23 +124,30 @@ type Packs = ReturnType<typeof selectPacks>;
 function rewriteProgram(
   inputs: { files: string[]; ambient: string[]; proposed?: string; native: ReadonlyMap<string, Parsed> },
   options: ts.CompilerOptions,
-  { projectPacks, definitions }: Packs,
+  packs: Packs,
   config: Options,
   { classes, proposal, trackFields, keepOriginals }: LoadRequest,
 ) {
   const { native } = inputs;
+  const { projectPacks, definitions } = packs;
   const float64 = numericMode(config) === 'float64';
   // Types described by a pack, which an isolated projection must not confuse
   // with a type of the same name in the checked file.
   let packNames: Set<string> | undefined;
+  let packFiles: Map<string, ts.SourceFile> | undefined;
+  const readPacks = () =>
+    (packFiles ??= new Map(
+      definitions.map((path) => [
+        path,
+        ts.createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022, true),
+      ]),
+    ));
   const packTypes = () =>
     (packNames ??= new Set(
-      definitions.flatMap((path) =>
-        ts
-          .createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022)
-          .statements.flatMap((s) =>
-            'name' in s && ts.isIdentifier(s.name as ts.Node) ? [(s.name as ts.Identifier).text] : [],
-          ),
+      [...readPacks().values()].flatMap((pack) =>
+        pack.statements.flatMap((s) =>
+          'name' in s && ts.isIdentifier(s.name as ts.Node) ? [(s.name as ts.Identifier).text] : [],
+        ),
       ),
     ));
   const host = ts.createCompilerHost(options, true);
@@ -156,6 +164,17 @@ function rewriteProgram(
     if (!libraryFiles.has(path)) libraryFiles.set(path, read(path, ts.ScriptTarget.ES2022));
     return libraryFiles.get(path);
   };
+  let libs: Libraries | undefined;
+  const methodSources = new MethodSources(
+    options,
+    host,
+    (path) =>
+      dirname(path) === resolve(host.getDefaultLibLocation!())
+        ? readLibrary(basename(path))
+        : read(path, ts.ScriptTarget.ES2022),
+    // The diagnostics come from the load of the whole program.
+    () => (libs ??= loadContracts(readPacks(), packs).libs),
+  );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
   const originals = new Map<string, string>();
@@ -206,6 +225,7 @@ function rewriteProgram(
         packTypes(),
         false,
         classes?.distrusted.get(path) ?? (untrusted && new Set(untrusted.keys())),
+        methodSources,
       );
       if (untrusted?.size) {
         const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));

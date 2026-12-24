@@ -274,11 +274,10 @@ export class Reader {
 }`,
     {},
   );
-  expect(report.verified).toEqual(['b']);
+  expect(report.verified).toEqual(['b', 'Reader.size']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Unsupported array method indexOf. Expected every, some, findIndex, map, filter or reduce',
     'Expected the name of a float64[] array',
-    'Unsupported isolated method parameter type',
   ]);
 });
 

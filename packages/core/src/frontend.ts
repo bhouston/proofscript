@@ -16,6 +16,7 @@ import {
   executable,
   Lowering,
   marker,
+  postcondition,
   parameterName,
   type Environment,
   type Mode,
@@ -102,7 +103,9 @@ function complete(loc: Location): Stmt {
 }
 
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
-  const { checker, constants, functions, mixed, float64, ghosts, records } = lowering;
+  const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
+  const own = methods?.expression(lowering, node, scope, mode);
+  if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
   if (named) return lowering.expression(named.initializer!, new Map(), mode);
@@ -130,7 +133,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const type = checker.getTypeAtLocation(node.left);
     if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || checker.getNonNullableType(type) !== type)
       fail(node, 'Nullish coalescing needs a left operand whose type excludes null and undefined');
-    return lowering.expression(node.left, scope, mode);
+    const value = lowering.expression(node.left, scope, mode);
+    // The declared type of a field can admit null where the checker has narrowed it away.
+    if (value.sort === 'object') fail(node, 'Nullish coalescing of objects is unsupported');
+    return value;
   }
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
     const nil = (side: ts.Expression) => side.kind === ts.SyntaxKind.NullKeyword;
@@ -194,7 +200,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
     if (isCollection(sort))
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
-    return { sort, expr: { loc, kind: 'var', name } };
+    return { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) };
   }
   const accessed =
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !node.questionDotToken
@@ -294,7 +300,9 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
 }
 
 function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
-  const { checker, returnsVoid, tails } = lowering;
+  const { checker, returnsVoid, tails, methods } = lowering;
+  const own = methods?.statement(lowering, node, scope);
+  if (own) return own;
   const loc = location(node);
   if (ts.isWhileStatement(node)) return [loop(lowering, node, scope, condition(lowering, node.expression, scope))];
   if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
@@ -358,10 +366,10 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);
 }
 
-function lowerBody(signature: Signature, environment: Environment) {
+export function lowerBody(signature: Signature, environment: Environment) {
   checkArrayReads(signature.declaration, environment.checker, environment.functions);
   const lowering = new Lowering(signature, environment, expression, statement);
-  const { checker, declaration, fn, objects, returnsVoid, fieldsRead } = lowering;
+  const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters) lowering.introduce(parameterName(parameter, true), params);
   lowering.refine(fn.params);
@@ -430,10 +438,27 @@ function lowerBody(signature: Signature, environment: Environment) {
   }
   let inPrologue = true;
   for (const node of implementation.statements) {
+    if (inPrologue && methods && ts.isVariableStatement(node)) {
+      const { initializer } = node.declarationList.declarations[0]!;
+      if (initializer && ts.isCallExpression(initializer) && marker(checker, initializer) === 'snapshot') {
+        // Only postconditions use snapshots, and a call runs the body without them.
+        if (fn.expanded) continue;
+        for (const stmt of variables(lowering, node.declarationList, params, true)) {
+          fn.body.push(stmt);
+          if (stmt.kind === 'const') locals.set('#' + stmt.name, 'boolean');
+        }
+        continue;
+      }
+    }
     if (inPrologue && ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
       const kind = marker(checker, call);
       if (kind === 'requires' || kind === 'ensures' || kind === 'decreases') {
+        // A JSDoc or .rts clause.
+        const generated = call.expression.getText().startsWith('__rattlescript_');
+        if (methods && !generated) fail(call, 'Write the contract of a method as JSDoc tags');
+        // A call of the method runs its body, so nothing relies on its guarantees.
+        if (fn.expanded && kind !== 'requires') continue;
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
         const arg = call.arguments[0]!;
         if (kind === 'requires') {
@@ -443,7 +468,7 @@ function lowerBody(signature: Signature, environment: Environment) {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
           fn.decreases = measure(lowering, arg, params);
         } else {
-          if (returnsVoid && !fn.lemma) fail(call, 'Void functions have no result for ensures');
+          if (returnsVoid && !fn.lemma && !methods) fail(call, 'Void functions have no result for ensures');
           if (
             !ts.isArrowFunction(arg) ||
             arg.parameters.length !== 1 ||
@@ -454,8 +479,7 @@ function lowerBody(signature: Signature, environment: Environment) {
             fail(arg, 'Expected a synchronous one-parameter arrow with an expression body');
           }
           const param = arg.parameters[0]!;
-          // A JSDoc or .rts clause declares its result out of sight, so it must not hide a parameter.
-          const generated = call.expression.getText().startsWith('__rattlescript_');
+          // A generated clause declares its result out of sight, so it must not hide a parameter.
           if (generated && params.has('#' + parameterName(param).text)) fail(param, 'Result cannot shadow a parameter');
           const inner = new Map(params);
           const result = lowering.introduce(parameterName(param), inner);
@@ -463,7 +487,9 @@ function lowerBody(signature: Signature, environment: Environment) {
           const resultType = checker.getTypeAtLocation(param);
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
+          // The sort of a method comes from its @returns type.
           if (
+            !methods &&
             !fn.lemma &&
             !fn.fields &&
             !fn.arrayResult &&
@@ -471,12 +497,13 @@ function lowerBody(signature: Signature, environment: Environment) {
             primitive(resultType, param) !== (numeric(fn.sort) ? 'number' : fn.sort)
           )
             fail(param, 'Result type does not match function return type');
+          if (methods?.result) methods.known.set(result, methods.result);
           fn.ensures.push({
             result,
             expr: lowering.expected(
               arg.body,
-              fn.lemma || fn.fields ? inner : inner.set(result, fn.arrayResult ?? fn.sort),
-              contract,
+              fn.fields || returnsVoid ? inner : inner.set(result, fn.arrayResult ?? fn.sort),
+              methods ? postcondition : contract,
               'boolean',
             ),
           });

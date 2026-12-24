@@ -65,7 +65,7 @@ interface Fn {
 
 **Distinct references.** If `a !== b` holds on a path, a read there skips writes that go through the other reference. This comes from `@requires`, `if`, `?:`, `&&` and `||`. It is only a simplification, but the solver needs it: see [the measurements](#measurements).
 
-**`old`.** `old(e)` evaluates `e` with every field read from the entry maps. Parameters cannot be reassigned, so they need no old value. `old(this.f).g` is the current `g` of the object that `f` held at entry, and `old(this.f.g)` is its `g` at entry. A `@snapshot` is a constant at the start of the body.
+**`old`.** `old(e)` evaluates `e` with every field read from the entry maps. A parameter in a postcondition always has its value at entry. `old(this.f).g` is the current `g` of the object that `f` held at entry, and `old(this.f.g)` is its `g` at entry. A `@snapshot` is a constant at the start of the body.
 
 **Entry facts.** For each entry value that is read, the engine assumes what the declared type says: a non-nullable reference is not `null`, and a refined number is in its domain. It assumes this only for entry values, never for values the method wrote.
 
@@ -75,11 +75,17 @@ interface Fn {
 
 ## How the frontend finds methods and types
 
-[Methods](../../packages/core/src/methods.ts) stays the only source for classes, fields, accessors, overrides and call targets. It already refuses what would make a field or a call unpredictable. The direct path uses it as it is. The TypeScript checker cannot replace it yet: the annotated Three.js files do not type-check, and names such as `float64` do not resolve in them.
+[Methods](../../packages/core/src/methods.ts) stays the only source for classes, fields, accessors, overrides and call targets. It already refuses what would make a field or a call unpredictable. The direct path uses it as it is. The TypeScript checker cannot replace it: a method is lowered before the program of the run exists, and the annotated Three.js files do not type-check.
 
-Methods have their own small lowering in [method-lowering.ts](../../packages/core/src/method-lowering.ts), over the shared arithmetic in `scalar.ts`. The end state is `lowerBody` in `frontend.ts`, with the `lower-*` modules it calls and a scope that knows `this`. Then loops, arrays, strings and `Math` work in methods because they work in functions. A second full lowering must not remain.
+Methods and functions share `lowerBody` in `frontend.ts`, with the `lower-*` modules it calls. [method-lowering.ts](../../packages/core/src/method-lowering.ts) describes the method to it, with `this` as the first parameter, and gives it an `ObjectForms`: the lowering of `this`, `null`, fields, array elements, assignments to them, references and method calls. `lowerBody` tries these forms first. Everything else, such as arithmetic, locals, `Math` and strings, is lowered as in a function.
 
-Contracts are parsed at their own offset in the file, so each clause has its true position without a position map.
+`lowerBody` needs symbols, for example to tell a local from a global. [method-source.ts](../../packages/core/src/method-source.ts) makes a program for one file. Its text is the original with each contract inserted into the body of its method as calls, as `jsdoc.ts` does for functions, and a position map leads back to the original. Imports other than `@rattlescript/core` do not resolve, and type errors are not reported. So no rule relies on a type:
+
+- The sorts of fields, parameters and results come from their annotations, and a type of the checker that is `any` has no sort.
+- A class, a field or a call target comes only from `Methods`. A name that is not a known class is not the type of an object, because it could stand for a number.
+- Conversions between sorts, the domains of numeric types and a path without a `return` are checked by the lowering and the engine.
+
+A method that uses no object at all is an ordinary function without `this`, so loops, sequences, `Map` and `Set` work there. In a method that uses objects they need engine support, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 
 ## Calls, invariants and permissions
 
@@ -109,7 +115,7 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: class invariants, permissions, `new`, accessors, strings, nullable parameters and results, calls in a conditional operand, `switch`, chained assignment, module-level scratch objects, optional parameters, trigonometry, `Math.sqrt` outside contracts, because its pack gives it a precondition, rounding, and helpers such as `clamp`. It rejects every loop. One field name with two declared types in one method is rejected too.
+Direct lowering also rejects these, which the rewriters support in some form: class invariants, permissions, `new`, accessors, string fields, nullable parameters and results, calls in a conditional operand, `switch`, chained assignment, module-level constants and scratch objects, parameters with a default, and helpers such as `clamp`. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and every loop, array literal, sequence and collection in a method that uses objects. One field name with two declared types in one method is rejected too.
 
 Array elements are fields named by a literal index, which needs a length in `@requires`, as today. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 
@@ -194,6 +200,6 @@ While both paths exist, `lowerMethod` either lowers a method completely or throw
 | References of unrelated classes        | **May alias**, as in the current path. Assuming otherwise needs a closed class hierarchy                                               |
 | One field name with two declared types | **Rejected** at first. If real code needs it, use the weaker type and assume the stronger one per read                                 |
 | Calls                                  | **Expand bodies**, as in the current path. Contracts need a new clause for what a method leaves alone                                  |
-| Where methods are lowered              | **`lowerBody`**. `method-lowering.ts` stays only until that works                                                                      |
+| Where methods are lowered              | **`lowerBody`**, with the forms that use objects in `method-lowering.ts`                                                               |
 | False aliases in counterexamples       | **Print only the true ones.** It changes output, so it is a separate change after the migration, and the current text stays until then |
 | `@snapshot` and `old`                  | **Keep both.** Snapshots also avoid evaluating a long expression once per clause                                                       |

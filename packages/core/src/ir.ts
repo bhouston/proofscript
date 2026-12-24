@@ -2,7 +2,7 @@ import type { ExternalMethod } from './external.js';
 import type { Range, ReadMethod } from './library.js';
 // 'number' is the original exact safe-integer sort. Float32 values
 // are represented by binary64 terms constrained to the binary32 subset.
-// 'object' is a reference or null. Only the method prototype in method-lowering.ts produces it.
+// 'object' is a reference or null. Only method-lowering.ts produces it.
 export type Sort = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string' | 'object';
 export type StringMethod =
   | 'length'

@@ -40,7 +40,9 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     scalarOnly(!!outer && !isArray(outer) && !isCollection(outer));
     const name = lowering.introduce(d.name, scope, true);
     const symbol = checker.getSymbolAtLocation(d.name);
-    if (symbol && mutated.has(symbol)) {
+    // An element of an array on the heap is a field.
+    const reference = !ghost && lowering.methods?.refers(lowering, d.initializer, scope, executable);
+    if (symbol && mutated.has(symbol) && !reference) {
       scalarOnly(false);
       return mutableLocal(lowering, d, name, scope);
     }
@@ -76,6 +78,11 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       const binding = checker.getSymbolAtLocation(d.name);
       if (!binding) fail(d, 'Unbound ghost local');
       ghosts.add(binding);
+    }
+    if (sort === 'object') {
+      if (!initial.object) return fail(d, 'Expected an object of a known class');
+      const path = flags === ts.NodeFlags.Const ? initial.object.path : undefined;
+      lowering.methods!.known.set(name, { ...initial.object, path });
     }
     scope.set(name, sort);
     return lowering.write(
@@ -119,6 +126,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
   const name = lowering.irName(left);
   const sort = scope.get(name);
   if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
+  if (sort === 'object') fail(left, 'Expected a let local');
   if (isCollection(sort)) fail(left, 'A Map or Set cannot be reassigned. Use its update methods');
   if (
     !sort ||

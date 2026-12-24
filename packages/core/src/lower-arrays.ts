@@ -25,7 +25,8 @@ export function aliasing(operation: string) {
 }
 
 function arrayOf(sort: Sort, node: ts.Node): ArraySort {
-  if (sort === 'boolean' || sort === 'string') return fail(node, 'Array elements must be bigint or numeric');
+  if (sort === 'boolean' || sort === 'string' || sort === 'object')
+    return fail(node, 'Array elements must be bigint or numeric');
   return (sort + '[]') as ArraySort;
 }
 
