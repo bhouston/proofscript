@@ -213,7 +213,7 @@ The same comparison on all contract methods of 18 files in `src/math`, with one 
 
 1. **This design**, with the decisions below.
 2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** The engine has the 32-bit operators, and direct lowering checks methods that use masks, also in a class with invariants.
-3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** Needs array elements with a symbolic index. Do `uintRange` and the reductions before anything that stores.
+3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** `uintRange` is a condition that `lower-calls.ts` lowers, and as a precondition it makes a parameter an integer. `someAtLeast` and `noNaN` lower to quantifiers over the indices. `firstMinimum` and `firstMaximum` lower to a fold, for which the engine keeps the sequence of intermediate values. The other layouts store to array elements with a symbolic index or read them through fields.
 4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: fresh objects, scratch objects, permissions, strings and nullable parameters.
 
 While both paths exist, `lowerMethod` either lowers a method completely or throws `Unsupported`, and only then does a rewriter get the method. `pnpm check:three` compares the verdicts on the Three.js files with a baseline.

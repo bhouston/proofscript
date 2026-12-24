@@ -15,6 +15,7 @@ const markers = new Set(['requires', 'ensures', 'decreases']);
 /** In the order of their calls in the body. */
 const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
 const quantifiers = ['forall', 'exists'];
+const operations = [...quantifiers, 'uintRange', 'noNaN', 'someAtLeast', 'firstMinimum', 'firstMaximum'];
 const prefix = '__rattlescript_js_';
 /** The method that {@link methodContracts} adds to the end of a class for its invariants. */
 export const invariantMethod = prefix + 'invariants';
@@ -27,7 +28,7 @@ interface Contracted {
 }
 /** The names that inserted contract calls use. A module's own `forall` or `exists` wins. */
 export const contractImports = (bound: (name: string) => boolean) =>
-  [...[...markers].map((name) => name + ' as ' + prefix + name), ...quantifiers.filter((name) => !bound(name))].join(
+  [...[...markers].map((name) => name + ' as ' + prefix + name), ...operations.filter((name) => !bound(name))].join(
     ', ',
   );
 
@@ -288,7 +289,8 @@ export function annotate(
   float64 = false,
   usage?: MethodFields,
   packTypes?: ReadonlySet<string>,
-  // A projection drops a module's own forall, which must not become the quantifier.
+  // A projection drops a module's own forall, which must not become the quantifier. `ownFunction` has rejected
+  // a contract that calls the module's own version of the others, and code cannot call the contract function.
   projected = false,
   // Declarations that an isolated projection leaves out, because a comment hides a type error.
   untrusted?: ReadonlySet<string>,
@@ -423,7 +425,9 @@ export function annotate(
   const text =
     inserted.text +
     '\nimport { ' +
-    contractImports((name) => projected || source.statements.some((s) => declaredNames(s).has(name))) +
+    contractImports(
+      (name) => (projected && quantifiers.includes(name)) || source.statements.some((s) => declaredNames(s).has(name)),
+    ) +
     " } from '@rattlescript/core';\n";
   let generated: ts.SourceFile | undefined;
   return {

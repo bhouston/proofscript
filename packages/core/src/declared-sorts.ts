@@ -117,6 +117,14 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
   return policy.defaultSort;
 }
 
+/** The element type of `T[]` or `Array<T>`. */
+export function arrayElement(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode | undefined {
+  if (ts.isArrayTypeNode(type)) return type.elementType;
+  if (!ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array') return;
+  const binding = checker.getSymbolAtLocation(type.typeName)?.declarations?.[0];
+  return binding?.getSourceFile().hasNoDefaultLib ? type.typeArguments?.[0] : undefined;
+}
+
 // `plain` also admits a type without readonly, for a local that the body can
 // change or a parameter that checkArrayReads limits to reads.
 export function arraySort(
@@ -132,8 +140,8 @@ export function arraySort(
       : plain
         ? annotation
         : undefined);
-  if (array && ts.isArrayTypeNode(array)) {
-    const element = array.elementType;
+  const element = array && arrayElement(array, checker);
+  if (element) {
     if (element.kind === ts.SyntaxKind.BigIntKeyword) return 'bigint[]';
     if (plain !== 'local' && element.kind === ts.SyntaxKind.StringKeyword) return 'string[]';
     if (plain !== 'local' && element.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean[]';

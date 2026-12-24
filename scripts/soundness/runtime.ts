@@ -1,6 +1,7 @@
 // Run-time meaning of the contract helpers. The replayed modules import this
 // file in place of @rattlescript/core.
 export { withinAbsolute, withinRelative, withinUlps, withinMidpoint } from '../../packages/core/src/error-budget.js';
+export { firstMaximum, firstMinimum, noNaN, someAtLeast, uintRange } from '../../packages/core/src/annotations.js';
 
 export const state = { active: false, ticks: 0 };
 /** A promise of the checker that did not hold while the code ran. */
@@ -40,8 +41,6 @@ export function forall(lower: number, upper: number, test: (i: number) => boolea
 export const exists = (lower: number, upper: number, test: (i: number) => boolean) =>
   !forall(lower, upper, (i) => !test(i));
 export const implies = (condition: boolean, consequence: boolean) => !condition || consequence;
-export const uintRange = (n: number, max: number) => Number.isInteger(n) && n >= 0 && n <= max;
-export const noNaN = (xs: number[]) => !xs.some(Number.isNaN);
 const unsigned = (bits: number) => ({ MIN_VALUE: 0, MAX_VALUE: 2 ** bits - 1 });
 const signed = (bits: number) => ({ MIN_VALUE: -(2 ** (bits - 1)), MAX_VALUE: 2 ** (bits - 1) - 1 });
 export const Uint8 = unsigned(8);

@@ -45,7 +45,7 @@ const source = `
   export function plain(x) { return x; }
 `;
 
-test('isolated functions accept readonly arrays unless float64 mode is explicit', async () => {
+test('isolated functions accept readonly arrays', async () => {
   const file = fixture(source);
   const report = await verifyWithAssumptions([file], { isolated: true });
   expect(report.verified).toEqual(['scaled', 'total', 'halves', 'plain']);
@@ -61,10 +61,14 @@ test('isolated functions accept readonly arrays unless float64 mode is explicit'
   ]);
 
   const explicit = await verify([file], { isolated: true, numericMode: 'float64' });
-  expect(explicit.verified).toEqual(['plain']);
-  expect(explicit.diagnostics.map((d) => d.message)).toEqual(
-    Array(4).fill('Array parameters are unsupported in float64 mode'),
+  expect(explicit).toEqual({ verified: report.verified, diagnostics: report.diagnostics });
+  // Outside isolated mode, explicit float64 mode has no integers for an index.
+  const plain = fixture(
+    '/** @param {readonly number[]} xs\n * @ensures result\n */\nexport function f(xs) { return true; }',
   );
+  expect((await verify([plain], { numericMode: 'float64' })).diagnostics).toMatchObject([
+    { message: 'Array parameters are unsupported in float64 mode' },
+  ]);
 });
 
 test('isolated array functions agree with Node on binary64 results', async () => {

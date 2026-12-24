@@ -353,6 +353,7 @@ class Execution {
   private arrays = new Map<string, ArrayValue>();
   // Array parameters and the concrete-index reads of them, for counterexamples.
   private inputs = new Map<ArrayValue, string>();
+  private prefixes = new Map<ArrayValue, Map<string, ArrayValue>>();
   private reads: { array: ArrayValue; index: Arith; path: Bool }[] = [];
   // One immutable sequence per receiver. Range projection stays inside
   // quantifiers and keeps two reads at equal offsets consistent.
@@ -656,6 +657,31 @@ class Execution {
     return result;
   }
 
+  // The sequence of all intermediate values of a fold is a function of the array and the fold. Each use
+  // defines its own entry, and the first one, so an induction over the count proves a loop that folds.
+  private prefix(e: Extract<Expr, { kind: 'reduce' }>, upper: Expr, env: Env, path: Bool): Term {
+    const array = this.array(e.name, env)!;
+    const count = this.expr(upper, env, path) as IntegerTerm;
+    const known = this.prefixes.get(array) ?? new Map<string, ArrayValue>();
+    this.prefixes.set(array, known);
+    const fold = JSON.stringify([e.init, e.body], (k, v) =>
+      k === 'loc' ? undefined : typeof v === 'number' ? String(v) : v,
+    );
+    const values = known.get(fold) ?? freshArray(this.ctx, 'float64[]', 'fold' + this.fresh++, array.length);
+    known.set(fold, values);
+    const at = (i: Arith) => values.read(i) as fp.FloatTerm;
+    const last = count.z.sub(1);
+    const scope = new Map(env).set(e.acc, at(last)).set(e.element, array.read(last));
+    const step = this.expr(e.body, scope, path) as fp.FloatTerm;
+    const inside = count.z.ge(1).and(count.z.le(array.length));
+    this.queries.push({
+      assume: at(this.ctx.Int.val(0))
+        .z.eq((this.expr(e.init, env, path) as fp.FloatTerm).z)
+        .and(inside.implies(at(count.z).z.eq(step.z))),
+    });
+    return at(count.z);
+  }
+
   private isArrayExpr(e: Expr) {
     return (
       e.kind === 'array' ||
@@ -923,10 +949,13 @@ class Execution {
           };
         }
         if (e.target === 'float32') {
+          const whole = source.sort === 'float64' ? source.integer : source;
+          // Every integer of this magnitude is a binary32 value.
+          const small = whole?.z.ge(-(2 ** 24)).and(whole.z.le(2 ** 24));
           this.queries.push({
             loc,
             message: 'Conversion to float32 loses precision. Use Math.fround',
-            formula: path.and(value.neq(fp.fround(value))),
+            formula: (small ? path.and(small.not()) : path).and(value.neq(fp.fround(value))),
           });
         }
         // Conversion preserves the JS value. Retain the original term so
@@ -1459,7 +1488,7 @@ class Execution {
         return { sort: 'number', z: found };
       }
       case 'reduce':
-        return this.reduce(e, env, path);
+        return e.upper ? this.prefix(e, e.upper, env, path) : this.reduce(e, env, path);
       case 'array':
       case 'elements':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
@@ -1919,7 +1948,12 @@ class Execution {
       throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
     // Measured functions keep their induction boundary.
     const inline =
-      !fn.expanded && this.options.inlineCalls && this.callDepth === 1 && !fn.decreases && !fn.lemma && !fn.trusted;
+      call &&
+      !fn.expanded &&
+      (fn.inline || (this.options.inlineCalls && this.callDepth === 1)) &&
+      !fn.decreases &&
+      !fn.lemma &&
+      !fn.trusted;
     const summary = call && !fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline;
     if (fn.decreases && (previous || !summary)) {
       const rank = this.expr(fn.decreases, env, path);

@@ -68,7 +68,7 @@ export function loop(
     if (!candidate) fail(node, 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)');
     if (!invariants.length) {
       inferred.invariant = candidate.bounds;
-      candidates = guess(candidate.index, candidate.sort, candidate.limit, scope, body, fn);
+      candidates = guess(candidate.index, candidate.sort, candidate.limit, scope, body, fn, 'down' in candidate);
     }
     if (!invariants.length || counter) invariants.push(candidate.invariant);
     if (!decreases) {

@@ -249,6 +249,30 @@ export class C {
   expect((await check(files('true', 'result >= 6'), options)).messages).toContain('Postcondition failed');
 });
 
+test('reports a failure inside a getter at the getter', async () => {
+  const file = {
+    'c.js': `export class Part {
+  constructor() { this.n = 0; }
+  /** @returns {number} */
+  get twice() { return this.n * 2; }
+}
+export class C {
+  constructor() {
+    /** @type {Part|null} */
+    this.part = null;
+  }
+  /** @returns {number}
+   * @ensures Object.is(result, this.part.n * 2)
+   */
+  read() { return this.part.twice; }
+}
+`,
+  };
+  const { verified, messages } = await check(file, { isolated: true });
+  expect(verified).toEqual([]);
+  expect(messages).toContain('The object can be null');
+});
+
 test('multiplication and division by one keep NaN and the sign of zero', async () => {
   const get = (value: string) => `/** @ensures Object.is(result, this.n) */\nget(): number { return ${value}; }`;
   for (const value of ['this.n * 1', '1 * this.n', 'this.n / 1'])
