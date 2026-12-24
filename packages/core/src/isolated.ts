@@ -454,7 +454,7 @@ function project(
       const kind =
         !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
       const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
-      const result = lowerMethod(source, name, methodSources, direct, method && usage);
+      const result = lowerMethod(source, name, methodSources, direct, method && usage, !float64);
       const read = new Set([source, ...direct.sources()]);
       for (const file of read) checkNumericBindings(file.fileName, file.text, read, packTypes);
       return result;
@@ -586,7 +586,7 @@ function project(
           if (statement.name.text.includes('$') || ts.getJSDocTags(method).some((t) => t.tagName.text === 'numeric'))
             throw new Error('Expected a plain accessor without a numeric mode override');
           const only = sequences(tags);
-          const direct = (float64 || only) && lowerDirectly(statement.name, method, only);
+          const direct = lowerDirectly(statement.name, method, only);
           if (direct) {
             lowered.push(direct);
             continue;
@@ -641,7 +641,7 @@ function project(
         if (views && !float64) throw new Error('Float64Array contracts require float64 mode');
         if (views && permissions.preserves) throw new Error('Float64Array contracts do not support @preserves');
         const only = views || sequences(clauses);
-        const direct = (float64 || only) && lowerDirectly(statement.name, method, only);
+        const direct = lowerDirectly(statement.name, method, only);
         if (direct) {
           if (clauses.some((tag) => /\bstridedFloat64\s*\(/.test(String(tag.comment))))
             permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
@@ -654,14 +654,7 @@ function project(
         const parts = methodSource(method, statement.name.text, clauses, error, methods, summary);
         if (Array.isArray(parts) && Object.keys(permissions).length)
           checkPermissions(summary, statement.name.text + '$' + method.name.getText(), permissions);
-        if (!Array.isArray(parts)) {
-          // The rewriters have no assignment such as `this.mask |= bit`. These operators accept every number,
-          // so only here does a check of safe integers read a plain number as any number.
-          const words = !float64 && lowerDirectly(statement.name, method);
-          if (!words || !words.words) return parts;
-          lowered.push(words);
-          continue;
-        }
+        if (!Array.isArray(parts)) return parts;
         pieces.push(...parts);
       } catch (err) {
         if (err instanceof Unsupported) return { ...location(err.node), message: err.message };

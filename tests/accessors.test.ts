@@ -558,7 +558,7 @@ test('NaN and signed zeros keep binary64 comparison semantics', async () => {
 });
 
 // Only the rewriters check a class in the safe-integer mode.
-test('a setter in the safe-integer mode writes a field once', async () => {
+test('a setter in the safe-integer mode', async () => {
   const path = join(dir, 'integer.js');
   const run = (body: string, claim: string) => {
     writeFileSync(
@@ -572,9 +572,8 @@ test('a setter in the safe-integer mode writes a field once', async () => {
   expect((await run('--this.version;', 'this.version === old(this.version)')).diagnostics[0]?.message).toBe(
     'Postcondition failed',
   );
-  expect((await run('this.n = v;', 'true')).diagnostics[0]?.message).toMatch(
-    /^Expected at most one write to this\.n in/,
-  );
+  expect((await run('this.n = 1;', 'this.n === 1')).diagnostics).toEqual([]);
+  expect((await run('this.n = 1;', 'this.n === v')).diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test.each([

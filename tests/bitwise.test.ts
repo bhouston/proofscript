@@ -74,9 +74,6 @@ test('a mask can be any number in a check of safe integers', async () => {
   expect((await check(fixture.replace('|=', '^='), 'safe-integer')).diagnostics[0]?.message).toBe(
     'Postcondition failed',
   );
-  // Other methods stay with the rewriters.
-  const count = 'class Count {\n  /** @ensures this.n === 1 */\n  set() { this.n = 1; }\n}';
-  expect((await check(count, 'safe-integer')).diagnostics[0]?.message).toBe('Expected a final method return');
 });
 
 test('a mask in a class with an invariant', async () => {

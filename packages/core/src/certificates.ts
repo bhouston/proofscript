@@ -134,6 +134,13 @@ function translate<T>(formulas: Bool[], finish: (branches: Cases, spend: () => v
       choices.set(e.id(), e);
       return new Map([[e.id(), 1n]]);
     }
+    if (op === Op.Z3_OP_SELECT) {
+      // A field of an object holds the last value stored for the same object, or else any integer.
+      const [heap, object] = e.children() as [Expr, Expr];
+      if (heap.ctx.isApp(heap) && heap.decl().kind() === Op.Z3_OP_STORE && heap.arg(1).id() === object.id())
+        return linear(heap.arg(2), depth + 1);
+      return new Map([[e.id(), 1n]]);
+    }
     if (op === Op.Z3_OP_UMINUS) return combine(new Map(), linear(e.arg(0), depth + 1), 1n, -1n);
     if (e.numArgs() !== 2) throw new Uncertified();
     const a = linear(e.arg(0), depth + 1),
@@ -161,7 +168,8 @@ function translate<T>(formulas: Bool[], finish: (branches: Cases, spend: () => v
       }
       return result;
     }
-    if (e.numArgs() !== 2) throw new Uncertified();
+    // Whether two references are equal adds no row. A formula that is false without this fact is false with it.
+    if (e.numArgs() !== 2 || !e.ctx.isInt(e.arg(0))) return [[]];
     return compare(linear(e.arg(0), 0), linear(e.arg(1), 0), op, neg);
   }
   try {

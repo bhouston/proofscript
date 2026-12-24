@@ -4,7 +4,14 @@
 import ts from 'typescript';
 import { returnType } from './accessors.js';
 import { componentSwitch } from './component-switch.js';
-import { arraySort, declared as declaredSort, numericDefaults, parameterSort, primitive } from './declared-sorts.js';
+import {
+  arraySort,
+  declared as declaredSort,
+  numericDefaults,
+  parameterSort,
+  primitive,
+  type Policy,
+} from './declared-sorts.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 import { lowerBody } from './frontend.js';
@@ -41,7 +48,7 @@ import { nullableDomain, type NullableDomain } from './null-guard.js';
 import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
-import { binary, compoundOperator, type ObjectType, type Typed, wordOperators } from './scalar.js';
+import { binary, compoundOperator, type ObjectType, type Typed } from './scalar.js';
 import { stringDefault } from './string-tokens.js';
 import { fail, location } from './unsupported.js';
 import { validLoopCount, validMatrixIndex } from './verified-es.js';
@@ -56,7 +63,6 @@ type Declared = ObjectType & {
   class?: string;
 };
 
-const number: Declared = { sort: 'float64' };
 const reference = ({ type, union, array, sequence, elements, view, field }: ObjectType): ObjectType => ({
   type,
   union,
@@ -72,10 +78,8 @@ export interface LoweredMethod {
   declaration: Member | ts.ConstructorDeclaration;
   functions: Fn[];
   returnsVoid: boolean;
-  /** Whether integer literals are integers, because a numeric type is in use. */
-  mixed: boolean;
-  /** Whether the method, its contract or a callee uses a 32-bit operator. */
-  words: boolean;
+  /** How the method reads numbers. Integer literals are integers if a numeric type is in use. */
+  policy: Policy;
 }
 
 /** Lower `Class.method` or `Class.constructor`. Throws if anything in the method or its callees is unsupported. */
@@ -85,21 +89,26 @@ export function lowerMethod(
   sources: MethodSources,
   methods = new Methods([source]),
   usage?: MethodFields,
+  /** Read a plain number as a safe integer. */
+  integers = false,
 ): LoweredMethod {
   // Whether the method uses a numeric type shows only while it is lowered.
   const found = { numeric: false, loop: false };
   let lowered: ReturnType<typeof lowerWith> | undefined;
   try {
-    lowered = lowerWith(source, name, false, sources, methods, found);
+    lowered = lowerWith(source, name, false, sources, methods, found, integers);
   } catch (e) {
     // A counter that starts at 0 is an integer only if numeric types are in use.
     if (!found.numeric && !found.loop) throw e;
     found.numeric = true;
   }
-  if (!lowered || found.numeric) lowered = lowerWith(source, name, true, sources, methods, found);
+  if (!lowered || found.numeric) lowered = lowerWith(source, name, true, sources, methods, found, integers);
   const { accesses, ...method } = lowered;
   if (usage) accesses.save(usage, method.functions[0]!.name);
-  return { ...method, mixed: found.numeric };
+  return {
+    ...method,
+    policy: { mixed: found.numeric, floating: !integers, defaultSort: integers ? 'number' : 'float64' },
+  };
 }
 
 /** A field that a body reads or writes, by the path from a parameter. The path is unknown for some locals. */
@@ -119,19 +128,12 @@ const notNumber = 'A nullable field is not a number: compare it with === null or
 type Stated = 'sequence' | 'capacity' | 'view' | 'integer' | 'flag' | 'owner';
 
 const isView = (type: ts.TypeNode | undefined) => type?.getText() === 'Float64Array';
-/** A type that says nothing about the value but that it is a number. */
-const isPlain = (declared?: Declared) => declared?.sort === 'float64' && !declared.refinement;
 
 const isAccess = (node: ts.Node): node is ts.AccessExpression =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
 const some = (node: ts.Node, test: (node: ts.Node) => boolean): boolean =>
   test(node) || !!ts.forEachChild(node, (child) => some(child, test));
-
-const isWord = (node: ts.Node) =>
-  ts.isBinaryExpression(node)
-    ? wordOperators.includes(compoundOperator(node.operatorToken.kind) ?? node.operatorToken.getText())
-    : ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.TildeToken;
 
 type Member = ts.MethodDeclaration | ts.AccessorDeclaration;
 /** A method or an accessor, or a constructor or a function with one return that a method calls. */
@@ -196,7 +198,12 @@ function lowerWith(
   sources: MethodSources,
   methods: Methods,
   found: { numeric: boolean; loop: boolean },
+  integers: boolean,
 ) {
+  const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
+  const number: Declared = { sort: plainSort };
+  /** A type that says nothing about the value but that it is a number. */
+  const isPlain = (declared?: Declared) => declared?.sort === plainSort && !declared.numeric && !declared.refinement;
   const accessed = new Map<Fn, Access[]>();
   const heap: HeapField[] = [];
   const lowered = new Map<
@@ -411,7 +418,8 @@ function lowerWith(
     // The placeholder of a callback that keeps every field but one. Each caller has the same requirement.
     const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
     const { declaration, checker, file } = code ?? withContract(sources, method);
-    const policy = numericDefaults(declaration, checker, true, mixed);
+    const defaults = numericDefaults(declaration, checker, !integers, mixed);
+    const policy = integers ? { ...defaults, defaultSort: plainSort } : defaults;
     const views = viewPaths(
       declaration.body!,
       checker,
@@ -820,17 +828,20 @@ function lowerWith(
       const holds = (side: Nullish) => test('&&', not(is(side, 0n)), not(is(side, 1n)));
       const number = (value: Typed | undefined, side: ts.Expression) =>
         value
-          ? convert(value, 'float64', side)
+          ? convert(value, plainSort, side)
           : fail(
               side,
               'Expected null or undefined in a comparison with the nullable object field in ' + node.getText(),
             );
-      const equal = () =>
-        test(
+      const equal = () => {
+        // Safe integers have two zeros, and only binary64 comparisons tell them apart.
+        if (same && integers) fail(node, 'Unsupported library method ObjectConstructor.is');
+        return test(
           same ? 'is' : '===',
           number(a ? a.value : lowering.expression(x, scope, mode), x),
           number(b ? b.value : lowering.expression(y, scope, mode), y),
         );
+      };
       let expr: Expr;
       if (!a || !b) expr = test('&&', holds((a ?? b)!), equal());
       else if (!a.domain || !b.domain) expr = test('===', a.kind, b.kind);
@@ -900,8 +911,8 @@ function lowerWith(
       if (globals.some((other) => other.name === name)) return value;
       const fields = [...scratch.fixedFields(found.root)].map(([key, text]): [string, Expr] => {
         const declared = use(value, key, node);
-        if (declared.sort !== 'float64' || declared.refinement) fail(node, 'Expected numbers in a @fixed object');
-        return [key, { kind: 'literal', value: Number(text), floating: true, loc }];
+        if (declared.sort !== plainSort || declared.refinement) fail(node, 'Expected numbers in a @fixed object');
+        return [key, { kind: 'literal', value: Number(text), floating: !integers, loc }];
       });
       globals.push({ name, fields });
       return value;
@@ -1065,7 +1076,7 @@ function lowerWith(
 
     /** An integer in the number mode of the method. */
     function integer(value: number, loc: Expr['loc']): Typed {
-      const floating = !policy.mixed;
+      const floating = !integers && !policy.mixed;
       return { sort: floating ? 'float64' : 'number', expr: { kind: 'literal', value, floating, loc } };
     }
 
@@ -1101,7 +1112,7 @@ function lowerWith(
         // `++` makes a number of a string, but `+=` joins it.
         if (!assignment && old.sort === 'string') fail(node, 'Expected a number');
         const operand = assignment ? lowering.expression(right, scope, {}) : integer(1, loc);
-        return binary(node, loc, op, left, old, right, operand, true, policy.mixed, fail);
+        return binary(node, loc, op, left, old, right, operand, !integers, policy.mixed, fail);
       };
       if (ts.isIdentifier(left)) {
         const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
@@ -1300,7 +1311,7 @@ function lowerWith(
             selector,
             clause.expression,
             label,
-            true,
+            !integers,
             policy.mixed,
             fail,
           );
@@ -1331,7 +1342,7 @@ function lowerWith(
         const key = placeholder.field;
         if (!key) return [];
         const { sort, refinement } = use(self, key, node);
-        if (sort !== 'float64' || refinement) fail(node, 'Expected a notification that writes a number');
+        if (sort !== plainSort || refinement) fail(node, 'Expected a notification that writes a number');
         accesses.push({ root: 'this', key, kind: 'write' });
         return [{ kind: 'write', object: self.expr, field: key, loc }];
       }
@@ -1444,7 +1455,6 @@ function lowerWith(
     declaration: root,
     functions: bodies.map(({ fn }) => fn),
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
-    words: all.some(({ copy }) => some(copy.body!, isWord)),
     accesses,
   };
 }
