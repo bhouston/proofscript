@@ -1,4 +1,4 @@
-import type { Arith, Bool, Expr } from 'z3-solver';
+import type { Arith, Bool, Context, Expr } from 'z3-solver';
 import type { FloatTerm, IntegerTerm } from './float64.js';
 import type { StringTerm } from './strings.js';
 
@@ -24,3 +24,11 @@ export function safe(x: Arith): Bool {
 export function minusZero(value: IntegerTerm) {
   return value.negativeZero ?? value.z.ctx.Bool.val(false);
 }
+
+/**
+ * The identity of an object. It is a word so that Z3 can use its solver for binary64, where an abstract sort
+ * needs the general one. There are always more words than references, so nothing forces two to be equal.
+ * Z3 likes to choose zero, so a number for each reference keeps unrelated objects apart in a counterexample.
+ */
+export const reference = (ctx: Context, name: string, number = 0): Expr =>
+  ctx.BitVec.const(name, 32).xor(ctx.BitVec.val(number, 32));

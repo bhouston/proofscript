@@ -5,9 +5,16 @@ import type { ProofTape } from './certificates.js';
 import type { ProofPass } from './incremental.js';
 import { aliasProblem } from './project.js';
 import { libraryImports, type LibraryImports } from './library-imports.js';
-import { declarationFile, implementationFile, javascriptFile, relativePath, typescriptFile } from './extensions.js';
+import {
+  declarationFile,
+  implementationFile,
+  javascriptFile,
+  relativePath,
+  sourceOfMethod,
+  typescriptFile,
+} from './extensions.js';
 import { lower } from './frontend.js';
-import type { Signature } from './lowering.js';
+import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, numericMode, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
 import { ignoredTag } from './jsdoc.js';
@@ -85,7 +92,7 @@ function connectedFiles(program: ts.Program, files: string[], aliased: (target: 
   return components;
 }
 
-function contractSummary(signature: Signature, parsed: Parsed | undefined, name: string): ContractSummary {
+function contractSummary(signature: CheckedSignature, parsed: Parsed | undefined, name: string): ContractSummary {
   const { fn, returnsVoid } = signature;
   const loc = parsed?.original({ ...fn.loc, message: '' }) ?? fn.loc;
   const explicit = fn.ensures.filter((post) => !post.refinement);
@@ -221,7 +228,7 @@ interface GroupResult {
   unchecked: number;
   /** Lowered functions, empty if the group was rejected before solving. */
   functions: Fn[];
-  signatures: Map<string, Signature>;
+  signatures: Map<string, CheckedSignature>;
   /** Names of the verified functions in `signatures`. */
   verified: string[];
   /** Library types that the rejected code uses. */
@@ -257,7 +264,8 @@ async function checkGroup(
   if (sources.length !== files.length) return rejected();
   const mode = numericMode(config);
   const lowered = lower(
-    sources,
+    // Nothing is left of a file if each of its methods was lowered from the source itself.
+    sources.filter((source) => !parsedSource(source.fileName)?.methods?.length || source.statements.length),
     checker,
     libs,
     mode === 'float64',
@@ -267,13 +275,35 @@ async function checkGroup(
     library,
     untrusted,
   );
-  const { functions, signatures, unsupported } = lowered;
+  const { unsupported } = lowered;
+  const signatures = new Map<string, CheckedSignature>(lowered.signatures);
+  let { functions } = lowered;
+  const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
+  if (methods.length && !lowered.fatal) {
+    const expanded: Fn[] = [];
+    for (const { declaration, functions: found, returnsVoid, mixed } of methods) {
+      const [method, ...callees] = found;
+      const fn = { ...method!, name: names.get(declaration)! };
+      const policy = { mixed, floating: true, defaultSort: 'float64' as const };
+      for (const each of [fn, ...callees])
+        signatures.set(each.name, { fn: each, policy, returnsVoid, preconditions: 0, objects: new Map() });
+      functions.push(fn);
+      expanded.push(...callees);
+    }
+    // Report in the order of the source.
+    const place = ({ loc }: Fn) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
+    functions = functions
+      .map((fn) => ({ fn, at: place(fn) }))
+      .toSorted((a, b) => a.at.line - b.at.line || a.at.column - b.at.column)
+      .map(({ fn }) => fn);
+    functions.push(...expanded);
+  }
   diagnostics.push(...lowered.diagnostics);
   for (const type of lowered.unmodeled) unmodeled.add(type);
   if (lowered.diagnostics.length && (config.failFast || !functions.length)) return rejected();
   if (pass && usage)
     for (const fn of functions) {
-      const effects = usage.get(resolve(fn.loc.file));
+      const effects = usage.get(resolve(sourceOfMethod(fn.loc.file) ?? fn.loc.file));
       if (effects)
         fn.effectKey = JSON.stringify([
           effects.get(declaredName(fn.name)),
@@ -372,8 +402,10 @@ function replayTests(
     else if (isolated) {
       // Mutation checks are assertions in the projection. Replay needs the
       // original method, mapped property names and the failing JSDoc tag.
-      const specifier = replayPath(testFile, d.file);
-      const code = specifier && methodReplay(originals.get(file)!, mapped, specifier, next);
+      const direct = sourceOfMethod(file);
+      const specifier = replayPath(testFile, direct ?? file);
+      const code =
+        specifier && methodReplay(originals.get(direct ?? file)!, mapped, specifier, next, direct !== undefined);
       if (code) cases.push(code);
       else skip('unsupported-isolated-method');
     } else {
@@ -439,6 +471,7 @@ async function checkProgram(
     connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
     // The path of the file that the user wrote.
     (file) => (loaded.virtual(file) ? file.replace(/\.[jt]s$/, '') : file),
+    (source) => parsedSource(source.fileName)?.methods ?? [],
   );
   const library = libraryImports(program, loaded.options, loaded.host, connected.flat(), loaded.approved);
   const groups: GroupResult[] = [];

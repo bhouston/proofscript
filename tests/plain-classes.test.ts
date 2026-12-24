@@ -36,8 +36,8 @@ test('class methods verify without --isolated in JavaScript and TypeScript', asy
 }, 60_000);
 
 test.each([
-  ['JavaScript', js, 'js', 16],
-  ['TypeScript', typescript, 'ts', 14],
+  ['JavaScript', js, 'js', 15],
+  ['TypeScript', typescript, 'ts', 13],
 ] as const)(
   '%s counter overflows without its precondition',
   async (_, source, ext, line) => {

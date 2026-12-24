@@ -315,7 +315,7 @@ A nullable field is never a number. Arithmetic, ordering, truthiness and a local
 
 ## Verify layer masks and camera constants
 
-An isolated method with one bitwise assignment or return can use `&`, `|`, `^`, `~`, `1 << layer` and `mask >>> 0`. RattleScript checks all 32-bit input patterns and uses the low five bits of a shift count. Raw input numbers must first undergo bitwise conversion. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.
+Methods can use the [32-bit operators](numbers.md#32-bit-operators) and their compound assignments, also with locals and branches. In a class with an `@invariant` or a method with field permissions, only `&`, `|`, `^`, `~`, `1 << layer` and `mask >>> 0` work, in one assignment or return. For example, `@ensures ((this.mask ^ old(this.mask)) & ~(1 << layer)) === 0` requires every other bit to stay unchanged. Signed results and unsigned results differ when bit 31 is set.
 
 Isolated methods can reference named constants from relative JavaScript imports when the exported constant is a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic. RattleScript reads the declaration without executing the module.
 

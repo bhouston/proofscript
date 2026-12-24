@@ -95,6 +95,9 @@ export interface Signature {
   objects: Libraries;
 }
 
+/** What the report needs. A method lowered from its class has no function declaration. */
+export type CheckedSignature = Omit<Signature, 'declaration'>;
+
 export function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
   return convertScalar(value, sort, node, fail);
 }

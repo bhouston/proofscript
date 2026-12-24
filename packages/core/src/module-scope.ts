@@ -9,6 +9,7 @@ import {
   typescriptFile,
 } from './extensions.js';
 import { knownNumericType, lostStatementType } from './jsdoc-numeric.js';
+import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { isNative, proofOnly } from './syntax.js';
 import { fail } from './unsupported.js';
@@ -152,15 +153,24 @@ export function functionBinding(fn: CheckedFunction) {
  * The name of every top-level function in a report and in the solver, by declaration. It identifies the function:
  * functions that share a name also show the end of their path. Pass all the files of a run.
  */
-export function functionNames(sources: Iterable<ts.SourceFile>, original = (file: string) => file) {
+export function functionNames(
+  sources: Iterable<ts.SourceFile>,
+  original = (file: string) => file,
+  /** The methods of a file that its text leaves out. */
+  methods: (source: ts.SourceFile) => readonly LoweredMethod[] = () => [],
+) {
   const found = new Map<string, Map<ts.SourceFile, ts.Declaration[]>>();
-  for (const source of sources)
+  for (const source of sources) {
+    const add = (name: string, node: ts.Declaration) => {
+      const files = found.get(name) ?? new Map<ts.SourceFile, ts.Declaration[]>();
+      found.set(name, files.set(source, [...(files.get(source) ?? []), node]));
+    };
     for (const node of declarations(source)) {
       const name = ts.isFunctionDeclaration(node) ? node.name : inertArrowBinding(node) ? node.name : undefined;
-      if (!name) continue;
-      const files = found.get(name.text) ?? new Map<ts.SourceFile, ts.Declaration[]>();
-      found.set(name.text, files.set(source, [...(files.get(source) ?? []), node as ts.Declaration]));
+      if (name) add(name.text, node as ts.Declaration);
     }
+    for (const { declaration, functions } of methods(source)) add(functions[0]!.name, declaration);
+  }
   const names = new Map<ts.Declaration, string>();
   for (const [name, files] of found) {
     const paths = [...files.keys()].map((source) => original(source.fileName).split(/[\\/]/));

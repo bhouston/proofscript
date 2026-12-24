@@ -36,4 +36,14 @@ export function pathCandidates(base: string) {
   };
 }
 
+const methodMark = '#methods';
+/**
+ * The file name in the locations of methods lowered from the source itself. An isolated check rewrites the
+ * other declarations of that file, so a position in the same file can mean the source or the rewritten text.
+ */
+export const methodFile = (path: string) => path + methodMark;
+/** The path of the source that {@link methodFile} names, or undefined for any other file. */
+export const sourceOfMethod = (path: string) =>
+  path.endsWith(methodMark) ? path.slice(0, -methodMark.length) : undefined;
+
 export const extensionOf = (path: string) => /\.\w+$/.exec(path)?.[0];

@@ -1,3 +1,4 @@
+import { lowerMethod, type LoweredMethod } from './method-lowering.js';
 import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
 import { sequenceClass, sequenceMethod } from './sequence.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
@@ -25,7 +26,7 @@ import { mutationSource, type Piece } from './mutation.js';
 import { failed, type Diagnostic, type ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
-import { findJsx, jsxUnsupported } from './unsupported.js';
+import { findJsx, jsxUnsupported, Unsupported } from './unsupported.js';
 import { errorChecks } from './error-budget.js';
 
 type ErrorAt = (offset: number, message: string) => Diagnostic;
@@ -599,6 +600,21 @@ function project(
       if (jsx) return error(jsx.getStart(), jsxUnsupported);
     }
   const pieces: Piece[] = [];
+  const lowered: LoweredMethod[] = [];
+  // An attempt can read files that the rewriters would not, so it has its own.
+  const direct = new Methods([source]);
+  function lowerDirectly(cls: ts.Identifier, method: ts.MethodDeclaration) {
+    try {
+      const result = lowerMethod(source, cls.text + '.' + method.name.getText(), direct, usage, packTypes);
+      const read = new Set([source, ...direct.sources()]);
+      for (const file of read) checkNumericBindings(file.fileName, file.text, read, packTypes);
+      return result;
+    } catch (e) {
+      // Anything else is a bug.
+      if (e instanceof Unsupported || (e as Error).constructor === Error) return;
+      throw e;
+    }
+  }
   // Some projections turn postconditions into assertions. Retain the source
   // tags so reporting counts clauses, even for methods with several exits.
   const isolatedTags = new Map<string, ts.JSDocTag[]>();
@@ -787,6 +803,12 @@ function project(
           return false;
         });
         if (!clauses.length) throw new Error('Field permissions require a method contract');
+        // Fall back to the rewriters only if the method has something unsupported, never on a failed proof.
+        const direct = float64 && clauses.length === tags.length && lowerDirectly(statement.name, method);
+        if (direct) {
+          lowered.push(direct);
+          continue;
+        }
         if (clauses.some(isStridedLayout))
           permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
         const summary = usage ?? new Map();
@@ -817,7 +839,8 @@ function project(
         " } from '@rattlescript/core';\n",
     });
   const input = pieces.map((p) => p.text).join('');
-  const parsed = annotate(input);
+  const parsed: ReturnType<typeof annotate> =
+    pieces.length || !lowered.length ? annotate(input) : { text: '', bind() {}, original: (d) => d };
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
   // The projection holds only checked functions, so an import is out of scope.
@@ -867,6 +890,14 @@ function project(
   }
   if ('message' in parsed) return original(parsed);
   checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
-  const dependencyCalls = [...methods.sources()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));
-  return { ...parsed, isolatedTags, imported, dependencyCalls, original: (d) => original(parsed.original(d)) };
+  const read = new Map([...methods.sources(), ...(lowered.length ? direct.sources() : [])].map((f) => [f.fileName, f]));
+  const dependencyCalls = [...read.values()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));
+  return {
+    ...parsed,
+    methods: lowered,
+    isolatedTags,
+    imported,
+    dependencyCalls,
+    original: (d) => original(parsed.original(d)),
+  };
 }

@@ -144,11 +144,14 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
   const a = left.z;
   const b = right.z;
   const rounding = ctx.FloatRM.RNE();
-  // Lift a conditional unit factor or divisor out of the arithmetic.
   // Multiplication and division by +1 preserve both zero signs and NaN.
+  const one = ctx.Float.val(1, ctx.Float.sort64());
+  if ((op === '*' || op === '/') && b.eqIdentity(one)) return left;
+  if (op === '*' && a.eqIdentity(one)) return right;
+  // Lift a conditional unit factor or divisor out of the arithmetic.
   if ((op === '*' || op === '/') && ctx.isApp(b) && b.decl().kind() === Op.Z3_OP_ITE) {
     const [condition, factor, other] = b.children();
-    if (ctx.isBool(condition) && ctx.isFP(factor) && other.eqIdentity(ctx.Float.val(1, ctx.Float.sort64()))) {
+    if (ctx.isBool(condition) && ctx.isFP(factor) && other.eqIdentity(one)) {
       const scaled = op === '*' ? a.mul(rounding, factor) : a.div(rounding, factor);
       return floating(ctx.If(condition, scaled, a));
     }
@@ -166,7 +169,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       return floating(a.add(rounding, b));
     case '-':
       // Correct rounding is monotone and +1 is exactly representable.
-      if (right.atMostOneOrNaN && a.eqIdentity(ctx.Float.val(1, ctx.Float.sort64())))
+      if (right.atMostOneOrNaN && a.eqIdentity(one))
         return { ...floating(a.sub(rounding, b)), nonnegativeOrNaN: true, nanCondition: classify('isNaN', right) };
       return {
         ...floating(a.sub(rounding, b)),

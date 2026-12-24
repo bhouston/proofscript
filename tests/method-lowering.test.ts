@@ -1,4 +1,3 @@
-// The prototype in packages/core/src/method-lowering.ts, which no user can reach yet.
 import ts from 'typescript';
 import { describe, expect, test } from 'vitest';
 import { solve } from '../packages/core/src/engine.js';
@@ -7,9 +6,9 @@ import { lowerMethod } from '../packages/core/src/method-lowering.js';
 
 async function check(source: string, name: string) {
   const file = ts.createSourceFile('model.js', source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-  const { verified, diagnostics } = await solve(lowerMethod(file, name), { isolated: true });
-  expect(verified).toEqual(diagnostics.length ? [] : [name]);
-  return diagnostics[0];
+  const { verified, diagnostics } = await solve(lowerMethod(file, name).functions, { isolated: true });
+  expect(verified).toEqual(diagnostics.length ? [] : [name.replace('.', '$')]);
+  return diagnostics[0] && { ...diagnostics[0], file: diagnostics[0].file.replace('#methods', '') };
 }
 
 const point = (contract: string, body: string, returns = 'Point') => `class Point {
@@ -639,7 +638,7 @@ test.each([
       '    this.g = new Leaf();\n  }',
       '    this.g = new Leaf();\n    this.n = 0;\n  }\n  /** @return {void} */\n  keep() {}',
     );
-  await expect(check(source, 'Holder.touch')).rejects.toThrow('Class invariants are not in the prototype');
+  await expect(check(source, 'Holder.touch')).rejects.toThrow('Class invariants are unsupported here');
 });
 
 test.each([
@@ -662,7 +661,7 @@ test.each([
     'Array elements in a method that stores a reference are unsupported',
   ],
   ['a field of a number', same, 'this.scale.x = 1; return this;', 'Expected an object'],
-  ['an accessor', same, 'this.scale = this.size; return this;', 'Accessors are not in the prototype'],
+  ['an accessor', same, 'this.scale = this.size; return this;', 'Accessors are unsupported here'],
   ['a string field', same, 'this.name = this.name; return this;', 'Unsupported type of the field name'],
   ['an unknown name', same, 'this.scale = q; return this;', 'Unknown name q'],
   ['arithmetic on objects', same, 'if (this < other) this.scale = 1; return this;', 'Objects support only === and !=='],
@@ -681,7 +680,7 @@ test.each([
   ['a null local', same, 'const c = null; return this;', 'Expected an object of a known class'],
   ['a call in an assignment target', same, 'this.change(k, this).scale += 1; return this;', 'Unsupported call in'],
   ['another statement', same, 'k; return this;', 'Unsupported statement: k'],
-  ['a permission', same + '\n@writes this.scale', 'return this;', '@writes is not in the prototype'],
+  ['a permission', same + '\n@writes this.scale', 'return this;', '@writes is unsupported here'],
   ['a snapshot without a name', '@snapshot old(k)\n' + same, 'return this;', 'Expected name = expression'],
   ['a snapshot of a used name', '@snapshot k = 1\n' + same, 'return this;', 'Expected a name that nothing else here'],
   ['two expressions', '@ensures true; false', 'return this;', 'Expected one expression'],
@@ -726,7 +725,7 @@ test('a parameter that is there does not take its default', async () => {
 });
 
 test.each([
-  ['an invariant', 'return this;', '@invariant this.x >= 0', 'Class invariants are not in the prototype'],
+  ['an invariant', 'return this;', '@invariant this.x >= 0', 'Class invariants are unsupported here'],
   ['a loop', 'for (let i = 0; i < 3; i++) this.x = 1; return this;', '', 'Unsupported statement: ForStatement'],
   ['a conditional call', 'return a.x > 0 ? this.copyFrom(a) : this;', '', 'Conditional method calls'],
   ['a new object', 'return new Point(1, 2);', '', 'Unsupported expression: NewExpression'],

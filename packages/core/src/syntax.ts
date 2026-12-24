@@ -2,6 +2,7 @@ import { confusedLimit, contractEdits } from './contract-expression.js';
 import { ownLimit } from './module-writes.js';
 import ts from 'typescript';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
+import type { LoweredMethod } from './method-lowering.js';
 
 interface Token {
   start: number;
@@ -37,6 +38,10 @@ export interface Parsed {
   imported?: ReadonlySet<string>;
   /** Functions that the contracts of files read outside the program call by name. */
   dependencyCalls?: string[];
+  /** Methods lowered from the source itself, which the rewritten text leaves out. */
+  methods?: LoweredMethod[];
+  /** Restore the label of a failure at a position of the source itself. */
+  labeled?(d: ProofDiagnostic): ProofDiagnostic;
   bind(file: ts.SourceFile): void;
   text: string;
   original(d: ProofDiagnostic): ProofDiagnostic;

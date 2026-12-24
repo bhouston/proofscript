@@ -2,7 +2,8 @@ import type { Permissions, FieldAccess, MethodFields } from './field-access.js';
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { dependencies } from './engine.js';
-import type { Signature } from './lowering.js';
+import { sourceOfMethod } from './extensions.js';
+import type { CheckedSignature, Signature } from './lowering.js';
 import { declaredName, isArray, type Location } from './ir.js';
 import type { Libraries } from './library.js';
 
@@ -93,7 +94,7 @@ export function declarationIndex(sources: ts.SourceFile[]) {
 
 export function collectAssumptions(
   verified: string[],
-  signatures: Map<string, Signature>,
+  signatures: Map<string, CheckedSignature>,
   libs: Libraries,
   index: ReturnType<typeof declarationIndex>,
   isolated: boolean,
@@ -101,7 +102,9 @@ export function collectAssumptions(
 ): Assumptions[] {
   const types = new Map([...libs].map(([name, lib]) => [lib, name]));
   const direct = new Map<string, { trusted: Set<string>; calls: string[] }>();
-  for (const name of verified) {
+  // A verified method runs the bodies of its expanded callees, so their inputs are its inputs too.
+  const expanded = [...signatures].filter(([, { fn }]) => fn.expanded).map(([name]) => name);
+  for (const name of [...verified, ...expanded]) {
     const { fn, objects } = signatures.get(name)!;
     const trusted = new Set<string>();
     // Every range becomes a premise at function entry, even for a field
@@ -143,8 +146,9 @@ export function collectAssumptions(
       for (const callee of use.calls) reachable.add(callee);
     }
     reachable.delete(name);
-    const fields = usage?.get(resolve(fn.loc.file))?.get(declaredName(name));
-    const permissions = usage?.get(resolve(fn.loc.file))?.permissions?.get(declaredName(name));
+    const used = usage?.get(resolve(sourceOfMethod(fn.loc.file) ?? fn.loc.file));
+    const fields = used?.get(declaredName(name));
+    const permissions = used?.permissions?.get(declaredName(name));
     return {
       ...fn.loc,
       ...(fields && { fields }),
@@ -164,7 +168,7 @@ export function collectAssumptions(
         })),
         ...(fn.callbackContext ? [{ name: fn.callbackContext, sort: 'T' }] : []),
       ],
-      callees: [...reachable].toSorted(),
+      callees: [...reachable].filter((callee) => !signatures.get(callee)!.fn.expanded).toSorted(),
       trusted: [...trusted].toSorted().map((key) => {
         const entry = index.get(key) ?? signatures.get(key)?.trusted;
         if (!entry) throw new Error('Missing trusted declaration ' + key);
