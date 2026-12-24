@@ -236,13 +236,14 @@ function rewriteProgram(
       let annotated = annotate(
         path,
         proposal !== undefined && path === inputs.proposed ? proposal : original.text,
-        classes ? 'classes' : config.isolated,
+        config.isolated,
         float64,
         fields,
         packTypes(),
         false,
         classes?.distrusted.get(path) ?? (untrusted && new Set(untrusted.keys())),
         methodSources,
+        !!classes,
       );
       if (config.isolated && annotated && !('message' in annotated)) annotated = foreign(path, original) ?? annotated;
       if (untrusted?.size) {
