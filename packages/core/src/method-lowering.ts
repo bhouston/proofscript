@@ -27,6 +27,7 @@ import {
 import { moduleWrites } from './module-writes.js';
 import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
+import { Scratch } from './scratch.js';
 import { binary, compoundOperator, type ObjectType, type Typed, wordOperators } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -165,6 +166,8 @@ function lowerWith(
   /** Every class in use that has invariants, by its name in the clauses. */
   const invariant = new Map<ts.ClassDeclaration, { name: string; known?: true }>();
   const invariants: NonNullable<Fn['invariants']> = [];
+  const globals: NonNullable<Fn['globals']> = [];
+  const scratch = new Scratch();
   /** The callees that need not be the standard methods with their names. */
   const own = new Set<ts.Node>();
   // The width of an array is known for the array that a path leads to at entry.
@@ -362,6 +365,7 @@ function lowerWith(
       body: [],
       heap,
       invariants,
+      globals,
       ...(expanded && { expanded }),
       ...(constructs && { constructs }),
     };
@@ -389,7 +393,7 @@ function lowerWith(
     function refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean {
       const inner = (child: ts.Expression) => refers(lowering, child, scope, mode);
       if (ts.isParenthesizedExpression(node) || isAccess(node)) return inner(node.expression);
-      if (ts.isIdentifier(node)) return scope.get(lowering.irName(node)) === 'object';
+      if (ts.isIdentifier(node)) return scope.get(lowering.irName(node)) === 'object' || !!global(node, mode);
       if (ts.isNewExpression(node)) return !!made(node);
       if (!ts.isCallExpression(node)) return node.kind === ts.SyntaxKind.ThisKeyword;
       const entry = entryValue(node, mode);
@@ -489,6 +493,32 @@ function lowerWith(
       return !!binding && (ts.isFunctionDeclaration(binding) || ts.isImportSpecifier(binding));
     }
 
+    /** The object of a module constant with `@scratch` or `@fixed`. */
+    function global(node: ts.Identifier, mode: Mode): Typed | undefined {
+      const binding = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      if (
+        !binding ||
+        !ts.isVariableDeclaration(binding) ||
+        binding.parent.parent.parent !== declaration.getSourceFile()
+      )
+        return;
+      const found = scratch.declared(file, node.text, methods);
+      if (!found) return;
+      if (mode.inContract && !inLoop(node)) fail(node, 'A scratch object is unsupported in a contract');
+      const loc = location(node);
+      const name = '#' + found.root;
+      const value: Typed = { sort: 'object', expr: { kind: 'var', name, loc }, object: { type: found.type } };
+      if (globals.some((other) => other.name === name)) return value;
+      const fields = [...scratch.fixedFields(found.root)].map(([key, text]): [string, Expr] => {
+        const declared = data(value, key, node);
+        if (declared.sort !== 'float64' || declared.refinement) fail(node, 'Expected numbers in a @fixed object');
+        field(key, declared, node);
+        return [key, { kind: 'literal', value: Number(text), floating: true, loc }];
+      });
+      globals.push({ name, fields });
+      return value;
+    }
+
     /** The class of `new C(...)` or `new this.constructor(...)`. */
     function made({ expression: callee }: ts.NewExpression): ClassRef | undefined {
       if (callee.getText() === 'this.constructor') return self.object!.type;
@@ -579,6 +609,8 @@ function lowerWith(
     function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
       const loc = location(node);
       if (isMethod && node.kind === ts.SyntaxKind.ThisKeyword) return { ...self, expr: { ...self.expr, loc } };
+      const shared = ts.isIdentifier(node) && !scope.has(lowering.irName(node)) && global(node, mode);
+      if (shared) return shared;
       if (node.kind === ts.SyntaxKind.NullKeyword) return { sort: 'object', expr: { kind: 'null', loc } };
       const missing = compareUndefined(lowering, node, scope);
       if (missing !== undefined) return { sort: 'boolean', expr: { kind: 'literal', value: missing, loc } };
@@ -812,6 +844,7 @@ function lowerWith(
   const bodies = all.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
   const usesObjects = bodies.some(
     ({ fn, copy }) =>
+      globals.length ||
       fn.sort === 'object' ||
       fn.params.some(({ name, sort }) => sort === 'object' && name !== 'this') ||
       some(copy.body!, ({ kind }) => kind === ts.SyntaxKind.ThisKeyword || kind === ts.SyntaxKind.NullKeyword),
@@ -820,6 +853,7 @@ function lowerWith(
     // The method is an ordinary function.
     delete checked.heap;
     delete checked.invariants;
+    delete checked.globals;
     checked.params = checked.params.filter(({ sort }) => sort !== 'object');
   } else if (storesCell && bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort))))
     // A readonly array can be the array of a field.

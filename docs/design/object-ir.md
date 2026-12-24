@@ -81,6 +81,10 @@ The annotations and the test of a loop run, unlike the contract. They can read f
 
 A fresh object has no fields yet, and the entry maps say nothing about it. Each map also says where an object has no value in it, and each read has the obligation that this is not the case. This covers a field that a constructor leaves out or reads too early, an object that escapes from its constructor, and `old(…)` of an object that was not there at entry. A loop keeps the fields that an object had before it. An object made in a loop is rejected, because after the loop nothing would say which fields it has.
 
+**Private objects of the module.** A `@scratch` or `@fixed` constant is an object like a fresh one, but the method starts with it. `Fn.globals` lists these objects, and each is a variable in the method and its callees. An earlier call may have written its fields, so at entry it has none, and a read before a write is rejected like one of a fresh object. A `@fixed` object has the fields that its literals give in the entry maps.
+
+Such an object differs from every other one only while the tag holds. `scratch.ts` checks the text of the file for the constant leaving it, and the engine has three obligations: no write stores the object in a field, the method does not return it, and no write reaches a `@fixed` object. That callers have no reference to it, and that no called code outside the verified methods keeps one, stays an assumption of the tag.
+
 ## How the frontend finds methods and types
 
 [Methods](../../packages/core/src/methods.ts) stays the only source for classes, fields, accessors, overrides and call targets. It already refuses what would make a field or a call unpredictable. The direct path uses it as it is. The TypeScript checker cannot replace it: a method is lowered before the program of the run exists, and the annotated Three.js files do not type-check.
@@ -142,7 +146,7 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: permissions, string fields, nullable parameters and results, module-level constants, scratch objects, a default that names another parameter, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
+Direct lowering also rejects these, which the rewriters support in some form: permissions, string fields, nullable parameters and results, module-level constants without a tag, a default that names another parameter, and a `@snapshot` with a conditional, which can be too hard for the solver. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
 
 Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 

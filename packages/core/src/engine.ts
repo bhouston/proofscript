@@ -516,6 +516,11 @@ class Execution {
     }
   }
 
+  /** Oblige something never to happen on this path. */
+  private refuse(where: Bool | undefined, message: string, loc: Location, path: Bool) {
+    if (where) this.queries.push({ loc, message, formula: path.and(where) });
+  }
+
   /** Evaluate where the pairs are distinct. */
   private within<R>(pairs: readonly string[] | undefined, run: () => R) {
     return this.heap ? this.heap.within(pairs, run) : run();
@@ -988,13 +993,8 @@ class Execution {
         const object = this.object(e.object, env, path);
         const map = e.entry ? this.heap!.entry.get(e.field) : (env.get('.' + e.field) as FieldMap | undefined);
         if (!map) throw new Unsupported(loc, 'Unknown field ' + e.field);
-        const unset = this.heap!.unset(map, object);
-        if (unset)
-          this.queries.push({
-            loc,
-            message: `The field ${e.field} can have no value` + (e.entry ? ' at entry' : ' here'),
-            formula: path.and(unset),
-          });
+        const when = e.entry ? ' at entry' : ' here';
+        this.refuse(this.heap!.unset(map, object), `The field ${e.field} can have no value` + when, loc, path);
         return map.read(object);
       }
       case 'length':
@@ -1756,6 +1756,9 @@ class Execution {
         const value = this.expr(stmt.value, env, path);
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
+        this.refuse(this.heap!.isGlobal(object, true), 'Cannot mutate a @fixed object', stmt.loc, path);
+        if (value.sort === 'object')
+          this.refuse(this.heap!.isGlobal(value), 'Cannot store a scratch object in a field', stmt.value.loc, path);
         const field = this.heap!.fields.find(({ name }) => name === stmt.field);
         if (map?.sort !== 'field' || value.sort !== this.termSort(field!.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
@@ -1947,6 +1950,7 @@ class Execution {
         throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
+    for (const { name, value } of this.heap?.globals ?? []) env.set(name, value);
     for (const field of this.heap?.fields ?? []) {
       const key = '.' + field.name;
       env.set(key, caller?.get(key) ?? this.heap!.entry.get(field.name)!);
@@ -2113,6 +2117,9 @@ class Execution {
       }
     }
     if (!call) {
+      for (const exit of exits)
+        if (exit.result.sort === 'object')
+          this.refuse(this.heap!.isGlobal(exit.result), 'Cannot return a scratch object', loc, exit.path);
       // An invariant can lead to more objects.
       for (const object of this.live)
         for (const exit of exits)
@@ -2180,6 +2187,11 @@ class Execution {
       path = path.and(domain);
     };
     if (fn.heap) this.heap = this.createHeap(fn.heap, fn.params.length);
+    for (const { name, fields } of fn.globals ?? [])
+      this.heap!.global(
+        name,
+        fields.map(([field, value]) => [field, this.expr(value, new Map(), path)]),
+      );
     this.invariants = fn.invariants ?? [];
     const args = fn.params.map(({ name, sort, range, class: type }, i): Term | Coll => {
       const symbol = 'p' + i;

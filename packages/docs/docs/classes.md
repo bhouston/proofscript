@@ -273,7 +273,7 @@ Removing the disjointness requirement allows a store to reach the protected inpu
 
 Some geometry methods reuse a vector across calls. Mark a private module declaration with `/** @scratch */ const temp = new Vector3();` when the constructor creates a distinct ordinary object and the reference stays private. Each verified entry starts with no initialized temporary fields. A call such as `temp.copy(point)` can initialize them. Subsequent inlined calls see those writes, including writes through a local alias of `temp`.
 
-The checker rejects uninitialized reads, conditional scratch writes, direct exports and code in the file that returns the object or stores it in a property, a literal or a module variable. The annotation asserts that no caller input aliases the object, no function that receives it as an argument keeps it, and execution cannot reenter while the temporary is live. Isolated verification cannot establish these guarantees for the entire module. Audit helpers and callbacks before applying the annotation.
+The checker rejects a read of a field that the call may not have written yet, direct exports and code in the file that returns the object or stores it in a property, a literal or a module variable. The annotation asserts that no caller input aliases the object, no function that receives it as an argument keeps it, and execution cannot reenter while the temporary is live. Isolated verification cannot establish these guarantees for the entire module. Audit helpers and callbacks before applying the annotation.
 
 ## Verify fixed-size Float64Array operations
 

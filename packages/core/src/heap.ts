@@ -40,6 +40,8 @@ export class Heap {
   readonly null: ObjectTerm;
   /** The objects that are made while the method runs. */
   private readonly made: ObjectTerm[] = [];
+  /** The private objects of the module. No reference outside the method leads to one. */
+  readonly globals: { name: string; value: ObjectTerm; fixed: boolean }[] = [];
   /** The terms of {@link objects} and of null. */
   private readonly there = new Map<number, ObjectTerm>();
   /** Pairs that are distinct wherever the current path is taken, in order. */
@@ -90,6 +92,21 @@ export class Heap {
     const object: ObjectTerm = { sort: 'object', z: this.host.ctx.BitVec.val(half + this.made.length, 32) };
     this.made.push(object);
     return object;
+  }
+
+  /** Make a private object of the module, with the fields that nothing changes. */
+  global(name: string, fields: [string, Term][]) {
+    const value = this.make();
+    this.globals.push({ name, value, fixed: fields.length > 0 });
+    for (const [field, constant] of fields) this.entry.set(field, this.write(this.entry.get(field)!, value, constant));
+  }
+
+  /** Where the object is a private one of the module, or one of those with fixed fields. */
+  isGlobal(object: ObjectTerm, fixed = false) {
+    return this.among(
+      object,
+      this.globals.flatMap((global) => (global.fixed || !fixed ? global.value : [])),
+    );
   }
 
   /** Whether two terms that are not the same one are distinct objects wherever the current path is taken. */

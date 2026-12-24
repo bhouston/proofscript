@@ -1269,6 +1269,155 @@ class Model {
   expect(usage.get('Model$make')).toEqual(fields);
 });
 
+describe('a private object of the module', () => {
+  const source = (contract: string, body: string, rest = '') => `import { invariant } from '@rattlescript/core';
+class Point {
+  constructor(x = 0, y = 0) {
+    this.x = x;
+    this.y = y;
+  }
+  /**
+   * @param {number} x
+   * @returns {Point}
+   */
+  set(x) {
+    this.x = x;
+    return this;
+  }
+}
+class Pair {
+  constructor(n) {
+    /** @type {boolean} */
+    this.n = n;
+  }
+}
+class Share {
+  constructor(n) {
+    /** @type {NormalizedFloat} */
+    this.n = n;
+  }
+}
+/** @scratch */
+const temp = new Point();
+/** @scratch */
+const other = new Point();
+/** @fixed x y */
+const axis = new Point(1, 1_000);
+/** @fixed n */
+const flag = new Pair(1);
+/** @fixed n */
+const part = new Share(1);
+const plain = new Point();
+${rest}
+class Model {
+  constructor() {
+    /** @type {Point} */
+    this.at = new Point();
+    /** @type {number} */
+    this.size = 0;
+  }
+  /**
+   * @param {Point} p
+   * @returns {void}
+   */
+  keep(p) {
+    this.at = p;
+  }
+  /**
+   * @param {Point} p
+   * @returns {number}
+   */
+  twice(p) {
+    temp.set(2);
+    return temp.x * p.x;
+  }
+  /**
+   * @param {boolean} test
+   * @param {Point} p
+   * ${contract.split('\n').join('\n   * ')}
+   */
+  use(test, p) {
+    ${body}
+  }
+}`;
+  const N = '@returns {number}\n@ensures ';
+  const B = '@returns {boolean}\n@ensures ';
+  const V = '@returns {void}\n@ensures ';
+  const P = '@returns {Point}\n@ensures ';
+  const loop = 'for (let i = 0; i < 3; i++) { invariant(i >= 0 && i <= 3 && temp.x === 1); this.size = i; }';
+
+  test.each([
+    ['keeps what the method writes', N + 'result === 3', 'temp.set(3); return temp.x;'],
+    ['is none of the other objects', B + '!result', 'return temp === this.at || p === temp || temp === other;'],
+    ['leaves the others alone', V + 'Object.is(p.x, old(p.x))', 'temp.set(1); other.x = 2;'],
+    [
+      'can be written in each branch',
+      N + 'result === (test ? 1 : 2)',
+      'if (test) temp.x = 1; else temp.x = 2; return temp.x;',
+    ],
+    ['is the same one in a called method', N + 'result === 4', 'temp.set(9); return this.twice(temp);'],
+    ['can be read in a loop', N + 'result === 1', `temp.x = 1; ${loop} return temp.x;`],
+    ['can hold constants', N + 'result === 1001', 'return axis.x + axis.y;'],
+    ['need not be the result', P + 'result === p', 'let q = temp.set(1); q = p; return q;'],
+  ])('%s', async (_, contract, body) => {
+    expect(await check(source(contract, body), 'Model.use')).toBeUndefined();
+  });
+
+  test.each([
+    ['starts without fields', 'The field x can have no value here', N + 'true', 'return temp.x;'],
+    [
+      'can be written in one branch only',
+      'The field x can have no value here',
+      N + 'true',
+      'if (test) temp.x = 1; return temp.x;',
+    ],
+    [
+      'is changed by a called method',
+      'Postcondition failed',
+      N + 'result === 9',
+      'temp.x = 9; this.twice(p); return temp.x;',
+    ],
+    [
+      'cannot be the result',
+      'Cannot return a scratch object',
+      P + 'true',
+      'let q = p; if (test) q = temp.set(1); return q;',
+    ],
+    ['cannot be stored', 'Cannot store a scratch object in a field', V + 'true', 'this.keep(temp);'],
+    [
+      'cannot be stored in one branch',
+      'Cannot store a scratch object in a field',
+      V + 'true',
+      'let q = p; if (test) q = temp.set(1); this.at = q;',
+    ],
+    ['cannot change its constants', 'Cannot mutate a @fixed object', V + 'true', 'this.scale(axis);'],
+    ['has only its constants', 'Postcondition failed', N + 'result === 1', 'return axis.y;'],
+  ])('%s', async (_, message, contract, body) => {
+    const code = source(contract, body).replace(
+      'class Model {',
+      'class Model {\n/** @param {Point} q\n * @returns {void} */\nscale(q) { q.x = 5; }',
+    );
+    expect((await check(code, 'Model.use'))?.message).toContain(message);
+  });
+
+  test.each<[string, string, string, string, string?]>([
+    ['a constant without a tag', 'Expected a readonly array', N + 'true', 'return plain.x;'],
+    ['a use in the contract', 'A scratch object is unsupported in a contract', V + 'temp.x === 1', 'temp.x = 1;'],
+    ['a constant that is no number', 'Expected numbers in a @fixed object', B + 'true', 'return flag.n;'],
+    ['a constant with a range', 'Expected numbers in a @fixed object', N + 'true', 'return part.n;'],
+    ['another object for it', 'Expected a let local', V + 'true', 'temp = p;'],
+    [
+      'an object that the file returns',
+      'cannot escape',
+      N + 'true',
+      'return temp.set(1).x;',
+      'function leak() { return temp; }',
+    ],
+  ])('%s stays unsupported', async (_, message, contract, body, rest) => {
+    await expect(check(source(contract, body, rest), 'Model.use')).rejects.toThrow(message);
+  });
+});
+
 test('a callee that calls itself is rejected', async () => {
   const code = point('@ensures true', 'return a.again(b);').replace(
     '/** @return {void} */',
