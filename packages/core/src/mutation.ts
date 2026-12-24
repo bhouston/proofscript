@@ -150,6 +150,8 @@ export function mutationSource(
     if (isStringType(ts.getJSDocType(p))) {
       stringInputs.add(id);
       scope.set(id, new StringToken(id));
+      // The default of a string is a field of the receiver.
+      if (p.initializer) accesses.add('this', (p.initializer as ts.PropertyAccessExpression).name.text, 'read');
       // A literal union parameter is one of its listed values.
       const domain = literalUnion(ts.getJSDocType(p));
       if (domain) requires.push({ origin: start, text: ' * @requires ' + oneOf(id, domain) + '\n' });
