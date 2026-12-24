@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { getContext } from '../packages/core/src/engine.js';
 import { certifyUnsat, ProofTape } from '../packages/core/src/certificates.js';
 import { support, type Premise } from '../packages/core/src/premises.js';
+import { sharedContext } from './shared-context.js';
 
 const source: Premise = { kind: 'callee', name: 'size' };
 
@@ -19,7 +20,7 @@ test('fixed path conditions participate in support without becoming removable pr
 });
 
 test('an inconclusive removal leaves the premise in the support set', async () => {
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   const x = ctx.Int.const('size');
   const check = vi.spyOn(ctx.Solver.prototype, 'check').mockResolvedValueOnce('unknown');
   try {
