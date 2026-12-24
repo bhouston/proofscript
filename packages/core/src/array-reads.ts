@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { arrayElement } from './declared-sorts.js';
+import type { Param } from './ir.js';
 import type { CheckedFunction } from './module-scope.js';
 import { fail } from './unsupported.js';
 
@@ -36,15 +37,14 @@ export function checkArrayReads(
   declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration,
   checker: ts.TypeChecker,
   functions: ReadonlyMap<ts.Node, string>,
-  /** The parameters that are objects. A method can write an array that is one. */
-  objects?: ReadonlyMap<string, unknown>,
+  params: readonly Param[],
 ) {
   for (const param of declaration.parameters) {
-    if (objects?.has(param.name.getText())) continue;
     const element = plainElement(param, checker);
-    if (!element) continue;
-    const symbol = checker.getSymbolAtLocation(param.name);
     const name = param.name.getText();
+    // A method can write to an array that it takes as an object.
+    if (!element || params.some((p) => p.name === name && p.sort === 'object')) continue;
+    const symbol = checker.getSymbolAtLocation(param.name);
     const changed = (node: ts.Node): never =>
       fail(
         node,
