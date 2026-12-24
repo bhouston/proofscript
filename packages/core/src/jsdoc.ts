@@ -23,7 +23,7 @@ interface Contracted {
   node: ts.Node;
   name: string;
   /** Absent for a class, whose invariants go into a method of their own. */
-  fn?: ts.FunctionDeclaration | ts.ArrowFunction | ts.MethodDeclaration;
+  fn?: ts.FunctionDeclaration | ts.ArrowFunction | ts.MethodDeclaration | ts.AccessorDeclaration;
 }
 /** The names that inserted contract calls use. A module's own `forall` or `exists` wins. */
 export const contractImports = (bound: (name: string) => boolean) =>
@@ -143,7 +143,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
   for (const { node, name, fn } of functions) {
     const body = fn?.body;
     const cls = ts.isClassDeclaration(node) ? node : undefined;
-    const method = !fn || ts.isMethodDeclaration(fn);
+    const method = !fn || ts.isClassElement(fn);
     const concise = body && !ts.isBlock(body) ? body : undefined;
     const params = new Set(fn?.parameters.map((p) => p.name.getText()));
     // Clauses are inserted into the body, where a local could hide the name that a clause means.
@@ -266,7 +266,9 @@ export function methodContracts(source: ts.SourceFile) {
       return [{ node: statement, name: statement.name.text, fn: statement }];
     if (!ts.isClassDeclaration(statement)) return [];
     const members = statement.members.flatMap((node): Contracted[] =>
-      ts.isMethodDeclaration(node) && node.body ? [{ node, name: node.name.getText(), fn: node }] : [],
+      (ts.isMethodDeclaration(node) || ts.isAccessor(node)) && node.body
+        ? [{ node, name: node.name.getText(), fn: node }]
+        : [],
     );
     return [...members, { node: statement, name: '' }];
   });

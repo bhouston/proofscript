@@ -53,7 +53,7 @@ function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker):
 }
 
 export function numericDefaults(
-  node: CheckedFunction | ts.MethodDeclaration,
+  node: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration,
   checker: ts.TypeChecker,
   legacyFloat: boolean,
   forceMixed: boolean,

@@ -110,6 +110,8 @@ The engine enforces this, whatever a frontend produces:
 
 A function with a single `return`, such as `clamp`, is called in the same way. It has no receiver, and it can come from the same file or a relative import. It cannot call another function.
 
+A getter that is a single `return` of an expression over fields is replaced by its expression, in code and in contracts. The expression must read a field on every path, because a read through `null` throws. An accessor with a contract is lowered like a method, and its reads through another object need a class that declares the field.
+
 `@requires preservesState(this.notify)` states that a replacement of `notify` keeps every field, so the notification lowers to nothing. Each caller needs the same requirement, about its own receiver. `writesOnly` stays with the rewriters.
 
 An operand of `?:`, `&&` or `||` runs in a state of its own, and the engine merges it like an `if`. The engine evaluates the fallback of `map.get(key) ?? fallback` in the state of the read, so a method call in an operand of `??` is rejected.
@@ -139,7 +141,7 @@ Direct lowering prints an alias only if it is true. The rewriters print every pa
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: permissions, `new`, accessors, string fields, nullable parameters and results, `switch`, chained assignment, module-level constants and scratch objects, and parameters with a default. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
+Direct lowering also rejects these, which the rewriters support in some form: permissions, `new`, string fields, nullable parameters and results, `switch`, chained assignment, module-level constants and scratch objects, and parameters with a default. It rejects a loop without a written `invariant`, because the rewriters can unroll it, and a field in a quantifier or an array callback. One field name with two declared types in one method is rejected too.
 
 Array elements are fields named by a literal index, which needs a length in `@requires`, as today. A symbolic index needs a map from object and index, which is work for [#424](https://github.com/bhouston/rattlescript/issues/424).
 
@@ -212,7 +214,7 @@ The same comparison on all contract methods of 18 files in `src/math`, with one 
 1. **This design**, with the decisions below.
 2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** The engine has the 32-bit operators, and direct lowering checks methods that use masks, also in a class with invariants.
 3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** Needs array elements with a symbolic index. Do `uintRange` and the reductions before anything that stores.
-4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: chained assignment and `switch`; then fresh objects, scratch objects, accessors, permissions, strings and nullable parameters.
+4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: chained assignment and `switch`; then fresh objects, scratch objects, permissions, strings and nullable parameters.
 
 While both paths exist, `lowerMethod` either lowers a method completely or throws `Unsupported`, and only then does a rewriter get the method. `pnpm check:three` compares the verdicts on the Three.js files with a baseline.
 

@@ -34,7 +34,7 @@ const number: Declared = { sort: 'float64' };
 
 /** A method with a contract. Its callees follow it in `functions`, and calls run their bodies. */
 export interface LoweredMethod {
-  declaration: ts.MethodDeclaration;
+  declaration: Member;
   functions: Fn[];
   returnsVoid: boolean;
   /** Whether integer literals are integers, because a numeric type is in use. */
@@ -81,8 +81,9 @@ const isWord = (node: ts.Node) =>
     ? wordOperators.includes(compoundOperator(node.operatorToken.kind) ?? node.operatorToken.getText())
     : ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.TildeToken;
 
-/** A method, or a function with one return that a method calls. */
-type Callable = ts.MethodDeclaration | ts.FunctionDeclaration;
+type Member = ts.MethodDeclaration | ts.AccessorDeclaration;
+/** A method or an accessor, or a function with one return that a method calls. */
+type Callable = Member | ts.FunctionDeclaration;
 
 /** Whether the method is declared void, or has no result type and returns no value. */
 function isVoid(method: Callable): boolean {
@@ -123,11 +124,11 @@ function withContracts<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(s
 
 /** The method in the file that has the contracts as code. */
 function withContract(sources: MethodSources, method: Callable) {
-  const statement = ts.isMethodDeclaration(method) ? (method.parent as ts.ClassDeclaration) : method;
+  const statement = ts.isFunctionDeclaration(method) ? method : (method.parent as ts.ClassDeclaration);
   const { file, checker, copy } = withContracts(sources, statement);
   const source = copy.getSourceFile();
   const declaration = ts.isClassDeclaration(copy)
-    ? (copy.members[(statement as ts.ClassDeclaration).members.indexOf(method as ts.MethodDeclaration)] as Callable)
+    ? (copy.members[(statement as ts.ClassDeclaration).members.indexOf(method as Member)] as Callable)
     : copy;
   // Such as a local that is declared twice.
   const { bindDiagnostics } = source as ts.SourceFile & { bindDiagnostics: readonly ts.Diagnostic[] };
@@ -231,7 +232,10 @@ function lowerWith(
       return { sort: 'number', refinement: 'uint32' };
     }
     if (!cls) return fail(node, 'Expected an object');
-    if (methods.accessor(cls, key)) fail(node, 'Accessors are unsupported here');
+    if (methods.accessor(cls, key)) fail(node, 'An accessor cannot be written or listed as a field');
+    // An accessor has no caller whose proof could show that another object has the field.
+    if (ts.isAccessor(root) && object.object!.path !== 'this' && !methods.dataField(cls, key))
+      fail(node, 'Expected a class without a base class that declares ' + key);
     const annotation = methods.fieldTypeNode(cls, key);
     const declared = annotation
       ? declaredType(annotation)
@@ -261,21 +265,22 @@ function lowerWith(
   ): Fn {
     const known = lowered.get(method);
     if (known) return known.fn;
-    const isMethod = ts.isMethodDeclaration(method);
+    const isMethod = !ts.isFunctionDeclaration(method);
     const receiverClass = code || !isMethod ? undefined : classOf(type, method);
     for (const { tagName } of ts.getJSDocTags(method))
       if (['invariant', 'reads', 'writes', 'preserves', 'numeric'].includes(tagName.text))
         fail(method, '@' + tagName.text + ' is unsupported here');
     // The placeholder of a callback that keeps every field. Each caller has the same requirement.
-    const placeholder = isMethod && !code ? notification(method, new Set(), 'this') : undefined;
+    const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
     if (placeholder?.field) fail(method, 'A notification that writes a field is unsupported here');
     const { declaration, checker, file } = code ?? withContract(sources, method);
     const policy = numericDefaults(declaration, checker, true, mixed);
     const returned = ts.getJSDocReturnType(declaration);
     const returnsVoid = isVoid(method);
     const arrayResult = arraySort(returned, checker, policy);
-    const result = declaredType(ts.getJSDocReturnType(method));
-    const unsupported = !returned || result?.nullable || !(result || plain(ts.getJSDocReturnType(method)!));
+    // Without a type, only a number can be returned.
+    const result = returned || returnsVoid ? declaredType(ts.getJSDocReturnType(method)) : number;
+    const unsupported = result?.nullable || !(result || returnsVoid || plain(ts.getJSDocReturnType(method)!));
     if (!returnsVoid && unsupported) return fail(method, 'Expected a supported @return type');
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
@@ -318,7 +323,9 @@ function lowerWith(
           ? 'boolean'
           : result?.sort === 'object'
             ? 'object'
-            : declaredSort(primitive(checker.getTypeFromTypeNode(returned!), returned!), returned, checker, policy),
+            : returned
+              ? declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy)
+              : 'float64',
       ...(arrayResult && { arrayResult }),
       requires: [],
       ensures: [],
@@ -330,7 +337,13 @@ function lowerWith(
     lowered.set(method, { fn, copy: declaration, file });
     const accesses: Access[] = [];
     accessed.set(fn, accesses);
-    const receiver: ObjectType = { type, path: 'this' };
+    /** What `this` is: the receiver, or in a getter that is expanded the object that is read. */
+    let self: Typed = {
+      sort: 'object',
+      expr: { kind: 'var', name: 'this', loc: location(declaration) },
+      object: { type, path: 'this' },
+    };
+    let inGetter = false;
     const widths = arrayLengths(declaration, checker);
     let temporaries = 0;
 
@@ -381,6 +394,39 @@ function lowerWith(
       return { object, key: index.text, declared: number };
     }
 
+    /** The value of a property that has a getter, which is a single return of an expression over fields. */
+    function expandGetter(lowering: Lowering, node: ts.AccessExpression, scope: Scope, mode: Mode): Typed | undefined {
+      if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+      const object = lowering.expression(node.expression, scope, mode);
+      const getter = object.object?.type && methods.accessor(object.object.type, node.name.text);
+      if (!getter) return;
+      methods.checkMember(getter.parent as ts.ClassDeclaration, getter);
+      const line = getter.body?.statements ?? [];
+      const value = line.length === 1 && ts.isReturnStatement(line[0]!) ? line[0].expression : undefined;
+      // The checker of this file does not know the names of another one.
+      const named = (n: ts.Node) =>
+        ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n);
+      // A read through null throws, so the getter must read a field on every path.
+      const reads = (n: ts.Node): boolean =>
+        n.kind === ts.SyntaxKind.ThisKeyword ||
+        (ts.isConditionalExpression(n) ||
+        (ts.isBinaryExpression(n) && /^(&&|\|\||\?\?)$/.test(n.operatorToken.getText()))
+          ? reads(n.getChildAt(0))
+          : !!ts.forEachChild(n, reads));
+      const required = ts.getJSDocTags(getter).some(({ tagName }) => ['requires', 'numeric'].includes(tagName.text));
+      if (inGetter || required || !value || some(value, named) || !reads(value) || hasMethodCall(node.expression))
+        fail(node, 'Unsupported getter ' + node.name.text);
+      const outer = self;
+      self = object;
+      inGetter = true;
+      try {
+        return lowering.expression(value, new Map(), mode);
+      } finally {
+        self = outer;
+        inGetter = false;
+      }
+    }
+
     /** Whether `x === undefined` or `x !== undefined` holds. Every argument is there, and every local has a value. */
     function compareUndefined(lowering: Lowering, node: ts.Expression, scope: Scope): boolean | undefined {
       if (ts.isParenthesizedExpression(node)) return compareUndefined(lowering, node.expression, scope);
@@ -419,7 +465,7 @@ function lowerWith(
       if (!cls) return fail(node, 'Expected an object with a known class');
       const target = ts.isIdentifier(callee) ? methods.helper(cls).fn : methods.method(cls, callee.name.text);
       if (target === root) fail(node, 'Recursive method call');
-      if (ts.isMethodDeclaration(target) && isMethod)
+      if (ts.isMethodDeclaration(target) && ts.isMethodDeclaration(method))
         notification(target, new Set([method]), receiver!.object!.path ?? '');
       const body = lowerCallable(cls, target, true);
       if (!isStatement && isVoid(target)) fail(node, 'A void method has no value');
@@ -454,8 +500,7 @@ function lowerWith(
 
     function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
       const loc = location(node);
-      if (isMethod && node.kind === ts.SyntaxKind.ThisKeyword)
-        return { sort: 'object', expr: { kind: 'var', name: 'this', loc }, object: receiver };
+      if (isMethod && node.kind === ts.SyntaxKind.ThisKeyword) return { ...self, expr: { ...self.expr, loc } };
       if (node.kind === ts.SyntaxKind.NullKeyword) return { sort: 'object', expr: { kind: 'null', loc } };
       const missing = compareUndefined(lowering, node, scope);
       if (missing !== undefined) return { sort: 'boolean', expr: { kind: 'literal', value: missing, loc } };
@@ -466,6 +511,8 @@ function lowerWith(
           ? call(lowering, node, scope, mode)
           : undefined;
       if (!isAccess(node) || !refers(lowering, node, scope, mode)) return;
+      const value = expandGetter(lowering, node, scope, mode);
+      if (value) return value;
       const { object, key, declared } = place(lowering, node, scope, mode);
       const { sort, type, array } = declared;
       const path = object.object?.path && object.object.path + '.' + key;
@@ -589,7 +636,14 @@ function lowerWith(
   if (!cls) throw new Error('No class ' + className);
   stable(cls);
   const type = { file: source, name: className };
-  const root = methods.method(type, methodName);
+  const [, kind, key] = /^([gs]et)\$(\w+)$/.exec(methodName) ?? [];
+  const accessor = cls.members.find(
+    (m): m is ts.AccessorDeclaration =>
+      (kind === 'get' ? ts.isGetAccessorDeclaration(m) : ts.isSetAccessorDeclaration(m)) && m.name?.getText() === key,
+  );
+  if (accessor?.modifiers?.length) fail(accessor, 'Expected an instance accessor');
+  if (accessor) methods.checkMember(cls, accessor);
+  const root = accessor ?? methods.method(type, methodName);
   const checked = lowerCallable(type, root, false);
   if (storesReference && readsCell)
     fail(readsCell, 'Array elements in a method that stores a reference are unsupported');

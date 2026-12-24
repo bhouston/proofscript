@@ -56,7 +56,6 @@ test.each([
   ['this.intensity = p', 'this.power = p'],
   ['this.intensity = p', 'this.intensity += p'],
   ['this.intensity = p', 'this.intensity = external()'],
-  ['this.intensity = p', 'this.intensity = 1;this.intensity = p'],
   ['@param {number}', '@param {string}'],
   ['set power(p)', 'set power(p=1)'],
   ['Object.is(this.width,old(this.width))', 'result === this'],
@@ -116,13 +115,12 @@ test('boolean fields, getter results and setter arguments keep their declared ty
   writeFileSync(path, flags);
   const report = await verifyWithAssumptions([path], { isolated: true, numericMode: 'float64' });
   expect(report).toMatchObject({ verified: names, diagnostics: [] });
-  // The field declaration is an assumption about every instance, so it is reported.
   expect(Object.fromEntries(report.assumptions.map((item) => [item.name, item.parameters]))).toEqual({
+    // It has a @type and no @returns, so the rewriters check it.
     'Camera.get.reversedDepth': [{ name: 'this$_reversedDepth', sort: 'boolean' }],
     'Camera.set.reversedDepth': [
+      { name: 'this', sort: 'object' },
       { name: 'value', sort: 'boolean' },
-      { name: 'this$_reversedDepth', sort: 'boolean' },
-      { name: 'this$version', sort: 'float64' },
     ],
     'Camera.get.isCamera': [],
     'Camera.set.needsUpdate': [
@@ -132,7 +130,7 @@ test('boolean fields, getter results and setter arguments keep their declared ty
     ],
   });
   const constant = flags.replace('return true', 'return false');
-  expect((await failure(constant))?.message).toMatch(/^TS2367 .*'false' and 'true'/);
+  expect((await failure(constant))?.message).toBe('Postcondition failed');
   expect(await check(constant.replace('result === true', 'result === false'))).toMatchObject({ verified: names });
 });
 
@@ -193,7 +191,6 @@ test.each([
   ['if (value === true) this.version++', 'if (this.version) this.version++'],
   ['if (value === true) this.version++', 'if (value === true) this.version++; else this.version--'],
   ['if (value === true) this.version++;', 'if (value === true) { this.version++; this.version++; }'],
-  ['if (value === true) this.version++', 'if (value === true) this.version += 1'],
   ['if (value === true) this.version++', 'if (value === true) this.reversedDepth = value'],
 ])('rejects mixed or unsupported boolean accessor %s replaced by %s', async (from, to) => {
   const changed = flags.replace(from, to);
@@ -322,20 +319,17 @@ test('getters read declared nested data fields and array lengths', async () => {
   writeFileSync(path, nested);
   const report = await verifyWithAssumptions([path], { isolated: true, numericMode: 'float64' });
   expect(report).toMatchObject({ verified: nestedNames, diagnostics: [] });
-  // Each step of a path is reported as a data property, and a length as a uint32.
+  // Each step of a path is reported as a data property.
   expect(report.assumptions.map((item) => [item.parameters, item.fields])).toEqual([
     [
-      [{ name: 'this$data$count', sort: 'float64' }],
+      [{ name: 'this', sort: 'object' }],
       [
         { root: 'this', read: ['data'], write: [] },
         { root: 'this.data', read: ['count'], write: [] },
       ],
     ],
     [
-      [
-        { name: 'this$_instanceInfo$length', refinement: 'uint32', sort: 'number' },
-        { name: 'this$_availableInstanceIds$length', refinement: 'uint32', sort: 'number' },
-      ],
+      [{ name: 'this', sort: 'object' }],
       [
         { root: 'this', read: ['_availableInstanceIds', '_instanceInfo'], write: [] },
         { root: 'this._instanceInfo', read: ['length'], write: [] },
@@ -343,7 +337,7 @@ test('getters read declared nested data fields and array lengths', async () => {
       ],
     ],
     [
-      [{ name: 'this$_instanceInfo$length', refinement: 'uint32', sort: 'number' }],
+      [{ name: 'this', sort: 'object' }],
       [
         { root: 'this', read: ['_instanceInfo'], write: [] },
         { root: 'this._instanceInfo', read: ['length'], write: [] },
@@ -370,7 +364,7 @@ test.each([
   ],
   ['return this._instanceInfo.length -', 'return this._instanceInfo.length +', {}],
   // A difference of lengths may be negative, and a length never is.
-  ['@type {float64}', '@ensures result >= 0', { 'this._instanceInfo.length': '0' }],
+  ['@type {float64}', '@ensures result >= 0', {}],
   ['result >= 0', 'result < 0', {}],
   ['result >= 0', 'result > 0', { 'this._instanceInfo.length': '0' }],
   ['result <= 4294967295', 'result < 4294967295', { 'this._instanceInfo.length': '4294967295' }],
@@ -570,13 +564,17 @@ test.each([
   expect((await failure(material.replace(from, to)))?.message).toMatch(/^Expected at most one write to this\.\w+ in/);
 });
 
+test('a setter can write a field twice and use a compound update', async () => {
+  const twice = material.replace('this._alphaTest = value;', 'this._alphaTest = 0; this._alphaTest = value;');
+  expect((await check(twice.replace('this.version++', 'this.version += 1'))).diagnostics).toEqual([]);
+});
+
 test.each([
   ['an else branch', increment, increment + ' else this.version--;'],
   ['two writes under one guard', 'this.version++;', '{ this.version++; this._alphaTest = value; }'],
   ['a numeric guard', '(this._alphaTest > 0 !== value > 0)', '(value)'],
   ['a guard mixing sorts', '!== value > 0', '!== value'],
   ['a loose comparison', '!== value > 0', '!= value > 0'],
-  ['a compound update', 'this.version++', 'this.version += 1'],
   ['an increment used as a value', 'this._alphaTest = value', 'this._alphaTest = this.version++'],
   ['a guard with a side effect', 'this._alphaTest > 0 !==', 'this.version++ > 0 !=='],
   ['a nested setter call', 'this._alphaTest = value', 'this.alphaTest = value'],
