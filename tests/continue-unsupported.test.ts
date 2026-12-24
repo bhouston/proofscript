@@ -26,7 +26,7 @@ export function inc(x) {
 }
 
 /**
- * @param {Array<number>} xs
+ * @param {Set<number>} xs
  * @returns {number}
  */
 export function total(xs) {
@@ -41,7 +41,7 @@ test('checks supported functions next to an unsupported one and still fails', as
   const report = await verify([file]);
   expect(report.verified).toEqual(['inc']);
   expect(report.diagnostics.map((d) => [d.line, d.message])).toEqual([
-    [16, expect.stringContaining('Expected bigint, number, boolean or string')],
+    [16, expect.stringContaining('Declare Map and Set parameters as ReadonlyMap')],
   ]);
   const cli = spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', file], {
     encoding: 'utf8',
@@ -104,7 +104,7 @@ test('failFast restores the whole-module rejection', async () => {
     diagnostics: [
       expect.objectContaining({
         line: 16,
-        message: expect.stringContaining('Expected bigint, number, boolean or string'),
+        message: expect.stringContaining('Declare Map and Set parameters as ReadonlyMap'),
       }),
     ],
   });
