@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { componentSwitch } from './component-switch.js';
 import { arraySort, declared as declaredSort, numericDefaults, parameterSort, primitive } from './declared-sorts.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
+import { unionMembers } from './field-types.js';
 import { lowerBody } from './frontend.js';
 import { declaredName, fieldsRead, isArray, isCollection } from './ir.js';
 import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
@@ -289,7 +290,8 @@ function lowerWith(
       : capacity
         ? { sort: 'number' as const }
         : annotation
-          ? declaredType(annotation)
+          ? // A union of other names lists numeric constants, which is checked below.
+            (declaredType(annotation) ?? (unionMembers(annotation).length > 1 ? number : undefined))
           : methods.arrayField(cls, key)
             ? { sort: 'object' as const, array: true as const }
             : number;

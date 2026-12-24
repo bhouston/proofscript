@@ -943,6 +943,42 @@ describe('locals without an initializer', () => {
   });
 });
 
+describe('fields typed with the names of constants', () => {
+  const sampler = (type: string, contract: string, body: string) => `const Once = 1000, Repeat = 1001;
+class Sampler {
+  constructor() {
+    /** @type {${type}} */
+    this.mode = Once;
+  }
+  /**
+   * @param {uint8} value
+   * @return {Sampler}
+   * ${contract}
+   */
+  setMode(value) {
+    ${body}
+    return this;
+  }
+}`;
+
+  test.each([
+    ['(Once|Repeat)', '@ensures this.mode === value', 'this.mode = value;', undefined],
+    ['Once|Repeat', '@ensures this.mode === value', '', 'Postcondition failed'],
+  ])('%s: %s', async (type, contract, body, message) => {
+    const failure = await check(sampler(type, contract, body), 'Sampler.setMode');
+    expect(failure?.message).toBe(message);
+  });
+
+  // One name alone stands for a class that is not found.
+  test.each(['Once', '(Once|string[])', 'Sampler|Date', 'Map<string, number>', '(Once|null)'])(
+    'rejects %s',
+    async (type) => {
+      const source = sampler(type, '@ensures this.mode === value', 'this.mode = value;');
+      await expect(check(source, 'Sampler.setMode')).rejects.toThrow(/^Field mode |the field mode$/);
+    },
+  );
+});
+
 describe('unrolled loops', () => {
   test.each([
     ['@ensures this.x === 2', 'for (let i = 0; i < 3; i++) this.x = i;', undefined],
