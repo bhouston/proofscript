@@ -1104,6 +1104,74 @@ let changing = 5;
   });
 });
 
+describe('two modules that name the classes of each other', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'rattlescript-modules-'));
+  afterAll(() => rmSync(folder, { force: true, recursive: true }));
+  writeFileSync(
+    join(folder, 'Ball.js'),
+    `class Other {
+  constructor() {
+    this.size = 0;
+  }
+}
+export class Ball {
+  constructor() {
+    this.size = 0;
+  }
+  /**
+   * @param {Wall} wall
+   * @return {number}
+   */
+  reach(wall) {
+    return wall.size - this.size;
+  }
+  /**
+   * @param {Other} wall
+   * @return {number}
+   */
+  measure(wall) {
+    return wall.size;
+  }
+}`,
+  );
+  // Ball.js finds Wall in the file next to it.
+  const lower = async (name: string, body: string) => {
+    const path = join(folder, 'Wall.js');
+    const source = `import { Ball } from './Ball.js';
+class Other {
+  constructor() {
+    this.size = 0;
+  }
+}
+export class Wall {
+  constructor() {
+    this.size = 0;
+  }
+  /**
+   * @param {Ball} ball
+   * @param {Other} other
+   * @return {number}
+   * @ensures Object.is(result, this.size - ball.size)
+   */
+  ${name}(ball, other) {
+    ${body}
+  }
+}`;
+    writeFileSync(path, source);
+    const file = ts.createSourceFile(path, source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+    return (await solve(lowerMethod(file, 'Wall.' + name, sources).functions, { isolated: true })).diagnostics;
+  };
+
+  test('a class that is reached through another module is the same class', async () => {
+    expect(await lower('reach', 'return ball.reach(this);')).toEqual([]);
+    expect(await lower('reach', 'return ball.reach(this) + 1;')).toMatchObject([{ message: 'Postcondition failed' }]);
+  });
+
+  test('classes of one name in two files differ', async () => {
+    await expect(lower('reach', 'return ball.measure(other);')).rejects.toThrow('Expected the declared class');
+  });
+});
+
 describe('unrolled loops', () => {
   test.each([
     ['@ensures this.x === 2', 'for (let i = 0; i < 3; i++) this.x = i;', undefined],

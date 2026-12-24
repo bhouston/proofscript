@@ -1088,9 +1088,14 @@ export class Methods {
   }
 
   // Both names denote the same declaration, or the same undeclared host type.
+  // The checked file is read again if another module leads back to it.
   sameType(a: ClassRef, b: ClassRef) {
-    const cls = this.classDeclaration(a);
-    return cls === this.classDeclaration(b) && (!!cls || a.name === b.name);
+    const [x, y] = [this.classDeclaration(a), this.classDeclaration(b)];
+    if (!x || !y) return x === y && a.name === b.name;
+    return (
+      x === y ||
+      (x.name?.text === y.name?.text && resolve(x.getSourceFile().fileName) === resolve(y.getSourceFile().fileName))
+    );
   }
 
   // A field holds null or undefined only if its declaration says so.
