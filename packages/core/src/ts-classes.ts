@@ -11,6 +11,9 @@ import { memberKey, moduleWrites } from './module-writes.js';
 // text back to the TypeScript source.
 const type = (node: ts.TypeNode) => node.getText().replace(/\s+/g, ' ');
 
+const numberLike = (t: ts.Type): boolean =>
+  t.isUnion() ? t.types.every(numberLike) : !!(t.flags & ts.TypeFlags.NumberLike);
+
 // The members of an interface or object type as a class of data fields. The
 // `structural` tag records that any object of that shape may be passed.
 function structural(name: string, node: ts.Declaration, local: boolean): string | undefined {
@@ -80,6 +83,14 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
     const shape =
       declaration && !rest.length && structural(id.text, declaration, declaration.getSourceFile() === program);
     if (shape) text += shape;
+    // A name that cannot be found may be a numeric constant, so say when an alias or an enum can be something else.
+    // It can still be a number too, which `===` does not compare by identity.
+    else if (
+      declaration &&
+      (ts.isTypeAliasDeclaration(declaration) || ts.isEnumDeclaration(declaration)) &&
+      !numberLike(checker.getDeclaredTypeOfSymbol(target!))
+    )
+      text += '/** @typedef {number|unknown} ' + id.text + ' */\n';
     else unresolved.add(id.text);
   }
   // Only the program has symbols. Contracts on functions add an import of their helpers after the user's statements.

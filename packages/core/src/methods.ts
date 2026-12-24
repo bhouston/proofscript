@@ -1322,13 +1322,13 @@ export class Methods {
 
   // Whether a type may name a number. A name that cannot be found may be a
   // numeric constant.
-  private numeric(type: Member): boolean {
+  private numeric(type: Member, members?: 'every' | 'some', seen?: readonly ts.Node[]): boolean {
     if (typeof type === 'string') return false;
     const kind = this.kindOf(type);
     if (kind) return kind === 'number';
     if (!ts.isTypeReferenceNode(type) || type.typeArguments) return false;
     const ref = namedType(type);
-    return !!ref && this.numericName(ref);
+    return !!ref && this.numericName(ref, members, seen);
   }
 
   // Whether a value of a named type may be a number.
@@ -1338,7 +1338,7 @@ export class Methods {
     return kind ? kind === 'number' : !ref.generic && this.numericName(ref, 'some');
   }
 
-  private numericName(ref: ClassRef, members: 'every' | 'some' = 'every'): boolean {
+  private numericName(ref: ClassRef, members: 'every' | 'some' = 'every', seen: readonly ts.Node[] = []): boolean {
     if ((ref.name === 'Object' && !this.bound(ref)) || ref.name === 'Function' || this.classDeclaration(ref))
       return false;
     const alias = typedef(ref);
@@ -1348,13 +1348,9 @@ export class Methods {
     ) {
       const target = alias && (alias as ts.JSDocTypedefTag).typeExpression;
       const inner = target && !ts.isJSDocTypeLiteral(target) ? target.type : undefined;
-      // ponytail: an alias of an alias or of an import is taken to be a number.
-      return (
-        !inner ||
-        ts.isTypeReferenceNode(inner) ||
-        /\bimport\s*\(/.test(inner.getText()) ||
-        unionMembers(inner)[members]((m) => this.numeric(m))
-      );
+      // ponytail: an alias of an import is taken to be a number.
+      if (!inner || /\bimport\s*\(/.test(inner.getText())) return true;
+      return !seen.includes(inner) && unionMembers(inner)[members]((m) => this.numeric(m, members, [...seen, inner]));
     }
     return false;
   }
