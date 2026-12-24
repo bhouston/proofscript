@@ -77,15 +77,43 @@ import { numericRefinement } from './numeric-refinement.js';
 
 let context: Promise<Context> | undefined;
 let release: (() => Promise<void>) | undefined;
+/** Make and delete a context in the module of {@link context}. */
+let make: () => Context;
+let remove: (ctx: Context) => void;
+/** The context of the last check. A failure can still be simplified in it. */
+let current: Context | undefined;
 export function getContext() {
   // Emscripten prints what is thrown below as well.
   return (context ??= init({ printErr: () => {} }).then(({ Context, setParam, Z3, em }) => {
     release = () => releaseHeap(em);
-    // Handles release their terms when JavaScript collects them. Term ids then
+    // Handles free their objects when JavaScript collects them. Term ids then
     // depend on when that happens, and with them the search and its resource
-    // count. Keep all terms, so that the same run always gives the same
-    // answers. They are small next to the solvers, which are released.
-    Z3.dec_ref = () => {};
+    // count. It can also happen after the context is gone. So only `release()`
+    // of a solver or a model frees anything, and the rest goes with the context.
+    const { del_context: deleteContext } = Z3;
+    let releasing = false;
+    const frees = Z3 as unknown as Record<string, (...args: unknown[]) => void>;
+    for (const [name, free] of Object.entries(frees))
+      if (/dec_ref$|^del_context$/.test(name))
+        frees[name] = (...args) => {
+          if (releasing) free(...args);
+        };
+    make = () => {
+      const ctx = new Context('main');
+      for (const { prototype } of [ctx.Solver, ctx.Model]) {
+        const { release: free } = prototype;
+        prototype.release = function () {
+          releasing = true;
+          try {
+            free.call(this);
+          } finally {
+            releasing = false;
+          }
+        };
+      }
+      return ctx;
+    };
+    remove = (ctx) => deleteContext(ctx.ptr);
     // Restrict the string alphabet to 0..0xFFFF before creating the context.
     // Each SMT character is then exactly one UTF-16 code unit, so length,
     // indexing and lexicographic order agree with JavaScript, lone surrogates
@@ -96,7 +124,6 @@ export function getContext() {
     // function as inconclusive. The rest is room for the copy when a large
     // vector grows. The largest proof in the test suite takes 650 MB.
     setParam('memory_max_size', 1000);
-    const ctx = new Context('main');
     // The bindings ignore an error in these calls, and the next call clears it.
     // A lost pop would keep an old goal among the premises of the next one.
     const check = (c: Z3_context, only?: Z3_error_code) => {
@@ -105,7 +132,7 @@ export function getContext() {
     };
     const calls = Z3 as unknown as Record<string, (c: Z3_context, ...rest: unknown[]) => unknown>;
     for (const [name, call] of Object.entries(calls))
-      if (/^(?:mk_|solver_(?:push|pop)$)/.test(name))
+      if (/^(?:mk_(?!config|context)|solver_(?:push|pop)$)/.test(name))
         calls[name] = (c, ...rest) => {
           const result = call(c, ...rest);
           check(c);
@@ -153,7 +180,7 @@ export function getContext() {
       worker.onerror = (event) => crash(event.message);
       return loaded;
     };
-    return ctx;
+    return make();
   }));
 }
 
@@ -186,11 +213,23 @@ async function releaseHeap({ PThread, HEAPU32 }: { PThread: Record<string, Worke
   atomics.waitAsync = waitAsync;
 }
 
+// Term ids and resource counts continue within a context, and can change whether
+// a hard query is answered. In a context of its own, the answer for a function
+// does not depend on what was checked before it.
+export const contexts = {
+  async create(): Promise<Context> {
+    await getContext();
+    if (current) remove(current);
+    return (current = make());
+  },
+};
+
 /** Start the next check with a fresh module. */
 async function discardContext() {
   context = undefined;
-  // These closures hold terms of the discarded context.
-  failures = new WeakMap();
+  current = undefined;
+  // These closures hold the module.
+  make = remove = undefined!;
   await release?.();
   release = undefined;
 }
@@ -1186,7 +1225,13 @@ class Execution {
           const rounded = fp.compare(e.op, a.z, b.z);
           if (rounded) {
             const unit = fp.unitImplies(e.op, a, b);
-            const test = unit ? unit.or(rounded) : rounded;
+            // An ordering says that neither side is NaN. With a sum of squares, whose NaN test is one of its inputs,
+            // the solver would find that out only from the rounded sum.
+            const ordered = /^[<>]/.test(e.op) ? [a, b].filter((x) => x.nonnegativeOrNaN && x.nanCondition) : [];
+            const test = ordered.reduce(
+              (all, x) => all.and(fp.classify('isNaN', x).not()),
+              unit ? unit.or(rounded) : rounded,
+            );
             if (e.op === '===' || e.op === 'is') this.equalities.push({ op: e.op, left: a.z, right: b.z, test });
             if (unit) this.unitTests.push([rounded, this.ctx.Bool.const('#rounded' + this.unitTests.length)]);
             // In the safe-integer case use the same projection as a later
@@ -2363,12 +2408,7 @@ export function dependencies(
   return calls;
 }
 
-// Failures of the current run, by the counterexample first found. Extra solver
-// work renumbers later terms, which can change whether a hard query is
-// answered. So look for simpler values only once every verdict is known.
-let failures = new WeakMap<Record<string, string>, () => Promise<Simpler>>();
-
-// Every run shares one Z3 context, and Z3 is not thread safe: while a check
+// Every run shares one Z3 module, which is not thread safe: while a check
 // runs on its worker thread, terms built by another run corrupt its memory. Run
 // one at a time. An unexpected error can leave that memory in any state, so
 // later checks start with a fresh module.
@@ -2398,7 +2438,6 @@ async function solveAlone(
     unsupported?: Set<string>;
   } = {},
 ): Promise<ProofReport> {
-  await getContext();
   const report: ProofReport = { verified: [], diagnostics: [] };
   const calls = new Map(functions.map((fn) => [fn, dependencies(fn)]));
   const ordered = callGroups(functions, calls);
@@ -2408,15 +2447,16 @@ async function solveAlone(
   const certify = !!tape || !!options.requireCertificates;
   // Running out of memory leaves this function without an answer. Nothing from
   // that context is used again, so the others are checked in a new one.
+  let simplify: (() => Promise<Simpler>) | undefined;
   const execute = async (fn: Fn, settings: Options, houdini?: boolean, items?: ProofGoal[], proof?: ProofTape) => {
     let execution: Execution | undefined;
     let answering: Answering | undefined;
     try {
-      const ctx = await getContext();
+      const ctx = await contexts.create();
       execution = new Execution(ctx, functions, settings, groups, dropped, houdini);
       answering = new Answering(ctx, execution.build(fn, !!items), settings, houdini);
       const diagnostic = await answering.check(items, proof);
-      if (diagnostic?.counterexample && answering.simplify) failures.set(diagnostic.counterexample, answering.simplify);
+      simplify = answering.simplify;
       return { diagnostic, refuted: execution.refuted };
     } catch (error) {
       if (!outOfMemory(error)) throw error;
@@ -2425,6 +2465,19 @@ async function solveAlone(
       const message = inconclusive(goal) + '. The solver ran out of memory. A smaller function may help';
       const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message, kind: 'other' as const };
       return { diagnostic, refuted: execution?.refuted };
+    }
+  };
+  // Look for simpler values in the failure of the last check.
+  const simplest = async (diagnostic: ProofDiagnostic) => {
+    if (!diagnostic.counterexample || !simplify) return diagnostic;
+    const { abstract: _, ...shown } = diagnostic;
+    try {
+      return { ...shown, ...(await simplify()) };
+    } catch (error) {
+      if (!outOfMemory(error)) throw error;
+      // The violation found first still stands.
+      await discardContext();
+      return diagnostic;
     }
   };
   // Houdini: each round drops the loop candidates it could not prove
@@ -2505,11 +2558,12 @@ async function solveAlone(
           if (items) goals.set(fn.name, items);
         }
       };
+      simplify = undefined;
       const { diagnostic, proof } = pass
         ? await pass.prove(members, inputs, check)
         : { diagnostic: await check(), proof: undefined };
       if (diagnostic) {
-        report.diagnostics.push(diagnostic);
+        report.diagnostics.push(await simplest(diagnostic));
         continue;
       }
       // Publish nothing from a failed group, even if earlier members passed.
@@ -2535,17 +2589,6 @@ async function solveAlone(
         }
       });
       review.push(...cases);
-    }
-  }
-  for (const [i, { abstract: _, ...diagnostic }] of report.diagnostics.entries()) {
-    const simplify = diagnostic.counterexample && failures.get(diagnostic.counterexample);
-    if (!simplify) continue;
-    try {
-      report.diagnostics[i] = { ...diagnostic, ...(await simplify()) };
-    } catch (error) {
-      if (!outOfMemory(error)) throw error;
-      // The violation found first still stands.
-      await discardContext();
     }
   }
   return report;

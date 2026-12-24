@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
-import { getContext, solve } from '../packages/core/src/engine.js';
+import { solve } from '../packages/core/src/engine.js';
 import type { Expr, Fn } from '../packages/core/src/ir.js';
+import { sharedContext } from './shared-context.js';
 
 const loc = { file: 'input.ts', line: 2, column: 3 };
 const zero: Expr = { kind: 'literal', value: 0, loc };
@@ -176,7 +177,7 @@ test('only single-expression specifications may be expanded inside a quantifier'
 // Simulate no answer from the incremental query and, without a witness, of
 // the final unrestricted retry. Every restricted retry uses the real solver.
 test.each([false, true])('checks whether a retry found a genuine violation (with witness: %s)', async (witness) => {
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   const check = vi.spyOn(ctx.Solver.prototype, 'check');
   const retries: string[] = [];
   try {
@@ -216,7 +217,7 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
 });
 
 test('an unanswered feasibility check does not claim that the preconditions conflict', async () => {
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   const check = vi.spyOn(ctx.Solver.prototype, 'check').mockResolvedValueOnce('unknown');
   try {
     const candidate = fn(variable, {
@@ -243,7 +244,7 @@ test.each([
   ['feasibility check', 'float64', 1, ': could not confirm that any input satisfies the preconditions'],
   ['violation', 'number', 1, ' for Postcondition failed'],
 ] as const)('a satisfiable %s without a model is inconclusive', async (_, sort, requests, subject) => {
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   const empty = new ctx.Solver();
   const getModel = ctx.Solver.prototype.model;
   const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => getModel.call(empty));
@@ -272,7 +273,7 @@ test.each([
 });
 
 test('a library contract that can hold needs no model', async () => {
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   const empty = new ctx.Solver();
   const getModel = ctx.Solver.prototype.model;
   const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => getModel.call(empty));
@@ -293,7 +294,7 @@ test('a library contract that can hold needs no model', async () => {
 });
 
 test('an unexpected error while reading a model is not hidden', async () => {
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => {
     throw new Error('Z3 module aborted');
   });
@@ -307,7 +308,7 @@ test('an unexpected error while reading a model is not hidden', async () => {
 
 // Only the unrestricted retry may prove a goal after an incremental query without an answer.
 test.each([false, true])('an unrestricted retry decides a timed-out goal (holds: %s)', async (holds) => {
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   const check = vi.spyOn(ctx.Solver.prototype, 'check');
   const retries: string[] = [];
   try {
