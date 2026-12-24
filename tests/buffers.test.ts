@@ -43,6 +43,7 @@ test.each([
   ['this.output.length === 2', 'this.output.length === 1', 'out of bounds'],
   ['this.stride === 2', 'this.stride === 0', 'a constant number of iterations'],
   ['++i', '--i', 'a constant number of iterations'],
+  ['this.stride === 2', 'this.stride <= 2', 'a constant number of iterations'],
   ['output[i]=', 'input[i]=', 'Cannot write'],
   ['return output', 'return input', 'Postcondition failed'],
   ['this.output.length === 2', 'this.output.length > 0', 'out of bounds'],
