@@ -55,8 +55,9 @@ type Declared = ObjectType & {
 };
 
 const number: Declared = { sort: 'float64' };
-const reference = ({ type, array, sequence, elements }: ObjectType): ObjectType => ({
+const reference = ({ type, union, array, sequence, elements }: ObjectType): ObjectType => ({
   type,
+  union,
   array,
   sequence,
   elements,
@@ -212,6 +213,10 @@ function lowerWith(
     if (isNumberArray(node)) return { sort: 'object', array: true };
     if (ts.isUnionTypeNode(node)) {
       const isNull = (t: ts.TypeNode) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword;
+      const union = node.types.flatMap((t) => namedType(t) ?? []);
+      const known = (type: ClassRef) =>
+        !type.element && !type.generic && methods.classDeclaration(type) && !methods.invariants(type).length;
+      if (union.length === node.types.length && union.every(known)) return { sort: 'object', union };
       const rest = node.types.filter((t) => !isNull(t));
       const only = rest.length === 1 && node.types.length === 2 ? declaredType(rest[0]) : undefined;
       return only?.sort === 'object' ? { ...only, nullable: true } : undefined;
@@ -280,6 +285,12 @@ function lowerWith(
       if (key !== 'length') fail(node, 'Expected the length or an element of an array');
       return lengthField;
     }
+    const union = object.object?.union;
+    if (union) {
+      const all = union.map((type) => data({ ...object, object: { type } }, key, node));
+      const numbers = all.every(({ sort, refinement }) => sort === 'float64' && !refinement);
+      return numbers ? number : fail(node, 'Expected a number in each class of a union');
+    }
     if (!cls) return fail(node, 'Expected an object');
     if (methods.accessor(cls, key)) fail(node, 'An accessor cannot be written or listed as a field');
     // An accessor has no caller whose proof could show that another object has the field.
@@ -316,7 +327,11 @@ function lowerWith(
     const { type, array, sequence, elements } = value.object ?? {};
     const arrays = array && !sequence && declared.array;
     const [a, b] = arrays ? [elements, declared.elements] : [type, declared.type];
-    const same = a && b ? methods.sameType(a, b) : arrays && a === b;
+    const same = declared.union
+      ? !!a && declared.union.some((other) => methods.sameType(a, other))
+      : a && b
+        ? methods.sameType(a, b)
+        : arrays && a === b;
     if (value.expr.kind === 'null' ? !declared.nullable : !same) fail(node, 'Expected the declared class');
     return value.expr;
   }
@@ -609,13 +624,19 @@ function lowerWith(
       }
     }
 
-    /** Whether `x === undefined` or `x !== undefined` holds. Every argument is there, and every local has a value. */
-    function compareUndefined(lowering: Lowering, node: ts.Expression, scope: Scope): boolean | undefined {
-      if (ts.isParenthesizedExpression(node)) return compareUndefined(lowering, node.expression, scope);
-      if (!ts.isBinaryExpression(node) || !ts.isIdentifier(node.left) || !ts.isIdentifier(node.right)) return;
+    /**
+     * Whether `x === undefined` or `x !== undefined` holds. Every argument is there, and every local has a value.
+     * A field of a parameter with a union type is required to hold a number.
+     */
+    function compareUndefined(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean | undefined {
+      if (ts.isParenthesizedExpression(node)) return compareUndefined(lowering, node.expression, scope, mode);
+      if (!ts.isBinaryExpression(node) || !ts.isIdentifier(node.right)) return;
       const { left, operatorToken, right } = node;
       if (right.text !== 'undefined' || checker.getSymbolAtLocation(right)?.declarations?.length) return;
-      if (!scope.has(lowering.irName(left))) return;
+      if (ts.isPropertyAccessExpression(left) && ts.isIdentifier(left.expression)) {
+        if (!objects.get(lowering.irName(left.expression))?.union) return;
+        place(lowering, left, scope, mode);
+      } else if (!ts.isIdentifier(left) || !scope.has(lowering.irName(left))) return;
       if (operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) return false;
       if (operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) return true;
     }
@@ -762,7 +783,7 @@ function lowerWith(
         const [initializer] = ts.createSourceFile(file.fileName, text, ts.ScriptTarget.ES2022, true).statements;
         return lowering.expression((initializer as ts.ExpressionStatement).expression, scope, mode);
       }
-      const missing = compareUndefined(lowering, node, scope);
+      const missing = compareUndefined(lowering, node, scope, mode);
       if (missing !== undefined) return { sort: 'boolean', expr: { kind: 'literal', value: missing, loc } };
       const fact = ts.isCallExpression(node) && sequenceFact(lowering, node, scope, mode, slot(node));
       if (fact) return fact;
@@ -944,7 +965,7 @@ function lowerWith(
         return [{ kind: 'return', expr: assigned(lowering.expression(node.expression, scope, {}), result, node), loc }];
       if (ts.isIfStatement(node)) {
         // The default of a parameter that is there.
-        const test = compareUndefined(lowering, node.expression, scope);
+        const test = compareUndefined(lowering, node.expression, scope, {});
         const taken = test ? node.thenStatement : node.elseStatement;
         if (test === undefined) return;
         return taken ? lowering.statement(taken, scope) : [];

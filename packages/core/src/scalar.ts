@@ -36,6 +36,8 @@ export interface Typed {
 /** A reference to an instance of a class, an array of numbers or objects, or a sequence of records. Only methods have them. */
 export interface ObjectType {
   type?: ClassRef;
+  /** The possible classes, if there is more than one. */
+  union?: ClassRef[];
   array?: true;
   /** The class of the elements of an array of objects. */
   elements?: ClassRef;

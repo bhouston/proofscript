@@ -1214,6 +1214,92 @@ describe('fields with a record type', () => {
   });
 });
 
+describe('parameters of more than one class', () => {
+  const vectors = (contract: string, body: string, type = 'Flat|Deep') => `class Flat {
+  constructor() {
+    this.x = 0;
+  }
+}
+class Deep {
+  constructor() {
+    this.x = 0;
+    this.w = 0;
+    /** @type {Flat} */
+    this.flat = new Flat();
+  }
+}
+class Named {
+  constructor() {
+    /** @type {boolean} */
+    this.x = true;
+  }
+}
+/** @invariant this.x > 0 */
+class Positive {
+  constructor() {
+    this.x = 1;
+  }
+}
+class Target {
+  constructor() {
+    this.x = 0;
+    this.w = 0;
+  }
+  /**
+   * @param {Flat|Deep} v
+   * @return {void}
+   */
+  take(v) {
+    this.x = v.x;
+  }
+  /**
+   * @param {${type}} v
+   * @param {Flat} flat
+   * @return {Target}
+   * ${contract.split('\n').join('\n   * ')}
+   */
+  copy(v, flat) {
+    ${body}
+    return this;
+  }
+}`;
+  const same = '@ensures Object.is(v.x, old(v.x))';
+
+  test.each<[string, string, string | undefined, string?]>([
+    ['@ensures Object.is(this.x, old(v.x))', 'this.x = v.x;', undefined],
+    [same, 'flat.x = 1;', 'Postcondition failed'],
+    [same, 'this.x = 1;', undefined, 'Flat|Deep'],
+    [same, 'this.x = 1;', 'Postcondition failed', 'Flat|Target'],
+    ['@ensures Object.is(this.w, old(v.w))', 'this.w = v.w !== undefined ? v.w : 1;', undefined],
+    ['@ensures this.w === 1', 'if (v.w === undefined) this.w = 1; else this.w = 2;', 'Postcondition failed'],
+    ['@ensures Object.is(this.x, old(flat.x))', 'this.take(flat);', undefined],
+  ])('%s: %s', async (contract, body, message, type?) => {
+    // An object of an unrelated class is not known to be a different object.
+    const apart = type === 'Flat|Deep' ? '@requires v !== this\n' : '';
+    expect((await check(vectors(apart + contract, body, type), 'Target.copy'))?.message).toBe(message);
+  });
+
+  test.each([
+    ['this.take(this);', 'Flat|Deep', 'Expected the declared class'],
+    ['this.take(v);', 'Flat|Deep', 'Expected the declared class'],
+    ['v.take(flat);', 'Flat|Target', 'Expected an object with a known class'],
+    ['this.x = v.flat.x;', 'Flat|Deep', 'Field flat holds new Flat(), which is not a number'],
+    ['if (v.x) return this;', 'Flat|Named', 'Expected a number in each class of a union'],
+    ['if (flat.x === undefined) return this;', 'Flat|Deep', "Unknown or unsupported variable 'undefined'"],
+    ['', 'Flat|Positive', 'Expected a parameter with a supported JSDoc type'],
+    ['', 'Flat|Array<Flat>', 'Expected a parameter with a supported JSDoc type'],
+    ['', 'Flat|null', 'Expected a parameter with a supported JSDoc type'],
+  ])('rejects %s with %s', async (body, type, message) => {
+    await expect(check(vectors('@ensures true', body, type), 'Target.copy')).rejects.toThrow(message);
+  });
+
+  test('a comparison with undefined reads the field', async () => {
+    const contract = '@reads v.x\n@ensures true';
+    const body = 'if (v.w === undefined) return this;';
+    await expect(check(vectors(contract, body), 'Target.copy')).rejects.toThrow('Undeclared read of v.w in copy');
+  });
+});
+
 describe('unrolled loops', () => {
   test.each([
     ['@ensures this.x === 2', 'for (let i = 0; i < 3; i++) this.x = i;', undefined],
