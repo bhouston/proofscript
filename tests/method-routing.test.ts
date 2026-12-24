@@ -92,13 +92,31 @@ hidden(): C { const v = 1; this.n = v; this.notify(); return this; }`,
   expect(early.messages).toContainEqual(expect.stringContaining('immediately before return this'));
   const body = await check(replace('notify(): void {}', 'notify(): void { this.n = 5; }'));
   expect(body.messages).toContainEqual(expect.stringContaining('empty no-argument notification placeholder'));
-  // The replacement writes a field, which only the rewriters model.
-  const field = 'version: number = 0;\nnotify(): void {}';
-  const writes = cls(
-    field,
-    members()[1]!.replace('preservesState(this.notify)', 'writesOnly(this.notify, this.version)'),
-  );
-  expect(await check(writes)).toMatchObject({ verified: ['C.set'], direct: [] });
+});
+
+test('a notification gives the field that it can write an unknown value', async () => {
+  const members = (ensures: string, type = 'number', writes = 'this.n, this.version') =>
+    cls(
+      `version: ${type} = 0;\nnotify(): void {}`,
+      `/** @param {C} other
+ * @requires writesOnly(this.notify, this.version)
+ * @ensures ${ensures} */
+set(other: C): C { this.n = 2; this.version = 1; this.notify(); return this; }`,
+      `/** @param {C} other
+ * @requires writesOnly(this.notify, this.version)
+ * @ensures this.n === 2
+ * @writes ${writes} */
+put(other: C): C { return this.set(other); }`,
+    );
+  expect(await check(members('this.n === 2'))).toMatchObject({ messages: [], direct: ['C.set', 'C.put'] });
+  const apart = 'this === other || Object.is(other.version, old(other.version))';
+  expect(await check(members(apart))).toMatchObject({ messages: [], direct: ['C.set', 'C.put'] });
+  for (const wrong of ['this.version === 1', 'this.version === this.version', apart.slice(18)])
+    expect((await check(members(wrong))).messages).toEqual(['Postcondition failed']);
+  expect((await check(members('true', 'number', 'this.n'))).messages).toEqual([
+    'Undeclared write of this.version in put',
+  ]);
+  expect(await check(members('this.version >= 0', 'uint8'))).toMatchObject({ direct: [] });
 });
 
 test('does not try the rewriters after a failed proof', async () => {

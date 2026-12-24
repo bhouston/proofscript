@@ -1768,21 +1768,21 @@ class Execution {
       if (stmt.kind === 'write') {
         const object = this.object(stmt.object, env, path);
         const key = '.' + stmt.field;
-        const value = this.expr(stmt.value, env, path);
+        const field = this.heap!.fields.find(({ name }) => name === stmt.field)!;
+        const value = stmt.value ? this.expr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
         this.refuse(this.heap!.isGlobal(object, true), 'Cannot mutate a @fixed object', stmt.loc, path);
         if (value.sort === 'object')
-          this.refuse(this.heap!.isGlobal(value), 'Cannot store a scratch object in a field', stmt.value.loc, path);
+          this.refuse(this.heap!.isGlobal(value), 'Cannot store a scratch object in a field', stmt.value!.loc, path);
         for (const { object: kept, field: name, path: at } of this.preserved)
           if (name === stmt.field)
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
-        const field = this.heap!.fields.find(({ name }) => name === stmt.field);
-        if (map?.sort !== 'field' || value.sort !== this.termSort(field!.sort))
+        if (map?.sort !== 'field' || value.sort !== this.termSort(field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
         // Every read relies on the declared type, and the lowering compares only the classes of a write.
-        if (value.sort === 'object' && !field!.nullable)
-          this.notNull(value, 'The value can be null', stmt.value.loc, path);
+        if (value.sort === 'object' && !field.nullable)
+          this.notNull(value, 'The value can be null', stmt.value!.loc, path);
         env.set(key, this.heap!.write(map, object, value));
         continue;
       }
@@ -2314,7 +2314,7 @@ export function dependencies(
       s.else.forEach(stmt);
     } else if (s.kind === 'write') {
       expr(s.object);
-      expr(s.value);
+      if (s.value) expr(s.value);
     } else if (s.kind === 'external') expr(s);
     else if (s.kind !== 'break' && s.kind !== 'continue') {
       expr(s.expr);

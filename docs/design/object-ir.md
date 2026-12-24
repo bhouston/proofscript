@@ -116,7 +116,7 @@ A function with a single `return`, such as `clamp`, is called in the same way. I
 
 A getter that is a single `return` of an expression over fields is replaced by its expression, in code and in contracts. The expression must read a field on every path, because a read through `null` throws. An accessor with a contract is lowered like a method, and its reads through another object need a class that declares the field.
 
-`@requires preservesState(this.notify)` states that a replacement of `notify` keeps every field, so the notification lowers to nothing. Each caller needs the same requirement, about its own receiver. `writesOnly` stays with the rewriters.
+`@requires preservesState(this.notify)` states that a replacement of `notify` keeps every field, so the notification lowers to nothing. Each caller needs the same requirement, about its own receiver. With `writesOnly(this.notify, this.count)` it lowers to a `write` without a value, which gives `count` an unknown number. The type of the field must be `number` or `float64`, because nothing says that a replacement keeps a smaller domain.
 
 An operand of `?:`, `&&` or `||` runs in a state of its own, and the engine merges it like an `if`. The engine evaluates the fallback of `map.get(key) ?? fallback` in the state of the read, so a method call in an operand of `??` is rejected.
 

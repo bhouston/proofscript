@@ -351,9 +351,8 @@ function lowerWith(
     const unknown = ['invariant', 'numeric', ...permissions];
     for (const { tagName } of ts.getJSDocTags(method))
       if (unknown.includes(tagName.text)) fail(method, '@' + tagName.text + ' is unsupported here');
-    // The placeholder of a callback that keeps every field. Each caller has the same requirement.
+    // The placeholder of a callback that keeps every field but one. Each caller has the same requirement.
     const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
-    if (placeholder?.field) fail(method, 'A notification that writes a field is unsupported here');
     const { declaration, checker, file } = code ?? withContract(sources, method);
     const policy = numericDefaults(declaration, checker, true, mixed);
     const returned = constructs ? undefined : ts.getJSDocReturnType(declaration);
@@ -1011,7 +1010,12 @@ function lowerWith(
       if (placeholder && isNotification((node.parent as ts.Block).statements, node, placeholder.name)) {
         // The application can replace it, and the contract says what the replacement keeps.
         own.add(effect.expression);
-        return [];
+        const key = placeholder.field;
+        if (!key) return [];
+        const { sort, refinement } = use(self, key, node);
+        if (sort !== 'float64' || refinement) fail(node, 'Expected a notification that writes a number');
+        accesses.push({ root: 'this', key, kind: 'write' });
+        return [{ kind: 'write', object: self.expr, field: key, loc }];
       }
       const { expr } = call(lowering, effect, scope, {}, true);
       return [{ kind: 'const', name: '#call' + temporaries++, expr, loc }];

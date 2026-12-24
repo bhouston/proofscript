@@ -268,7 +268,8 @@ export type Stmt = { loc: Location } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'lemma'; expr: Expr }
-  | { kind: 'write'; object: Expr; field: string; value: Expr }
+  // Without a value, the field gets an unknown one.
+  | { kind: 'write'; object: Expr; field: string; value?: Expr }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
       kind: 'while';
