@@ -285,7 +285,8 @@ function select(
   b: Term | Cells | Coll,
   loc: Location,
 ): Term | Cells | Coll {
-  if (a.sort === 'object' && b.sort === 'object') return { sort: 'object', z: ctx.If(test, a.z, b.z) };
+  if (a.sort === 'object' && b.sort === 'object')
+    return a.z.eqIdentity(b.z) ? a : { sort: 'object', z: ctx.If(test, a.z, b.z) };
   if (a.sort === 'collection' && b.sort === 'collection' && a.type === b.type) {
     const pick = (x?: SMTArray, y?: SMTArray) => x && y && (ctx.If(test, x, y) as SMTArray);
     return {
@@ -996,13 +997,21 @@ class Execution {
         const a = evaluate(e.left);
         if (e.op === '||' && a.sort === 'float64') {
           const fallback = a.z.isZero().or(fp.classify('isNaN', a));
-          return select(this.ctx, fallback, evaluate(e.right, path.and(fallback)), a, loc);
+          const right = new Map(env);
+          const other = this.expr(e.right, right, path.and(fallback));
+          this.join(env, fallback, right, env, {}, loc);
+          return select(this.ctx, fallback, other, a, loc);
         }
         if (e.op === '&&' || e.op === '||') {
           const left = predicate(a, loc);
           const side = e.op === '&&' ? 'yes' : 'no';
           const known = apart(a)[side];
-          const other = this.within(known, () => evaluate(e.right, path.and(e.op === '&&' ? left : left.not())));
+          const scope = new Map(env);
+          const other = this.within(known, () =>
+            this.expr(e.right, scope, path.and(e.op === '&&' ? left : left.not())),
+          );
+          const [yes, no] = e.op === '&&' ? [scope, env] : [env, scope];
+          this.join(env, left, yes, no, apart(a), loc);
           let right = predicate(other, loc);
           // In a guarded property (t !== 0 || ...), the second operand can
           // use the known value of t. Keep the original guard on all paths.
@@ -1210,8 +1219,11 @@ class Execution {
       case 'conditional': {
         const value = evaluate(e.test);
         const test = predicate(value, loc);
-        const yes = this.within(apart(value).yes, () => evaluate(e.yes, path.and(test)));
-        const no = this.within(apart(value).no, () => evaluate(e.else, path.and(test.not())));
+        const left = new Map(env),
+          right = new Map(env);
+        const yes = this.within(apart(value).yes, () => this.expr(e.yes, left, path.and(test)));
+        const no = this.within(apart(value).no, () => this.expr(e.else, right, path.and(test.not())));
+        this.join(env, test, left, right, apart(value), loc);
         return select(this.ctx, test, yes, no, loc);
       }
       case 'binding': {
@@ -1641,6 +1653,18 @@ class Execution {
     return exit;
   }
 
+  /** Merge what the two arms of a branch or of an expression left. An operand can call a method that writes fields. */
+  private join(env: Env, test: Bool, left: Env, right: Env, sides: Apart, loc: Location) {
+    for (const name of env.keys()) {
+      const a = left.get(name)!,
+        b = right.get(name)!;
+      if (a === b) continue;
+      if (a.sort === 'field' && b.sort === 'field') {
+        env.set(name, this.heap!.merge(test, a, b, sides));
+      } else env.set(name, select(this.ctx, test, a as Term, b as Term, loc));
+    }
+  }
+
   // Only assignments to outer bindings escape a block. Merge them on
   // fallthrough and keep early returns as separate guarded outcomes.
   private block(body: Stmt[], parent: Env, path: Bool, exits: Exit[]): Bool {
@@ -1654,14 +1678,7 @@ class Execution {
           right = new Map(env);
         const yes = this.within(sides.yes, () => this.block(stmt.yes, left, path.and(test), exits));
         const no = this.within(sides.no, () => this.block(stmt.else, right, path.and(test.not()), exits));
-        for (const name of env.keys()) {
-          const a = left.get(name)!,
-            b = right.get(name)!;
-          if (a === b) continue;
-          if (a.sort === 'field' && b.sort === 'field') {
-            env.set(name, this.heap!.merge(test, a, b, sides));
-          } else env.set(name, select(this.ctx, test, a as Term, b as Term, stmt.loc));
-        }
+        this.join(env, test, left, right, sides, stmt.loc);
         path = yes.or(no);
         continue;
       }

@@ -847,7 +847,7 @@ test.each([
   ['an optional call', same, 'this.rescale?.(1); return this;', 'Unsupported call'],
   ['an unknown function', same, 'this.scale = Math.half(k); return this;', 'Unsupported library method Math.half'],
   ['a call in a contract', '@ensures this.rescale(1) === true', 'return this;', 'Unsupported call of this.rescale'],
-  ['a call in an operand', same, 'const b = k > 0 && this.rescale(k); return this;', 'Conditional method calls'],
+  ['a void call in an operand', same, 'const b = k > 0 && this.rescale(k); return this;', 'A void method has no value'],
   ['a call of a number', same, 'this.scale.rescale(1); return this;', 'Expected an object with a known class'],
   ['a missing argument', same, 'this.rescale(); return this;', 'Expected every argument of this.rescale'],
   ['a value of another class', same, 'this.link = this.elements; return this;', 'Expected the declared class'],
@@ -936,10 +936,78 @@ test.each([
   ],
   ['the value of a void method', 'const v = this.clear(); return this;', 'A void method has no value'],
   ['a literal type', "/** @type {'a'} */\nconst s = 'b'; return this;", 'Expected plain types of locals'],
-  ['a conditional call', 'return a.x > 0 ? this.copyFrom(a) : this;', 'Conditional method calls'],
+  [
+    'a call in the fallback of a read',
+    '/** @type {Map<number, number>} */\nconst m = new Map(); const v = m.get(1) ?? this.copyFrom(a).x; return this;',
+    'Method calls in the operand of ??',
+  ],
+  ['a conditional reference that can be null', 'const o = a.x > 0 ? a : null; return this;', 'Objects support only'],
   ['a new object', 'return new Point(1, 2);', 'Unsupported expression: NewExpression'],
 ])('%s stays unsupported', async (_, body, message) => {
   await expect(check(point('@ensures result === this', body), 'Point.change')).rejects.toThrow(message);
+});
+
+describe('a call in only one operand or branch', () => {
+  const contract = '@requires a !== this\n@ensures ';
+  const kept = contract + 'Object.is(this.x, old(this.x))';
+  const copied = contract + 'Object.is(this.x, a.x)';
+  const source = (rule: string, body: string) =>
+    point(rule, body, 'boolean').replace(
+      '  /** @return {void} */',
+      `  /**
+   * @param {Point} p
+   * @return {boolean}
+   */
+  take(p) {
+    this.x = p.x;
+    return true;
+  }
+  /** @return {void} */`,
+    );
+  test.each([
+    ['&& is taken', '@requires a.y > 0\n' + copied, 'return a.y > 0 && this.take(a);'],
+    ['&& is not taken', '@requires a.y < 0\n' + kept, 'return a.y > 0 && this.take(a);'],
+    ['|| is taken', '@requires a.y < 0\n' + copied, 'return a.y > 0 || this.take(a);'],
+    ['|| is not taken', '@requires a.y > 0\n' + kept, 'return a.y > 0 || this.take(a);'],
+    ['the left operand of || always runs', copied, 'return this.take(a) || a.y > 0;'],
+    ['a number stands in for 0', '@requires a.x === 0\n' + kept, 'const v = a.x || this.x; return v === this.x;'],
+    [
+      'a number does not stand in for 1',
+      '@requires a.x === 1\n' + kept,
+      'const v = a.x || this.copyFrom(a).x; return v === 1;',
+    ],
+    [
+      'both branches return the same object',
+      copied,
+      'const o = a.y > 0 ? this.copyFrom(a) : this.copyFrom(a); o.y = 2; return this.y === 2;',
+    ],
+    [
+      'a branch keeps the fields of its own object',
+      '@requires b !== this\n@requires b !== a\n' + contract + 'a.y > 0 ? Object.is(b.x, old(b.x)) : b.x === 3',
+      'const o = a.y > 0 ? this : b; o.x = 3; return true;',
+    ],
+  ])('verifies: %s', async (_, rule, body) => {
+    expect(await check(source(rule, body), 'Point.change')).toBeUndefined();
+  });
+  test.each([
+    ['&& need not run', copied, 'return a.y > 0 && this.take(a);'],
+    ['&& can run', kept, 'return a.y > 0 && this.take(a);'],
+    ['|| need not run', copied, 'return a.y > 0 || this.take(a);'],
+    ['|| can run', kept, 'return a.y > 0 || this.take(a);'],
+    ['the left operand of || always runs', kept, 'return this.take(a) || a.y > 0;'],
+    ['a number stands in for NaN', kept, 'const v = a.x || this.copyFrom(a).x; return v === 1;'],
+    ['one branch writes', kept, 'const o = a.y > 0 ? this.copyFrom(a) : this; return true;'],
+    ['a write goes to either object', kept, 'const o = a.y > 0 ? this : a; o.x = 3; return true;'],
+  ])('rejects: %s', async (_, rule, body) => {
+    expect(await check(source(rule, body), 'Point.change')).toMatchObject({ message: 'Postcondition failed' });
+  });
+  test('a precondition holds where the call runs', async () => {
+    const body = 'return a !== this && this.copyFrom(a) === this;';
+    expect(await check(source('@ensures result === (a !== this)', body), 'Point.change')).toBeUndefined();
+    expect(await check(source('@ensures true', body.replace('a !== this', 'a !== b')), 'Point.change')).toMatchObject({
+      message: 'Precondition failed calling Point.copyFrom',
+    });
+  });
 });
 
 const counter = (

@@ -388,13 +388,10 @@ function lowerWith(
         fail(node, 'Unsupported call of ' + name);
       if (mode.inContract || mode.inAssertion || mode.quantified || mode.inCallback)
         fail(node, 'Unsupported call of ' + name + ' outside executable code');
-      // A write in only one operand or branch of an expression needs a merge of its own.
+      // The engine evaluates the fallback of a Map read in the state of the read.
       for (let at: ts.Node = node; !ts.isStatement(at); at = at.parent)
-        if (
-          ts.isConditionalExpression(at.parent) ||
-          (ts.isBinaryExpression(at.parent) && ['&&', '||', '??'].includes(at.parent.operatorToken.getText()))
-        )
-          fail(node, 'Conditional method calls are unsupported here');
+        if (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+          fail(node, 'Method calls in the operand of ?? are unsupported here');
       const receiver = lowering.expression(callee.expression, scope, mode);
       const cls = receiver.object?.type;
       if (!cls) return fail(node, 'Expected an object with a known class');
