@@ -112,7 +112,7 @@ Use `readonly uint8[]` for a dense, stable array of bytes. The verifier checks t
 
 ### Class methods and editors
 
-In isolated mode, put an explicit contract such as `@ensures` on each method you want checked. On supported scalar methods, use `@type` on a class field or its constructor assignment. The verifier assumes the field type on entry and checks writes within the method. Constructors and arbitrary external writes remain outside the proof.
+In isolated mode, put an explicit contract such as `@ensures` on each method you want checked. On supported scalar methods, use `@type` on a class field or its constructor assignment. The verifier assumes the field type on entry and checks writes within the method. Constructors without a contract and arbitrary external writes remain outside the proof.
 
 ```js
 class Palette {

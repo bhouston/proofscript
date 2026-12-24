@@ -105,7 +105,7 @@ export interface Signature {
   // Set for a function of a package. Its declaration has a contract and no code.
   trusted?: TrustedDeclaration;
   preconditions: number;
-  declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration;
+  declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration;
   /** Set for a method that is lowered from its class. */
   methods?: ObjectForms;
   fn: Fn;

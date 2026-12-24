@@ -1,10 +1,9 @@
 import { lowerMethod, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
 import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
-import { sequenceClass, sequenceMethod } from './sequence.js';
+import { sequenceClause } from './lower-sequences.js';
 import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
 import { guardedArraySource } from './array-stability.js';
-import { rangeListSource } from './range-list.js';
 import { accessorParameters } from './accessors.js';
 import { stringDefault, isStringType, literalUnion } from './string-tokens.js';
 import ts from 'typescript';
@@ -18,13 +17,14 @@ import {
   stable,
   namedType,
   type ClassRef,
+  hasContractTag,
 } from './methods.js';
 import { bindingName, contractCalls, mayWrite, moduleWrites } from './module-writes.js';
 import { mutationSource, type Piece } from './mutation.js';
 import { failed, type Diagnostic, type ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
-import { findJsx, jsxUnsupported, Unsupported } from './unsupported.js';
+import { findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import { errorChecks } from './error-budget.js';
 
 type ErrorAt = (offset: number, message: string) => Diagnostic;
@@ -64,7 +64,6 @@ const layouts = new Map<string, readonly ('Array' | 'Float64Array' | 'typed')[]>
   ['unchangedRange', ['Float64Array']],
   ['typedView', ['typed']],
   ['denseArray', ['Array']],
-  ['writableRanges', ['Array']],
 ]);
 
 // Specialised projections read fields by their spelling. Every path in the
@@ -111,11 +110,7 @@ function checkPaths(
       const called = ts.isCallExpression(node.parent) && node.parent.expression === node;
       // The projections give these methods their standard meaning.
       const name = path.keys.at(-1)!;
-      if (
-        called &&
-        ['push', 'shift', 'slice', 'subarray'].includes(name) &&
-        mayWrite(moduleWrites(owner.file).properties, name)
-      )
+      if (called && ['slice', 'subarray'].includes(name) && mayWrite(moduleWrites(owner.file).properties, name))
         throw new Error('The array method ' + name + ' may be replaced in this file');
       const keys = called ? path.keys.slice(0, -1) : path.keys;
       const sized = keys.at(-1) === 'length' && views.has(spell({ ...path, keys: keys.slice(0, -1) }));
@@ -245,29 +240,6 @@ function methodSource(
     rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
     plain(true);
     return bufferSource(method, name, tags, params, error, methods, tokens);
-  }
-  if (
-    tags.some(
-      (t) => t.tagName.text === 'requires' && typeof t.comment === 'string' && t.comment.startsWith('writableRanges('),
-    )
-  ) {
-    rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
-    if (jsdocNumericName(ts.getJSDocReturnType(method)))
-      return error(method.getStart(), 'Range lists require void results');
-    if (!float64) return error(method.getStart(), 'Range lists require float64 mode');
-    plain();
-    if (
-      tags.some(
-        (t) => t.tagName.text === 'ensures' && typeof t.comment === 'string' && /^appended\s*\(/.test(t.comment),
-      )
-    ) {
-      const field =
-        typeof tags[0]?.comment === 'string' &&
-        /^writableRanges\(\s*this\.([A-Za-z_]\w*)\s*\)$/.exec(tags[0].comment.trim())?.[1];
-      if (!field || tokens.has(field)) return error(method.getStart(), 'Expected a writable sequence');
-      return sequenceMethod(method, name, tags.slice(1), 'this.' + field);
-    }
-    return rangeListSource(method, name, tags, params, tokens);
   }
   const last = body.statements.at(-1);
   if (
@@ -590,17 +562,28 @@ function project(
   const lowered: LoweredMethod[] = [];
   // An attempt can read files that the rewriters would not, so it has its own.
   const direct = new Methods([source]);
-  function lowerDirectly(cls: ts.Identifier, method: ts.MethodDeclaration | ts.AccessorDeclaration) {
+  /** Set `only` if the rewriters know nothing of what the method uses, so that the reader gets the message from here. */
+  function lowerDirectly(
+    cls: ts.Identifier,
+    method: ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration,
+    only: boolean,
+  ) {
     if (!methodSources) return;
     try {
       const kind = ts.isGetAccessorDeclaration(method) ? 'get$' : ts.isSetAccessorDeclaration(method) ? 'set$' : '';
-      const result = lowerMethod(source, cls.text + '.' + kind + method.name.getText(), methodSources, direct, usage);
+      const result = lowerMethod(
+        source,
+        cls.text + '.' + kind + (method.name?.getText() ?? 'constructor'),
+        methodSources,
+        direct,
+        usage,
+      );
       const read = new Set([source, ...direct.sources()]);
       for (const file of read) checkNumericBindings(file.fileName, file.text, read, packTypes);
       return result;
     } catch (e) {
       // Anything else is a bug.
-      if (e instanceof Unsupported || (e as Error).constructor === Error) return;
+      if (!only && (e instanceof Unsupported || (e as Error).constructor === Error)) return;
       throw e;
     }
   }
@@ -682,27 +665,20 @@ function project(
         return error(statement.getStart(), (e as Error).message);
       }
     }
-    if (
-      classTags.length &&
-      !classTags.every(
-        (t) =>
-          t.tagName.text === 'invariant' && typeof t.comment === 'string' && !t.comment.startsWith('boundedSequence('),
-      )
-    ) {
-      try {
-        rejectNumericProjection(statement);
-        const parts = sequenceClass(statement, classTags, contracts);
-        const owner = { file: source, name: statement.name.text };
-        for (const member of statement.members)
-          if (ts.isMethodDeclaration(member)) {
-            methods.checkMember(statement, member);
-            checkPaths(member, owner, [...classTags, ...ts.getJSDocTags(member)], methods);
-          }
-        pieces.push(...parts);
-      } catch (e) {
-        return error(statement.getStart(), (e as Error).message);
-      }
-      continue;
+    const invalid = classTags.find((tag) => tag.tagName.text !== 'invariant' || typeof tag.comment !== 'string');
+    if (invalid) return error(invalid.getStart(), 'Expected a class invariant');
+    const sequences = (tags: readonly ts.JSDocTag[]) =>
+      [...classTags, ...tags].some((tag) => sequenceClause.test(String(tag.comment)));
+    // Unlike a range of numbers, the state of an array is easy to break from a member that nobody checks.
+    if (sequences([])) {
+      const checked = (member: ts.ClassElement) =>
+        (ts.isMethodDeclaration(member) || ts.isConstructorDeclaration(member)) && hasContractTag(member);
+      const unchecked = statement.members.find((member) => !checked(member));
+      if (unchecked || !statement.members.some(ts.isConstructorDeclaration))
+        return error(
+          (unchecked ?? statement).getStart(),
+          'An invariant about an array of records needs a constructor and a contract on every member',
+        );
     }
     // With --isolated, existing instances are assumed to satisfy invariants.
     const invariants = classesOnly ? methods.invariants({ file: source, name: statement.name.text }) : [];
@@ -721,7 +697,8 @@ function project(
         try {
           if (statement.name.text.includes('$') || ts.getJSDocTags(method).some((t) => t.tagName.text === 'numeric'))
             throw new Error('Expected a plain accessor without a numeric mode override');
-          const direct = float64 && lowerDirectly(statement.name, method);
+          const only = sequences(tags);
+          const direct = (float64 || only) && lowerDirectly(statement.name, method, only);
           if (direct) {
             lowered.push(direct);
             continue;
@@ -747,10 +724,16 @@ function project(
         }
         continue;
       }
-      if (!ts.isMethodDeclaration(method) || !method.body) continue;
+      const constructs = ts.isConstructorDeclaration(method) && classTags.length > 0;
+      if ((!ts.isMethodDeclaration(method) && !constructs) || !method.body) continue;
       const tags = contracts(method);
       if (!tags.length) continue;
       try {
+        if (!ts.isMethodDeclaration(method)) {
+          lowered.push(lowerDirectly(statement.name, method, true)!);
+          isolatedTags.set(statement.name.text + '$constructor', [...tags, ...classTags]);
+          continue;
+        }
         methods.checkMember(statement, method);
         const permissions: Permissions = {};
         const clauses = tags.filter((tag) => {
@@ -771,7 +754,8 @@ function project(
         if (!clauses.length) throw new Error('Field permissions require a method contract');
         // Fall back to the rewriters only if the method has something unsupported, never on a failed proof.
         const lowerable = clauses.length === tags.length;
-        const direct = float64 && lowerable && lowerDirectly(statement.name, method);
+        const only = sequences(clauses);
+        const direct = (float64 || only) && lowerable && lowerDirectly(statement.name, method, only);
         if (direct) {
           if (usage && permissions.notification) checkPermissions(usage, direct.functions[0]!.name, permissions);
           lowered.push(direct);
@@ -786,13 +770,14 @@ function project(
         if (!Array.isArray(parts)) {
           // The rewriters have no assignment such as `this.mask |= bit`. These operators accept every number,
           // so only here does a check of safe integers read a plain number as any number.
-          const words = !float64 && lowerable && lowerDirectly(statement.name, method);
+          const words = !float64 && lowerable && lowerDirectly(statement.name, method, false);
           if (!words || !words.words) return parts;
           lowered.push(words);
           continue;
         }
         pieces.push(...parts);
       } catch (err) {
+        if (err instanceof Unsupported) return { ...location(err.node), message: err.message };
         return error(method.getStart(), (err as Error).message);
       }
     }

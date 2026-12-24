@@ -110,7 +110,10 @@ export class Heap {
     const read = (object: ObjectTerm) => {
       const known = seen.find((other) => other.object.z.eqIdentity(object.z));
       if (known) return known.value;
-      const owner = this.objects.find(({ value }) => value.z.eqIdentity(object.z))?.name;
+      // The name of a field that the lowering made up means nothing to the reader.
+      const owner = field.name.startsWith('#')
+        ? undefined
+        : this.objects.find(({ value }) => value.z.eqIdentity(object.z))?.name;
       const name = (owner ?? 'object') + '.' + field.name;
       const value =
         field.sort === 'object'

@@ -132,19 +132,33 @@ function quantifier(
 
 const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
 
+/** The value is an integer from 0 to `limit`. */
+function inRange({ sort, expr: value }: Typed, limit: number): Expr {
+  const { loc } = value;
+  const floating = sort !== 'number';
+  const bound = (n: number): Expr => ({ kind: 'literal', value: n, floating, loc });
+  const inside = binary('&&', binary('<=', bound(0), value), binary('<=', value, bound(limit)));
+  const whole: Expr = { kind: 'math', method: 'isSafeInteger', args: [value], loc };
+  return floating ? binary('&&', whole, inside) : inside;
+}
+
 // `uintRange(e, n)`: an integer from 0 to n.
 function uintRange(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
-  const loc = location(node);
   if (!lowering.proofContext(mode)) fail(node, 'uintRange is proof-only');
   const [arg, limit] = node.arguments;
   if (node.arguments.length !== 2 || !ts.isNumericLiteral(limit!) || !Number.isSafeInteger(Number(limit.text)))
     return fail(node, 'Expected uintRange(value, limit) with a safe integer literal as the limit');
-  const { sort, expr: value } = lowering.expression(arg!, scope, mode);
-  const floating = sort !== 'number';
-  const bound = (n: number): Expr => ({ kind: 'literal', value: n, floating, loc });
-  const inside = binary('&&', binary('<=', bound(0), value), binary('<=', value, bound(Number(limit.text))));
+  return { sort: 'boolean', expr: inRange(lowering.expression(arg!, scope, mode), Number(limit.text)) };
+}
+
+// `validCapacity(e)`. The capacity of a sequence is an integer, so the comparison is one of integers too.
+function validCapacity(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
+  if (node.arguments.length !== 1) fail(node, 'Expected validCapacity(value)');
+  const value = lowering.expected(node.arguments[0]!, scope, mode, 'float64');
+  const { loc } = value;
   const whole: Expr = { kind: 'math', method: 'isSafeInteger', args: [value], loc };
-  return { sort: 'boolean', expr: floating ? binary('&&', whole, inside) : inside };
+  const integer: Expr = { kind: 'convert', target: 'number', operand: value, loc };
+  return { sort: 'boolean', expr: binary('&&', whole, inRange({ sort: 'number', expr: integer }, 0xffffffff)) };
 }
 
 // The contract functions over the elements of an array of floats.
@@ -221,6 +235,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   if (op && errorChecks.includes(op)) return errorBudget(lowering, node, op, scope, mode);
   if (op === 'forall' || op === 'exists') return quantifier(lowering, node, op, scope, mode);
   if (op === 'uintRange') return uintRange(lowering, node, scope, mode);
+  if (op === 'validCapacity' && lowering.proofContext(mode)) return validCapacity(lowering, node, scope, mode);
   if (op && arrayFacts.includes(op)) return arrayFact(lowering, node, op, scope, mode);
   if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0])
     return increase(lowering, node, scope, mode);

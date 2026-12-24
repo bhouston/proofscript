@@ -33,10 +33,12 @@ export interface Typed {
   /** What is known of a reference. Without it, the reference can only be compared. */
   object?: ObjectType;
 }
-/** A reference to an instance of a class or to an array of numbers. Only methods have them. */
+/** A reference to an instance of a class, an array of numbers or a sequence of records. Only methods have them. */
 export interface ObjectType {
   type?: ClassRef;
   array?: true;
+  /** An array of records that a contract declares. See lower-sequences.ts. */
+  sequence?: true;
   /** How the object is reached from a parameter at entry, such as `this.center`. */
   path?: string;
 }

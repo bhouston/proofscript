@@ -1429,6 +1429,16 @@ class Execution {
         );
         return result.sort === 'string' && e.method === 'replace' ? this.concat(result.z, path) : result;
       }
+      case 'sequence': {
+        const args = e.args.map((x) => evaluate(x).z);
+        const apply = this.ctx.Function.declare(
+          '#' + e.op,
+          ...args.map((arg) => arg.sort),
+          // oxlint-disable-next-line unicorn/no-array-sort
+          this.ctx.Int.sort(),
+        );
+        return { sort: 'bigint', z: apply.call(...args) as Arith };
+      }
       case 'external': {
         const result = this.external(e, env, path);
         if (!result) throw new Unsupported(loc, 'Expected a non-void external method');
