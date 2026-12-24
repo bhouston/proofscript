@@ -68,11 +68,14 @@ test('resolve aliases and inlined method reads and writes to the original argume
     'Undeclared write',
   );
 });
-test('inlined callers are rechecked on permission-only changes', async () => {
+test('a permission change rechecks its method, and a body change also the callers that inline it', async () => {
+  // `reset` has its own copy of `set`.
   const session = createVerificationSession();
-  expect((await session.verify(write(source), options)).checked).toBe(2);
-  expect((await session.verify(write(source), options)).reused).toBe(2);
-  expect((await session.verify(write(source.replace('@reads none', '@reads this.x')), options)).checked).toBe(2);
+  expect((await session.verify(write(source), options)).checked).toBe(3);
+  expect((await session.verify(write(source), options)).reused).toBe(3);
+  expect((await session.verify(write(source.replace('@reads none', '@reads this.x')), options)).checked).toBe(1);
+  await session.verify(write(source), options);
+  expect((await session.verify(write(source.replace('this.x=n;', 'this.x=n; this.x=n;')), options)).checked).toBe(3);
 });
 test('fork Quaternion replacement may preserve or invalidate the set postcondition', async () => {
   const file = resolve('submodules/three.js/src/math/Quaternion.js');

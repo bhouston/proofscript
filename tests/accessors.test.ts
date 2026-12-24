@@ -115,8 +115,7 @@ test('boolean fields, getter results and setter arguments keep their declared ty
   const report = await verifyWithAssumptions([path], { isolated: true, numericMode: 'float64' });
   expect(report).toMatchObject({ verified: names, diagnostics: [] });
   expect(Object.fromEntries(report.assumptions.map((item) => [item.name, item.parameters]))).toEqual({
-    // It has a @type and no @returns, so the rewriters check it.
-    'Camera.get.reversedDepth': [{ name: 'this$_reversedDepth', sort: 'boolean' }],
+    'Camera.get.reversedDepth': [{ name: 'this', sort: 'object' }],
     'Camera.set.reversedDepth': [
       { name: 'this', sort: 'object' },
       { name: 'value', sort: 'boolean' },

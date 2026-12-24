@@ -120,9 +120,13 @@ type Member = ts.MethodDeclaration | ts.AccessorDeclaration;
 /** A method or an accessor, or a constructor or a function with one return that a method calls. */
 type Callable = Member | ts.ConstructorDeclaration | ts.FunctionDeclaration;
 
+/** The declared type of the result. A getter can declare it with `@type`. */
+const returnType = (method: ts.Node) =>
+  ts.getJSDocReturnType(method) ?? (ts.isGetAccessorDeclaration(method) ? ts.getJSDocType(method) : undefined);
+
 /** Whether the method is declared void, or has no result type and returns no value. */
 function isVoid(method: Callable): boolean {
-  const type = ts.getJSDocReturnType(method);
+  const type = returnType(method);
   if (type) return type.kind === ts.SyntaxKind.VoidKeyword;
   return !some(method.body!, (node) => ts.isReturnStatement(node) && !!node.expression);
 }
@@ -181,6 +185,7 @@ function lowerWith(
   found: { numeric: boolean; loop: boolean },
 ) {
   const accessed = new Map<Fn, Access[]>();
+  const results = new Map<Fn, Declared | undefined>();
   const heap: HeapField[] = [];
   const lowered = new Map<Callable, { fn: Fn; copy: Callable; file: ts.SourceFile }>();
   /** Every class in use that has invariants, by its name in the clauses. */
@@ -336,6 +341,21 @@ function lowerWith(
     return value.expr;
   }
 
+  /** The type of the first value that a method without a declared type returns. Lowering checks every value. */
+  function resultOf(type: ClassRef, method: Callable, declaration: Callable, checker: ts.TypeChecker): Declared {
+    let value: ts.Expression | undefined;
+    some(declaration.body!, (node) => ts.isReturnStatement(node) && !!(value = node.expression));
+    if (value!.kind === ts.SyntaxKind.ThisKeyword) return { sort: 'object', type };
+    const parameter = method.parameters.find(({ name }) => name.getText() === value!.getText());
+    if (parameter) return declaredType(ts.getJSDocType(parameter)) ?? number;
+    const { flags, symbol } = checker.getTypeAtLocation(value!);
+    // Its classes are those of this file.
+    const instance = symbol?.valueDeclaration && ts.isClassDeclaration(symbol.valueDeclaration);
+    if (instance) return { sort: 'object', type: { file: method.getSourceFile(), name: symbol.name } };
+    if (flags & ts.TypeFlags.BooleanLike) return { sort: 'boolean' };
+    return flags & ts.TypeFlags.StringLike ? { sort: 'string' } : number;
+  }
+
   function lowerCallable(
     type: ClassRef,
     method: Callable,
@@ -355,16 +375,15 @@ function lowerWith(
     const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
     const { declaration, checker, file } = code ?? withContract(sources, method);
     const policy = numericDefaults(declaration, checker, true, mixed);
-    const returned = constructs ? undefined : ts.getJSDocReturnType(declaration);
+    const returned = constructs ? undefined : returnType(declaration);
     const returnsVoid = !constructs && isVoid(method);
     const arrayResult = arraySort(returned, checker, policy);
-    // Without a type, only a number can be returned.
     const result: Declared | undefined = constructs
       ? { sort: 'object', type }
-      : returned || returnsVoid
-        ? declaredType(ts.getJSDocReturnType(method))
-        : number;
-    const unsupported = result?.nullable || !(result || returnsVoid || plain(ts.getJSDocReturnType(method)!));
+      : returnType(method) || returnsVoid
+        ? declaredType(returnType(method))
+        : resultOf(type, method, declaration, checker);
+    const unsupported = result?.nullable || !(result || returnsVoid || plain(returnType(method)!));
     if (!returnsVoid && unsupported) return fail(method, 'Expected a supported @return type');
     // ponytail: the engine does not carry a branch of the body into a snapshot, so the terms stay different and
     // the solver runs out of memory on hard arithmetic. Lift this once equal branches compare arm by arm.
@@ -422,11 +441,9 @@ function lowerWith(
         ? 'number'
         : returnsVoid
           ? 'boolean'
-          : result?.sort === 'object'
-            ? 'object'
-            : returned
-              ? declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy)
-              : 'float64',
+          : returned && result?.sort !== 'object'
+            ? declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy)
+            : result!.sort,
       ...(arrayResult && { arrayResult }),
       requires: [],
       ensures: [],
@@ -439,6 +456,7 @@ function lowerWith(
     };
     lowered.set(method, { fn, copy: declaration, file });
     accessed.set(fn, accesses);
+    results.set(fn, result);
     /** What `this` is: the receiver, or in a getter that is expanded the object that is read. */
     let self: Typed = {
       sort: 'object',
@@ -718,7 +736,11 @@ function lowerWith(
           ? methods.helper(cls).fn
           : methods.method(cls, callee.name.text);
       if (target === root) fail(node, 'Recursive method call');
-      if (ts.isMethodDeclaration(target)) notification(target, new Set([method]), receiver!.object!.path ?? '');
+      if (ts.isMethodDeclaration(target)) {
+        notification(target, new Set([method]), receiver!.object!.path ?? '');
+        // The application can replace it, and nothing says what the replacement keeps.
+        if (!target.body!.statements.length) fail(node, 'A call of the empty method ' + name + ' needs a requirement');
+      }
       const body = lowerCallable(cls, target, true);
       if (!isStatement && !created && isVoid(target)) fail(node, 'A void method has no value');
       const args = target.parameters.map(({ initializer }, i) => {
@@ -750,7 +772,7 @@ function lowerWith(
         return { ...access, root: from && [from, ...rest].join('.') };
       });
       accesses.push(...inside);
-      const result = created ? { type: created } : declaredType(ts.getJSDocReturnType(target));
+      const result = created ? { type: created } : results.get(body);
       return {
         sort: body.sort,
         expr: {

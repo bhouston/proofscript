@@ -37,6 +37,17 @@ const reset = `
   reset() { return this.set(0); }
 `;
 
+test.each(['void', 'Vector'])(
+  'a call of an empty method needs the requirement in a method that returns %s',
+  async (type) => {
+    const methods = update.replace(effect, `@returns {${type}}`);
+    const body =
+      type === 'void' ? methods.replace('return this;', '').replace('@ensures result === this', '') : methods;
+    expect((await check(body)).verified).toEqual([]);
+    expect((await check(body.replace('this.notify();', ''))).verified).toEqual(['Vector.set']);
+  },
+);
+
 test('the caller explicitly assumes the same notification preserves state', async () => {
   const report = await check(update + reset);
   expect(report).toEqual({ verified: ['Vector.set', 'Vector.reset'], diagnostics: [] });

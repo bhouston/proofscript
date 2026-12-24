@@ -1300,6 +1300,55 @@ class Target {
   });
 });
 
+describe('results without a declared type', () => {
+  const counter = (contract: string, body: string) => `class Counter {
+  constructor() {
+    this.x = 0;
+    /** @type {string} */
+    this.name = '';
+  }
+  /** @ensures true */
+  reset() {
+    this.x = 0;
+    return this;
+  }
+  /** @ensures true */
+  isPositive() {
+    return this.x > 0;
+  }
+  /**
+   * @param {Counter} other
+   * @param {readonly number[]} list
+   * @ensures ${contract}
+   */
+  change(other, list) {
+    ${body}
+  }
+}`;
+
+  test.each([
+    ['result === this', 'return this;', undefined],
+    ['result === other', 'return this;', 'Postcondition failed'],
+    ['result === other', 'return other;', undefined],
+    ['result === other', 'if (this.x > 0) return this; return other;', 'Postcondition failed'],
+    ['Object.is(result, this.x)', 'return this.x;', undefined],
+    ['result === (this.x > 0)', 'return this.isPositive();', undefined],
+    ['result === (this.x >= 0)', 'return this.x > 0;', 'Postcondition failed'],
+    ['result === this.name', 'return this.name;', undefined],
+    ['result === other && other.x === 0', 'return other.reset().reset();', undefined],
+  ])('%s: %s', async (postcondition, body, message) => {
+    expect((await check(counter(postcondition, body), 'Counter.change'))?.message).toBe(message);
+  });
+
+  test.each([
+    ['if (this.x > 0) return true; return this.x;', 'Expected boolean, got float64'],
+    ['if (this.x > 0) return this; return null;', 'Expected the declared class'],
+    ['return list;', 'Arrays support only .length and index'],
+  ])('rejects %s', async (body, message) => {
+    await expect(check(counter('true', body), 'Counter.change')).rejects.toThrow(message);
+  });
+});
+
 describe('unrolled loops', () => {
   test.each([
     ['@ensures this.x === 2', 'for (let i = 0; i < 3; i++) this.x = i;', undefined],

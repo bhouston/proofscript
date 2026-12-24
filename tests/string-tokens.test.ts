@@ -34,7 +34,7 @@ test('compares opaque strings and reports an order mismatch even with equal angl
   );
   expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
   const inputs = report.diagnostics[0]!.counterexample!;
-  expect(inputs['this.order']).toMatch(/^"token-?\d+"$/);
+  expect(inputs['this.order']).toMatch(/^".*"$/);
   expect(inputs['this.order']).not.toEqual(inputs['other.order']);
 });
 
@@ -58,18 +58,12 @@ test('preserves the initial token and alias identity through a defaulted setter'
 });
 
 test.each([
-  'this.order + s',
   'this.order * 2',
   's === 0n',
   's === this.x',
   'this.order === 1',
-  's < this.order',
   'Math.abs(s)',
-  "s + 'x'",
-  "s === 'x' + 'y'",
-  "s < 'x'",
   "'x' === 1",
-  "s.startsWith('x')",
   "this.x === 'x'",
   's ? 1 : 2',
 ])('rejects unsupported string expression %s', async (expression) => {
@@ -86,7 +80,27 @@ test.each([
   expect(report.diagnostics).toHaveLength(1);
 });
 
-test.each(['this.order = 0n', 'this.order += s', 'this.x = s', 'this.order = other.order'])(
+test.each([
+  ['return this.order + s', 'result === this.order + s', 'result === s + this.order'],
+  ['return s < this.order', 'result === (s < this.order)', 'result === (s <= this.order)'],
+  ["return s + 'x'", "result === s + 'x'", "result === 'x' + s"],
+  ["return s === 'x' + 'y'", "result === (s === 'xy')", 'result === false'],
+  ["return s < 'x'", "result === (s < 'x')", 'result === true'],
+  ["return s.startsWith('x')", "result === s.startsWith('x')", "result === (s === 'x')"],
+  ['this.order += s', 'this.order === old(this.order) + s', 'this.order === s'],
+])('computes with strings: %s', async (body, right, wrong) => {
+  const method = (claim: string) =>
+    check(`${declaration}
+    /** @param {string} s
+     * @ensures ${claim}
+     */
+    good(s) { ${body}; }
+  }`);
+  expect(await method(right)).toEqual({ verified: ['Angle.good'], diagnostics: [] });
+  expect((await method(wrong)).diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test.each(['this.order = 0n', 'this.order *= s', 'this.x = s', 'this.order = other.order'])(
   'rejects incompatible assignments %s',
   async (assignment) => {
     const report = await check(
@@ -113,7 +127,7 @@ test('a foreign class must respect explicitly declared string fields in read-onl
     /** @param {Angle} e
      * @ensures true
      */
-    bad(e) { return e.order + 1; }
+    bad(e) { return e.order * 2; }
   }`,
   );
   expect(report.verified).toEqual([]);

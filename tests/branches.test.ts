@@ -62,10 +62,10 @@ test('reports wrong results on an early return path', async () => {
   expect(result.diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
-test('rejects inconsistent object identities on return paths', async () => {
+test('checks the identity of the result on every return path', async () => {
   const result = await check('if (s === 0) return p.set(1); this.x = 0;', 'true');
-  expect(result.verified).toEqual([]);
-  expect(result.diagnostics[0]?.message).toContain('same object identity');
+  expect(result.verified).toEqual(['Pair.positive']);
+  expect(result.diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test('snapshots use entry values, allow earlier definitions and cannot hide an overwrite', async () => {
