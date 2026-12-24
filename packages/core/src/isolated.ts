@@ -516,18 +516,13 @@ function project(
    * Without a method, lower the constructor. Set `only` if the rewriters know nothing of what the method uses, so
    * that the reader gets the message from here.
    */
-  function lowerDirectly(
-    cls: ts.Identifier,
-    method?: ts.MethodDeclaration | ts.AccessorDeclaration,
-    only = false,
-    summary = usage,
-  ) {
+  function lowerDirectly(cls: ts.Identifier, method?: ts.MethodDeclaration | ts.AccessorDeclaration, only = false) {
     if (!methodSources) return;
     try {
       const kind =
         !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
       const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
-      const result = lowerMethod(source, name, methodSources, direct, method && summary);
+      const result = lowerMethod(source, name, methodSources, direct, method && usage);
       const read = new Set([source, ...direct.sources()]);
       for (const file of read) checkNumericBindings(file.fileName, file.text, read, packTypes);
       return result;
