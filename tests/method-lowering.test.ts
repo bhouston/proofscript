@@ -973,6 +973,7 @@ describe('a new object', () => {
     /** @type {number} */
     this.n = n;
   }`;
+  const positiveCell = cell.replace('{number} n', '{number} n\n * @requires n > 0');
   /** A class whose method `make` is checked, next to a class `Cell` with the given members and tags. */
   const source = (
     contract: string,
@@ -1070,6 +1071,7 @@ class Model {
       'return new Cell().p === new Cell().p;',
       '/** @type {Point} */\np = new Point();\nconstructor() {}',
     ],
+    ['gets an argument that its constructor allows', N + 'result === 1', 'return new Cell(1).n;', positiveCell],
     ['satisfies its invariant', N + 'result === 1', 'return new Cell(1).n;', undefined, positive],
     [
       'need not satisfy it in the constructor',
@@ -1186,6 +1188,20 @@ class Model {
       N + 'true',
       'return new Cell().n;',
       'constructor() { this.n = 1; this.k = new Cell().n; }',
+    ],
+    [
+      'an argument that its constructor forbids',
+      'Precondition failed calling Cell.constructor',
+      N + 'true',
+      'return new Cell(this.size).n;',
+      positiveCell,
+    ],
+    [
+      'a precondition that reads the new object',
+      'The field n can have no value',
+      N + 'true',
+      'return new Cell(1).n;',
+      positiveCell.replace('n > 0', 'this.n > 0'),
     ],
   ])('%s', async (_, message, contract, body, members, tags) => {
     const diagnostic = await check(source(contract, body, members, tags), 'Model.make');

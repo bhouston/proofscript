@@ -147,6 +147,43 @@ test('a constructor must keep the invariant of an argument', async () => {
   ]);
 }, 60_000);
 
+test('the contract of a constructor is assumed in it and proved at each new', async () => {
+  const code = (invariant: string, start: string, value = 'v') => `${invariant}
+export class Limit {
+  /**
+   * @param {number} v
+   * @requires v > 0
+   * @ensures this.v === v
+   */
+  constructor(v) {
+    /** @type {number} */
+    this.v = ${value};
+  }
+  /**
+   * @returns {Limit}
+   * @ensures result.v === 5
+   */
+  fixed() {
+    return new Limit(${start});
+  }
+}
+`;
+  for (const isolated of [false, true])
+    for (const invariant of ['', '/** @invariant this.v > 0 */']) {
+      const run = (start: string, value?: string) => verify([save(code(invariant, start, value))], { isolated });
+      expect(await run('5')).toMatchObject({ verified: ['Limit.constructor', 'Limit.fixed'], diagnostics: [] });
+      const called = await run('this.v - 9');
+      expect(called.verified).toEqual(['Limit.constructor']);
+      expect(called.diagnostics[0]).toMatchObject({
+        line: 17,
+        message: 'Precondition failed calling Limit.constructor',
+      });
+      const wrong = await run('5', 'v + 1');
+      expect(wrong.verified).toEqual([]);
+      expect(wrong.diagnostics[0]).toMatchObject({ message: 'Postcondition failed', line: 6 });
+    }
+}, 60_000);
+
 const unchecked = 'Cannot check the constructor. ';
 test('a constructor that cannot be checked is reported and the methods are still checked', async () => {
   const thrown = save(floor("if (v < 0) throw new Error('v');\n    " + declared + 'v;', 'v'));
