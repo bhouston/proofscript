@@ -10,6 +10,9 @@ const cause = (message) =>
     .replace(/found (?!an array)\S.*/, 'found T')
     .replace(/callee .*/, 'callee f')
     .replace(/binary operator \S+.*/, 'binary operator X')
+    .replace(/suppressions are unsupported in .*/, 'suppressions are unsupported in f')
+    .replace(/^\S+ is an imported constant/, 'X is an imported constant')
+    .replace(/^\S+ is a built-in object/, 'X is a built-in object')
     .replace(/regular expression .*/, 'regular expression');
 
 const own = new Map();

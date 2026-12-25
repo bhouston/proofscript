@@ -121,7 +121,11 @@ test.each([
   ['two comments', count('/** @invariant 0n <= i */\n' + proof), `6:7 Expected @invariant ${own} a loop`],
   ['a label', count(proof + ' outer:'), `6:7 Expected @invariant ${own} a loop`],
   ['a do loop', count(proof, 'do { i++; k++; } while (i !== n);'), 'Unsupported statement: DoStatement'],
-  ['a side effect', count('/** @invariant i++ >= 0n */'), 'Unsupported expression: PostfixUnaryExpression'],
+  [
+    'a side effect',
+    count('/** @invariant i++ >= 0n */'),
+    'Unsupported ++ as a value, except at the start of a while condition. Update i in its own statement',
+  ],
   [
     'the element of a for...of loop',
     'export function f(xs: readonly number[]): number {\n  /** @invariant x === x */\n  for (const x of xs) {}\n  return 0;\n}',
@@ -375,8 +379,9 @@ test.each(modes.flatMap((mode) => [mode, { ...mode, isolated: true }]))(
 );
 
 test('a method without a contract rejects the comments in its body', async () => {
-  const unchecked = counter.replace(/ {2}\/\*\* @requires[^/]*\*\/\n/, '');
-  expect((await check(unchecked)).problems.join('\n')).toContain('9:8 Expected @invariant');
+  // With a class invariant, the method would be checked.
+  const unchecked = counter.replace(/ {2}\/\*\* @requires[^/]*\*\/\n/, '').replace(/.*@invariant this.*>= 0.*\n/, '');
+  expect((await check(unchecked)).problems.join('\n')).toContain('8:8 Expected @invariant');
 });
 
 test.each(

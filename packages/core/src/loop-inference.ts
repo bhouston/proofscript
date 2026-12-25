@@ -3,6 +3,7 @@ import {
   isArray,
   mapChildren,
   sourceNames,
+  statements,
   type Expr,
   type Fn,
   type Param,
@@ -14,16 +15,26 @@ export type Scope = Map<string, Param['sort']>;
 
 // Only propose facts about simple integer guards. The engine checks them
 // exactly like user clauses, even if the body changes the bound or counter.
-export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
+// `start` names the value of the counter before the loop, for a counter that
+// `startsAtZero` does not recognize. A start past the limit runs no iteration,
+// so the bounds admit it.
+export function inferLoop(
+  test: Expr,
+  scope: Scope,
+  body: Stmt[],
+  start: string,
+  startsAtZero: (index: string) => boolean,
+) {
   let guard = test;
   while (guard.kind === 'binary' && guard.op === '&&') guard = guard.left;
   if (guard.kind !== 'binary') return;
-  if (guard.op === '>=') return countdown(guard, scope, body);
+  if (guard.op === '>=' || (stepBack(guard.left) && (guard.op === '>' || guard.op === '!==')))
+    return countdown(guard, scope, body, start);
   if (guard.op !== '<') return;
   const { right, loc } = guard;
   const offset =
     guard.left.kind === 'binary' &&
-    guard.left.op === '+' &&
+    (guard.left.op === '+' || guard.left.op === '-') &&
     guard.left.right.kind === 'literal' &&
     (typeof guard.left.right.value === 'number' || typeof guard.left.right.value === 'bigint') &&
     guard.left.right.value >= 0
@@ -54,9 +65,10 @@ export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
   }
   const literal = (x: bigint): Expr => ({ kind: 'literal', value: sort === 'bigint' ? x : Number(x), loc });
   const show = (x: bigint) => String(x) + (sort === 'bigint' ? 'n' : '');
+  // The type of a counter can add an assertion after its update.
   // A final increment is a candidate, never an assumption. All writes,
   // including those hidden in nested control flow, still need induction.
-  const last = body.at(-1);
+  const last = body.findLast((s) => s.kind !== 'assert');
   const update = last?.kind === 'assign' && last.name === left.name ? last.expr : undefined;
   const step =
     update?.kind === 'binary' &&
@@ -68,16 +80,37 @@ export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
     update.right.value > 0
       ? BigInt(update.right.value)
       : 1n;
-  const lookahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value!) : 0n;
+  const other: Expr | undefined = startsAtZero(left.name) ? undefined : { kind: 'var', name: start, loc };
+  const ahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value!) : 0n;
+  const lookahead = offset?.op === '-' ? -ahead : ahead;
   const slack = step - 1n - lookahead;
   // Subtract from the index to avoid overflowing a large bound.
   const upper = slack > 0n ? binary('-', left, literal(slack)) : left;
-  let invariant = binary('&&', binary('<=', zero, left), binary('<=', upper, right));
-  let bounds =
-    show(0n) + ' <= ' + left.name + ' && ' + left.name + (slack > 0n ? ' - ' + show(slack) : '') + ' <= ' + bound;
+  let lower = binary('<=', zero, left);
+  let below = binary('<=', upper, right);
+  let bounds = show(0n) + ' <= ' + left.name;
+  let belowText = left.name + (slack > 0n ? ' - ' + show(slack) : '') + ' <= ' + bound;
+  if (other) {
+    lower = binary('||', lower, binary('<', other, zero));
+    bounds = '(' + bounds + ' || start < ' + show(0n) + ')';
+  }
+  // A limit that the body changes says nothing about the limit before the loop.
+  const name = right.kind === 'var' || right.kind === 'length' ? right.name : text;
+  const changes = [...statements(body)].some((s) => s.kind === 'assign' && s.name === name);
+  if ((other || right.kind === 'var') && !changes) {
+    below = binary('||', below, binary('===', left, other ?? zero));
+    belowText = '(' + belowText + ' || ' + left.name + ' === ' + (other ? 'start' : show(0n)) + ')';
+  }
+  let invariant = binary('&&', lower, below);
+  bounds += ' && ' + belowText;
+  const guesses = other ? [binary('<=', other, left)] : [];
   if (step > 1n) {
-    invariant = binary('&&', invariant, binary('===', binary('%', left, literal(step)), zero));
-    bounds += ' && ' + left.name + ' % ' + show(step) + ' === ' + show(0n);
+    const remainder = (e: Expr) => binary('%', e, literal(step));
+    if (other) guesses.push(binary('===', remainder(left), remainder(other)));
+    else {
+      invariant = binary('&&', invariant, binary('===', remainder(left), zero));
+      bounds += ' && ' + left.name + ' % ' + show(step) + ' === ' + show(0n);
+    }
   }
   return {
     index: left.name,
@@ -87,12 +120,20 @@ export function inferLoop(test: Expr, scope: Scope, body: Stmt[]) {
     bounds: sourceNames(bounds),
     decreases: binary('-', right, left),
     distance: sourceNames(bound + ' - ' + left.name),
+    guesses,
+    start: !!other,
   };
 }
 
+/** The value before a decrement, as in `i-- > 0` and `while (i--)`. */
+const stepBack = (e: Expr) =>
+  e.kind === 'binary' && e.op === '+' && e.right.kind === 'literal' && e.right.value === 1 ? e.left : undefined;
+
 // `i >= 0` with a final decrement: the visited elements are those after the index.
-function countdown({ left, right, loc }: Extract<Expr, { kind: 'binary' }>, scope: Scope, body: Stmt[]) {
-  const last = body.at(-1);
+function countdown(guard: Extract<Expr, { kind: 'binary' }>, scope: Scope, body: Stmt[], start: string) {
+  const { right, loc } = guard;
+  const left = guard.op === '>=' ? guard.left : stepBack(guard.left)!;
+  const last = body.findLast((s) => s.kind !== 'assert');
   if (
     left.kind !== 'var' ||
     scope.get(left.name) !== 'number' ||
@@ -108,15 +149,19 @@ function countdown({ left, right, loc }: Extract<Expr, { kind: 'binary' }>, scop
     return;
   const minus: Expr = { kind: 'unary', op: '-', operand: last.expr.right, loc };
   const name = sourceNames(left.name);
+  const binary = (op: string, a: Expr, b: Expr): Expr => ({ kind: 'binary', op, left: a, right: b, loc });
+  const first: Expr = { kind: 'var', name: start, loc };
   return {
     index: left.name,
     sort: 'number' as const,
     limit: right,
     down: true,
-    invariant: { kind: 'binary', op: '<=', left: minus, right: left, loc } as Expr,
-    bounds: '-1 <= ' + name,
+    invariant: binary('||', binary('<=', minus, left), binary('===', left, first)),
+    bounds: `(-1 <= ${name} || ${name} === start)`,
     decreases: left,
     distance: name,
+    guesses: [binary('<=', left, first)],
+    start: true,
   };
 }
 
@@ -132,7 +177,9 @@ export function guess(
   scope: Scope,
   body: Stmt[],
   fn: Fn,
-  down = false,
+  down: boolean,
+  // Tried last, so the limit never drops another guess for one of these.
+  bounds: Expr[],
 ): Expr[] {
   const { loc } = limit;
   const num = (value: number, s: Sort | undefined = sort): Expr => ({
@@ -148,62 +195,52 @@ export function guess(
   const words = new Set<string>();
   const masks = new Map<string, Set<number>>();
   const bounded: { name: string; lower?: number; upper?: number }[] = [];
-  const visit = (items: Stmt[]) => {
-    for (const item of items) {
-      if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
+  for (const item of statements(body)) {
+    if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
+    if (
+      item.kind === 'assign' &&
+      item.expr.kind === 'binary' &&
+      item.expr.op === '>>>' &&
+      item.expr.right.kind === 'literal' &&
+      item.expr.right.value === 0
+    )
+      unsigned.add(item.name);
+    if (item.kind === 'assign' && scope.get(item.name) === 'number' && isWord(item.expr)) words.add(item.name);
+    if (
+      item.kind === 'assign' &&
+      scope.get(item.name) === 'number' &&
+      item.expr.kind === 'binary' &&
+      item.expr.op === '&' &&
+      item.expr.right.kind === 'literal' &&
+      typeof item.expr.right.value === 'number'
+    ) {
+      const found = masks.get(item.name) ?? new Set<number>();
+      found.add(item.expr.right.value);
+      masks.set(item.name, found);
+    }
+    if (item.kind === 'assign' && scope.get(item.name) === 'number') {
+      const value = item.expr;
       if (
-        item.kind === 'assign' &&
-        item.expr.kind === 'binary' &&
-        item.expr.op === '>>>' &&
-        item.expr.right.kind === 'literal' &&
-        item.expr.right.value === 0
-      )
-        unsigned.add(item.name);
-      if (item.kind === 'assign' && scope.get(item.name) === 'number' && isWord(item.expr)) words.add(item.name);
-      if (
-        item.kind === 'assign' &&
-        scope.get(item.name) === 'number' &&
-        item.expr.kind === 'binary' &&
-        item.expr.op === '&' &&
-        item.expr.right.kind === 'literal' &&
-        typeof item.expr.right.value === 'number'
+        value.kind === 'binary' &&
+        value.op === '%' &&
+        value.right.kind === 'literal' &&
+        typeof value.right.value === 'number' &&
+        Number.isSafeInteger(value.right.value) &&
+        value.right.value > 0
       ) {
-        const found = masks.get(item.name) ?? new Set<number>();
-        found.add(item.expr.right.value);
-        masks.set(item.name, found);
+        bounded.push({ name: item.name, lower: 1 - value.right.value, upper: value.right.value - 1 });
       }
-      if (item.kind === 'assign' && scope.get(item.name) === 'number') {
-        const value = item.expr;
-        if (
-          value.kind === 'binary' &&
-          value.op === '%' &&
-          value.right.kind === 'literal' &&
-          typeof value.right.value === 'number' &&
-          Number.isSafeInteger(value.right.value) &&
-          value.right.value > 0
-        ) {
-          bounded.push({ name: item.name, lower: 1 - value.right.value, upper: value.right.value - 1 });
+      if (value.kind === 'math' && (value.method === 'min' || value.method === 'max')) {
+        for (const arg of value.args) {
+          const literal = arg.kind === 'unary' && arg.op === '-' ? arg.operand : arg;
+          if (literal.kind !== 'literal' || typeof literal.value !== 'number' || !Number.isSafeInteger(literal.value))
+            continue;
+          const bound = literal === arg ? literal.value : -literal.value;
+          bounded.push(value.method === 'min' ? { name: item.name, upper: bound } : { name: item.name, lower: bound });
         }
-        if (value.kind === 'math' && (value.method === 'min' || value.method === 'max')) {
-          for (const arg of value.args) {
-            const literal = arg.kind === 'unary' && arg.op === '-' ? arg.operand : arg;
-            if (literal.kind !== 'literal' || typeof literal.value !== 'number' || !Number.isSafeInteger(literal.value))
-              continue;
-            const bound = literal === arg ? literal.value : -literal.value;
-            bounded.push(
-              value.method === 'min' ? { name: item.name, upper: bound } : { name: item.name, lower: bound },
-            );
-          }
-        }
-      }
-      if (item.kind === 'while') visit(item.body);
-      if (item.kind === 'if') {
-        visit(item.yes);
-        visit(item.else);
       }
     }
-  };
-  visit(body);
+  }
   const out: Expr[] = [];
   const seen = new Set<string>();
   const add = (e: Expr) => {
@@ -326,6 +363,7 @@ export function guess(
       const e = template(v, scope.get(v) as Sort);
       if (e) add(e);
     }
+  bounds.forEach(add);
   return out;
 }
 

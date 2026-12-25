@@ -120,6 +120,7 @@ export function methodReplay(textSource: string, d: Diagnostic, specifier: strin
           ts.isCallExpression(n) ||
           ts.isElementAccessExpression(n) ||
           ts.isPrivateIdentifier(n) ||
+          ts.isThrowStatement(n) ||
           (ts.isPropertyAccessExpression(n) && !fields.has(n.getText())) ||
           !!ts.forEachChild(n, unsupported)
         );

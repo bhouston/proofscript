@@ -2,16 +2,17 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify } from '../packages/core/src/verify.js';
+import { compile, verify, type Options } from '../packages/core/src/verify.js';
 
-// includes, indexOf, slice and spread on readonly arrays.
+// find, includes, indexOf, slice and spread on readonly arrays.
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-array-methods-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
-async function check(body: string) {
-  const file = join(dir, `input${++id}.ts`);
-  writeFileSync(file, `import { assert, type int } from '@rattlescript/core';\n${body}`);
-  const { verified, diagnostics } = await verify([file]);
+async function check(body: string, options?: Options) {
+  const file = join(dir, `input${++id}.${options?.isolated ? 'js' : 'ts'}`);
+  const imports = "import { assert, type float32, type int } from '@rattlescript/core';\n";
+  writeFileSync(file, (options?.isolated ? '' : imports) + body);
+  const { verified, diagnostics } = await verify([file], options);
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 
@@ -186,7 +187,11 @@ test.each([
   ['[...xs, ...is]', 'readonly number[]', 'Expected readonly float64[]'],
   ['[...set]', 'readonly number[]', 'Expected to spread an array'],
   ['Math.max(...xs)', 'number', ''],
-  ['xs.find((x) => x > 1) === 1', 'boolean', 'Array find is unsupported'],
+  ['xs.find((x) => x > 1, 0) ?? 0', 'number', 'Expected find((x) => e) or find((x, i) => e)'],
+  ['xs.find(Number.isNaN) ?? 0', 'number', 'Expected find((x) => e) or find((x, i) => e)'],
+  ['xs.findLast((x) => x > 1) ?? 0', 'number', "TS2339 Property 'findLast' does not exist"],
+  ['xs.find((x) => x > 1) + 1', 'number', "TS2532 Object is possibly 'undefined'"],
+  ['xs.some((x) => is.find((i) => i === x) !== undefined)', 'boolean', 'Impure array callback'],
 ])('leaves %s unsupported', async (body, sort, message) => {
   const params = 'xs: readonly number[], is: readonly int[], s: string, set: ReadonlySet<number>';
   const report = await check(`export function f(${params}): ${sort} { return ${body}; }`);
@@ -203,7 +208,7 @@ test('rejects a hole and arrays of two types in a local', async () => {
     ).messages;
   expect(await local('[...xs, , 1]')).toEqual(['Expected an array literal without holes']);
   expect(await local('[1, ...is, 2]')).toEqual([]);
-  expect(await local('[...is, ...xs]')).toEqual(['Expected readonly number[]']);
+  expect(await local('[...is, ...xs]')).toEqual(['Expected readonly number[], got float64[]']);
   // 0.5 is no integer, and the first spread fixes the type of the elements.
   expect(await local('[...is, 0.5]')).toEqual(['Conversion to int requires a safe integer']);
 });
@@ -249,6 +254,120 @@ test('guards a precondition that searches an array', async () => {
   expect(at([NaN], NaN)).toBe(NaN);
   expect(() => at([1], 1)).toThrow('precondition failed');
   expect(() => at([0, 1, 2], 1)).toThrow('precondition failed');
+});
+
+test('find returns the first match or undefined', async () => {
+  const report = await check(`
+/** @ensures (result === undefined) === xs.every((x) => !(x > k))
+ * @ensures result === undefined || (result > k && result === xs[xs.findIndex((x) => x > k)]) */
+export function first(xs: readonly int[], k: int): int | undefined { return xs.find((x) => x > k); }
+/** @ensures xs.length > 0 || result === undefined */
+export function empty(xs: readonly string[]): string | undefined { return xs.find((x) => x !== 'a'); }
+/** @ensures xs.length < 2 ? result === undefined : result === xs[1] */
+export function second(xs: readonly boolean[]): boolean | undefined { return xs.find((_, i) => i === 1); }
+/** @ensures Object.is(result, 0 <= i && i < xs.length ? xs[i] : undefined) */
+export function at(xs: readonly float32[], i: int): float32 | undefined { return xs.find((_, k) => k === i); }
+/** @ensures result === xs.some((x) => x !== x) */
+export function findsNaN(xs: readonly number[]): boolean { return Number.isNaN(xs.find((x) => x !== x) ?? 0); }
+/** @requires xs.includes(k)
+ * @ensures result === k */
+export function known(xs: readonly bigint[], k: bigint): bigint { return xs.find((x) => x === k)!; }
+/** @ensures result === 0 || result > 9 */
+export function checked(xs: readonly int[]): int {
+  const big = xs.find((x) => { const twice = x > 4 ? 10 : 0; return twice === 10 && x > 9; });
+  if (big === undefined) return 0;
+  return big;
+}
+/** @ensures result === 0 */
+export function falsy(): int { const r: int[] = [3]; r.push(0); r.push(1); return r.find((x) => x < 2) ?? 5; }`);
+  expect(report.messages).toEqual([]);
+  expect(report.verified).toHaveLength(8);
+}, 60_000);
+
+// Each body breaks its contract for the array, in the checker and in Node.
+test.each([
+  ['a match on an empty array', 'xs.find((x) => true)', 'result !== undefined', []],
+  ['null without a match', 'xs.find((x) => x > 1)', 'result !== undefined || xs.length === 0', [0]],
+  [
+    'the last match',
+    'xs.find((x) => x > 0)',
+    'result === undefined || xs[xs.length - 1] <= 0 || result === xs[xs.length - 1]',
+    [1, 2],
+  ],
+  ['a fallback that a falsy match does not take', 'xs.find((x) => x < 1) ?? 1', 'result !== 0', [0]],
+  ['a match by === for NaN', 'xs.find((x) => x !== x)', 'result === undefined || result === xs[0]', [NaN]],
+  ['0 for -0', 'xs.find((x) => x === 0) ?? 0', 'Object.is(result, 0)', [-0]],
+  ['an index that is off by one', 'xs.find((_, i) => i === 1)', 'xs.length !== 1 || result === xs[0]', [1]],
+])('find does not give %s', async (_, body, ensures, xs) => {
+  const report = await check(
+    `/** @ensures ${ensures} */\nexport function f(xs: readonly number[]): number | undefined { return ${body}; }`,
+  );
+  expect(report).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect(new Function('xs', `const result = ${body}; return ${ensures};`)(xs)).toBe(false);
+});
+
+test('a result of find needs a check', async () => {
+  const report = await check(`
+export function bang(xs: readonly int[]): int { return xs.find((x) => x > 1)!; }
+export function lies(xs: readonly int[]): int { const r = xs.find((x) => x > 1); return isInt(r) ? r : 0; }
+function isInt(x: int | undefined): x is int { return true; }
+export function divides(xs: readonly bigint[]): bigint | undefined { return xs.find((x) => 6n / x === 2n); }`);
+  expect(report).toEqual({
+    verified: ['isInt'],
+    messages: ['The value can be undefined', 'r can be undefined', 'Division by zero'],
+  });
+});
+
+test('find works in isolated and safe-integer mode, and not in methods', async () => {
+  const tags = (type: string, ensures: string) => `/** @param {readonly ${type}[]} xs
+ * @returns {${type} | undefined}
+ * @ensures ${ensures} */`;
+  const body = 'f(xs) { return xs.find((x) => x > 1); }';
+  const right = `${tags('int', 'result === undefined || result > 1')}\nexport function ${body}`;
+  const wrong = `${tags('int', 'result !== undefined')}\nexport function ${body}`;
+  const good = { verified: ['f'], messages: [] };
+  const bad = { verified: [], messages: ['Postcondition failed'] };
+  expect(await check(right, { isolated: true })).toEqual(good);
+  expect(await check(wrong, { isolated: true })).toEqual(bad);
+  const integers = (ensures: string) =>
+    check(
+      `/** @ensures ${ensures} */\nexport function f(xs: readonly number[]): number | undefined { return xs.find((x) => x > 1); }`,
+      {
+        numericMode: 'safe-integer',
+      },
+    );
+  expect(await integers('result === undefined || result >= 2')).toEqual(good);
+  expect(await integers('result !== undefined')).toEqual(bad);
+  const method = `export class A {
+/** @param {readonly int[]} xs
+ * @returns {boolean}
+ * @ensures result === true */
+m(xs) { return xs.find((x) => x > 1) === undefined; } }`;
+  expect((await check(method, { isolated: true })).messages).toEqual([
+    'Array find is unsupported in a method. Use findIndex and an indexed read',
+  ]);
+});
+
+test('compiled contracts and guards call find', async () => {
+  const file = join(dir, 'find.rts');
+  writeFileSync(
+    file,
+    `export function f(xs: readonly number[]): number | undefined
+  requires xs.find((x, i) => x > 1 && i > 0) !== undefined;
+  ensures result !== undefined && result === xs.find((x) => x > 1);
+{ return xs.find((x) => x > 1); }`,
+  );
+  const { outputs, diagnostics } = await compile([file], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { f } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
+  expect(f([0, 5, 2])).toBe(5);
+  expect(() => f([2, 1])).toThrow('precondition failed');
+  expect(() => f([])).toThrow('precondition failed');
+  // oxlint-disable-next-line no-sparse-arrays -- a guard rejects the hole that find would visit
+  expect(() => f([, 3])).toThrow('invalid argument xs');
+  const plain = (await compile([file])).outputs[0]!.javascript;
+  writeFileSync(join(dir, 'find-output.js'), plain);
+  expect(await verify([join(dir, 'find-output.js')])).toMatchObject({ verified: ['f'], diagnostics: [] });
 });
 
 // The real method gives the value. The solver must prove it, and must reject another one, so that a
@@ -304,6 +423,18 @@ export function ${prefix}${count}(xs: readonly ${type}[], ys: readonly ${type}[]
       scalar('number', xs, 'boolean', `xs.includes(${print(x)})`, xs.includes(x));
       scalar('number', xs, 'int', `xs.indexOf(${print(x)})`, xs.indexOf(x));
     }
+  const found = (type: string, xs: unknown[], test: string) => {
+    const value: unknown = new Function('xs', `return xs.find(${test})`)(xs);
+    const same = typeof value === 'number' ? `Object.is(result, ${print(value)})` : `result === ${print(value)}`;
+    add(type, xs, `${type} | undefined`, `xs.find(${test})`, same, `!(${same})`);
+  };
+  for (const xs of [[], floats, [0], [-0], [1, 2, 3]])
+    for (const by of ['x !== x', 'x === 0', 'x > 1', 'x < 0', 'i === 2', 'x === 0 && i > 1'])
+      found('number', xs, `(x, i) => ${by}`);
+  for (const by of ['x === ""', 'x !== "a"', 'x === "b"', 'i === 4'])
+    found('string', ['a', '', 'a', 'c', 'd'], `(x, i) => ${by}`);
+  for (const by of ['!x', 'x', 'i > 5']) found('boolean', [true, false], `(x, i) => ${by}`);
+  for (const by of ['x < 1n', 'x > 3n', 'x > 4n']) found('bigint', [3n, 0n, 4n], `(x) => ${by}`);
   const strings = ['a', '', '\ud83d', '😀', 'a'];
   for (const x of ['a', '', '\ude00', '😀', '\ud83d']) {
     scalar('string', strings, 'boolean', `xs.includes(${print(x)})`, strings.includes(x));

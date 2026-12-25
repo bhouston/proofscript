@@ -4,6 +4,7 @@ import ts from 'typescript';
 import {
   children,
   declaredName,
+  elementSort,
   excluded,
   isArray,
   isCollection,
@@ -125,8 +126,10 @@ function sortChecks(path: string, sort: Param['sort'] | Shape, fail: (path: stri
       ...sort.flatMap((field) => {
         const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${JSON.stringify(field.name)})`;
         const value = path + '.' + field.name;
+        // An optional field can be absent, but not inherited.
+        const none = field.optional ? `${JSON.stringify(field.name)} in ${path}` : 'true';
         return [
-          `if (!${cell} || !globalThis.Object.hasOwn(${cell}, "value")) ${fail(value)}`,
+          `if (${cell} ? !globalThis.Object.hasOwn(${cell}, "value") : ${none}) ${fail(value)}`,
           ...sortChecks(value, field.sort, fail),
         ];
       }),
@@ -134,7 +137,7 @@ function sortChecks(path: string, sort: Param['sort'] | Shape, fail: (path: stri
   const base = isArray(sort) || isCollection(sort) ? undefined : sortParts(sort).base;
   if (isGeneric(base) && !excluded(base).length) return [];
   if (!isArray(sort)) return [`if (!(${scalar(path, sort)})) ${fail(path)}`];
-  const check = scalar('__rattlescript_cell.value', sort.slice(0, -2));
+  const check = scalar('__rattlescript_cell.value', elementSort(sort));
   return [
     `if (!globalThis.Array.isArray(${path})) ${fail(path)}`,
     `for (let __rattlescript_i = 0; __rattlescript_i < ${path}.length; __rattlescript_i++) {
@@ -149,6 +152,20 @@ const entry = (path: string, sort: Param['sort'] | Shape): string =>
   typeof sort === 'string'
     ? path
     : `{ ${sort.map((field) => `${field.name}: ${entry(path + '.' + field.name, field.sort)}`).join(', ')} }`;
+
+// A field that the body copies must be data too, or its getter could change what the guard has checked.
+const copyChecks = (steps: NonNullable<Fn['copied']>[number], fail: (path: string) => string): string[] =>
+  steps.slice(1).flatMap(({ name, optional }, i) => {
+    const object = steps
+      .slice(0, i + 1)
+      .map((step) => step.name)
+      .join('.');
+    const [data] = sortChecks(object, [{ name, sort: [] }], fail).slice(1);
+    return [
+      ...(i ? sortChecks(object, [], fail) : []),
+      optional ? `if (${JSON.stringify(name)} in ${object}) { ${data} }` : data!,
+    ];
+  });
 
 const returned = '__rattlescript_result';
 const reserved = new Set(['globalThis', '__rattlescript_i', '__rattlescript_cell', returned]);
@@ -236,6 +253,7 @@ export function guardExports(
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !p.name.includes('.'))];
     const checks = [
       ...values.flatMap((p) => sortChecks(p.name, p.sort, argument)),
+      ...new Set(fn.copied?.flatMap((steps) => copyChecks(steps, argument))),
       ...fn.requires.map((e) => clause(e, 'precondition', (text) => text)),
     ];
     for (const p of values) if (typeof p.sort === 'string' && isArray(p.sort)) scans.push(name + '.' + p.name);
@@ -255,7 +273,7 @@ export function guardExports(
     const payload = fn.fields?.filter((f) => f.payload) ?? [];
     if (fn.arrayResult) scans.push(name + '.result');
     const guarantees = [
-      ...sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail),
+      ...(fn.void ? [] : sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail)),
       // Only the success arm of a tagged result has the other fields.
       ...(payload.length ? [`if (${returned}.ok) {`, ...sortChecks(returned, payload, fail), '}'] : []),
       ...fn.ensures.map(({ expr, refinement, result }) =>

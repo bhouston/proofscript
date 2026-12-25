@@ -252,6 +252,7 @@ function lowerWith(
   let readsCell: ts.Node | undefined;
   let storesCell: ts.Node | undefined;
   let resizes: ts.Node | undefined;
+  let notified: ts.Node | undefined;
 
   /** The type of a JSDoc annotation, or undefined if it is neither a scalar nor an object of a known class. */
   function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
@@ -528,7 +529,7 @@ function lowerWith(
     const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
     const { declaration, checker, file } = code ?? withContract(sources, method);
     const defaults = numericDefaults(declaration, checker, !integers, mixed);
-    const policy = integers ? { ...defaults, defaultSort: plainSort } : defaults;
+    const policy = { ...defaults, ...(integers && { defaultSort: plainSort }), method: true };
     const views = viewPaths(
       declaration.body!,
       checker,
@@ -852,6 +853,7 @@ function lowerWith(
           `Getter ${object.object!.type!.name}.${node.name.text} is not a single return of an expression over fields, so it cannot be expanded`,
         );
       getters.add(getter);
+      lowering.hiddenCalls++;
       try {
         return on(object, new Map(), () => lower(value));
       } finally {
@@ -1316,7 +1318,7 @@ function lowerWith(
       };
       if (ts.isIdentifier(left)) {
         const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
-        if (!binding || !ts.isVariableDeclaration(binding) || !(binding.parent.flags & ts.NodeFlags.Let))
+        if (!binding || !ts.isVariableDeclaration(binding) || binding.parent.flags & ts.NodeFlags.Const)
           return fail(left, 'Expected a let local');
         const name = lowering.irName(left);
         const { type, array, view } = forms.known.get(name)!;
@@ -1420,17 +1422,18 @@ function lowerWith(
       const loc = location(test);
       const assert = (expr: Expr): Stmt => ({ kind: 'assert', expr, loc });
       // An assignment to the counter does not lower, because the counter is not in scope.
-      const iterate = (value: number): Stmt[] => {
-        counters.set(checker.getSymbolAtLocation(counter.name)!, value);
-        // The value of a field at entry need not be its value here.
-        const expr = ts.isNumericLiteral(test.right) ? undefined : lowering.expected(test, scope, {}, 'boolean');
-        if (value === end) return expr ? [assert({ kind: 'unary', op: '!', operand: expr, loc })] : [];
-        const inner = new Map(scope);
-        const statements = (ts.isBlock(body) ? body.statements : [body]).flatMap((s) => lowering.statement(s, inner));
-        const all = [...statements, ...iterate(value + step)];
-        if (stated !== undefined) return expr ? [assert(expr), ...all] : all;
-        return [{ kind: 'if', test: expr!, yes: all, else: [], loc }];
-      };
+      const iterate = (value: number): Stmt[] =>
+        lowering.withCalls(test, () => {
+          counters.set(checker.getSymbolAtLocation(counter.name)!, value);
+          // The value of a field at entry need not be its value here.
+          const expr = ts.isNumericLiteral(test.right) ? undefined : lowering.expected(test, scope, {}, 'boolean');
+          if (value === end) return expr ? [assert({ kind: 'unary', op: '!', operand: expr, loc })] : [];
+          const inner = new Map(scope);
+          const statements = (ts.isBlock(body) ? body.statements : [body]).flatMap((s) => lowering.statement(s, inner));
+          const all = [...statements, ...iterate(value + step)];
+          if (stated !== undefined) return expr ? [assert(expr), ...all] : all;
+          return [{ kind: 'if', test: expr!, yes: all, else: [], loc }];
+        });
       return iterate(start);
     }
 
@@ -1539,6 +1542,7 @@ function lowerWith(
       if (resized) return resized;
       if (placeholder && isNotification((node.parent as ts.Block).statements, node, placeholder.name)) {
         // The application can replace it, and the contract says what the replacement keeps.
+        notified = node;
         own.add(effect.expression);
         const key = placeholder.field;
         if (!key) return [];
@@ -1577,6 +1581,7 @@ function lowerWith(
     if (
       !expanded &&
       !constructs &&
+      !methods.invariants(type).length &&
       !ts.getJSDocTags(method).some((tag) => ['requires', 'ensures'].includes(tag.tagName.text))
     )
       fail(method, 'Expected a method postcondition');
@@ -1615,6 +1620,9 @@ function lowerWith(
     if (heap.some(({ name: other }) => other === key))
       fail(node, 'The field ' + key + ' is null here but a number elsewhere');
   for (const { method, fn } of lowered) checkAccess(method, accessed.get(fn)!, replaced);
+  // The replacement can throw after it has changed the field.
+  if (notified && lowered.some(({ copy }) => some(copy.body!, ts.isTryStatement)))
+    fail(notified, 'A notification that the application can replace is unsupported with try');
   const written = new Set(lowered.flatMap(({ file }) => [...moduleWrites(file).properties]));
   for (const { copy } of lowered) standardCalls(copy, written, own);
   const bodies = lowered.filter(({ copy }) => copy.name?.getText() !== invariantMethod);

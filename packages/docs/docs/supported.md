@@ -4,7 +4,7 @@ RattleScript works best on small synchronous functions that compute a value, suc
 
 Unsupported code in a checked function is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](https://github.com/bhouston/rattlescript/blob/main/SECURITY.md).
 
-For a sense of scale, a [small study](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Four verified, and seven used something unsupported. A [larger study](case-studies/open-source.md) added contracts to 50 small functions inside five TypeScript projects. None verified in its original file, and 4 did in a file of their own.
+For a sense of scale, a [small study](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Six verified, and five used something unsupported. A [larger study](case-studies/open-source.md) added contracts to 50 small functions inside five TypeScript projects. None verified in its original file, and 4 did in a file of their own.
 
 See [common functions](common-functions.md) for complete examples that verify as written.
 
@@ -50,7 +50,7 @@ export default function unit(x: number): number {
 
 - A file that is imported or re-exported by a relative path or a [path alias](tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
 - An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, constants, package functions with contracts, record types and aliases of `bigint`, `number`, `boolean` and `string` types, such as `type Unit = 'kg' | 'lb'`. Any other name is an error where the function uses it.
-- An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `let`, and a constant of a package, are errors where a function uses them.
+- An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `var` follows [rules of its own](#variables-declared-with-var). An imported `let`, and a constant of a package, are errors where a function uses them.
 - Importing a package is assumed to leave JavaScript's built-ins as they are.
 - A namespace can only be used to name its exports, as in `m.unit(x)`. It cannot be passed, copied or indexed.
 - `export default` needs a name. Expressions and functions without a name are unsupported.
@@ -73,25 +73,25 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 
 ## Values and types
 
-| Feature                      | Status      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ---------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `number`                     | Supported   | Real JavaScript numbers, including fractions, NaN and infinities. A contract claiming `0.1 + 0.2 === 0.3` fails, as it should.                                                                                                                                                                                                                                                                                                                |
-| `int` (safe integers)        | Supported   | A [type name](numbers.md) for contracts. Reports `Unsafe integer arithmetic` if a result can leave the safe range.                                                                                                                                                                                                                                                                                                                            |
-| `bigint`                     | Supported   | Exact. Division needs proof that the divisor is not zero, or reports `Division by zero`.                                                                                                                                                                                                                                                                                                                                                      |
-| `boolean`                    | Supported   |                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `string`                     | Partial     | `length`, indexing, `slice`, `indexOf`, `startsWith`, templates and [a few more](strings.md#supported-operations). `repeat`, `match`, `split` without an index and others are rejected.                                                                                                                                                                                                                                                       |
-| Regular expressions          | Partial     | `/pattern/.test(s)` with a [subset of patterns](strings.md#regular-expressions).                                                                                                                                                                                                                                                                                                                                                              |
-| `null` and `undefined`       | Partial     | Beside a scalar, as in `int \| null` and `string \| undefined`, for the [parameters, results and locals](#values-that-can-be-null-or-undefined) of functions. Record fields, array elements, whole records and arrays, and class methods cannot have them. Fields of [platform objects](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md#add-a-local-pack), such as `element.parentElement`, can be null. |
-| Optional parameters          | Partial     | Scalars, as in `b?: number`, or with a constant default, such as `b = 1`.                                                                                                                                                                                                                                                                                                                                                                     |
-| Records                      | Partial     | [Object parameters](rts.md#pass-a-record) with fields such as `int`, that can nest. The function can only read them. TypeScript and `.rts` functions can [return one](rts.md#verify-a-record-result). JSDoc functions cannot.                                                                                                                                                                                                                 |
-| Changing an object parameter | Unsupported | `Object parameter p.x is changed here, but a checked function can only read it`. [Class methods](classes.md) can change fields.                                                                                                                                                                                                                                                                                                               |
-| Literal unions               | Partial     | Accepted, but `'a' \| 'b'` is checked as any string and `0 \| 1` as any number. Add a `@requires` for the allowed values.                                                                                                                                                                                                                                                                                                                     |
-| Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`. [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                                                             |
-| `any`, enums and `as` casts  | Unsupported | TypeScript accepts any number for a numeric enum, so write a union of its values, such as `0 \| 1`.                                                                                                                                                                                                                                                                                                                                           |
+| Feature                      | Status      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `number`                     | Supported   | Real JavaScript numbers, including fractions, NaN and infinities. A contract claiming `0.1 + 0.2 === 0.3` fails, as it should.                                                                                                                                                                                                                                                                                                                                                   |
+| `int` (safe integers)        | Supported   | A [type name](numbers.md) for contracts. Reports `Unsafe integer arithmetic` if a result can leave the safe range.                                                                                                                                                                                                                                                                                                                                                               |
+| `bigint`                     | Supported   | Exact. Division needs proof that the divisor is not zero, or reports `Division by zero`.                                                                                                                                                                                                                                                                                                                                                                                         |
+| `boolean`                    | Supported   |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `string`                     | Partial     | `length`, indexing, `slice`, `indexOf`, `startsWith`, templates and [a few more](strings.md#supported-operations). `repeat`, `match`, `split` without an index and others are rejected.                                                                                                                                                                                                                                                                                          |
+| Regular expressions          | Partial     | `/pattern/.test(s)` with a [subset of patterns](strings.md#regular-expressions).                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `null` and `undefined`       | Partial     | Beside a scalar, as in `int \| null` and `string \| undefined`, in the [parameters, results, locals, record fields, array elements and `Map` values](#values-that-can-be-null-or-undefined) of functions. Whole records and arrays, `Map` and `Set` keys, and class methods cannot have them. Fields of [platform objects](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md#add-a-local-pack), such as `element.parentElement`, can be null. |
+| Optional parameters          | Partial     | Scalars, as in `b?: number`, or with a constant default, such as `b = 1`.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Records                      | Partial     | [Object parameters](rts.md#pass-a-record) with fields such as `int`, that can nest. The function can only read them. A field with a scalar can be [optional or `null`](#values-that-can-be-null-or-undefined). TypeScript and `.rts` functions can [return one](rts.md#verify-a-record-result). JSDoc functions cannot.                                                                                                                                                          |
+| Changing an object parameter | Unsupported | `Object parameter p.x is changed here, but a checked function can only read it`. [Class methods](classes.md) can change fields.                                                                                                                                                                                                                                                                                                                                                  |
+| Literal unions               | Partial     | Accepted, but `'a' \| 'b'` is checked as any string and `0 \| 1` as any number. Add a `@requires` for the allowed values.                                                                                                                                                                                                                                                                                                                                                        |
+| Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`. [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                                                                                                |
+| `any`, enums and `as` casts  | Unsupported | TypeScript accepts any number for a numeric enum, so write a union of its values, such as `0 \| 1`.                                                                                                                                                                                                                                                                                                                                                                              |
 
 ### Values that can be `null` or `undefined`
 
-A parameter, result or local of a function can be a scalar or a missing value. `null` and `undefined` are different values, as in JavaScript:
+A parameter, result or local of a function can be a scalar or a missing value. So can a record field, an array element and a `Map` value. `null` and `undefined` are different values, as in JavaScript, and `void` beside a scalar means `undefined`:
 
 ```ts
 import type { int } from '@rattlescript/core';
@@ -109,11 +109,35 @@ export function negativeOrZero(xs: readonly int[]): int {
 ```
 
 - Compare with `===`, `!==`, `==` or `!=`, or use `??`. After a comparison, an early return, a ternary, `&&` or `||`, use the value like any other scalar, in code and in contracts.
+- `xs.find((x) => x > 0)` gives an element or `undefined`, and `m.get(k)` gives a value or `undefined`. If the elements or values can be `undefined` themselves, the result does not show whether there was a match. Ask `findIndex` or `m.has(k)`.
+- `xs.includes(null)` and `xs.indexOf(undefined)` tell the two missing values apart.
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. JavaScript code has no `!`, but a contract in a comment of a `.js` file can use it. What a type predicate such as `x is number` claims is checked in the same way. One that claims more, such as `x is 0 | 1`, is an error, and so is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - A caller can omit an argument for an optional parameter. For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default. A function whose result type includes `undefined` can end without a `return`.
 - Give a local that starts without a value a type, as in `let best: int | null = null`.
 - Conditions, arithmetic and templates need a value: `if (flag)` with `flag: boolean | null` reports `Compare it with null or undefined first`.
 - `?.` and `as` are unsupported.
+
+This function reads an array and a record with missing values:
+
+```ts
+import type { int } from '@rattlescript/core';
+
+type Options = { readonly limit?: int; readonly fallback: int | null };
+
+/** @ensures result === null || result === options.fallback || options.limit === undefined || result <= options.limit */
+export function firstWithin(xs: readonly (int | null)[], options: Options): int | null {
+  for (const x of xs) if (x !== null && (options.limit === undefined || x <= options.limit)) return x;
+  return options.fallback;
+}
+```
+
+- Write the element type in the array type, as in `(int | null)[]`. An alias for `int | null` is rejected there. A local array that starts with `null` needs a type too.
+- An array has no holes. A hole reads as `undefined`, but `find`, `map` and `every` treat it differently, so the proof assumes that callers pass none. [Runtime checks](jsdoc.md#check-calls-at-run-time) reject a hole.
+- `xs.filter((x) => x !== null)` keeps the element type of `xs`. To get an array without `null`, use `xs.map((x) => x ?? 0)`, or push the values to a new array in a loop.
+- An `int[]` cannot stand for an `(int | null)[]`. Convert it with `const ys: readonly (int | null)[] = xs.map((x) => x)`.
+- In `xs.reduce((n: int, x) => ..., 0)` give the first parameter a type. TypeScript would give it the type of the elements.
+- A field that is absent and one that holds `undefined` are the same in a proof, because both read as `undefined`. This does not depend on `exactOptionalPropertyTypes`, so handle both. An argument with another record type must declare the optional field. Otherwise the check reports `The type of the argument needs a field ... of a supported type`.
+- A function of a package needs a value that is not `undefined` for an optional field too.
 
 ### Type parameters
 
@@ -143,51 +167,83 @@ export function firstPositive(xs: readonly number[]): number {
 ```
 
 - A value of type `T` can be anything, including `NaN`, `null` and `undefined`. So `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
-- Values of the same type parameter can be compared with `===`, `!==` and `Object.is`, with `null` and `undefined`, and with `??`. In arrays, `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements.
+- Values of the same type parameter can be compared with `===`, `!==` and `Object.is`, with `null` and `undefined`, and with `??`. In arrays, `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements. `xs.find(...)` returns `T | undefined`, and if `T` can be `undefined`, an `undefined` result does not show whether there was a match.
 - Operators, conditions, templates, `typeof`, fields and methods of a `T` are unsupported, because their result depends on the type. A constraint that is one scalar type, as in `T extends number` or `T extends 'a' | 'b'`, allows what that scalar allows. Other constraints, such as `T extends { readonly id: number }`, only say which of `null`, `undefined` and numbers are impossible.
 - In a call, each `T` must be one scalar type, a nullable scalar type or a type parameter of the caller. A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
-- Callback parameters, `T` in a record, `Map` or `Set`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages are unsupported. `.rts` has one [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.
+- Callback parameters, `T` in a record, `Map` or `Set`, arrays such as `(T | null)[]`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages are unsupported. `.rts` has one [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.
 
 ## Arrays and collections
 
-| Feature                                       | Status      | Notes                                                                                                                                |
-| --------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Reading `xs[i]`                               | Supported   | The index must be provably valid, or the check reports `Array index out of bounds`.                                                  |
-| `map`, `filter`, `every`, `some`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks).                                                                         |
-| `includes`, `indexOf`, `slice`, array spread  | Supported   | Without a start position for a search. See [the rules](rts.md#search-copy-and-join-arrays).                                          |
-| `reduce`                                      | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                              |
-| Building a local array with `push`            | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                    |
-| Arrays of objects                             | Unsupported | `Array parameters need numeric, boolean or string elements`. Tracked in [#270](https://github.com/bhouston/rattlescript/issues/270). |
-| Changing an array parameter                   | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                       |
-| `find`, `sort`, `concat` and others           | Unsupported | Use `findIndex` instead of `find`, and spread instead of `concat`.                                                                   |
-| `Map` and `Set`                               | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                         |
-| Typed arrays                                  | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.           |
+| Feature                                               | Status      | Notes                                                                                                                                |
+| ----------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Reading `xs[i]`                                       | Supported   | The index must be provably valid, or the check reports `Array index out of bounds`.                                                  |
+| `map`, `filter`, `every`, `some`, `find`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks).                                                                         |
+| `includes`, `indexOf`, `slice`, array spread          | Supported   | Without a start position for a search. See [the rules](rts.md#search-copy-and-join-arrays).                                          |
+| `reduce`                                              | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                              |
+| Building a local array with `push`                    | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                    |
+| Arrays of objects                                     | Unsupported | `Array parameters need numeric, boolean or string elements`. Tracked in [#270](https://github.com/bhouston/rattlescript/issues/270). |
+| Changing an array parameter                           | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                       |
+| `sort`, `concat` and others                           | Unsupported | Use spread instead of `concat`.                                                                                                      |
+| `Map` and `Set`                                       | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                         |
+| Typed arrays                                          | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.           |
 
 ## Statements and functions
 
 | Feature                             | Status      | Notes                                                                                                                                 |
 | ----------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `if`, `else`, ternary, early return | Supported   | Conditions must be booleans. `if (n)` on a number reports `Expected boolean, got number`.                                             |
+| `if`, `else`, ternary, early return | Supported   | Conditions must be booleans, except in `while (n--)`. `if (n)` on a number reports `Expected boolean, got number`.                    |
 | `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                           |
+| `++` and `--` as statements         | Supported   | They check like `i = i + 1` and `i = i - 1`.                                                                                          |
+| `++` and `--` as values             | Partial     | Only [at the start of a `while` condition](rts.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`.     |
 | `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                  |
 | `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                              |
 | `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                               |
 | Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                           |
-| Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises.                                                                            |
-| `throw`                             | Partial     | `throw new RangeError(message)` in a function, with any [standard error class](#functions-that-throw).                                |
-| `try`, `catch`, `finally`           | Unsupported | `Unsupported statement: TryStatement`.                                                                                                |
+| Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).              |
+| `throw`                             | Supported   | `throw new RangeError(message)`, with any [standard error class](#functions-that-throw).                                              |
+| `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](#try-catch-and-finally). It can only be thrown again.                                                   |
 | `async`, `await` and generators     | Unsupported | Checked functions must be synchronous.                                                                                                |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                  |
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported. |
 | Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                |
 | Rest parameters                     | Unsupported | Use an array parameter.                                                                                                               |
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
+| `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                |
 | Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |
 | `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.            |
+| A constant for a `Math` function    | Partial     | `const nativeMax = Math.max` can be called as `nativeMax(a, b)`, except in contracts and `--isolated` functions. Also for `Number`.   |
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators), not on `bigint`.                                                                           |
+
+### Variables declared with `var`
+
+A `var` belongs to its whole function, and it is `undefined` until its declaration runs. RattleScript accepts one for which that makes no difference:
+
+```js
+var MAX_LENGTH = 4294967295;
+
+/**
+ * @param {readonly int[]} array
+ * @returns {int}
+ * @ensures -1 <= result && result < array.length
+ */
+export function firstNegative(array) {
+  for (var i = 0, length = array.length; i < length; i++) {
+    var value = array[i];
+    if (value < 0) return i;
+  }
+  return -1;
+}
+```
+
+- **In a function,** each `var` needs an initializer and a name that no other `var`, parameter or function of the function has. It can be used only after its declaration, and inside the block or `for` loop that contains it. So two loops cannot both declare `var i`.
+- **At the top level,** a `var` is a constant and needs the same kind of initializer. The JavaScript of the file must have an `import` or `export`, because any script can change the variables of another script. A TypeScript file needs an exported variable, function or class with a value, an import without names, or the extension `.mts`, because compilers leave out types and can leave out other imports. Nothing in the file can assign to the name again, also not in a function without a contract, and the file cannot contain `eval`.
+- **A top-level `var` needs its value before any function runs.** The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back. RattleScript does not read the code of packages, so the file and the files it imports can import only `@rattlescript/core`, `node:` modules and relative paths to source files. They cannot contain JSX or use the name `require`. A `const` has neither limit, because reading it too early throws.
+- Methods follow the same rules, but cannot use a top-level `var` of a file that imports anything except `@rattlescript/core` and `node:` modules. Functions checked with `--isolated` cannot use a top-level `var`.
+
+Every other `var` is an error that says which rule it breaks. Use `let` or `const` there.
 
 ### Functions that throw
 
@@ -212,7 +268,61 @@ export function truncate(s: string, n: int): string {
 - **A call that throws ends the caller too.** After the call, the caller knows the postconditions of the callee. The postconditions of the caller also hold only when it returns.
 - **Some permitted input must return.** If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. A function in which every path ends in a `throw` is rejected.
 - **What can be thrown.** Only `new` with `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError`, and at most a message. The message can be a string, or a template or sum with numbers, booleans, `null` and `undefined`. Its own checks apply, such as array bounds. Options such as `{ cause }`, other values and other classes are rejected.
-- **What cannot throw.** Contracts, loop conditions, assertions, lemmas, specifications, array callbacks and methods cannot throw or call a function that may.
+- **What cannot throw.** Contracts, loop conditions, assertions, lemmas, specifications and array callbacks cannot throw or call a function that may.
+
+### `try`, `catch` and `finally`
+
+```ts
+import { ensures, type int } from '@rattlescript/core';
+
+function parsePort(n: int): int {
+  if (n < 1 || n > 65535) throw new RangeError('port');
+  return n;
+}
+
+export function portOrDefault(n: int): int {
+  ensures((result: int) => 1 <= result && result <= 65535);
+  let port: int = 8080;
+  try {
+    port = parsePort(n);
+  } catch {
+    // The assignment did not run, so port is 8080.
+  }
+  return port;
+}
+```
+
+The checker follows each way out of the block with the locals and fields as they are at that point.
+
+- **What reaches the `catch`.** A `throw`, and each call. A call can fail in ways that its contract does not show, because it can use up the stack. This includes built-in functions such as `Math.abs`, getters, properties that a declaration file declares, such as the `size` of a `Set` or the `length` of a typed array, each step of a `for...of` loop and imported helpers such as `assert(...)`, but not clauses in comments or in `.rts` files. The same holds for work that can exceed a size limit of the engine, such as joining strings or arrays, `push`, and sums of `bigint`. Arithmetic on numbers, comparisons, other reads and assignments cannot throw, so the `catch` cannot see a state between two of them.
+- **What must not happen, also in a `try`.** A `bigint` division by zero, a read through `null` and an index out of bounds are errors, even if a `catch` would hide them. Test for them with an `if`.
+- **The caught value is unknown.** `throw e` in the `catch` throws it again. Every other use is rejected.
+- **`finally` runs on every way out.** A `return`, `throw`, `break` or `continue` in it replaces the one that was on its way.
+- **A function that catches every throw does not throw.** The report does not say `May throw` for it.
+- **Outside every `try`,** a program that runs out of stack or memory is [outside the model](verification.md).
+
+One form is rejected. A function that returns an array cannot write to an array in a `finally` block.
+
+### Calls as statements
+
+A call can be a statement, with or without a result. The caller must meet the `@requires` of the callee and learns its `@ensures`. A guard without a result can state what it establishes:
+
+```ts
+import { ensures, type int } from '@rattlescript/core';
+
+function assertPositive(n: int): void {
+  ensures(() => n > 0);
+  if (n <= 0) throw new RangeError('n');
+}
+
+export function half(n: int): int {
+  ensures((result: int) => 0 <= result && result < n);
+  assertPositive(n);
+  return Math.floor(n / 2);
+}
+```
+
+In a comment, write `@ensures n > 0`. A guarantee of a function without a result cannot mention `result`.
 
 ## Classes
 
@@ -223,13 +333,13 @@ export function truncate(s: string, n: int): string {
 | Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module). |
 | `extends`                                  | Partial     | Rejected by default. `--isolated` can check a subclass if it can resolve every base class.                                 |
 | Private `#fields` and static methods       | Unsupported | `Unsupported method expression: this.#balance`.                                                                            |
-| `throw` in a method                        | Unsupported | `Expected a straight-line method body`. A throwing `default` in a supported `switch` is the exception.                     |
+| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                        |
 
 ## Common rejections and what to do
 
-### `Unsupported statement: TryStatement`
+### `Unsupported statement` or `Unsupported expression`
 
-Compute in a checked function, and catch errors in the code that calls it.
+Compute in a checked function, and leave the rest to the code that calls it.
 
 ```js
 /**
@@ -259,7 +369,7 @@ export function shareText(cents, people) {
 
 ### `Expected bigint, number, boolean or string`
 
-A parameter or result has a type outside the subset. A scalar can be [beside `null` or `undefined`](#values-that-can-be-null-or-undefined), but a record or an array cannot. In TypeScript you can return a tagged record:
+A parameter or result has a type outside the subset. A scalar can be [beside `null` or `undefined`](#values-that-can-be-null-or-undefined), but a whole record or array cannot. In TypeScript you can return a tagged record:
 
 ```ts
 /** @ensures !result.ok || result.value >= 0n */

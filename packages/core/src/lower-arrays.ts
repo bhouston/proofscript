@@ -1,14 +1,13 @@
 import ts from 'typescript';
-import { arraySort, declared, primitive } from './declared-sorts.js';
+import { arraySort, declared, nullableElements, primitive } from './declared-sorts.js';
 import { instantiateSort } from './generics.js';
-import { isArray, isCollection, isGeneric, isNullable } from './ir.js';
+import { arrayOf, elementSort, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import { unsupportedMethod } from './array-reads.js';
 import type { ArrayMethod, ArraySort, Expr, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import {
   convert,
-  elementSort,
   executable,
   marker,
   numericDeclaration,
@@ -28,10 +27,14 @@ export function aliasing(operation: string) {
 
 const dense = 'Expected an array literal without holes';
 
-function arrayOf(sort: Sort, node: ts.Node): ArraySort {
-  if (sort === 'boolean' || sort === 'string' || sort === 'object' || isNullable(sort))
+/** The sort of a new array with elements like this one. */
+function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
+  const { base } = sortParts(sort);
+  if (!base) fail(node, 'Declare the type of an array whose first element is null or undefined');
+  if (base === 'boolean' || base === 'string' || sort === 'object')
     return fail(node, 'Array elements must be bigint or numeric');
-  return (sort + '[]') as ArraySort;
+  if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
+  return arrayOf(sort);
 }
 
 // Lower a pure callback block to a conditional expression. Sequencing the
@@ -151,12 +154,12 @@ export function iterate(
 ) {
   const { mutable } = lowering;
   const loc = location(node);
-  if (method === 'find')
-    fail(node, 'Array find is unsupported because its result can be undefined. Use findIndex and an indexed read');
+  if (method === 'find' && !lowering.nullable)
+    fail(node, 'Array find is unsupported in a method. Use findIndex and an indexed read');
   if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
-  if (!['every', 'some', 'findIndex', 'map', 'filter'].includes(method)) fail(node, unsupportedMethod(method));
+  if (!['every', 'some', 'find', 'findIndex', 'map', 'filter'].includes(method)) fail(node, unsupportedMethod(method));
   const arrow = node.arguments[0];
   if (
     node.typeArguments ||
@@ -180,7 +183,7 @@ export function iterate(
   const wanted = method === 'map' ? target : 'boolean';
   let value = callbackBody(lowering, body, inner, { ...mode, quantified: true, inCallback: true });
   if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
-  const result = method === 'map' ? arrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
+  const result = method === 'map' ? newArrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
   const expr: Expr = {
     kind: 'iterate',
     loc,
@@ -220,12 +223,15 @@ export function search(
   const element = lowering.freshCallbackBinding();
   const found: Typed = { sort: elementSort(sort), expr: variable(element) };
   let { expr: body } = binary(node, loc, '===', node, found, argument!, wanted, float64, mixed, fail);
-  if (method === 'includes' && numeric(found.sort) && found.sort !== 'number') {
-    const left = convert(found, 'float64', node);
-    const same: Expr = { kind: 'binary', op: 'is', loc, left, right: convert(wanted, 'float64', argument!) };
+  const { base } = sortParts(found.sort);
+  // Only a value can be NaN, so null and undefined need no other test than `===`.
+  if (method === 'includes' && base && numeric(base) && base !== 'number' && sortParts(wanted.sort).base) {
+    const float = ({ sort: from, expr }: Typed, at: ts.Node) =>
+      convert({ sort: from, expr }, nullable('float64', sortParts(from)), at);
+    const same: Expr = { kind: 'binary', op: 'is', loc, left: float(found, node), right: float(wanted, argument!) };
     body = { kind: 'binary', op: '||', loc, left: body, right: same };
   }
-  if (method === 'includes' && isGeneric(found.sort)) {
+  if (method === 'includes' && isGeneric(base) && sortParts(wanted.sort).base) {
     const same: Expr = { kind: 'binary', op: 'is', loc, left: found.expr, right: wanted.expr };
     body = { kind: 'binary', op: '||', loc, left: body, right: same };
   }
@@ -390,7 +396,7 @@ export function arrayValue(
       if (ts.isOmittedExpression(e)) fail(e, dense);
       return lowering.expression(e, scope, mode);
     });
-    const sort = target ?? (values[0] ? arrayOf(values[0].sort, node) : undefined);
+    const sort = target ?? (values[0] ? newArrayOf(values[0].sort, node) : undefined);
     if (!sort) return fail(node, 'Annotate the element type of an empty array literal');
     const converted = values.map((v, i) => convert(v, elementSort(sort), node.elements[i]!));
     result = { sort, expr: { kind: 'elements', loc, sort, values: converted } };
@@ -425,7 +431,7 @@ export function arrayValue(
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
   } else return;
-  if (target && result.sort !== target) fail(original, 'Expected readonly ' + target);
+  if (target && result.sort !== target) fail(original, `Expected readonly ${target}, got ${result.sort}`);
   return result;
 }
 
@@ -443,12 +449,12 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const annotation = d.type ?? ts.getJSDocType(d);
   const sort =
     (annotation && arraySort(annotation, checker, policy, 'local')) ??
-    (values[0] ? arrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
+    (values[0] ? newArrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
   if (!sort) return fail(d, 'Annotate the element type of a mutable array local, for example number[]');
   const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
   scope.set(name, sort);
   mutable.add(name);
-  const kind = d.parent.flags & ts.NodeFlags.Let ? 'let' : 'const';
+  const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
   return [
     {
       loc: location(d),

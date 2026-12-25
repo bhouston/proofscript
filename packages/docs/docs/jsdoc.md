@@ -122,7 +122,7 @@ export function positives(xs) {
 }
 ```
 
-A `ReadonlyMap` or `ReadonlySet` parameter supports [the Map and Set subset](rts.md#use-map-and-set). JavaScript code has no non-null assertion, so read values with a fallback. A contract can use `m.get(k)!`:
+A `ReadonlyMap` or `ReadonlySet` parameter supports [the Map and Set subset](rts.md#use-map-and-set). JavaScript code has no non-null assertion, so compare the value of `get` with `undefined` or give a fallback. A contract can use `m.get(k)!`:
 
 ```js
 /**
@@ -161,7 +161,7 @@ export function reaches(values, limit) {
 }
 ```
 
-- **`@invariant` and `@decreases` before a loop** mean the same as calls of the imported `invariant(...)` and `decreases(...)` at the start of its body. An invariant must hold before the loop and after every iteration. The measure is an integer that stays at or above zero and shrinks in every iteration. Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body. Use as many `@invariant` tags as you need and at most one `@decreases`. Leave one out if the checker can [infer it](rts.md#infer-bounds-and-progress-for-an-integer-scan).
+- **`@invariant` and `@decreases` before a loop** mean the same as calls of the imported `invariant(...)` and `decreases(...)` at the start of its body. An invariant must hold before the loop and after every iteration. In a loop such as `while (++i < n)`, that means [each time after the update](rts.md#update-the-counter-in-the-condition). The measure is an integer that stays at or above zero and shrinks in every iteration. Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body. Use as many `@invariant` tags as you need and at most one `@decreases`. Leave one out if the checker can [infer it](rts.md#infer-bounds-and-progress-for-an-integer-scan).
 - **`@assert` before a statement** must hold each time execution gets there. Later code can use the fact. A false one fails with a counterexample. It does not narrow a TypeScript type.
 
 The comment starts with `/**` and stands on its own line directly before the loop or the statement, inside braces for `@assert`. An expression can have several lines. In `--isolated` mode and in class methods, a value with the plain type `number` is binary64 unless you use `--safe-integer`, so give a counter that a measure uses an integer bound such as `int` or a length.
@@ -170,7 +170,7 @@ A comment that the checker cannot use is an error, for example before another st
 
 ## Check array callbacks
 
-JSDoc contracts and function bodies can use `every`, `some`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants with the imported `invariant(...)` helper at the start of a block-bodied reducer. Declare an array result with `@returns {readonly int[]}`. For example:
+JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants with the imported `invariant(...)` helper at the start of a block-bodied reducer. Declare an array result with `@returns {readonly int[]}`. For example:
 
 ```js
 /**
@@ -248,7 +248,7 @@ The command verifies the file and writes `checked/discount.js` and `checked/disc
 
 An exported function in the copy checks each call in this order:
 
-1. Each argument has its declared type. An `int` must be a safe integer. An array must have no holes, and every element is checked. A field of a record must be an own data property. Fields that a checked function [cannot read](rts.md#pass-a-record), such as methods, are not checked. A parameter with a default is checked after the default applies.
+1. Each argument has its declared type. An `int` must be a safe integer. An array must have no holes, and every element is checked. A field of a record must be an own data property. Fields that a checked function [cannot read](rts.md#pass-a-record), such as methods, are checked only if the function copies them into another object, as in `f({ x: o.tags })`. They must then be own data properties too. A parameter with a default is checked after the default applies.
 2. Each `@requires` clause is true.
 3. The body runs. If it throws, the caller gets that error and nothing else is checked.
 4. The result has its declared type and each `@ensures` clause is true. The clauses read scalar parameters and the fields of records as they were at entry. An array is not copied, so they read its elements after the body. The two differ only if a library changes the array. This check applies to functions with an `@ensures` clause or a result type such as `uint8`.

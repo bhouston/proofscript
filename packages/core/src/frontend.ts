@@ -24,8 +24,8 @@ import {
   contract,
   convert,
   declaredFunction,
-  elementSort,
   executable,
+  generated,
   isDestructured,
   Lowering,
   marker,
@@ -52,7 +52,7 @@ import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordPath } from './lower-records.js';
 import { arrayValue, iterate, push, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
+import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { mathCall, numberConstant } from './lower-math.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
@@ -85,12 +85,23 @@ import {
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
-import { declaredName, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
+import {
+  declaredName,
+  elementSort,
+  isArray,
+  isCollection,
+  isGeneric,
+  isNullable,
+  nullable,
+  sortParts,
+  statements,
+} from './ir.js';
 import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
+import { checkVars } from './var-scope.js';
 import ts from 'typescript';
 
 const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
@@ -129,7 +140,7 @@ function narrowTo(value: Typed, sort: Sort): Typed {
   return { sort, expr: { kind: 'convert', target: sort as Nullable, operand: value.expr, loc } };
 }
 
-/** The value of a name where TypeScript has excluded null or undefined. */
+/** The value of a name, a field or an element where TypeScript has excluded null or undefined. */
 function narrowed(lowering: Lowering, node: ts.Expression, value: Typed): Typed {
   if (!isNullable(value.sort)) return value;
   const { base, ...nil } = sortParts(value.sort);
@@ -155,6 +166,8 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
 
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
+  const updated = lowering.updates.get(node);
+  if (updated) return updated;
   const own = methods?.expression(lowering, node, scope, mode);
   if (own) return own;
   const loc = location(node);
@@ -202,8 +215,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (isNullable(value.sort) || isGeneric(value.sort))
       return coalesce(node, value, lowering.expression(node.right, scope, mode));
     // Under strict null checks a left operand of a non-nullable primitive
-    // type is the value. The right operand never runs.
-    if (missing) fail(node, excluded);
+    // type is the value. The right operand never runs. A field that a package
+    // function takes is never undefined, although its type can say so.
+    if (missing && (value.expr.kind !== 'var' || type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)))
+      fail(node, excluded);
     // The declared type of a field can admit null where the checker has narrowed it away.
     if (value.sort === 'object') fail(node, 'Nullish coalescing of objects is unsupported');
     return value;
@@ -241,7 +256,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (path) {
     if (typeof path.sort !== 'string')
       fail(node, 'Pass a record directly to a verified function or read its fields by name');
-    return { sort: path.sort, expr: { loc, kind: 'var', name: path.name } };
+    return narrowed(lowering, node, { sort: path.sort, expr: { loc, kind: 'var', name: path.name } });
   }
   if (ts.isIdentifier(node)) {
     if (objectPath(lowering, node)) whole(lowering, node);
@@ -294,10 +309,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (fields && ts.isPropertyAccessExpression(node)) {
       const field = fields.find((f) => f.name === node.name.text);
       if (!field) return fail(node, 'Unknown record field');
-      return {
+      return narrowed(lowering, node, {
         sort: field.sort,
         expr: { kind: 'var', name: name + '.' + field.name, loc, ...(field.payload && { guard: [name + '.ok'] }) },
-      };
+      });
     }
     if (spelling === 'Number' && ts.isPropertyAccessExpression(node)) {
       const constant = numberConstant(lowering, node);
@@ -314,10 +329,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       return { sort: 'number', expr: { loc, kind: 'length', name } };
     }
     const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
-    return {
-      sort: elementSort(sort),
-      expr: { loc, kind: 'index', name, index },
-    };
+    return narrowed(lowering, node, { sort: elementSort(sort), expr: { loc, kind: 'index', name, index } });
   }
   // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
   const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
@@ -347,7 +359,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       if (method === 'includes' || method === 'indexOf')
         return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
-      return { sort: (expr as { method: string }).method === 'findIndex' ? 'number' : 'boolean', expr };
+      const found = sortParts(elementSort(receiverSort));
+      if (method === 'find')
+        return narrowed(lowering, node, { sort: nullable(found.base, { ...found, undefined: true }), expr });
+      return { sort: method === 'findIndex' ? 'number' : 'boolean', expr };
     }
     return (
       mathCall(lowering, node, receiver, method, scope, mode) ??
@@ -402,11 +417,11 @@ function returnsNothing({ fn }: Lowering, loc: Location): Stmt {
 const errors = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
 
 function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt {
-  const { checker, fn, methods, projected } = lowering;
-  if (methods || (projected && declaredName(fn.name).includes('$')))
-    fail(node, 'throw is unsupported in a method. It could leave the object without its invariants');
+  const { checker, fn } = lowering;
   if (fn.lemma) fail(node, 'A lemma cannot throw. It has to prove its guarantee on every path');
   const error = node.expression;
+  const thrownAgain = ts.isIdentifier(error) && checker.getSymbolAtLocation(error)?.valueDeclaration;
+  if (thrownAgain && ts.isCatchClause(thrownAgain.parent)) return { loc: location(node), kind: 'throw', values: [] };
   const [message, ...others] = (ts.isNewExpression(error) && error.arguments) || [];
   if (
     !ts.isNewExpression(error) ||
@@ -435,20 +450,56 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
   return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
 }
 
+/** The first use of a binding that passes the test. */
+function mention(
+  node: ts.Node,
+  name: ts.Node,
+  checker: ts.TypeChecker,
+  test: (id: ts.Identifier) => boolean = () => true,
+): ts.Identifier | undefined {
+  if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === checker.getSymbolAtLocation(name) && test(node))
+    return node;
+  return ts.forEachChild(node, (child) => mention(child, name, checker, test));
+}
+
+function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt {
+  const { checker, fn, methods } = lowering;
+  if (fn.lemma) fail(node, 'try is unsupported in a lemma');
+  const { tryBlock, catchClause, finallyBlock } = node;
+  const caught = catchClause?.variableDeclaration?.name;
+  if (caught) {
+    if (!ts.isIdentifier(caught)) fail(caught, 'The caught value is unknown, so it has no fields to read');
+    const used = mention(catchClause.block, caught, checker, (id) => !ts.isThrowStatement(id.parent));
+    if (used) fail(used, `The caught value is unknown. The only use of it is throw ${caught.text}`);
+  }
+  const last = finallyBlock && branch(lowering, finallyBlock, scope);
+  // The result is the array itself, so it would change with it.
+  if (last && fn.arrayResult)
+    for (const s of statements(last))
+      if (methods || ('name' in s && ['push', 'store'].includes(s.expr.kind)))
+        fail(finallyBlock, 'A finally block cannot write to an array in a function that returns one');
+  return {
+    loc: location(node),
+    kind: 'try',
+    body: branch(lowering, tryBlock, scope),
+    ...(catchClause && { catch: branch(lowering, catchClause.block, scope) }),
+    ...(last && { finally: last }),
+  };
+}
+
 function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
-  const { checker, returnsVoid, tails, methods } = lowering;
+  const { checker, returnsVoid, methods } = lowering;
   const own = methods?.statement(lowering, node, scope);
   if (own) return own;
   const loc = location(node);
-  if (ts.isWhileStatement(node)) return [loop(lowering, node, scope, condition(lowering, node.expression, scope))];
+  if (ts.isWhileStatement(node)) return whileLoop(lowering, node, scope);
   if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
   if (ts.isForOfStatement(node)) return forOf(lowering, node, scope);
   if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
   if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
     const jump = ts.isBreakStatement(node) ? 'break' : 'continue';
-    const tail = tails.at(-1);
-    if (!tail) fail(node, `Unsupported ${jump} outside a loop`);
-    return jump === 'break' ? [{ loc, kind: jump }] : [...tail, { loc, kind: jump }];
+    if (!lowering.loops) fail(node, `Unsupported ${jump} outside a loop`);
+    return [{ loc, kind: jump }];
   }
   if (ts.isForInStatement(node))
     fail(node, 'for...in is unsupported. Use for...of over a readonly array or a counted for loop');
@@ -459,6 +510,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     return [returned(lowering, node.expression, scope, loc)];
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
+  if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
   // A plain block runs once. Its own scope keeps shadowing locals apart.
   if (ts.isBlock(node))
     return [
@@ -509,6 +561,11 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
       const expr = lowering.expected(condition || arg, scope, assertion, 'boolean');
       return [{ loc: condition ? location(condition) : loc, kind: 'assert', expr }];
     }
+    if (!call.questionDotToken && lowering.signatureOf(call.expression)) {
+      const name = `#call:${loc.line}:${loc.column}`;
+      const { expr } = lowering.expression(call, scope, executable, { statement: true, bind: name, array: true });
+      return [{ loc, kind: 'const', name, expr }];
+    }
   }
   if (update && ts.isDeleteExpression(update) && ofRecord(lowering, update.expression))
     changedRecord(update.expression);
@@ -525,6 +582,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
 
 export function lowerBody(signature: Signature, environment: Environment) {
   checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
+  checkVars(signature.declaration, environment.checker);
   const lowering = new Lowering(signature, environment, expression, statement);
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
@@ -548,11 +606,11 @@ export function lowerBody(signature: Signature, environment: Environment) {
     declaration.type ?? ts.getJSDocReturnType(declaration),
     resultName,
     declaration.type ?? declaration,
-    fn.sort,
+    fn.arrayResult ?? fn.sort,
   );
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
-  for (const { name, refinement: type } of fn.fields ?? []) {
-    const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false);
+  for (const { name, sort, refinement: type } of fn.fields ?? []) {
+    const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false, sort);
     if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
   }
   const implementation = declaration.body!;
@@ -624,8 +682,8 @@ export function lowerBody(signature: Signature, environment: Environment) {
       const kind = marker(checker, call);
       if (kind === 'requires' || kind === 'ensures' || kind === 'decreases') {
         // A JSDoc or .rts clause.
-        const generated = call.expression.getText().startsWith('__rattlescript_');
-        if (methods && !generated) fail(call, 'Write the contract of a method as JSDoc tags');
+        const clause = generated(call);
+        if (methods && !clause) fail(call, 'Write the contract of a method as JSDoc tags');
         // A call of the method runs its body, so nothing relies on its guarantees.
         if (fn.expanded && kind !== 'requires') continue;
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
@@ -637,27 +695,33 @@ export function lowerBody(signature: Signature, environment: Environment) {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
           fn.decreases = measure(lowering, arg, params);
         } else {
-          if (returnsVoid && !fn.lemma && !methods) fail(call, 'Void functions have no result for ensures');
           if (
             !ts.isArrowFunction(arg) ||
-            arg.parameters.length !== 1 ||
+            (arg.parameters.length !== 1 && !(returnsVoid && !arg.parameters.length)) ||
             arg.modifiers?.length ||
             arg.typeParameters ||
             ts.isBlock(arg.body)
           ) {
             fail(arg, 'Expected a synchronous one-parameter arrow with an expression body');
           }
-          const param = arg.parameters[0]!;
+          const param = arg.parameters.at(0);
+          if (!param) {
+            const result = lowering.freshCallbackBinding();
+            fn.ensures.push({ result, expr: lowering.expected(arg.body, params, contract, 'boolean') });
+            continue;
+          }
           // A generated clause declares its result out of sight, so it must not hide a parameter.
-          if (generated && params.has('#' + parameterName(param).text)) fail(param, 'Result cannot shadow a parameter');
+          if (clause && params.has('#' + parameterName(param).text)) fail(param, 'Result cannot shadow a parameter');
           const inner = new Map(params);
           const result = lowering.introduce(parameterName(param), inner);
           if (fn.fields) bindRecord(lowering, parameterName(param), fn.fields);
           const resultType = checker.getTypeAtLocation(param);
+          if (returnsVoid && !fn.lemma && !methods && mention(arg.body, param.name, checker))
+            fail(call, 'Void functions have no result for ensures');
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
           // The sort of a method comes from its @returns type.
-          if (!methods && !fn.lemma && !fn.fields && !fn.arrayResult && !(resultType.flags & ts.TypeFlags.Unknown)) {
+          if (!methods && !returnsVoid && !fn.fields && !fn.arrayResult && !(resultType.flags & ts.TypeFlags.Unknown)) {
             const [given, own] = [scalarSort(resultType, param, undefined, checker, lowering.policy), fn.sort].map(
               (sort) => sortParts(sort),
             );
@@ -1030,7 +1094,11 @@ export function lower(
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
-          const shape = library ? undefined : recordShape(type, checker, numericPolicy);
+          const shape = library
+            ? undefined
+            : external
+              ? packageRecord(param, type, checker, numericPolicy)
+              : recordShape(type, checker, numericPolicy);
           const given = checker.getTypeAtLocation(param);
           // The checker does not know the type of a library object.
           const omitted =
@@ -1038,7 +1106,6 @@ export function lower(
             (checker.isOptionalParameter(param) || (!(given.flags & ts.TypeFlags.Any) && nilOf(given).undefined));
           if (omitted && (shape || library)) fail(param, onlyScalars);
           if (shape) {
-            if (external) packageRecord(param, type, checker, numericPolicy);
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
           } else if (library) {
@@ -1108,6 +1175,7 @@ export function lower(
             ...(callbackContext && { callbackContext }),
             ...(ranged.length && { inline: true }),
             lemma,
+            ...(returnsVoid && !lemma && { void: true }),
             ...(external && { trusted: true }),
             spec: proofOnly(node) && !lemma,
             loc: location(node),

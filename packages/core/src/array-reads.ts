@@ -5,7 +5,7 @@ import type { CheckedFunction } from './module-scope.js';
 import { fail } from './unsupported.js';
 
 export const unsupportedMethod = (method: string) =>
-  `Unsupported array method ${method}. Expected every, some, findIndex, includes, indexOf, map, filter, slice or reduce`;
+  `Unsupported array method ${method}. Expected every, some, find, findIndex, includes, indexOf, map, filter, slice or reduce`;
 
 /** The element type of a parameter written without `readonly`, such as number[]. */
 function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -17,6 +17,7 @@ function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
 const reads = new Set([
   'every',
   'some',
+  'find',
   'findIndex',
   'map',
   'filter',
@@ -25,7 +26,6 @@ const reads = new Set([
   'indexOf',
   'slice',
   'entries',
-  'find',
   'reduceRight',
 ]);
 const writes = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
@@ -94,9 +94,15 @@ export function checkArrayReads(
         use.expression !== node
       )
         return;
+      // Lowering accepts it only as a field that the called function cannot read.
+      if ((ts.isPropertyAssignment(use) && use.initializer === node) || ts.isShorthandPropertyAssignment(use)) {
+        let argument: ts.Node = use.parent;
+        while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
+        if (ts.isCallExpression(argument.parent) && argument.parent.expression !== argument) return;
+      }
       fail(
         node,
-        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, declare it as readonly ${element.getText()}[]`,
+        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, declare it as readonly ${ts.isUnionTypeNode(element) ? `(${element.getText()})` : element.getText()}[]`,
       );
     };
     visit(declaration.body!);

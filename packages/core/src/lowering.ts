@@ -1,10 +1,10 @@
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
 import { declared, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
-import { isArray, isCollection, isNullable, sortParts } from './ir.js';
+import { elementSort, isArray, isCollection, isNullable, sortParts } from './ir.js';
 import type { Expr, Fn, Param, Scalar, Shape, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
-import type { Libraries } from './library.js';
+import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { javascriptFile } from './extensions.js';
@@ -50,6 +50,8 @@ export const loopTest: Mode = { inContract: true, loopTest: true };
 export interface Use {
   /** A standalone statement, which may call a lemma. */
   lemma?: boolean;
+  /** A standalone statement, which drops the result. */
+  statement?: boolean;
   /** The const that a record result is bound to. */
   bind?: string;
   /** An array result is bound to a const or returned. */
@@ -71,6 +73,33 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   )
     return;
   return (binding.propertyName ?? binding.name).text;
+}
+
+/** Whether a call stands for a clause in a comment or a .rts file, which runs no code. */
+export const generated = (call: ts.CallExpression) => call.expression.getText().startsWith('__rattlescript_');
+
+/** The types of the platform whose fields are plain data. Reading them runs no code. */
+const plain = new Set(['Array', 'ReadonlyArray', 'String', 'Math', 'NumberConstructor']);
+
+/** Whether reading a property can run a getter. A declaration file does not say, as for the `size` of a `Set`. */
+function isGetter(name: ts.Node, checker: ts.TypeChecker): boolean {
+  const symbol = checker.getSymbolAtLocation(name);
+  if (!symbol || symbol.flags & ts.SymbolFlags.Accessor) return true;
+  return !!symbol.declarations?.some(
+    ({ parent }) =>
+      parent.getSourceFile().isDeclarationFile &&
+      !(ts.isInterfaceDeclaration(parent) && plain.has(parent.name.text) && platformFile(parent.getSourceFile())),
+  );
+}
+
+/** Whether a call runs in a node, outside the statements in it. Each step of `for...of` calls an iterator. */
+function hasCall(node: ts.Node, checker: ts.TypeChecker): boolean {
+  if (ts.isCallExpression(node) || ts.isNewExpression(node)) return !(ts.isCallExpression(node) && generated(node));
+  if (ts.isForOfStatement(node) || ts.isObjectBindingPattern(node)) return true;
+  if (ts.isPropertyAccessExpression(node) && isGetter(node.name, checker)) return true;
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
+    if (isGetter(node.argumentExpression, checker)) return true;
+  return !!ts.forEachChild(node, (child) => !ts.isStatement(child) && hasCall(child, checker));
 }
 
 export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.ObjectBindingPattern };
@@ -96,8 +125,6 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
   }
   return param.name;
 }
-
-export { elementSort } from './ir.js';
 
 /** The forms that only a method has, because they use objects. The others are lowered as in a function. */
 export interface ObjectForms {
@@ -144,7 +171,12 @@ export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<t
 
 // A declaration that makes an integer literal an ordinary number. Under
 // `@numeric int`, only float64 has that meaning.
-export function numericDeclaration(policy: Policy, keyword: 'let' | 'const', name: string, value: ts.Expression) {
+export function numericDeclaration(
+  policy: Policy,
+  keyword: 'let' | 'const' | 'var',
+  name: string,
+  value: ts.Expression,
+) {
   const type = policy.defaultSort === 'float64' ? 'number' : 'float64';
   return javascriptFile.test(value.getSourceFile().fileName)
     ? `/** @type {${type}} */ ${keyword} ${name} = ${value.getText()}; on its own line`
@@ -184,8 +216,10 @@ export class Lowering {
   readonly float64: boolean;
   /** Whether values can be null or undefined. Methods have rules of their own for them. */
   readonly nullable: boolean;
-  /** The update of each enclosing loop, innermost last, replayed before a continue. */
-  readonly tails: Stmt[][] = [];
+  /** How many loops enclose the statement. */
+  loops = 0;
+  /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
+  readonly updates = new Map<ts.Expression, Typed>();
   /** Constants whose initializer divides two safe integers, with the divisor. */
   readonly quotients = new Map<ts.Symbol, Expr>();
   readonly ghosts = new Set<ts.Symbol>();
@@ -209,6 +243,8 @@ export class Lowering {
   readonly recordParams = new Map<ts.Symbol, Shape[number]>();
   /** The flags that must hold before a field of an object can be read. */
   readonly guards = new Map<string, string[]>();
+  /** How many calls the source has where no call is written, or where no statement is lowered. */
+  hiddenCalls = 0;
   private readonly identifiers = new Set<string>();
   private callbackBinding = 0;
   // Scopes are keyed by IR name. `introduce` is the only way a source binding gets
@@ -304,7 +340,7 @@ export class Lowering {
   refine(inputs: Param[]) {
     for (const input of inputs) {
       if (!input.refinement || input.range) continue;
-      const requirement = numericRefinement(input.refinement, input.name, this.fn.loc, false);
+      const requirement = numericRefinement(input.refinement, input.name, this.fn.loc, false, input.sort as Sort);
       if (requirement) this.fn.requires.push(requirement);
     }
   }
@@ -373,11 +409,17 @@ export class Lowering {
       type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
     const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
     const numericType =
-      numericAnnotationName(array ? array.elementType : type, this.checker) ??
+      numericAnnotationName(array ? scalarAnnotation(array.elementType) : type, this.checker) ??
       // Only the calls and the writes of methods are checked against a literal union.
       (this.fn.heap && listedValues(type));
     if (numericType) {
-      const expr = numericRefinement(numericType, name, location(at), !!array);
+      const expr = numericRefinement(
+        numericType,
+        name,
+        location(at),
+        !!array,
+        isArray(sort) ? elementSort(sort) : undefined,
+      );
       if (expr) return { expr, refinement: array ? numericType + '[]' : numericType };
     }
     if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
@@ -405,7 +447,15 @@ export class Lowering {
   }
 
   statement(node: ts.Statement, scope: Scope): Stmt[] {
-    return this.lowerStatement(this, node, scope);
+    return this.withCalls(node, () => this.lowerStatement(this, node, scope));
+  }
+
+  /** Lower statements, and mark them if the source has a call outside the statements in it. */
+  withCalls(node: ts.Node, lower: () => Stmt[]): Stmt[] {
+    const { hiddenCalls } = this;
+    const made = lower();
+    if (hasCall(node, this.checker) || this.hiddenCalls > hiddenCalls) for (const stmt of made) stmt.calls ??= true;
+    return made;
   }
 
   expected(node: ts.Expression, scope: Scope, mode: Mode, sort: Sort): Expr {

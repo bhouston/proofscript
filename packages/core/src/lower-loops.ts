@@ -1,9 +1,10 @@
 import ts from 'typescript';
-import { isArray } from './ir.js';
-import type { Expr, Stmt } from './ir.js';
+import { elementSort, isArray } from './ir.js';
+import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { assign, variables } from './lower-locals.js';
-import { contract, elementSort, loopTest, marker, type Lowering } from './lowering.js';
+import { contract, generated, loopTest, marker, type Lowering } from './lowering.js';
+import { compoundOperator, numeric } from './scalar.js';
 import { isNative } from './syntax.js';
 import { fail, location } from './unsupported.js';
 
@@ -15,14 +16,63 @@ export function measure(lowering: Lowering, arg: ts.Expression, scope: Scope): E
   return value.expr;
 }
 
-export function condition(lowering: Lowering, node: ts.Expression, scope: Scope): Expr {
+function condition(lowering: Lowering, node: ts.Expression, scope: Scope): Expr {
   return lowering.expected(node, scope, loopTest, 'boolean');
+}
+
+/** The `++` or `--` that a test evaluates before anything else, and always. */
+function leadingUpdate(test: ts.Expression) {
+  let first = test;
+  while (ts.isParenthesizedExpression(first) || ts.isBinaryExpression(first))
+    first = ts.isBinaryExpression(first) ? first.left : first.expression;
+  if ((ts.isPrefixUnaryExpression(first) || ts.isPostfixUnaryExpression(first)) && compoundOperator(first.operator))
+    return first;
+}
+
+// `while (++i < n) body` is `i = i + 1; while (i < n) { body; i = i + 1 }`, and a `continue` goes to the update.
+// The update runs before each evaluation of the test, also the last one, and `break` skips it.
+export function whileLoop(lowering: Lowering, node: ts.WhileStatement, scope: Scope): Stmt[] {
+  const update = leadingUpdate(node.expression);
+  const step = update ? assign(lowering, update, update, scope)! : [];
+  // The calls of the test run after the update.
+  for (const stmt of step) stmt.calls = false;
+  if (update) {
+    const loc = location(update);
+    const name = lowering.irName(update.operand as ts.Identifier);
+    const sort = scope.get(name) as Sort;
+    const value: Expr = { kind: 'var', name, loc };
+    if (!numeric(sort) && sort !== 'bigint') fail(update, 'Expected a number');
+    if (ts.isPrefixUnaryExpression(update)) lowering.updates.set(update, { sort, expr: value });
+    else {
+      // In binary64, undoing the update can give another value than the one before it.
+      if (sort !== 'number' && sort !== 'bigint')
+        fail(update, `${update.getText()} in a condition needs an integer. Declare ${update.operand.getText()} as int`);
+      const literal = (x: number): Expr => ({ kind: 'literal', value: sort === 'bigint' ? BigInt(x) : x, loc });
+      const down = update.operator === ts.SyntaxKind.MinusMinusToken;
+      const old: Expr = { kind: 'binary', op: down ? '+' : '-', left: value, right: literal(1), loc };
+      // `while (n--)` runs until n was zero. An integer is never NaN.
+      let whole: ts.Node = update;
+      while (
+        whole !== node.expression &&
+        (ts.isParenthesizedExpression(whole.parent) ||
+          (whole.parent as ts.BinaryExpression).operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+      )
+        whole = whole.parent;
+      lowering.updates.set(
+        update,
+        down && whole === node.expression
+          ? { sort: 'boolean', expr: { kind: 'binary', op: '!==', left: old, right: literal(0), loc } }
+          : { sort, expr: old },
+      );
+    }
+  }
+  return [...step, ...loop(lowering, node, scope, condition(lowering, node.expression, scope), undefined, step)];
 }
 
 // Every loop form lowers to the same checked while. `head` runs after the
 // annotations (so invariants cannot see it) and `tail` after the body.
 // A for...of counter is hidden, so its bounds are always added.
-export function loop(
+function loop(
   lowering: Lowering,
   node: ts.IterationStatement,
   scope: Scope,
@@ -30,8 +80,8 @@ export function loop(
   head: (inner: Scope) => Stmt[] = () => [],
   tail: Stmt[] = [],
   counter = false,
-): Stmt {
-  const { checker, fn, tails } = lowering;
+): Stmt[] {
+  const { checker, fn } = lowering;
   const statements = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
   const invariants: Expr[] = [];
   let decreases: Expr | undefined;
@@ -41,6 +91,7 @@ export function loop(
     const kind = marker(checker, call);
     if (kind !== 'invariant' && kind !== 'decreases') break;
     if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one loop annotation argument');
+    if (!generated(call)) lowering.hiddenCalls++;
     const arg = call.arguments[0]!;
     if (kind === 'decreases') {
       decreases = measure(lowering, arg, scope);
@@ -59,13 +110,19 @@ export function loop(
   )
     fail(first, 'Unsupported loop. Put invariants before decreases');
   const inner = new Map(scope);
-  tails.push(tail);
+  lowering.loops++;
   const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => lowering.statement(s, inner)), ...tail];
-  tails.pop();
+  lowering.loops--;
   const inferred: { invariant?: string; decreases?: string } = {};
   let candidates: Expr[] | undefined;
+  // Unique, so that no loop inside this one changes it.
+  const start = '#start' + node.pos;
+  const before: Stmt[] = [];
+  const update = ts.isWhileStatement(node) ? leadingUpdate(node.expression) : undefined;
+  const up = update?.operator === ts.SyntaxKind.PlusPlusToken;
+  const zero = update ? (up ? '-1' : '1') : '0';
   if (!invariants.length || !decreases || counter) {
-    const candidate = inferLoop(test, scope, body);
+    const candidate = inferLoop(test, scope, body, start, (index) => counter || startsAt(lowering, node, index, zero));
     if (!candidate)
       fail(
         node,
@@ -74,8 +131,11 @@ export function loop(
           : 'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
       );
     if (!invariants.length) {
+      const { index, sort, limit, guesses } = candidate;
       inferred.invariant = candidate.bounds;
-      candidates = guess(candidate.index, candidate.sort, candidate.limit, scope, body, fn, 'down' in candidate);
+      candidates = guess(index, sort, limit, scope, body, fn, 'down' in candidate, guesses);
+      const loc = location(node);
+      if (candidate.start) before.push({ kind: 'const', name: start, expr: { kind: 'var', name: index, loc }, loc });
     }
     if (!invariants.length || counter) invariants.push(candidate.invariant);
     if (!decreases) {
@@ -83,16 +143,45 @@ export function loop(
       inferred.decreases = candidate.distance;
     }
   }
-  return {
-    kind: 'while',
-    loc: location(node),
-    test,
-    invariants,
-    decreases,
-    inferred,
-    body,
-    ...(candidates?.length && { candidates }),
-  };
+  // The value before a postfix update is a safe integer, so the test can compute it from the value after.
+  if (update && ts.isPostfixUnaryExpression(update)) {
+    const loc = location(update);
+    const value: Expr = { kind: 'var', name: lowering.irName(update.operand as ts.Identifier), loc };
+    const last: Expr = { kind: 'literal', value: Number.MAX_SAFE_INTEGER, loc };
+    const least: Expr = { kind: 'unary', op: '-', operand: last, loc };
+    if (scope.get(value.name) === 'number')
+      invariants.push({ kind: 'binary', op: '<', left: up ? least : value, right: up ? value : last, loc });
+  }
+  return [
+    ...before,
+    {
+      kind: 'while',
+      loc: location(node),
+      test,
+      invariants,
+      decreases,
+      inferred,
+      body,
+      update: tail,
+      ...(candidates?.length && { candidates }),
+    },
+  ];
+}
+
+/** Whether the last mention of a local before a loop declares it with this literal. The engine still checks the bounds. */
+function startsAt(lowering: Lowering, node: ts.IterationStatement, name: string, value: string) {
+  const { parent } = node;
+  const before: ts.Node[] = ts.isBlock(parent) ? parent.statements.slice(0, parent.statements.indexOf(node)) : [];
+  if (ts.isForStatement(node) && node.initializer) before.push(node.initializer);
+  const names = (n: ts.Node): boolean =>
+    (ts.isIdentifier(n) && lowering.irName(n) === name) || !!ts.forEachChild(n, names);
+  const last = before.findLast(names);
+  const list = last && ts.isVariableStatement(last) ? last.declarationList : last;
+  return (
+    !!list &&
+    ts.isVariableDeclarationList(list) &&
+    list.declarations.some((d) => names(d.name) && d.initializer?.getText().replace(/n$/, '') === value)
+  );
 }
 
 // `for (const x of xs)` over a readonly array parameter or const array local reads `xs[k]` for a
@@ -178,21 +267,28 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
   };
   return [
     { loc: kLoc, kind: 'let', name: k, expr: { loc: kLoc, kind: 'literal', value: 0 } },
-    loop(lowering, node, inner, test, head, [next], true),
+    ...loop(lowering, node, inner, test, head, [next], true),
   ];
 }
 
 // `for (let i = a; test; update) body` is `let i = a; while (test) { body; update }`,
-// and `continue` is `update; continue`. Without closures the per-iteration binding is unobservable.
+// and a `continue` goes to the update. Without closures the per-iteration binding is unobservable.
 export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope): Stmt[] {
   const inner = new Map(scope);
   const init = node.initializer;
-  if (init && (!ts.isVariableDeclarationList(init) || (init.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Let))
+  if (init && (!ts.isVariableDeclarationList(init) || (init.flags & ts.NodeFlags.BlockScoped) > ts.NodeFlags.Let))
     fail(init, 'Expected a let declaration in the for initializer');
   if (!node.condition) fail(node, 'Unsupported for loop without a condition');
   const start = init ? variables(lowering, init, inner, false) : [];
   const test = condition(lowering, node.condition, inner);
-  const update = node.incrementor ? assign(lowering, node.incrementor, node.incrementor, inner) : [];
-  if (!update) fail(node.incrementor!, 'Expected an update such as i++, i--, i += c or i -= c');
-  return [...start, loop(lowering, node, inner, test, undefined, update)];
+  const { incrementor } = node;
+  const update = incrementor
+    ? lowering.withCalls(
+        incrementor,
+        () =>
+          assign(lowering, incrementor, incrementor, inner) ??
+          fail(incrementor, 'Expected an update such as i++, i--, i += c or i -= c'),
+      )
+    : [];
+  return [...start, ...loop(lowering, node, inner, test, undefined, update)];
 }

@@ -20,7 +20,7 @@ Each feature ships with a program that verifies and a broken one that must fail.
 - `while`, [counted `for` and `for...of`](examples/count.js) loops, `break` and `continue`, with inferred invariants for common patterns
 - [Array callbacks](examples/curve.js), arrays built locally with `push`, `Map` and `Set`, and record parameters
 - Recursion with a decreasing measure, including mutual recursion
-- Guards that throw a standard error. The report names the functions that may throw
+- `throw` of a standard error, `try`, `catch` and `finally`. The report names the functions that may throw
 
 **The `.rts` language**
 

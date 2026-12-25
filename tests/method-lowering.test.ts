@@ -886,8 +886,8 @@ test.each([
   ['a returned null', same, 'return null;', 'Expected the declared class'],
   ['a write of a const', same, 'const c = 1; c = 2; return this;', 'Assignment only supported for let locals'],
   ['a return without a value', same, 'return;', 'Return value does not match'],
-  ['a var', same, 'var c = 1; return this;', 'Only let and const declarations are supported'],
-  ['a var without a value', same, 'var c; return this;', 'Only let and const declarations are supported'],
+  ['a var that is used too early', same, 'c = 2; var c = 1; return this;', 'The var c is used before its declaration'],
+  ['a var without a value', same, 'var c; return this;', 'Expected local with initializer'],
   [
     'a typed local without a value',
     same,
@@ -2705,7 +2705,7 @@ describe('a field that is counted up or down', () => {
   });
   test.each([
     ['a string becomes a number', 'this.label++; return true;', 'Expected a number'],
-    ['the value of an update', 'return this.count++ > 0;', 'Unsupported expression'],
+    ['the value of an update', 'return this.count++ > 0;', 'Unsupported ++ as a value'],
     ['an accessor', 'this.price--; return true;', 'Accessor Cart.price cannot be written'],
   ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Cart.run')).rejects.toThrow(message);

@@ -57,17 +57,20 @@ export type StringMethod =
   | 'test'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
-export type ArraySort = `${Scalar | Generic}[]`;
+export type ArraySort = `${Scalar | Generic}[]` | `(${Nullable})[]`;
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return !!sort?.endsWith('[]');
 }
-export function elementSort(sort: ArraySort): Sort {
-  return sort.slice(0, -2) as Sort;
+export function arrayOf(element: Exclude<Sort, 'object'>): ArraySort {
+  return isNullable(element) ? `(${element})[]` : `${element}[]`;
+}
+export function elementSort(sort: ArraySort): Exclude<Sort, 'object'> {
+  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object'>;
 }
 
-// A JS Map or Set with scalar keys compared by SameValueZero. Parameters are
+// A JS Map or Set with scalar keys compared by SameValueZero. A value is a scalar or null or undefined. Parameters are
 // readonly; locals are created empty and never escape.
-export type CollectionSort = `Map<${Scalar},${Scalar}>` | `Set<${Scalar}>`;
+export type CollectionSort = `Map<${Scalar},${string}>` | `Set<${Scalar}>`;
 export function isCollection(sort: Param['sort'] | undefined): sort is CollectionSort {
   return !!sort && (sort.startsWith('Map<') || sort.startsWith('Set<'));
 }
@@ -215,7 +218,8 @@ export type Expr = { loc: Location } & (
   // as in `m.get(k)!`; with one it is `m.get(k) ?? fallback`.
   | { kind: 'size'; name: string }
   | { kind: 'has'; name: string; key: Expr }
-  | { kind: 'get'; name: string; key: Expr; fallback?: Expr }
+  // An `optional` one is `m.get(k)`, which is undefined for a missing key.
+  | { kind: 'get'; name: string; key: Expr; fallback?: Expr; optional?: true }
   // A new empty local Map or Set and the values of the assignments that lower
   // its mutation statements.
   | { kind: 'collection'; sort: CollectionSort }
@@ -321,8 +325,9 @@ export function children(e: Expr): Expr[] {
   return found;
 }
 
-export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
-export type Stmt = { loc: Location } & (
+export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'map' | 'filter';
+/** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
+export type Stmt = { loc: Location; calls?: boolean } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'lemma'; expr: Expr }
@@ -336,23 +341,72 @@ export type Stmt = { loc: Location } & (
       decreases: Expr;
       inferred: { invariant?: string; decreases?: string };
       body: Stmt[];
+      /** The last statements of the body, which run after a `continue` too. */
+      update: Stmt[];
       // Inferred guesses. Verification keeps only those it proves inductive.
       candidates?: Expr[];
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Ends the path. The values only make the message, so nothing depends on them but their own checks.
   | { kind: 'throw'; values: Expr[] }
-  // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
-  // continue is preceded by a copy of the loop update.
+  // The caught value is unknown. A rethrow is a `throw` without values.
+  | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
+  // Unlabeled jumps to the innermost loop.
   | { kind: 'break' }
   | { kind: 'continue' }
 );
+/** The statement lists directly inside a statement. Every traversal of statements depends on it. */
+export function blocks(s: Stmt): Stmt[][] {
+  if (s.kind === 'while') return [s.body];
+  if (s.kind === 'if') return [s.yes, s.else];
+  return s.kind === 'try' ? [s.body, s.catch ?? [], s.finally ?? []] : [];
+}
+/** A list of statements with all that are inside them. */
+export function* statements(body: Stmt[]): Generator<Stmt> {
+  for (const s of body) {
+    yield s;
+    for (const inner of blocks(s)) yield* statements(inner);
+  }
+}
+/** The expressions of a statement, without those of the statements inside it. */
+export function expressions(s: Stmt): Expr[] {
+  switch (s.kind) {
+    case 'while':
+      return [s.test, ...s.invariants, s.decreases];
+    case 'if':
+      return [s.test];
+    case 'write':
+      return [s.object, s.index, s.value].filter((e) => e !== undefined);
+    case 'throw':
+      return s.values;
+    case 'external':
+      return [s];
+    case 'return':
+    case 'assert':
+      return [s.expr, ...(s.fields ?? [])];
+    case 'const':
+    case 'let':
+    case 'assign':
+    case 'lemma':
+      return [s.expr];
+    case 'try':
+    case 'break':
+    case 'continue':
+      return [];
+    default: {
+      // A new kind is a compile error here until it has a case above.
+      const missing: never = s;
+      return missing;
+    }
+  }
+}
 export interface Field {
   name: string;
   sort: Sort;
   // A numeric type such as uint8 that restricts the sort.
   refinement?: string;
   payload?: boolean;
+  optional?: true;
 }
 /**
  * A data field that a method or its callees use. Objects of different classes can be one object, so
@@ -370,7 +424,8 @@ export interface HeapField {
 }
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
-export type Shape = { name: string; sort: Sort | Shape; refinement?: string }[];
+// An `optional` one can be absent, which reads as undefined.
+export type Shape = { name: string; sort: Sort | Shape; refinement?: string; optional?: true }[];
 /** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
 export const declaredName = (name: string) => name.split(' ')[0]!;
 
@@ -381,6 +436,8 @@ export interface Fn {
   effectKey?: string;
   // Record parameters by source name, in declaration order.
   records?: Shape;
+  /** The property chains of parameters that the body copies into fields which the called function cannot read. */
+  copied?: { name: string; optional?: boolean }[][];
   // Record returns carry ordered projections alongside a boolean completion
   // value. The completion value is never accessible as a source expression.
   fields?: Field[];
@@ -407,6 +464,8 @@ export interface Fn {
   constructs?: boolean;
   /** A call uses the body together with the guarantees, at any depth. */
   inline?: boolean;
+  // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
+  void?: boolean;
   // Declared by a library. Calls assume its contract, and the empty body is never checked.
   trusted?: boolean;
   loc: Location;

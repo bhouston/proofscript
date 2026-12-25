@@ -616,7 +616,7 @@ test.each([
   const result = await check(changed);
   expect(result.verified).toEqual([]);
   expect(result.diagnostics[0]?.message).toMatch(
-    /^Expected |^Unsupported expression: PostfixUnary|^Accessor Material.alphaTest cannot be written/,
+    /^Expected |^Unsupported \+\+ as a value|^Accessor Material.alphaTest cannot be written/,
   );
 });
 
