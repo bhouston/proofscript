@@ -656,5 +656,7 @@ export class H {
   expect((await check(code('rate'))).verified).toContain('H.set');
   const { verified, diagnostics } = await check(code('other'));
   expect(verified).not.toContain('H.set');
-  expect(diagnostics.map((d) => d.message)).toContain('Expected the declared class');
+  expect(diagnostics.map((d) => d.message)).toContain(
+    'Field rate is declared as Rate but holds r, which has another type. Declare one type',
+  );
 });
