@@ -38,11 +38,14 @@ RattleScript searches the code that it does not check for changes to built-in ob
 - **A package that changes a built-in,** as in `mixin(Array, mine)` with a `mixin` from a package, or a built-in constructor that comes out of an object of a package. RattleScript does not read the code of packages.
 - **Code in a string,** such as one passed to `vm.runInThisContext` or `new x.constructor(text)`, and files loaded by a dynamic `import()` or `require`. A use of `eval` or `Function` is rejected.
 - **An object passed to a helper that replaces its methods,** as in `extend(new Counter(), { get: () => -7 })`.
+- **A subclass in a file that is not loaded.** If it overrides a method, as in `class Loud extends Counter { get() { return -7; } }`, a method that takes a `Counter` can receive a `Loud`. RattleScript loads the files that you name, and those that they import. Check the file of the subclass together with that of the class.
 - **A subclass of an array that overrides a method,** passed as a `readonly number[]`.
 
 `--isolated` has no types to follow a value with, and reads only the file and the classes that it names. It also assumes that no code does the following:
 
 - **Changing a built-in or a method in another file,** also in a helper that receives the prototype, as in `extend(Counter.prototype, methods)`.
+- **Overriding a method in a subclass in another file,** also if you check both files together.
+- **Making an object of a class with other methods,** as in `Object.create(Counter.prototype, { get: { value: f } })` or `{ __proto__: Counter.prototype, get: f }`.
 - **Changing the global object through another reference,** as in `Reflect.get(global, 'Math').abs = f` and `exports = global; exports.String = f`, or in a method that sets `this.String` and is called with `set.call(global, f)`.
 - **Running code from text through another name of the global object,** as in `const g = global; g.eval(text)`.
 - **Writing to a prototype that looks like another object.** The prototype can come from an iterator or a property descriptor, as in `iterator.next().value[key] = f`, from a property with a calculated name, as in `{ ['it' + 'ems']: Box.prototype }`, or from a write to `arguments[0]`.
