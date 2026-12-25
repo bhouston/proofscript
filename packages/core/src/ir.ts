@@ -493,7 +493,12 @@ export interface Report {
   /** Top-level functions that were not checked: components without a contract, and all of a module group that could not be checked. */
   unchecked?: number;
   /** Files with contracts that were not checked because only their types are imported. They count in `unchecked`. */
-  typesOnly?: { file: string; contracts: number }[];
+  typesOnly?: {
+    /** Path of the file. */
+    file: string;
+    /** Number of functions and class members with a contract. */
+    contracts: number;
+  }[];
 }
 export interface ProofReport extends Report {
   diagnostics: ProofDiagnostic[];

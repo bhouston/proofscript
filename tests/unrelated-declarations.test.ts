@@ -232,6 +232,29 @@ describe('code that is not checked but changes what a proof relies on', () => {
     ]);
   });
 
+  test.each([
+    ['Number', 'bigint', 'number', '0 <= result && result <= 5', '0n <= x && x <= 5n'],
+    ['BigInt', 'number', 'bigint', '0n <= result && result <= 5n', 'x === 0 || x === 1 || x === 5'],
+  ])('the conversion %s', async (name, from, to, ensures, requires) => {
+    const convert = `/** @requires ${requires}\n * @ensures ${ensures} */\nexport function convert(x: ${from}): ${to} { return ${name}(x); }\n`;
+    expect((await check(convert + good)).verified).toEqual(['convert', 'same']);
+    for (const patch of [
+      `(globalThis as any).${name} = () => -7;\n`,
+      `export function replace() { (${name} as any) = () => -7; }\n`,
+      `Object.defineProperty(globalThis, '${name}', { value: () => -7 });\n`,
+    ]) {
+      expect((await check(convert + good + patch)).verified, patch).toEqual(['same']);
+      const files = { 'a.ts': `import './b.js';\n${convert}${good}`, 'b.ts': `${patch}export {};\n` };
+      expect((await check(files)).verified, patch).toEqual(['same']);
+    }
+    const js = `/** @param {${from}} x\n * @returns {${to}}\n * @requires ${requires}\n * @ensures ${ensures} */\nexport function convert(x) { return ${name}(x); }\n`;
+    const isolated = async (code: string) =>
+      (await verify([save({ 'a.js': js + code })[0]!], { isolated: true })).verified;
+    expect(await isolated('')).toEqual(['convert']);
+    expect(await isolated(`globalThis.${name} = () => -7;\n`)).toEqual([]);
+    expect(await isolated(`export function replace() { ${name} = () => -7; }\n`)).toEqual([]);
+  });
+
   test('a constant that calls a built-in', async () => {
     const patch = 'const q = (Math.max = () => -7);\n';
     const k = 'export const k = Math.max(1, 2);\n';
