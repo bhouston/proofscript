@@ -6,15 +6,16 @@ This document is for people about to read or change `packages/core/src`. For wha
 
 ## The packages
 
-| Path                                   | Contents                                                               |
-| -------------------------------------- | ---------------------------------------------------------------------- |
-| [packages/core](packages/core/src)     | The verifier, the `.rts` compiler and the contract packs               |
-| [packages/cli](packages/cli/src)       | The `rts` command. It parses options, calls core and prints the report |
-| [packages/docs](packages/docs/docs)    | The documentation site                                                 |
-| [packages/three](packages/three)       | A private package that checks a contract-annotated fork of Three.js    |
-| [examples](examples), [tests](tests)   | Programs to try, and the test suite for core and CLI                   |
-| [scripts](scripts), [studies](studies) | Self-verification, package checks, latency and library studies         |
-| [submodules/three.js](submodules)      | The Three.js fork. Some tests read it, so initialise it before testing |
+| Path                                                         | Contents                                                                                                        |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| [packages/core](packages/core/src)                           | The verifier, the `.rts` compiler and the contract packs                                                        |
+| [packages/cli](packages/cli/src)                             | The `rts` command. It parses options, calls core and prints the report                                          |
+| [packages/typescript-plugin](packages/typescript-plugin/src) | Shows the results in editors. `index.ts` runs in `tsserver` and `verifier.mts` calls core in a separate process |
+| [packages/docs](packages/docs/docs)                          | The documentation site                                                                                          |
+| [packages/three](packages/three)                             | A private package that checks a contract-annotated fork of Three.js                                             |
+| [examples](examples), [tests](tests)                         | Programs to try, and the test suite for core and CLI                                                            |
+| [scripts](scripts), [studies](studies)                       | Self-verification, package checks, latency and library studies                                                  |
+| [submodules/three.js](submodules)                            | The Three.js fork. Some tests read it, so initialise it before testing                                          |
 
 ## Follow one function through the code
 

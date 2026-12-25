@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import spawn from 'cross-spawn';
 
 const cwd = mkdtempSync(join(tmpdir(), 'rattlescript-pack-'));
@@ -14,7 +15,7 @@ const run = (command, args) => {
 const manifest = (name) => JSON.parse(readFileSync(join(cwd, 'node_modules/@rattlescript', name, 'package.json')));
 try {
   writeFileSync(join(cwd, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
-  const tarballs = ['core', 'cli'].map((name) => {
+  const tarballs = ['core', 'cli', 'typescript-plugin'].map((name) => {
     const folder = resolve('packages', name);
     run('pnpm', ['--dir', folder, 'pack', '--pack-destination', cwd]);
     const { version } = JSON.parse(readFileSync(join(folder, 'package.json')));
@@ -64,7 +65,20 @@ try {
   assert.equal(run(bin, ['--version']).trim(), core.version);
   assert.deepEqual(JSON.parse(run(bin, ['check', '--json', 'discount.js'])).verified, ['discount']);
   assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['rts build']);
-  console.log('Verified both packed packages at version ' + core.version);
+  install(tarballs[2]);
+  const plugin = manifest('typescript-plugin');
+  assert.equal(plugin.version, core.version);
+  assert.equal(plugin.dependencies['@rattlescript/core'], core.version);
+  // The tsserver of the project must find the plugin by its name in tsconfig.json alone.
+  writeFileSync(
+    join(cwd, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: { target: 'es2022', types: [], plugins: [{ name: '@rattlescript/typescript-plugin' }] },
+    }),
+  );
+  writeFileSync(join(cwd, 'id.ts'), '/** @ensures result > 0n */\nexport function id(x: bigint) {\n  return x;\n}\n');
+  run(process.execPath, [fileURLToPath(new URL('check-editor.mjs', import.meta.url)), join(cwd, 'id.ts')]);
+  console.log('Verified the three packed packages at version ' + core.version);
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }
