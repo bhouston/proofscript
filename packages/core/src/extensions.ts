@@ -7,11 +7,13 @@ export const typescriptFile = /(?<!\.d)\.(?:[cm]?ts|tsx)$/;
 export const javascriptFile = /\.(?:[cm]?js|jsx)$/;
 export const implementationFile = (path: string) => typescriptFile.test(path) || javascriptFile.test(path);
 
-const standardLibrary = dirname(resolve(ts.getDefaultLibFilePath({})));
+// Read on first use, because the playground sets up TypeScript's file system after it loads this module.
+let standardLibrary: string | undefined;
 /** Whether TypeScript's own library declares a node. Its folder shows that, so no file of a project can pretend it. */
 export function builtIn(node: ts.Node | undefined): boolean {
   if (!node) return false;
   const path = resolve(node.getSourceFile().fileName);
+  standardLibrary ??= dirname(resolve(ts.getDefaultLibFilePath({})));
   // The folder also has the declarations of the compiler itself.
   return dirname(path) === standardLibrary && /^lib\.(?:.+\.)?d\.ts$/.test(basename(path));
 }
