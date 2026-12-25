@@ -888,8 +888,8 @@ export function lower(
     // Its exports can differ from its declarations, and TypeScript finds only some of the files that it loads.
     const { commonJsModuleIndicator } = file as { commonJsModuleIndicator?: ts.Node };
     const form =
-      (/\.c[jt]s$/.test(file.fileName) && commonJs(file)) ||
-      commonJsModuleIndicator ||
+      (/\.c[jt]s$/.test(file.fileName) ? commonJs(file) : undefined) ??
+      commonJsModuleIndicator ??
       file.statements.find((s) => ts.isImportEqualsDeclaration(s) || (ts.isExportAssignment(s) && s.isExportEquals));
     if (form) attempt(() => fail(form, commonJsUnsupported));
   }
