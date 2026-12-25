@@ -133,7 +133,7 @@ function loop(
     if (!invariants.length) {
       const { index, sort, limit, guesses } = candidate;
       inferred.invariant = candidate.bounds;
-      candidates = guess(index, sort, limit, scope, body, fn, 'down' in candidate, guesses);
+      candidates = guess(index, sort, limit, scope, body, fn, candidate.down, guesses);
       const loc = location(node);
       if (candidate.start) before.push({ kind: 'const', name: start, expr: { kind: 'var', name: index, loc }, loc });
     }
