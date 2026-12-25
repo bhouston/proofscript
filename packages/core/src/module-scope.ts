@@ -50,6 +50,7 @@ export function moduleValue(
   declaration: ts.Declaration | undefined,
   imported: boolean,
   checker: ts.TypeChecker,
+  constants: Constants,
 ) {
   const [a, value] = imported ? ['an imported', 'Import'] : ['a module', name];
   if (declaration && ts.isEnumDeclaration(declaration))
@@ -65,7 +66,7 @@ export function moduleValue(
   const type = ts.isVariableDeclaration(declaration) && (declaration.type ?? ts.getJSDocType(declaration));
   const typed = type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind);
   return !kind || kind === ts.NodeFlags.Const
-    ? `${name} is ${a} constant whose value is unknown here. ${initialize}` +
+    ? `${name} is ${a} constant whose value is unknown here. ${inexactPower(declaration, checker, constants) ?? initialize}` +
         (typed ? '. Its type can only be number, bigint, boolean or string, or left out' : '')
     : `${name} is ${a} variable that can change. Declare it with const, or pass its value as a parameter`;
 }
@@ -79,10 +80,69 @@ export function isModuleValue(d: ts.Declaration) {
   return !!statement && !ts.isFunctionLike(statement) && ts.isSourceFile(statement.parent) && !inertArrowBinding(d);
 }
 
+const globalObject = (id: ts.Expression, checker: ts.TypeChecker) =>
+  ts.isIdentifier(id) && !!checker.getSymbolAtLocation(id)?.valueDeclaration?.getSourceFile().hasNoDefaultLib;
+
+/** The operands of a power, as `a ** b` or `Math.pow(a, b)`. */
+function powerOperands(node: ts.Node, checker: ts.TypeChecker) {
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskToken)
+    return [node.left, node.right] as const;
+  if (
+    !ts.isCallExpression(node) ||
+    node.questionDotToken ||
+    node.arguments.length !== 2 ||
+    node.expression.getText() !== 'Math.pow' ||
+    !globalObject((node.expression as ts.PropertyAccessExpression).expression, checker)
+  )
+    return;
+  return [node.arguments[0]!, node.arguments[1]!] as const;
+}
+
+/** The value of an expression of integer constants, if each step of it is a safe integer. */
+function integer(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): number | undefined {
+  const recurse = (child: ts.Expression) => integer(child, checker, constants);
+  const exact = (value: number) => (Number.isSafeInteger(value) ? value : undefined);
+  if (ts.isParenthesizedExpression(node)) return recurse(node.expression);
+  if (ts.isNumericLiteral(node)) return exact(Number(node.text));
+  const named = namedConstant(node, checker, constants);
+  if (named) return recurse(named.initializer!);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) {
+    const value = recurse(node.operand);
+    return value === undefined ? undefined : -value;
+  }
+  const power = constantPower(node, checker, constants);
+  if (power !== undefined || !ts.isBinaryExpression(node)) return power;
+  const op = node.operatorToken.kind;
+  if (op !== ts.SyntaxKind.PlusToken && op !== ts.SyntaxKind.MinusToken && op !== ts.SyntaxKind.AsteriskToken) return;
+  const [a, b] = [recurse(node.left), recurse(node.right)];
+  if (a === undefined || b === undefined) return;
+  return exact(op === ts.SyntaxKind.PlusToken ? a + b : op === ts.SyntaxKind.MinusToken ? a - b : a * b);
+}
+
+/**
+ * The value of a power of integer constants. JavaScript lets an engine approximate a power, so only a result that is a
+ * safe integer has one value, which this computes without the engine's own function.
+ */
+export function constantPower(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): number | undefined {
+  const [base, exponent] = powerOperands(node, checker)?.map((operand) => integer(operand, checker, constants)) ?? [];
+  // An odd power of -0 is -0, which a bigint cannot hold.
+  if (base === undefined || exponent === undefined || Object.is(base, -0) || exponent < 0) return;
+  // The result would be too large, also to compute.
+  if (Math.abs(base) > 1 && exponent > 53) return;
+  const value = Number(BigInt(base) ** BigInt(exponent));
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+/** Say which power in an initializer has no known value. */
+export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: Constants): string | undefined {
+  if (powerOperands(node, checker) && constantPower(node as ts.Expression, checker, constants) === undefined)
+    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer. Write the value or a product instead`;
+  return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
+}
+
 /** `imports` admits imported constants. A module can run before one that it imports, if they import each other. */
 export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constants, imports = false): boolean {
-  const global = (id: ts.Expression) =>
-    ts.isIdentifier(id) && !!checker.getSymbolAtLocation(id)?.valueDeclaration?.getSourceFile().hasNoDefaultLib;
+  const global = (id: ts.Expression) => globalObject(id, checker);
   const recurse = (child: ts.Expression) => closed(child, checker, constants, imports);
   if (
     ts.isNumericLiteral(node) ||
@@ -111,6 +171,8 @@ export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: 
       checker.getTypeAtLocation(node.left).flags & ts.TypeFlags.BigIntLike
     )
       return false;
+    if (op === ts.SyntaxKind.AsteriskAsteriskToken && constantPower(node, checker, constants) === undefined)
+      return false;
     return (
       op !== ts.SyntaxKind.CommaToken &&
       (op < ts.SyntaxKind.FirstAssignment || op > ts.SyntaxKind.LastAssignment) &&
@@ -138,9 +200,10 @@ export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: 
       node.expression.expression.getText() === 'Math' &&
       global(node.expression.expression) &&
       // Deterministic functions only: inlining repeats the call at every use.
-      ['abs', 'sign', 'min', 'max', 'floor', 'ceil', 'round', 'trunc', 'fround', 'imul', 'clz32', 'sqrt'].includes(
+      (['abs', 'sign', 'min', 'max', 'floor', 'ceil', 'round', 'trunc', 'fround', 'imul', 'clz32', 'sqrt'].includes(
         node.expression.name.text,
-      ) &&
+      ) ||
+        constantPower(node, checker, constants) !== undefined) &&
       node.arguments.every(recurse)
     );
   return false;
@@ -257,7 +320,8 @@ export function constant(
     else if (!ts.isIdentifier(d.name) || !known || (type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind)))
       unknown(
         d,
-        'Top-level constants need a closed initializer of literals, operators, earlier constants of the same file and Math or Number members',
+        inexactPower(d, checker, constants) ??
+          'Top-level constants need a closed initializer of literals, operators, earlier constants of the same file and Math or Number members',
       );
     else constants.add(d);
   }

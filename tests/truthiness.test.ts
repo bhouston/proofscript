@@ -72,6 +72,19 @@ test('a condition can join values of different types', async () => {
   expect((await check(fn('f', params, 'int', near, body))).messages).toEqual(['Postcondition failed']);
 });
 
+test.each([
+  ['(b || c) !== false', 'boolean', 'result === (b || c !== false)', 'result === (b || c === true)'],
+  ['b || c', 'boolean | undefined', 'b ? result === true : result === c', 'result !== undefined'],
+  ['b && c', 'boolean | undefined', 'b ? result === c : result === false', 'result === c'],
+  ['(b || b) || (c || c)', 'boolean | undefined', 'b ? result === true : result === c', 'result === c'],
+  ['b || null', 'boolean | null', 'b ? result === true : result === null', 'result === null'],
+])('a boolean before an operand that can be missing: %s', async (value, returns, right, wrong) => {
+  const source = (ensures: string) =>
+    fn('f', 'b: boolean, c: boolean | undefined', returns, ensures, `return ${value};`);
+  expect(await check(source(right))).toEqual({ verified: ['f'], messages: [] });
+  expect((await check(source(wrong))).messages).toEqual(['Postcondition failed']);
+});
+
 test('the right operand is checked only where it runs', async () => {
   const f = (type: string, body: string) => check(fn('f', type, 'bigint', 'true', body));
   expect((await f('n: bigint', 'return n && 10n / n;')).messages).toEqual([]);

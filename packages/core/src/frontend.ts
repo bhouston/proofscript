@@ -70,11 +70,13 @@ import {
   arrowBinding,
   checkModule,
   closed,
+  constantPower,
   constant,
   declarations,
   functionBinding,
   functionNames,
   importUse,
+  inexactPower,
   inertArrowBinding,
   isModuleValue,
   loadsNothing,
@@ -223,6 +225,14 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
   if (named) return lowering.expression(named.initializer!, new Map(), mode);
+  const power = constantPower(node, checker, constants);
+  if (power !== undefined)
+    return {
+      sort: float64 && !mixed ? 'float64' : 'number',
+      expr: { kind: 'literal', value: power, floating: float64 && !mixed, loc },
+    };
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskToken)
+    fail(node, inexactPower(node, checker, constants)!);
   let inner: ts.Expression = node;
   while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
   if (
@@ -971,7 +981,7 @@ export function lower(
         : symbol?.valueDeclaration;
       // `typeof limit` as a type only reads the type.
       if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
-        if (!ts.findAncestor(node, ts.isTypeNode)) fail(node, moduleValue(node.text, d, false, checker));
+        if (!ts.findAncestor(node, ts.isTypeNode)) fail(node, moduleValue(node.text, d, false, checker, constants));
       return;
     }
     if (use.module?.text === '@rattlescript/core')
@@ -1010,7 +1020,7 @@ export function lower(
     if (!name)
       return declaration && constants.has(declaration)
         ? undefined
-        : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker));
+        : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
   const used = (file: ts.SourceFile) =>
