@@ -40,7 +40,7 @@ RattleScript searches the code that it does not check for changes to built-in ob
 
 `--isolated` has no types to follow a value with, and reads only the file and the classes that it names. It also assumes that no code does the following:
 
-- **Changing a built-in in another file.** It is then changed for the whole program.
+- **Changing a built-in or a method in another file,** also in a helper that receives the prototype, as in `extend(Counter.prototype, methods)`.
 - **Changing the global object through another reference,** as in `Reflect.get(global, 'Math').abs = f`, `global['Ma' + 'th'].abs = f` and `exports = global; exports.String = f`, or in a method that sets `this.String` and is called with `set.call(global, f)`.
 - **Running code from text through another name of the global object,** as in `const g = global; g.eval(text)`.
 - **Writing to a prototype that looks like another object.** The prototype can come from an iterator or a property descriptor, as in `iterator.next().value[key] = f`, from a property with a calculated name, as in `{ ['it' + 'ems']: Box.prototype }`, or from a write to `arguments[0]`.
