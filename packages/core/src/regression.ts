@@ -5,6 +5,7 @@ import {
   declaredName,
   elementSort,
   isArray,
+  isConversion,
   isGeneric,
   isNullable,
   sortParts,
@@ -53,6 +54,10 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       if (expr.method === 'split') return `${receiver}.split(${args[0]})[${args[1]}]`;
       if (expr.regex) return `${expr.regex}.test(${receiver})`;
       return `${receiver}.${expr.method}(${args.join(', ')})`;
+    }
+    case 'math': {
+      const x = isConversion(expr.method) && print(expr.args[0]!);
+      return x ? `${expr.method}(${x})` : undefined;
     }
     case 'conditional': {
       const test = print(expr.test);

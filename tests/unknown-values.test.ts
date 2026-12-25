@@ -189,6 +189,8 @@ test.each([
   ['number', 'const n: number = x; return n;', expected('float64')],
   ['number', 'let n = 1; n = x; return n;', expected('number')],
   ['number', 'return takes(x);', expected('float64')],
+  ['number', 'return Number(x);', untested('Number(x)')],
+  ['bigint', 'return BigInt(x);', untested('BigInt(x)')],
   ['number', 'return Math.abs(x);', expected('number')],
   ['number', 'const xs: number[] = [1]; xs.push(x); return 1;', expected('float64')],
   ['number', 'const xs: number[] = [1]; xs[0] = x; return 1;', expected('float64')],
@@ -331,7 +333,8 @@ function generate(seed: number) {
       () =>
         `(typeof ${x} === 'number' && ${pick([`${x} > 0`, `${x} + 1 > ${x}`, `${x} * 0 === 0`, `Math.abs(${x}) >= 1`])})`,
       () => `(typeof ${x} !== 'string' || ${pick([`${x}.length > 0`, `${x} + 'a' === 'aa'`, `${x} < 'b'`])})`,
-      () => `(typeof ${x} === 'bigint' && ${x} + 1n > 1n)`,
+      () => `(typeof ${x} === 'bigint' && ${pick([`${x} + 1n > 1n`, `${x} >> 1n === 0n`])})`,
+      () => `(Number.isSafeInteger(${x}) && typeof ${x} === 'number' && BigInt(${x}) === 1n)`,
       () => `(typeof ${x} === 'boolean' && ${x})`,
     ])();
   };

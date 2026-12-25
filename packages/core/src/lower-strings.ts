@@ -66,8 +66,8 @@ function stringType(type: ts.Type): boolean {
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
 }
 
-// Integer results of string operations keep the numeric sort of the mode.
-function integer(lowering: Lowering, expr: Expr): Typed {
+// Integer results of string operations and Number(x) keep the numeric sort of the mode.
+export function integer(lowering: Lowering, expr: Expr): Typed {
   const { mixed, float64 } = lowering;
   if (!float64 || mixed) return { sort: 'number', expr };
   return { sort: 'float64', expr: { kind: 'convert', target: 'float64', operand: expr, loc: expr.loc } };

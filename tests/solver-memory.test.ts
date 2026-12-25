@@ -74,7 +74,7 @@ const heavy = (name: string) => `/** @param {float64} a
 export function ${name}(a, b, c) { return a * (1 / (Math.sqrt(a * a + b * b + c * c) || 1)); }
 `;
 const exhausted =
-  'Inconclusive solver result for Postcondition failed. The solver ran out of memory. A smaller function may help';
+  'Inconclusive solver result for Postcondition failed. The solver ran out of memory while checking heavy. A smaller function may help';
 
 test('running out of memory leaves one function inconclusive and keeps the other results', async () => {
   const file = save(
@@ -116,7 +116,7 @@ export function long(x) { return /^${'[aA][bB]'.repeat(1500)}$/.test(x); }
     expect.objectContaining({
       line: 9,
       message: expect.stringMatching(
-        /^Inconclusive solver result.*The solver ran out of stack space\. A smaller function/,
+        /^Inconclusive solver result.*The solver ran out of stack space while checking long\. A smaller function/,
       ),
     }),
     expect.objectContaining({ message: 'Postcondition failed', counterexample: expect.anything() }),
@@ -171,6 +171,68 @@ test('a crash of Z3 while a check starts is an inconclusive result', async () =>
   expect(unhandled).not.toHaveBeenCalled();
   expect(report.verified).toEqual(['later']);
   expect(report.diagnostics).toMatchObject([{ message: expect.stringContaining('The solver ran out of memory') }]);
+});
+
+// End the module as Emscripten does when native code calls abort().
+function abort(em: Api['em']): never {
+  em.onAbort('native code called abort()');
+  throw new WebAssembly.RuntimeError('Aborted(native code called abort())');
+}
+
+// Z3 allocates while it frees a solver, and aborts if that passes its memory limit.
+test('running out of memory is reported as such although freeing the solver would crash', async () => {
+  control.inject = (z3, em) => {
+    control.inject = undefined;
+    const { get_error_code: code, solver_dec_ref: free } = z3;
+    let full = false;
+    z3.get_error_code = (c) => {
+      const result = code(c);
+      full ||= result === 7;
+      return result;
+    };
+    z3.solver_dec_ref = (...args) => {
+      if (full) abort(em);
+      free(...args);
+    };
+  };
+  const report = await verify([save(light('good', 'result >= 0') + heavy('heavy') + light('later', 'result >= 0'))]);
+  expect(report.verified).toEqual(['good', 'later']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([exhausted]);
+  expect(control.modules).toBe(2);
+});
+
+test('an abort of Z3 leaves one function inconclusive, and the crashed module answers nothing more', async () => {
+  let current = '';
+  let aborted = false;
+  let after = 0;
+  control.inject = (z3, em) => {
+    control.inject = undefined;
+    const { solver_dec_ref: free, solver_check_assumptions: check } = z3;
+    z3.solver_check_assumptions = (...args) => {
+      if (aborted) after++;
+      return check(...args);
+    };
+    z3.solver_dec_ref = (...args) => {
+      if (current !== 'aborts') return free(...args);
+      aborted = true;
+      abort(em);
+    };
+  };
+  const file = save(
+    light('good', 'result >= 0', 'result <= 10') +
+      light('aborts', 'result >= 0', 'result <= 10') +
+      light('later', 'result >= 0') +
+      light('wrong', 'result >= 5'),
+  );
+  const report = await verify([file], { onQuery: ({ functionName }) => (current = functionName) });
+  expect(aborted).toBe(true);
+  expect(report.verified).toEqual(['good', 'later']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringMatching(/^Inconclusive solver result for .*The solver crashed while checking aborts\. A smaller/),
+    'Postcondition failed',
+  ]);
+  expect(after).toBe(0);
+  expect(control.modules).toBe(2);
 });
 
 test('a caller of the inconclusive function is not verified', async () => {
@@ -231,7 +293,7 @@ test('functions stay inconclusive when no new heap fits', async () => {
   expect(report.verified).toEqual(['good']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     exhausted,
-    'Inconclusive solver result. The solver ran out of memory. A smaller function may help',
+    'Inconclusive solver result. The solver ran out of memory while checking later. A smaller function may help',
   ]);
 });
 

@@ -68,12 +68,14 @@ import {
   children,
   collectionParts,
   declaredName,
+  displayName,
   elementSort,
   expressions,
   failed,
   fieldsRead,
   isArray,
   isCollection,
+  isConversion,
   isGeneric,
   isMixed,
   isNullable,
@@ -134,6 +136,16 @@ export function getContext() {
     // of a solver or a model frees anything, and the rest goes with the context.
     const { del_context: deleteContext } = Z3;
     let releasing = false;
+    // Z3 allocates while it frees a solver. Above its memory limit that aborts
+    // the module, and the abort would replace the error that says why the check
+    // ended. The module is discarded after this error, so free nothing.
+    let exhausted = false;
+    const { get_error_code: errorCode } = Z3;
+    Z3.get_error_code = (c) => {
+      const code = errorCode(c);
+      if (code === Z3_error_code.Z3_MEMOUT_FAIL) exhausted = true;
+      return code;
+    };
     const frees = Z3 as unknown as Record<string, (...args: unknown[]) => void>;
     for (const [name, free] of Object.entries(frees))
       if (/dec_ref$|^del_context$/.test(name))
@@ -145,6 +157,7 @@ export function getContext() {
       for (const { prototype } of [ctx.Solver, ctx.Model]) {
         const { release: free } = prototype;
         prototype.release = function () {
+          if (exhausted) return;
           releasing = true;
           try {
             free.call(this);
@@ -229,13 +242,14 @@ export function getContext() {
   }));
 }
 
-// From Z3's own limit, its allocator, or the engine when a new heap does not fit. Z3 also recurses over a long
-// expression on the stack of JavaScript. Its state is broken after either.
-const ranOut = (error: unknown) => {
+// Memory runs out at Z3's own limit, in its allocator, or in the engine when a new heap does not fit. Z3 also recurses
+// over a long expression on the stack of JavaScript, and can abort. Its state is broken after any of these.
+const breakdown = (error: unknown) => {
   if (!(error instanceof Error)) return;
-  if (error.message.startsWith('Maximum call stack size exceeded')) return 'stack space';
+  if (error.message.startsWith('Maximum call stack size exceeded')) return 'ran out of stack space';
   if (/out of memory|memory allocation failed|cannot enlarge memory|could not allocate memory/i.test(error.message))
-    return 'memory';
+    return 'ran out of memory';
+  if (error instanceof WebAssembly.RuntimeError || error.message.startsWith('Z3 module aborted')) return 'crashed';
 };
 
 // A module holds up to 2 GB, so drop everything that refers to its heap. Its
@@ -1350,8 +1364,9 @@ class Execution {
         return number(this.heap?.fields.find(({ name }) => name === e.field)?.sort);
       case 'length':
       case 'size':
-      case 'math':
         return true;
+      case 'math':
+        return e.method !== 'BigInt';
       case 'conditional':
         return this.isNumber(e.yes, env) && this.isNumber(e.else, env);
       case 'binary':
@@ -1512,6 +1527,12 @@ class Execution {
   }
 
   private bitwise(e: Extract<Expr, { kind: 'binary' }>, a: Term, b: Term, path: Bool): Term {
+    if (a.sort === 'bigint' && e.right.kind === 'literal' && typeof e.right.value === 'bigint') {
+      const power = 2n ** e.right.value;
+      // Division by a positive number rounds down in SMT, as the shift does.
+      if (e.op === '<<') return { sort: 'bigint', z: a.z.mul(power) };
+      if (e.op === '>>') return { sort: 'bigint', z: a.z.div(power) };
+    }
     if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
       throw new Unsupported(e.loc, 'Bitwise operators require numbers');
     const literal = e.right.kind === 'literal' && !e.right.floating ? Number(e.right.value) : NaN;
@@ -2055,6 +2076,30 @@ class Execution {
             return bool(isValue(value, 'NaN'));
           }
           return bool(this.ctx.Bool.val(value.sort === 'number' && e.method !== 'isNaN'));
+        }
+        if (isConversion(e.method)) {
+          const value = evaluate(e.args[0]!);
+          if (e.method === 'Number' && value.sort === 'bigint') {
+            // A larger one would round to the nearest binary64 value. There is no bigint -0.
+            this.queries.push({
+              loc,
+              message: 'Number(x) of a bigint requires a safe integer',
+              formula: path.and(safe(value.z).not()),
+            });
+            return { sort: 'number', z: value.z };
+          }
+          const whole = value.sort === 'float64' ? value.integer : value;
+          if (e.method === 'BigInt' && whole?.sort === 'number') return { sort: 'bigint', z: whole.z };
+          if (e.method !== 'BigInt' || value.sort !== 'float64') throw new Unsupported(loc, 'Unexpected conversion');
+          const n = this.ctx.ToInt(value.z.toReal());
+          this.queries.push({
+            loc,
+            message: 'BigInt(x) throws a RangeError unless x is an integer',
+            formula: path.and(fp.classify('isInteger', value).not()),
+          });
+          // The first arm has the same value. It is the term that comparisons of a safe x use.
+          const near = this.ctx.If(fp.classify('isSafeInteger', value), this.project(value.z), n);
+          return { sort: 'bigint', z: this.checkedIntegers.has(value.z.id()) ? near : n };
         }
         const quotient = e.args[0];
         if (e.quotient && quotient) {
@@ -3225,7 +3270,7 @@ async function solveAlone(
   const throws = mayThrow(functions);
   const dropped = new WeakSet<Expr>();
   const certify = !!tape || !!options.requireCertificates;
-  // Running out of memory or stack space leaves this function without an answer. Nothing from
+  // Running out of memory or stack space, or a crash, leaves this function without an answer. Nothing from
   // that context is used again, so the others are checked in a new one.
   let simplify: (() => Promise<Simpler>) | undefined;
   const execute = async (
@@ -3245,11 +3290,13 @@ async function solveAlone(
       simplify = answering.simplify;
       return { diagnostic, refuted: execution.refuted };
     } catch (error) {
-      const lacking = ranOut(error);
-      if (!lacking) throw error;
+      const reason = breakdown(error);
+      if (!reason) throw error;
       await discardContext();
       const goal = answering?.current;
-      const message = inconclusive(goal) + `. The solver ran out of ${lacking}. A smaller function may help`;
+      const message =
+        inconclusive(goal) +
+        `. The solver ${reason} while checking ${displayName(fn.name, options)}. A smaller function may help`;
       const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message, kind: 'other' as const };
       return { diagnostic, refuted: execution?.refuted };
     }
@@ -3261,7 +3308,7 @@ async function solveAlone(
     try {
       return { ...shown, ...(await simplify()) };
     } catch (error) {
-      if (!ranOut(error)) throw error;
+      if (!breakdown(error)) throw error;
       // The violation found first still stands.
       await discardContext();
       return diagnostic;
