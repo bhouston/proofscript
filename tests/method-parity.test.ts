@@ -337,7 +337,7 @@ return r;`,
   },
   {
     name: 'template string',
-    gap: 'Expected a simple instance method without $ or escapes',
+    gap: 'Expected a unique synchronous instance method C.f',
     params: { s: 'string' },
     returns: 'string',
     ensures: 'result.length === s.length + 1',
@@ -416,7 +416,6 @@ const total = '/** @type {int} */\ntotal = 0;';
 const methodRows: MethodRow[] = [
   {
     name: 'loop result stored in a field',
-    gap: 'Expected a fixed loop bound or bounded receiver field',
     fields: total,
     params: { n: 'int' },
     returns: 'int',
@@ -450,7 +449,6 @@ return this.total;`,
   },
   {
     name: 'loop in a class with an unrelated invariant',
-    gap: 'Expected a fixed loop bound or bounded receiver field',
     invariant: 'this.total >= 0',
     fields: total,
     params: { n: 'int' },
