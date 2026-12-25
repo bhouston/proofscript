@@ -150,6 +150,20 @@ const entry = (path: string, sort: Param['sort'] | Shape): string =>
     ? path
     : `{ ${sort.map((field) => `${field.name}: ${entry(path + '.' + field.name, field.sort)}`).join(', ')} }`;
 
+// A field that the body copies must be data too, or its getter could change what the guard has checked.
+const copyChecks = (steps: NonNullable<Fn['copied']>[number], fail: (path: string) => string): string[] =>
+  steps.slice(1).flatMap(({ name, optional }, i) => {
+    const object = steps
+      .slice(0, i + 1)
+      .map((step) => step.name)
+      .join('.');
+    const [data] = sortChecks(object, [{ name, sort: [] }], fail).slice(1);
+    return [
+      ...(i ? sortChecks(object, [], fail) : []),
+      optional ? `if (${JSON.stringify(name)} in ${object}) { ${data} }` : data!,
+    ];
+  });
+
 const returned = '__rattlescript_result';
 const reserved = new Set(['globalThis', '__rattlescript_i', '__rattlescript_cell', returned]);
 /** A name in a module that could stand for another value inside a guard. */
@@ -236,6 +250,7 @@ export function guardExports(
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !p.name.includes('.'))];
     const checks = [
       ...values.flatMap((p) => sortChecks(p.name, p.sort, argument)),
+      ...new Set(fn.copied?.flatMap((steps) => copyChecks(steps, argument))),
       ...fn.requires.map((e) => clause(e, 'precondition', (text) => text)),
     ];
     for (const p of values) if (typeof p.sort === 'string' && isArray(p.sort)) scans.push(name + '.' + p.name);
@@ -255,7 +270,7 @@ export function guardExports(
     const payload = fn.fields?.filter((f) => f.payload) ?? [];
     if (fn.arrayResult) scans.push(name + '.result');
     const guarantees = [
-      ...sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail),
+      ...(fn.void ? [] : sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail)),
       // Only the success arm of a tagged result has the other fields.
       ...(payload.length ? [`if (${returned}.ok) {`, ...sortChecks(returned, payload, fail), '}'] : []),
       ...fn.ensures.map(({ expr, refinement, result }) =>

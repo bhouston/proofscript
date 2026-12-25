@@ -186,10 +186,10 @@ export class Limit {
 
 const unchecked = 'Cannot check the constructor. ';
 test('a constructor that cannot be checked is reported and the methods are still checked', async () => {
-  const thrown = save(floor("if (v < 0) throw new Error('v');\n    " + declared + 'v;', 'v'));
+  const thrown = save(floor("if (v < 0) throw 'v';\n    " + declared + 'v;', 'v'));
   const report = await verify([thrown]);
   expect(report.diagnostics).toMatchObject([
-    { file: thrown, line: 7, message: expect.stringContaining(unchecked + 'throw is unsupported in a method') },
+    { file: thrown, line: 7, message: expect.stringContaining(unchecked + 'Throw a new standard error') },
   ]);
   expect(report.verified).toEqual(['Base.one', 'Floor.get']);
   const derived = await verify([save(floor('super();\n    ' + declared + '1;', '', ' extends Base'))]);

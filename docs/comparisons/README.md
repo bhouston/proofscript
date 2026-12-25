@@ -13,6 +13,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 - **Numbers.** RattleScript refutes `0.1 + 0.2 === 0.3`, and refutes `x + 1 > x` for a large integer `x`. Theorem proves both, because it models `number` as a real number. LemmaScript [documents](https://github.com/midspiral/LemmaScript/blob/75f305e/MODEL.md) unbounded integers and exact reals. esverify also uses integers and reals. formver-ts accepts only safe integers and checks their range.
 - **String methods.** RattleScript proves facts about the contents of `s.split(',')[k]`, `replaceAll`, `padStart` and `padEnd`. LemmaScript [knows](https://github.com/midspiral/LemmaScript/blob/75f305e/SPEC.md) only how many parts `split` can have and how long they can be. Both support `trim`, and both know the exact case only of ASCII strings.
 - **Loops that never end.** Theorem accepts a `while (true)` loop with no `decreases` clause and then proves any postcondition. RattleScript requires a measure, or infers one.
+- **Errors.** RattleScript runs a `catch` or `finally` block with the state that the code has where it throws, and checks class invariants there. Theorem accepts `try`, but [starts the `catch`](https://github.com/theoremts/theorem/blob/0551ca3/packages/core/src/parser/expr.ts#L758) without the assignments of the block. LemmaScript treats a `throw` as unreachable. RefScript accepts `throw` and rejects `try`.
 - **Weak contracts.** `rts check --review` tries simpler implementations against a verified contract. LemmaScript’s `claimcheck` compares a contract with a description in prose.
 - **One tool for JavaScript and TypeScript.** The other tools read one or the other. LemmaScript needs Dafny or Lean, and formver-ts, esverify and RefScript need a separate Z3.
 
@@ -28,7 +29,6 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Closures and function parameters                                 | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491) |
 | Subclasses and private fields by default                         | RefScript checks subclasses                                          | [#505](https://github.com/bhouston/rattlescript/issues/505) |
 | `await`                                                          | Theorem treats the awaited value as any value of its type            | [#496](https://github.com/bhouston/rattlescript/issues/496) |
-| `find` on arrays                                                 | LemmaScript                                                          | [#494](https://github.com/bhouston/rattlescript/issues/494) |
 | `split` as an array, `lastIndexOf`, `at` and `repeat` on strings | LemmaScript, with only bounds on the lengths for `split`             | [#530](https://github.com/bhouston/rattlescript/issues/530) |
 | Iterating `Map` and `Set`                                        | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
 | Linear loop invariants                                           | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502) |
@@ -37,7 +37,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Lemmas outside `.rts` files                                      | LemmaScript, esverify                                                | [#504](https://github.com/bhouston/rattlescript/issues/504) |
 | Proofs checked by a small kernel                                 | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |
 
-The home page also links [#519](https://github.com/bhouston/rattlescript/issues/519), for `reduce` invariants in comments, and [#520](https://github.com/bhouston/rattlescript/issues/520), for `throw` in methods and `try`/`catch`.
+The home page also links [#519](https://github.com/bhouston/rattlescript/issues/519), for `reduce` invariants in comments.
 
 ## Implementation progress
 

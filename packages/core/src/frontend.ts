@@ -26,6 +26,7 @@ import {
   declaredFunction,
   elementSort,
   executable,
+  generated,
   isDestructured,
   Lowering,
   marker,
@@ -85,7 +86,7 @@ import {
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
-import { declaredName, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
+import { declaredName, isArray, isCollection, isGeneric, isNullable, nullable, sortParts, statements } from './ir.js';
 import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -347,7 +348,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       if (method === 'includes' || method === 'indexOf')
         return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
-      return { sort: (expr as { method: string }).method === 'findIndex' ? 'number' : 'boolean', expr };
+      if (method === 'find')
+        return { sort: nullable(elementSort(receiverSort), { null: false, undefined: true }), expr };
+      return { sort: method === 'findIndex' ? 'number' : 'boolean', expr };
     }
     return (
       mathCall(lowering, node, receiver, method, scope, mode) ??
@@ -402,11 +405,11 @@ function returnsNothing({ fn }: Lowering, loc: Location): Stmt {
 const errors = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
 
 function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt {
-  const { checker, fn, methods, projected } = lowering;
-  if (methods || (projected && declaredName(fn.name).includes('$')))
-    fail(node, 'throw is unsupported in a method. It could leave the object without its invariants');
+  const { checker, fn } = lowering;
   if (fn.lemma) fail(node, 'A lemma cannot throw. It has to prove its guarantee on every path');
   const error = node.expression;
+  const thrownAgain = ts.isIdentifier(error) && checker.getSymbolAtLocation(error)?.valueDeclaration;
+  if (thrownAgain && ts.isCatchClause(thrownAgain.parent)) return { loc: location(node), kind: 'throw', values: [] };
   const [message, ...others] = (ts.isNewExpression(error) && error.arguments) || [];
   if (
     !ts.isNewExpression(error) ||
@@ -435,8 +438,45 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
   return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
 }
 
+/** The first use of a binding that passes the test. */
+function mention(
+  node: ts.Node,
+  name: ts.Node,
+  checker: ts.TypeChecker,
+  test: (id: ts.Identifier) => boolean = () => true,
+): ts.Identifier | undefined {
+  if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === checker.getSymbolAtLocation(name) && test(node))
+    return node;
+  return ts.forEachChild(node, (child) => mention(child, name, checker, test));
+}
+
+function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt {
+  const { checker, fn, methods } = lowering;
+  if (fn.lemma) fail(node, 'try is unsupported in a lemma');
+  const { tryBlock, catchClause, finallyBlock } = node;
+  const caught = catchClause?.variableDeclaration?.name;
+  if (caught) {
+    if (!ts.isIdentifier(caught)) fail(caught, 'The caught value is unknown, so it has no fields to read');
+    const used = mention(catchClause.block, caught, checker, (id) => !ts.isThrowStatement(id.parent));
+    if (used) fail(used, `The caught value is unknown. The only use of it is throw ${caught.text}`);
+  }
+  const last = finallyBlock && branch(lowering, finallyBlock, scope);
+  // The result is the array itself, so it would change with it.
+  if (last && fn.arrayResult)
+    for (const s of statements(last))
+      if (methods || ('name' in s && ['push', 'store'].includes(s.expr.kind)))
+        fail(finallyBlock, 'A finally block cannot write to an array in a function that returns one');
+  return {
+    loc: location(node),
+    kind: 'try',
+    body: branch(lowering, tryBlock, scope),
+    ...(catchClause && { catch: branch(lowering, catchClause.block, scope) }),
+    ...(last && { finally: last }),
+  };
+}
+
 function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
-  const { checker, returnsVoid, tails, methods } = lowering;
+  const { checker, returnsVoid, methods } = lowering;
   const own = methods?.statement(lowering, node, scope);
   if (own) return own;
   const loc = location(node);
@@ -446,9 +486,8 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
   if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
     const jump = ts.isBreakStatement(node) ? 'break' : 'continue';
-    const tail = tails.at(-1);
-    if (!tail) fail(node, `Unsupported ${jump} outside a loop`);
-    return jump === 'break' ? [{ loc, kind: jump }] : [...tail, { loc, kind: jump }];
+    if (!lowering.loops) fail(node, `Unsupported ${jump} outside a loop`);
+    return [{ loc, kind: jump }];
   }
   if (ts.isForInStatement(node))
     fail(node, 'for...in is unsupported. Use for...of over a readonly array or a counted for loop');
@@ -459,6 +498,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     return [returned(lowering, node.expression, scope, loc)];
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
+  if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
   // A plain block runs once. Its own scope keeps shadowing locals apart.
   if (ts.isBlock(node))
     return [
@@ -508,6 +548,11 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
         arg.condition.expression;
       const expr = lowering.expected(condition || arg, scope, assertion, 'boolean');
       return [{ loc: condition ? location(condition) : loc, kind: 'assert', expr }];
+    }
+    if (!call.questionDotToken && lowering.signatureOf(call.expression)) {
+      const name = `#call:${loc.line}:${loc.column}`;
+      const { expr } = lowering.expression(call, scope, executable, { statement: true, bind: name, array: true });
+      return [{ loc, kind: 'const', name, expr }];
     }
   }
   if (update && ts.isDeleteExpression(update) && ofRecord(lowering, update.expression))
@@ -624,8 +669,8 @@ export function lowerBody(signature: Signature, environment: Environment) {
       const kind = marker(checker, call);
       if (kind === 'requires' || kind === 'ensures' || kind === 'decreases') {
         // A JSDoc or .rts clause.
-        const generated = call.expression.getText().startsWith('__rattlescript_');
-        if (methods && !generated) fail(call, 'Write the contract of a method as JSDoc tags');
+        const clause = generated(call);
+        if (methods && !clause) fail(call, 'Write the contract of a method as JSDoc tags');
         // A call of the method runs its body, so nothing relies on its guarantees.
         if (fn.expanded && kind !== 'requires') continue;
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
@@ -637,27 +682,33 @@ export function lowerBody(signature: Signature, environment: Environment) {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
           fn.decreases = measure(lowering, arg, params);
         } else {
-          if (returnsVoid && !fn.lemma && !methods) fail(call, 'Void functions have no result for ensures');
           if (
             !ts.isArrowFunction(arg) ||
-            arg.parameters.length !== 1 ||
+            (arg.parameters.length !== 1 && !(returnsVoid && !arg.parameters.length)) ||
             arg.modifiers?.length ||
             arg.typeParameters ||
             ts.isBlock(arg.body)
           ) {
             fail(arg, 'Expected a synchronous one-parameter arrow with an expression body');
           }
-          const param = arg.parameters[0]!;
+          const param = arg.parameters.at(0);
+          if (!param) {
+            const result = lowering.freshCallbackBinding();
+            fn.ensures.push({ result, expr: lowering.expected(arg.body, params, contract, 'boolean') });
+            continue;
+          }
           // A generated clause declares its result out of sight, so it must not hide a parameter.
-          if (generated && params.has('#' + parameterName(param).text)) fail(param, 'Result cannot shadow a parameter');
+          if (clause && params.has('#' + parameterName(param).text)) fail(param, 'Result cannot shadow a parameter');
           const inner = new Map(params);
           const result = lowering.introduce(parameterName(param), inner);
           if (fn.fields) bindRecord(lowering, parameterName(param), fn.fields);
           const resultType = checker.getTypeAtLocation(param);
+          if (returnsVoid && !fn.lemma && !methods && mention(arg.body, param.name, checker))
+            fail(call, 'Void functions have no result for ensures');
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
           // The sort of a method comes from its @returns type.
-          if (!methods && !fn.lemma && !fn.fields && !fn.arrayResult && !(resultType.flags & ts.TypeFlags.Unknown)) {
+          if (!methods && !returnsVoid && !fn.fields && !fn.arrayResult && !(resultType.flags & ts.TypeFlags.Unknown)) {
             const [given, own] = [scalarSort(resultType, param, undefined, checker, lowering.policy), fn.sort].map(
               (sort) => sortParts(sort),
             );
@@ -1108,6 +1159,7 @@ export function lower(
             ...(callbackContext && { callbackContext }),
             ...(ranged.length && { inline: true }),
             lemma,
+            ...(returnsVoid && !lemma && { void: true }),
             ...(external && { trusted: true }),
             spec: proofOnly(node) && !lemma,
             loc: location(node),

@@ -367,7 +367,8 @@ export function specialize(test: Bool, variable: FP, value: 0 | 1): Bool {
           }
         }
       }
-      result ??= term.decl().call(...args);
+      // `call` takes as many arguments as the declaration has, but `and`, `or`, `+` and others can have more.
+      result ??= ctx.substitute(term, ...term.children().map((child, i): [Expr, Expr] => [child, args[i]!]));
       cache.set(term.id(), result);
       return result;
     }
