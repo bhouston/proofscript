@@ -823,6 +823,7 @@ export function generate(seed: number): Program {
           `${v.name}.length`,
           `${v.name}.includes(null)`,
           `${v.name}.indexOf(undefined)`,
+          `(${v.name}.find((x) => x == null) === null)`,
           `(${v.name}.length > 1 ? ${v.name}[1] ?? 99 : 0)`,
           `(${v.name}.length > 2 && ${v.name}[2] === null)`,
         ];
@@ -838,7 +839,9 @@ export function generate(seed: number): Program {
           `(${v.name}.get("a") ?? 99)`,
           `(${v.name}.get("ab") ?? 99)`,
           `${v.name}.has("b")`,
-          ...(nullable ? [`(${v.name}.get("a") === undefined)`] : []),
+          ...(nullable
+            ? [`(${v.name}.get("a") === undefined)`, `(${v.name}.get("ab") ${stored === 'nil' ? '===' : '!='} null)`]
+            : []),
         ];
       case 'set':
         return [`${v.name}.size`, `${v.name}.has("a")`, `${v.name}.has("a-vip")`, `${v.name}.has("b")`];
