@@ -178,6 +178,7 @@ test.each([
   ['boolean', 'return x == y;', untested('==')],
   ['string', 'return `${x}`;', untested('Conversion to string')],
   ['string', "return 'a' + x;", untested('+')],
+  ['string', 'return x.toString();', 'Only toString() of a number, bigint, boolean or string is supported'],
   ['number', 'return x ? 1 : 0;', expected('boolean')],
   ['number', 'return x && 1;', untested('&&')],
   ['number', 'if (x) return 1; return 0;', expected('boolean')],
