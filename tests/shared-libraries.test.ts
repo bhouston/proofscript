@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, expect, test, vi } from 'vitest';
 import { verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 
 // Checks in one process share the parsed files of TypeScript's library and of the bundled packs.
@@ -71,4 +71,52 @@ export function use(gauge: Gauge, x: int): int { return gauge.read(x); }
   writeFileSync(pack, 'interface Gauge {\n  /** @requires x >= 0 */\n  read(x: int): int;\n}\n');
   expect((await verify([use, pack])).verified).toEqual([]);
   expect((await verify([use])).verified).toEqual([]);
+});
+
+const seven = (result: string, parameters = 'x: number') =>
+  `/** @ensures result === 7 */\nexport function f(${parameters}): number { return ${result}; }\n`;
+test.each([
+  // The verifier rejects a contract for a member of a built-in interface.
+  {
+    name: 'contracted-overload-of-Array',
+    globals: 'interface Array<T> {\n  /** @ensures result === 7 */\n  indexOf(item: string): number;\n}\n',
+    code: seven('[x].indexOf(x)'),
+    added: [],
+  },
+  {
+    name: 'contracted-overload-of-Math',
+    globals: 'interface Math {\n  /** @ensures result === 7 */\n  sqrt(x: number, y: number): number;\n}\n',
+    code: seven('Math.sqrt(x)'),
+    added: [],
+  },
+  // Without a contract, only the uses of the overload are rejected.
+  {
+    name: 'overload-of-Array',
+    globals: 'interface ReadonlyArray<T> {\n  filter(predicate: BooleanConstructor): NonNullable<T>[];\n}\n',
+    code: seven('7') + 'export function g(xs: readonly number[]) { return xs.filter(Boolean); }\n',
+    added: ['f'],
+  },
+  {
+    name: 'contract-of-the-project',
+    globals: 'interface Gauge {\n  /** @ensures result === 7 */\n  read(x: int): int;\n}\n',
+    code: seven('gauge.read(1)', 'gauge: Gauge'),
+    added: ['f'],
+  },
+])('one check does not see what another one adds: $name', async ({ name, globals, code, added }) => {
+  const file = save(name + '.ts', code);
+  const pack = save(name + '.d.ts', globals);
+  // Fresh modules have read no library yet, so each order starts without one.
+  const run = async (...order: string[][]) => {
+    vi.resetModules();
+    const fresh = await import('../packages/core/src/verify.js');
+    const reports = [];
+    for (const paths of order) reports.push(await fresh.verify(paths));
+    return reports;
+  };
+  const [alone, both] = [[file], [file, pack]];
+  const [before, between, after] = await run(alone, both, alone);
+  expect(between!.verified).toEqual(added);
+  expect(before).not.toEqual(between);
+  expect(after).toEqual(before);
+  expect(await run(both, alone, both)).toEqual([between, before, between]);
 });

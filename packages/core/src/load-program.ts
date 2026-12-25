@@ -91,8 +91,9 @@ function remember<T>() {
   };
 }
 // TypeScript's own library and the bundled packs do not change while a process runs, and reading them takes most of
-// the time of a small check. Programs can share parsed files, as in TypeScript's language service. A checker keeps
-// what it finds to itself.
+// the time of a small check. Programs can share parsed files, as in TypeScript's language service: a checker keeps
+// what it finds to itself. So must this package. A value kept for a shared file may depend on its text only, never on
+// the options, the approved packs or the project of a check.
 const librarySources = remember<ts.SourceFile | undefined>();
 /** The part of a bundled pack that TypeScript reads, by path and `lib`. */
 const checkerPacks = remember<ts.SourceFile>();
@@ -252,7 +253,7 @@ function rewriteProgram(
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(original), format);
         packSources.set(path, original);
         const libraries = options.lib ?? [ts.getDefaultLibFileName(options)];
-        return checkerPacks([path, ...libraries].join('\n'), () =>
+        return checkerPacks([original.impliedNodeFormat, path, ...libraries].join('\n'), () =>
           packForChecker(original, (declared ??= libraryMembers(options, readLibrary))),
         );
       }
