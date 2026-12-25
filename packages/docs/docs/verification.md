@@ -33,7 +33,7 @@ Keep regression tests that run the code you ship against independently chosen ex
 
 RattleScript searches the code that it does not check for changes to built-in objects and checked methods. It assumes that this code does none of the following, and reports nothing if it does. A contract could then be reported as verified although it is false.
 
-- **Names computed in parts,** as in `list['__pro' + 'to__']`, and a built-in constructor that comes out of an object of a package.
+- **Computed names,** as in `list['__pro' + 'to__']` and `global['Ma' + 'th'].abs = f`, and a built-in constructor that comes out of an object of a package.
 - **Code in a string,** such as one passed to `vm.runInThisContext` or `new x.constructor(text)`, and files loaded by a dynamic `import()` or `require`. A use of `eval` or `Function` is rejected.
 - **An object passed to a helper that replaces its methods,** as in `extend(new Counter(), { get: () => -7 })`.
 - **A subclass of an array that overrides a method,** passed as a `readonly number[]`.
@@ -41,7 +41,7 @@ RattleScript searches the code that it does not check for changes to built-in ob
 `--isolated` has no types to follow a value with, and reads only the file and the classes that it names. It also assumes that no code does the following:
 
 - **Changing a built-in or a method in another file,** also in a helper that receives the prototype, as in `extend(Counter.prototype, methods)`.
-- **Changing the global object through another reference,** as in `Reflect.get(global, 'Math').abs = f`, `global['Ma' + 'th'].abs = f` and `exports = global; exports.String = f`, or in a method that sets `this.String` and is called with `set.call(global, f)`.
+- **Changing the global object through another reference,** as in `Reflect.get(global, 'Math').abs = f` and `exports = global; exports.String = f`, or in a method that sets `this.String` and is called with `set.call(global, f)`.
 - **Running code from text through another name of the global object,** as in `const g = global; g.eval(text)`.
 - **Writing to a prototype that looks like another object.** The prototype can come from an iterator or a property descriptor, as in `iterator.next().value[key] = f`, from a property with a calculated name, as in `{ ['it' + 'ems']: Box.prototype }`, or from a write to `arguments[0]`.
 - **Using a key that only looks like a number.** Examples are a method that writes `target[this.index]` and is called on another object whose `index` is a string, and a class with a method named `NaN` or `Infinity`.
