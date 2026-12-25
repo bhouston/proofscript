@@ -217,7 +217,7 @@ export function getContext() {
 // expression on the stack of JavaScript. Its state is broken after either.
 const ranOut = (error: unknown) => {
   if (!(error instanceof Error)) return;
-  if (/^Maximum call stack size exceeded/.test(error.message)) return 'stack space';
+  if (error.message.startsWith('Maximum call stack size exceeded')) return 'stack space';
   if (/out of memory|memory allocation failed|cannot enlarge memory|could not allocate memory/i.test(error.message))
     return 'memory';
 };
