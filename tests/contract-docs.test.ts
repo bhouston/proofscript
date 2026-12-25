@@ -154,8 +154,7 @@ const unproved: Record<string, RegExp> = {
   'growing-step': /found GrowingStep|^Only direct calls to verified/,
   // Functions in JavaScript cannot return a record.
   halves: /^JSDoc functions cannot return an object|^Only direct calls to verified/,
-  // JavaScript has no `!`, so TypeScript reports `get` as possibly undefined.
-  inventory: /^TS8013|^TS2322/,
+  inventory: /^TS2322/,
   // The type of a local variable is gone.
   samples: /invariant|Conversion|Expected/i,
 };
@@ -277,6 +276,19 @@ spec function bounded(ys: readonly bigint[], n: int): boolean {
       ),
     );
     expect(declarations).toContain('@requires (((i + 1) * 1.0) < (2.0) || ((i + 1) * 1.0) >= (2.0))');
+  });
+
+  test('a comparison that starts with a converted literal', async () => {
+    const { declarations } = await same(
+      f(
+        '  requires positive(x) === (x >= 0) && positive(1 + x);\n  requires is(0 < i, true);',
+        'x: float64, i: int): float64',
+        'x',
+        `spec function positive(b: float64): boolean { return 0 <= b; }
+spec function is(a: boolean, b: boolean): boolean { return a === b; }`,
+      ),
+    );
+    expect(declarations).toContain('@requires (0 <= x) === (x >= 0) && (0 <= (1 + x))');
   });
 
   test('numeric types of parameters, records and results', async () => {
