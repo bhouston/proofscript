@@ -150,12 +150,12 @@ export function iterate(
 ) {
   const { mutable } = lowering;
   const loc = location(node);
-  if (method === 'find')
-    fail(node, 'Array find is unsupported because its result can be undefined. Use findIndex and an indexed read');
+  if (method === 'find' && !lowering.nullable)
+    fail(node, 'Array find is unsupported in a method. Use findIndex and an indexed read');
   if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
-  if (!['every', 'some', 'findIndex', 'map', 'filter'].includes(method)) fail(node, unsupportedMethod(method));
+  if (!['every', 'some', 'find', 'findIndex', 'map', 'filter'].includes(method)) fail(node, unsupportedMethod(method));
   const arrow = node.arguments[0];
   if (
     node.typeArguments ||

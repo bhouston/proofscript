@@ -202,6 +202,7 @@ export function generate(seed: number): Program {
               () => (chance(unsafe) ? `${xs}[${sub('int')}]` : `${xs}.length`),
               () => fold(xs),
               () => `${xs}.findIndex(${arrow('int', () => sub('bool'))})`,
+              () => `(${xs}.find(${arrow('int', () => sub('bool'))}) ?? ${sub('int')})`,
               () => `${xs}.indexOf(${sub('int')})`,
               () =>
                 `${xs}.reduce((${pick([
@@ -436,6 +437,7 @@ export function generate(seed: number): Program {
     const [m] = find('map');
     if (xs) options.push(['int', () => `${xs.name}[${expr('int', 0)}]`], ['int', () => fold(xs.name)]);
     if (typed && m) options.push(['int', () => `${m.name}.get(${expr('str', 0)})!`]);
+    if (typed && xs) options.push(['int', () => `${xs.name}.find(${arrow('int', () => expr('bool', 1))})!`]);
     for (const h of helpers)
       if (!visible().some((v) => v.name === h.name))
         options.push(['int', () => `${h.name}(${expr('int', 0)}${h.single ? '' : ', ' + expr('int', 0)})`]);

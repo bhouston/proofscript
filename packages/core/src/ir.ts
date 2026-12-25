@@ -295,7 +295,7 @@ export function children(e: Expr): Expr[] {
   return found;
 }
 
-export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
+export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'map' | 'filter';
 export type Stmt = { loc: Location } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }

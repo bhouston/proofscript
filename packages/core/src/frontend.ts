@@ -325,7 +325,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       if (method === 'includes' || method === 'indexOf')
         return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
-      return { sort: (expr as { method: string }).method === 'findIndex' ? 'number' : 'boolean', expr };
+      if (method === 'find')
+        return { sort: nullable(elementSort(receiverSort), { null: false, undefined: true }), expr };
+      return { sort: method === 'findIndex' ? 'number' : 'boolean', expr };
     }
     return (
       mathCall(lowering, node, receiver, method, scope, mode) ??
