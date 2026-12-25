@@ -52,7 +52,7 @@ export interface Parsed {
 }
 const clauses = new Set(['requires', 'ensures', 'invariant', 'decreases', 'assert']);
 const scalars = new Set(['bigint', 'boolean', 'number', 'string', 'int', 'float64', 'float32']);
-const nil = new Set(['null', 'undefined']);
+const nil = new Set(['null', 'undefined', 'void']);
 const prefix = '__rattlescript_';
 
 /**
@@ -210,18 +210,14 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
         record = true;
       }
     }
-    // A readonly array result such as `: readonly bigint[]`.
-    if (
-      !assertion &&
-      !loop &&
-      !record &&
-      resultType === ']' &&
-      tokens[i - 2]?.text === '[' &&
-      tokens[i - 4]?.text === 'readonly' &&
-      tokens[i - 5]?.text === ':'
-    ) {
-      resultType = input.slice(tokens[i - 4].start, tokens[i - 1].end);
-      record = true;
+    // A readonly array result such as `: readonly bigint[]` or `: readonly (bigint | null)[]`.
+    if (!assertion && !loop && !record && resultType === ']' && tokens[i - 2]?.text === '[') {
+      let start = i - 3;
+      if (tokens[start]?.text === ')') while (start > 0 && tokens[start]!.text !== '(') start--;
+      if (tokens[start - 1]?.text === 'readonly' && tokens[start - 2]?.text === ':') {
+        resultType = input.slice(tokens[start - 1]!.start, tokens[i - 1].end);
+        record = true;
+      }
     }
     // A scalar or type parameter that can also be null or undefined, such as `: int | null`.
     if (!assertion && !loop && !record && tokens[i - 2]?.text === '|') {

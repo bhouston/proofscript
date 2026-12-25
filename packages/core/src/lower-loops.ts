@@ -1,9 +1,9 @@
 import ts from 'typescript';
-import { isArray } from './ir.js';
+import { elementSort, isArray } from './ir.js';
 import type { Expr, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { assign, variables } from './lower-locals.js';
-import { contract, elementSort, generated, loopTest, marker, type Lowering } from './lowering.js';
+import { contract, generated, loopTest, marker, type Lowering } from './lowering.js';
 import { isNative } from './syntax.js';
 import { fail, location } from './unsupported.js';
 

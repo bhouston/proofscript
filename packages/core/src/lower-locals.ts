@@ -1,13 +1,13 @@
 import ts from 'typescript';
 import { arraySort, declared, primitive, scalarSort } from './declared-sorts.js';
-import { isArray, isCollection, sortParts } from './ir.js';
+import { elementSort, isArray, isCollection, isNullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal } from './lower-arrays.js';
 import { newCollection } from './lower-collections.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { bindRecord, changedRecord, ofRecord } from './lower-records.js';
-import { contract, convert, elementSort, executable, numericDeclaration, type Lowering } from './lowering.js';
+import { contract, convert, executable, numericDeclaration, type Lowering } from './lowering.js';
 import { binary as scalarBinary, compoundOperator, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -51,9 +51,11 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       scalarOnly(false);
       return collection;
     }
-    const array =
-      !ghost &&
-      arrayValue(lowering, d.initializer, scope, executable, arraySort(d.type ?? ts.getJSDocType(d), checker, policy));
+    const note = d.type ?? ts.getJSDocType(d);
+    // The first element does not show that others can be null or undefined, so the declared type decides.
+    const plain = arraySort(note, checker, policy, 'parameter');
+    const target = plain && isNullable(elementSort(plain)) ? plain : arraySort(note, checker, policy);
+    const array = !ghost && arrayValue(lowering, d.initializer, scope, executable, target);
     if (array) {
       scalarOnly(false);
       if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');

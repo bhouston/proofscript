@@ -1,10 +1,11 @@
 import ts from 'typescript';
-import type { Expr, Fn, Shape, Sort, Stmt } from './ir.js';
+import { sortParts, type Expr, type Fn, type Shape, type Sort, type Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { contract, type Lowering, type Mode } from './lowering.js';
+import { contract, convert, type Lowering, type Mode } from './lowering.js';
 import { leaves, missingField, propertyKey } from './records.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
+import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 export function bindRecord(lowering: Lowering, id: ts.Identifier, fields: NonNullable<Fn['fields']>) {
@@ -180,8 +181,9 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
 // A record argument is a record parameter (or nested field) with at least the
 // expected fields, or a fresh literal. Literal values are lowered in source
 // order, then arranged in parameter order. The defaults are in the pattern of
-// a destructured parameter. `unread` gets the values that have no input, which
-// the caller still evaluates.
+// a destructured parameter. An optional field that a literal leaves out is
+// undefined. `unread` gets the values that have no input, which the caller
+// still evaluates.
 export function recordArgument(
   lowering: Lowering,
   arg: ts.Expression,
@@ -194,16 +196,18 @@ export function recordArgument(
   const loc = location(arg);
   const element = (name: string) =>
     pattern && ts.isObjectBindingPattern(pattern) ? pattern.elements.find((e) => propertyKey(e) === name) : undefined;
+  const absent: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
   // TypeScript has checked the shape, but int, float64 and float32 are all number there.
   const project = (source: Shape[number], want: Shape): Expr[] =>
     want.flatMap(({ name, sort }) => {
       const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
-      // Its type can leave out an optional field that the object has, so a default cannot replace it.
-      if (!field) return fail(arg, `Record argument needs a required field ${name} of a supported type`);
+      // Its type can leave out an optional field that the object has.
+      if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
       const path = { name: source.name + '.' + name, sort: field.sort };
       if (typeof sort !== 'string') return project(path, sort);
-      if (field.sort !== sort) fail(arg, 'Record argument needs field ' + name + ' of type ' + sort);
-      return [{ loc, kind: 'var', name: path.name } as Expr];
+      if (typeof field.sort !== 'string' || sortParts(field.sort).base !== sortParts(sort).base)
+        return fail(arg, 'Record argument needs field ' + name + ' of type ' + sort);
+      return [convert({ sort: field.sort, expr: { loc, kind: 'var', name: path.name } }, sort, arg)];
     });
   const source = recordPath(lowering, arg);
   if (source) return project(source, shape);
@@ -218,13 +222,14 @@ export function recordArgument(
     values.set(
       name,
       typeof field.sort === 'string'
-        ? [lowering.expected(value, scope, mode, field.sort)]
+        ? [convert(lowering.expression(value, scope, mode), field.sort, value)]
         : recordArgument(lowering, value, field.sort, scope, mode, element(name)?.name, unread),
     );
   }
-  return shape.flatMap(({ name, sort }) => {
+  return shape.flatMap(({ name, sort, optional }) => {
     const given = values.get(name);
     if (given) return given;
+    if (optional) return [convert(absent, sort as Sort, arg)];
     const initial = element(name)?.initializer;
     if (!initial)
       return fail(
@@ -242,11 +247,11 @@ export function checkDefaults(
   shape: Shape,
 ): Stmt[] {
   const checked: Stmt[] = [];
-  const check = (expr: Expr, refinement: string | undefined) => {
+  const check = (expr: Expr, sort: Sort, refinement: string | undefined) => {
     const { loc } = expr;
     const name = `#default:${parameter.getStart()}:${checked.length}`;
     checked.push({ kind: 'const', loc, name, expr });
-    const test = refinement && numericRefinement(refinement, name, loc, false);
+    const test = refinement && numericRefinement(refinement, name, loc, false, sort);
     if (test) checked.push({ kind: 'assert', loc, expr: test, refinement });
   };
   const visit = (pattern: ts.ObjectBindingPattern, fields: Shape) => {
@@ -254,14 +259,14 @@ export function checkDefaults(
       const element = pattern.elements.find((e) => propertyKey(e) === name);
       if (!element) continue;
       if (element.initializer)
-        check(lowering.expected(element.initializer, new Map(), contract, sort as Sort), refinement);
+        check(lowering.expected(element.initializer, new Map(), contract, sort as Sort), sort as Sort, refinement);
       if (ts.isObjectBindingPattern(element.name)) visit(element.name, sort as Shape);
     }
   };
   visit(parameter.name, shape);
   if (parameter.initializer) {
     const values = recordArgument(lowering, parameter.initializer, shape, new Map(), contract, parameter.name);
-    leaves('', shape).forEach(({ refinement }, i) => check(values[i]!, refinement));
+    leaves('', shape).forEach(({ sort, refinement }, i) => check(values[i]!, sort, refinement));
   }
   return checked;
 }

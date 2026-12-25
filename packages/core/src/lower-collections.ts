@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { annotatedCollection, collectionSort } from './declared-sorts.js';
-import { collectionParts, isCollection } from './ir.js';
+import { collectionParts, isCollection, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { executable, type Lowering, type Mode } from './lowering.js';
@@ -64,7 +64,8 @@ export function collectionUpdate(lowering: Lowering, call: ts.CallExpression, sc
   return [{ loc, kind: 'assign', name, expr }];
 }
 
-// A Map or Set read: `m.has(k)`, `m.get(k)!` or `m.get(k) ?? fallback`.
+// A Map or Set read: `m.has(k)`, `m.get(k)`, `m.get(k)!` or `m.get(k) ?? fallback`. The last two pass null or the
+// fallback, and return undefined for a Map whose values can be null or undefined. Such a read is one of `m.get(k)`.
 export function collectionRead(
   lowering: Lowering,
   node: ts.Expression,
@@ -91,8 +92,14 @@ export function collectionRead(
     );
   if (node.questionDotToken || callee.questionDotToken || node.arguments.length !== 1)
     fail(node, `Expected ${name}.${method}(key)`);
+  if (method === 'get' && fallback !== undefined && isNullable(value)) return;
   const k = lowering.expected(node.arguments[0]!, scope, mode, key);
   if (method === 'has') return { sort: 'boolean', expr: { kind: 'has', loc, name, key: k } };
+  if (fallback === undefined && lowering.nullable)
+    return {
+      sort: nullable(sortParts(value!).base, { null: sortParts(value!).null, undefined: true }),
+      expr: { kind: 'get', loc, name, key: k, optional: true },
+    };
   if (fallback === undefined)
     fail(
       node,
