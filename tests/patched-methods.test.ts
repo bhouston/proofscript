@@ -141,3 +141,71 @@ test('accepts an array, null and a value of unknown type in an array field', asy
   const code = 'function fill(data, value) { data.items = [1]; data.items = value; new L().items = null; }';
   expect(await check(list('this.items = [];', code))).toEqual({ verified: ['L.n'], message: undefined });
 });
+
+const text = `/** @param {int} n
+ * @returns {string}
+ * @requires n === 7
+ * @ensures result === "7" */
+function m(n) { return String(n); }
+`;
+const integer = `/** @param {number} n
+ * @returns {boolean}
+ * @ensures result === Number.isInteger(n) */
+function m(n) { return Number.isInteger(n); }
+`;
+/** The result of the function after the program has run as a script. */
+function run(source: string, call: string) {
+  const names = 'var window = this, self = this, global = this, frames = this;';
+  return runInNewContext(`${names}\n${source}\n${call}`) as unknown;
+}
+const renamed = 'A built-in may be replaced through another name of the global object';
+
+test.each([
+  ['this.String = () => "x";', shadowed],
+  ['window.String = () => "x";', shadowed],
+  ['self["String"] = () => "x";', shadowed],
+  ['frames.String = () => "x";', shadowed],
+  ['const w = window; w.String = () => "x";', shadowed],
+  ['(function () { return this; })().String = () => "x";', shadowed],
+  ['function patch(o) { o.String = () => "x"; }\npatch(this);', shadowed],
+  ['Object.assign(frames, { String: () => "x" });', shadowed],
+  ['Object.defineProperties(self, { String: { value: () => "x" } });', shadowed],
+  ['Reflect.set(frames, "String", () => "x");', shadowed],
+  ['frames.__defineGetter__("String", () => () => "x");', shadowed],
+  ['for (const k of ["String"]) this[k] = () => "x";', renamed],
+  ['function patch(o, k) { o[k] = () => "x"; }\npatch(window, "String");', renamed],
+  ['const get = () => this; const k = ["String"]; get()[k[0]] = () => "x";', renamed],
+])('sees a built-in replaced through the global object: %s', async (code, message) => {
+  expect(run(text + code, 'm(7)')).toBe('x');
+  expect(await check(text + code)).toEqual({ verified: [], message });
+});
+
+test.each([
+  ['frames.Number.isInteger = () => true;', shadowed],
+  ['const w = window; const N = w.Number; N.isInteger = () => true;', renamed],
+])('sees a member of a built-in replaced through the global object: %s', async (code, message) => {
+  expect(run(integer + code, 'm(NaN)')).toBe(true);
+  expect(await check(integer + code)).toEqual({ verified: [], message });
+});
+
+test.each([
+  'exports.Map = 1; module.exports.Set = 2;',
+  'class Types { constructor() { this.String = 1; } }',
+  'const names = {}; names.String = 1;',
+  'const w = window; w.title = "x";',
+  'function count(list, k) { list[k] = window.innerWidth; }',
+  'const kind = Token.Number; if (typeof window !== "undefined") start();',
+  'function Point(o) { for (const k in o) this[k] = o[k]; }',
+  'function wrap(f, list, k) { list[k] = 1; return f.apply(this, list); }',
+])('accepts a file that does not replace a built-in: %s', async (code) => {
+  expect(await check(text + code)).toEqual({ verified: ['m'], message: undefined });
+});
+
+test.each([
+  'function other(context, f) { var Array = context.Array; String.prototype.at = f; }',
+  'function other(context, f) { var Array = context.Array; String = f; }',
+  'function other(f, Array = (String = f)) {}',
+  'function other(f) { var undefined = (window.String = f); }',
+])('a local name of one built-in does not hide a write to another: %s', async (code) => {
+  expect(await check(text + code)).toEqual({ verified: [], message: shadowed });
+});

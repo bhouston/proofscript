@@ -516,7 +516,7 @@ function origins(file: ts.SourceFile) {
     const next = new Set([...seen, name.text]);
     return every(name.text, { value: (value) => separate(value, next), type: arrayType });
   }
-  return { numericKey, separate, arrayMethod };
+  return { numericKey, separate, arrayMethod, rebound };
 }
 
 // Whether every value a body returns satisfies `test`.
@@ -562,6 +562,44 @@ function reachesPrototype(node: ts.Node, arrayMethod: (name: string) => boolean)
   return !callback && valueUse(node);
 }
 const compared = ({ parent }: ts.Node) => ts.isBinaryExpression(parent) && comparisons.has(parent.operatorToken.kind);
+
+// Whether `this` may be the global object: in a script, outside a class or in a function that is called without an
+// object. A function that is a property or a constructor is taken to have one.
+function globalThisValue(node: ts.Node) {
+  if (node.kind !== ts.SyntaxKind.ThisKeyword || ts.isExternalModule(node.getSourceFile())) return false;
+  const owner = ts.findAncestor(node, (n) => (ts.isFunctionLike(n) && !ts.isArrowFunction(n)) || ts.isClassElement(n));
+  if (!owner) return true;
+  if (ts.isFunctionExpression(owner))
+    return !(ts.isPropertyAssignment(owner.parent) || ts.isBinaryExpression(owner.parent));
+  return ts.isFunctionDeclaration(owner) && !/^[A-Z]/.test(owner.name?.text ?? '');
+}
+
+const globalNames = new Set([...globalObjects, 'frames', 'top', 'parent']);
+// Whether a node may give the global object another name, or a run-time key of it a value.
+function readsGlobal(node: ts.Node, rebound: (name: string) => boolean) {
+  const named = ts.isIdentifier(node) && globalNames.has(node.text) && !rebound(node.text);
+  if (!named && !globalThisValue(node)) return false;
+  const { parent } = node;
+  if (ts.isPropertyAccessExpression(parent)) return false;
+  // A function that receives it as `this` is judged by its own code.
+  const passed =
+    ts.isCallExpression(parent) &&
+    parent.arguments[0] === node &&
+    ts.isPropertyAccessExpression(parent.expression) &&
+    ['call', 'apply', 'bind'].includes(parent.expression.name.text);
+  return named ? valueUse(node) : !passed && !compared(node);
+}
+
+// `const N = w.Number` could be another name for the built-in. Only direct uses of `Number` are checked by name.
+function memberNumber(node: ts.Node) {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'Number') return false;
+  const { parent } = node;
+  return !(
+    ts.isPropertyAccessExpression(parent) ||
+    ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) ||
+    compared(node)
+  );
+}
 
 // Whether an identifier is used as a value: not called, not the object of a member access, and not only a name.
 function valueUse(node: ts.Identifier) {
@@ -624,15 +662,25 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     accessors: new Set(),
   };
   const declared = new Set<string>();
-  const { numericKey, separate, arrayMethod } = origins(file);
+  const { numericKey, separate, arrayMethod, rebound } = origins(file);
 
   function builtin(node: ts.Expression) {
     let root = unwrap(node);
-    while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
+    while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) {
+      globalValue(
+        root.expression,
+        ts.isPropertyAccessExpression(root) ? root.name.text : literalKey(root.argumentExpression),
+      );
+      root = unwrap(root.expression);
+    }
     if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text)) throw new Error(shadowed);
   }
+  // Any object may be the global one, except for an instance of a class, a new object and the exports of a module.
   function globalValue(object: ts.Expression | undefined, key: string | undefined) {
-    if (object && key && globalObjects.has(unwrap(object).getText()) && intrinsics.has(key)) throw new Error(shadowed);
+    if (!object || !key || !intrinsics.has(key)) return;
+    const exported =
+      /^(?:module\.)?exports$/.test(unwrap(object).getText()) && !rebound('exports') && !rebound('module');
+    if (!exported && !instanceClass(object) && !separate(object)) throw new Error(shadowed);
   }
   function property(key: string, object?: ts.Expression, value?: Stored) {
     globalValue(object, key);
@@ -676,8 +724,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     if (!ts.isPropertyAccessExpression(callee)) return;
     const [object, key, value] = call.arguments;
     const name = callee.name.text;
-    if (name === '__defineGetter__' || name === '__defineSetter__')
+    if (name === '__defineGetter__' || name === '__defineSetter__') {
+      globalValue(callee.expression, object && literalKey(object));
       return define(object && literalKey(object), undefined);
+    }
     if (!object || !['Object', 'Reflect'].includes(callee.expression.getText())) return;
     if (['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf', 'set', 'deleteProperty'].includes(name))
       builtin(object);
@@ -689,8 +739,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       property((key && literalKey(key)) ?? '*', object, name === 'set' ? 'unseen' : undefined);
     else if (name === 'defineProperties') {
       if (!key || !ts.isObjectLiteralExpression(key)) return define(undefined, undefined);
-      for (const p of key.properties)
+      for (const p of key.properties) {
+        globalValue(object, p.name && memberKey(p.name));
         define(p.name && memberKey(p.name), ts.isPropertyAssignment(p) ? p.initializer : undefined);
+      }
     } else if (name === 'assign' && !separate(object))
       for (const source of call.arguments.slice(1)) {
         // A clone receives the fields that its original already has.
@@ -710,12 +762,16 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     else for (const item of name.elements) if (ts.isBindingElement(item)) variable(item.name);
   }
   let prototypes = false;
+  let globals = false;
+  let numbers = false;
   function visit(node: ts.Node): void {
     // Any name in it may be a property: `with (Q.prototype) { a = f; }`.
     if (ts.isWithStatement(node)) throw new Error('A with statement may replace any declaration of the module');
     // The checks below go by name, so they also apply to every use of a local name.
     if (shadows(node) && unchecked(node)) return;
     prototypes ||= reachesPrototype(node, arrayMethod);
+    globals ||= readsGlobal(node, rebound);
+    numbers ||= memberNumber(node);
     if (shadows(node)) throw new Error(shadowed);
     if (ts.isIdentifier(node) && runsText(node))
       throw new Error(`${node.text} may replace any declaration of the module`);
@@ -769,6 +825,8 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   const patches =
     ['*', 'next', 'constructor'].some((key) => writes.properties.has(key)) ||
     [...writes.accessors].some((key) => /^\d+$/.test(key));
+  if (globals && (numbers || writes.properties.has('*')))
+    throw new Error('A built-in may be replaced through another name of the global object');
   if (prototypes && patches) writes.properties.add(patchedBuiltins);
   cache.set(file, writes);
   return writes;

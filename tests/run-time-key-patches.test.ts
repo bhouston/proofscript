@@ -71,7 +71,7 @@ test.each([
 });
 
 test.each([
-  [`global['Math'].max = () => 0;`, 'Using Math indirectly'],
+  [`global['Math'].max = () => 0;`, 'Shadowed intrinsics'],
   [`const { 'Math': M } = global; M.max = () => 0;`, 'Using Math indirectly'],
   [`const { ['Math']: M } = global; M.max = () => 0;`, 'Using Math indirectly'],
   [`global.String = () => 'x';`, 'Shadowed intrinsics'],
