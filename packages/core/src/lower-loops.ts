@@ -3,7 +3,7 @@ import { isArray } from './ir.js';
 import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { assign, variables } from './lower-locals.js';
-import { contract, elementSort, loopTest, marker, type Lowering } from './lowering.js';
+import { contract, elementSort, generated, loopTest, marker, type Lowering } from './lowering.js';
 import { compoundOperator, numeric } from './scalar.js';
 import { isNative } from './syntax.js';
 import { fail, location } from './unsupported.js';
@@ -29,11 +29,13 @@ function leadingUpdate(test: ts.Expression) {
     return first;
 }
 
-// `while (++i < n) body` is `i = i + 1; while (i < n) { body; i = i + 1 }`, and `continue` is `i = i + 1; continue`.
+// `while (++i < n) body` is `i = i + 1; while (i < n) { body; i = i + 1 }`, and a `continue` goes to the update.
 // The update runs before each evaluation of the test, also the last one, and `break` skips it.
 export function whileLoop(lowering: Lowering, node: ts.WhileStatement, scope: Scope): Stmt[] {
   const update = leadingUpdate(node.expression);
   const step = update ? assign(lowering, update, update, scope)! : [];
+  // The calls of the test run after the update.
+  for (const stmt of step) stmt.calls = false;
   if (update) {
     const loc = location(update);
     const name = lowering.irName(update.operand as ts.Identifier);
@@ -79,7 +81,7 @@ function loop(
   tail: Stmt[] = [],
   counter = false,
 ): Stmt[] {
-  const { checker, fn, tails } = lowering;
+  const { checker, fn } = lowering;
   const statements = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
   const invariants: Expr[] = [];
   let decreases: Expr | undefined;
@@ -89,6 +91,7 @@ function loop(
     const kind = marker(checker, call);
     if (kind !== 'invariant' && kind !== 'decreases') break;
     if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one loop annotation argument');
+    if (!generated(call)) lowering.hiddenCalls++;
     const arg = call.arguments[0]!;
     if (kind === 'decreases') {
       decreases = measure(lowering, arg, scope);
@@ -107,9 +110,9 @@ function loop(
   )
     fail(first, 'Unsupported loop. Put invariants before decreases');
   const inner = new Map(scope);
-  tails.push(tail);
+  lowering.loops++;
   const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => lowering.statement(s, inner)), ...tail];
-  tails.pop();
+  lowering.loops--;
   const inferred: { invariant?: string; decreases?: string } = {};
   let candidates: Expr[] | undefined;
   // Unique, so that no loop inside this one changes it.
@@ -159,6 +162,7 @@ function loop(
       decreases,
       inferred,
       body,
+      update: tail,
       ...(candidates?.length && { candidates }),
     },
   ];
@@ -268,7 +272,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
 }
 
 // `for (let i = a; test; update) body` is `let i = a; while (test) { body; update }`,
-// and `continue` is `update; continue`. Without closures the per-iteration binding is unobservable.
+// and a `continue` goes to the update. Without closures the per-iteration binding is unobservable.
 export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope): Stmt[] {
   const inner = new Map(scope);
   const init = node.initializer;
@@ -277,7 +281,14 @@ export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope)
   if (!node.condition) fail(node, 'Unsupported for loop without a condition');
   const start = init ? variables(lowering, init, inner, false) : [];
   const test = condition(lowering, node.condition, inner);
-  const update = node.incrementor ? assign(lowering, node.incrementor, node.incrementor, inner) : [];
-  if (!update) fail(node.incrementor!, 'Expected an update such as i++, i--, i += c or i -= c');
+  const { incrementor } = node;
+  const update = incrementor
+    ? lowering.withCalls(
+        incrementor,
+        () =>
+          assign(lowering, incrementor, incrementor, inner) ??
+          fail(incrementor, 'Expected an update such as i++, i--, i += c or i -= c'),
+      )
+    : [];
   return [...start, ...loop(lowering, node, inner, test, undefined, update)];
 }

@@ -90,7 +90,7 @@ test.each([
   ['function f():void{requires();}', 'Expected one contract argument'],
   ['function f():void{decreases(true);}', 'Expected numeric decreases measure'],
   ['function f():void{decreases(1); decreases(2);}', 'Only one decreases measure'],
-  ['function f():void{ensures((r:number)=>true);}', 'Void functions have no result'],
+  ['function f():void{ensures((r:number)=>r>0);}', 'Void functions have no result'],
   ['function f():number{ensures((r:boolean)=>r);return 0;}', 'Result type does not match'],
   ['function g():void{} function f():number{return g();}', 'Void functions cannot be used'],
   ['function g(x:number):number{return x;} function f():number{return g();}', 'Wrong argument count'],

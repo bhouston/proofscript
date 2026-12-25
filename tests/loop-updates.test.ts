@@ -106,6 +106,41 @@ const exact: [body: string, result: string, wrong: string][] = [
     'n === 0 ? 0 : n + 2',
     'n',
   ],
+  // Each way out of a `try` keeps the counter that the last test left, and `finally` runs before the next update.
+  [
+    "let i = -1; try { while (++i < n) { if (i === 2) throw new Error('x'); } } catch {} return i;",
+    'Math.min(n, 2)',
+    'Math.min(n, 1)',
+  ],
+  [
+    'let i = -1; /** @invariant 0 <= i && i <= n && i <= 2 */ while (++i < n) { try { if (i === 2) throw new Error(); } catch { break; } } return i;',
+    'Math.min(n, 2)',
+    'n',
+  ],
+  ['let i = -1; while (++i < n) { try { throw new Error(); } catch { continue; } } return i;', 'n', '0'],
+  [
+    'let i = -1; let c = 0; /** @invariant 0 <= i && i <= n && c === i */ while (++i < n) { try { continue; } finally { c = i + 1; } } return c;',
+    'n',
+    'n === 0 ? 0 : n + 1',
+  ],
+  [
+    'let i = -1; /** @invariant i === 0 */ while (++i < n) { try { break; } finally { i = i + 5; } } return i;',
+    'n === 0 ? 0 : 5',
+    'n === 0 ? 0 : 6',
+  ],
+  ['let i = n; try { while (i--) { throw new Error(); } } catch { return i; } return i;', 'n - 1', 'n'],
+  [
+    'let i = n; try { /** @invariant i === n - 1 @decreases 1 */ while (i--) { break; } } finally { i = i + 10; } return i;',
+    'n + 9',
+    'n + 10',
+  ],
+  [
+    'let i = -1; try { /** @invariant i === 0 */ while (++i < n) { return i; } } finally { i = 7; } return i;',
+    'n === 0 ? 7 : 0',
+    '0',
+  ],
+  // A call in the test can only throw after the update.
+  ['let i = -1; try { while (++i < n && Math.abs(i) < 5) {} } catch { return i >= 0 ? 0 : 1; } return 0;', '0', '1'],
 ];
 const counted = (body: string, result: string) => `/**
  * @param {int} n
@@ -124,6 +159,42 @@ test.each(exact)('models %s exactly', async (body, result, wrong) => {
   expect(inputs.map((n) => f(n))).not.toEqual(inputs.map((n) => other(n)));
   expect((await check(counted(body, result))).diagnostics).toEqual([]);
   expect((await rejects(counted(body, wrong), 'Postcondition failed')).counterexample).toBeDefined();
+});
+
+test('a body can throw out of the function', async () => {
+  const body = "let i = -1; while (++i < n) { if (i === 2) throw new Error('x'); } return i;";
+  const { verified, diagnostics } = await check(counted(body, 'n'));
+  expect({ verified, diagnostics }).toEqual({ verified: ['f'], diagnostics: [] });
+  await rejects(counted(body, 'n + 1'), 'Postcondition failed');
+});
+
+test('a method keeps the fields that a body wrote before it threw', async () => {
+  const source = `export class Counter {
+  constructor() {
+    /** @type {int} */
+    this.last = -1;
+  }
+  /**
+   * @param {int} n
+   * @returns {int}
+   * @requires 0 <= n && n <= 1000
+   * @ensures result === Math.min(n, 2) && (n <= 2 || this.last === 2)
+   */
+  run(n) {
+    let i = -1;
+    try {
+      while (++i < n) {
+        this.last = i;
+        if (i === 2) throw new Error('x');
+      }
+    } catch {}
+    return i;
+  }
+}`;
+  for (const isolated of [true, false]) {
+    expect((await check(source, { isolated })).diagnostics).toEqual([]);
+    await rejects(source.replace('this.last === 2)', 'this.last === 1)'), 'Postcondition failed', { isolated });
+  }
 });
 
 test('searches backward with an index used as a condition', async () => {

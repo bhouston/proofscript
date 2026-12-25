@@ -30,9 +30,38 @@ Any class whose JSDoc mentions `@requires`, `@ensures`, `@invariant`, `@snapshot
 
 Top-level functions in the same module keep the ordinary checker and its features. A class method can call a top-level helper only through the [isolated helper rules](#follow-calls-between-methods). The checker uses `float64` for plain `number`, unless you pass `--safe-integer`, and allows ten seconds per solver query. In TypeScript, type annotations become JSDoc types, and `public`, `private`, `protected`, `readonly`, `override` and `abstract` are dropped, as are type arguments in expressions such as `new Map<string, number>()`. The checker sees only the classes of the file. Classes with `extends` or `implements`, decorators, static initializers or blocks, or computed member names are reported as unsupported. Optional fields and parameters, parameter properties such as `constructor(private x: int)`, and other TypeScript syntax inside a class, such as `as` casts or type parameters, are rejected.
 
-For a class with an `@invariant`, no constructor and no base class, RattleScript checks that the field initializers establish each invariant. They must be numeric literals or closed arithmetic, and the check is reported as `Counter.constructor`. For a class with a constructor, RattleScript runs the constructor on an object without fields, for any arguments of the `@param` types, and checks each invariant at the end. It must establish the invariant for every argument that its `@requires` allows. RattleScript proves that `@requires` at each `new` in a checked method. If RattleScript cannot check a constructor, such as one that throws or calls `super(...)`, it reports that and still checks the methods. Every method may assume the invariant for its receiver and its arguments of that class on entry, and must restore it on exit. RattleScript does not check an instance created by other code, such as `Object.create`, or a field written from outside a checked method. Those remain obligations for the caller, as in isolated mode.
+For a class with an `@invariant`, no constructor and no base class, RattleScript checks that the field initializers establish each invariant. They must be numeric literals or closed arithmetic, and the check is reported as `Counter.constructor`. For a class with a constructor, RattleScript runs the constructor on an object without fields, for any arguments of the `@param` types, and checks each invariant at the end. It must establish the invariant for every argument that its `@requires` allows. RattleScript proves that `@requires` at each `new` in a checked method. If RattleScript cannot check a constructor, such as one that calls `super(...)`, it reports that and still checks the methods. Every method may assume the invariant for its receiver and its arguments of that class on entry, and must restore it on exit. This includes methods and accessors without a contract of their own. RattleScript reports each one that it cannot check, such as an `async` method. RattleScript does not check an instance created by other code, such as `Object.create`, or a field written from outside a checked method, such as in a `static` method or a function. Those remain obligations for the caller, as in isolated mode.
 
-`--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
+`--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. A method without a contract can break an invariant there unnoticed. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
+
+### `throw` in a method
+
+A caller can catch the error and go on with the object. So the invariants of every object that the method can reach must hold where it throws, like where it returns.
+
+```js
+/** @invariant this.low <= this.high */
+export class Range {
+  low = 0;
+  high = 0;
+
+  /**
+   * @param {number} n
+   * @requires !Number.isNaN(n)
+   * @ensures this.low === n
+   */
+  setLow(n) {
+    if (n > this.high) throw new RangeError('n');
+    this.low = n;
+  }
+}
+```
+
+With the write before the `throw`, the check fails with `The class invariant of Range can be broken where this throws`. Test first and write afterwards, or restore the fields in a [`catch` or `finally`](supported.md#try-catch-and-finally).
+
+- **Fields keep what was written.** Postconditions cover only returns, and nothing undoes the writes before a `throw`. A `catch` sees them.
+- **A call that can throw needs a statement of its own.** `return this.next() + 1` is rejected if `next` can throw. Write `const n = this.next();` first. In a `try`, this holds for each call that writes a field and is followed by more work that can throw.
+- **A constructor can throw,** and its object does not need its invariants then. It must not store that object in a field of another object before it throws.
+- **Notifications** that the [application can replace](#follow-calls-between-methods) cannot be used in a method with a `try`.
 
 ## Check class methods in isolation
 

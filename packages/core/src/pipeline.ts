@@ -751,6 +751,7 @@ export async function analyze(
     for (const { diagnostic: index, reason } of methods.reasons)
       tests!.reasons.push({ diagnostic: index + diagnostics.length, reason });
     verified.push(...methods.verified);
+    throws.push(...methods.mayThrow);
     diagnostics.push(...methods.diagnostics);
     total += methods.unchecked;
     for (const type of methods.unmodeled) unmodeled.add(type);

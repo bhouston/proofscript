@@ -179,7 +179,8 @@ export function recordShape(
   let problem: Unsupported | undefined;
   for (const member of list)
     try {
-      shape.push(recordField(member, checker, policy, { open: [...open, list], budget, all }));
+      // A call has to give a package function its optional fields too. See `recordArgument`.
+      shape.push(recordField(member, checker, policy, { open: [...open, list], budget, all }, all));
     } catch (e) {
       // Only a function that uses the field has to know why it is missing. See `missingField`.
       if (!(e instanceof Unsupported) || budget.left < 0 || all) throw e;
@@ -328,9 +329,10 @@ export function patternShape(
       if (!prop || !ts.isPropertySignature(prop) || prop.questionToken) return missingField(element, prop, checker);
       return [{ name: key, sort: patternShape(name, prop.type, checker, policy) }];
     }
+    // The pattern reads the field, whether the function uses the name or not.
+    if (!prop || ts.isAccessor(prop)) return missingField(element, prop, checker);
     let field: Shape[number];
     try {
-      if (!prop) return missingField(element, prop, checker);
       field = recordField(prop, checker, policy, { open: [list], budget: { left: 1000 } }, !!initializer);
     } catch (e) {
       // Like a field of a record, it is an error only where the function uses it.
