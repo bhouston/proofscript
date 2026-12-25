@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import type { Bool, FP } from 'z3-solver';
 import { getContext } from '../packages/core/src/engine.js';
 import { booleanContradiction, classify, floating, withinError } from '../packages/core/src/float64.js';
+import { resourceCount, resourceLimits } from '../packages/core/src/solver-limits.js';
 
 test('propositional relaxation preserves shared atoms across both conditional branches', async () => {
   const ctx = await getContext();
@@ -38,6 +39,34 @@ test('compares equal branches arm by arm', async () => {
   // The factors of a product have no order.
   expect(await booleanContradiction(differs(x.mul(rounding, y), y.mul(rounding, x)))).toBe(true);
   expect(await booleanContradiction(differs(x.div(rounding, y), y.div(rounding, x)))).toBe(false);
+});
+
+test('all arms share one resource limit', async () => {
+  const ctx = await getContext();
+  const rounding = ctx.FloatRM.RNE();
+  const terms = Array.from({ length: 7 }, (_, i) => ctx.Float.const('x' + i, ctx.Float.sort64()));
+  // Each term doubles the number of arms.
+  const sum = (term: (x: FP) => FP) => terms.map(term).reduce((a, b) => a.add(rounding, b));
+  const inside = sum((x) => ctx.If(x.isNaN(), x, x.neg()).sqrt(rounding));
+  const outside = sum((x) => ctx.If(x.isNaN(), x.sqrt(rounding), x.neg().sqrt(rounding)));
+  const counter = new ctx.Solver();
+  const run = async () => {
+    const before = resourceCount(counter);
+    const proved = await booleanContradiction(ctx.Distinct(inside, outside) as Bool);
+    return { proved, steps: resourceCount(counter) - before };
+  };
+  const limit = resourceLimits.boolean;
+  try {
+    const whole = await run();
+    expect(whole.proved).toBe(true);
+    resourceLimits.boolean = Math.floor(whole.steps / 4);
+    const stopped = await run();
+    expect(stopped.proved).toBe(false);
+    expect(stopped.steps).toBeLessThan(whole.steps / 2);
+  } finally {
+    resourceLimits.boolean = limit;
+    counter.release();
+  }
 });
 
 test('rejects unknown numeric predicates instead of manufacturing bounds', async () => {
