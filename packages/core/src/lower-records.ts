@@ -95,6 +95,68 @@ function isStored(node: ts.Expression, checker: ts.TypeChecker): boolean {
   return !!from && ts.isParameter(from);
 }
 
+/** The names in a chain of properties, from the parameter on. */
+function steps(node: ts.Expression, checker: ts.TypeChecker): { name: string; optional?: boolean }[] {
+  if (!ts.isPropertyAccessExpression(node)) return [{ name: node.getText() }];
+  const optional = !!(checker.getSymbolAtLocation(node.name)!.flags & ts.SymbolFlags.Optional);
+  return [...steps(node.expression, checker), { name: node.name.text, optional }];
+}
+
+const computed = (d: ts.Declaration) => ts.isAccessor(d) || ts.isAutoAccessorPropertyDeclaration(d);
+const plain = (field: ts.Symbol) =>
+  !(field.flags & ts.SymbolFlags.Accessor) &&
+  !field.declarations?.some((d) => computed(d) || platformFile(d.getSourceFile()));
+
+/**
+ * Check that each field that a parameter declares as data is data in the type of the argument. TypeScript accepts a
+ * getter there, which would run in the called function, and hides one behind a type that leaves out an optional field.
+ */
+export function checkFields(checker: ts.TypeChecker, arg: ts.Expression, wanted: ts.Type) {
+  const seen = new Map<ts.Type, Set<ts.Type>>();
+  let left = 1000;
+  // The object types that a value can have.
+  const objects = (type: ts.Type) =>
+    (type.isUnion() ? type.types : [type])
+      .map((t) => checker.getBaseConstraintOfType(t) ?? t)
+      .flatMap((t) => (t.isUnion() ? t.types : [t]))
+      .filter((t) => !(t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never)));
+  const fields = (type: ts.Type) =>
+    type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)
+      ? checker.getPropertiesOfType(type).filter(plain)
+      : [];
+  const refuse = (name: string) =>
+    fail(
+      arg,
+      `The type of the argument does not declare ${name} as a plain field, so reading it could run a getter. Pass a new object with the values`,
+    );
+  function compare(given: ts.Type, want: ts.Type, path: string) {
+    if (given === want || seen.get(want)?.has(given)) return;
+    seen.set(want, (seen.get(want) ?? new Set()).add(given));
+    for (const to of objects(want))
+      for (const field of fields(to))
+        for (const from of objects(given)) {
+          // A value of a union has the fields of the member that it fits.
+          if (want.isUnion() && !checker.isTypeAssignableTo(from, to)) continue;
+          const found = checker.getPropertyOfType(from, field.name);
+          if (!found || !plain(found)) return refuse(path + field.name);
+          if (--left < 0)
+            fail(arg, 'The types of the argument and the parameter have too many nested fields to compare');
+          compare(checker.getTypeOfSymbol(found), checker.getTypeOfSymbol(field), path + field.name + '.');
+        }
+  }
+  function visit(node: ts.Expression, want: ts.Type, path: string): void {
+    // A cast in a comment does not change the object.
+    if (ts.isParenthesizedExpression(node)) return visit(node.expression, want, path);
+    if (!ts.isObjectLiteralExpression(node)) return compare(checker.getTypeAtLocation(node), want, path);
+    for (const [name, value] of dataFields(node))
+      for (const to of objects(want)) {
+        const field = checker.getPropertyOfType(to, name);
+        if (field) visit(value, checker.getTypeOfSymbol(field), path + name + '.');
+      }
+  }
+  visit(arg, wanted, '');
+}
+
 /** The expressions that can fail or call a function in the value of a field that the callee does not read. */
 function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: Mode): Expr[] {
   if (ts.isParenthesizedExpression(value)) return effects(lowering, value.expression, scope, mode);
@@ -104,7 +166,10 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
     return value.elements.flatMap((inner) => effects(lowering, inner, scope, mode));
   // Nothing can call the function, because no checked function reads the field.
   if (ts.isArrowFunction(value)) return [];
-  if (isStored(value, lowering.checker)) return [];
+  if (isStored(value, lowering.checker)) {
+    if (ts.isPropertyAccessExpression(value)) (lowering.fn.copied ??= []).push(steps(value, lowering.checker));
+    return [];
+  }
   const binding = ts.isIdentifier(value) && valueSymbol(value, lowering.checker);
   if (binding && lowering.ghosts.has(binding) && !lowering.proofContext(mode))
     fail(value, 'Ghost values cannot affect executable code');

@@ -17,7 +17,7 @@ import {
 import type { Expr, Fn, Param, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { recordArgument } from './lower-records.js';
+import { checkFields, recordArgument } from './lower-records.js';
 import type { CheckedFunction } from './module-scope.js';
 import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
@@ -397,7 +397,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     if (shape) {
       const { name } = parameters[i]!;
       const given = arg ?? defaults[i]!;
-      return recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
+      const values = recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
+      checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
+      return values;
     }
     const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort);
     if (target.trusted && optional[i]) {

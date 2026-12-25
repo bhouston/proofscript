@@ -1266,3 +1266,20 @@ export function optional(p: { readonly a: bigint; readonly b?: bigint }): bigint
     expect(messages.slice(1).every((m) => m.includes('needs a required field b'))).toBe(true);
   });
 });
+
+test('a package function gets no getter where its type declares data', async () => {
+  const { verified, messages } = await check({
+    'acme/index.d.ts': `/** @ensures result === p.a */
+export declare function f(p: { readonly a: bigint; readonly q: { readonly b: bigint } }): bigint;`,
+    'main.ts': `import { f } from 'acme';
+/** @ensures result === p.a */
+export function data(p: { a: bigint; q: { b: bigint } }): bigint { return f(p); }
+/** @ensures result === p.a */
+export function getter(p: { a: bigint; q: { c: bigint; get b(): bigint } }): bigint { return f(p); }
+/** @ensures result === p.a */
+export function literal(p: { a: bigint; q: { c: bigint; get b(): bigint } }): bigint { return f({ a: p.a, q: p.q }); }`,
+  });
+  expect(verified).toEqual(['data']);
+  expect(messages).toHaveLength(2);
+  expect(messages.every((m) => m.includes('needs a required field b'))).toBe(true);
+});

@@ -329,9 +329,10 @@ export function patternShape(
       if (!prop || !ts.isPropertySignature(prop) || prop.questionToken) return missingField(element, prop, checker);
       return [{ name: key, sort: patternShape(name, prop.type, checker, policy) }];
     }
+    // The pattern reads the field, whether the function uses the name or not.
+    if (!prop || ts.isAccessor(prop)) return missingField(element, prop, checker);
     let field: Shape[number];
     try {
-      if (!prop) return missingField(element, prop, checker);
       field = recordField(prop, checker, policy, { open: [list], budget: { left: 1000 } }, !!initializer);
     } catch (e) {
       // Like a field of a record, it is an error only where the function uses it.
