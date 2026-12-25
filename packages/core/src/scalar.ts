@@ -58,6 +58,10 @@ export function numeric(sort: Sort): sort is Numeric {
   return sort === 'number' || sort === 'float64' || sort === 'float32';
 }
 
+// The sort that each expression of a program was converted to, except where only null or undefined was added or
+// excluded. The compiled contracts have to repeat these conversions.
+export const conversions = new WeakMap<ts.Node, Sort>();
+
 export function convert(
   value: Typed,
   sort: Sort,
@@ -72,10 +76,12 @@ export function convert(
     if (extra) fail(node, `Expected ${sort}, got ${value.sort}` + (from.base ? '. ' + compareFirst : ''));
     if (from.base && to.base !== from.base && !(numeric(from.base) && to.base && numeric(to.base)))
       fail(node, `Expected ${sort}, got ${value.sort}`);
+    if (isNullable(value.sort) && from.base && to.base !== from.base) conversions.set(node, sort);
     const operand = isNullable(value.sort) ? value.expr : convert(value, to.base!, node, fail);
     return { kind: 'convert', target: sort as Exclude<Sort, 'object'>, operand, loc: value.expr.loc };
   }
   if (!numeric(value.sort) || !numeric(sort)) fail(node, `Expected ${sort}, got ${value.sort}`);
+  conversions.set(node, sort);
   return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
 }
 const compareFirst = 'Compare it with null or undefined first';
