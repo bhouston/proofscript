@@ -90,6 +90,8 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
   }
   if (ts.isAsExpression(node)) {
     const value = lowering.expression(node.expression, scope, mode);
+    // It only keeps the type of a literal.
+    if (ts.isConstTypeReference(node.type)) return value;
     const type = checker.getTypeAtLocation(node);
     // After a test, `x as number` states what the checker knows already.
     const same = value.sort === knownSort(type);

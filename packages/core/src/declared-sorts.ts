@@ -75,6 +75,31 @@ export function knownSort(type: ts.Type): Exclude<Sort, 'object' | 'unknown'> | 
 export const anything = (type: ts.Type) =>
   ['any', 'unknown'].includes((type as { intrinsicName?: string }).intrinsicName ?? '');
 
+/**
+ * Whether TypeScript would let a value of this type, or an element or a field of it, stand for one of any type. Such a
+ * value could reach a parameter of type 0 | 1 without a check, because only TypeScript knows that type.
+ */
+export function holdsAny(type: ts.Type, checker: ts.TypeChecker, seen = new Set<ts.Type>()): boolean {
+  if (type.flags & ts.TypeFlags.Any) return true;
+  if (seen.has(type)) return false;
+  seen.add(type);
+  const inner = (types: readonly ts.Type[]) => types.some((t) => holdsAny(t, checker, seen));
+  if (type.isUnionOrIntersection()) return inner(type.types);
+  if (!(type.flags & ts.TypeFlags.Object)) return false;
+  if ((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference)
+    if (inner(checker.getTypeArguments(type as ts.TypeReference))) return true;
+  const own = type.getProperties().filter((p) => !p.declarations?.some((d) => d.getSourceFile().hasNoDefaultLib));
+  return inner(own.map((p) => checker.getTypeOfSymbol(p)));
+}
+/** Reject an array whose elements have the type any, although their sort is known. */
+export function refuseAny(node: ts.Node, checker: ts.TypeChecker) {
+  if (holdsAny(checker.getTypeAtLocation(node), checker))
+    fail(
+      node,
+      'The type of this array contains any, which TypeScript accepts for every other type. Write the type of its elements',
+    );
+}
+
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   refuseEnum(type, node);
@@ -166,10 +191,14 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
     }
     if (ts.isParenthesizedExpression(child) && ts.getJSDocTypeTag(child)) {
       const type = checker.getTypeAtLocation(child);
+      const given = checker.getTypeAtLocation(child.expression);
+      // TypeScript accepts any for every type, so then it knows nothing.
       const known =
         !(type.flags & ts.TypeFlags.Any) &&
-        checker.isTypeAssignableTo(checker.getTypeAtLocation(child.expression), type);
-      if (!known && !plain(type)) fail(child, unproved + '. Test the value instead, as in n === 0 || n === 1');
+        (given === type || !holdsAny(given, checker)) &&
+        checker.isTypeAssignableTo(given, type);
+      if (!known && !plain(type, anything(given)))
+        fail(child, unproved + '. Test the value instead, as in n === 0 || n === 1');
     }
     ts.forEachChild(child, visit);
   };

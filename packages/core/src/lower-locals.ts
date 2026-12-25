@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { arraySort, declared, primitive, scalarSort } from './declared-sorts.js';
+import { arraySort, declared, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import { elementSort, isArray, isCollection, isNullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
@@ -59,6 +59,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (array) {
       scalarOnly(false);
       if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
+      if (lowering.nullable) refuseAny(d, checker);
       scope.set(name, array.sort);
       return [{ loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
     }

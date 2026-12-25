@@ -77,6 +77,7 @@ import {
 import {
   arraySort,
   checkClaims,
+  knownSort,
   nilOf,
   numericDefaults,
   parameterSort,
@@ -147,7 +148,18 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed): Typed 
   if (value.sort === 'unknown') return known(lowering, node, value);
   if (!isNullable(value.sort)) return value;
   const { base, ...nil } = sortParts(value.sort);
-  const type = nilOf(lowering.checker.getTypeAtLocation(node));
+  const found = lowering.checker.getTypeAtLocation(node);
+  // Only null or undefined is left, which has to be proved like any other claim.
+  if (base && !isGeneric(base) && !sortParts(knownSort(found) ?? base).base)
+    return {
+      sort: value.sort,
+      expr: convert(
+        known(lowering, node, { sort: 'unknown', expr: convert(value, 'unknown', node) }),
+        value.sort,
+        node,
+      ),
+    };
+  const type = nilOf(found);
   const admits = { null: nil.null && type.null, undefined: nil.undefined && type.undefined };
   return base ? narrowTo(value, nullable(base, admits)) : value;
 }
@@ -450,7 +462,8 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
       checker.getTypeAtLocation(part).flags & ts.TypeFlags.StringLike
     )
       return [...parts(part.left), ...parts(part.right)];
-    const { sort, expr } = lowering.expression(part, scope, executable);
+    // A message can name a value that TypeScript has ruled out, as in the last branch over a union.
+    const { sort, expr } = expression(lowering, part, scope, executable, {});
     // Its toString method can throw or do anything else.
     if (isGeneric(sortParts(sort).base)) fail(part, opaque('Conversion to string', sort));
     if (sort === 'unknown') fail(part, untested('Conversion to string'));

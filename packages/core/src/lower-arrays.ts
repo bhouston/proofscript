@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { arraySort, declared, nullableElements, primitive } from './declared-sorts.js';
+import { arraySort, declared, nullableElements, primitive, refuseAny } from './declared-sorts.js';
 import { instantiateSort } from './generics.js';
 import { arrayOf, elementSort, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import { unsupportedMethod } from './array-reads.js';
@@ -32,7 +32,10 @@ function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
   const { base } = sortParts(sort);
   if (!base) fail(node, 'Declare the type of an array whose first element is null or undefined');
   if (base === 'boolean' || base === 'string' || sort === 'object' || sort === 'unknown')
-    return fail(node, 'Array elements must be bigint or numeric');
+    return fail(
+      node,
+      `Array elements must be bigint or numeric${sort === 'unknown' ? ', but this value has the type unknown or any' : ''}`,
+    );
   if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
   return arrayOf(sort);
 }
@@ -432,6 +435,7 @@ export function arrayValue(
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
   } else return;
+  if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker);
   if (target && result.sort !== target) fail(original, `Expected readonly ${target}, got ${result.sort}`);
   return result;
 }
@@ -451,6 +455,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const sort =
     (annotation && arraySort(annotation, checker, policy, 'local')) ??
     (values[0] ? newArrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
+  if (annotation) refuseAny(d, checker);
   if (!sort) return fail(d, 'Annotate the element type of a mutable array local, for example number[]');
   const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
   scope.set(name, sort);
