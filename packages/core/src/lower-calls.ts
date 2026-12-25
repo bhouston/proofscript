@@ -291,7 +291,8 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const args = inputs.flatMap((input, i): Expr[] => {
     const arg = node.arguments[offset + i];
     const shape = target.fn.records?.find((r) => r.name === input);
-    if (shape) return recordArgument(lowering, arg!, shape.sort as Shape, scope, mode);
+    if (shape)
+      return recordArgument(lowering, arg!, shape.sort as Shape, scope, mode, target.trusted && target.fn.name);
     // Defaults are closed scalars, so a record input is never omitted.
     const sort = target.fn.params.find((p) => p.name === input)!.sort;
     if (target.trusted && optional[i]) {

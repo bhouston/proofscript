@@ -514,8 +514,10 @@ class Values {
   private record(members: ts.NodeArray<ts.TypeElement>, source: ts.SourceFile) {
     const object: Record<string, unknown> = {};
     for (const m of members) {
-      if (!ts.isPropertySignature(m) || !m.type || m.questionToken) throw new Skip('record member ' + m.getText());
-      object[m.name.getText()] = this.make(m.type, source);
+      if (!ts.isPropertySignature(m) || !m.type) throw new Skip('record member ' + m.getText());
+      const missing = m.questionToken && this.next() < 0.5;
+      if (!missing) object[m.name.getText()] = this.make(m.type, source);
+      else if (this.next() < 0.5) object[m.name.getText()] = undefined;
     }
     return object;
   }
@@ -562,6 +564,8 @@ class Values {
     if (ts.isUnionTypeNode(type)) return type.types.some((t) => this.valid(value, t, source));
     if (ts.isArrayTypeNode(type))
       return Array.isArray(value) && Array.from(value).every((v) => this.valid(v, type.elementType, source));
+    if (type.kind === ts.SyntaxKind.UndefinedKeyword) return value === undefined;
+    if (ts.isLiteralTypeNode(type) && type.literal.kind === ts.SyntaxKind.NullKeyword) return value === null;
     if (type.kind === ts.SyntaxKind.NumberKeyword)
       return this.integral ? Number.isSafeInteger(value) : typeof value === 'number';
     if (type.kind === ts.SyntaxKind.BooleanKeyword) return typeof value === 'boolean';

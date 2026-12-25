@@ -1,8 +1,9 @@
 import ts from 'typescript';
-import { refuseNil } from './declared-sorts.js';
-import type { Expr, Field, Shape, Sort } from './ir.js';
+import { nilIn, scalarAnnotation } from './declared-sorts.js';
+import { isNullable, nullable, sortParts } from './ir.js';
+import type { Expr, Field, Location, Nullable, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
-import { dateHint } from './unsupported.js';
+import { dateHint, location } from './unsupported.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
@@ -11,6 +12,27 @@ type Fail = (node: ts.Node, reason: string) => never;
 // for a parameter field and an obligation for a result field.
 function refined(type: string | undefined) {
   return type && numericRefinement(type, '', { file: '', line: 0, column: 0 }, false) ? { refinement: type } : {};
+}
+
+const hasType = (prop: ts.PropertySignature): prop is ts.PropertySignature & { type: ts.TypeNode } => !!prop.type;
+
+/**
+ * The type of the value in a field, and the null and undefined that a read can give instead. An optional field that is
+ * absent reads as undefined, like one that holds undefined.
+ */
+function fieldType(prop: ts.PropertySignature & { type: ts.TypeNode }, checker: ts.TypeChecker, fail: Fail) {
+  const optional = !!prop.questionToken;
+  // Such a read would find the member of the prototype instead.
+  if (optional && prop.name.getText() in Object.prototype)
+    fail(prop, `Every object has a member ${prop.name.getText()}, so this field cannot be optional`);
+  const nil = nilIn(prop.type, checker);
+  const missing = nil.null || nil.undefined;
+  return {
+    value: missing || optional ? scalarAnnotation(prop.type)! : prop.type,
+    admit: (sort: Sort) => nullable(sort, { ...nil, undefined: nil.undefined || optional }),
+    only: missing || optional,
+    ...(optional && { optional: true as const }),
+  };
 }
 
 // Inline records have no aliases, index signatures, getters or inherited fields.
@@ -37,10 +59,9 @@ export function recordFields(
         !ts.isIdentifier(prop.name) ||
         prop.name.text === '__proto__' ||
         !prop.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) ||
-        prop.questionToken ||
-        !prop.type
+        !hasType(prop)
       )
-        return fail(prop, 'Expected a required readonly data field');
+        return fail(prop, 'Expected a readonly data field');
       const name = prop.name.text;
       if (tagged && name === 'ok') {
         const literal = ts.isLiteralTypeNode(prop.type) && prop.type.literal.kind;
@@ -50,17 +71,24 @@ export function recordFields(
         tags.add(tag);
         continue;
       }
-      const numericType = numericAnnotationName(prop.type, checker);
+      const { value, admit, optional } = fieldType(prop, checker, fail);
+      const numericType = numericAnnotationName(value, checker);
       const sort =
-        prop.type.kind === ts.SyntaxKind.BigIntKeyword
+        value.kind === ts.SyntaxKind.BigIntKeyword
           ? 'bigint'
-          : prop.type.kind === ts.SyntaxKind.NumberKeyword
+          : value.kind === ts.SyntaxKind.NumberKeyword
             ? numeric
-            : prop.type.kind === ts.SyntaxKind.BooleanKeyword
+            : value.kind === ts.SyntaxKind.BooleanKeyword
               ? 'boolean'
               : (numericSort(numericType) ?? fail(prop, 'Expected a scalar field type'));
       if (fields.some((f) => f.name === name)) fail(prop, 'Duplicate record field');
-      fields.push({ name, sort, ...refined(numericType), ...(tagged && { payload: true }) });
+      fields.push({
+        name,
+        sort: admit(sort),
+        ...refined(numericType),
+        ...(optional && { optional }),
+        ...(tagged && { payload: true }),
+      });
     }
     if (tagged && (tag === undefined || (!tag && arm.members.length !== 1)))
       fail(arm, 'Expected a success record and a bare false ok tag');
@@ -68,6 +96,12 @@ export function recordFields(
   if (!fields.length || (tagged && tags.size !== 2)) fail(type, 'Invalid record result');
   if (tagged) fields.unshift({ name: 'ok', sort: 'boolean' });
   return fields;
+}
+
+/** A field of this sort without a value. */
+function missing(sort: Nullable, loc: Location): Expr {
+  const value = sortParts(sort).undefined ? undefined : null;
+  return { kind: 'convert', target: sort, operand: { kind: 'literal', value, loc }, loc };
 }
 
 export function recordValues(
@@ -95,12 +129,13 @@ export function recordValues(
   const ok = tag?.kind === ts.SyntaxKind.TrueKeyword;
   if (fields.some((f) => f.payload) && !ok && tag?.kind !== ts.SyntaxKind.FalseKeyword)
     fail(node, 'Return an explicit ok tag');
-  return fields.map(({ name, sort, payload }) => {
+  return fields.map(({ name, sort, payload, optional }) => {
     const value = props.get(name);
     if (payload && !ok) {
       if (value) fail(value, 'No payload on failure');
       // Padding for merging paths. A separate obligation guards every read.
       // Zero lies in every refined numeric type.
+      if (isNullable(sort)) return missing(sort, expected(tag!, 'boolean').loc);
       return {
         kind: 'literal',
         loc: expected(tag!, 'boolean').loc,
@@ -108,13 +143,13 @@ export function recordValues(
         floating: sort === 'float64' || sort === 'float32',
       };
     }
-    if (!value) return fail(node, 'Missing field ' + name);
+    if (!value) return optional ? missing(sort as Nullable, location(node)) : fail(node, 'Missing field ' + name);
     return expected(value, sort);
   });
 }
 
 // Fields of a record parameter type: an inline type literal, or a named
-// interface, type alias or JSDoc typedef of one. Every field must be a required
+// interface, type alias or JSDoc typedef of one. Every field must be a
 // readonly data property. Callers supply only own data properties, as checked
 // exports enforce, so each read is a stable value.
 function members(type: ts.TypeNode, checker: ts.TypeChecker, fail: Fail): ts.NodeArray<ts.TypeElement> | undefined {
@@ -189,13 +224,12 @@ function fieldsOf(
     if (!ts.isPropertySignature(prop)) fail(prop, 'Expected a data field, not a method or signature');
     if (!ts.isIdentifier(prop.name) || prop.name.text === '__proto__')
       fail(prop, 'Expected a plain field name other than __proto__');
-    if (prop.questionToken) fail(prop, 'Optional record fields are unsupported');
-    if (!prop.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) || !prop.type)
-      fail(prop, 'Expected a required readonly data field');
+    if (!prop.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) || !hasType(prop))
+      fail(prop, 'Expected a readonly data field');
     const name = prop.name.text;
-    const kind = prop.type.kind;
-    refuseNil(prop.type, checker, 'Record fields');
-    const numericType = numericAnnotationName(prop.type, checker);
+    const { value, admit, only, optional } = fieldType(prop, checker, fail);
+    const { kind } = value;
+    const numericType = numericAnnotationName(value, checker);
     const sort =
       kind === ts.SyntaxKind.BigIntKeyword
         ? 'bigint'
@@ -206,12 +240,19 @@ function fieldsOf(
             : kind === ts.SyntaxKind.StringKeyword
               ? 'string'
               : (numericSort(numericType) ??
-                recordShape(prop.type, checker, numeric, fail, [...open, list]) ??
+                recordShape(value, checker, numeric, fail, [...open, list]) ??
                 fail(
                   prop.type,
                   'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested readonly record',
                 ));
-    shape.push({ name, sort, ...refined(numericType) });
+    if (typeof sort !== 'string' && only)
+      fail(prop, 'A nested record cannot be optional, null or undefined. Only a field with a scalar can');
+    shape.push({
+      name,
+      sort: typeof sort === 'string' ? admit(sort) : sort,
+      ...refined(numericType),
+      ...(optional && { optional }),
+    });
   }
   return shape;
 }

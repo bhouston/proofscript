@@ -1,8 +1,9 @@
 import type { Arith, Bool, Context, FP, Seq, SMTArray } from 'z3-solver';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
-import { collectionParts, type CollectionSort, type Sort } from './ir.js';
-import { bool, minusZero, safe, type Term } from './terms.js';
+import { freshNils, readNils, writeNils, type Nils } from './arrays.js';
+import { collectionParts, isNullable, sortParts, type CollectionSort, type Sort } from './ir.js';
+import { bool, lifted, minusZero, safe, type AnyTerm, type Term } from './terms.js';
 
 // A Map or Set: which normalized keys are present, their values and the size.
 export type Coll = {
@@ -12,6 +13,7 @@ export type Coll = {
   present: SMTArray;
   values?: SMTArray;
   signs?: SMTArray;
+  nils?: Nils;
 };
 
 function smtSort(ctx: Context, sort: Sort) {
@@ -32,7 +34,8 @@ export function freshCollection(
   name: string,
   bound: string,
 ): { coll: Coll; facts: Bool } {
-  const { key, value } = collectionParts(type);
+  const { key, value: content } = collectionParts(type);
+  const value = content && sortParts(content).base;
   const domain = smtSort(ctx, key);
   const size = ctx.Int.const('size' + name);
   // oxlint-disable-next-line unicorn/no-array-sort
@@ -40,7 +43,8 @@ export function freshCollection(
   const present = ctx.Array.const('present' + name, domain, boolean);
   const values = value && ctx.Array.const('values' + name, domain, smtSort(ctx, value));
   const signs = value === 'number' ? ctx.Array.const('zeros' + name, domain, boolean) : undefined;
-  const coll: Coll = { sort: 'collection', z: size, type, present, values, signs };
+  const nils = content && freshNils(ctx, content, name, domain);
+  const coll: Coll = { sort: 'collection', z: size, type, present, values, signs, nils };
   const k = ctx.Const(bound, domain);
   let facts = size
     .ge(0)
@@ -60,8 +64,13 @@ export function keyOf(ctx: Context, value: Term) {
   return ctx.If(value.z.isZero(), ctx.Float.val(0, ctx.Float.sort64()), value.z);
 }
 
-export function valueAt(ctx: Context, coll: Coll, key: unknown): Term {
-  const value = collectionParts(coll.type).value!;
+export function valueAt(ctx: Context, coll: Coll, key: unknown): AnyTerm {
+  const sort = collectionParts(coll.type).value!;
+  const value = plainValue(ctx, coll, sortParts(sort).base!, key);
+  return isNullable(sort) ? readNils(ctx, coll.nils!, sort, key as Arith, value) : value;
+}
+
+function plainValue(ctx: Context, coll: Coll, value: Sort, key: unknown): Term {
   const raw = coll.values!.select(key as Arith);
   if (value === 'number') {
     const z = ctx.If(safe(raw as Arith), raw as Arith, ctx.Int.val(0));
@@ -102,7 +111,7 @@ export function inserted(
   ctx: Context,
   coll: Coll,
   key: unknown,
-  value: Term | undefined,
+  stored: AnyTerm | undefined,
   assume: (fact: Bool) => void,
 ): Coll {
   const had = has(coll, key);
@@ -110,9 +119,11 @@ export function inserted(
   // No engine holds 2^53 entries; this bounds the size as it grows.
   assume(z.le(Number.MAX_SAFE_INTEGER));
   const next: Coll = { ...coll, z, present: coll.present.store(key as Arith, ctx.Bool.val(true)) };
-  if (!value) return next;
+  if (!stored) return next;
+  const value = lifted(ctx, stored).value!;
   return {
     ...next,
+    nils: writeNils(coll.nils, key as Arith, stored),
     values: coll.values!.store(key as Arith, value.z as Arith),
     signs: coll.signs?.store(key as Arith, minusZero(value as IntegerTerm)),
   };

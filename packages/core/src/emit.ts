@@ -107,7 +107,7 @@ function document(
     fields(node).forEach((field, k) => {
       const lines = comments(field).flatMap((doc) => docLines(doc, new Map()));
       const type = docs.typeText(field.type!, false);
-      if (/^(?:int|float32|float64)$/.test(type)) lines.push(`@type {${type}}`);
+      if (/^[\w |()]+$/.test(type) && /\b(?:int|float32|float64)\b/.test(type)) lines.push(`@type {${type}}`);
       add(targets[k]!, comment(lines));
     });
   });

@@ -171,9 +171,6 @@ test('evaluates both operands and keeps numeric refinements', async () => {
 const optional = 'Only a bigint, number, boolean or string parameter can be optional';
 const first = 'Compare it with null or undefined first';
 test.each([
-  ['x: { readonly a: number | null }', 'number', 'return 0;', 'Record fields cannot be null'],
-  ['x: readonly (number | undefined)[]', 'number', 'return 0;', 'Array elements cannot be undefined'],
-  ['x: ReadonlyMap<string, number | null>', 'number', 'return 0;', 'keys and values cannot be null'],
   ['x: { readonly a: number } | null', 'number', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
   ['x: number[] | undefined', 'number', 'return 0;', 'string beside undefined, found an array'],
   ['x?: { readonly a: number }', 'number', 'return 0;', optional],

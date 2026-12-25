@@ -96,7 +96,7 @@ export function checkArrayReads(
         return;
       fail(
         node,
-        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, declare it as readonly ${element.getText()}[]`,
+        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, declare it as readonly ${ts.isUnionTypeNode(element) ? `(${element.getText()})` : element.getText()}[]`,
       );
     };
     visit(declaration.body!);

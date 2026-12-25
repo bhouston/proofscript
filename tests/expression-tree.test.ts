@@ -63,7 +63,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   reduce: { name: 'xs', acc: 's', element: 'x', position: 'i', init: a, body: b, invariants: [c], upper: a },
   store: { name: 'xs', index: a, value: b },
   has: { name: 'm', key: a },
-  get: { name: 'm', key: a, fallback: b },
+  get: { name: 'm', key: a, fallback: b, optional: true },
   update: { name: 'm', method: 'set', key: a, value: b },
   null: {},
   new: {},

@@ -303,8 +303,8 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
   const cases: [string, string][] = [
     ['export function f(m: Map<string, int>): int { return m.size; }', 'Declare Map and Set parameters as ReadonlyMap'],
     [
-      'export function f(m: ReadonlyMap<string, int>, k: string): int { const v = m.get(k); return 0; }',
-      'can be undefined',
+      'export function f(m: ReadonlyMap<string, int>, k: string): int { return m.get(k); }',
+      "Type 'undefined' is not assignable to type 'number'",
     ],
     [
       'export function f(m: ReadonlyMap<string, int>): int { let t = 0; for (const x of m) { t = t + 1; } return t; }',

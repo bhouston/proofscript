@@ -528,7 +528,7 @@ function lowerWith(
     const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
     const { declaration, checker, file } = code ?? withContract(sources, method);
     const defaults = numericDefaults(declaration, checker, !integers, mixed);
-    const policy = integers ? { ...defaults, defaultSort: plainSort } : defaults;
+    const policy = { ...defaults, ...(integers && { defaultSort: plainSort }), method: true };
     const views = viewPaths(
       declaration.body!,
       checker,

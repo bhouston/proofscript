@@ -1,6 +1,6 @@
 import ts from 'typescript';
-import { nullable, sortParts } from './ir.js';
-import type { ArraySort, CollectionSort, Param, Sort } from './ir.js';
+import { arrayOf, nullable, sortParts } from './ir.js';
+import type { ArraySort, CollectionSort, Nullable, Param, Scalar, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { numericSort } from './numeric-refinement.js';
@@ -20,12 +20,16 @@ export function nilOf(type: ts.Type) {
   return { null: has(ts.TypeFlags.Null), undefined: has(ts.TypeFlags.Undefined) };
 }
 
-/** Reject a field or an element that can be null or undefined. */
-export function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: string) {
+/** Which of null and undefined the type of a field or an element names beside a value. */
+export function nilIn(type: ts.TypeNode, checker: ts.TypeChecker) {
   const given = checker.getTypeFromTypeNode(type);
-  const nil = nilOf(given);
-  if (given.isUnion() && (nil.null || nil.undefined))
-    fail(type, `${what} cannot be ${nil.null ? 'null' : 'undefined'}`);
+  return given.isUnion() ? nilOf(given) : { null: false, undefined: false };
+}
+
+/** Reject a type that can be null or undefined. */
+function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: string) {
+  const nil = nilIn(type, checker);
+  if (nil.null || nil.undefined) fail(type, `${what} cannot be ${nil.null ? 'null' : 'undefined'}`);
 }
 
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
@@ -76,6 +80,8 @@ export interface Policy {
   mixed: boolean;
   floating: boolean;
   defaultSort: Numeric;
+  /** Set for a method, where no element, key or value can be null or undefined. */
+  method?: boolean;
 }
 
 function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker): Numeric | undefined {
@@ -225,15 +231,23 @@ export function arraySort(
         : undefined);
   const element = array && arrayElement(array, checker);
   if (element) {
-    refuseNil(element, checker, 'Array elements');
-    if (element.kind === ts.SyntaxKind.BigIntKeyword) return 'bigint[]';
-    if (plain !== 'local' && element.kind === ts.SyntaxKind.StringKeyword) return 'string[]';
-    if (plain !== 'local' && element.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean[]';
-    if (element.kind === ts.SyntaxKind.NumberKeyword || annotationSort(element, checker)) {
-      const sort = declared('number', element, checker, policy);
-      if (sort === 'float32') return 'float32[]';
-      return sort === 'number' ? 'number[]' : 'float64[]';
-    }
+    if (policy.method) refuseNil(element, checker, 'Array elements in a method');
+    const nil = nilIn(element, checker);
+    const missing = nil.null || nil.undefined;
+    const value = missing ? scalarAnnotation(element)! : element;
+    const of = (base: Scalar) => arrayOf(nullable(base, nil) as Scalar | Nullable);
+    if (value.kind === ts.SyntaxKind.BigIntKeyword) return of('bigint');
+    if (plain !== 'local' && value.kind === ts.SyntaxKind.StringKeyword) return of('string');
+    if (plain !== 'local' && value.kind === ts.SyntaxKind.BooleanKeyword) return of('boolean');
+    if (value.kind === ts.SyntaxKind.NumberKeyword || annotationSort(value, checker))
+      return of(declared('number', value, checker, policy) as Scalar);
+    if (missing)
+      fail(
+        element,
+        plain === 'local'
+          ? 'A local array that changes needs elements of a numeric or bigint type, which null or undefined can join'
+          : 'Array elements that can be null or undefined need the type directly, as in (number | null)[]',
+      );
   }
 }
 
@@ -254,18 +268,21 @@ export function collectionSort(
       name,
       `Annotate the ${map ? 'key and value types' : 'element type'}, for example ${map ? 'Map<string, number>' : 'Set<string>'}`,
     );
-  const [key, value] = args.map((a) => {
-    refuseNil(a, checker, 'Map and Set keys and values');
+  const [key, value] = args.map((a, i) => {
+    if (!i) refuseNil(a, checker, 'Map and Set keys');
+    else if (policy.method) refuseNil(a, checker, 'Map values in a method');
+    const type = checker.getTypeFromTypeNode(a);
+    const nil = nilIn(a, checker);
     let base: Sort;
     try {
-      base = primitive(checker.getTypeFromTypeNode(a), a);
+      base = primitive(checker.getNonNullableType(type), a);
     } catch {
       return fail(
         a,
         'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',
       );
     }
-    return declared(base, a, checker, policy);
+    return nullable(declared(base, scalarAnnotation(a), checker, policy), nil);
   });
   return { sort: map ? `Map<${key!},${value!}>` : `Set<${key!}>`, readonly: text.startsWith('Readonly') };
 }

@@ -198,18 +198,14 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
         record = true;
       }
     }
-    // A readonly array result such as `: readonly bigint[]`.
-    if (
-      !assertion &&
-      !loop &&
-      !record &&
-      resultType === ']' &&
-      tokens[i - 2]?.text === '[' &&
-      tokens[i - 4]?.text === 'readonly' &&
-      tokens[i - 5]?.text === ':'
-    ) {
-      resultType = input.slice(tokens[i - 4].start, tokens[i - 1].end);
-      record = true;
+    // A readonly array result such as `: readonly bigint[]` or `: readonly (bigint | null)[]`.
+    if (!assertion && !loop && !record && resultType === ']' && tokens[i - 2]?.text === '[') {
+      let start = i - 3;
+      if (tokens[start]?.text === ')') while (start > 0 && tokens[start]!.text !== '(') start--;
+      if (tokens[start - 1]?.text === 'readonly' && tokens[start - 2]?.text === ':') {
+        resultType = input.slice(tokens[start - 1]!.start, tokens[i - 1].end);
+        record = true;
+      }
     }
     // A scalar that can also be null or undefined, such as `: int | null`.
     if (!assertion && !loop && !record && tokens[i - 2]?.text === '|') {

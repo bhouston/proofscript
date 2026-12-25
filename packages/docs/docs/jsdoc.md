@@ -122,7 +122,7 @@ export function positives(xs) {
 }
 ```
 
-A `ReadonlyMap` or `ReadonlySet` parameter supports [the Map and Set subset](rts.md#use-map-and-set). Since JavaScript has no non-null assertion, read values with a fallback:
+A `ReadonlyMap` or `ReadonlySet` parameter supports [the Map and Set subset](rts.md#use-map-and-set). JavaScript has no non-null assertion, so compare the value of `get` with `undefined` or give a fallback:
 
 ```js
 /**

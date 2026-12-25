@@ -1,7 +1,18 @@
 import { dirname, relative, sep, isAbsolute } from 'node:path';
 import ts from 'typescript';
 import { mayThrow } from './engine.js';
-import { declaredName, isNullable, sortParts, type Diagnostic, type Expr, type Fn } from './ir.js';
+import {
+  declaredName,
+  elementSort,
+  isArray,
+  isNullable,
+  sortParts,
+  type ArraySort,
+  type Diagnostic,
+  type Expr,
+  type Fn,
+  type Param,
+} from './ir.js';
 
 // Substitute concrete literals so parameter names cannot shadow the test harness.
 function render(expr: Expr, bindings: Map<string, string>): string | undefined {
@@ -51,11 +62,11 @@ export function literal(sort: string, value: string): string | undefined {
     if (value === 'null' || value === 'undefined') return nil[value] ? value : undefined;
     return base && literal(base, value);
   }
-  if (sort.endsWith('[]')) {
+  if (isArray(sort as Param['sort'])) {
     // Counterexamples print short arrays in full, as `[1, 2]`.
     if (!value.startsWith('[') || !value.endsWith(']')) return;
     const inner = value.slice(1, -1);
-    const items = inner ? inner.split(', ').map((item) => literal(sort.slice(0, -2), item)) : [];
+    const items = inner ? inner.split(', ').map((item) => literal(elementSort(sort as ArraySort), item)) : [];
     return items.includes(undefined) ? undefined : '[' + items.join(', ') + ']';
   }
   if (sort === 'boolean') return /^(true|false)$/.test(value) ? value : undefined;

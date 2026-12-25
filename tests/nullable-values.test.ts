@@ -1,0 +1,599 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import ts from 'typescript';
+import { afterAll, expect, test } from 'vitest';
+import { loadProject } from '../packages/core/src/index.js';
+import { compile, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
+
+// null and undefined in array elements, Map values and record fields (#525).
+const dir = resolve(mkdtempSync('nullable-values-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+function fixture(text: string, extension = '.ts') {
+  const file = join(dir, `case${count++}${extension}`);
+  const imports = "import { assert, forall, invariant } from '@rattlescript/core';\n";
+  const types = "import type { float32, int, uint8 } from '@rattlescript/core';\n";
+  writeFileSync(file, extension === '.ts' ? imports + types + text : text);
+  return file;
+}
+async function check(text: string, options?: Options, extension?: string) {
+  const { verified, diagnostics } = await verify([fixture(text, extension)], options);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+async function verifies(text: string, options?: Options, extension?: string) {
+  const names = [...text.matchAll(/export function (\w+)/g)].map((m) => m[1]);
+  expect(await check(text, options, extension)).toEqual({ verified: names, messages: [] });
+}
+const load = (javascript: string) =>
+  import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
+
+test('verifies functions over arrays with null and undefined', () =>
+  verifies(`
+/** @ensures result === null || result === undefined || result === xs[0] */
+export function first(xs: readonly (int | null | undefined)[]): int | null | undefined { return xs.length > 0 ? xs[0] : undefined; }
+export function guarded(xs: readonly (int | null)[]): int { if (xs.length > 0 && xs[0] !== null) return xs[0] + 0; return 0; }
+/** @ensures result.length === xs.length
+ * @ensures forall(0, xs.length, (i) => result[i] === (xs[i] ?? 0)) */
+export function fill(xs: readonly (int | null)[]): readonly int[] { return xs.map((x) => x ?? 0); }
+/** @ensures forall(0, xs.length, (i) => (result[i] === null) === (xs[i] < 0)) */
+export function nullify(xs: readonly int[]): readonly (int | null)[] { return xs.map((x) => (x < 0 ? null : x)); }
+/** @ensures result === xs.some((x) => x === null) */
+export function hasNull(xs: readonly (number | null | undefined)[]): boolean { return xs.includes(null); }
+/** @ensures result === xs.some((x) => x !== x) */
+export function hasNaN(xs: readonly (number | null)[]): boolean { return xs.includes(NaN); }
+/** @ensures result === -1 */
+export function indexOfNaN(xs: readonly (number | null)[]): int { return xs.indexOf(NaN); }
+/** @ensures xs.every((x) => x === undefined) || result !== undefined */
+export function firstDefined(xs: readonly (int | undefined)[]): int | undefined { return xs.find((x) => x !== undefined); }
+/** @ensures forall(0, result.length, (i) => result[i] !== null) */
+export function withoutNull(xs: readonly (int | null)[]): readonly (int | null)[] { return xs.filter((x) => x !== null); }
+/** @ensures result.length === 4 && result[0] === null && result[1] === null && result[2] === n && result[3] === undefined */
+export function changes(n: int): readonly (int | null | undefined)[] {
+  const r: (int | null | undefined)[] = [1, null];
+  r.push(n, undefined);
+  r[0] = null;
+  return r;
+}
+/** @ensures result.length === xs.length + 2 && result[0] === null && result[result.length - 1] === 1
+ * @ensures forall(0, xs.length, (i) => result[i + 1] === xs[i]) */
+export function joined(xs: readonly (int | null)[]): readonly (int | null)[] { return [null, ...xs, 1]; }
+/** @ensures result.length === 0 || result[0] === xs[1] */
+export function rest(xs: readonly (string | null)[]): readonly (string | null)[] { return xs.slice(1); }
+export function byte(xs: readonly (uint8 | null)[]): uint8 | null { return xs.length > 0 ? xs[0] : null; }
+/** @ensures result >= 0 && result <= xs.length */
+export function present(xs: readonly (int | null)[]): int {
+  return xs.reduce((n: int, x, i) => { invariant(0 <= n && n <= i); return x === null ? n : n + 1; }, 0);
+}
+/** @ensures !result || xs.every((x) => x !== null) */
+export function full(xs: readonly (int | null)[]): boolean {
+  for (let i = 0; i < xs.length; i++) { invariant(i >= 0 && forall(0, i, (k) => xs[k] !== null)); if (xs[i] === null) return false; }
+  return true;
+}
+/** @ensures result === (xs.length > 0 && xs[0] === undefined) */
+export function literal(xs: readonly (bigint | null | undefined)[]): boolean {
+  const ys: (bigint | null | undefined)[] = [0n, null, undefined];
+  assert(ys[0] === 0n && ys[1] === null && ys[2] === undefined);
+  return xs.length > 0 && xs[0] === ys[2];
+}`));
+
+test('verifies functions over Map values and record fields with null and undefined', () =>
+  verifies(`
+/** @ensures result === (m.has(k) ? m.get(k) : undefined) */
+export function get(m: ReadonlyMap<string, int>, k: string): int | undefined { return m.get(k); }
+/** @ensures m.has(k) || result === undefined */
+export function getNullable(m: ReadonlyMap<string, int | null | undefined>, k: string): int | null | undefined { return m.get(k); }
+/** @ensures result === (m.get(k) ?? 7) */
+export function getOr(m: ReadonlyMap<string, int | null>, k: string): int { return m.get(k) ?? 7; }
+/** @ensures result === undefined */
+export function present(): int | undefined {
+  const m = new Map<string, int | undefined>();
+  m.set('a', undefined);
+  assert(m.has('a') && m.size === 1 && !m.has('b') && m.get('b') === undefined);
+  return m.get('a');
+}
+export function narrowed(m: ReadonlyMap<string, int>, k: string): int { const v = m.get(k); return v === undefined ? 0 : v; }
+/** @ensures m.has(k) || result === 6 */
+export function assigned(m: ReadonlyMap<string, int>, k: string): int { let v = m.get(k); if (v === undefined) v = 6; return v; }
+type P = { readonly a: int | null; readonly b?: uint8; readonly s?: string | null };
+/** @ensures result === (p.b ?? 1) */
+export function field(p: P): int { return p.b === undefined ? 1 : p.b; }
+/** @ensures result === 1 */
+export function absent(): int { return field({ a: null }); }
+/** @ensures result === 1 */
+export function explicit(): int { return field({ a: 3, b: undefined, s: null }); }
+/** @ensures result === 5 */
+export function given(): int { return field({ a: 3, b: 5, s: 'x' }); }
+export function length(p: P): int { return p.s == null ? 0 : p.s.length; }
+/** @ensures result.a === null || result.a === x
+ * @ensures x < 0 || result.b === undefined */
+export function make(x: int): { readonly a: int | null; readonly b?: uint8 } { if (x < 0) return { a: x, b: 3 }; return { a: null }; }
+/** @ensures result === 4 */
+export function use(): int { const r = make(3); return r.b === undefined ? 4 : 3; }
+/** @ensures x > 0 || !result.ok */
+export function tagged(x: int): { readonly ok: true; readonly v: int | null } | { readonly ok: false } {
+  if (x > 0) return { ok: true, v: null };
+  return { ok: false };
+}`));
+
+type Value = number | null | undefined;
+const lists: Value[][] = [
+  [],
+  [null],
+  [undefined],
+  [0],
+  [undefined, null, -0],
+  [NaN, null, 1, null],
+  [1, undefined, NaN, undefined],
+];
+const callbacks = ['x === null', 'x === undefined', 'x == null', 'x !== null', 'x === 0', 'i === 1', '(x ?? 5) > 0'];
+const values = ['null', 'undefined', 'NaN', '-0', '1'];
+const operations = [
+  'xs.length',
+  ...values.flatMap((v) => [`xs.includes(${v})`, `xs.indexOf(${v})`]),
+  ...callbacks.flatMap((c) => ['find', 'findIndex', 'some', 'every'].map((m) => `xs.${m}((x, i) => ${c})`)),
+];
+const shown = (value: unknown) => (Object.is(value, -0) ? '-0' : String(value));
+const same = (text: string, value: unknown) =>
+  typeof value === 'boolean' ? `(${text}) === ${value}` : `Object.is(${text}, ${shown(value)})`;
+const T = 'number | null | undefined';
+
+test('array operations have the results of JavaScript', async () => {
+  // A return type for each kind of result keeps the comparison exact.
+  const functions = lists.map((list, k) => {
+    const statements = operations.map((text, i) => {
+      const value: unknown = new Function('xs', `return ${text};`)(list);
+      const type = typeof value === 'boolean' ? 'boolean' : text.includes('.find(') ? T : 'int';
+      return `const r${i}: ${type} = ${text}; assert(${same(`r${i}`, value)});`;
+    });
+    const pins = list.map((x, i) => ` && Object.is(xs[${i}], ${shown(x)})`).join('');
+    return `/** @requires xs.length === ${list.length}${pins} */
+export function f${k}(xs: readonly (${T})[]): int { ${statements.join('\n')} return 0; }`;
+  });
+  await verifies(functions.join('\n'));
+}, 60_000);
+
+const arrays = [
+  'xs.slice(1)',
+  'xs.slice(-2, 9)',
+  '[...xs]',
+  '[null, ...xs, undefined, ...xs.slice(1)]',
+  'xs.map((x) => x ?? null)',
+  'xs.map((x, i) => (i === 1 ? undefined : x))',
+  'xs.filter((x) => x != null)',
+  'xs.filter((x) => x === undefined)',
+];
+test('new arrays have the elements of JavaScript', async () => {
+  const functions = lists.map((list, k) => {
+    const statements = arrays.map((text, i) => {
+      const result = new Function('xs', `return ${text};`)(list) as Value[];
+      const checks = [
+        `r${i}.length === ${result.length}`,
+        ...result.map((x, j) => `Object.is(r${i}[${j}], ${shown(x)})`),
+      ];
+      return `const r${i}: readonly (${T})[] = ${text}; assert(${checks.join(' && ')});`;
+    });
+    const pins = list.map((x, i) => ` && Object.is(xs[${i}], ${shown(x)})`).join('');
+    return `/** @requires xs.length === ${list.length}${pins} */
+export function f${k}(xs: readonly (${T})[]): int { ${statements.join('\n')} return 0; }`;
+  });
+  await verifies(functions.join('\n'));
+}, 60_000);
+
+const N = '(number | null | undefined)[]';
+const P = '{ readonly a: number | null; readonly b?: number }';
+// Each function breaks its contract for the arguments, in the checker and in Node.
+test.each<[what: string, params: string, returns: string, body: string, ensures: string, args: unknown[]]>([
+  [
+    'null for undefined',
+    `xs: readonly ${N}`,
+    T,
+    'return xs.find((x) => x === null);',
+    'result !== null || xs.length === 0',
+    [[null]],
+  ],
+  [
+    'a found undefined for no match',
+    `xs: readonly ${N}`,
+    'boolean',
+    'return xs.find((x) => x == null) === undefined;',
+    'result === !xs.some((x) => x == null)',
+    [[undefined]],
+  ],
+  [
+    'no undefined among the elements',
+    `xs: readonly ${N}`,
+    'boolean',
+    'return xs.includes(undefined);',
+    '!result',
+    [[undefined]],
+  ],
+  [
+    'null for an undefined that includes finds',
+    `xs: readonly ${N}`,
+    'boolean',
+    'return xs.includes(undefined);',
+    'result === xs.some((x) => x == null)',
+    [[null]],
+  ],
+  [
+    'indexOf that finds NaN',
+    `xs: readonly ${N}`,
+    'boolean',
+    'return xs.indexOf(NaN) >= 0;',
+    'result === xs.includes(NaN)',
+    [[NaN]],
+  ],
+  [
+    'every element',
+    'xs: readonly (number | null)[]',
+    'boolean',
+    'return xs.every((x) => x === null || x > 0);',
+    'result === xs.every((x) => x !== null && x > 0)',
+    [[null]],
+  ],
+  [
+    'an element for a fallback',
+    `xs: readonly ${N}`,
+    'number',
+    'return xs.length === 1 ? xs[0] ?? 4 : 4;',
+    'xs.length !== 1 || Object.is(result, xs[0])',
+    [[undefined]],
+  ],
+  [
+    'a slice of present values',
+    'xs: readonly (number | null)[]',
+    'readonly (number | null)[]',
+    'return xs.slice(1);',
+    'result.every((x) => x !== null)',
+    [[1, null]],
+  ],
+  [
+    'a spread of present values',
+    'xs: readonly (number | null)[]',
+    'readonly (number | null)[]',
+    'return [1, ...xs];',
+    'result.every((x) => x !== null)',
+    [[null]],
+  ],
+  [
+    'an absent key for an undefined value',
+    'm: ReadonlyMap<string, number | undefined>',
+    'boolean',
+    "return m.get('a') === undefined;",
+    "result === !m.has('a')",
+    [new Map([['a', undefined]])],
+  ],
+  [
+    'null for a missing key',
+    'm: ReadonlyMap<string, number | null>',
+    'boolean',
+    "return m.get('a') === null;",
+    "result || m.has('a')",
+    [new Map()],
+  ],
+  [
+    'a value for null',
+    'm: ReadonlyMap<string, number | null>',
+    'number',
+    "return m.get('a') ?? 7;",
+    "!m.has('a') || Object.is(result, m.get('a'))",
+    [new Map([['a', null]])],
+  ],
+  ['a default for null', `p: ${P}`, 'number', 'return p.a ?? 1;', 'Object.is(result, p.a)', [{ a: null }]],
+  [
+    'an absent field for null',
+    `p: { readonly b?: number | null }`,
+    'boolean',
+    'return p.b === undefined;',
+    'result === (p.b == null)',
+    [{ b: null }],
+  ],
+  ['a present field', `p: ${P}`, 'number | undefined', 'return p.b;', 'result !== undefined', [{ a: 1 }]],
+  ['a value in a result', 'x: number', P, 'return { a: null };', 'result.b !== undefined', [1]],
+])('does not prove %s', async (_, params, returns, body, ensures, args) => {
+  const report = await check(`/** @ensures ${ensures} */\nexport function f(${params}): ${returns} { ${body} }`);
+  expect(report).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  const name = params.split(':')[0]!;
+  const code = `const result = ((${name}) => { ${body} })(${name}); return ${ensures};`;
+  expect(new Function(name, code)(...args)).toBe(false);
+});
+
+test('proves what TypeScript assumes about a value', async () => {
+  // TypeScript keeps a check of xs[0] after a write to xs[i] and after a push. The value can be another one.
+  const { verified, messages } = await check(`
+export function stale(i: int): int {
+  const xs: (int | null)[] = [1, 2];
+  if (i < 0 || i > 1) return 0;
+  if (xs[0] !== null) { xs[i] = null; return xs[0]; }
+  return 0;
+}
+export function bang(xs: readonly (int | null)[]): int { return xs.length > 0 ? xs[0]! : 0; }
+export function getBang(m: ReadonlyMap<string, int | null>, k: string): int { return m.get(k)!; }
+export function missing(m: ReadonlyMap<string, int>, k: string): int { return m.get(k)!; }
+function isInt(x: int | null | undefined): x is int { return true; }
+export function claims(p: { readonly a?: int | null }): int { return isInt(p.a) ? p.a : 0; }
+export function found(xs: readonly (int | null)[]): int { return xs.find((x) => x !== null)!; }
+export function callback(xs: readonly (int | null)[]): readonly int[] { return xs.map((x) => x!); }
+export function bytes(xs: readonly (int | null)[]): readonly (uint8 | null)[] { return xs.map((x) => x); }
+export function bound(xs: readonly (int | null)[]): int | null { return xs[0]; }
+/** @ensures x === undefined || result === (x === null) */
+export function operand(x: bigint | null | undefined, y: bigint): boolean { return x === 1n / y; }`);
+  expect(verified).toEqual(['isInt']);
+  expect(messages).toEqual([
+    'The value can be null',
+    'The value can be null',
+    'The value can be null',
+    'Map key may be missing',
+    'p.a can be null',
+    'The value can be undefined',
+    'x can be null',
+    'Return type invariant failed: uint8[]',
+    'Array index out of bounds',
+    'Division by zero',
+  ]);
+});
+
+const first = 'Compare it with null or undefined first';
+test.each([
+  ['x: readonly (number | null)[] | null', 'return 0;', 'string beside null, found an array'],
+  ['x: { readonly a: number } | null', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
+  ['x: { readonly a?: { readonly b: number } }', 'return 0;', 'A nested record cannot be optional, null or undefined'],
+  ['x: { readonly a: { readonly b: number } | null }', 'return 0;', 'A nested record cannot be optional'],
+  ['x: { readonly a?: readonly number[] }', 'return 0;', 'Record fields must be'],
+  ['x: { readonly toString?: string }', 'return 0;', 'Every object has a member toString'],
+  ['x: { a?: number }', 'return 0;', 'Expected a readonly data field'],
+  ['x: ReadonlySet<string | null>', 'return 0;', 'Map and Set keys cannot be null'],
+  ['x: ReadonlyMap<string | undefined, number>', 'return 0;', 'Map and Set keys cannot be undefined'],
+  ['x: readonly (readonly number[] | null)[]', 'return 0;', 'need the type directly, as in (number | null)[]'],
+  ['x: readonly (number | null)[]', 'return x.length > 0 && x[0] ? 1 : 0;', first],
+  ['x: readonly (number | null)[]', 'return x.some((y) => !y) ? 1 : 0;', first],
+  ['x: { readonly s?: string }', 'return x.s?.length ?? 0;', 'Read record fields by name'],
+  ['x: readonly number[]', 'const y: readonly (number | null)[] = x; return y.length;', 'Expected readonly'],
+  ['x: int', 'const y = [null, x]; return y.length;', 'Declare the type of an array whose first element is null'],
+  ['x: string', 'const y: (string | null)[] = [x]; y.push(null); return 0;', 'numeric or bigint type'],
+])('rejects %s in %s', async (params, body, message) => {
+  const { verified, messages } = await check(`export function f(${params}): number { ${body} }`);
+  expect(verified).toEqual([]);
+  expect(messages[0]).toContain(message);
+});
+
+test.each([
+  ['readonly (number | null)[]', 'return x.length;', 'Expected a parameter with a supported JSDoc type'],
+  ['ReadonlyMap<string, number | undefined>', 'return x.size;', 'Expected a parameter with a supported JSDoc type'],
+  ['{ readonly a?: number }', 'return x.a ?? 0;', 'Expected a parameter with a supported JSDoc type'],
+  ['ReadonlyMap<string, number>', "return x.get('a') === undefined ? 1 : 0;", 'x.get(key) can be undefined'],
+  [
+    'number',
+    '\n/** @type {(number | null)[]} */\nconst xs = [x, null]; return xs.length;',
+    'Expected plain types of locals',
+  ],
+  [
+    'number',
+    '\n/** @type {Map<string, number | null>} */\nconst m = new Map(); return m.size;',
+    'Expected plain types of locals',
+  ],
+])('a method takes no missing value: %# %s', async (type, body, message) => {
+  const { verified, messages } = await check(
+    `export class A {
+/** @param {${type}} x
+ * @returns {number}
+ * @ensures result >= 0 */
+m(x) { ${body} } }`,
+    { isolated: true },
+    '.js',
+  );
+  expect(verified).toEqual([]);
+  expect(messages[0]).toContain(message);
+});
+
+test('a parameter object says the same with and without exactOptionalPropertyTypes', async () => {
+  const text = `import type { int } from '@rattlescript/core';
+type P = { readonly a?: int };
+/** @ensures result === (p.a === undefined) */
+export function f(p: P): boolean { return p.a === undefined; }
+/** @ensures result === false */
+export function wrong(p: P): boolean { return f(p); }
+/** @ensures result === true */
+export function absent(): boolean { return f({}); }`;
+  for (const exactOptionalPropertyTypes of [true, false]) {
+    const folder = join(dir, 'exact' + exactOptionalPropertyTypes);
+    mkdirSync(folder);
+    const compilerOptions = {
+      target: 'es2022',
+      module: 'nodenext',
+      strict: true,
+      types: [],
+      exactOptionalPropertyTypes,
+    };
+    writeFileSync(join(folder, 'tsconfig.json'), JSON.stringify({ compilerOptions }));
+    writeFileSync(join(folder, 'a.ts'), text);
+    const project = loadProject([join(folder, 'a.ts')]);
+    const report = await verify(project.files, project);
+    expect(report.verified).toEqual(['f', 'absent']);
+    expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+  }
+});
+
+test('an argument keeps what the type of its value says', async () => {
+  const { verified, messages } = await check(`
+type Wide = { readonly a: number; readonly b?: number | null };
+/** @ensures result === (p.b === undefined) */
+export function wide(p: Wide): boolean { return p.b === undefined; }
+/** @ensures result === false */
+export function widens(p: { readonly a: number; readonly b: number }): boolean { return wide(p); }
+export function hidden(p: { readonly a: number }): boolean { return wide(p); }
+export function refined(p: { readonly u?: uint8 }): boolean { return p.u === undefined || p.u <= 255; }
+export function breaks(x: int): boolean { return refined({ u: x }); }`);
+  expect(verified).toEqual(['wide', 'widens', 'refined']);
+  expect(messages).toEqual([
+    'The type of the argument does not say what its field b holds',
+    'Precondition failed calling refined',
+  ]);
+});
+
+test('a package function takes no undefined field, which can stand for a default', async () => {
+  const folder = join(dir, 'package');
+  mkdirSync(join(folder, 'node_modules/acme'), { recursive: true });
+  writeFileSync(join(folder, 'package.json'), '{"name":"shop","type":"module"}');
+  writeFileSync(
+    join(folder, 'node_modules/acme/package.json'),
+    '{"name":"acme","version":"1.0.0","type":"module","types":"./index.d.ts"}',
+  );
+  writeFileSync(
+    join(folder, 'node_modules/acme/index.d.ts'),
+    `/** @ensures p.size === undefined || result === p.size */
+export declare function pad(p: { readonly size?: bigint; readonly fill?: bigint | null }): bigint;`,
+  );
+  const run = async (body: string, ensures: string) => {
+    const file = join(folder, 'main.ts');
+    writeFileSync(
+      file,
+      `import { pad } from 'acme';\n/** @ensures ${ensures} */\nexport function f(x: bigint, y?: bigint): bigint { ${body} }`,
+    );
+    const { verified, diagnostics } = await verify([file]);
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  const refused = 'does not show whether size has a default. Pass a value that is not undefined';
+  expect(await run('return pad({ size: x, fill: null });', 'result === x')).toEqual({ verified: ['f'], messages: [] });
+  expect(await run('return pad({ size: x, fill: null });', 'result > x')).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  for (const body of ['return pad({ fill: null });', 'return pad({ size: y, fill: null });']) {
+    const { verified, messages } = await run(body, 'true');
+    expect(verified).toEqual([]);
+    expect(messages[0]).toContain(refused);
+  }
+});
+
+const tags = (params: string, returns: string, ensures: string) =>
+  `/**\n${params} * @returns {${returns}}\n * @ensures ${ensures}\n */\n`;
+const javascript = (right: boolean) =>
+  tags(
+    ' * @param {readonly (int | null)[]} xs\n',
+    'int | null | undefined',
+    right ? 'result !== null' : 'result != null',
+  ) +
+  'export function a(xs) { return xs.find((x) => x !== null); }\n' +
+  tags(' * @param {ReadonlyMap<string, int>} m\n', 'boolean', right ? "result === !m.has('k')" : '!result') +
+  "export function b(m) { return m.get('k') === undefined; }\n" +
+  tags(' * @param {{ readonly v?: int | null }} p\n', 'int', right ? 'result === (p.v ?? 2)' : 'result === p.v') +
+  'export function c(p) { return p.v ?? 2; }\n';
+test.each<Options>([{}, { isolated: true }, { numericMode: 'safe-integer' }, { inlineCalls: true }])(
+  'checks JSDoc types with %o',
+  async (options) => {
+    expect(await check(javascript(true), options, '.js')).toEqual({ verified: ['a', 'b', 'c'], messages: [] });
+    const { verified, messages } = await check(javascript(false), options, '.js');
+    expect(verified).toEqual([]);
+    expect(messages).toEqual(Array(3).fill('Postcondition failed'));
+  },
+);
+
+const native = `type P = { readonly a: int | null; readonly b?: int };
+export function field(p: P): int | null
+  requires p.b === undefined || p.b > 0;
+  ensures result === (p.b ?? p.a);
+{ return p.b ?? p.a; }
+export function element(xs: readonly (int | null)[], i: int): int | null
+  requires 0 <= i && i < xs.length && xs.includes(null);
+  ensures result === xs[i];
+{ return xs[i]; }
+export function copy(xs: readonly (int | null)[]): readonly (int | null)[]
+  ensures result.length === xs.length && forall(0, xs.length, (i) => result[i] === xs[i]);
+{ return [...xs]; }`;
+const map = `export function value(m: ReadonlyMap<string, int | undefined>): int | undefined
+  requires m.has('k');
+  ensures result === m.get('k');
+{ return m.get('k'); }`;
+test('checked exports accept what the type admits', async () => {
+  const { outputs, diagnostics } = await compile([fixture(native, '.rts')], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { field, element } = await load(outputs[0]!.javascript);
+  expect(field({ a: null })).toBe(null);
+  expect(field({ a: 4, b: undefined })).toBe(4);
+  expect(field({ a: null, b: 2 })).toBe(2);
+  expect(() => field({ a: 1, b: 0 })).toThrow('precondition failed');
+  const inherited = Object.assign(Object.create({ b: 2 }), { a: 1 });
+  const getter = {
+    a: 1,
+    get b() {
+      throw new Error('should not read');
+    },
+  };
+  for (const p of [{}, { a: undefined }, { a: 1, b: null }, { a: 1, b: 0.5 }, { a: '1' }, inherited, getter, null])
+    expect(() => field(p)).toThrow('invalid argument p');
+  expect(element([1, null], 1)).toBe(null);
+  expect(() => element([1], 0)).toThrow('precondition failed');
+  const hole = [null, 2, 1];
+  delete hole[1];
+  for (const xs of [[null, undefined], hole, [null, 0.5]]) expect(() => element(xs, 0)).toThrow('invalid argument xs');
+});
+
+test('built JavaScript and declarations keep the contract', async () => {
+  const { outputs, diagnostics } = await compile([fixture(native + '\n' + map, '.rts')], {});
+  expect(diagnostics).toEqual([]);
+  const { javascript: code, declarations } = outputs[0]!;
+  await verifies(code, {}, '.js');
+  const wrong = code.replace('return p.b ?? p.a', 'return p.a').replace("return m.get('k')", 'return undefined');
+  expect(await check(wrong, {}, '.js')).toEqual({
+    verified: ['element', 'copy'],
+    messages: ['Postcondition failed', 'Postcondition failed'],
+  });
+  // TypeScript accepts the declarations.
+  const file = join(dir, 'built.d.ts');
+  writeFileSync(file, declarations);
+  const program = ts.createProgram([file], {
+    strict: true,
+    target: ts.ScriptTarget.ES2022,
+    types: [],
+    skipLibCheck: false,
+  });
+  expect(program.getSemanticDiagnostics(program.getSourceFile(file)).map((d) => d.messageText)).toEqual([]);
+});
+
+test('a package with built declarations keeps the types of its fields', async () => {
+  const { outputs } = await compile([fixture(native, '.rts')], {});
+  const folder = join(dir, 'built');
+  mkdirSync(join(folder, 'node_modules/acme'), { recursive: true });
+  writeFileSync(join(folder, 'package.json'), '{"name":"shop","type":"module"}');
+  writeFileSync(
+    join(folder, 'node_modules/acme/package.json'),
+    '{"name":"acme","version":"1.0.0","type":"module","types":"./index.d.ts"}',
+  );
+  writeFileSync(join(folder, 'node_modules/acme/index.d.ts'), outputs[0]!.declarations);
+  const file = join(folder, 'main.ts');
+  writeFileSync(
+    file,
+    `import type { int } from '@rattlescript/core';
+import { copy, field } from 'acme';
+/** @ensures result === 3 */
+export function present(x: int | null): int | null { return field({ a: x, b: 3 }); }
+/** @ensures result === x */
+export function wrong(x: int | null): int | null { return field({ a: x, b: 3 }); }
+export function fraction(x: number): int | null { return field({ a: x, b: 3 }); }
+/** @ensures result === xs.length */
+export function length(xs: readonly (int | null)[]): int { const ys = copy(xs); return ys.length; }`,
+  );
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['present', 'length']);
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    'Postcondition failed',
+    'Conversion to int requires a safe integer',
+  ]);
+});
+
+test('generated tests pass missing values', async () => {
+  const file = fixture(
+    tags(' * @param {readonly (int | null)[]} xs\n', 'int', 'result === 0') +
+      'export function f(xs) { return xs.length > 0 && xs[0] === null ? 1 : 0; }',
+    '.js',
+  );
+  const output = join(dir, 'generated.test.mjs');
+  const { tests } = await verifyWithTests([file], output);
+  expect(tests).toContain('null');
+  writeFileSync(output, tests!);
+  const run = spawnSync(process.execPath, ['--test', output], { encoding: 'utf8' });
+  expect(run.status).toBe(1);
+  expect(run.stdout).toContain('AssertionError');
+});
