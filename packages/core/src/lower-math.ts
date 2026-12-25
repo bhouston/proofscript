@@ -3,7 +3,9 @@ import { trigArity } from './float64.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr } from './ir.js';
 import type { Scope } from './loop-inference.js';
+import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
+import { namedConstant } from './module-scope.js';
 import { binary as scalarBinary, common, opaque, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -39,6 +41,24 @@ export function numberConstant(lowering: Lowering, node: ts.PropertyAccessExpres
       },
     };
   }
+}
+
+/** A call of a constant that names a function of Math or Number, as in `const nativeMax = Math.max`. */
+export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker, constants, fn } = lowering;
+  let member = ts.isIdentifier(node.expression)
+    ? namedConstant(node.expression, checker, constants)?.initializer
+    : undefined;
+  while (member && ts.isParenthesizedExpression(member)) member = member.expression;
+  if (!member || !ts.isPropertyAccessExpression(member)) return;
+  // The name is one of the program, like that of a function.
+  if ((mode.inContract && !mode.loopTest) || fn.spec || fn.lemma) fail(node, 'Calls inside contracts are unsupported');
+  const known = mathCall(lowering, node, member.expression, member.name.text, scope, mode);
+  if (known) return known;
+  const call = external(lowering, node, scope, mode, member);
+  if (!call || call.spec.sort === 'void')
+    return fail(node, `Unsupported library method ${member.getText()}, which ${node.expression.getText()} names`);
+  return { sort: call.spec.sort, expr: call };
 }
 
 // A call of a Math, Number or Object function that the engine models. Returns undefined for any other call.

@@ -101,6 +101,7 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
+import { checkVars } from './var-scope.js';
 import ts from 'typescript';
 
 const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
@@ -579,6 +580,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
 
 export function lowerBody(signature: Signature, environment: Environment) {
   checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
+  checkVars(signature.declaration, environment.checker);
   const lowering = new Lowering(signature, environment, expression, statement);
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
