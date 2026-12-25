@@ -1,4 +1,5 @@
 import {
+  arrayName,
   isArray,
   isGeneric,
   isNullable,
@@ -52,7 +53,10 @@ function* candidates(fn: Fn): Generator<[string, Expr]> {
   for (const { name, sort: input } of fn.params) {
     if (input === fn.sort) yield [name, { kind: 'var', loc, name }];
     else if (input === sort) yield [name, convert({ kind: 'var', loc, name })];
-    if (sort === 'number' && isArray(input)) yield [name + '.length', convert({ kind: 'length', loc, name })];
+    // The arrays of an array of records have one length.
+    const first = fn.params.find((p) => arrayName(p.name) === arrayName(name))!.name === name;
+    if (sort === 'number' && isArray(input) && first)
+      yield [arrayName(name) + '.length', convert({ kind: 'length', loc, name })];
   }
 }
 

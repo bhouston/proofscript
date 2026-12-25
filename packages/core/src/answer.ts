@@ -6,7 +6,7 @@ import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import { showGeneric } from './generics.js';
 import type { Heap } from './heap.js';
-import { isCollection, sourceNames } from './ir.js';
+import { arrayName, elementName, isCollection, sourceNames } from './ir.js';
 import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt } from './ir.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { simplestModel, type Special } from './simplest-model.js';
@@ -97,6 +97,19 @@ function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
   // A term with a quantifier that the model does not decide.
   return text.startsWith('(') ? 'unknown' : text;
 }
+
+/** The fields of an object as text. A nested object has fields of its own. */
+type Fields = Map<string, string | Fields>;
+
+function setField(fields: Fields, [key, ...rest]: string[], value: string) {
+  if (!rest.length) return void fields.set(key!, value);
+  const inner = (fields.get(key!) as Fields | undefined) ?? new Map();
+  fields.set(key!, inner);
+  setField(inner, rest, value);
+}
+
+const showFields = (fields: Fields): string =>
+  `{ ${[...fields].map(([key, value]) => `${key}: ${typeof value === 'string' ? value : showFields(value)}`).join(', ')} }`;
 
 // Print at most this many array cells in a counterexample.
 const CELLS = 8;
@@ -454,17 +467,31 @@ export class Answering {
                   ? []
                   : [
                       [
-                        problem.arrays.has(name) ? name + '.length' : isCollection(sort) ? name + '.size' : name,
+                        problem.arrays.has(name)
+                          ? arrayName(name) + '.length'
+                          : isCollection(sort)
+                            ? name + '.size'
+                            : name,
                         display(this.ctx, model, args[i]!),
                       ],
                     ],
               ),
             );
+            const records = new Map<string, Fields[]>();
             for (const [array, name] of problem.inputs) {
               const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));
               const cell = (k: number) => display(this.ctx, model, array.read(this.ctx.Int.val(k)));
               if (length <= CELLS) {
-                counterexample[name] = '[' + Array.from({ length }, (_, k) => cell(k)).join(', ') + ']';
+                const cells = Array.from({ length }, (_, k) => cell(k));
+                const [root, path] = name.split('[].') as [string, string?];
+                // Each field of an array of records is an array of its own.
+                if (path && !records.has(root))
+                  records.set(
+                    root,
+                    cells.map((): Fields => new Map()),
+                  );
+                if (path) records.get(root)!.forEach((fields, k) => setField(fields, path.split('.'), cells[k]!));
+                counterexample[root] = '[' + (path ? records.get(root)!.map(showFields) : cells).join(', ') + ']';
                 continue;
               }
               // Long arrays list only the cells read on the failing path.
@@ -475,8 +502,8 @@ export class Answering {
                 if (Number.isInteger(k) && k >= 0 && k < length) cells.add(k);
               }
               for (const k of [...cells].toSorted((a, b) => a - b).slice(0, CELLS))
-                counterexample[name + '[' + k + ']'] = cell(k);
-              if (cells.size > CELLS) counterexample[name + '[…]'] = '…';
+                counterexample[elementName(name, String(k))] = cell(k);
+              if (cells.size > CELLS) counterexample[elementName(name, '…')] = '…';
             }
             for (const [key, value] of q.state ?? [])
               counterexample[sourceNames(key)] = display(this.ctx, model, value);
@@ -493,7 +520,8 @@ export class Answering {
             }
             // Inputs are concrete only when every array is a fully printed parameter.
             const partial = [...problem.arrays.values()].some(
-              (array) => !problem.inputs.has(array) || !Object.hasOwn(counterexample, problem.inputs.get(array)!),
+              (array) =>
+                !problem.inputs.has(array) || !Object.hasOwn(counterexample, arrayName(problem.inputs.get(array)!)),
             );
             const abstract = problem.hasFreshSymbols || partial || fn.params.some((p) => p.range);
             return { counterexample, ...(abstract ? { abstract: true } : {}) };
@@ -514,7 +542,7 @@ export class Answering {
             let left: number = resourceLimits.simplest;
             const deadline = performance.now() + Math.min(timeoutMs, simplerTimeoutMs);
             const arrays = [...problem.inputs];
-            const short = arrays.every(([, name]) => Object.hasOwn(shown.counterexample, name));
+            const short = arrays.every(([, name]) => Object.hasOwn(shown.counterexample, arrayName(name)));
             const long = (m: Model) => arrays.some(([array]) => !this.ctx.isTrue(m.eval(array.length.le(CELLS), true)));
             const irrelevant = await this.irrelevant(violation);
             const { model, special } = await simplestModel(

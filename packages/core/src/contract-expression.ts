@@ -32,7 +32,7 @@ const isLiteralText = (node: ts.Node) =>
 
 // A complete literal is inert text, unless it could end the comment or start
 // another tag. Blank the others, so that their contents are not read as syntax.
-// The braces of an object literal are a pair like any other. Those of a block stay.
+// The braces of an object literal or a pattern are a pair like any other. Those of a block stay.
 function blankLiterals(text: string): string {
   const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
   let output = text;
@@ -42,7 +42,7 @@ function blankLiterals(text: string): string {
   (function visit(node: ts.Node) {
     if (isLiteralText(node) && !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText()))
       replace(node, '0'.repeat(node.end - node.getStart()));
-    if (ts.isObjectLiteralExpression(node)) {
+    if (ts.isObjectLiteralExpression(node) || ts.isObjectBindingPattern(node)) {
       const [open, close] = [node.getFirstToken(), node.getLastToken()];
       // Text that is not an expression, such as `{@link a}`, can lack them. Its braces stay.
       if (open && close) {
