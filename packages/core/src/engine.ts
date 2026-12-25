@@ -68,6 +68,7 @@ import {
   fieldsRead,
   isArray,
   isCollection,
+  isConversion,
   isGeneric,
   isNullable,
   nullable,
@@ -1203,8 +1204,9 @@ class Execution {
         return number(this.heap?.fields.find(({ name }) => name === e.field)?.sort);
       case 'length':
       case 'size':
-      case 'math':
         return true;
+      case 'math':
+        return e.method !== 'BigInt';
       case 'conditional':
         return this.isNumber(e.yes, env) && this.isNumber(e.else, env);
       case 'binary':
@@ -1364,6 +1366,12 @@ class Execution {
   }
 
   private bitwise(e: Extract<Expr, { kind: 'binary' }>, a: Term, b: Term, path: Bool): Term {
+    if (a.sort === 'bigint' && e.right.kind === 'literal' && typeof e.right.value === 'bigint') {
+      const power = 2n ** e.right.value;
+      // Division by a positive number rounds down in SMT, as the shift does.
+      if (e.op === '<<') return { sort: 'bigint', z: a.z.mul(power) };
+      if (e.op === '>>') return { sort: 'bigint', z: a.z.div(power) };
+    }
     if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
       throw new Unsupported(e.loc, 'Bitwise operators require numbers');
     const literal = e.right.kind === 'literal' && !e.right.floating ? Number(e.right.value) : NaN;
@@ -1891,6 +1899,30 @@ class Execution {
             return bool(isValue(value, 'NaN'));
           }
           return bool(this.ctx.Bool.val(value.sort === 'number' && e.method !== 'isNaN'));
+        }
+        if (isConversion(e.method)) {
+          const value = evaluate(e.args[0]!);
+          if (e.method === 'Number' && value.sort === 'bigint') {
+            // A larger one would round to the nearest binary64 value. There is no bigint -0.
+            this.queries.push({
+              loc,
+              message: 'Number(x) of a bigint requires a safe integer',
+              formula: path.and(safe(value.z).not()),
+            });
+            return { sort: 'number', z: value.z };
+          }
+          const whole = value.sort === 'float64' ? value.integer : value;
+          if (e.method === 'BigInt' && whole?.sort === 'number') return { sort: 'bigint', z: whole.z };
+          if (e.method !== 'BigInt' || value.sort !== 'float64') throw new Unsupported(loc, 'Unexpected conversion');
+          const n = this.ctx.ToInt(value.z.toReal());
+          this.queries.push({
+            loc,
+            message: 'BigInt(x) throws a RangeError unless x is an integer',
+            formula: path.and(fp.classify('isInteger', value).not()),
+          });
+          // The first arm has the same value. It is the term that comparisons of a safe x use.
+          const near = this.ctx.If(fp.classify('isSafeInteger', value), this.project(value.z), n);
+          return { sort: 'bigint', z: this.checkedIntegers.has(value.z.id()) ? near : n };
         }
         const quotient = e.args[0];
         if (e.quotient && quotient) {

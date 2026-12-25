@@ -57,6 +57,8 @@ export type StringMethod =
   | 'test'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
+/** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
+export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
 export type ArraySort = `${Scalar | Generic}[]`;
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return !!sort?.endsWith('[]');
@@ -155,6 +157,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod; guard?: Guard }
   // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division, or
   // of a constant initialized with one.
+  // `Number` of a bigint and `BigInt` of a number are methods here too.
   | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }

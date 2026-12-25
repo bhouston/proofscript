@@ -55,7 +55,7 @@ import { arrayValue, iterate, push, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
-import { mathCall, numberConstant } from './lower-math.js';
+import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -226,6 +226,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple) return simple;
   const string = text(lowering, node, scope, mode);
   if (string) return string;
+  const converted = conversion(lowering, node, scope, mode);
+  if (converted) return converted;
   if (
     float64 &&
     ts.isPropertyAccessExpression(node) &&

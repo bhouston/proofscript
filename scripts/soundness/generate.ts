@@ -197,6 +197,7 @@ export function generate(seed: number): Program {
             () => `(${sub('int')} % ${pick([2, 3])})`,
             () => `Math.${pick(['max', 'min'])}(${sub('int')}, ${sub('int')})`,
             () => `Math.abs(${sub('int')})`,
+            () => `Number(${sub('big')}${chance(unsafe) ? '' : ' % 9n'})`,
           );
           if (!exact || chance(0.5)) options.push(() => `Math.floor(${sub('int')} / 2)`);
           const arrays = find('ints');
@@ -267,6 +268,8 @@ export function generate(seed: number): Program {
           () => `(${sub('big')} ${pick(['/', '%'])} ${chance(unsafe) ? sub('big') : pick(['2n', '3n', '(-2n)'])})`,
           () => (growing ? `twice(step, ${sub('big')})` : `(-${sub('big')})`),
           () => `(-${sub('big')})`,
+          () => `(${sub('big')} ${pick(['<<', '>>'])} ${pick(['0n', '1n', '5n', '64n'])})`,
+          () => `BigInt(${sub(chance(unsafe) ? 'num' : 'int')})`,
         ])();
       case 'bool': {
         if (depth <= 0) return pair('int', 0, ['<', '<=', '===', '!==']);
