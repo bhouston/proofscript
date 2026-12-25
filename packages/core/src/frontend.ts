@@ -75,6 +75,7 @@ import {
 } from './module-scope.js';
 import {
   arraySort,
+  checkClaims,
   nilOf,
   numericDefaults,
   parameterSort,
@@ -1159,6 +1160,7 @@ export function lower(
       // In TypeScript code the type annotations decide, not the JSDoc types.
       const lost = javascriptFile.test(entry.declaration.getSourceFile().fileName) && lostType(entry.declaration);
       if (lost) fail(lost.node, lost.message);
+      if (!projected && !entry.fn.trusted) checkClaims(entry.declaration, checker);
       lowerBody(entry, environment);
     }, externals.get(entry.declaration));
   }

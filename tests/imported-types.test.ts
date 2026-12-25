@@ -139,7 +139,7 @@ test.each([
   ['a union of two kinds', 'export type T = string | number;', 'Expected bigint, number, boolean or string'],
   ['an array', 'export type T = readonly number[];', 'Expected bigint, number, boolean or string'],
   ['a class', 'export class T { x = 1; }', 'Expected bigint, number, boolean or string'],
-  ['an enum', 'export enum T { A }', 'Type imports are unsupported'],
+  ['an enum', 'export enum T { A }', 'Numeric enums are unsupported'],
 ])('%s is rejected', async (_, declaration, message) => {
   const main = "import type { T } from './b.js';\nexport function f(x: T): number { return 1; }";
   const report = await check({ 'a.ts': main, 'b.ts': declaration });
