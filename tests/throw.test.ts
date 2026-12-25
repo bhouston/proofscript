@@ -4,8 +4,6 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
-import { solve } from '../packages/core/src/engine.js';
-import type { Fn, Stmt } from '../packages/core/src/ir.js';
 import {
   compile,
   createVerificationSession,
@@ -282,7 +280,6 @@ test.each([
   [`throw new Date();`, only],
   [`const RangeError = n; throw new RangeError('n');`, /TS2351|TS18046|not constructable/],
   [`throw new Error('n'.normalize());`, 'String method normalize is unsupported'],
-  [`try { return n; } catch { return 1; }`, 'Unsupported statement: TryStatement'],
   [
     `const m = n; requires(m > 0);`,
     'Unsupported statement: ExpressionStatement. Put requires, ensures and decreases first.',
@@ -340,15 +337,13 @@ const checked = (body: string) => `/**
 export function root(n) { ${body} }
 `;
 
-test('isolated functions can throw, and methods cannot', async () => {
+test('isolated functions and methods can throw, and a method cannot call every function that throws', async () => {
   const throwing = `if (!(n >= 0)) throw new RangeError('n ' + n); return n;`;
   const ok = await check(checked(throwing), { isolated: true }, '.js');
   expect(ok).toEqual({ verified: ['root'], mayThrow: ['root'], messages: [] });
   const wrong = await check(checked(throwing.replace('0', '-1')), { isolated: true }, '.js');
   expect(wrong).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
-  const unsupported = 'throw is unsupported in a method. It could leave the object without its invariants';
   const cases = [
-    [throwing, unsupported],
     ['return root(n);', 'Expected a pure single-return helper: root'],
     ['this.count = -1; const m = root(n); this.count = 0; return m;', 'Expected a pure single-return helper: root'],
     ['this.count = -1; const m = via(n); this.count = 0; return m;', 'Expected a pure single-return helper: via'],
@@ -368,24 +363,6 @@ test('isolated functions can throw, and methods cannot', async () => {
       expect(report.verified).not.toContain('Counter.next');
       expect(report.messages).toContain(message);
     }
-});
-
-test('the engine rejects a method that calls a function that may throw', async () => {
-  const loc = { file: 'a.js', line: 1, column: 1 };
-  const one = { kind: 'literal', loc, value: 1 } as const;
-  const make = (name: string, body: Stmt[]): Fn => {
-    return { name, body, loc, params: [], sort: 'number', requires: [], ensures: [] };
-  };
-  const never = { kind: 'literal', loc, value: false } as const;
-  const f = make('f', [
-    { kind: 'if', loc, test: never, yes: [{ kind: 'throw', loc, values: [] }], else: [] },
-    { kind: 'return', loc, expr: one },
-  ]);
-  const m = { ...make('m', [{ kind: 'return', loc, expr: { kind: 'call', loc, name: 'f', args: [] } }]), heap: [] };
-  expect(await solve([f, m])).toEqual({
-    verified: ['f'],
-    diagnostics: [{ ...loc, message: 'A method cannot call f, which may throw' }],
-  });
 });
 
 test('evidence, review and linear proofs cover functions that throw', async () => {

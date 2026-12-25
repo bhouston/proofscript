@@ -26,7 +26,10 @@ function sources(roots: string[]) {
   return files;
 }
 
-type Run = (paths: string[], ...rest: never[]) => Promise<{ verified: string[]; diagnostics: { message: string }[] }>;
+type Run = (
+  paths: string[],
+  ...rest: never[]
+) => Promise<{ verified: string[]; mayThrow?: string[]; diagnostics: { message: string }[] }>;
 function record(run: Run, options: (rest: unknown[]) => Checked['options']): Run {
   return async (paths, ...rest) => {
     // Read before the check. Tests may change or delete the file afterwards.
@@ -35,7 +38,7 @@ function record(run: Run, options: (rest: unknown[]) => Checked['options']): Run
     if (Object.keys(files).length) {
       const { onQuery: _q, onSummary: _s, ...config } = (options(rest) ?? {}) as Record<string, unknown>;
       const origin = expect.getState().testPath ?? '';
-      const entry: Checked = { files, options: config, verified: report.verified, origin };
+      const entry: Checked = { files, options: config, verified: report.verified, mayThrow: report.mayThrow, origin };
       if (report.diagnostics.length) entry.messages = report.diagnostics.map((d) => d.message);
       const text = JSON.stringify(entry);
       const key = JSON.stringify([Object.values(files), config, report.verified]);

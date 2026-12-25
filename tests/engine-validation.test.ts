@@ -64,7 +64,7 @@ test.each<[Partial<Fn>, string]>([
   [{ growthObligation: loc }, 'Expected bigint callback'],
   [{ decreases: bool }, 'Expected integer recursion measure'],
   [
-    { body: [{ kind: 'while', test: bool, decreases: bool, invariants: [], inferred: {}, body: [], loc }] },
+    { body: [{ kind: 'while', test: bool, decreases: bool, invariants: [], inferred: {}, body: [], update: [], loc }] },
     'Expected integer loop measure',
   ],
 ])('rejects malformed function obligations: %s', async (fields, message) => {
@@ -392,6 +392,7 @@ test('rejects loop bodies that change the sort of the decreasing measure', async
         invariants: [],
         inferred: {},
         body: [{ kind: 'assign', name: 'x', expr: bool, loc }],
+        update: [],
         loc,
       },
     ],

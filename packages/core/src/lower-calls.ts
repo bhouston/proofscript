@@ -340,7 +340,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   if (!target) return fail(node, 'Only direct calls to verified functions are supported');
   if (target.fn.lemma) {
     if (!use.lemma) fail(node, 'Call a lemma only as a standalone proof statement');
-  } else if (target.returnsVoid) fail(node, 'Void functions cannot be used as values');
+  } else if (target.returnsVoid && !use.statement) fail(node, 'Void functions cannot be used as values');
   else if (target.fn.spec) {
     if (!lowering.proofContext(mode)) fail(node, 'Specification functions are proof-only');
     if (

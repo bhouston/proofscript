@@ -4,7 +4,7 @@ import { declared, primitive, scalarAnnotation, type Policy } from './declared-s
 import { elementSort, isArray, isCollection, isNullable, sortParts } from './ir.js';
 import type { Expr, Fn, Param, Scalar, Shape, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
-import type { Libraries } from './library.js';
+import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { javascriptFile } from './extensions.js';
@@ -50,6 +50,8 @@ export const loopTest: Mode = { inContract: true, loopTest: true };
 export interface Use {
   /** A standalone statement, which may call a lemma. */
   lemma?: boolean;
+  /** A standalone statement, which drops the result. */
+  statement?: boolean;
   /** The const that a record result is bound to. */
   bind?: string;
   /** An array result is bound to a const or returned. */
@@ -71,6 +73,33 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   )
     return;
   return (binding.propertyName ?? binding.name).text;
+}
+
+/** Whether a call stands for a clause in a comment or a .rts file, which runs no code. */
+export const generated = (call: ts.CallExpression) => call.expression.getText().startsWith('__rattlescript_');
+
+/** The types of the platform whose fields are plain data. Reading them runs no code. */
+const plain = new Set(['Array', 'ReadonlyArray', 'String', 'Math', 'NumberConstructor']);
+
+/** Whether reading a property can run a getter. A declaration file does not say, as for the `size` of a `Set`. */
+function isGetter(name: ts.Node, checker: ts.TypeChecker): boolean {
+  const symbol = checker.getSymbolAtLocation(name);
+  if (!symbol || symbol.flags & ts.SymbolFlags.Accessor) return true;
+  return !!symbol.declarations?.some(
+    ({ parent }) =>
+      parent.getSourceFile().isDeclarationFile &&
+      !(ts.isInterfaceDeclaration(parent) && plain.has(parent.name.text) && platformFile(parent.getSourceFile())),
+  );
+}
+
+/** Whether a call runs in a node, outside the statements in it. Each step of `for...of` calls an iterator. */
+function hasCall(node: ts.Node, checker: ts.TypeChecker): boolean {
+  if (ts.isCallExpression(node) || ts.isNewExpression(node)) return !(ts.isCallExpression(node) && generated(node));
+  if (ts.isForOfStatement(node) || ts.isObjectBindingPattern(node)) return true;
+  if (ts.isPropertyAccessExpression(node) && isGetter(node.name, checker)) return true;
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
+    if (isGetter(node.argumentExpression, checker)) return true;
+  return !!ts.forEachChild(node, (child) => !ts.isStatement(child) && hasCall(child, checker));
 }
 
 export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.ObjectBindingPattern };
@@ -182,8 +211,8 @@ export class Lowering {
   readonly float64: boolean;
   /** Whether values can be null or undefined. Methods have rules of their own for them. */
   readonly nullable: boolean;
-  /** The update of each enclosing loop, innermost last, replayed before a continue. */
-  readonly tails: Stmt[][] = [];
+  /** How many loops enclose the statement. */
+  loops = 0;
   /** Constants whose initializer divides two safe integers, with the divisor. */
   readonly quotients = new Map<ts.Symbol, Expr>();
   readonly ghosts = new Set<ts.Symbol>();
@@ -207,6 +236,8 @@ export class Lowering {
   readonly recordParams = new Map<ts.Symbol, Shape[number]>();
   /** The flags that must hold before a field of an object can be read. */
   readonly guards = new Map<string, string[]>();
+  /** How many calls the source has where no call is written, or where no statement is lowered. */
+  hiddenCalls = 0;
   private readonly identifiers = new Set<string>();
   private callbackBinding = 0;
   // Scopes are keyed by IR name. `introduce` is the only way a source binding gets
@@ -409,7 +440,15 @@ export class Lowering {
   }
 
   statement(node: ts.Statement, scope: Scope): Stmt[] {
-    return this.lowerStatement(this, node, scope);
+    return this.withCalls(node, () => this.lowerStatement(this, node, scope));
+  }
+
+  /** Lower statements, and mark them if the source has a call outside the statements in it. */
+  withCalls(node: ts.Node, lower: () => Stmt[]): Stmt[] {
+    const { hiddenCalls } = this;
+    const made = lower();
+    if (hasCall(node, this.checker) || this.hiddenCalls > hiddenCalls) for (const stmt of made) stmt.calls = true;
+    return made;
   }
 
   expected(node: ts.Expression, scope: Scope, mode: Mode, sort: Sort): Expr {
