@@ -53,14 +53,46 @@ An error counts for the function if it is on the lines of the function or its co
 
 ## Reproduce
 
-Clone each project at its commit and install its dependencies without scripts, for example with `npm ci --ignore-scripts`. The study does not build the projects or run their code.
+Clone each project at its release and install its dependencies without scripts. The study does not build the projects or run their code. The clones and their dependencies take about 3.5 GB.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-node studies/projects/select.mjs path/to/hono/tsconfig.build.json path/to/hono/src
-node studies/projects/run.mjs hono path/to/hono > hono.json
-node studies/projects/summarize.mjs hono=hono.json
+
+mkdir ../study
+git clone --depth 1 --branch v4.4.0 https://github.com/date-fns/date-fns ../study/date-fns
+git clone --depth 1 --branch v8.24.0 https://github.com/pixijs/pixijs ../study/pixijs
+git clone --depth 1 --branch v5.0.5 https://github.com/honojs/hono ../study/hono
+git clone --depth 1 --branch v1.54.0 https://github.com/toss/es-toolkit ../study/es-toolkit
+git clone --depth 1 --branch v3.11.3 https://github.com/recharts/recharts ../study/recharts
+
+(cd ../study/date-fns && pnpm install --frozen-lockfile --ignore-scripts)
+(cd ../study/pixijs && npm ci --ignore-scripts)
+(cd ../study/hono && pnpm install --frozen-lockfile --ignore-scripts)
+(cd ../study/es-toolkit && YARN_NODE_LINKER=node-modules YARN_ENABLE_SCRIPTS=false yarn workspaces focus)
+(cd ../study/recharts && npm ci --ignore-scripts)
 ```
 
-`run.mjs` edits files in the clone and needs it for itself, so do not run it twice on one clone at the same time.
+Check that `git rev-parse HEAD` in each clone gives the commit in the table above. Then run the 50 contracts, and all candidates with `--every`:
+
+```sh
+for p in date-fns pixijs hono es-toolkit recharts; do
+  node studies/projects/run.mjs $p ../study/$p > ../study/$p.json
+  node studies/projects/run.mjs $p ../study/$p --every > ../study/$p-every.json
+done
+```
+
+`summarize.mjs` prints the results and the messages. `stops.mjs` counts what stops the control function in each file:
+
+```sh
+node studies/projects/summarize.mjs date-fns=../study/date-fns.json pixijs=../study/pixijs.json hono=../study/hono.json es-toolkit=../study/es-toolkit.json recharts=../study/recharts.json
+node studies/projects/stops.mjs date-fns=../study/date-fns.json=../study/date-fns pixijs=../study/pixijs.json=../study/pixijs hono=../study/hono.json=../study/hono es-toolkit=../study/es-toolkit.json=../study/es-toolkit recharts=../study/recharts.json=../study/recharts
+```
+
+Use the `-every.json` files for all candidates. That run takes from half an hour to a few hours. `run.mjs` edits files in the clone and needs it for itself, so do not run it twice on one clone at the same time. Different projects can run in parallel. If a run is stopped, use `git restore .` in the clone before the next one.
+
+`select.mjs` prints the candidates of a project:
+
+```sh
+node studies/projects/select.mjs ../study/hono/tsconfig.build.json ../study/hono/src
+```
