@@ -65,6 +65,7 @@ import type { Settings } from './settings.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
 import {
+  arrayName,
   children,
   collectionParts,
   declaredName,
@@ -3133,6 +3134,7 @@ class Execution {
         fields.map(([field, value]) => [field, this.expr(value, new Map(), path)]),
       );
     this.invariants = fn.invariants ?? [];
+    const lengths = new Map<string, Arith>();
     const args = fn.params.map(({ name, sort, range, class: type }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
@@ -3165,11 +3167,14 @@ class Execution {
         } else narrow(bounds);
       }
       if (isArray(sort)) {
-        const array = freshArray(this.ctx, sort, String(i), z);
+        // The arrays of an array of records have one length.
+        const length = lengths.get(arrayName(name)) ?? z;
+        lengths.set(arrayName(name), length);
+        const array = freshArray(this.ctx, sort, String(i), length);
         this.arrays.set(name, array);
         this.inputs.set(array, name);
-        path = path.and(z.ge(0)).and(z.le(0xffffffff));
-        return { sort: 'number', z };
+        path = path.and(length.ge(0)).and(length.le(0xffffffff));
+        return { sort: 'number', z: length };
       }
       const term = this.symbol(sort, symbol);
       if (term.sort === 'string') narrow(lengthBound(term));

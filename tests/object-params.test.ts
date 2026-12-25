@@ -161,7 +161,7 @@ interface State { gap: Kind; bus: Bus }
 export function f(s: State): string { return s.gap; }`;
   const good = await verify([save(source)]);
   expect(good.verified).toEqual(['f']);
-  expect(messages(good)).toEqual([expect.stringContaining('Unsupported top-level class')]);
+  expect(messages(good)).toEqual([]);
   const used = await verify([save(source.replace('return s.gap', 'return s.bus.name'))]);
   expect(used.verified).toEqual([]);
 });

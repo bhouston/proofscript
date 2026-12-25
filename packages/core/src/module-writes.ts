@@ -2,7 +2,8 @@ import ts from 'typescript';
 import { bodyTags, confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, jsdocNumericName, unnamedType } from './jsdoc-numeric.js';
-import { isFileVar, isGlobal } from './scopes.js';
+import { bindingOf, isFileVar, isGlobal, namesOf } from './scopes.js';
+import { fail } from './unsupported.js';
 import { suppresses } from './untrusted.js';
 
 // Isolated checks read declarations and ignore the rest of the module. This is
@@ -96,7 +97,7 @@ const comparisons = new Set([
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
 ]);
 
-const wrapper = (
+export const wrapper = (
   node: ts.Node,
 ): node is ts.ParenthesizedExpression | ts.AssertionExpression | ts.SatisfiesExpression | ts.NonNullExpression =>
   ts.isParenthesizedExpression(node) ||
@@ -132,10 +133,13 @@ export function instanceClass(node: ts.Expression) {
 }
 
 // Whether an object is the instance of a class without a base class, which
-// cannot be an instance of a class from another file.
+// cannot be an instance of a class from another file. In a static member `this`
+// is the class itself.
 function ownInstance(node: ts.Expression) {
   const cls = instanceClass(node);
-  return !!cls && !cls.heritageClauses;
+  if (!cls || cls.heritageClauses) return false;
+  const member = ts.findAncestor(node, ts.isClassElement)!;
+  return !ts.isClassStaticBlockDeclaration(member) && !(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static);
 }
 
 // `this.a = this.a.bind(this)` keeps the method that the class declares.
@@ -321,7 +325,7 @@ export function isPattern(node: ts.Node): boolean {
   );
 }
 
-// Whether a type only allows built-in arrays, null and undefined. `ownType` rejects a file that gives `Array` another meaning.
+// Whether a type only allows built-in arrays, null and undefined. `rejectOwnType` rejects a file that gives `Array` another meaning.
 function arrayType(type: ts.TypeNode | undefined): boolean {
   if (!type) return false;
   if (ts.isUnionTypeNode(type)) return type.types.every((t) => arrayType(t) || t.getText() === 'null');
@@ -339,11 +343,11 @@ function arrayType(type: ts.TypeNode | undefined): boolean {
 }
 
 /**
- * Whether the type name of a built-in may mean something else in a file. The analysis reads type names as text, so
+ * Reject a file in which the type name of a built-in may mean something else. The analysis reads type names as text, so
  * a file cannot declare such a type, or use the name for a type next to a local value: TypeScript also takes a type
  * from an `@enum` or a `require`.
  */
-function ownType(file: ts.SourceFile) {
+function rejectOwnType(file: ts.SourceFile) {
   const declares = (node: ts.Node) =>
     ts.isJSDocTypedefTag(node) ||
     ts.isJSDocCallbackTag(node) ||
@@ -351,22 +355,26 @@ function ownType(file: ts.SourceFile) {
     ts.isTypeAliasDeclaration(node) ||
     ts.isInterfaceDeclaration(node) ||
     !!ts.findAncestor(node, ts.isJSDocImportTag);
-  return [...file.statements, file.endOfFileToken].some((statement) => {
+  for (const statement of [...file.statements, file.endOfFileToken]) {
     const bound = new Set<string>();
-    const named = new Set<string>();
-    const visit = (node: ts.Node): boolean => {
+    const named: ts.Identifier[] = [];
+    const visit = (node: ts.Node): void => {
       // The members of `declare global` add to the built-in.
-      if (ts.isModuleDeclaration(node) && node.flags & ts.NodeFlags.GlobalAugmentation) return false;
-      if (intrinsics.has(unnamedType(node)?.text ?? '')) return true;
+      if (ts.isModuleDeclaration(node) && node.flags & ts.NodeFlags.GlobalAugmentation) return;
+      const unnamed = unnamedType(node);
+      if (unnamed && intrinsics.has(unnamed.text)) fail(unnamed, shadowed(unnamed.text));
       if (ts.isIdentifier(node) && intrinsics.has(node.text)) {
-        if (declares(node.parent) && (node.parent as ts.NamedDeclaration).name === node) return true;
+        if (declares(node.parent) && (node.parent as ts.NamedDeclaration).name === node)
+          fail(node, shadowed(node.text));
         if (bindingName(node)) bound.add(node.text);
-        if (ts.isTypeReferenceNode(node.parent)) named.add(node.text);
+        if (ts.isTypeReferenceNode(node.parent)) named.push(node);
       }
-      return node.getChildren(file).some(visit);
+      node.getChildren(file).forEach(visit);
     };
-    return visit(statement) || [...bound].some((name) => named.has(name));
-  });
+    visit(statement);
+    const use = named.find((name) => bound.has(name.text));
+    if (use) fail(use, shadowed(use.text));
+  }
 }
 
 // Where the values of a name come from, to tell when a write such as
@@ -394,7 +402,8 @@ function origins(file: ts.SourceFile) {
   type Test = { value(node: ts.Expression): boolean; type(node: ts.TypeNode | undefined): boolean };
   // Whether every value given to `name` passes the test, and there is one.
   function every(name: string, test: Test) {
-    if (quoted.has(name)) return false;
+    // A private name is no identifier.
+    if (quoted.has(name) || !uses.has(name)) return false;
     let found = false;
     const value = (node: ts.Expression) => {
       found = true;
@@ -583,7 +592,8 @@ function reachesPrototype(node: ts.Node, arrayMethod: (name: string) => boolean)
     arrayMethod(parent.expression.name.text);
   return !callback && valueUse(node);
 }
-const compared = ({ parent }: ts.Node) => ts.isBinaryExpression(parent) && comparisons.has(parent.operatorToken.kind);
+const compared = ({ parent }: ts.Node) =>
+  ts.isCaseClause(parent) || (ts.isBinaryExpression(parent) && comparisons.has(parent.operatorToken.kind));
 
 // Whether `this` may be the global object: in a script, outside a class or in a function that is called without an
 // object. A function that is a property or a constructor is taken to have one.
@@ -617,7 +627,7 @@ const globalObject = (node: ts.Node): boolean =>
       ? globalNames.has(node.text) && (isGlobal(node) || keepsGlobal(node) || ownValue(node))
       : globalThisValue(node);
 // Whether a node may give the global object another name, or a run-time key of it a value.
-function readsGlobal(node: ts.Node) {
+export function readsGlobal(node: ts.Node) {
   if (!globalObject(node)) return false;
   const { parent } = node;
   if (ts.isPropertyAccessExpression(parent)) return false;
@@ -664,17 +674,93 @@ function valueUse(node: ts.Node) {
   );
 }
 
+// The members of `Object`, `Function` and the other built-in constructors.
+const constructorMembers = new Set(
+  [...intrinsics]
+    .filter((name) => name !== 'globalThis')
+    .flatMap((name) => (globalThis as Record<string, unknown>)[name] ?? [])
+    .concat(Function.prototype, Object.prototype)
+    .flatMap((value) => Object.getOwnPropertyNames(value)),
+);
+
+// Whether code may call `Function`, which runs text, or a function of `Object`, because it takes a constructor from a
+// value. Writes through one are found by `reachesPrototype`.
+function unknownConstructor(node: ts.Node) {
+  if (ts.isBindingElement(node))
+    return node.propertyName ? memberKey(node.propertyName) === 'constructor' : node.name.getText() === 'constructor';
+  const key = ts.isPropertyAccessExpression(node)
+    ? node.name.text
+    : ts.isElementAccessExpression(node) && literalKey(node.argumentExpression);
+  if (key !== 'constructor' || ownInstance((node as ts.PropertyAccessExpression).expression)) return false;
+  const { parent } = outer(node);
+  return ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)
+    ? localUses(parent).some(runsUnknown)
+    : runsUnknown(node);
+}
+
+const outer = (node: ts.Node): ts.Node => (wrapper(node.parent) ? outer(node.parent) : node);
+
+// Whether a use of a constructor that is not known may run text or call a function of `Object`.
+// ponytail: `new x.constructor(text)` can create a function too. Only literal text is found, since copies such as
+// `new list.constructor(list)` are common.
+function runsUnknown(node: ts.Node) {
+  const use = outer(node);
+  const { parent } = use;
+  if (compared(use) || ts.isSwitchStatement(parent)) return false;
+  if (ts.isBinaryExpression(parent) && parent.left === use)
+    return parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken;
+  if (ts.isPropertyAccessExpression(parent))
+    return !['name', 'prototype'].includes(parent.name.text) && constructorMembers.has(parent.name.text);
+  if (!ts.isNewExpression(parent) || parent.expression !== use) return true;
+  const created = outer(parent);
+  return (
+    (ts.isCallExpression(created.parent) && created.parent.expression === created) ||
+    !!parent.arguments?.some((value) => ts.isStringLiteralLike(value) || ts.isTemplateExpression(value))
+  );
+}
+
+// The uses of a constant in a block. The declaration itself stands for the uses of any other variable, which other
+// files or a later value can change.
+function localUses({ name, parent: list }: ts.VariableDeclaration): ts.Node[] {
+  const statement = list.parent;
+  if (!(list.flags & ts.NodeFlags.Const) || !ts.isVariableStatement(statement) || !ts.isBlock(statement.parent))
+    return [list];
+  return namesOf(name.getSourceFile())
+    .get((name as ts.Identifier).text)!
+    .filter(
+      (use) =>
+        use !== name &&
+        // A name without a single declaration may be this one.
+        (bindingOf(use) ?? name) === name &&
+        !ts.isTypeReferenceNode(use.parent) &&
+        !(
+          (ts.isPropertyAccessExpression(use.parent) || ts.isPropertyAssignment(use.parent)) &&
+          use.parent.name === use
+        ),
+    );
+}
+
+/** A use of `eval`, which can also give a function or a constant of the module another value. */
+export const usesEval = (node: ts.Node): ts.Node | undefined =>
+  ts.isIdentifier(node) && node.text === 'eval' && runsText(node) ? node : ts.forEachChild(node, usesEval);
+
 // `eval` and `Function` run text that this package does not read.
 function runsText(node: ts.Identifier) {
   if (node.text === 'eval')
     return valueUse(node) || (ts.isCallExpression(node.parent) && node.parent.expression === node);
   return (
-    node.text === 'Function' && (valueUse(node) || ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent))
+    node.text === 'Function' &&
+    (valueUse(node) ||
+      ts.isCallExpression(node.parent) ||
+      ts.isNewExpression(node.parent) ||
+      (ts.isExpressionWithTypeArguments(node.parent) && ts.isClassLike(node.parent.parent.parent)))
   );
 }
 
 const cache = new WeakMap<ts.SourceFile, ModuleWrites>();
-export const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
+export const shadowed = (name: string) => `Shadowed intrinsics are unsupported. Rename the variable ${name}`;
+const replaced = (name: string) =>
+  `Shadowed intrinsics are unsupported. This may replace ${name} or one of its members`;
 
 /** Whether a node binds the name of a built-in. */
 export const shadows = (node: ts.Node): node is ts.Identifier =>
@@ -720,14 +806,15 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       );
       root = unwrap(root.expression);
     }
-    if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text)) throw new Error(shadowed);
+    if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text))
+      fail(root, replaced(root.text));
   }
   // Any object may be the global one, except for an instance of a class, a new object and the exports of a module.
   function globalValue(object: ts.Expression | undefined, key: string | undefined) {
     if (!object || !key || !intrinsics.has(key)) return;
     const exported =
       /^(?:module\.)?exports$/.test(unwrap(object).getText()) && !rebound('exports') && !rebound('module');
-    if (!exported && !instanceClass(object) && !separate(object)) throw new Error(shadowed);
+    if (!exported && !instanceClass(object) && !separate(object)) fail(object, replaced(key));
   }
   function property(key: string, object?: ts.Expression, value?: Stored) {
     globalValue(object, key);
@@ -739,7 +826,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     let node = givenNode;
     node = unwrap(node);
     if (ts.isIdentifier(node)) {
-      if (intrinsics.has(node.text)) throw new Error(shadowed);
+      if (intrinsics.has(node.text)) fail(node, replaced(node.text));
       writes.bindings.add(node.text);
     } else if (ts.isPropertyAccessExpression(node)) {
       builtin(node.expression);
@@ -809,21 +896,22 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     else for (const item of name.elements) if (ts.isBindingElement(item)) variable(item.name);
   }
   let prototypes = false;
-  let globals = false;
+  let globals: ts.Node | undefined;
   let numbers = false;
   function visit(node: ts.Node): void {
     // Any name in it may be a property: `with (Q.prototype) { a = f; }`.
-    if (ts.isWithStatement(node)) throw new Error('A with statement may replace any declaration of the module');
+    if (ts.isWithStatement(node)) fail(node, 'A with statement may replace any declaration of the module');
     // The checks below go by name, so they also apply to every use of a local name.
     if (shadows(node) && unchecked(node)) return;
     prototypes ||= reachesPrototype(node, arrayMethod);
-    globals ||= readsGlobal(node);
+    if (readsGlobal(node)) globals ??= node;
     numbers ||= memberNumber(node);
-    if (shadows(node)) throw new Error(shadowed);
-    if (ts.isIdentifier(node) && runsText(node))
-      throw new Error(`${node.text} may replace any declaration of the module`);
+    if (shadows(node)) fail(node, shadowed(node.text));
+    if (ts.isIdentifier(node) && runsText(node)) fail(node, `${node.text} may replace any declaration of the module`);
+    if (unknownConstructor(node))
+      fail(node, 'A constructor that is taken from a value may be Function or Object. Name the constructor');
     if ((ts.isIdentifier(node) && indirect(node)) || (ts.isStringLiteralLike(node) && namedMember(node)))
-      throw new Error(`Using ${node.text} indirectly is unsupported in isolated mode. Call its members directly`);
+      fail(node, `Using ${node.text} indirectly is unsupported. Call its members directly`);
     if (
       (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
       /^__define[GS]etter__$/.test(node.text) &&
@@ -861,19 +949,19 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     ts.forEachChild(node, visit);
   }
   const taken = contractName(file);
-  if (taken) throw new Error(confused(taken));
+  if (taken) fail(file, confused(taken));
   const limit = ownLimit(file);
-  if (limit) throw new Error(confusedLimit(limit.text));
+  if (limit) fail(limit, confusedLimit(limit.text));
   const call = ownFunction(file, false);
-  if (call) throw new Error(ownCall(call.name));
-  if (ownType(file)) throw new Error(shadowed);
+  if (call) fail(call.tag, ownCall(call.name));
+  rejectOwnType(file);
   visit(file);
   // An array is read through its iterator and its constructor, and an accessor can stand in for an absent element.
   const patches =
     ['*', 'next', 'constructor'].some((key) => writes.properties.has(key)) ||
     [...writes.accessors].some((key) => /^\d+$/.test(key));
   if (globals && (numbers || writes.properties.has('*')))
-    throw new Error('A built-in may be replaced through another name of the global object');
+    fail(globals, 'A built-in may be replaced through another name of the global object');
   if (prototypes && patches) writes.properties.add(patchedBuiltins);
   cache.set(file, writes);
   return writes;

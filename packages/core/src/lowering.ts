@@ -185,6 +185,15 @@ export function numericDeclaration(
     : `${keyword} ${name}: ${type} = ${value.getText()}`;
 }
 
+/** A record parameter or a part of one. In an array of records, `index` says which element it belongs to. */
+export interface RecordPath {
+  name: string;
+  sort: Sort | Shape;
+  index?: Expr;
+  /** The array itself. */
+  array?: true;
+}
+
 /** The declarations that every function of a module group is lowered with. */
 export interface Environment {
   signatures: Map<string, Signature>;
@@ -241,8 +250,11 @@ export class Lowering {
    * can use one, including in the result parameter of a postcondition.
    */
   readonly records = new Map<ts.Symbol, NonNullable<Fn['fields']>>();
-  /** Record parameters are never values. A field path names one scalar input. */
-  readonly recordParams = new Map<ts.Symbol, Shape[number]>();
+  /**
+   * Record parameters, arrays of records and names of the objects in one are never values. A field path names one scalar
+   * input, or one array and an index.
+   */
+  readonly recordParams = new Map<ts.Symbol, RecordPath>();
   /** The flags that must hold before a field of an object can be read. */
   readonly guards = new Map<string, string[]>();
   /** How many calls the source has where no call is written, or where no statement is lowered. */
@@ -297,9 +309,14 @@ export class Lowering {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
+      const { array } = entry;
       for (const [id, { sort }] of bound)
         if (typeof sort !== 'string')
-          this.recordParams.set(this.checker.getSymbolAtLocation(id)!, { name: id.getText(), sort });
+          this.recordParams.set(this.checker.getSymbolAtLocation(id)!, {
+            name: id.getText(),
+            sort,
+            ...(array && { array }),
+          });
     }
   }
 
@@ -342,7 +359,10 @@ export class Lowering {
   refine(inputs: Param[]) {
     for (const input of inputs) {
       if (!input.refinement || input.range) continue;
-      const requirement = numericRefinement(input.refinement, input.name, this.fn.loc, false, input.sort as Sort);
+      const { refinement: type, name, sort } = input;
+      const requirement = isArray(sort)
+        ? numericRefinement(type.slice(0, -2), name, this.fn.loc, true, elementSort(sort))
+        : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
       if (requirement) this.fn.requires.push(requirement);
     }
   }

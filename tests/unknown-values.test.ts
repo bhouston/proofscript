@@ -201,7 +201,7 @@ test.each([
   ['string', 'return typeof x;', typeofOnly],
   ['boolean', 'return typeof x === typeof y;', typeofOnly],
   ['0 | 1', 'return x as 0 | 1;', 'The checker cannot prove that the value has this type. Test the value instead'],
-  ['boolean', 'return x instanceof Own;', 'instanceof is supported only with a class of the platform'],
+  ['boolean', 'return x instanceof Own;', 'Own must be a supplied function declaration or constant'],
 ])('rejects %s: %s', async (result, body, message) => {
   const { verified, messages } = await check(`
 function takes(n: number): number { return n; }

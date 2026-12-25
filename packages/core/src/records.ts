@@ -1,5 +1,14 @@
 import ts from 'typescript';
-import { anything, declared, nilIn, nilOf, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
+import {
+  anything,
+  arrayElement,
+  declared,
+  nilIn,
+  nilOf,
+  primitive,
+  scalarAnnotation,
+  type Policy,
+} from './declared-sorts.js';
 import { isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Field, Location, Nullable, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -232,14 +241,12 @@ function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | undefine
       ? utilityMembers(type, symbol.name, checker)
       : undefined;
   if (ts.isInterfaceDeclaration(declaration)) {
+    const platform = declarations.filter((d) => platformFile(d.getSourceFile())).length;
+    // Another library also adds to Date.
+    if (platform && symbol.name === 'Date') unsupported(type, dateHint);
     // Its properties can be getters whose value changes, such as History.length.
-    if (declarations.every((d) => platformFile(d.getSourceFile())))
-      unsupported(
-        type,
-        symbol.name === 'Date'
-          ? dateHint
-          : `${symbol.name} is a built-in object. Pass the values that the function needs instead`,
-      );
+    if (platform === declarations.length)
+      unsupported(type, `${symbol.name} is a built-in object. Pass the values that the function needs instead`);
     // A generic interface needs type arguments, which were rejected above.
     if (declarations.length !== 1 || declaration.heritageClauses)
       unsupported(type, 'Expected a record interface without extends or merged declarations');
@@ -512,6 +519,34 @@ export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boole
   } catch {
     return false;
   }
+}
+
+/** The object type of the elements of an array parameter. The function only reads them, like a record. */
+export function elementShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Shape | undefined {
+  const array =
+    type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
+  let element = array && arrayElement(array, checker);
+  while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
+  const shape = recordShape(element, checker, policy);
+  if (shape || !element) return shape;
+  const given = checker.getTypeFromTypeNode(element);
+  const isObject = (t: ts.Type): boolean =>
+    t.isUnionOrIntersection()
+      ? t.types.every(isObject)
+      : !!(t.flags & ts.TypeFlags.Object) && !checker.isArrayType(t) && !checker.isTupleType(t);
+  if (anything(given) || !isObject(checker.getNonNullableType(given))) return;
+  const nil = nilOf(given);
+  if (nil.null || nil.undefined) unsupported(element, 'Elements that are objects cannot be null or undefined');
+  if (given.isIntersection())
+    unsupported(
+      element,
+      `${element.getText()} is unsupported for the elements of an array. Declare an interface or object type with its fields`,
+    );
+  return;
 }
 
 export function leaves(prefix: string, shape: Shape): { name: string; sort: Sort; refinement?: string }[] {

@@ -43,7 +43,7 @@ export interface Program {
   base?: boolean;
 }
 
-type Kind = 'int' | 'num' | 'big' | 'bool' | 'str' | 'ints' | 'strs' | 'map' | 'set' | 'rec' | 'nil' | 'nils';
+type Kind = 'int' | 'num' | 'big' | 'bool' | 'str' | 'ints' | 'strs' | 'map' | 'set' | 'rec' | 'nil' | 'nils' | 'recs';
 interface Variable {
   name: string;
   kind: Kind;
@@ -96,6 +96,8 @@ export function generate(seed: number): Program {
   // One seed in three uses null and undefined. The programs of the other seeds do not depend on this.
   const nullable = seed % 3 === 2;
   const nil = `${integer} | null | undefined`;
+  // One seed in four can read an array of records. The programs of the other seeds do not depend on this.
+  const listed = mode !== 'float64' && random(seed + 2_000_003)() < 0.25;
   const stored: Kind = nullable && chance(0.5) ? 'nil' : 'int';
   const types: Record<Kind, string> = {
     int: integer,
@@ -110,6 +112,7 @@ export function generate(seed: number): Program {
     rec: 'Rec',
     nil,
     nils: `(${nil})[]`,
+    recs: typed ? 'Rec[]' : `{ x: ${integer}, a: ${integer}${nullable ? `, n?: ${integer} | null` : ''} }[]`,
   };
   let scopes: Variable[][] = [[]];
   const helpers: { name: string; optional: boolean; single?: boolean }[] = [];
@@ -177,6 +180,17 @@ export function generate(seed: number): Program {
     });
   };
 
+  /** An expression of a callback over an array of records, whose parameter can be a pattern. */
+  function visitor(depth: number) {
+    if (chance(0.6)) return arrow('rec', () => expr('bool', depth));
+    const [p, q] = pick([
+      ['a', 'x'],
+      ['m', 'a'],
+      ['x', 'i'],
+    ] as const);
+    const variables = [p, q].map((id): Variable => ({ name: id, kind: 'int', mutable: false }));
+    return `({ a${p === 'a' ? '' : `: ${p}`} }, ${q}) => ${inside(variables, () => expr('bool', depth))}`;
+  }
   function fold(xs: string) {
     const [acc, x, i] = pick([
       ['s', 'x', 'i'],
@@ -247,6 +261,14 @@ export function generate(seed: number): Program {
                 ]).join(', ')}) => 1, 0)`,
             );
           }
+          for (const { name: xs } of find('recs'))
+            options.push(
+              () => `${xs}.length`,
+              () => `(${xs}.length > 1 ? ${xs}[1].${pick(['x', 'a'])} : ${sub('int')})`,
+              () => (chance(unsafe) ? `${xs}[${sub('int')}].x` : `${xs}.length`),
+              () => fold(xs),
+              () => `${xs}.findIndex(${visitor(depth - 1)})`,
+            );
           if (texts.length)
             options.push(
               () => `${pick(texts).name}.length`,
@@ -323,6 +345,8 @@ export function generate(seed: number): Program {
             () => `${pick(arrays).name}.${pick(['some', 'every'])}(${arrow('int', () => sub('bool'))})`,
             () => `${pick(arrays).name}.includes(${sub('int')})`,
           );
+        for (const { name: xs } of find('recs'))
+          for (let i = 0; i < 2; i++) options.push(() => `${xs}.${pick(['some', 'every'])}(${visitor(depth - 1)})`);
         for (const k of ['map', 'set'] as const)
           if (find(k).length)
             for (let i = 0; i < 3; i++) options.push(() => `${pick(find(k)).name}.has(${sub('str')})`);
@@ -436,6 +460,8 @@ export function generate(seed: number): Program {
         return `(${v.name}.has("a") ? ${v.name}.size : 13)`;
       case 'rec':
         return `${v.name}.x`;
+      case 'recs':
+        return `(${v.name}.length > 0 ? ${v.name}[0].a : 9)`;
     }
   }
   function mutate(): string {
@@ -512,6 +538,27 @@ export function generate(seed: number): Program {
     loops--;
     return text;
   }
+  /** Names the elements of an array of records, in a loop or in a local. */
+  function walk(xs: string): string {
+    const id = pick(pool.filter((n) => n !== xs));
+    const other = pick(pool.filter((n) => n !== xs && n !== id));
+    const element: Variable = { name: id, kind: 'rec', mutable: false };
+    const index: Variable = { name: other, kind: 'int', mutable: false };
+    const inner = { ...index, name: id };
+    const at = chance(unsafe) ? pick([1, 2]) : 0;
+    if (chance(0.3)) return `if (${xs}.length > 0) ${block([element], `const ${id} = ${xs}[${at}];\n`)}`;
+    if (chance(0.3))
+      return `if (${xs}.length > 0) ${block([inner, index], `const { x: ${id}, a: ${other} } = ${xs}[${at}];\n`)}`;
+    if (isolated) return declare('int', `${xs}.length`);
+    loops++;
+    const text = pick([
+      () => `for (const ${id} of ${xs}) ${block([element], jump())}`,
+      () => `for (const { a: ${id}, x: ${other} } of ${xs}) ${block([inner, index], jump())}`,
+      () => `for (const [${other}, ${id}] of ${xs}.entries()) ${block([element, index], jump())}`,
+    ])();
+    loops--;
+    return text;
+  }
   const jump = () => (chance(0.25) ? `if (${expr('bool', 1)}) ${pick(['break', 'continue'])};\n` : '');
   function declareInside(...used: string[]) {
     const free = pool.filter((n) => !used.includes(n));
@@ -576,6 +623,8 @@ export function generate(seed: number): Program {
     const owned = visible().filter((v) => ['map', 'set', 'ints'].includes(v.kind) && !parameters.has(v));
     if (owned.length && chance(0.12)) return eclipse(pick(owned));
     if (nullable && chance(0.25)) return absent();
+    const rows = find('recs');
+    if (rows.length && scopes.length < 4 && chance(0.3)) return walk(pick(rows).name);
     const roll = next();
     if (roll < 0.3) {
       const kind = pick(scalars);
@@ -798,6 +847,13 @@ export function generate(seed: number): Program {
     scopes[0]!.push(v);
     inputs.push(input(id, kind));
   }
+  const rows = listed ? name() : undefined;
+  if (rows) {
+    const v: Variable = { name: rows, kind: 'recs', mutable: false };
+    parameters.add(v);
+    scopes[0]!.push(v);
+    inputs.push(input(rows, 'recs'));
+  }
   /** A destructured parameter, with renames and defaults. The caller may leave out a field that has a default. */
   function pattern(): Input | undefined {
     const parts: { bind: string; type: string; value: string; pin: string; range: string }[] = [];
@@ -883,6 +939,15 @@ export function generate(seed: number): Program {
           range: `-1000 <= ${id}.x && ${id}.x <= 1000 && -1000 <= ${id}.a && ${id}.a <= 1000`,
         };
       }
+      case 'recs': {
+        const all = Array.from({ length: Math.floor(next() * 4) }, (_x, k) => input(`${id}[${k}]`, 'rec'));
+        return {
+          ...same(`[${all.map((x) => x.value).join(', ')}]`),
+          type: 'readonly ' + types[kind],
+          pin: [`${id}.length === ${all.length}`, ...all.map((x) => x.pin)].join(' && '),
+          range: `${id}.every((r) => -1000 <= r.x && r.x <= 1000 && -1000 <= r.a && r.a <= 1000)`,
+        };
+      }
       case 'nil':
         return same(pick(['null', 'undefined', String(small())]));
       case 'nils': {
@@ -907,7 +972,7 @@ export function generate(seed: number): Program {
     }
   }
   inputs.sort((a, b) => Number(a.initial !== undefined) - Number(b.initial !== undefined));
-  if (inputs.some((x) => x.type === 'Rec')) {
+  if (inputs.some((x) => /\bRec\b/.test(x.type))) {
     const fields = `${pick(['', 'readonly '])}x: ${integer}; ${pick(['', 'readonly '])}a: ${integer}${nullable ? `; ${pick(['', 'readonly '])}n?: ${integer} | null` : ''}`;
     prelude += chance(0.3)
       ? `interface Whole { ${fields}; more: string }\ntype Rec = Readonly<Omit<Whole, 'more'>>;\n`
@@ -1012,6 +1077,13 @@ export function generate(seed: number): Program {
         ];
       case 'set':
         return [`${v.name}.size`, `${v.name}.has("a")`, `${v.name}.has("a-vip")`, `${v.name}.has("b")`];
+      case 'recs':
+        return [
+          `${v.name}.length`,
+          `(${v.name}.length > 0 ? ${v.name}[0].x : 0)`,
+          `(${v.name}.length > 1 ? ${v.name}[1].a : 0)`,
+          `${v.name}.findIndex((r) => r.x > 0)`,
+        ];
       case 'rec':
         return [`${v.name}.x`, `${v.name}.a`, ...(nullable ? [`(${v.name}.n ?? 99)`, `(${v.name}.n === null)`] : [])];
       default:

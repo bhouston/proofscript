@@ -108,7 +108,7 @@ test('checked exports reject non-boolean elements', async () => {
   expect(() => first(Array(1))).toThrow();
 });
 
-test('preserves string array values through filtering and checks record arrays remain unsupported', async () => {
+test('preserves string array values through filtering', async () => {
   const path = join(dir, 'filter.rts');
   writeFileSync(
     path,
@@ -119,12 +119,4 @@ test('preserves string array values through filtering and checks record arrays r
   const report = await verify([path]);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['nonempty']);
-  const unsupported = join(dir, 'records.rts');
-  writeFileSync(
-    unsupported,
-    `export function count(xs: readonly { readonly value: int }[]): int { return xs.length; }`,
-  );
-  expect((await verify([unsupported])).diagnostics[0]?.message).toContain(
-    'Array parameters need numeric, boolean or string elements',
-  );
 });

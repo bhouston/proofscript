@@ -649,8 +649,11 @@ export class Methods {
       ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric')
     )
       throw new Error('Expected a pure single-return helper: ' + type.name);
-    const shadowing = (node: ts.Node): boolean => shadows(node) || !!ts.forEachChild(node, shadowing);
-    if (shadowing(fn)) throw new Error(shadowed);
+    const shadowing = (node: ts.Node): void => {
+      if (shadows(node)) throw new Error(shadowed(node.text));
+      ts.forEachChild(node, shadowing);
+    };
+    shadowing(fn);
     rejectLostType(fn);
     return { fn, body: stmt.expression };
   }

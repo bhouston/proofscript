@@ -362,7 +362,7 @@ export type Output = {
    * from several folders.
    */
   name: string;
-  /** Executable ES module source. */
+  /** Executable ES module source. Empty for a module that the others only import types from, which is not checked. */
   javascript: string;
   /** TypeScript declaration file contents. */
   declarations: string;

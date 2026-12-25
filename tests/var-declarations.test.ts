@@ -387,7 +387,7 @@ test.each<[string, string | Record<string, string>, string]>([
   ['declared twice', 'var MAX = 5;\nvar MAX = 5;\n' + five, 'The var MAX is declared again'],
   ['declared again in a block', `var MAX = 5;\n${five}if (true) { var MAX = 6; }`, 'The var MAX is declared again'],
   ['declared again by a loop', `var MAX = 5;\n${five}for (var MAX of [6]) {}`, 'The var MAX is declared again'],
-  ['in a pattern', 'var { MAX } = { MAX: 5 };\n' + five, 'Destructuring with a top-level var'],
+  ['in a pattern', 'var { MAX } = { MAX: 5 };\n' + five, 'MAX is a module constant whose value is unknown here'],
   ['of a script', ('var MAX = 5;\n' + five).replace('export ', ''), 'can run as a script'],
   [
     'behind a default export that runs',

@@ -20,7 +20,7 @@ import { declarationFile, implementationFile, javascriptFile, sourceOfMethod } f
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
-import { annotate } from './jsdoc.js';
+import { annotate, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
 import { contractClass, hasContractTag } from './methods.js';
 import { confusedLimit, limitName } from './contract-expression.js';
@@ -231,7 +231,7 @@ function rewriteProgram(
   // Project classes from the original source before inserting function contracts.
   const classFiles = new Map<string, ts.SourceFile>();
   const annotations = new Map<string, Parsed>();
-  const annotationErrors = new Map<string, Diagnostic>();
+  const annotationErrors = new Map<string, Rejection>();
   // Hidden type errors, by their position in the original file.
   const suppressions = new Map<string, Diagnostic[]>();
   const rejectedSources = new Map<string, ts.SourceFile>();

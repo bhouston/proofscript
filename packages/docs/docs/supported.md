@@ -14,13 +14,13 @@ See [common functions](common-functions.md) for complete examples that verify as
 - **For a new module, or TypeScript,** use `rts check file.ts`. Every function in the file should be typed and supported.
 - **For a [TypeScript project](tsconfig.md),** run `rts check` without files. It checks each project file that has contracts.
 
-The difference matters. One `async` function that calls `fetch` can stop a default check from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
+The difference matters. A default check fails if any function in the file is unsupported, although it still [checks the others](#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
 |                                       | Default                                                              | `--isolated`                                                               |
 | ------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Files                                 | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.rts` | `.js`, `.mjs`, `.cjs`, `.jsx`                                              |
 | What is checked                       | Every function in the file, except [components](#jsx)                | Only functions and methods with contracts                                  |
-| Unsupported or untyped code elsewhere | Reported, and can reject the whole file                              | Ignored                                                                    |
+| Unsupported or untyped code elsewhere | [Depends on the code](#code-that-is-not-checked)                     | Ignored                                                                    |
 | Calling helpers in the same file      | Yes                                                                  | From a function, only if the helper has a contract                         |
 | Calling imported helpers              | Yes, with [every form of import](#imports-and-exports)               | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
 | Calling functions of a package        | Yes, if they have [contracts](contracts.md#contracts-of-packages)    | No                                                                         |
@@ -29,7 +29,36 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | `--gen-tests`                         | Exported functions                                                   | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                                                            | 10 seconds                                                                 |
 
-`--isolated` looks for code elsewhere in the file that replaces a built-in or a method, but [assumes that some unusual forms do not occur](classes.md#what-isolated-mode-assumes-about-the-rest-of-the-file).
+`--isolated` looks for code elsewhere in the file that replaces a built-in or a method, but [assumes that some unusual forms do not occur](verification.md#changes-that-the-search-does-not-find).
+
+## Code that is not checked
+
+In default mode, a file can hold code that RattleScript does not read. The functions beside it are still checked:
+
+| Top-level code without a contract                                                                 | Effect on the check                                                                                                         |
+| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| A `const`, `let` or `var` with any initializer, such as an object, a regular expression or a call | None. A function that uses its value is an error, except a [constant](#imports-and-exports) that RattleScript can calculate |
+| An `interface`, a type alias, an enum, or a declaration with `declare`                            | None. A function that uses one that is unsupported is an error                                                              |
+| A [component](#jsx), a function expression or a class expression                                  | Counted as not checked                                                                                                      |
+| An unsupported function or class, a namespace, or a statement that runs, such as `register(run)`  | Reported at the code, so the command fails                                                                                  |
+
+A contract on such code is always an error. In a `.rts` file, every declaration has to be supported.
+
+These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, CommonJS and `eval`. One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
+
+Code that is not checked can still change what a proof relies on, so RattleScript looks for direct changes in it, and in every file that runs with it:
+
+- If it may replace a built-in object, as `Math.max = f`, `Object.assign(Math, mine)` or `const m = Math` can, functions that use a built-in object are errors. So are they if it takes a constructor from a value, as in `x.constructor.assign(a, b)`. `new x.constructor(x)`, `x.constructor.name`, comparisons, `switch (x.constructor)` and members that no built-in constructor has, as in `x.constructor.toJSON(x)`, are accepted, also through a `const` in a function.
+- If it writes a property called `every`, functions that read or call a member of that name are errors.
+- If it passes on a built-in constructor, a prototype or the global object, as `mixin(Array, mine)`, `extend(window, mine)` and `Object.getPrototypeOf(x)` can, writes in every file count. Functions that use a built-in object, or read a field that a record can leave out, are errors if some file writes a key that is known only at run time, or a member such as `exec` that built-in objects have. `xs.map(Number)`, `x instanceof Map` and `new Map()` pass nothing on.
+- If it passes on or stores a class with contracts or its prototype, as `mixin(Counter, [Loud])` and `container.register(Counter)` do, the methods of that class are errors. So are the methods of a class with contracts in a file that uses methods or getters of a class that is changed or passed on in this way. Creating objects, `instanceof`, `extends`, `Object.freeze(Counter)`, calls of static methods and exports are accepted.
+- If it gives a checked function another value, as in `(clamp as any) = other`, that function is an error.
+
+```text
+clamp.ts:12:10  Math may be replaced by code that is not checked, at patch.ts:3. Shadowed intrinsics are unsupported. This may replace Math or one of its members
+```
+
+This search cannot find every change. [Changes that the search does not find](verification.md#changes-that-the-search-does-not-find) lists the code that it misses.
 
 ## Imports and exports
 
@@ -51,6 +80,7 @@ export default function unit(x: number): number {
 ```
 
 - A file that is imported or re-exported by a relative path or a [path alias](tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
+- `import type`, `export type` and an import whose names all have `type` load nothing, so RattleScript reads the types of that file but does not check it. If it has contracts, the report counts them as not checked, with a line such as `b.ts: 1 contract not checked. Only its types are imported`. With `verbatimModuleSyntax`, only the first two load nothing. Node.js also runs `./b.ts` for `import { type T } from './b.ts'`. The file is still not checked, but RattleScript looks for [changes to built-in objects](#code-that-is-not-checked) in it.
 - An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, constants, package functions with contracts, record types and aliases of `bigint`, `number`, `boolean` and `string` types, such as `type Unit = 'kg' | 'lb'`. Any other name is an error where the function uses it.
 - An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `var` follows [rules of its own](#variables-declared-with-var). An imported `let`, and a constant of a package, are errors where a function uses them.
 - Importing a package is assumed to leave JavaScript's built-ins as they are.
@@ -212,18 +242,18 @@ export function firstPositive(xs: readonly number[]): number {
 
 ## Arrays and collections
 
-| Feature                                               | Status      | Notes                                                                                                                                |
-| ----------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Reading `xs[i]`                                       | Supported   | The index must be provably valid, or the check reports `Array index out of bounds`.                                                  |
-| `map`, `filter`, `every`, `some`, `find`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks).                                                                         |
-| `includes`, `indexOf`, `slice`, array spread          | Supported   | Without a start position for a search. See [the rules](rts.md#search-copy-and-join-arrays).                                          |
-| `reduce`                                              | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                              |
-| Building a local array with `push`                    | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                    |
-| Arrays of objects                                     | Unsupported | `Array parameters need numeric, boolean or string elements`. Tracked in [#270](https://github.com/bhouston/rattlescript/issues/270). |
-| Changing an array parameter                           | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                       |
-| `sort`, `concat` and others                           | Unsupported | Use spread instead of `concat`.                                                                                                      |
-| `Map` and `Set`                                       | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                         |
-| Typed arrays                                          | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.           |
+| Feature                                               | Status      | Notes                                                                                                                                                                                                                                        |
+| ----------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reading `xs[i]`                                       | Supported   | The index must be provably valid, or the check reports `Array index out of bounds`.                                                                                                                                                          |
+| `map`, `filter`, `every`, `some`, `find`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks).                                                                                                                                                                                 |
+| `includes`, `indexOf`, `slice`, array spread          | Supported   | Without a start position for a search. See [the rules](rts.md#search-copy-and-join-arrays).                                                                                                                                                  |
+| `reduce`                                              | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                                                                                                                                      |
+| Building a local array with `push`                    | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                                                                                                                            |
+| Arrays of objects                                     | Partial     | [Reading fields of the elements](rts.md#read-an-array-of-records), in functions. Storing, comparing or returning an element is rejected, as are `filter` and `find`. Tracked in [#598](https://github.com/bhouston/rattlescript/issues/598). |
+| Changing an array parameter                           | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                                                                                                                               |
+| `sort`, `concat` and others                           | Unsupported | Use spread instead of `concat`.                                                                                                                                                                                                              |
+| `Map` and `Set`                                       | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                                                                                                                                 |
+| Typed arrays                                          | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.                                                                                                                   |
 
 ## Statements and functions
 
@@ -247,7 +277,7 @@ export function firstPositive(xs: readonly number[]): number {
 | Rest parameters                     | Unsupported | Use an array parameter.                                                                                                               |
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                |
-| Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |
+| Module-level `let`                  | Unsupported | A function cannot use one. Module-level constants work in the default mode.                                                           |
 | `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.            |
 | A constant for a `Math` function    | Partial     | `const nativeMax = Math.max` can be called as `nativeMax(a, b)`, except in contracts and `--isolated` functions. Also for `Number`.   |
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |

@@ -76,6 +76,24 @@ test('escapes GitHub annotations and resolves them from the repository root', ()
   }
 });
 
+test('names the files whose contracts were not checked and succeeds', () => {
+  const a = join(dir, 'uses.ts');
+  writeFileSync(
+    a,
+    "import type { K } from './types.js';\n/** @ensures result === x */\nexport function f(x: K): K { return x; }\n",
+  );
+  writeFileSync(
+    join(dir, 'types.ts'),
+    'export type K = bigint;\n/** @ensures result === 1n */\nexport function g(): K { return 2n; }\n',
+  );
+  const run = (...args: string[]) => spawnSync(process.execPath, [...cli, 'check', ...args, a], { encoding: 'utf8' });
+  const text = run();
+  expect(text.stdout).toContain('types.ts: 1 contract not checked. Only its types are imported\n');
+  expect(text.stdout).toContain('1 verified, 0 diagnostics, 1 not checked');
+  expect(text.status).toBe(0);
+  expect(JSON.parse(run('--json').stdout)).toMatchObject({ unchecked: 1, typesOnly: [{ contracts: 1 }] });
+});
+
 const status = (...args: string[]) => spawnSync(process.execPath, [...cli, 'check', ...args]).status;
 
 test('exit codes separate verified, failed and misused checks', () => {

@@ -138,6 +138,9 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   return parts;
 }
 
+// What a regular expression matches is decided by its `exec`.
+const callsExec = new Set(['test', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'split']);
+
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
 // property of that name may have replaced it on a built-in prototype. A key
 // known only at run time counts only in a file that reaches the prototype of a
@@ -152,7 +155,9 @@ export function standardCalls(
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     !['Math', 'Number', 'Object'].includes(node.expression.expression.getText()) &&
-    (written.has(node.expression.name.text) || written.has(patchedBuiltins)) &&
+    (written.has(node.expression.name.text) ||
+      written.has(patchedBuiltins) ||
+      (written.has('exec') && callsExec.has(node.expression.name.text))) &&
     !own?.has(node.expression)
   )
     throw new Error('The method ' + node.expression.name.text + ' may be replaced in this file');
@@ -202,8 +207,10 @@ export function isolate(
   }
 }
 
+export const commonJsUnsupported = 'CommonJS require and module.exports are unsupported';
+
 // A .cjs file states its exports and imports in code that the projection leaves out.
-function commonJs(node: ts.Node): ts.Node | undefined {
+export function commonJs(node: ts.Node): ts.Node | undefined {
   if (
     ts.isIdentifier(node) &&
     ['require', 'module', 'exports'].includes(node.text) &&
@@ -229,11 +236,11 @@ function project(
   try {
     moduleWrites(source);
   } catch (e) {
-    return error(0, (e as Error).message);
+    return stopped(source, e);
   }
   // The ordinary checker reports these in a class-only pass.
   const form = !classesOnly && source.fileName.endsWith('.cjs') && commonJs(source);
-  if (form) return error(form.getStart(), 'CommonJS require and module.exports are unsupported');
+  if (form) return error(form.getStart(), commonJsUnsupported);
   for (const statement of source.statements)
     for (const node of ts.isClassDeclaration(statement) ? statement.members : classesOnly ? [] : [statement]) {
       const jsx = ts.getJSDocTags(node).some((tag) => unbound.has(tag.getStart())) && findJsx(node);

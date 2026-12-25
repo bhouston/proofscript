@@ -47,6 +47,7 @@ const cast = 'The checker cannot prove that the value has this type. Test the va
 const anyArray = 'The type of this array contains any';
 const typeArgument = 'The type any cannot be a type argument';
 const nan = 'TypeScript leaves NaN out of the type of this value';
+const anyField = 'is any, which TypeScript accepts for every other type';
 const never = 'TypeScript finds that no value can get here';
 
 test.each([
@@ -73,6 +74,10 @@ test.each([
   ['xs: readonly number[]', 'const ys = rest<any>(xs); return ys.length > 0 ? bit(ys[0]) : 0;', typeArgument],
   ['n: number', 'const ys: any[] = [n]; return bit(ys[0]);', anyArray],
   ['xs: readonly number[]', 'return bit(xs.reduce((a: any, v: number) => a, 5.5));', anyValue],
+  // Objects.
+  ['rs: readonly A[]', 'if (rs.length === 0) return 0; const r: { a: any } = rs[0]; return record(r);', anyField],
+  ['rs: readonly A[]', 'if (rs.length === 0) return 0; const r: any = rs[0]; return record(r);', anyField],
+  ['rs: readonly A[]', 'if (rs.length === 0) return 0; const r: any = rs[0]; return bit(r.a);', anyValue],
   // A wrong predicate leaves the type never, which also disappears from a union.
   ['n: number', 'return isNumber(n) ? 0 : bit(n);', never],
   ['n: number, c: boolean', 'if (isNumber(n)) return 0; const y = c ? n : 0; return bit(y);', never],
@@ -88,6 +93,7 @@ test.each([
   ['n: number | null', 'return isNumber(n) ? 0 : bitOrNull(n);', 'The value can be something other than null'],
 ])('rejects f(%s) { %s }', async (parameters, body, message) => {
   const { verified, messages } = await check(`
+interface A { readonly a: number }
 function same<T>(x: T): T { return x; }
 /** @ensures result >= 0 */
 function pass<T extends 0 | 1>(x: T): number { return bit(x); }
@@ -170,6 +176,30 @@ test('checks the contract of a function that returns a constant', async () => {
 /** @ensures result === 'b' */
 export function f(): string { return 'a' as const; }`);
   expect({ verified, messages }).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test.each([
+  ['A', '/** @type {Any} */ (r)', anyField],
+  ['A', '/** @type {Bit} */ (/** @type {Any} */ (r))', cast],
+  ['A', '/** @type {Bit} */ (r)', cast],
+  ['Bit', '/** @type {Bit} */ (r)', undefined],
+])('checks a cast of an object in a comment: %s, %s', async (type, value, message) => {
+  const { verified, messages } = await check(
+    `
+/** @typedef {{ a: number }} A
+ * @typedef {{ a: any }} Any
+ * @typedef {{ a: 0 | 1 }} Bit */
+/**
+ * @param {${type}} r
+ * @returns {number}
+ * @ensures result >= 0
+ */
+export function f(r) { return record(${value}); }
+`,
+    '.js',
+  );
+  expect(verified).toEqual(message ? [] : ['f']);
+  expect(messages).toEqual(message ? [expect.stringContaining(message)] : []);
 });
 
 function generate(seed: number) {

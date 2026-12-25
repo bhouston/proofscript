@@ -2,6 +2,7 @@ import { checkArrayReads } from './array-reads.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { boundNames, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
+  elementShape,
   leaves,
   packageRecord,
   patternInputs,
@@ -14,9 +15,19 @@ import {
 } from './records.js';
 import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { standardCalls } from './isolated.js';
+import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
-import { moduleWrites } from './module-writes.js';
+import { moduleWrites, usesEval } from './module-writes.js';
+import {
+  assignments,
+  builtinUse,
+  changesBuiltins,
+  inheritedUse,
+  mayReplace,
+  reached,
+  refersTo,
+  usedClasses,
+} from './patches.js';
 import { common, opaque, parameterName as typeParameterName, scalar, numeric, untested, type Typed } from './scalar.js';
 import type { Scope } from './loop-inference.js';
 import {
@@ -49,8 +60,8 @@ import {
 } from './lower-objects.js';
 import { text } from './lower-strings.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
-import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordPath } from './lower-records.js';
-import { arrayValue, iterate, push, reduce, search } from './lower-arrays.js';
+import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordValue } from './lower-records.js';
+import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
@@ -65,10 +76,13 @@ import {
   declarations,
   functionBinding,
   functionNames,
-  importedValue,
   importUse,
   inertArrowBinding,
+  isModuleValue,
+  loadsNothing,
+  moduleValue,
   namedConstant,
+  resolveSymbol,
   typeImport,
   type CheckedFunction,
   type Constants,
@@ -88,6 +102,7 @@ import {
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
 import {
+  arrayOf,
   declaredName,
   elementSort,
   isArray,
@@ -105,11 +120,48 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars } from './var-scope.js';
+import { basename } from 'node:path';
 import ts from 'typescript';
 
-const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
+/** Whether code has a clause of a contract. */
+export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
   (ts.isCallExpression(node) && !!marker(checker, node)) ||
   !!ts.forEachChild(node, (child) => contracted(child, checker));
+
+/** What a top-level statement is, for one that no check covers. */
+function unsupportedStatement(node: ts.Node, native: boolean) {
+  if (ts.isClassDeclaration(node))
+    return native
+      ? 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file'
+      : 'Unsupported top-level class. Add JSDoc contracts to its methods to check them';
+  const kind = (): string => {
+    if (ts.isFunctionDeclaration(node)) {
+      if (node.asteriskToken) return 'a generator function. Checked functions return one value';
+      if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
+        return 'an async function. Checked functions must be synchronous, so move the calculation to one';
+      return node.name
+        ? 'a function without a body. Overloads are unsupported, so write one signature'
+        : 'a function without a name. Expected a named function';
+    }
+    if (ts.isArrowFunction(node))
+      return 'an async function. Checked functions must be synchronous, so move the calculation to one';
+    if (ts.isModuleDeclaration(node)) return 'a namespace. Declare its functions at the top level of a file';
+    if (ts.isEnumDeclaration(node)) return 'an enum. Declare a constant for each value';
+    if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node))
+      return 'a type that is neither a record nor an alias of bigint, number, boolean or string';
+    if (ts.isExportAssignment(node)) return 'the export of an expression. Export a named function or constant';
+    return `${ts.SyntaxKind[node.kind]}. It runs when the module loads and is not checked. Move it to another file`;
+  };
+  return `Unsupported top-level statement: ${kind()}`;
+}
+
+/** Whether evaluating a value creates a function or class that could be checked if it were declared as one. */
+function createsFunction(value: ts.Expression | undefined): boolean {
+  if (!value) return false;
+  if (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value))
+    return createsFunction(value.expression);
+  return ts.isArrowFunction(value) || ts.isFunctionExpression(value) || ts.isClassExpression(value);
+}
 
 function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeChecker, generic: boolean) {
   if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return false;
@@ -279,12 +331,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, 'Expected the global Math object');
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
-  const path = recordPath(lowering, node);
-  if (path) {
-    if (typeof path.sort !== 'string')
-      fail(node, 'Pass a record directly to a verified function or read its fields by name');
-    return narrowed(lowering, node, { sort: path.sort, expr: { loc, kind: 'var', name: path.name } });
-  }
+  const field = recordValue(lowering, node, scope, mode);
+  if (field) return narrowed(lowering, node, field);
   if (ts.isIdentifier(node)) {
     if (objectPath(lowering, node)) whole(lowering, node);
     const named = fieldPath(lowering, node);
@@ -360,6 +408,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
   const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
+  const visited = ts.isCallExpression(node) && !member && recordCall(lowering, node, scope, mode);
+  if (visited) return visited;
   if (ts.isCallExpression(node) && ofRecord(lowering, node.expression))
     fail(
       node,
@@ -820,6 +870,10 @@ export function lower(
   library?: LibraryImports,
   // Statements that no proof may rely on.
   untrusted: Untrusted = new Map(),
+  // Only list what is wrong outside the functions, because the sources have other errors.
+  statementsOnly = false,
+  // Files outside the check that run when it does, because an import that only names types loads them.
+  loaded: readonly ts.SourceFile[] = [],
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -830,6 +884,8 @@ export function lower(
   fatal: boolean;
   /** Components without a contract. */
   skipped: number;
+  /** Files with classes whose methods other code may replace. */
+  patchedClasses: string[];
 } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -862,20 +918,42 @@ export function lower(
   const components: ts.Node[] = [];
   const sources = Array.isArray(source) ? source : [source];
   // This directive marks the default library, which is how globals are recognized.
-  for (const file of sources)
+  for (const file of sources) {
     if (file.hasNoDefaultLib) attempt(() => fail(file, 'The no-default-lib reference is unsupported'));
+    // Its exports can differ from its declarations, and TypeScript finds only some of the files that it loads.
+    const { commonJsModuleIndicator } = file as { commonJsModuleIndicator?: ts.Node };
+    const form =
+      (/\.c[jt]s$/.test(file.fileName) ? commonJs(file) : undefined) ??
+      commonJsModuleIndicator ??
+      file.statements.find((s) => ts.isImportEqualsDeclaration(s) || (ts.isExportAssignment(s) && s.isExportEquals));
+    if (form) attempt(() => fail(form, commonJsUnsupported));
+  }
   // Constants first, so a default can name one declared later in the file.
-  // An invalid constant could throw when the module loads, so it is fatal.
+  // Any other value is an error only where a function uses it. In a .rts file every declaration has to be supported.
   const constants: Constants = new Set();
+  let skipped = 0;
+  // Files with code that this check does not read.
+  const unread = new Set<ts.SourceFile>();
   for (const file of sources)
     for (const node of file.statements)
       if (ts.isVariableStatement(node)) {
-        const before = diagnostics.length;
-        attempt(() => constant(node, checker, constants, attempt));
+        const unknown = new Set<ts.Node>();
+        constant(node, checker, constants, (d, reason) => {
+          unknown.add(d);
+          attempt(() => {
+            if (isNative(file)) fail(d, reason);
+            owner = '';
+            if (contracted(d, checker))
+              fail(d, 'Contracts are unsupported here. Declare a function, or a const with an arrow function');
+            if (d.initializer) unread.add(file);
+            if (createsFunction(d.initializer)) skipped++;
+          });
+        });
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);
-        const unsafe = distrust && node.declarationList.declarations.find((d) => !literalDeclaration(d));
-        if (unsafe && diagnostics.length === before) {
+        const unsafe =
+          distrust && node.declarationList.declarations.find((d) => !unknown.has(d) && !literalDeclaration(d));
+        if (unsafe) {
           diagnostics.push(distrust(unsafe.name.getText()));
           fatal = true;
         }
@@ -885,16 +963,39 @@ export function lower(
   // A package function has a name of its own, whatever the project calls its functions.
   const names = new Map(allNames);
   const files = new Set(sources);
-  // Every import that a function or a record uses must lead to a checked declaration or to one of a package.
-  function checkImports(node: ts.Node): void {
+  // The files behind type imports. They are not checked, but their types are read.
+  const types = library?.types ?? [];
+  // Every name of a module that a function uses must lead to a checked declaration or to one of a package. The types
+  // that it uses can name others.
+  function checkNames(node: ts.Node, seen = new Set<ts.Node>()): void {
     // Nothing can depend on the type of a field that no function can read.
     if (ts.isPropertySignature(node) && !readableField(node, checker)) return;
-    ts.forEachChild(node, checkImports);
-    const use = ts.isIdentifier(node) && importUse(node, sources, checker);
-    if (!use) return;
+    ts.forEachChild(node, (child) => checkNames(child, seen));
+    if (!ts.isIdentifier(node)) return;
+    const typeOf = (d: ts.Declaration | undefined) => {
+      if (!d || seen.has(d) || (!ts.isTypeAliasDeclaration(d) && !ts.isInterfaceDeclaration(d))) return;
+      const file = d.getSourceFile();
+      if (file.isDeclarationFile) return;
+      seen.add(d);
+      const problem = sources.includes(file) ? undefined : library?.typeProblem(d);
+      if (problem) fail(d, problem);
+      checkNames(d, seen);
+    };
+    const use = importUse(node, [...sources, ...types], checker);
+    const type = ts.isPartOfTypeNode(use?.node ?? node);
+    if (!use) {
+      const symbol = resolveSymbol(node, checker);
+      if (type) return symbol?.declarations?.forEach(typeOf);
+      const d = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)?.valueDeclaration
+        : symbol?.valueDeclaration;
+      // `typeof limit` as a type only reads the type.
+      if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
+        if (!ts.findAncestor(node, ts.isTypeNode)) fail(node, moduleValue(node.text, d, false, checker));
+      return;
+    }
     if (use.module?.text === '@rattlescript/core')
       fail(node, 'Import the names of @rattlescript/core directly, not through another file');
-    const type = ts.isPartOfTypeNode(use.node);
     // A constant can share the name of a type.
     let declaration = type
       ? use.symbol?.declarations?.find((d) => d !== use.symbol!.valueDeclaration)
@@ -923,13 +1024,13 @@ export function lower(
     if (type) {
       if (!declaration || (!recordDeclaration(declaration, checker) && !scalarAlias(declaration, checker)))
         fail(node, typeImport);
-      return;
+      return typeOf(declaration);
     }
     const name = declaration && names.get(declaration);
     if (!name)
       return declaration && constants.has(declaration)
         ? undefined
-        : fail(use.node, importedValue(use.node.getText(), declaration));
+        : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
   const used = (file: ts.SourceFile) =>
@@ -939,6 +1040,7 @@ export function lower(
   for (const file of files)
     for (const item of used(file)) {
       const external = externals.get(item);
+      if (statementsOnly && (ts.isVariableDeclaration(item) || ts.isFunctionDeclaration(item))) continue;
       attempt(() => {
         const node = ts.isVariableDeclaration(item) ? item.initializer : item;
         if (inertArrowBinding(item) || (ts.isFunctionDeclaration(node) && node.name))
@@ -956,6 +1058,7 @@ export function lower(
         }
         const distrust = untrusted.get(topLevel(node));
         // An import from a package has no effect but the names it brings.
+        const typesOnly = !!library && loadsNothing(node, library.verbatim);
         const relative = ts.isImportDeclaration(node) && relativePath(moduleSpecifier(node)?.text ?? '');
         if (
           distrust &&
@@ -985,16 +1088,46 @@ export function lower(
         }
         if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && !isNative(file))) {
           // Without a module it only lists exports of this file.
-          if (node.moduleSpecifier) checkModule(node, sources, checker, library);
+          const specifier = moduleSpecifier(node);
+          if (!specifier) return;
+          const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
+          // Only the types of the file matter, and TypeScript has found those.
+          if (typesOnly && specifier.text !== '@rattlescript/core' && !(target && isNative(target))) return;
+          const bare = ts.isImportDeclaration(node) && !node.importClause;
+          const unnamed = 'An import without a name is unsupported, because it only runs the code of the module';
+          if (bare && (!target || isNative(file))) fail(node, unnamed);
+          // TypeScript has reported it.
+          if (statementsOnly && !target) return;
+          checkModule(node, sources, checker, library);
+          // The code of the module is part of this check, so it cannot replace a built-in object unseen.
+          owner = '';
+          if (bare) fail(node, unnamed);
           return;
         }
         // The isolated method checker verifies these classes in a separate pass.
         if (contractClass(node) && !isNative(file)) {
           classes = true;
+          unread.add(file);
           return;
         }
         if (inert(node)) owner = '';
-        if (recordDeclaration(node, checker) || scalarAlias(node, checker)) return checkImports(node);
+        if (isNative(file)) {
+          if (recordDeclaration(node, checker) || scalarAlias(node, checker)) return checkNames(node);
+        } else if (!external) {
+          // A type is read where a function uses it, and a declaration without a value runs no code.
+          if (
+            ts.isInterfaceDeclaration(node) ||
+            ts.isTypeAliasDeclaration(node) ||
+            ts.isEmptyStatement(node) ||
+            (ts.canHaveModifiers(node) && node.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword))
+          )
+            return;
+          if (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) {
+            unread.add(file);
+            owner = '';
+            if (ts.isEnumDeclaration(node) && !contracted(node, checker)) return;
+          }
+        }
         if (
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
@@ -1005,20 +1138,13 @@ export function lower(
               (m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword,
             ))
         ) {
-          return fail(
-            node,
-            ts.isClassDeclaration(node)
-              ? isNative(file)
-                ? 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file'
-                : 'Unsupported top-level class. Add JSDoc contracts to its methods to check them'
-              : 'Unsupported top-level statement. Expected a named synchronous function, named import or const',
-          );
+          return fail(node, unsupportedStatement(node, isNative(file)));
         }
         const name = names.get(functionBinding(node))!;
         if (signatures.has(name)) fail(node, 'Duplicate function');
         owner = name;
         const objects: Libraries = new Map();
-        const records: Shape = [];
+        const records: NonNullable<Fn['records']> = [];
         const params: Param[] = [];
         let callback: string | undefined;
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
@@ -1029,7 +1155,7 @@ export function lower(
         )
           fail(node, 'Expected a generic step with one opaque context');
         const array = (type: ts.TypeNode | undefined, plain?: 'parameter') =>
-          !!arraySort(type, checker, float64Policy, plain);
+          !!arraySort(type, checker, float64Policy, plain) || (!!plain && !!elementShape(type, checker, float64Policy));
         const general = numericDefaults(
           node,
           checker,
@@ -1129,15 +1255,27 @@ export function lower(
             : external
               ? packageRecord(param, type, checker, numericPolicy)
               : recordShape(type, checker, numericPolicy);
+          const elements = library || shape ? undefined : elementShape(type, checker, numericPolicy);
           const given = checker.getTypeAtLocation(param);
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
             (checker.isOptionalParameter(param) || (!(given.flags & ts.TypeFlags.Any) && nilOf(given).undefined));
-          if (omitted && (shape || library)) fail(param, onlyScalars);
+          if (omitted && (shape || elements || library)) fail(param, onlyScalars);
           if (shape) {
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
+          } else if (elements) {
+            // Its declaration would have to show that it writes to no element.
+            if (external) fail(param, 'it takes an array of objects, which only a checked function can take');
+            if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
+            records.push({ name: id, sort: elements, array: true });
+            for (const { name: field, sort, refinement: numericType } of leaves(id + '[]', elements))
+              params.push({
+                name: field,
+                sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>),
+                ...(numericType && { refinement: numericType + '[]' }),
+              });
           } else if (library) {
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
@@ -1224,7 +1362,7 @@ export function lower(
             body: [],
           },
         });
-        if (!external) checkImports(node);
+        if (!external) checkNames(node);
       }, external);
     }
   // The predicate of each refinement, found where the refinement is declared.
@@ -1263,27 +1401,12 @@ export function lower(
       }
       checkUse(file);
     });
-  // The rest of the file is lowered, so only a component can replace a built-in method unseen.
-  const replaced = new Set<string>();
-  for (const node of components)
-    attempt(() => {
-      try {
-        for (const name of moduleWrites(node.getSourceFile()).properties) replaced.add(name);
-      } catch (e) {
-        fail(node, (e as Error).message);
-      }
-    });
   const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
   for (const entry of signatures.values()) {
     // An import that the function uses was already rejected.
     if (unsupported.has(entry.fn.name)) continue;
     attempt(() => {
       owner = entry.fn.name;
-      try {
-        if (replaced.size) standardCalls(entry.declaration, replaced, names);
-      } catch (e) {
-        fail(entry.declaration, (e as Error).message);
-      }
       // In TypeScript code the type annotations decide, not the JSDoc types.
       const lost = javascriptFile.test(entry.declaration.getSourceFile().fileName) && lostType(entry.declaration);
       if (lost) fail(lost.node, lost.message);
@@ -1291,8 +1414,118 @@ export function lower(
       lowerBody(entry, environment);
     }, externals.get(entry.declaration));
   }
-  if (sources[0] && !signatures.size && !diagnostics.length && !classes)
-    diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
+  // A lowered function changes nothing outside itself. Any other code can replace a built-in object or method.
+  for (const [declaration, name] of names)
+    if (unsupported.has(name) && sources.includes(declaration.getSourceFile())) unread.add(declaration.getSourceFile());
+  for (const node of components) unread.add(node.getSourceFile());
+  const checkedClasses = sources.flatMap((file) => file.statements.filter(contractClass));
+  const all = new Set([...sources, ...loaded]);
+  // Each class that a check depends on, with the checked class and the place that needs it.
+  const needed = (projected ? [] : checkedClasses).flatMap((user) =>
+    [[user, undefined] as const, ...usedClasses(user, checker, all)].map(([cls, use]) => ({ cls, user, use })),
+  );
+  const contractClasses = new Set<ts.Node>(needed.map(({ cls }) => cls));
+  const replaced = new Set<string>();
+  let unknown: Unsupported | undefined;
+  const assigned = new Map<string, ts.Node>();
+  const written = new Map<ts.SourceFile, Unsupported | ReadonlySet<string>>();
+  // Classes that the code passes on, and the first built-in object or prototype that it can change under another name.
+  const passed = new Map<ts.Node, ts.Node>();
+  let hidden: ts.Node | undefined;
+  // The names of the functions are only looked at if a file was rejected, so any of them can have such code.
+  for (const file of projected ? [] : new Set([...(statementsOnly ? sources : unread), ...loaded]))
+    try {
+      assignments(file, (id) => {
+        const declaration = ts.isFunctionDeclaration(id.parent)
+          ? file.statements.filter(ts.isFunctionDeclaration).find((d) => d.name?.text === id.text)
+          : resolveSymbol(id, checker)?.valueDeclaration;
+        const name = declaration && names.get(declaration);
+        if (name) assigned.set(name, id);
+      });
+      reached(file, checker, contractClasses, ({ cls, node }) => {
+        if (!cls) hidden ??= node;
+        else if (!passed.has(cls)) passed.set(cls, node);
+      });
+      const found = file.text.includes('eval') && usesEval(file);
+      // It can also replace the functions of the module.
+      if (found) attempt(() => fail(found, 'eval may replace any declaration of the module'));
+      const { properties, foreign } = moduleWrites(file);
+      for (const name of properties) replaced.add(name);
+      written.set(file, foreign);
+    } catch (e) {
+      if (!(e instanceof Unsupported)) throw e;
+      unknown ??= e;
+      written.set(file, e);
+    }
+  // One file can hold the object and another write to it.
+  const foreignNames = new Set<string>();
+  for (const [file, writes] of written)
+    if (!(writes instanceof Unsupported)) {
+      for (const name of writes) foreignNames.add(name);
+      if (hidden && changesBuiltins(file, writes))
+        unknown ??= new Unsupported(
+          hidden,
+          `${hidden.getText()} can lead to it, and other code writes to it. Name the object where it is changed`,
+        );
+    }
+  // The check of a class reads its own file, so look for the writes of the others here.
+  const patchedClasses: string[] = [];
+  for (const { cls, user, use } of written.size ? needed : [])
+    attempt(() => {
+      owner = '';
+      const own = user.getSourceFile();
+      const reject = (node: ts.Node, message: string) => {
+        patchedClasses.push(own.fileName);
+        fail(use ?? node, message);
+      };
+      for (const [file, writes] of written) {
+        if (file === own || file === cls.getSourceFile() || writes instanceof Unsupported) continue;
+        // `counts[key] = 1` is ordinary code in a file that does not use the class.
+        const any = writes.has('*') && refersTo(file, cls, checker);
+        const member = cls.members.find(
+          (m) => m.name && !ts.isPropertyDeclaration(m) && (any || writes.has(m.name.getText())),
+        );
+        if (member)
+          reject(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
+      }
+      const place = passed.get(cls);
+      if (place)
+        reject(
+          cls,
+          `The methods of ${cls.name?.text ?? 'the class'} ${mayReplace(new Unsupported(place, 'The code passes the class on, so other code can change it'))}`,
+        );
+      // Its own check reports what is wrong with its file.
+      if (!use && unknown && unknown !== written.get(own))
+        reject(cls, `A built-in object that the methods use ${mayReplace(unknown)}`);
+    });
+  for (const { fn, declaration } of signatures.values()) {
+    if ((!replaced.size && !unknown && !assigned.size) || fn.trusted || unsupported.has(fn.name)) continue;
+    attempt(() => {
+      owner = fn.name;
+      const assignment = assigned.get(fn.name);
+      if (assignment)
+        fail(
+          assignment,
+          `This gives the function ${assignment.getText()} another value. Remove or rename it to check the function`,
+        );
+      const use = unknown && builtinUse(declaration, checker, constants);
+      if (use) fail(use, `${use.getText().split('\n')[0]} ${mayReplace(unknown!)}`);
+      const field = hidden && inheritedUse(declaration, checker, foreignNames);
+      if (field) fail(field, `Code that is not checked may give every object the field ${field.getText()}`);
+      try {
+        standardCalls(declaration, replaced, names);
+      } catch (e) {
+        fail(declaration, (e as Error).message);
+      }
+      // `limits.max = 5` cannot change `Math.max`, unless a value leads to its object.
+      const member = builtinUse(declaration, checker, constants, foreignNames, !!hidden);
+      if (member) fail(member, `${member.getText()} may be replaced: code that is not checked writes to this name`);
+    });
+  }
+  // A file that others import types from has done its part.
+  const [first] = sources;
+  if (first && !types.includes(first) && !signatures.size && !diagnostics.length && !classes && !statementsOnly)
+    diagnostics.push({ ...location(first), message: 'No functions to verify' });
   return {
     signatures,
     functions: fatal ? [] : [...signatures.values()].map((s) => s.fn).filter((fn) => !unsupported.has(fn.name)),
@@ -1300,6 +1533,7 @@ export function lower(
     unsupported,
     unmodeled,
     fatal,
-    skipped: components.length,
+    skipped: components.length + skipped,
+    patchedClasses,
   };
 }

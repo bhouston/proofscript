@@ -88,7 +88,7 @@ test.each([
 });
 
 test.each([
-  ['const Math = {};', 'Shadowed intrinsics are unsupported in isolated mode'],
+  ['const Math = {};', 'Shadowed intrinsics are unsupported. Rename the variable Math'],
   ['function f(){}', 'Expected a JSDoc contract in isolated mode'],
   ['/** @ensures true */ function f$(){return 1}', 'Reserved $ or escape in isolated function'],
   ['/** @ensures true */ function f(){return `a${ y$ }b${ 1 }`}', 'Reserved $ or escape in isolated function'],

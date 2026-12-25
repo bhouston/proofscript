@@ -18,7 +18,7 @@ import type { Expr, Fn, Param, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasCall } from './lower-math.js';
-import { checkFields, recordArgument } from './lower-records.js';
+import { checkFields, elementsArgument, recordArgument } from './lower-records.js';
 import type { CheckedFunction } from './module-scope.js';
 import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
@@ -275,7 +275,7 @@ function instantiation(
     let given: Sort;
     if (isArray(sort)) {
       const array = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
-      if (!isArray(array)) return fail(arg, 'Expected the name of an array');
+      if (!isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
       given = elementSort(array);
     } else {
       const value = lowering.expression(arg, scope, mode);
@@ -405,6 +405,11 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const args = inputs.flatMap((input, i): Expr[] => {
     const arg = node.arguments[offset + i];
     const shape = target.fn.records?.find((r) => r.name === input);
+    if (shape?.array) {
+      const values = elementsArgument(lowering, arg!, shape.sort as Shape, scope, mode);
+      checkFields(checker, arg!, checker.getTypeAtLocation(parameters[i]!), true);
+      return values;
+    }
     if (shape) {
       const { name } = parameters[i]!;
       const given = arg ?? defaults[i]!;

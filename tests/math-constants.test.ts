@@ -90,7 +90,7 @@ export class A {
 });
 
 const max = 'const m = Math.max;\n';
-const typed = 'Top-level constants need a closed initializer';
+const typed = 'm is a module constant whose value is unknown here';
 test.each([
   [
     'a member without a model',
@@ -102,7 +102,7 @@ test.each([
     max + f('return Math.max(a, 1);', 'Object.is(result, m(a, 1))'),
     'Calls inside contracts are unsupported',
   ],
-  ['a let', 'let m = Math.max;\n' + f('return m(a, 1);'), 'Only direct calls to verified functions'],
+  ['a let', 'let m = Math.max;\n' + f('return m(a, 1);'), 'm is a module variable that can change'],
   [
     'a var that is assigned',
     'var m = Math.max;\n' + f('return m(a, 1);') + 'export function g() { m = Math.min; }',
@@ -128,7 +128,7 @@ test.each([
   ['a receiver', max + f('return { m }.m(a, 1);'), 'Unsupported expression'],
   ['an optional call', max + f('return m?.(a, 1);'), 'Optional chaining is unsupported'],
   ['a replaced member', 'Math.max = () => 0;\n' + max + f('return m(a, 1);'), 'Unsupported top-level statement'],
-  ['a Math of the file', 'const Math = { max: 1 };\n' + max + f('return a;'), typed],
+  ['a Math of the file', 'const Math = { max: (a = 1, b = 1) => a + b };\n' + max + f('return m(a, 1);'), typed],
 ])('rejects %s', async (_, code, message) => {
   const { verified, diagnostics } = await check(code);
   expect(verified).toEqual([]);

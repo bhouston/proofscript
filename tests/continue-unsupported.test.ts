@@ -67,17 +67,15 @@ test('skips inert unsupported arrows without trusting their callers', async () =
   ]);
 });
 
-test('an effectful initializer next to an unsupported arrow still rejects the module', async () => {
+test('an effectful initializer next to an unsupported arrow does not stop the other functions', async () => {
   const file = write(
     'effectful-arrow.ts',
     `const unsupported: (x: bigint) => bigint = (x) => x, effect = Date.now();
      export function independent(x: bigint): bigint { return x; }`,
   );
   const report = await verify([file]);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics.some((d) => d.message.includes('Top-level constants need a closed initializer'))).toBe(
-    true,
-  );
+  expect(report.verified).toEqual(['independent']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Unsupported top-level arrow declaration']);
 });
 
 test('an imported unsupported arrow cannot be trusted by its caller', async () => {
@@ -120,8 +118,8 @@ test('failFast restores the whole-module rejection', async () => {
 test('reports how many functions were skipped when the module is rejected', async () => {
   const file = write(
     'module-errors.ts',
-    `const bad = Math.random();
-     const alsoBad = Date.now();
+    `const bad: string = 1;
+     namespace AlsoBad {}
      export function first(x: number): number { return x; }
      export const second = (x: number): number => x;`,
   );
@@ -149,19 +147,19 @@ test('counts skipped functions when a TypeScript error blocks the module', async
 });
 
 test.each([
-  ['const first = Date.now(), second = Math.random();', 'Top-level constants need a closed initializer'],
-  ['let first = Date.now(), second = Math.random();', 'Top-level let bindings need an initializer'],
-])('reports each invalid binding in one module declaration', async (declaration, message) => {
+  ['const first = Date.now(), second = Math.random();', 'is a module constant whose value is unknown here'],
+  ['let first = Date.now(), second = Math.random();', 'is a module variable that can change'],
+])('reports each use of an unknown binding: %s', async (declaration, message) => {
   const file = write(
     'multiple-bindings.ts',
-    `${declaration}\nexport function firstFunction(): number { return 1; }\nexport function secondFunction(): number { return 2; }`,
+    `${declaration}\nexport function firstFunction(): number { return first; }\nexport function secondFunction(): number { return second; }`,
   );
   const report = await verify([file]);
   expect(report.verified).toEqual([]);
-  expect(report.unchecked).toBe(2);
-  expect(report.diagnostics).toHaveLength(2);
-  expect(report.diagnostics.every((d) => d.message.includes(message))).toBe(true);
-  expect(report.diagnostics[0].column).not.toBe(report.diagnostics[1].column);
+  expect(report.diagnostics.map((d) => [d.line, d.message])).toEqual([
+    [2, expect.stringContaining('first ' + message)],
+    [3, expect.stringContaining('second ' + message)],
+  ]);
 });
 
 test('reports TypeScript errors alongside a malformed JSDoc contract', async () => {
@@ -250,7 +248,7 @@ function client(): boolean { return even(4n); }
   ]);
 });
 
-test('reports and skips declarations that run no code, but rejects the rest', async () => {
+test('reports classes and statements without a contract, and checks the functions beside them', async () => {
   const fn = `export function one(): bigint { return 1n; }\n`;
   const skipped = await verify([
     write(
@@ -260,16 +258,15 @@ test('reports and skips declarations that run no code, but rejects the rest', as
     ),
   ]);
   expect(skipped.verified).toEqual(['one']);
-  expect(skipped.diagnostics).toHaveLength(3);
+  expect(skipped.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining('Unsupported top-level class')]);
   for (const statement of [
     'class Base {}\nclass Child extends Base {}',
     'class Counter { static count = 1; }',
     "class Keyed { ['k']() { return 1; } }",
-    'let x = Date.now();',
-    'const x = Date.now();',
+    'Date.now();',
   ]) {
     const report = await verify([write('effect.ts', fn + statement + '\n')]);
-    expect(report.verified).toEqual([]);
+    expect(report.verified).toEqual(['one']);
     expect(report.diagnostics.length).toBeGreaterThan(0);
   }
 });
@@ -306,18 +303,17 @@ test('incremental sessions never cache an unsupported function', async () => {
   expect(again.reused).toBe(1);
 });
 
-test.each(['const', 'let'])('fail-fast rejects every function after multiple invalid %s bindings', async (kind) => {
+test('fail-fast rejects every function after an unsupported statement', async () => {
   const file = write(
-    `failfast-${kind}.ts`,
-    `${kind} first = Date.now(), second = Math.random();
+    'failfast.ts',
+    `Date.now();
      export function good(): number { return 1; }
      export function other(): number { return 2; }`,
   );
   const report = await verify([file], { failFast: true });
   expect(report.verified).toEqual([]);
   expect(report.unchecked).toBe(2);
-  expect(report.diagnostics).toHaveLength(2);
-  expect(report.diagnostics.every((d) => d.message.includes('Top-level'))).toBe(true);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining('ExpressionStatement')]);
 });
 
 test('a malformed function annotation rejects isolated methods in the same module', async () => {
