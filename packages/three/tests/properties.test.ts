@@ -50,7 +50,7 @@ test.each([
   ['Precondition failed calling expectedHalf', 'expectedHalf', 'return expectedHalf(a);', 'inconclusive'],
   // These never reach the solver.
   ["TS2304 Cannot find name 'missing'.", 'half', 'return missing(a);', 'unsupported'],
-  ['Only let and const declarations are supported', 'half', 'var c = a; return c;', 'unsupported'],
+  ['Expected local with initializer', 'half', 'let c; c = a; return c;', 'unsupported'],
   ['Recursive call to lerp requires decreases', 'half', 'return lerp(a, b, t);', 'unsupported'],
 ])('%s has a status that does not depend on its wording', async (reason, callee, body, status) => {
   const input = `/** @param {number} x

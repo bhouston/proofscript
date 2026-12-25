@@ -72,7 +72,7 @@ test.each([
   ['function f():number{return;}', 'Return value does not match'],
   ['function f():void{return 0;}', 'Return value does not match'],
   ['function f():void{let x:number;}', 'Expected local with initializer'],
-  ['function f():void{var x=1;}', 'Only let and const'],
+  ['function f():void{var x=1;var x=2;}', 'The var x is declared again'],
   ['function f():void{const a=0;a=1;}', 'Assignment only supported'],
   ['function f(a:readonly number[]):void{a[0]=0;}', 'Index assignment is supported only on a local array'],
   ['function f(a:readonly number[]):void{a=a;}', 'Assignment only supported'],

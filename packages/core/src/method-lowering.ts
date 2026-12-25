@@ -1316,7 +1316,7 @@ function lowerWith(
       };
       if (ts.isIdentifier(left)) {
         const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
-        if (!binding || !ts.isVariableDeclaration(binding) || !(binding.parent.flags & ts.NodeFlags.Let))
+        if (!binding || !ts.isVariableDeclaration(binding) || binding.parent.flags & ts.NodeFlags.Const)
           return fail(left, 'Expected a let local');
         const name = lowering.irName(left);
         const { type, array, view } = forms.known.get(name)!;

@@ -14,8 +14,8 @@ import { fail, location } from './unsupported.js';
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
   const { signatures, checker, projected, policy, ghosts, mutated } = lowering;
   const flags = list.flags & ts.NodeFlags.BlockScoped;
-  if (flags !== ts.NodeFlags.Const && flags !== ts.NodeFlags.Let)
-    fail(list, 'Only let and const declarations are supported');
+  // A var here behaves like let. See `checkVars`.
+  if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   return list.declarations.flatMap((d) => {
     if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
     // A const can name a library object. Reads through it use the same inputs.
@@ -91,7 +91,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     }
     scope.set(name, sort);
     return lowering.write(
-      { loc: location(d), kind: flags === ts.NodeFlags.Let ? 'let' : 'const', name, expr },
+      { loc: location(d), kind: flags === ts.NodeFlags.Const ? 'const' : 'let', name, expr },
       annotation,
       name,
       d,
@@ -144,7 +144,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     (!(ts.isParameter(parameter!) && parameter.parent === declaration && !left.text.includes('$')) &&
       (!ts.isVariableDeclaration(binding) ||
         !ts.isVariableDeclarationList(binding.parent) ||
-        !(binding.parent.flags & ts.NodeFlags.Let)))
+        !!(binding.parent.flags & ts.NodeFlags.Const)))
   )
     fail(left, 'Assignment only supported for let locals and parameters');
   let expr: Expr;
@@ -184,7 +184,12 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     binding.initializer &&
     ts.isNumericLiteral(binding.initializer)
   ) {
-    const line = numericDeclaration(policy, 'let', left.text, binding.initializer);
+    const line = numericDeclaration(
+      policy,
+      binding.parent.flags & ts.NodeFlags.Let ? 'let' : 'var',
+      left.text,
+      binding.initializer,
+    );
     expr = {
       ...expr,
       message: `Conversion to int requires a safe integer. ${left.text} was inferred as an integer because it starts at ${binding.initializer.getText()}. To let it hold any number, write ${line}`,

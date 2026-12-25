@@ -50,7 +50,7 @@ export default function unit(x: number): number {
 
 - A file that is imported or re-exported by a relative path or a [path alias](tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
 - An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, constants, package functions with contracts, record types and aliases of `bigint`, `number`, `boolean` and `string` types, such as `type Unit = 'kg' | 'lb'`. Any other name is an error where the function uses it.
-- An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `let`, and a constant of a package, are errors where a function uses them.
+- An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `var` follows [rules of its own](#variables-declared-with-var). An imported `let`, and a constant of a package, are errors where a function uses them.
 - Importing a package is assumed to leave JavaScript's built-ins as they are.
 - A namespace can only be used to name its exports, as in `m.unit(x)`. It cannot be passed, copied or indexed.
 - `export default` needs a name. Expressions and functions without a name are unsupported.
@@ -182,12 +182,41 @@ export function firstPositive(xs: readonly number[]): number {
 | Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                |
 | Rest parameters                     | Unsupported | Use an array parameter.                                                                                                               |
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
+| `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                |
 | Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |
 | `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.            |
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators), not on `bigint`.                                                                           |
+
+### Variables declared with `var`
+
+A `var` belongs to its whole function, and it is `undefined` until its declaration runs. RattleScript accepts one for which that makes no difference:
+
+```js
+var MAX_LENGTH = 4294967295;
+
+/**
+ * @param {readonly int[]} array
+ * @returns {int}
+ * @ensures -1 <= result && result < array.length
+ */
+export function firstNegative(array) {
+  for (var i = 0, length = array.length; i < length; i++) {
+    var value = array[i];
+    if (value < 0) return i;
+  }
+  return -1;
+}
+```
+
+- **In a function,** each `var` needs an initializer and a name that no other `var`, parameter or function of the function has. It can be used only after its declaration, and inside the block or `for` loop that contains it. So two loops cannot both declare `var i`.
+- **At the top level,** a `var` is a constant and needs the same kind of initializer. The file must have an `import` or `export`, because any script can change the variables of another script. Nothing in the file can assign to the name again, also not in a function without a contract, and the file cannot contain `eval`.
+- **A top-level `var` needs its value before any function runs.** The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back. A `const` has neither limit, because reading it too early throws.
+- Methods follow the same rules, but cannot use a top-level `var` of a file with imports. Functions checked with `--isolated` cannot use a top-level `var`.
+
+Every other `var` is an error that says which rule it breaks. Use `let` or `const` there.
 
 ### Functions that throw
 

@@ -448,7 +448,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
   scope.set(name, sort);
   mutable.add(name);
-  const kind = d.parent.flags & ts.NodeFlags.Let ? 'let' : 'const';
+  const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
   return [
     {
       loc: location(d),
