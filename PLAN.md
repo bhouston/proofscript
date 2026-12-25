@@ -40,7 +40,7 @@ Each feature ships with a program that verifies and a broken one that must fail.
 1. **Accept more ordinary code.** Support [`throw` statements](https://github.com/bhouston/rattlescript/issues/268), [nullable parameters and results](https://github.com/bhouston/rattlescript/issues/271), and [explicit loop invariants in JSDoc](https://github.com/bhouston/rattlescript/issues/230).
 2. **Make results repeatable.** Replace wall-clock solver budgets with a [deterministic limit](https://github.com/bhouston/rattlescript/issues/308), so a loaded machine gives the same answer as an idle one. Reduce [inconclusive floating-point queries](https://github.com/bhouston/rattlescript/issues/235).
 3. **Report more in one run.** Keep checking a class after its [first unsupported method](https://github.com/bhouston/rattlescript/issues/282).
-4. **Bring results into the editor.** Build a language server on the existing session API, with accurate ranges for multiline expressions.
+4. **Bring results into the editor.** The [TypeScript plugin](packages/docs/docs/editor.md) covers `.ts` and `.js` files. Build a language server for `.rts` files and for TypeScript 7, whose own server loads no plugins, and report the range of each problem from core.
 5. **Scale to larger projects.** Keep proofs between runs, and discard them when code or trusted declarations change.
 
 ## Reducing what must be trusted

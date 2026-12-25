@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-// Publish core first so the CLI's workspace:* range resolves to the same release.
-const packages = ['packages/core', 'packages/cli'];
+// Publish core first so the workspace:* range of the others resolves to the same release.
+const packages = ['packages/core', 'packages/cli', 'packages/typescript-plugin'];
 
 export default {
   branches: ['main'],
