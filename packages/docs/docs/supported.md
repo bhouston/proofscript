@@ -29,6 +29,8 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | `--gen-tests`                         | Exported functions                                                   | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                                                            | 10 seconds                                                                 |
 
+`--isolated` looks for code elsewhere in the file that replaces a built-in or a method, but [assumes that some unusual forms do not occur](classes.md#what-isolated-mode-assumes-about-the-rest-of-the-file).
+
 ## Imports and exports
 
 A call means the function that TypeScript resolves it to, through any number of re-exports. In default mode, these forms name a function of another file or of a [package](contracts.md#contracts-of-packages):
