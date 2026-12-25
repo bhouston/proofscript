@@ -306,6 +306,8 @@ export function reached(
       } else if (
         value &&
         symbol === d &&
+        // A function such as `decodeURI` leads to nothing that others use.
+        (ts.isVariableDeclaration(value) || ts.isClassDeclaration(value)) &&
         d.declarations?.some((item) => item.getSourceFile().isDeclarationFile) &&
         checker.getTypeOfSymbolAtLocation(d, node).getProperty('prototype')
       )

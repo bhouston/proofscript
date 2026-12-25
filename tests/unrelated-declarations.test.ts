@@ -556,6 +556,7 @@ class Sub extends Base {}
 export const c = new Counter(), is = (x: unknown) => x instanceof Counter;
 const numbers = ['1'].map(Number), some = [0, 1].filter(Boolean), m = new Map<string, number>(), k = Array.from(m.keys());
 const isMap = (x: unknown) => x instanceof Map;
+export const decoders = [decodeURI, parseInt];
 function plain(x: object) {
   const proto = Object.getPrototypeOf(x);
   return proto === null || proto === Object.prototype || x.constructor === Object || x.constructor.name === 'Q';
