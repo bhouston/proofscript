@@ -17,7 +17,16 @@ import { genericStep } from './callback-context.js';
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
 import { moduleWrites, usesEval } from './module-writes.js';
-import { assignments, builtinUse, changesBuiltins, inheritedUse, mayReplace, reached, refersTo } from './patches.js';
+import {
+  assignments,
+  builtinUse,
+  changesBuiltins,
+  inheritedUse,
+  mayReplace,
+  reached,
+  refersTo,
+  usedClasses,
+} from './patches.js';
 import { common, opaque, parameterName as typeParameterName, scalar, numeric, type Typed } from './scalar.js';
 import type { Scope } from './loop-inference.js';
 import {
@@ -1371,7 +1380,12 @@ export function lower(
     if (unsupported.has(name) && sources.includes(declaration.getSourceFile())) unread.add(declaration.getSourceFile());
   for (const node of components) unread.add(node.getSourceFile());
   const checkedClasses = sources.flatMap((file) => file.statements.filter(contractClass));
-  const contractClasses = new Set<ts.Node>(checkedClasses);
+  const all = new Set([...sources, ...loaded]);
+  // Each class that a check depends on, with the checked class and the place that needs it.
+  const needed = (projected ? [] : checkedClasses).flatMap((user) =>
+    [[user, undefined] as const, ...usedClasses(user, checker, all)].map(([cls, use]) => ({ cls, user, use })),
+  );
+  const contractClasses = new Set<ts.Node>(needed.map(({ cls }) => cls));
   const replaced = new Set<string>();
   let unknown: Unsupported | undefined;
   const assigned = new Map<string, ts.Node>();
@@ -1417,16 +1431,16 @@ export function lower(
     }
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
-  for (const cls of written.size ? checkedClasses : [])
+  for (const { cls, user, use } of written.size ? needed : [])
     attempt(() => {
       owner = '';
-      const own = cls.getSourceFile();
+      const own = user.getSourceFile();
       const reject = (node: ts.Node, message: string) => {
         patchedClasses.push(own.fileName);
-        fail(node, message);
+        fail(use ?? node, message);
       };
       for (const [file, writes] of written) {
-        if (file === own || writes instanceof Unsupported) continue;
+        if (file === own || file === cls.getSourceFile() || writes instanceof Unsupported) continue;
         // `counts[key] = 1` is ordinary code in a file that does not use the class.
         const any = writes.has('*') && refersTo(file, cls, checker);
         const member = cls.members.find(
@@ -1435,14 +1449,14 @@ export function lower(
         if (member)
           reject(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
       }
-      const use = passed.get(cls);
-      if (use)
+      const place = passed.get(cls);
+      if (place)
         reject(
           cls,
-          `The methods of ${cls.name?.text ?? 'the class'} ${mayReplace(new Unsupported(use, 'The code passes the class on, so other code can change it'))}`,
+          `The methods of ${cls.name?.text ?? 'the class'} ${mayReplace(new Unsupported(place, 'The code passes the class on, so other code can change it'))}`,
         );
       // Its own check reports what is wrong with its file.
-      if (unknown && unknown !== written.get(own))
+      if (!use && unknown && unknown !== written.get(own))
         reject(cls, `A built-in object that the methods use ${mayReplace(unknown)}`);
     });
   for (const { fn, declaration } of signatures.values()) {

@@ -33,7 +33,8 @@ Keep regression tests that run the code you ship against independently chosen ex
 
 RattleScript searches the code that it does not check for changes to built-in objects and checked methods. It assumes that this code does none of the following, and reports nothing if it does. A contract could then be reported as verified although it is false.
 
-- **Computed names,** as in `list['__pro' + 'to__']` and `global['Ma' + 'th'].abs = f`, and a built-in constructor that comes out of an object of a package.
+- **Computed names,** as in `list['__pro' + 'to__']` and `global['Ma' + 'th'].abs = f`.
+- **A package that changes a built-in,** as in `mixin(Array, mine)` with a `mixin` from a package, or a built-in constructor that comes out of an object of a package. RattleScript does not read the code of packages.
 - **Code in a string,** such as one passed to `vm.runInThisContext` or `new x.constructor(text)`, and files loaded by a dynamic `import()` or `require`. A use of `eval` or `Function` is rejected.
 - **An object passed to a helper that replaces its methods,** as in `extend(new Counter(), { get: () => -7 })`.
 - **A subclass of an array that overrides a method,** passed as a `readonly number[]`.

@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { intrinsics, memberKey, reflected, wrapper } from './module-writes.js';
+import { intrinsics, memberKey, readsGlobal, reflected, wrapper } from './module-writes.js';
 import { resolveSymbol, type Constants } from './module-scope.js';
 import { location, type Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
@@ -53,9 +53,15 @@ const ownLength = (d: ts.Declaration) =>
 
 /** The name of a field that can be absent. An object without the field has the one of Object.prototype. */
 function inheritedField(node: ts.Node, checker: ts.TypeChecker) {
-  if (ts.isBindingElement(node)) return node.initializer && (node.propertyName ?? node.name);
+  const optional = (symbol: ts.Symbol | undefined) => !!symbol && !!(symbol.flags & ts.SymbolFlags.Optional);
+  if (ts.isBindingElement(node)) {
+    const name = node.propertyName ?? node.name;
+    if (node.initializer) return name;
+    const key = ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name) ? undefined : memberKey(name);
+    return key && optional(checker.getTypeAtLocation(node.parent).getProperty(key)) ? name : undefined;
+  }
   if (!ts.isPropertyAccessExpression(node)) return;
-  return (checker.getSymbolAtLocation(node.name)?.flags ?? 0) & ts.SymbolFlags.Optional ? node.name : undefined;
+  return optional(checker.getSymbolAtLocation(node.name)) ? node.name : undefined;
 }
 
 /** A field that can be absent and has one of these names. */
@@ -245,6 +251,7 @@ export function reached(
   };
   function visit(node: ts.Node): void {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
+    if (readsGlobal(node)) check(node);
     const name = memberName(node);
     if (name === '__proto__' || name === 'constructor') {
       const { expression } = node as ts.PropertyAccessExpression;
@@ -311,6 +318,37 @@ export function reached(
 
 const resolved = (symbol: ts.Symbol, checker: ts.TypeChecker): ts.Symbol | undefined =>
   symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+
+/**
+ * The other classes whose methods and accessors a checked class uses, also through another class, each with a place in
+ * the checked class to report. A contract can only read a getter. Comments have no symbols, so that goes by name.
+ */
+export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, files: Iterable<ts.SourceFile>) {
+  const found = new Map<ts.ClassDeclaration, ts.Node>();
+  const add = (d: ts.Declaration, at: ts.Node) => {
+    const cls = d.parent;
+    if ((!ts.isMethodDeclaration(d) && !ts.isAccessor(d)) || !ts.isClassDeclaration(cls)) return;
+    if (cls === user || found.has(cls) || cls.getSourceFile().isDeclarationFile) return;
+    found.set(cls, at);
+    search(cls, at);
+  };
+  function search(cls: ts.ClassDeclaration, at?: ts.Node) {
+    const visit = (node: ts.Node): void => {
+      if (ts.isPropertyAccessExpression(node))
+        for (const d of checker.getSymbolAtLocation(node.name)?.declarations ?? []) add(d, at ?? node);
+      ts.forEachChild(node, visit);
+    };
+    visit(cls);
+    const comments = cls.getFullText().match(/\/\*\*[\s\S]*?\*\//g) ?? [];
+    const read = new Set([...comments.join('\n').matchAll(/\.\s*([\w$]+)/g)].map(([, name]) => name));
+    for (const file of read.size ? files : [])
+      for (const other of file.statements)
+        for (const member of ts.isClassDeclaration(other) ? other.members : [])
+          if (ts.isGetAccessor(member) && read.has(member.name.getText())) add(member, at ?? cls);
+  }
+  search(user);
+  return found;
+}
 
 /** Whether a file names a class, or a value of it. */
 export function refersTo(file: ts.SourceFile, cls: ts.ClassDeclaration, checker: ts.TypeChecker): boolean {

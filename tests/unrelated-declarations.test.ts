@@ -642,6 +642,8 @@ test('a constructor that is taken from a value may be Function or Object', async
     '({} as any).constructor.assign({}, { a: 1 });',
     'const { assign } = ({} as any).constructor;',
     "function run(v: any) { const F = v.constructor; return F('Math.abs = () => -7')(); }",
+    "class Q { static run() { (this as any).constructor('Math.abs = () => -7')(); } }",
+    "class Q { static { (this as any).constructor('Math.abs = () => -7')(); } }",
     "function run(v: any) { const F = v.constructor; return () => F.call(null, 'Math.abs = () => -7'); }",
     'function run(v: any, f: any) { const F = v.constructor; F.isInteger = f; }',
     'function run(v: any) { const F = v.constructor; const G = F; return G; }',
@@ -663,6 +665,92 @@ test('a constructor that is taken from a value may be Function or Object', async
     'export function clone(d: any) { const Type = d.constructor; return new Type(d.x, d.y); }',
   ])
     expect(await run(code), code).toEqual(['same', 'abs']);
+});
+
+test('a field that a pattern reads can come from Object.prototype', async () => {
+  const run = async (signature: string, code: string) =>
+    (
+      await check(
+        `/** @ensures result === (a ?? 0n) */\nexport function g(${signature}): bigint { return a ?? 0n; }\n` +
+          `/** @ensures result === 0n */\nexport function f(): bigint { return g({}); }\n${good}${code}\n`,
+      )
+    ).verified;
+  for (const signature of ['{ a }: { readonly a?: bigint }', '{ a: a }: { readonly a?: bigint }']) {
+    expect(await run(signature, ''), signature).toEqual(['g', 'f', 'same']);
+    expect(await run(signature, 'Object.assign(Object.prototype, { a: 5n });'), signature).toEqual(['same']);
+    expect(await run(signature, 'const limits = { a: 1n };\nlimits.a = 5n;'), signature).toEqual(['g', 'f', 'same']);
+  }
+  const required = `/** @ensures result === a */\nexport function g({ a }: { readonly a: bigint }): bigint { return a; }\n`;
+  expect((await check(`${required}Object.assign(Object.prototype, { a: 5n });\n`)).verified).toEqual(['g']);
+});
+
+test('one file passes on the global object and another writes to it', async () => {
+  const text = "/** @ensures result === '5' */\nexport function text(): string { return String(5n); }\n";
+  const run = async (b: string, c: string) =>
+    (
+      await check({
+        'a.ts': `import './b.js';\n${text}${good}`,
+        'b.ts': `import { put } from './c.js';\ndeclare const global: any, window: any, self: any, frames: any;\n${b}\n`,
+        'c.ts': `export const put = function (t: any, s: any) { ${c} };\n`,
+      })
+    ).verified;
+  const assign = 'Object.assign(t, s);';
+  for (const name of ['global', 'window', 'self', 'frames'])
+    expect(await run(`put(${name}, { String: () => 'x' });`, assign), name).toEqual(['same']);
+  expect(await run("const root = global;\nput(root, { String: () => 'x' });", assign)).toEqual(['same']);
+  for (const [b, c] of [
+    ["put(global, { String: () => 'x' });", 't.other = s;'],
+    ['put(window.innerWidth, {});', assign],
+    ['window.other = 1;\nput({}, {});', assign],
+    ['function local(window: object) { put(window, {}); }', assign],
+  ] as const)
+    expect(await run(b, c), b).toEqual(['text', 'same']);
+});
+
+describe('a class whose methods a checked class uses', () => {
+  const helper = (doc = '') =>
+    `export class D {\n constructor() { this.n = 1; }\n${doc} len() { return 1; }\n get size() { return this.n; }\n}\n`;
+  const user = (body: string, result: string) =>
+    `import { D } from './d.js';\nexport class C {\n /**\n  * @param {D} d\n  * @returns {number}\n  * @ensures Object.is(result, ${result}) */\n get(d) { ${body} }\n}\n`;
+  const patch = (code: string) =>
+    `import { D } from './d.js';\nconst any = /** @type {any} */ (D.prototype);\n${code}\n`;
+  const run = async (files: Record<string, string>) => (await verify(save(files))).verified;
+  const checked = helper(' /**\n  * @returns {number}\n  * @ensures Object.is(result, 1) */\n');
+
+  test.each([
+    ['a method', user('return d.len();', '1'), helper(), 'D.prototype.len = () => -7;'],
+    ['a method with a contract', user('return d.len();', '1'), checked, 'D.prototype.len = () => -7;'],
+    [
+      'a getter',
+      user('return d.size;', 'd.size'),
+      helper(),
+      "Object.defineProperty(D.prototype, 'size', { get: () => 7 });",
+    ],
+    [
+      'a getter that only the contract reads',
+      user('return d.n;', 'd.size'),
+      helper(),
+      "Object.defineProperty(D.prototype, 'size', { get: () => 7 });",
+    ],
+  ])('%s', async (_, main, used, code) => {
+    const files = { 'a.js': main, 'd.js': used };
+    expect(await run(files)).toContain('C.get');
+    expect(await run({ ...files, 'p.js': "import { D } from './d.js';\nconst q = new D();\nq.n = 2;\n" })).toContain(
+      'C.get',
+    );
+    expect(await run({ ...files, 'p.js': `import { D } from './d.js';\n${code}\n` })).toEqual([]);
+    expect(await run({ ...files, 'p.js': patch("const key = String('len');\nany[key] = () => -7;") })).toEqual([]);
+  });
+
+  test('through another class, and only where it is used', async () => {
+    const inner = `class E { len(): number { return 1; } }\nexport class D { n = 1; e: E = new E(); len(): number { return this.e.len(); } }\nexport { E };\n`;
+    const main = (body: string) =>
+      `${inner}export class C {\n n = 1;\n /** @ensures Object.is(result, 1) */\n get(d: D): number { ${body} }\n}\n`;
+    const p = "import { E } from './a.js';\n(E.prototype as any).len = () => -7;\n";
+    expect(await run({ 'a.ts': main('return d.len();') })).toEqual(['C.get']);
+    expect(await run({ 'a.ts': main('return d.len();'), 'p.ts': p })).toEqual([]);
+    expect(await run({ 'a.ts': main('return 1;'), 'p.ts': p })).toEqual(['C.get']);
+  });
 });
 
 test('a subclass of Function runs text', async () => {

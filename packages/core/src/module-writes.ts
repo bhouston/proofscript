@@ -133,10 +133,13 @@ export function instanceClass(node: ts.Expression) {
 }
 
 // Whether an object is the instance of a class without a base class, which
-// cannot be an instance of a class from another file.
+// cannot be an instance of a class from another file. In a static member `this`
+// is the class itself.
 function ownInstance(node: ts.Expression) {
   const cls = instanceClass(node);
-  return !!cls && !cls.heritageClauses;
+  if (!cls || cls.heritageClauses) return false;
+  const member = ts.findAncestor(node, ts.isClassElement)!;
+  return !ts.isClassStaticBlockDeclaration(member) && !(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static);
 }
 
 // `this.a = this.a.bind(this)` keeps the method that the class declares.
@@ -624,7 +627,7 @@ const globalObject = (node: ts.Node): boolean =>
       ? globalNames.has(node.text) && (isGlobal(node) || keepsGlobal(node) || ownValue(node))
       : globalThisValue(node);
 // Whether a node may give the global object another name, or a run-time key of it a value.
-function readsGlobal(node: ts.Node) {
+export function readsGlobal(node: ts.Node) {
   if (!globalObject(node)) return false;
   const { parent } = node;
   if (ts.isPropertyAccessExpression(parent)) return false;
