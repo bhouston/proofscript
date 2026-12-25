@@ -3,6 +3,7 @@ import { numericRefinement } from './numeric-refinement.js';
 import { lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
 import { genericStep } from './callback-context.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
 import { moduleWrites } from './module-writes.js';
@@ -74,6 +75,7 @@ import { javascriptFile, relativePath } from './extensions.js';
 import { declaredName, isArray, isCollection } from './ir.js';
 import type { Diagnostic, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import ts from 'typescript';
@@ -89,7 +91,7 @@ function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeCheck
   const clause = binding.parent.parent;
   const source = clause.parent.moduleSpecifier;
   return (
-    (clause.isTypeOnly || binding.isTypeOnly) &&
+    (clause.phaseModifier === ts.SyntaxKind.TypeKeyword || binding.isTypeOnly) &&
     ts.isStringLiteral(source) &&
     source.text === '@rattlescript/core' &&
     (binding.propertyName ?? binding.name).text === (generic ? 'GrowingStep' : 'IncreasingBigInt')

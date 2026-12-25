@@ -336,6 +336,7 @@ class List {
 
 test('the contract functions run', () => {
   const holes = Array.from({ length: 1 });
+  // oxlint-disable-next-line typescript/no-array-delete -- the test needs a hole
   delete holes[0];
   const replaced = Object.assign([], { push: () => 0 });
   const inputs = [[], [{ v: 1 }], holes, replaced, Object.freeze([1]), Object.preventExtensions([])];

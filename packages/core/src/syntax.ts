@@ -43,8 +43,8 @@ export interface Parsed {
   /** Constructors that could not be checked. They reject nothing else. */
   problems?: Diagnostic[];
   /** Restore the label of a failure at a position of the source itself. */
-  labeled?(d: ProofDiagnostic): ProofDiagnostic;
-  bind(file: ts.SourceFile): void;
+  labeled?: (d: ProofDiagnostic) => ProofDiagnostic;
+  bind: (file: ts.SourceFile) => void;
   text: string;
   original(d: ProofDiagnostic): ProofDiagnostic;
   /** The label and native text of the clause between two positions of the rewritten text. */
@@ -126,14 +126,14 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       kind = scanner.reScanSlashToken();
     previous = kind;
     const text = scanner.getTokenText();
-    const start = scanner.getTokenPos();
+    const start = scanner.getTokenStart();
     const literal =
       kind === ts.SyntaxKind.RegularExpressionLiteral ||
       kind === ts.SyntaxKind.StringLiteral ||
       (kind >= ts.SyntaxKind.FirstTemplateToken && kind <= ts.SyntaxKind.LastTemplateToken);
     if ((!literal && text.includes('\\')) || text.startsWith(prefix))
       return error(start, 'Reserved or escaped identifier');
-    tokens.push({ start, end: scanner.getTextPos(), text });
+    tokens.push({ start, end: scanner.getTokenEnd(), text });
   }
   // A binding named implies, such as a function, import, const or parameter, keeps
   // its own semantics. Every mention other than a plain call counts as a binding.

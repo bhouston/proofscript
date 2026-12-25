@@ -481,6 +481,7 @@ test('quantifiers and error budgets match their runtime versions', { timeout: 12
     'withinMidpoint(Infinity, 1.7e308, 1.7e308, 1)',
     'withinMidpoint(0, 5e-324, 0, 5e-324)',
   ];
+  // oxlint-disable-next-line import/namespace -- markers are picked by name
   const truth = claims.map((claim) => new Function(...names, `return ${claim}`)(...names.map((n) => markers[n])));
   const code = claims.flatMap((claim, i) =>
     [claim, `!${claim}`].map(

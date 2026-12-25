@@ -36,6 +36,7 @@ function predicate(type: string, value: Expr): Expr | undefined {
 }
 
 export function numericSort(name: string | undefined) {
+  // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
   switch (name) {
     case 'int':
     case 'uint8':

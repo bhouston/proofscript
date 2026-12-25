@@ -15,7 +15,7 @@ interface Host {
   symbol(sort: Sort, name: string): Term;
   /** Equality that also tells NaN from numbers and -0 from +0. */
   same(a: Term, b: Term): Bool;
-  select(test: Bool, yes: Term, no: Term): Term;
+  select: (test: Bool, yes: Term, no: Term) => Term;
   assume(fact: Bool): void;
   /** What the declared type of a field says about its entry value. */
   domain(field: HeapField, value: Term): Bool | undefined;
@@ -317,7 +317,7 @@ export class Heap {
     const unset = this.memo((object) =>
       merged(
         (map) => map.unset(object),
-        (a, b) => (a || b) && ctx.If(test, a ?? never, b ?? never),
+        (a, b) => (a ?? b) && ctx.If(test, a ?? never, b ?? never),
       ),
     );
     return { sort: 'field', read, unset };

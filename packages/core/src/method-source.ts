@@ -47,7 +47,8 @@ export class MethodSources {
     const own = resolve(file.fileName);
     const program = ts.createProgram([file.fileName], options, {
       ...host,
-      getSourceFile: (path) => {
+      getSourceFile: (givenPath) => {
+        let path = givenPath;
         path = resolve(path);
         if (path === own) return source;
         if (!shared.has(path)) shared.set(path, this.declarations(path));

@@ -106,7 +106,8 @@ const comparisons = new Set([
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
 ]);
 
-function unwrap(node: ts.Expression): ts.Expression {
+function unwrap(givenNode: ts.Expression): ts.Expression {
+  let node = givenNode;
   while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node))
     node = node.expression;
   return node;
@@ -401,7 +402,8 @@ function origins(file: ts.SourceFile) {
   }
 
   // A key that is certainly a number, which cannot name a method.
-  function numericKey(node: ts.Expression, seen: ReadonlySet<string> = new Set()): boolean {
+  function numericKey(givenNode: ts.Expression, seen: ReadonlySet<string> = new Set()): boolean {
+    let node = givenNode;
     node = unwrap(node);
     if (ts.isNumericLiteral(node) || ts.isPostfixUnaryExpression(node)) return true;
     if (ts.isPrefixUnaryExpression(node)) return node.operator !== ts.SyntaxKind.ExclamationToken;
@@ -426,7 +428,8 @@ function origins(file: ts.SourceFile) {
 
   // An object that is certainly not an instance or prototype of a class in
   // this file: a literal, an array, or a name that only ever holds those.
-  function separate(node: ts.Expression, seen: ReadonlySet<string> = new Set()): boolean {
+  function separate(givenNode: ts.Expression, seen: ReadonlySet<string> = new Set()): boolean {
+    let node = givenNode;
     node = unwrap(node);
     if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node)) return true;
     if (ts.isNewExpression(node))
@@ -502,7 +505,8 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     if (value) writes.stores.set(key, [...(writes.stores.get(key) ?? []), value]);
     if (!object || !ownInstance(object)) writes.foreign.add(key);
   }
-  function target(node: ts.Expression, value?: Stored): void {
+  function target(givenNode: ts.Expression, value?: Stored): void {
+    let node = givenNode;
     node = unwrap(node);
     if (ts.isIdentifier(node)) {
       if (intrinsics.has(node.text)) throw new Error(shadowed);

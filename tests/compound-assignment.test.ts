@@ -153,7 +153,7 @@ test('RattleScript compound updates verify and emit runnable JavaScript', async 
       fixture(
         `export function step(a: number, y: number): number
   requires a >= 0 && a <= 10 && y >= 0 && y <= 10;
-  ensures result === (a != y ? 2 * (a - y + 1) : 1);
+  ensures result === (a !== y ? 2 * (a - y + 1) : 1);
 {
   let x = a;
   x -= y;
@@ -176,5 +176,5 @@ test('RattleScript compound updates verify and emit runnable JavaScript', async 
     [3, 7],
     [7, 7],
   ])
-    expect(step(a, y)).toBe(a != y ? 2 * (a - y + 1) : 1);
+    expect(step(a, y)).toBe(a !== y ? 2 * (a - y + 1) : 1);
 });

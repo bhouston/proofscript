@@ -70,11 +70,12 @@ export function recordFields(
 }
 
 export function recordValues(
-  node: ts.Expression,
+  givenNode: ts.Expression,
   fields: Field[],
   expected: (e: ts.Expression, sort: Sort) => Expr,
   fail: Fail,
 ): Expr[] {
+  let node = givenNode;
   // A concise arrow must put its literal in parentheses.
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   if (!ts.isObjectLiteralExpression(node)) return fail(node, 'Return a fresh object literal');

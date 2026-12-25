@@ -11,6 +11,7 @@ import {
   pathCandidates,
   typescriptFile,
 } from './extensions.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { annotate } from './jsdoc.js';
 import { globalTypes, knownNumericType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
@@ -184,7 +185,7 @@ function locate(files: string[], project: string | undefined): string | undefine
       throw new Error(`Cannot find a tsconfig.json file at the specified directory: '${project}'`);
     return config;
   }
-  const find = (directory: string) => ts.findConfigFile(directory, ts.sys.fileExists);
+  const find = (directory: string) => ts.findConfigFile(directory, (candidate) => ts.sys.fileExists(candidate));
   if (!files.length) {
     const config = find(process.cwd());
     if (!config) throw new Error('Name the files to check, or add a tsconfig.json to check a project');
@@ -279,7 +280,11 @@ export function resolveImports(
   const found = (path: string, extension: ts.Extension) => ({
     resolvedModule: { resolvedFileName: path.replaceAll('\\', '/'), extension },
   });
-  const cache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
+  const cache = ts.createModuleResolutionCache(
+    host.getCurrentDirectory(),
+    (name) => host.getCanonicalFileName(name),
+    options,
+  );
   host.resolveModuleNameLiterals = (literals, from, redirected, _, source) =>
     literals.map((literal) => {
       if (literal.text === core)
@@ -379,7 +384,8 @@ export function aliasProblem(
   if (rival) return ambiguous(rival);
   const file = resolve(target);
   const means = (path: string) => path === file || compilesTo(file, path) || pathCandidates(path).means(file);
-  const loads = (path: string) => means(path) && !pathCandidates(path).rival(file, ts.sys.fileExists);
+  const loads = (path: string) =>
+    means(path) && !pathCandidates(path).rival(file, (candidate) => ts.sys.fileExists(candidate));
   for (const path of aliasPaths(name, options)) {
     const entries = entryPoints(join(path, 'package.json'));
     const agrees = entries.every((entry) => typeof entry === 'string' && loads(resolve(path, entry)));

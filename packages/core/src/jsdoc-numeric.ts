@@ -77,7 +77,8 @@ export function checkNumericBindings(
   function comment(pos: number, end: number) {
     if (projection.startsWith('/**', pos)) docs.push(projection.slice(pos, end));
   }
-  function visit(node: ts.Node, prose: boolean) {
+  function visit(node: ts.Node, givenProse: boolean) {
+    let prose = givenProse;
     if (ts.isJSDoc(node)) prose = true;
     else if (ts.isTypeNode(node)) prose = false;
     // Numeric names exist only as types. A pack can also declare a value, such

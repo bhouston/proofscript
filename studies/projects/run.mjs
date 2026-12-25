@@ -85,7 +85,7 @@ function excerpt(path, original, name) {
   const parts = file.statements.flatMap((statement) => {
     if (kept.has(statement)) return [statement.getFullText()];
     if (!ts.isImportDeclaration(statement) || !statement.importClause) return [];
-    const { name: whole, namedBindings: named, isTypeOnly } = statement.importClause;
+    const { name: whole, namedBindings: named, phaseModifier } = statement.importClause;
     const items = [];
     if (whole && used.has(whole.text)) items.push(whole.text);
     if (named && ts.isNamespaceImport(named) && used.has(named.name.text)) items.push(named.getText());
@@ -93,7 +93,7 @@ function excerpt(path, original, name) {
       const elements = named.elements.filter((e) => used.has(e.name.text)).map((e) => e.getText());
       if (elements.length) items.push(`{ ${elements.join(', ')} }`);
     }
-    const kind = isTypeOnly ? 'import type' : 'import';
+    const kind = phaseModifier === ts.SyntaxKind.TypeKeyword ? 'import type' : 'import';
     return items.length ? [`${kind} ${items.join(', ')} from ${statement.moduleSpecifier.getText()};\n`] : [];
   });
   return parts.join('');

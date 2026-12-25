@@ -1,4 +1,5 @@
 import { methodFile } from './extensions.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerMethod, permittedPaths, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
 import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
@@ -206,6 +207,7 @@ function methodSource(
         }
         params.set(field, numeric ?? 'number');
         const offset = base + node.getStart() - start;
+        // oxlint-disable-next-line typescript/no-misused-spread -- code points, as before this rule; changing it changes offsets for astral names
         chars.splice(offset, field.length, ...field);
         return;
       }
@@ -278,6 +280,7 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
           return;
         }
         used.add(access.name.text);
+        // oxlint-disable-next-line typescript/no-misused-spread -- code points, as before this rule; changing it changes offsets for astral names
         chars.splice(access.getStart(), 5, ...'this$');
         return;
       }

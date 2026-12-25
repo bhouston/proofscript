@@ -15,11 +15,11 @@ import { Aliases } from './alias.js';
 import {
   hasMethodCall,
   isNumberArray,
-  Methods,
   scalarDefault,
   overloadDefault,
   namedType,
   type ClassRef,
+  type Methods,
 } from './methods.js';
 import type { Diagnostic } from './ir.js';
 

@@ -82,6 +82,7 @@ function display(ctx: Context, model: Model, term: Term | Coll): string {
   const x = term.z;
   if (ctx.isFP(x)) return fp.displayFloat(ctx, model, x);
   const v = model.eval(x, true);
+  // oxlint-disable-next-line typescript/no-base-to-string -- Z3 expressions define toString
   return ctx.isIntVal(v) ? v.value().toString() : v.toString();
 }
 

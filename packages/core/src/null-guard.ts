@@ -82,7 +82,8 @@ export class Nullable {
 }
 
 // Only the literals. A local named `undefined` is not the global.
-export function nullLiteral(node: ts.Expression, bound: (name: string) => boolean) {
+export function nullLiteral(givenNode: ts.Expression, bound: (name: string) => boolean) {
+  let node = givenNode;
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   if (node.kind === ts.SyntaxKind.NullKeyword) return new Nullable('0n');
   if (ts.isIdentifier(node) && node.text === 'undefined' && !bound('undefined')) return new Nullable('1n');

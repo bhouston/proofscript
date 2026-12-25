@@ -205,7 +205,7 @@ function checkFixed(cls: ts.ClassDeclaration, fixed: string[], decl: ts.Variable
     cls.heritageClauses?.length ||
     ctors.length !== 1 ||
     params.length !== fixed.length ||
-    params.some((p) => p.dotDotDotToken || !ts.isIdentifier(p.name)) ||
+    params.some((p) => p.dotDotDotToken ?? !ts.isIdentifier(p.name)) ||
     stores.length !== fixed.length ||
     !stores.every(stored) ||
     !cls.members.every(inert)
