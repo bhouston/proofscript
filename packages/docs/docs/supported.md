@@ -50,7 +50,7 @@ export default function unit(x: number): number {
 
 - A file that is imported or re-exported by a relative path or a [path alias](tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
 - An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, constants, package functions with contracts, record types and aliases of `bigint`, `number`, `boolean` and `string` types, such as `type Unit = 'kg' | 'lb'`. Any other name is an error where the function uses it.
-- An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `let`, and a constant of a package, are errors where a function uses them.
+- An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `var` follows [rules of its own](#variables-declared-with-var). An imported `let`, and a constant of a package, are errors where a function uses them.
 - Importing a package is assumed to leave JavaScript's built-ins as they are.
 - A namespace can only be used to name its exports, as in `m.unit(x)`. It cannot be passed, copied or indexed.
 - `export default` needs a name. Expressions and functions without a name are unsupported.
@@ -77,7 +77,7 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | ---------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `number`                     | Supported   | Real JavaScript numbers, including fractions, NaN and infinities. A contract claiming `0.1 + 0.2 === 0.3` fails, as it should.                                                                                                                                                                                                                                                                                                                                                   |
 | `int` (safe integers)        | Supported   | A [type name](numbers.md) for contracts. Reports `Unsafe integer arithmetic` if a result can leave the safe range.                                                                                                                                                                                                                                                                                                                                                               |
-| `bigint`                     | Supported   | Exact. Division needs proof that the divisor is not zero, or reports `Division by zero`.                                                                                                                                                                                                                                                                                                                                                                                         |
+| `bigint`                     | Supported   | Exact. Division needs proof that the divisor is not zero, or reports `Division by zero`. `Number(x)` and `BigInt(x)` [convert](numbers.md#bigint-shifts-and-conversions) where they are exact.                                                                                                                                                                                                                                                                                   |
 | `boolean`                    | Supported   |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `string`                     | Partial     | `length`, indexing, `slice`, `indexOf`, `startsWith`, templates and [a few more](strings.md#supported-operations). `repeat`, `match`, `split` without an index and others are rejected.                                                                                                                                                                                                                                                                                          |
 | Regular expressions          | Partial     | `/pattern/.test(s)` with a [subset of patterns](strings.md#regular-expressions).                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -191,8 +191,10 @@ export function firstPositive(xs: readonly number[]): number {
 
 | Feature                             | Status      | Notes                                                                                                                                 |
 | ----------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `if`, `else`, ternary, early return | Supported   | Conditions must be booleans. `if (n)` on a number reports `Expected boolean, got number`.                                             |
+| `if`, `else`, ternary, early return | Supported   | Conditions must be booleans, except in `while (n--)`. `if (n)` on a number reports `Expected boolean, got number`.                    |
 | `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                           |
+| `++` and `--` as statements         | Supported   | They check like `i = i + 1` and `i = i - 1`.                                                                                          |
+| `++` and `--` as values             | Partial     | Only [at the start of a `while` condition](rts.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`.     |
 | `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                  |
 | `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                              |
 | `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                               |
@@ -206,12 +208,42 @@ export function firstPositive(xs: readonly number[]): number {
 | Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                |
 | Rest parameters                     | Unsupported | Use an array parameter.                                                                                                               |
 | Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
+| `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                |
 | Module-level `let`                  | Unsupported | Module-level constants work in the default mode.                                                                                      |
 | `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.            |
+| A constant for a `Math` function    | Partial     | `const nativeMax = Math.max` can be called as `nativeMax(a, b)`, except in contracts and `--isolated` functions. Also for `Number`.   |
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
-| Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators), not on `bigint`.                                                                           |
+| Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](numbers.md#bigint-shifts-and-conversions).  |
+
+### Variables declared with `var`
+
+A `var` belongs to its whole function, and it is `undefined` until its declaration runs. RattleScript accepts one for which that makes no difference:
+
+```js
+var MAX_LENGTH = 4294967295;
+
+/**
+ * @param {readonly int[]} array
+ * @returns {int}
+ * @ensures -1 <= result && result < array.length
+ */
+export function firstNegative(array) {
+  for (var i = 0, length = array.length; i < length; i++) {
+    var value = array[i];
+    if (value < 0) return i;
+  }
+  return -1;
+}
+```
+
+- **In a function,** each `var` needs an initializer and a name that no other `var`, parameter or function of the function has. It can be used only after its declaration, and inside the block or `for` loop that contains it. So two loops cannot both declare `var i`.
+- **At the top level,** a `var` is a constant and needs the same kind of initializer. The JavaScript of the file must have an `import` or `export`, because any script can change the variables of another script. A TypeScript file needs an exported variable, function or class with a value, an import without names, or the extension `.mts`, because compilers leave out types and can leave out other imports. Nothing in the file can assign to the name again, also not in a function without a contract, and the file cannot contain `eval`.
+- **A top-level `var` needs its value before any function runs.** The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back. RattleScript does not read the code of packages, so the file and the files it imports can import only `@rattlescript/core`, `node:` modules and relative paths to source files. They cannot contain JSX or use the name `require`. A `const` has neither limit, because reading it too early throws.
+- Methods follow the same rules, but cannot use a top-level `var` of a file that imports anything except `@rattlescript/core` and `node:` modules. Functions checked with `--isolated` cannot use a top-level `var`.
+
+Every other `var` is an error that says which rule it breaks. Use `let` or `const` there.
 
 ### Functions that throw
 
@@ -263,7 +295,7 @@ export function portOrDefault(n: int): int {
 The checker follows each way out of the block with the locals and fields as they are at that point.
 
 - **What reaches the `catch`.** A `throw`, and each call. A call can fail in ways that its contract does not show, because it can use up the stack. This includes built-in functions such as `Math.abs`, getters, properties that a declaration file declares, such as the `size` of a `Set` or the `length` of a typed array, each step of a `for...of` loop and imported helpers such as `assert(...)`, but not clauses in comments or in `.rts` files. The same holds for work that can exceed a size limit of the engine, such as joining strings or arrays, `push`, and sums of `bigint`. Arithmetic on numbers, comparisons, other reads and assignments cannot throw, so the `catch` cannot see a state between two of them.
-- **What must not happen, also in a `try`.** A `bigint` division by zero, a read through `null` and an index out of bounds are errors, even if a `catch` would hide them. Test for them with an `if`.
+- **What must not happen, also in a `try`.** A `bigint` division by zero, `BigInt(x)` of a fraction or NaN, a read through `null` and an index out of bounds are errors, even if a `catch` would hide them. Test for them with an `if`.
 - **The caught value is unknown.** `throw e` in the `catch` throws it again. Every other use is rejected.
 - **`finally` runs on every way out.** A `return`, `throw`, `break` or `continue` in it replaces the one that was on its way.
 - **A function that catches every throw does not throw.** The report does not say `May throw` for it.

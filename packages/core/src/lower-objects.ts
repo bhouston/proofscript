@@ -106,9 +106,9 @@ export function external(
   call: ts.CallExpression,
   scope: Scope,
   mode: Mode,
+  access: ts.Expression = call.expression,
 ): ExternalCall | undefined {
   const { checker, libs, fn, objects, mixed, float64, fieldsRead } = lowering;
-  const access = call.expression;
   if (call.questionDotToken || !ts.isPropertyAccessExpression(access) || access.questionDotToken) return;
   const path = objectPath(lowering, access.expression);
   const object = path ? objects.get(path) : undefined;

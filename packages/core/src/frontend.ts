@@ -52,9 +52,9 @@ import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordPath } from './lower-records.js';
 import { arrayValue, iterate, push, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
+import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
-import { mathCall, numberConstant } from './lower-math.js';
+import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -101,6 +101,7 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
+import { checkVars } from './var-scope.js';
 import ts from 'typescript';
 
 const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
@@ -165,6 +166,8 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
 
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
+  const updated = lowering.updates.get(node);
+  if (updated) return updated;
   const own = methods?.expression(lowering, node, scope, mode);
   if (own) return own;
   const loc = location(node);
@@ -237,6 +240,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple) return simple;
   const string = text(lowering, node, scope, mode);
   if (string) return string;
+  const converted = conversion(lowering, node, scope, mode);
+  if (converted) return converted;
   if (
     float64 &&
     ts.isPropertyAccessExpression(node) &&
@@ -489,7 +494,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   const own = methods?.statement(lowering, node, scope);
   if (own) return own;
   const loc = location(node);
-  if (ts.isWhileStatement(node)) return [loop(lowering, node, scope, condition(lowering, node.expression, scope))];
+  if (ts.isWhileStatement(node)) return whileLoop(lowering, node, scope);
   if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
   if (ts.isForOfStatement(node)) return forOf(lowering, node, scope);
   if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
@@ -579,6 +584,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
 
 export function lowerBody(signature: Signature, environment: Environment) {
   checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
+  checkVars(signature.declaration, environment.checker);
   const lowering = new Lowering(signature, environment, expression, statement);
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));

@@ -3,8 +3,11 @@ import { trigArity } from './float64.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr } from './ir.js';
 import type { Scope } from './loop-inference.js';
+import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
-import { binary as scalarBinary, common, opaque, type Typed } from './scalar.js';
+import { integer } from './lower-strings.js';
+import { namedConstant } from './module-scope.js';
+import { binary as scalarBinary, common, numeric, opaque, parameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // `Number.EPSILON` and other constants. Returns undefined for one without a meaning in this mode.
@@ -39,6 +42,51 @@ export function numberConstant(lowering: Lowering, node: ts.PropertyAccessExpres
       },
     };
   }
+}
+
+/** `Number(x)` of a bigint and `BigInt(x)` of a number. Returns undefined for a call of anything but these built-ins. */
+export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
+  const method = node.expression.text;
+  if (method !== 'Number' && method !== 'BigInt') return;
+  if (!lowering.checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib) return;
+  const [arg] = node.arguments;
+  if (node.questionDotToken || node.arguments.length !== 1 || ts.isSpreadElement(arg!))
+    return fail(node, `Expected ${method}(x) with one argument`);
+  const { sort, expr } = lowering.expression(arg!, scope, mode);
+  if (method === 'Number' ? sort !== 'bigint' : !numeric(sort)) {
+    const { base } = sortParts(sort);
+    const way = isNullable(sort)
+      ? 'Compare the value with null or undefined first'
+      : base === 'boolean'
+        ? `Write x ? ${method === 'Number' ? '1 : 0' : '1n : 0n'}`
+        : base === 'string'
+          ? 'Convert the string in the code that calls the function, and pass the result'
+          : numeric(sort) || sort === 'bigint'
+            ? 'The value has this type already'
+            : `It needs a ${method === 'Number' ? 'bigint' : 'number'}`;
+    fail(node, `${method}(${numeric(sort) ? 'number' : parameterName(sort)}) is unsupported. ${way}`);
+  }
+  const call: Expr = { kind: 'math', loc: location(node), method, args: [expr] };
+  return method === 'BigInt' ? { sort: 'bigint', expr: call } : integer(lowering, call);
+}
+
+/** A call of a constant that names a function of Math or Number, as in `const nativeMax = Math.max`. */
+export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker, constants, fn } = lowering;
+  let member = ts.isIdentifier(node.expression)
+    ? namedConstant(node.expression, checker, constants)?.initializer
+    : undefined;
+  while (member && ts.isParenthesizedExpression(member)) member = member.expression;
+  if (!member || !ts.isPropertyAccessExpression(member)) return;
+  // The name is one of the program, like that of a function.
+  if ((mode.inContract && !mode.loopTest) || fn.spec || fn.lemma) fail(node, 'Calls inside contracts are unsupported');
+  const known = mathCall(lowering, node, member.expression, member.name.text, scope, mode);
+  if (known) return known;
+  const call = external(lowering, node, scope, mode, member);
+  if (!call || call.spec.sort === 'void')
+    return fail(node, `Unsupported library method ${member.getText()}, which ${node.expression.getText()} names`);
+  return { sort: call.spec.sort, expr: call };
 }
 
 // A call of a Math, Number or Object function that the engine models. Returns undefined for any other call.
