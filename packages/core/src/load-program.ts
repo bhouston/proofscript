@@ -300,6 +300,7 @@ function rewriteProgram(
     annotationErrors,
     suppressions,
     rejectedSources,
+    unmodeled: methodSources.unmodeled,
   };
 }
 

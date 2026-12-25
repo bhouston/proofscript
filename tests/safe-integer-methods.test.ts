@@ -2,9 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify, verifyWithTests } from '../packages/core/src/verify.js';
+import { verify, verifyWithEvidence, verifyWithTests } from '../packages/core/src/verify.js';
 
-// Only the rewriters check a class in the safe-integer mode.
 const options = { isolated: true, numericMode: 'safe-integer' } as const;
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-safe-integer-'));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -52,6 +51,8 @@ export class Point {
 const one = new Temporary();
 /** @scratch */
 const two = new Temporary();
+/** @fixed x */
+const fixed = new Pair(3);
 `.replaceAll(/^( *)\/\*\* (@param .*) (@param .*) \*\//gm, '$1/** $2\n$1 * $3 */');
 
 const n = '@param {number} n; ';
@@ -116,6 +117,22 @@ test.each([
     'y === old(this.y)',
     'return this.tell(n);',
   ],
+  [
+    'a write after an early return',
+    '@ensures this.x === (this.y > 0 ? ',
+    'old(this.x) : 1)',
+    '1 : 1)',
+    'if (this.y > 0) return false; this.x = 1; return true;',
+  ],
+  ['a second object', '@param {Point} p; @ensures this.x === ', 'old(p.x)', 'old(this.x)', 'return this.copy(p);'],
+  ['a constant object', '@ensures result === ', '3', '4', 'return fixed.x;'],
+  [
+    'a write through an alias',
+    '@param {Point} p; @requires p.x < 9 && p.x > 0; @ensures p.x === old(p.x) + 1 && this.x === ',
+    '(p === this ? old(this.x) + 1 : old(this.x))',
+    'old(this.x)',
+    'p.x++; return this;',
+  ],
   ['a new object', n + '@ensures result === ', 'n', '0', 'const p = new Pair(n); return p.x;'],
 ])('%s', async (_, contract, right, wrong, body) => {
   writeFileSync(path, point(contract + right, body));
@@ -139,11 +156,21 @@ test('a counterexample becomes a test of the original method', async () => {
 });
 
 test.each([
-  ['a write after a rejected value', 'if (this.y > 0) return false; this.x = 1; return true;'],
-  ['a temporary without a value', 'return one.x;'],
-])('rejects %s', async (_, body) => {
+  ['a temporary without a value', 'return one.x;', 'The field x can have no value here'],
+  ['two zeros', 'return Object.is(this.x, 0);', 'Unsupported library method ObjectConstructor.is'],
+  ['a sum that is not a safe integer', 'this.x++; return this;', 'Unsafe integer arithmetic'],
+  ['a fraction', 'this.x = 0.5; return this;', 'Only safe integer literals are supported. Try --float64'],
+])('rejects %s', async (_, body, message) => {
   writeFileSync(path, point('@ensures true', body));
-  expect((await verify([path], options)).verified).not.toContain('Point.run');
+  expect((await verify([path], options)).diagnostics[0]?.message).toBe(message);
+});
+
+test('the evidence says that a method assumes safe integers', async () => {
+  writeFileSync(path, point(n + '@ensures this.x === n', 'this.x = n; return this;'));
+  const { evidence } = await verifyWithEvidence([path], options);
+  expect(evidence.length).toBeGreaterThan(0);
+  for (const each of evidence)
+    expect(each).toMatchObject({ numericMode: 'safe-integer', defaultNumber: 'safe-integer' });
 });
 
 test('a setter with a guard in parentheses and a block', async () => {
@@ -175,4 +202,30 @@ test('an isolated check in mixed mode reports each class with contracts and chec
       { file: path, line: 5, column: 7, message: message('B') },
     ],
   });
+});
+
+test.each([
+  ['a stored value', 'this.x === ', 'n', 'n + 1', 'this.x = n; return this;'],
+  ['another field', 'this.y === ', 'old(this.y)', 'n', 'this.x = n; return this;'],
+  ['a guarded write', 'this.x >= ', '0', '1', 'if (n > 0) { this.x = n; } else { this.x = 0; } return this;'],
+])('a linear certificate covers %s', async (_, left, right, wrong, body) => {
+  const certified = { ...options, requireCertificates: true };
+  const only = (claim: string) =>
+    `class C {\n  constructor() { this.x = 0; this.y = 0; }\n  /** @param {number} n\n   * @requires n < 9\n   * @ensures ${claim}\n   */\n  run(n) { ${body} }\n}`;
+  writeFileSync(path, only(left + right));
+  expect(await verify([path], certified)).toEqual({ verified: ['C.run'], diagnostics: [] });
+  writeFileSync(path, only(left + wrong));
+  expect((await verify([path], certified)).diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test('a nullable field in the safe-integer mode', async () => {
+  const cell = (body: string) =>
+    `class C {\n  constructor() {\n    /** @type {number|null} */\n    this.n = null;\n  }\n  /** @ensures result === (this.n === 0) */\n  f() { return ${body}; }\n}`;
+  writeFileSync(path, cell('this.n === 0'));
+  expect(await verify([path], options)).toEqual({ verified: ['C.f'], diagnostics: [] });
+  // Object.is tells the two zeros apart.
+  writeFileSync(path, cell('Object.is(this.n, 0)'));
+  expect((await verify([path], options)).diagnostics[0]?.message).toBe(
+    'Unsupported library method ObjectConstructor.is',
+  );
 });

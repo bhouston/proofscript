@@ -150,12 +150,22 @@ function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagno
 // Type check the files of one group. A file with a problem is left out of `sources`.
 function checkTypes(
   group: string[],
-  { program, checker, options, host, native, virtual, annotationErrors, parsedSource }: LoadedProgram,
+  {
+    program,
+    checker,
+    options,
+    host,
+    native,
+    virtual,
+    annotationErrors,
+    parsedSource,
+    unmodeled: rejected,
+  }: LoadedProgram,
 ) {
   const implementation = isImplementation(program);
   const diagnostics: Diagnostic[] = [];
   const sources: ts.SourceFile[] = [];
-  const unmodeled = new Set<string>();
+  const unmodeled = new Set<string>(rejected);
   for (const file of group) {
     const source = program.getSourceFile(file);
     const reject = (message: string) => diagnostics.push({ file, line: 1, column: 1, message });
@@ -289,10 +299,9 @@ async function checkGroup(
   const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
   if (methods.length && !lowered.fatal) {
     const expanded: Fn[] = [];
-    for (const { declaration, functions: found, returnsVoid, mixed } of methods) {
+    for (const { declaration, functions: found, returnsVoid, policy } of methods) {
       const [method, ...callees] = found;
       const fn = { ...method!, name: names.get(declaration)! };
-      const policy = { mixed, floating: true, defaultSort: 'float64' as const };
       for (const each of [fn, ...callees])
         signatures.set(each.name, { fn: each, policy, returnsVoid, preconditions: 0, objects: new Map() });
       functions.push(fn);
