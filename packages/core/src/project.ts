@@ -126,8 +126,12 @@ const describe = (errors: readonly ts.Diagnostic[]) =>
     })
     .trimEnd();
 
-/** Whether a file states a contract or uses a contract helper or numeric type. */
-function hasContract(file: string): boolean {
+/**
+ * Whether a file states a contract or uses a contract helper or numeric type. {@link loadProject} leaves out the others.
+ *
+ * @param file - Path of a source file.
+ */
+export function hasContract(file: string): boolean {
   if (file.endsWith('.rts')) return true;
   const text = ts.sys.readFile(file) ?? '';
   // A misspelled or misplaced tag also counts, so that it is reported.

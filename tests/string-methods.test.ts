@@ -238,3 +238,97 @@ test('the model agrees with Node on random inputs', async () => {
     new Set(['Postcondition failed', 'split may have no part at this index (the result would be undefined)']),
   );
 }, 300_000);
+
+const file = (body: string) => {
+  const path = join(dir, `input${++id}.js`);
+  writeFileSync(path, body);
+  return path;
+};
+
+// Assertions and loop invariants in comments, in a function and in a class method.
+const loop = (head: string, invariant: string, assertion: string) => `
+/** @param {string} s
+ * @param {bigint} n
+ * @returns {string}
+ * @requires n >= 0n
+ * @ensures !result.includes('_') */
+${head} {
+  let out = '';
+  let i = 0n;
+  /** @invariant 0n <= i && i <= n && ${invariant}
+   * @decreases n - i */
+  while (i < n) { out = s.trim().replaceAll('_', '-'); i += 1n; }
+  /** @assert ${assertion} */
+  return out;
+}`;
+test.each([
+  ['a function', 'f', (body: string) => loop('export function f(s, n)', "!out.includes('_')", body)],
+  [
+    'a class method',
+    'C.f',
+    (body: string) => `export class C { constructor() { this.n = 0; } ${loop('f(s, n)', "!out.includes('_')", body)} }`,
+  ],
+])('checks comments in the body of %s', async (_, name, code) => {
+  const run = (assertion: string) => verify([file(code(assertion))], { isolated: true });
+  expect(await run("out.trim() === '' || out !== ''")).toMatchObject({ verified: [name], diagnostics: [] });
+  expect(await run("s.toLowerCase() === s && out.padEnd(2) === ''")).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: 'Assertion failed' }],
+  });
+});
+
+test('uses a guard that throws, also in a caller', async () => {
+  const report = await check(`
+/** @ensures result !== '' && result === s.trim() */
+export function required(s: string): string {
+  const t = s.trim();
+  if (t === '') throw new Error('empty: ' + s.toUpperCase());
+  return t;
+}
+/** @ensures result.length >= 3 && s !== '' */
+export function padded(s: string): string { return required(s).padEnd(3, '.'); }
+/** @ensures !result.includes('=') */
+export function value(s: string): string {
+  if (!s.includes('=')) throw new Error(s.split(',')[0]);
+  return s.split('=')[1];
+}
+/** @ensures result === s */
+export function wrong(s: string): string { return required(s).replaceAll('a', 'b'); }
+/** @ensures true */
+export function unguarded(s: string): string {
+  if (s.trim() === '') throw new Error('empty');
+  return s.split('=')[1];
+}`);
+  expect(report).toMatchObject({
+    verified: ['required', 'padded', 'value'],
+    messages: ['Postcondition failed', 'split may have no part at this index (the result would be undefined)'],
+  });
+});
+
+const calls = {
+  trim: 's.trim()',
+  trimStart: 's.trimStart()',
+  trimEnd: 's.trimEnd()',
+  toLowerCase: 's.toLowerCase()',
+  toUpperCase: 's.toUpperCase()',
+  replaceAll: "s.replaceAll('a', 'b')",
+  split: "s.split(',')[0]",
+  padStart: 's.padStart(2)',
+  padEnd: 's.padEnd(2)',
+};
+test.each(Object.entries(calls))('rejects %s in a file that may replace it', async (method, call) => {
+  const doc = '/** @param {string} s\n * @returns {string}\n * @ensures result === result */\n';
+  const forms = [
+    `${doc}export function f(s) { return ${call}; }`,
+    `export class C { constructor() { this.n = 0; }\n${doc}f(s) { return ${call}; } }`,
+  ];
+  const key = `const key = '${method.slice(0, 2)}' + '${method.slice(2)}';\n`;
+  for (const form of forms) {
+    expect((await verify([file(form)], { isolated: true })).verified).toHaveLength(1);
+    for (const patch of [`''.__proto__.${method} = () => 'x';`, `${key}''.__proto__[key] = () => 'x';`]) {
+      const { verified, diagnostics } = await verify([file(`${patch}\n${form}`)], { isolated: true });
+      expect(verified).toEqual([]);
+      expect(diagnostics.map((d) => d.message).join('\n')).toContain('may be replaced');
+    }
+  }
+});

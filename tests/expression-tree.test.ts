@@ -45,6 +45,8 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   string: { method: 'slice', args: [a, b], regex: '' },
   call: { name: 'a', bind: 'r', callback: { name: 'b', loc }, args: [c] },
   elements: { values: [a, b], sort: 'number[]' },
+  join: { arrays: [a, b], sort: 'number[]' },
+  slice: { name: 'xs', from: a, to: b },
   fresh: { values: [a, b], sort: 'number[]' },
   push: { name: 'xs', values: [a, b] },
   sequence: { op: 'shift', args: [a, b] },

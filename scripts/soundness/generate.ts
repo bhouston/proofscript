@@ -202,6 +202,7 @@ export function generate(seed: number): Program {
               () => (chance(unsafe) ? `${xs}[${sub('int')}]` : `${xs}.length`),
               () => fold(xs),
               () => `${xs}.findIndex(${arrow('int', () => sub('bool'))})`,
+              () => `${xs}.indexOf(${sub('int')})`,
               () =>
                 `${xs}.reduce((${pick([
                   ['a', 'x'],
@@ -269,7 +270,10 @@ export function generate(seed: number): Program {
         ];
         const arrays = find('ints');
         if (arrays.length)
-          options.push(() => `${pick(arrays).name}.${pick(['some', 'every'])}(${arrow('int', () => sub('bool'))})`);
+          options.push(
+            () => `${pick(arrays).name}.${pick(['some', 'every'])}(${arrow('int', () => sub('bool'))})`,
+            () => `${pick(arrays).name}.includes(${sub('int')})`,
+          );
         for (const k of ['map', 'set'] as const)
           if (find(k).length)
             for (let i = 0; i < 3; i++) options.push(() => `${pick(find(k)).name}.has(${sub('str')})`);
@@ -478,11 +482,14 @@ export function generate(seed: number): Program {
         undefined,
         'const',
       );
-    if (roll < 0.47 && find('ints').length) {
+    if (roll < 0.5 && find('ints').length) {
       const xs = pick(find('ints')).name;
-      const init = chance(0.5)
-        ? `${xs}.map(${arrow('int', () => expr('int', 1))})`
-        : `${xs}.filter(${arrow('int', () => expr('bool', 1))})`;
+      const init = pick([
+        () => `${xs}.map(${arrow('int', () => expr('int', 1))})`,
+        () => `${xs}.filter(${arrow('int', () => expr('bool', 1))})`,
+        () => `${xs}.slice(${expr('int', 1)}, ${expr('int', 1)})`,
+        () => `[${expr('int', 0)}, ...${xs}, ...${xs}.slice(${pick([0, 1, -1])})]`,
+      ])();
       const id = name(init);
       if (!id) return '';
       // Derived arrays are readonly, so later statements must not write them.

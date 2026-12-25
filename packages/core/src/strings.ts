@@ -1,6 +1,7 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
 import { cased, padding, trimmed } from './string-functions.js';
+import { slicePosition } from './terms.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
 // character is one UTF-16 code unit, never a code point.
@@ -119,12 +120,9 @@ export function stringOperation(
       return { sort: 'boolean', z: start.ge(0).and(s.extract(start, t.length()).eq(t)) };
     }
     case 'slice': {
-      // §22.1.3.22: negative positions count from the end, then clamp.
-      const relative = (x: Arith) =>
-        ctx.If(x.lt(0), ctx.If(x.add(n).lt(0), ctx.Int.val(0), x.add(n)), ctx.If(x.gt(n), n, x));
-      const from = relative(int(1));
+      const from = slicePosition(int(1), n);
       const end = optional(2);
-      const to = end ? relative(end) : n;
+      const to = end ? slicePosition(end, n) : n;
       return str(s.extract(from, ctx.If(to.gt(from), to.sub(from), ctx.Int.val(0))));
     }
     case 'substring': {

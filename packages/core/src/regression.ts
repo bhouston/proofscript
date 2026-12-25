@@ -1,5 +1,6 @@
 import { dirname, relative, sep, isAbsolute } from 'node:path';
 import ts from 'typescript';
+import { mayThrow } from './engine.js';
 import { declaredName, type Diagnostic, type Expr, type Fn } from './ir.js';
 
 // Substitute concrete literals so parameter names cannot shadow the test harness.
@@ -98,10 +99,22 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
     if (!check) return { reason: 'unsupported-predicate' };
     const specifier = replayPath(file, d.file);
     if (!specifier) return { reason: 'unreachable-module' };
+    // The postcondition says nothing about an input that throws, so a fix may add one.
+    const [context, call] = mayThrow(functions).has(fn.name)
+      ? [
+          't',
+          `let result;
+  try {
+    result = subject${index}(${args});
+  } catch (error) {
+    return t.skip(String(error));
+  }`,
+        ]
+      : ['', `const result = subject${index}(${args});`];
     return {
       code: `import { ${JSON.stringify(name)} as subject${index} } from ${JSON.stringify(specifier)};
-test(${JSON.stringify(name + '(' + args + ')')}, () => {
-  const result = subject${index}(${args});
+test(${JSON.stringify(name + '(' + args + ')')}, (${context}) => {
+  ${call}
   assert.ok(${check});
 });
 `,

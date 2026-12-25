@@ -38,7 +38,7 @@ import {
 import { text } from './lower-strings.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, recordPath } from './lower-records.js';
-import { arrayValue, iterate, push, reduce } from './lower-arrays.js';
+import { arrayValue, iterate, push, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
@@ -73,7 +73,7 @@ import {
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
 import { declaredName, isArray, isCollection } from './ir.js';
-import type { Diagnostic, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
+import type { Diagnostic, Expr, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
@@ -264,9 +264,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const receiverSort = scope.get(bound);
     if (isCollection(receiverSort)) return collectionRead(lowering, node, scope, mode)!;
     if (isArray(receiverSort)) {
-      if (method === 'map' || method === 'filter')
+      if (method === 'map' || method === 'filter' || method === 'slice')
         fail(node, 'Bind a ' + method + ' result directly to a const or return it');
       if (method === 'reduce') return reduce(lowering, node, scope, mode, bound, receiverSort);
+      if (method === 'includes' || method === 'indexOf')
+        return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
       return { sort: (expr as { method: string }).method === 'findIndex' ? 'number' : 'boolean', expr };
     }
@@ -291,7 +293,8 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   const { fn } = lowering;
   if (fn.arrayResult) {
     const array = arrayValue(lowering, value, scope, executable, fn.arrayResult, true);
-    if (!array) fail(value, 'Expected an array binding, a dense literal, map or an array-returning call');
+    if (!array)
+      fail(value, 'Expected an array binding, a dense literal, map, filter, slice or an array-returning call');
     return { loc, kind: 'return', expr: array.expr };
   }
   if (fn.fields) {
@@ -299,6 +302,39 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
     return { loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields };
   }
   return { loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) };
+}
+
+const errors = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
+
+function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt {
+  const { checker, fn, methods, projected } = lowering;
+  if (methods || (projected && declaredName(fn.name).includes('$')))
+    fail(node, 'throw is unsupported in a method. It could leave the object without its invariants');
+  if (fn.lemma) fail(node, 'A lemma cannot throw. It has to prove its guarantee on every path');
+  const error = node.expression;
+  const [message, ...others] = (ts.isNewExpression(error) && error.arguments) || [];
+  if (
+    !ts.isNewExpression(error) ||
+    !ts.isIdentifier(error.expression) ||
+    !errors.includes(error.expression.text) ||
+    !checker.getSymbolAtLocation(error.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib ||
+    others.length ||
+    (message && ts.isSpreadElement(message))
+  )
+    return fail(error, 'Throw a new standard error with at most a message, as in throw new RangeError(message)');
+  // Every primitive converts to text without an error, so the parts of a message need no conversion.
+  const parts = (part: ts.Expression): Expr[] => {
+    if (ts.isParenthesizedExpression(part)) return parts(part.expression);
+    if (ts.isTemplateExpression(part)) return part.templateSpans.flatMap((span) => parts(span.expression));
+    if (
+      ts.isBinaryExpression(part) &&
+      part.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+      checker.getTypeAtLocation(part).flags & ts.TypeFlags.StringLike
+    )
+      return [...parts(part.left), ...parts(part.right)];
+    return [lowering.expression(part, scope, executable).expr];
+  };
+  return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
 }
 
 function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
@@ -323,6 +359,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
     return [returned(lowering, node.expression, scope, loc)];
   }
+  if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
   // A plain block runs once. Its own scope keeps shadowing locals apart.
   if (ts.isBlock(node))
     return [
@@ -361,11 +398,25 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     const method = external(lowering, call, scope, executable);
     if (method) return [method];
     if (!call.questionDotToken && marker(checker, call) === 'assert' && call.arguments.length === 1) {
-      const expr = lowering.expected(call.arguments[0]!, scope, assertion, 'boolean');
-      return [{ loc, kind: 'assert', expr }];
+      const arg = call.arguments[0]!;
+      // An `@assert` comment has the form `(condition) ? true : false`.
+      const condition =
+        ts.isConditionalExpression(arg) &&
+        ts.isParenthesizedExpression(arg.condition) &&
+        arg.whenTrue.kind === ts.SyntaxKind.TrueKeyword &&
+        arg.whenFalse.kind === ts.SyntaxKind.FalseKeyword &&
+        call.expression.getText().startsWith('__rattlescript_js_') &&
+        arg.condition.expression;
+      const expr = lowering.expected(condition || arg, scope, assertion, 'boolean');
+      return [{ loc: condition ? location(condition) : loc, kind: 'assert', expr }];
     }
   }
-  return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);
+  const called = update && ts.isCallExpression(update) && marker(checker, update);
+  const late = called && ['requires', 'ensures', 'decreases'].includes(called);
+  return fail(
+    node,
+    `Unsupported statement: ${ts.SyntaxKind[node.kind]}` + (late ? '. Put requires, ensures and decreases first.' : ''),
+  );
 }
 
 export function lowerBody(signature: Signature, environment: Environment) {

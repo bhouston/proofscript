@@ -152,7 +152,7 @@ test.each([
   expect(report.diagnostics).toEqual([
     expect.objectContaining({
       line: 3,
-      message: 'Postcondition failed. No inferred invariant proves it. Write invariant(...) for the loop at line 5',
+      message: 'Postcondition failed. No inferred invariant proves it. Write an invariant for the loop at line 5',
       counterexample: expect.objectContaining(counterexample),
     }),
   ]);

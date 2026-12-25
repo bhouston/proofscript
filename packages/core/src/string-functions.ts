@@ -8,8 +8,13 @@ type Assume = (fact: Bool) => void;
 
 const matches = (z: Seq, pattern: string) => z.ctx.InRe(z, regexTerm(z.ctx, parseRegex(pattern)));
 
-const spaceFirst = (z: Seq) => matches(z.at(0), '/^\\s$/');
-const spaceLast = (z: Seq) => matches(z.at(z.length().sub(1)), '/^\\s$/');
+// `\s` is WhiteSpace and LineTerminator, the characters that trimming removes. One expression for the whole string
+// is far easier for the solver than a test of its first or last character.
+const isTrimmed = {
+  trim: '/^(?:\\S|\\S[\\s\\S]*\\S)?$/',
+  trimStart: '/^(?:\\S[\\s\\S]*)?$/',
+  trimEnd: '/^(?:[\\s\\S]*\\S)?$/',
+};
 
 function declare(ctx: Context, name: string) {
   // oxlint-disable-next-line unicorn/no-array-sort
@@ -18,24 +23,18 @@ function declare(ctx: Context, name: string) {
   return (s: Seq) => f.call(s) as Seq;
 }
 
-/**
- * §22.1.3.32 to §22.1.3.34. `\s` is WhiteSpace and LineTerminator, the characters that trimming removes. Only one
- * string can remain, because it has no white space at a trimmed end.
- */
-export function trimmed(ctx: Context, s: Seq, method: 'trim' | 'trimStart' | 'trimEnd', assume: Assume): Seq {
+/** §22.1.3.32 to §22.1.3.34. Only one string can remain, because it has no white space at a trimmed end. */
+export function trimmed(ctx: Context, s: Seq, method: keyof typeof isTrimmed, assume: Assume): Seq {
   const trim = declare(ctx, method);
   const rest = trim(s);
   const start = declare(ctx, method + 'First')(s);
   const end = declare(ctx, method + 'Last')(s);
   const [first, last] = [method !== 'trimEnd', method !== 'trimStart'];
-  const spaces = [...(first ? [spaceFirst] : []), ...(last ? [spaceLast] : [])];
   assume(s.eq(first ? start.concat(last ? rest.concat(end) : rest) : rest.concat(end)));
   for (const removed of [...(first ? [start] : []), ...(last ? [end] : [])]) assume(matches(removed, '/^\\s*$/'));
-  for (const space of spaces) assume(space(rest).not());
-  // If nothing remains, all of it was removed from the start.
-  if (first && last) assume(rest.length().neq(0).or(start.eq(s)));
+  assume(matches(rest, isTrimmed[method]));
   // These follow from the definition, but the solver needs long to find out.
-  assume(ctx.Or(...spaces.map((space) => space(s)), rest.eq(s)));
+  assume(matches(s, isTrimmed[method]).eq(rest.eq(s)));
   assume(trim(rest).eq(rest));
   return rest;
 }
@@ -60,7 +59,9 @@ export function cased(ctx: Context, { source, to }: Cased, assume: Assume): Seq 
   assume(ascii(source).implies(result.length().eq(source.length()).and(ascii(result))));
   assume(ascii(source).and(matches(source, plain)).implies(result.eq(source)));
   assume(result.length().eq(0).eq(source.length().eq(0)));
-  for (const space of [spaceFirst, spaceLast]) assume(space(result).eq(space(source)));
+  // Neither end gets white space that it did not have. The converse holds too, but makes the solver slow.
+  for (const end of [isTrimmed.trimStart, isTrimmed.trimEnd])
+    assume(matches(source, end).implies(matches(result, end)));
   return result;
 }
 

@@ -3,8 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
 import {
+  compile,
   createVerificationSession,
   generateLinearProof,
   replayLinearProof,
@@ -82,7 +84,7 @@ describe('contracts at a call', () => {
       'main.ts': caller(undefined, '@requires x >= 0n\n * @ensures result === result'),
     });
     const report = await verify([join(dir, 'main.ts')], { requirePostconditions: true });
-    expect(report).toEqual({ verified: ['f'], diagnostics: [] });
+    expect(report).toEqual({ verified: ['f'], mayThrow: ['f'], diagnostics: [] });
     const { review } = await reviewContracts([
       join(project({ 'acme/index.d.ts': half, 'main.ts': caller() }), 'main.ts'),
     ]);
@@ -617,7 +619,11 @@ describe('a contract on checked code is never trusted', () => {
       'lib/dist/index.d.ts': lie,
     });
     link(built);
-    expect(await verify([join(built, 'app/main.ts')])).toEqual({ verified: ['f'], diagnostics: [] });
+    expect(await verify([join(built, 'app/main.ts')])).toEqual({
+      verified: ['f'],
+      mayThrow: ['f'],
+      diagnostics: [],
+    });
     const both = await verify([join(built, 'app/main.ts'), join(built, 'lib/src/index.ts')]);
     expect(both.verified).toEqual([]);
     expect(both.diagnostics.map((d) => d.message).join('\n')).toContain('this is the package being checked');
@@ -812,4 +818,96 @@ export function smaller(x: bigint): bigint { return half(x); }`,
   for (let c = 0; c < 256; c++) expect(invert(invert(c))).toBe(c);
   // The counterexample's input does break the promise that the contract restricts.
   expect(boxes(-13n, 12n) * 12n < -13n + 12n).toBe(false);
+});
+
+describe('a package function may throw', () => {
+  // Checked code that throws for some inputs. tsc copies only the contract, which does not say so.
+  const source = `
+/**
+ * @param {int} n
+ * @returns {int}
+ * @ensures result === n && result > 0
+ */
+export function positive(n: number): number {
+  if (!(n > 0)) throw new RangeError('n');
+  return n;
+}`;
+  const compilerOptions = { target: ts.ScriptTarget.ES2022 };
+  const acme = {
+    'acme/index.d.ts': ts.transpileDeclaration(source, { compilerOptions }).outputText,
+    'acme/index.js': ts.transpileModule(source, { compilerOptions }).outputText,
+  };
+  const main = (body: string, ensures = 'true', params = 'n: int', result = 'int') => ({
+    ...acme,
+    'main.ts': `import { assert, ensures, requires, type int } from '@rattlescript/core';
+import { positive } from 'acme';
+function through(n: int): int { ensures((r: int) => r === n); return positive(n); }
+export function f(${params}): ${result} { ${body.replace('ENSURES', `ensures((r: int) => ${ensures});`)} }`,
+  });
+  const report = async (files: Record<string, string>, root = 'main.ts') => {
+    const { verified, mayThrow, diagnostics } = await verify([join(project(files), root)]);
+    return { verified, mayThrow, messages: diagnostics.map((d) => d.message) };
+  };
+
+  test('its guarantee holds after the call, and the report names the callers', async () => {
+    const files = main('ENSURES const p = positive(n); return n;', 'r > 0');
+    const names = ['through', 'f'];
+    expect(await report(files)).toEqual({ verified: names, mayThrow: names, messages: [] });
+    const { positive } = await import(pathToFileURL(join(project(files), 'node_modules/acme/index.js')).href);
+    expect(positive(2)).toBe(2);
+    expect(() => positive(-1)).toThrow(RangeError);
+  });
+
+  test.each(['positive', 'through'])('an assertion cannot call %s, because a build erases it', async (name) => {
+    const message = `An assertion cannot call ${name === 'positive' ? 'acme.positive' : name}, which may throw`;
+    const files = main(`ENSURES assert(${name}(n) === n); return n;`, 'r > 0');
+    expect(await report(files)).toMatchObject({ verified: ['through'], messages: [message] });
+    const native = `import { positive } from 'acme';
+function through(n: int): int ensures result === n; { return positive(n); }
+export function f(n: int): int ensures result > 0; { assert ${name}(n) === n; return n; }`;
+    expect((await report({ ...acme, 'main.rts': native }, 'main.rts')).messages).toEqual([message]);
+    // A build keeps this call, so the assertion can use its value.
+    const bound = main(`ENSURES const p = ${name}(n); assert(p === n); return n;`);
+    expect((await report(bound)).messages).toEqual([]);
+  });
+
+  const array = 'xs: readonly int[], n: int';
+  const pair = '{ readonly a: int; readonly b: int }';
+  test.each([
+    ['before the call', 'requires(n < xs.length); const x = xs[n]; const p = positive(n); return x;', array, 'int'],
+    ['in an earlier operand', 'requires(n < xs.length); return xs[n] === positive(n) ? 1 : 2;', array, 'int'],
+    ['in an earlier field', 'requires(n < xs.length); return { b: xs[n], a: positive(n) };', array, pair],
+  ])('a check %s cannot rely on it', async (_, body, params, result) => {
+    const { verified, messages } = await report(main(body, undefined, params, result));
+    expect(verified).toEqual(['through']);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatch(/bounds/);
+  });
+  test.each([
+    ['a later statement', 'requires(n < xs.length); const p = positive(n); return xs[n];', array, 'int'],
+    ['a later field', 'requires(n < xs.length); return { b: positive(n), a: xs[n] };', array, pair],
+  ])('a check in %s can', async (_, body, params, result) => {
+    expect((await report(main(body, undefined, params, result))).messages).toEqual([]);
+  });
+
+  test.each([
+    ['a branch', 'ENSURES if (n > 5) { const p = positive(n); return p; } return n;'],
+    ['a branch that always throws', 'ENSURES if (n > 5) { const p = positive(5 - n); return p; } return n;'],
+    ['a skipped operand', 'ENSURES const b = n > 5 && positive(n) > 0; return n;'],
+    ['a loop that may not run', 'ENSURES for (let i = 0; i < 3 && i < n; i++) { const p = positive(n); } return n;'],
+  ])('a call in %s says nothing about the other paths', async (_, body) => {
+    expect((await report(main(body, 'r > 0'))).verified).toEqual(['through']);
+  });
+
+  test('the output of a build is read in the same way', async () => {
+    const native = `export function positive(n: int): int ensures result === n && result > 0; {
+  if (n <= 0) throw new RangeError('n');
+  return n;
+}`;
+    const { outputs, diagnostics } = await compile([join(project({ 'lib.rts': native }), 'lib.rts')]);
+    expect(diagnostics).toEqual([]);
+    const files = (body: string) => ({ ...main(body, 'r > 0'), 'acme/index.d.ts': outputs[0]!.declarations });
+    expect(await report(files('ENSURES return positive(n);'))).toMatchObject({ mayThrow: ['through', 'f'] });
+    expect((await report(files('ENSURES assert(positive(n) === n); return n;'))).verified).toEqual(['through']);
+  });
 });

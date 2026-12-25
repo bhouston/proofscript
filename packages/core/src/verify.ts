@@ -128,8 +128,8 @@ export interface Options {
  * ```
  */
 export async function verify(paths: string[], config: Options = {}): Promise<Report> {
-  const { verified, diagnostics, unchecked } = await analyze(paths, false, config);
-  return { verified, diagnostics, ...(unchecked && { unchecked }) };
+  const { outputs: _, ...report } = await analyze(paths, false, config);
+  return report;
 }
 
 /** Result of {@link verifyWithAssumptions}. */
@@ -148,8 +148,8 @@ export interface AssumptionReport extends Report {
  */
 export async function verifyWithAssumptions(paths: string[], config: Options = {}): Promise<AssumptionReport> {
   const assumptions: Assumptions[] = [];
-  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, { assumptions });
-  return { verified, diagnostics, ...(unchecked && { unchecked }), assumptions };
+  const { outputs: _, ...report } = await analyze(paths, false, config, { assumptions });
+  return { ...report, assumptions };
 }
 
 /** Result of {@link verifyWithEvidence}. */
@@ -177,8 +177,8 @@ export interface EvidenceReport extends Report {
  */
 export async function verifyWithEvidence(paths: string[], config: Options = {}): Promise<EvidenceReport> {
   const evidence: Evidence[] = [];
-  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, { evidence });
-  return { verified, diagnostics, ...(unchecked && { unchecked }), evidence };
+  const { outputs: _, ...report } = await analyze(paths, false, config, { evidence });
+  return { ...report, evidence };
 }
 
 /** Verification results with optional replay evidence. */
@@ -190,17 +190,10 @@ export interface LinearProofReport extends Report {
 /** Record exact integer weights for each branch. Publish only complete proofs. */
 export async function generateLinearProof(paths: string[], config: Options = {}): Promise<LinearProofReport> {
   const tape = new ProofTape();
-  const { verified, diagnostics, unchecked } = await analyze(
-    paths,
-    false,
-    { ...config, requireCertificates: true },
-    { tape },
-  );
+  const { outputs: _, ...report } = await analyze(paths, false, { ...config, requireCertificates: true }, { tape });
   return {
-    verified,
-    diagnostics,
-    ...(unchecked && { unchecked }),
-    proof: diagnostics.length ? undefined : tape.recording,
+    ...report,
+    proof: report.diagnostics.length ? undefined : tape.recording,
   };
 }
 
@@ -220,15 +213,10 @@ export async function replayLinearProof(paths: string[], input: unknown, config:
   )
     return invalid('Unsupported linear proof format');
   const tape = new ProofTape({ format: input.format, steps: input.steps });
-  const { verified, diagnostics, unchecked } = await analyze(
-    paths,
-    false,
-    { ...config, requireCertificates: true },
-    { tape },
-  );
-  if (diagnostics.length) return { verified: [], diagnostics, ...(unchecked && { unchecked }) };
+  const { outputs: _, ...report } = await analyze(paths, false, { ...config, requireCertificates: true }, { tape });
+  if (report.diagnostics.length) return { ...report, verified: [], mayThrow: undefined };
   if (tape.remaining) return invalid('Stale proof contains unused steps');
-  return { verified, diagnostics, ...(unchecked && { unchecked }) };
+  return report;
 }
 
 /** Result of checking a project with {@link createVerificationSession}. */
@@ -282,7 +270,7 @@ export function createVerificationSession() {
       const pass = new ProofPass(
         previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
       );
-      const { verified, diagnostics, unchecked } = await analyze(
+      const { outputs: _, ...report } = await analyze(
         paths,
         false,
         { ...options, onQuery: config.onQuery, onSummary: config.onSummary },
@@ -290,7 +278,7 @@ export function createVerificationSession() {
       );
       previous = { options, proofs: pass.next };
       const { reused, checked, declarations } = pass;
-      return { verified, diagnostics, ...(unchecked && { unchecked }), reused, checked, declarations };
+      return { ...report, reused, checked, declarations };
     },
   };
 }
@@ -311,8 +299,8 @@ export interface ReviewReport extends Report {
  */
 export async function reviewContracts(paths: string[], config: Options = {}): Promise<ReviewReport> {
   const review: ReviewCase[] = [];
-  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, { review });
-  return { verified, diagnostics, ...(unchecked && { unchecked }), review };
+  const { outputs: _, ...report } = await analyze(paths, false, config, { review });
+  return { ...report, review };
 }
 
 /** Result of {@link verifyWithTests}. */
@@ -352,16 +340,14 @@ export async function verifyWithTests(
 ): Promise<TestGenerationReport> {
   const cases: string[] = [];
   const reasons: { diagnostic: number; reason: string }[] = [];
-  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, {
+  const { outputs: _, ...report } = await analyze(paths, false, config, {
     tests: { file: testFile, cases, reasons },
   });
   const tests = cases.length
     ? "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" + cases.join('\n')
     : undefined;
   return {
-    verified,
-    diagnostics,
-    ...(unchecked && { unchecked }),
+    ...report,
     tests,
     generation: { generated: cases.length, skipped: reasons.length, reasons },
   };

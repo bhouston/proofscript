@@ -286,7 +286,8 @@ test('a library contract that can hold needs no model', async () => {
     });
     const caller = fn({ kind: 'call', name: 'next', args: [], loc }, { ensures: next.ensures });
     expect(await solve([next, caller])).toEqual({ verified: ['example'], diagnostics: [] });
-    expect(model).toHaveBeenCalledTimes(1);
+    // One for the contract and one for a return of the caller.
+    expect(model).toHaveBeenCalledTimes(2);
   } finally {
     model.mockRestore();
     empty.release();

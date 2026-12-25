@@ -23,6 +23,12 @@ export function safe(x: Arith): Bool {
   return x.ge(Number.MIN_SAFE_INTEGER).and(x.le(Number.MAX_SAFE_INTEGER));
 }
 
+/** The start or end that `slice` takes for a relative position in `length` items (ECMA-262 §23.1.3.28, §22.1.3.22). */
+export function slicePosition(x: Arith, length: Arith): Arith {
+  const { ctx } = x;
+  return ctx.If(x.lt(0), ctx.If(x.add(length).lt(0), ctx.Int.val(0), x.add(length)), ctx.If(x.gt(length), length, x));
+}
+
 /**
  * The difference of two integers if it is the same for every input. `known` has the value of each term that a
  * precondition states, by its number.

@@ -62,14 +62,12 @@ Some arguments must be literals, because the solver cannot decide the general fo
 
 `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart` and `padEnd` cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
 
-Split a contract about several ends of a string into separate `ensures` clauses. The checker proves `!r.startsWith(' ')` and `!r.endsWith(' ')` for `s.trim()` separately, but can be inconclusive about both in one clause.
-
 ### Upper and lower case
 
 The Unicode tables of the engine decide the case of non-ASCII letters, and changing the case can change the length: `'ß'.toUpperCase()` is `'SS'`. RattleScript therefore uses only these facts about a result `r` of `s.toLowerCase()`, and the matching ones for `s.toUpperCase()`:
 
 - Equal strings give equal results, and `r.toLowerCase() === r`.
-- `r` has no letter from `A` to `Z`. It is empty exactly when `s` is empty, and it starts or ends with white space exactly when `s` does.
+- `r` has no letter from `A` to `Z`. It is empty exactly when `s` is empty. It starts or ends with white space only if `s` does.
 - If `s` is ASCII, `r` is ASCII with the same length. If `s` also has no letter from `A` to `Z`, `r === s`.
 - If `s` is ASCII, these are exact: `r === 'literal'`, `includes`, `startsWith` and `endsWith` with a literal and no position, and `/pattern/.test(r)`.
 
