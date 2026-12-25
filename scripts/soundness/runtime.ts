@@ -12,11 +12,17 @@ export {
   writableRanges,
 } from '../../packages/core/src/annotations.js';
 
-export const state = { active: false, ticks: 0 };
+/** `error` is the first violation or the exhausted budget. The code that runs can catch what it throws. */
+export const state: { active: boolean; ticks: number; error?: Error } = { active: false, ticks: 0 };
 /** A promise of the checker that did not hold while the code ran. */
-export class Violation extends Error {}
+export class Violation extends Error {
+  constructor(message: string) {
+    super(message);
+    state.error ??= this;
+  }
+}
 export function tick() {
-  if (++state.ticks > 20_000) throw tick.budget;
+  if (++state.ticks > 20_000) throw (state.error ??= tick.budget);
 }
 tick.budget = new Error('Step budget exhausted');
 

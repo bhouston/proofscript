@@ -233,7 +233,7 @@ export function guardExports(
     const payload = fn.fields?.filter((f) => f.payload) ?? [];
     if (fn.arrayResult) scans.push(name + '.result');
     const guarantees = [
-      ...sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail),
+      ...(fn.void ? [] : sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail)),
       // Only the success arm of a tagged result has the other fields.
       ...(payload.length ? [`if (${returned}.ok) {`, ...sortChecks(returned, payload, fail), '}'] : []),
       ...fn.ensures.map(({ expr, refinement, result }) =>

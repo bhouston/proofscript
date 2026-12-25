@@ -296,7 +296,8 @@ export function children(e: Expr): Expr[] {
 }
 
 export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
-export type Stmt = { loc: Location } & (
+/** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
+export type Stmt = { loc: Location; calls?: boolean } & (
   | ExternalCall
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'lemma'; expr: Expr }
@@ -316,11 +317,58 @@ export type Stmt = { loc: Location } & (
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Ends the path. The values only make the message, so nothing depends on them but their own checks.
   | { kind: 'throw'; values: Expr[] }
+  // The caught value is unknown. A rethrow is a `throw` without values.
+  | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
   // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
   // continue is preceded by a copy of the loop update.
   | { kind: 'break' }
   | { kind: 'continue' }
 );
+/** The statement lists directly inside a statement. Every traversal of statements depends on it. */
+export function blocks(s: Stmt): Stmt[][] {
+  if (s.kind === 'while') return [s.body];
+  if (s.kind === 'if') return [s.yes, s.else];
+  return s.kind === 'try' ? [s.body, s.catch ?? [], s.finally ?? []] : [];
+}
+/** A list of statements with all that are inside them. */
+export function* statements(body: Stmt[]): Generator<Stmt> {
+  for (const s of body) {
+    yield s;
+    for (const inner of blocks(s)) yield* statements(inner);
+  }
+}
+/** The expressions of a statement, without those of the statements inside it. */
+export function expressions(s: Stmt): Expr[] {
+  switch (s.kind) {
+    case 'while':
+      return [s.test, ...s.invariants, s.decreases];
+    case 'if':
+      return [s.test];
+    case 'write':
+      return [s.object, s.index, s.value].filter((e) => e !== undefined);
+    case 'throw':
+      return s.values;
+    case 'external':
+      return [s];
+    case 'return':
+    case 'assert':
+      return [s.expr, ...(s.fields ?? [])];
+    case 'const':
+    case 'let':
+    case 'assign':
+    case 'lemma':
+      return [s.expr];
+    case 'try':
+    case 'break':
+    case 'continue':
+      return [];
+    default: {
+      // A new kind is a compile error here until it has a case above.
+      const missing: never = s;
+      return missing;
+    }
+  }
+}
 export interface Field {
   name: string;
   sort: Sort;
@@ -381,6 +429,8 @@ export interface Fn {
   constructs?: boolean;
   /** A call uses the body together with the guarantees, at any depth. */
   inline?: boolean;
+  // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
+  void?: boolean;
   // Declared by a library. Calls assume its contract, and the empty body is never checked.
   trusted?: boolean;
   loc: Location;

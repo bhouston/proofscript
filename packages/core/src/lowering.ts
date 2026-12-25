@@ -49,6 +49,8 @@ export const loopTest: Mode = { inContract: true, loopTest: true };
 export interface Use {
   /** A standalone statement, which may call a lemma. */
   lemma?: boolean;
+  /** A standalone statement, which drops the result. */
+  statement?: boolean;
   /** The const that a record result is bound to. */
   bind?: string;
   /** An array result is bound to a const or returned. */
@@ -70,6 +72,15 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   )
     return;
   return (binding.propertyName ?? binding.name).text;
+}
+
+/** Whether a call stands for a clause in a comment or a .rts file, which runs no code. */
+export const generated = (call: ts.CallExpression) => call.expression.getText().startsWith('__rattlescript_');
+
+/** Whether a call runs in a node, outside the statements in it. Each step of `for...of` calls an iterator. */
+function hasCall(node: ts.Node): boolean {
+  if (ts.isCallExpression(node) || ts.isNewExpression(node)) return !(ts.isCallExpression(node) && generated(node));
+  return ts.isForOfStatement(node) || !!ts.forEachChild(node, (child) => !ts.isStatement(child) && hasCall(child));
 }
 
 /** The name of a parameter. One of a function can have a default or be optional. */
@@ -200,6 +211,8 @@ export class Lowering {
   readonly recordParams = new Map<ts.Symbol, Shape[number]>();
   /** The flags that must hold before a field of an object can be read. */
   readonly guards = new Map<string, string[]>();
+  /** How many calls the source has where no call is written, or where no statement is lowered. */
+  hiddenCalls = 0;
   private readonly identifiers = new Set<string>();
   private callbackBinding = 0;
   // Scopes are keyed by IR name. `introduce` is the only way a source binding gets
@@ -392,7 +405,15 @@ export class Lowering {
   }
 
   statement(node: ts.Statement, scope: Scope): Stmt[] {
-    return this.lowerStatement(this, node, scope);
+    return this.withCalls(node, () => this.lowerStatement(this, node, scope));
+  }
+
+  /** Lower statements, and mark them if the source has a call outside the statements in it. */
+  withCalls(node: ts.Node, lower: () => Stmt[]): Stmt[] {
+    const { hiddenCalls } = this;
+    const made = lower();
+    if (hasCall(node) || this.hiddenCalls > hiddenCalls) for (const stmt of made) stmt.calls = true;
+    return made;
   }
 
   expected(node: ts.Expression, scope: Scope, mode: Mode, sort: Sort): Expr {

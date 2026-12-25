@@ -3,7 +3,7 @@ import { isArray } from './ir.js';
 import type { Expr, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { assign, variables } from './lower-locals.js';
-import { contract, elementSort, loopTest, marker, type Lowering } from './lowering.js';
+import { contract, elementSort, generated, loopTest, marker, type Lowering } from './lowering.js';
 import { isNative } from './syntax.js';
 import { fail, location } from './unsupported.js';
 
@@ -41,6 +41,7 @@ export function loop(
     const kind = marker(checker, call);
     if (kind !== 'invariant' && kind !== 'decreases') break;
     if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one loop annotation argument');
+    if (!generated(call)) lowering.hiddenCalls++;
     const arg = call.arguments[0]!;
     if (kind === 'decreases') {
       decreases = measure(lowering, arg, scope);
@@ -192,7 +193,14 @@ export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope)
   if (!node.condition) fail(node, 'Unsupported for loop without a condition');
   const start = init ? variables(lowering, init, inner, false) : [];
   const test = condition(lowering, node.condition, inner);
-  const update = node.incrementor ? assign(lowering, node.incrementor, node.incrementor, inner) : [];
-  if (!update) fail(node.incrementor!, 'Expected an update such as i++, i--, i += c or i -= c');
+  const { incrementor } = node;
+  const update = incrementor
+    ? lowering.withCalls(
+        incrementor,
+        () =>
+          assign(lowering, incrementor, incrementor, inner) ??
+          fail(incrementor, 'Expected an update such as i++, i--, i += c or i -= c'),
+      )
+    : [];
   return [...start, loop(lowering, node, inner, test, undefined, update)];
 }

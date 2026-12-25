@@ -1,0 +1,522 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { afterAll, expect, test } from 'vitest';
+import { compile, verify, type Options } from '../packages/core/src/verify.js';
+import { evaluate } from './adversarial-helpers.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-try-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+async function check(text: string, options: Options = {}, ext = 'ts') {
+  const file = join(dir, `case${++id}.${ext}`);
+  const names = 'assert, decreases, ensures, invariant, requires, type int';
+  writeFileSync(file, (ext === 'ts' ? `import { ${names} } from '@rattlescript/core';\n` : '') + text);
+  const { verified, mayThrow, diagnostics } = await verify([file], options);
+  return { verified, mayThrow, messages: diagnostics.map((d) => d.message) };
+}
+
+const markers = `const [requires, ensures, invariant, decreases, assert] = Array(5).fill(() => {});\n`;
+const inputs = [-3, -2, -1, 0, 1, 2, 3];
+/** What Node returns for each input, or undefined where it throws. */
+function run(source: string, call: (module: Record<string, never>, n: number) => unknown, ...names: string[]) {
+  const module = evaluate(markers + ts.transpile(source, { target: ts.ScriptTarget.ES2022 }), ...names);
+  return inputs.map((n) => {
+    try {
+      return call(module as Record<string, never>, n);
+    } catch {
+      return undefined;
+    }
+  });
+}
+
+/** `positive` has a contract, a caller looks into `guard`, and `deep` ends with a RangeError of the engine. */
+const helpers = `
+  function positive(n: int): int {
+    ensures((r: int) => r === n && r > 0);
+    if (n <= 0) throw new RangeError('n');
+    return n;
+  }
+  function guard(n: int): int { if (n <= 0) throw new RangeError('n'); return n; }
+  function mustBePositive(n: int): void { if (n <= 0) throw new RangeError('n'); }
+  function atLeastOne(n: int): void { ensures(() => n >= 1); if (n <= 0) throw new RangeError('n'); }
+  function deep(n: int): int { requires(n >= 0); decreases(n); return n === 0 ? 0 : deep(n - 1); }
+`;
+
+// The body, what holds for its result, and what does not hold for the result in Node.
+const cases: [name: string, body: string, holds: string, fails: string][] = [
+  [
+    'a throw is caught',
+    `try { if (n < 0) throw new Error('n'); return 1; } catch { return 2; }`,
+    'r === (n < 0 ? 2 : 1)',
+    'r === 1',
+  ],
+  [
+    'an assignment before the throw stays',
+    `let x = 0; try { x = 1; if (n < 0) throw new Error('n'); x = 2; } catch { x = x + 10; } return x;`,
+    'r === (n < 0 ? 11 : 2)',
+    'r === (n < 0 ? 12 : 2)',
+  ],
+  [
+    'an assignment that did not run',
+    `let x = 0; try { x = guard(n); } catch { return x; } return x;`,
+    'r === 0 || (r === n && n > 0)',
+    'r === n',
+  ],
+  [
+    'a callee with a contract can throw for any input',
+    `try { return positive(n); } catch { return 0; }`,
+    'r === 0 || (r === n && n > 0)',
+    'r > 0',
+  ],
+  [
+    'each statement of the block can throw',
+    `let x = 0; try { x = 1; positive(n); x = 2; positive(n - 1); x = 3; } catch { return x; } return x;`,
+    'r === 1 || r === 2 || r === 3',
+    'r === 1 || r === 3',
+  ],
+  [
+    'a caught value is thrown again',
+    `try { return guard(n); } catch (e) { if (n < 0) throw e; return 5; }`,
+    'n >= 0 && (r === 5 || (r === n && n > 0))',
+    'r === n',
+  ],
+  ['finally runs after a return', `let x = 0; try { x = n; return x; } finally { x = 7; }`, 'r === n', 'r === 7'],
+  [
+    'finally overrides a return',
+    `try { return n; } finally { if (n > 0) return 0; }`,
+    'r === (n > 0 ? 0 : n)',
+    'r === n',
+  ],
+  [
+    'finally overrides a throw',
+    `try { mustBePositive(n); return 1; } finally { if (n === 0) return 2; }`,
+    'n >= 0 && r === (n === 0 ? 2 : 1)',
+    'r === 1',
+  ],
+  [
+    'finally runs after the catch',
+    `let x = 0; try { try { throw new Error(); } catch { x = 1; } finally { x = x * 10; } } catch { return -1; } return x + n;`,
+    'r === 10 + n',
+    'r === 1 + n',
+  ],
+  [
+    'finally runs after a throw in the catch',
+    `let x = n; try { try { throw new Error(); } catch (e) { x = 1; throw e; } finally { x = x + 1; } } catch { return x; }`,
+    'r === 2',
+    'r === 1',
+  ],
+  [
+    'the code after a finally runs only where the finally reaches its end',
+    `let x = 0; try { x = n; } finally { if (n < 0) return -5; } return x;`,
+    'r === (n < 0 ? -5 : n)',
+    'r === n',
+  ],
+  [
+    'a throw in finally replaces a return',
+    `try { try { return 1; } finally { if (n > 0) throw new Error(); } } catch { return 2; }`,
+    'r === (n > 0 ? 2 : 1)',
+    'r === 1',
+  ],
+  [
+    'a catch does not guard itself',
+    `try { try { throw new Error(); } catch { if (n > 0) throw new Error(); return 1; } } catch { return 2; }`,
+    'r === (n > 0 ? 2 : 1)',
+    'r === 1',
+  ],
+  [
+    'the state after both blocks',
+    `let x = 0; let y = 0; try { x = 1; mustBePositive(n); y = 1; } catch { y = 2; } return x * 10 + y;`,
+    'r === 12 || (r === 11 && n > 0)',
+    'r === 11',
+  ],
+  [
+    'break runs finally',
+    `let i = 0; let x = 0;
+     while (i < 3) { invariant(0 <= i && i <= 3 && x === i); decreases(3 - i);
+       try { if (i === n) break; } finally { x = x + 1; }
+       i = i + 1; }
+     return x - i;`,
+    'r === 0 || (r === 1 && 0 <= n && n < 3)',
+    'r === 0',
+  ],
+  [
+    'continue runs finally',
+    `let i = 0; let x = 0;
+     while (i < 3) { invariant(0 <= i && i <= 3 && 0 <= x && x <= i); decreases(3 - i);
+       i = i + 1;
+       try { if (i > n) continue; x = x + 1; } finally { x = x + 0; } }
+     return x;`,
+    '0 <= r && r <= 3',
+    'r === 3',
+  ],
+  [
+    'finally replaces a throw with break',
+    `let x = 0; while (x < 5) { invariant(0 <= x && x <= 5); decreases(5 - x);
+       try { x = x + 1; mustBePositive(n); } finally { if (n <= 0) break; } }
+     return x;`,
+    '1 <= r && r <= 5',
+    'r === 5',
+  ],
+  [
+    'a throw in a loop leaves with the state of its iteration',
+    `let i = 0;
+     try { while (i < 5) { invariant(0 <= i && i <= 5); decreases(5 - i); if (i === n) throw new Error(); i = i + 1; } } catch { return i; }
+     return 9;`,
+    'r === 9 || (0 <= r && r <= 5)',
+    'r === 9',
+  ],
+  [
+    'a try inside a loop changes what the loop forgets',
+    `let i = 0; let x = 0;
+     while (i < 3) { invariant(0 <= i && i <= 3 && 0 <= x && x <= i); decreases(3 - i);
+       try { guard(n); x = x + 1; } catch { x = 0; }
+       i = i + 1; }
+     return x;`,
+    '0 <= r && r <= 3',
+    'r === 0',
+  ],
+  [
+    'an array keeps what the block pushed',
+    `const xs: int[] = []; try { xs.push(1); mustBePositive(n); xs.push(2); } catch { xs.push(3); } return xs.length === 2 ? xs[1] : 0;`,
+    'r === 0 || r === 2 || r === 3',
+    'r === 2',
+  ],
+  ['a call as a statement checks its input', `if (n < 0) return 0; atLeastOne(n + 1); return n;`, 'r >= 0', 'r > 0'],
+  ['a call as a statement can throw', `mustBePositive(n); return n;`, 'n > 0 && r === n', 'r < 3'],
+  ['a guarantee without a result', `atLeastOne(n); return n;`, 'n >= 1', 'n > 1'],
+  ['a call drops its result', `positive(n); return n;`, 'n > 0', 'n > 1'],
+  [
+    'the engine can end any call',
+    `let x = 0; try { x = 1; deep(100000); x = 2; } catch { return 7; } return x;`,
+    'r === 2 || r === 7',
+    'r === 2',
+  ],
+];
+const source = (body: string, post: string) => `${helpers}
+  export function f(n: int): int {
+    requires(n >= -100 && n <= 100);
+    ensures((r: int) => ${post});
+    ${body}
+  }`;
+
+test.each(cases)('%s', async (_name, body, holds, fails) => {
+  const right = await check(source(body, holds));
+  expect(right.messages).toEqual([]);
+  const wrong = await check(source(body, fails));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.messages).toEqual(['Postcondition failed']);
+  const results = run(source(body, holds), ({ f }, n) => (f as (n: number) => number)(n), 'f');
+  const test = (post: string) => (r: unknown, i: number) =>
+    r === undefined || (new Function('r', 'n', `return ${post}`)(r, inputs[i]) as boolean);
+  expect(results.every(test(holds))).toBe(true);
+  expect(results.every(test(fails))).toBe(false);
+});
+
+test('a function that catches every throw does not throw', async () => {
+  const { mayThrow, verified } = await check(`${helpers}
+    export function none(n: int): int { try { return guard(n); } catch { return 0; } }
+    export function again(n: int): int { try { return guard(n); } catch (e) { throw e; } }
+    export function inside(n: int): int { try { return 1; } catch { return guard(n); } }
+    export function last(n: int): int { try { return 1; } finally { mustBePositive(n); } }
+    export function open(n: int): int { try { return guard(n); } finally { mustBePositive(1); } }
+    export function calls(n: int): int { return none(n); }
+    export function nested(n: int): int { try { try { return guard(n); } finally { mustBePositive(n); } } catch { return 0; } }`);
+  expect(verified).toHaveLength(12);
+  expect(mayThrow).toEqual(['positive', 'guard', 'mustBePositive', 'atLeastOne', 'again', 'inside', 'last', 'open']);
+});
+
+test('what the checker proves cannot throw does not reach the catch', async () => {
+  const report = await check(`
+    export function arithmetic(n: int, xs: readonly int[]): int {
+      ensures((r: int) => r >= 0);
+      requires(n >= 0 && n < 100);
+      let x = -1;
+      try { x = n * 2 + 1; if (xs.length > n) { x = xs[n]! < 0 ? 0 : xs[n]!; } } catch { return -5; }
+      return x;
+    }
+    export function adds(n: bigint): bigint {
+      ensures((r: bigint) => r === 0n);
+      try { const m = n + 1n; return 0n; } catch { return 1n; }
+    }
+    export function zero(n: bigint): bigint { try { return 1n / n; } catch { return 0n; } }`);
+  expect(report.verified).toEqual(['arithmetic']);
+  // A bigint can be too large for the engine, so that catch can run.
+  expect(report.messages).toEqual(['Postcondition failed', 'Division by zero']);
+});
+
+// The block leaves 2 in r only if the work after it throws.
+const hidden = (work: string, loop = false) =>
+  `let r = 1; try { r = 2; ${loop ? work : `const m = ${work};`} r = 1; } catch { return r; } return r;`;
+test.each([
+  ['a built-in function', hidden('Math.abs(n)')],
+  ['an assertion of the code', hidden('assert(n === n);', true)],
+  ['a loop over an array', hidden('for (const x of xs) { r = 2; }', true)],
+])('the engine can end %s for lack of stack', async (_name, body) => {
+  const text = `/** @ensures result === 1 */
+export function f(n: int, xs: readonly int[]): int { ${body} }`;
+  const report = await check(text);
+  expect(report).toMatchObject({ verified: [], messages: [expect.stringMatching(/^Postcondition failed/)] });
+  expect(overflow(ts.transpile(text, { target: ts.ScriptTarget.ES2022 }), 'f(1, [1, 2])')).toBe('1,2');
+});
+
+test('the engine can end a getter for lack of stack', async () => {
+  const text = (work: string) => `export class Item {
+    /** @type {number} */ a = 1;
+    get twice() { return this.a + this.a; }
+    /** @ensures result === 1 */
+    f() { ${hidden(work)} }
+  }`;
+  expect((await check(text('this.a + this.a'), {}, 'js')).verified).toEqual(['Item.f']);
+  expect((await check(text('this.twice'), {}, 'js')).messages).toEqual(['Postcondition failed']);
+  expect(overflow(text('this.twice'), 'new Item().f()')).toBe('1,2');
+});
+
+/** The results of a call at the deepest levels of the stack, where the frames have several sizes. */
+function overflow(source: string, call: string) {
+  const code = `${markers}${source.replaceAll(/^\s*(?:export|import .*)\s/gm, '')}
+    const found = new Set();
+    for (let size = 0; size < 60; size++) {
+      const locals = Array.from({ length: size }, (_, i) => 'let v' + i + ' = 0;').join('');
+      const probe = () => ${call};
+      try { new Function('f', 'found', 'return function dive() {' + locals + 'try { dive(); } catch {} try { found.add(f()); } catch {} }')(probe, found)(); } catch {}
+    }
+    console.log([...found].sort().join());`;
+  return spawnSync(process.execPath, ['--stack-size=100', '-e', code], { encoding: 'utf8' }).stdout.trim();
+}
+
+test('termination and preconditions count inside the blocks and at a call statement', async () => {
+  const report = await check(`${helpers}
+    export function precondition(n: int): int { try { deep(n); } catch { return 0; } return 1; }
+    export function statement(n: int): int { deep(n); return 1; }
+    export function handler(n: int): int { try { mustBePositive(n); } catch { deep(n); } return 1; }
+    export function last(n: int): int { try { return 1; } finally { deep(n); } }
+    export function forever(n: int): int { try { while (n > 0) { invariant(true); decreases(n); } } catch { } return 1; }
+    export function recursive(n: int): void { try { recursive(n); } catch { } }
+    export function asserted(n: int): int { try { mustBePositive(n); } catch { assert(n > 0); } return 1; }`);
+  expect(report.verified).toEqual(['positive', 'guard', 'mustBePositive', 'atLeastOne', 'deep']);
+  expect(report.messages.toSorted()).toEqual(
+    [
+      ...Array<string>(4).fill('Precondition failed calling deep'),
+      'Assertion failed',
+      'Loop measure did not strictly decrease',
+      'Recursive call to recursive requires decreases',
+    ].toSorted(),
+  );
+});
+
+const continued =
+  'continue in a for loop cannot leave a try with finally. Put the rest of the try block in an if instead';
+test.each([
+  [
+    `try { return n; } catch (e) { return e instanceof Error ? 1 : 0; }`,
+    'The caught value is unknown. The only use of it is throw e',
+  ],
+  [
+    `try { return n; } catch (e) { const x = e; return 0; }`,
+    'The caught value is unknown. The only use of it is throw e',
+  ],
+  [
+    `for (let i = 0; i < 3; i++) { try { if (i === n) continue; } finally { mustBePositive(1); } } return 1;`,
+    continued,
+  ],
+  [
+    `try { return n; } catch { throw 'n'; }`,
+    'Throw a new standard error with at most a message, as in throw new RangeError(message)',
+  ],
+  [`const e = new Error('n'); throw e;`, 'Unsupported expression: NewExpression'],
+  [`const m = mustBePositive(n); return n;`, 'Void functions cannot be used as values'],
+  [`mustBePositive?.(n); return n;`, 'Unsupported statement: ExpressionStatement'],
+  [`Math.abs(n); return n;`, 'Unsupported statement: ExpressionStatement'],
+])('rejects %s', async (body, message) => {
+  const { verified, messages } = await check(source(body, 'true'));
+  expect(verified).not.toContain('f');
+  expect(messages).toEqual([message]);
+});
+
+test('a finally block cannot change an array that is returned', async () => {
+  const report = await check(`
+    export function late(n: int): readonly int[] {
+      ensures((r: readonly int[]) => r.length === 1);
+      const xs: int[] = [n];
+      try { return xs; } finally { xs.push(2); }
+    }
+    export function early(n: int): readonly int[] {
+      ensures((r: readonly int[]) => r.length === 2);
+      const xs: int[] = [n];
+      try { xs[0] = 1; } finally { let m = 0; m = 1; }
+      xs.push(2);
+      return xs;
+    }`);
+  expect(report.verified).toEqual(['early']);
+  expect(report.messages).toEqual(['A finally block cannot write to an array in a function that returns one']);
+});
+
+test('a proof cannot rely on a try or on a call without a result', async () => {
+  const report = await check(
+    `function mustBePositive(n: int): void ensures n > 0; { if (n <= 0) throw new Error('n'); }
+    lemma function lie(n: int): void ensures n > 0; { try { } catch { } }
+    lemma function calls(n: int): void ensures n > 0; { mustBePositive(n); }
+    function checked(n: int): int ensures n > 0; { mustBePositive(n); return n; }
+    function broken(n: int): void ensures n > 1; { if (n <= 0) throw new Error('n'); }`,
+    {},
+    'rts',
+  );
+  expect(report.verified).toEqual(['mustBePositive', 'checked']);
+  expect(report.messages.toSorted()).toEqual([
+    'Calls inside contracts are unsupported',
+    'Postcondition failed',
+    'try is unsupported in a lemma',
+  ]);
+});
+
+test('a compiled module checks the guarantee of a function without a result', async () => {
+  const file = join(dir, 'guard.ts');
+  writeFileSync(
+    file,
+    `import { ensures, type int } from '@rattlescript/core';
+    export function atLeastOne(n: int): void { ensures(() => n >= 1); if (n <= 0) throw new RangeError('n'); }`,
+  );
+  const { outputs, diagnostics } = await compile([file], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { atLeastOne } = evaluate(markers + outputs[0]!.javascript.replaceAll(/^import .*$/gm, ''), 'atLeastOne');
+  expect(atLeastOne(1)).toBeUndefined();
+  expect(() => atLeastOne(0)).toThrow(RangeError);
+  expect(() => atLeastOne(0.5)).toThrow(TypeError);
+});
+
+const range = `/** @invariant this.low <= this.high */
+export class Range {
+  /** @type {number} */ low = 0;
+  /** @type {number} */ high = 0;
+  /** @param {number} n */
+  half(n) { this.low = n; if (n > this.high) throw new RangeError('n'); }
+`;
+const method = (name: string, post: string, body: string) => `${range}
+  /**
+   * @param {number} n
+   * @requires n >= 0
+   * @ensures ${post}
+   */
+  ${name}(n) { ${body} }
+}`;
+const escapes = 'The class invariant of Range can be broken where this throws';
+const store = (rest: string) =>
+  `This statement does more after the call of Range.half, and ${rest} can throw. Store the result in a const first`;
+test.each<[name: string, post: string, body: string, message?: string]>([
+  ['a throw before the first write', 'this.low === n', `if (n > this.high) throw new RangeError('n'); this.low = n;`],
+  [
+    'a throw between the writes',
+    'this.low === n',
+    `this.low = n; if (n > this.high) throw new RangeError('n');`,
+    escapes,
+  ],
+  ['a throw that a callee lets out', 'this.low === n', `this.half(n);`, escapes],
+  [
+    'a repair in the catch',
+    'this.low <= this.high',
+    `const low = this.low; try { this.half(n); } catch (e) { this.low = low; throw e; }`,
+  ],
+  [
+    'no repair in the catch',
+    'this.high === old(this.high)',
+    `try { this.half(n); } catch { }`,
+    'Precondition failed calling Range invariant at exit',
+  ],
+  [
+    'no repair before the error goes on',
+    'this.low <= this.high',
+    `try { this.half(n); } catch (e) { throw e; }`,
+    escapes,
+  ],
+  ['a repair in finally', 'this.low === 0', `try { this.half(n); } finally { this.low = 0; this.high = 1; }`],
+  [
+    'a write that did not happen',
+    'this.high === 5',
+    `const low = this.low; try { this.half(n); this.high = this.low + 5; } catch { this.low = low; }`,
+    'Postcondition failed',
+  ],
+  [
+    'a write that did happen',
+    'this.high === old(this.high)',
+    `const low = this.low; try { this.high = low + 5; this.half(n); } catch { this.low = low; }`,
+    'Postcondition failed',
+  ],
+])('in a method, %s', async (_name, post, body, message) => {
+  for (const options of [{}, { isolated: true }]) {
+    const report = await check(method('m', post, body), options, 'js');
+    if (message) {
+      expect(report.verified).not.toContain('Range.m');
+      expect(report.messages).toContain(message);
+    } else {
+      expect(report).toMatchObject({ verified: expect.arrayContaining(['Range.m']), messages: [] });
+      expect(report.mayThrow).toEqual(['Range.m']);
+    }
+  }
+});
+
+test('the wrong methods break their promises in Node', () => {
+  const make = (body: string) => evaluate(method('m', 'true', body), 'Range').Range;
+  for (const body of [`this.low = n; if (n > this.high) throw new RangeError('n');`, `this.half(n);`]) {
+    const object = new (make(body))();
+    expect(() => object.m(1)).toThrow(RangeError);
+    expect(object.low <= object.high).toBe(false);
+  }
+  const object = new (make(`try { this.half(n); this.high = 5; } catch { this.low = 0; }`))();
+  object.m(1);
+  expect(object.high).toBe(0);
+});
+
+test('a method needs the state between two effects in statements of its own', async () => {
+  const again = (body: string) =>
+    check(
+      `${range}
+  /** @param {number} n @returns {number} */
+  count(n) { this.high = this.high + 1; return n; }
+  /**
+   * @param {number} n
+   * @requires n >= 0
+   * @ensures true
+   */
+  m(n) { ${body} }
+}`.replace(`throw new RangeError('n'); }`, `throw new RangeError('n'); return n; }`),
+      {},
+      'js',
+    );
+  expect((await again(`return this.half(n) + 1;`)).messages).toContain(store('the call'));
+  expect((await again(`try { return this.count(n) + 1; } catch { return 0; }`)).messages).toContain(
+    store('the rest').replace('half', 'count'),
+  );
+  expect((await again(`try { const r = this.count(n); return r + 1; } catch { return 0; }`)).verified).toContain(
+    'Range.m',
+  );
+});
+
+test('a constructor that throws leaves no object that a proof relies on', async () => {
+  const classes = (constructor: string) => `
+/** @invariant this.a > 0 */
+export class Item {
+  /** @type {number} */ a = 1;
+  /**
+   * @param {Box} box
+   * @param {number} n
+   */
+  constructor(box, n) { ${constructor} }
+}
+export class Box {
+  /** @type {Item | null} */ item = null;
+  /**
+   * @param {number} n
+   * @ensures result === 1
+   */
+  fill(n) { try { this.item = new Item(this, n); } catch { } return 1; }
+}`;
+  const leak = 'The constructor can throw after this gives another object a reference to the new one';
+  const wrong = await check(classes(`box.item = this; this.a = n; if (!(n > 0)) throw new RangeError('n');`), {}, 'js');
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages).toContain(leak);
+  const right = await check(classes(`this.a = n; if (!(n > 0)) throw new RangeError('n');`), {}, 'js');
+  expect(right).toMatchObject({ verified: expect.arrayContaining(['Box.fill']), messages: [] });
+});

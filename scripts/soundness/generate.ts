@@ -74,6 +74,12 @@ export function generate(seed: number): Program {
   const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
   const chance = (p: number) => next() < p;
   const small = () => Math.floor(next() * 10) - 3;
+  // Throws have a stream of their own, so that the other programs of a seed do not depend on them.
+  const more = random(seed + 1_000_003);
+  const throwing = more() < 0.35;
+  /** How many `try` statements with a catch are around the code. A throw outside of them ends the program. */
+  let guarded = 0;
+  let nested = 0;
 
   const extension = pick(['js', 'ts', 'rts'] as const);
   const isolated = extension === 'js' && chance(0.4);
@@ -107,6 +113,7 @@ export function generate(seed: number): Program {
   const texts = [''];
   let budget = 3 + Math.floor(next() * 8);
   let constant = false;
+  let loops = 0;
 
   const visible = () => {
     const seen = new Map<string, Variable>();
@@ -416,8 +423,13 @@ export function generate(seed: number): Program {
       const change = chance(unsafe) ? pick([`${n} += 1`, `${n} = ${n}`, `${n} -= 2`]) : `${n} -= 1`;
       return `${n} = ${pick([0, 2, 3])};\nwhile (${n} > 0) { invariant(0 <= ${n} && ${n} <= 3);\ndecreases(${n});\n${change};\n}`;
     }
-    if (arrays.length && chance(0.5)) return `for (const ${id} of ${pick(arrays).name}) ${block([index], jump())}`;
-    return `for (let ${id} = 0; ${id} < ${pick(['2', '3', ...arrays.map((v) => v.name + '.length')])}; ${id}++) ${block([index], jump())}`;
+    loops++;
+    const text =
+      arrays.length && chance(0.5)
+        ? `for (const ${id} of ${pick(arrays).name}) ${block([index], jump())}`
+        : `for (let ${id} = 0; ${id} < ${pick(['2', '3', ...arrays.map((v) => v.name + '.length')])}; ${id}++) ${block([index], jump())}`;
+    loops--;
+    return text;
   }
   const jump = () => (chance(0.25) ? `if (${expr('bool', 1)}) ${pick(['break', 'continue'])};\n` : '');
   function declareInside(...used: string[]) {
@@ -451,8 +463,33 @@ export function generate(seed: number): Program {
     const inner = inside([], () => declare(kind, start, id, 'const'));
     return `${chance(0.6) ? `if (${expr('bool', 1)}) ` : ''}{\n${inner}\n${id}.${change};\n}`;
   }
+  /** `body` makes a block. A finally block can leave the statement in its own way. */
+  function attempt(body: () => string): string {
+    const caught = more() < 0.8;
+    const last = !caught || more() < 0.5;
+    nested++;
+    guarded += Number(caught);
+    const tried = body();
+    guarded -= Number(caught);
+    // The caught error can go on only to another catch.
+    const again = guarded && more() < 0.3 ? '(e)' : '';
+    const handler = caught ? ` catch ${again}${again ? body().replace(/}$/, 'throw e;\n}') : body()}` : '';
+    const text = `try ${tried}${handler}${last ? ` finally ${body()}` : ''}`;
+    nested--;
+    return text;
+  }
+  function throws(): string {
+    if (more() < 0.6) return `if (${expr('bool', 1)}) throw new Error('t');`;
+    return `check(${expr('int', 0)});`;
+  }
   function statement(): string {
     budget--;
+    if (throwing) {
+      const roll = more();
+      if (scopes.length < 4 && roll < 0.3) return attempt(() => block([]));
+      if (guarded && roll < 0.55) return throws();
+      if (loops && roll < 0.65) return `if (${expr('bool', 1)}) ${more() < 0.6 ? 'break' : 'continue'};`;
+    }
     if (unsafe && chance(0.25)) return risky();
     const owned = visible().filter((v) => ['map', 'set', 'ints'].includes(v.kind) && !parameters.has(v));
     if (owned.length && chance(0.12)) return eclipse(pick(owned));
@@ -585,6 +622,17 @@ export function generate(seed: number): Program {
       `${typed ? '' : `/** @param {${integer}} a\n * @returns {string} */\n`}function String(a${sort(integer)})${sort('string')} { return "a"; }\n`,
     ]);
   }
+  if (throwing)
+    prelude +=
+      declaration(
+        'check',
+        [['m', integer]],
+        'void',
+        ['-1000 <= m && m <= 1000'],
+        more() < 0.5 ? ['m >= 1'] : [],
+        `/*!-1000 <= m && m <= 1000*/if (m < 1) throw new RangeError('m');`,
+        extension,
+      ) + '\n';
   const decoy = !isolated && (helpers.length || constant) && chance(0.6) ? twin() : undefined;
   const inputs: Input[] = [];
   const count = 1 + Math.floor(next() * 3);
@@ -759,8 +807,18 @@ export function generate(seed: number): Program {
           ? `(${l} < ${r} ? ${l} : ${r})`
           : `(${l} ${pick(['+', '-', '+'])} ${r})`;
     };
-    const lines: string[] = [];
-    for (let i = 1 + Math.floor(next() * 4); i > 0; i--) {
+    const steps = (count: number): string[] => {
+      const known = locals.length;
+      const made = Array.from({ length: count }, step);
+      locals.length = known;
+      return made;
+    };
+    function step(): string {
+      if (throwing) {
+        const roll = more();
+        if (nested < 2 && roll < 0.35) return attempt(() => `{\n${steps(1 + Math.floor(more() * 3)).join('\n')}\n}`);
+        if (guarded && roll < 0.6) return `if (${reads(0)} > ${reads(0)}) throw new Error('t');`;
+      }
       const roll = next();
       const target = pick([
         ...names,
@@ -768,14 +826,17 @@ export function generate(seed: number): Program {
         ...(other ? fields.map((f) => `${other}.${f}`) : []),
         ...(setter ? [`this.${getter}`] : []),
       ]);
-      if (roll < 0.55) lines.push(`${target} ${pick(['=', '=', '+=', '-='])} ${reads(1)};`);
-      else if (roll < 0.7) {
+      if (roll < 0.55) return `${target} ${pick(['=', '=', '+=', '-='])} ${reads(1)};`;
+      if (roll < 0.7) {
         const local = pick(pool.filter((n) => n !== param && n !== other && !locals.includes(n)));
-        lines.push(`const ${local} = ${reads(1)};`);
+        const text = `const ${local} = ${reads(1)};`;
         locals.push(local);
-      } else if (roll < 0.85 && callee) lines.push(`this.${callee}(${reads(1)});`);
-      else lines.push(`if (${reads(0)} > ${reads(0)}) { ${pick(names)} = ${reads(1)}; }`);
+        return text;
+      }
+      if (roll < 0.85 && callee) return `this.${callee}(${reads(1)});`;
+      return `if (${reads(0)} > ${reads(0)}) { ${pick(names)} = ${reads(1)}; }`;
     }
+    const lines = Array.from({ length: 1 + Math.floor(next() * 4) }, step);
     lines.push(`return ${reads(2)};`);
     const fieldLines = fields.map((f, k) =>
       note(type, extension === 'ts' ? `${f}: ${type} = ${values[k]};` : `${f} = ${values[k]};`),
@@ -791,7 +852,7 @@ export function generate(seed: number): Program {
     if (callee)
       extra.push(
         (typed ? '' : `/** @param {${type}} v\n * @returns {${type}} */\n`) +
-          `${callee}(v${typed ? `: ${type}` : ''})${typed ? `: ${type}` : ''} { this.${pick(fields)} ${pick(['=', '+='])} v; return this.${pick(fields)}; }`,
+          `${callee}(v${typed ? `: ${type}` : ''})${typed ? `: ${type}` : ''} { this.${pick(fields)} ${pick(['=', '+='])} v; ${throwing && more() < 0.6 ? `if (v > ${Math.floor(more() * 4)}) throw new Error('v'); ` : ''}return this.${pick(fields)}; }`,
       );
     let prelude = extension === 'ts' ? "import type { int } from '@rattlescript/core';\n" : '';
     let members = [...fieldLines, ...extra].join('\n');
