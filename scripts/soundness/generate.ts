@@ -283,6 +283,10 @@ export function generate(seed: number): Program {
             () => '`' + pick(['', 'a']) + '${' + sub('str') + '}`',
             () => `${sub('str')}.slice(${pick([0, 1, -1])})`,
             () => `String(${sub('int')})`,
+            () => `${sub('str')}.${pick(['trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase'])}()`,
+            () => `${sub('str')}.replaceAll(${pick(["'a', ''", "'b', 'ab'", "'ab', 'b'"])})`,
+            () => `${sub('str')}.${pick(['padStart', 'padEnd'])}(${pick(["2, '0'", '3'])})`,
+            () => `${sub('str')}.split('a')[0]`,
           );
         return pick(options)();
       }

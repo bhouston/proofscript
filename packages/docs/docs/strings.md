@@ -45,9 +45,43 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.slice(start, end?)`                           | Negative positions count from the end. Positions clamp, and `start >= end` gives `""`.                         |
 | `s.substring(start, end?)`                       | Positions clamp to `0..s.length` and swap when reversed.                                                       |
 | `s.replace(pattern, "literal")`                  | Replaces the first occurrence of a string pattern. An empty pattern prepends the replacement.                  |
+| `s.replaceAll("text", "literal")`                | Replaces every occurrence, from left to right.                                                                 |
+| `s.split("text")[k]`                             | The part at a literal index `k` from 0 to 8. You must prove that it exists, except for part 0.                 |
+| `s.trim()`, `s.trimStart()`, `s.trimEnd()`       | Removes all JavaScript white space and line terminators, including non-ASCII ones such as U+00A0 and U+FEFF.   |
+| `s.toLowerCase()`, `s.toUpperCase()`             | Known facts for all strings, and more for ASCII. See [upper and lower case](#upper-and-lower-case).            |
+| `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                   |
 | `/pattern/.test(s)`                              | Membership in a regular language. See [regular expressions](#regular-expressions).                             |
 
-Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `at`, `lastIndexOf`, `codePointAt`, `toUpperCase`, `toLowerCase`, `trim`, `padStart`, `padEnd`, `repeat`, `split`, `normalize`, `localeCompare` and `match`. Regular expressions other than a literal's `test`, `replace` with a replacement that is not a literal or that contains `$`, `toString()` and booleans in `String(x)`, concatenation or templates are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `at`, `lastIndexOf`, `codePointAt`, `repeat`, `concat`, `normalize`, `localeCompare` and `match`. Regular expressions other than a literal's `test`, `replace` and `replaceAll` with a replacement that is not a literal or that contains `$`, `toString()` and booleans in `String(x)`, concatenation or templates are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+
+Some arguments must be literals, because the solver cannot decide the general form:
+
+- The pattern of `replaceAll` and the separator of `split` must be nonempty string literals.
+- `split` must be indexed at once, as in `line.split(',')[0]`. The array itself, its `length` and a limit argument are unsupported.
+- The filler of `padStart` and `padEnd` must be a string literal of one code unit.
+
+`trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart` and `padEnd` cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
+
+Split a contract about several ends of a string into separate `ensures` clauses. The checker proves `!r.startsWith(' ')` and `!r.endsWith(' ')` for `s.trim()` separately, but can be inconclusive about both in one clause.
+
+### Upper and lower case
+
+The Unicode tables of the engine decide the case of non-ASCII letters, and changing the case can change the length: `'ß'.toUpperCase()` is `'SS'`. RattleScript therefore uses only these facts about a result `r` of `s.toLowerCase()`, and the matching ones for `s.toUpperCase()`:
+
+- Equal strings give equal results, and `r.toLowerCase() === r`.
+- `r` has no letter from `A` to `Z`. It is empty exactly when `s` is empty, and it starts or ends with white space exactly when `s` does.
+- If `s` is ASCII, `r` is ASCII with the same length. If `s` also has no letter from `A` to `Z`, `r === s`.
+- If `s` is ASCII, these are exact: `r === 'literal'`, `includes`, `startsWith` and `endsWith` with a literal and no position, and `/pattern/.test(r)`.
+
+```ts
+export function isYes(answer: string): boolean {
+  requires(/^[ -~]*$/.test(answer));
+  ensures((r: boolean) => r === (answer === 'yes' || answer === 'Yes' || /^yes$/i.test(answer)));
+  return answer.toLowerCase() === 'yes';
+}
+```
+
+A contract about the case of a non-ASCII letter, such as `'é'.toUpperCase() === 'É'`, is not proved. The counterexample is then marked as possibly abstract.
 
 ## Regular expressions
 

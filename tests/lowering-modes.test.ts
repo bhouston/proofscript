@@ -72,6 +72,7 @@ test.each([
   [loop('i < 5', 'invariant next(i) > 0;'), call],
   [f('ghost const g = next(x); return x;'), call],
   [f('trivial(next(x)); return x;'), call],
+  [f('return x;', "requires 'a,b'.split(',')[0].padStart(next(x)) === 'a';"), call],
   [reducer('invariant(next(a) > 0);'), callback],
   // Assertions. A call is evaluated like in executable code.
   [f('assert s.probe(1) > 0; return x;'), external],
