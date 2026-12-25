@@ -350,11 +350,9 @@ function inspectProgram(
     (node): Diagnostic => {
       const file = node.getSourceFile();
       const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
-      const message = ts.isSourceFile(node)
-        ? 'The no-default-lib reference is unsupported'
-        : ts.isIdentifier(node)
-          ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
-          : noReplacement;
+      const message = ts.isIdentifier(node)
+        ? (limitName.test(node.text) ? confusedLimit : ownCall)(node.text)
+        : noReplacement;
       return { file: file.fileName, line: line + 1, column: character + 1, message };
     },
   );

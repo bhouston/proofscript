@@ -1,3 +1,4 @@
+import { builtIn } from './extensions.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
 import { intrinsics, memberKey, readsGlobal, reflected, wrapper } from './module-writes.js';
@@ -139,7 +140,6 @@ const returnsArgument = ['freeze', 'seal', 'preventExtensions'];
 const callbacks = /^(map|filter|every|some|find\w*|flatMap|forEach|then|includes|indexOf)$/;
 const reads = /\bprototype\.(hasOwnProperty|isPrototypeOf|propertyIsEnumerable|toString)\.call$/;
 
-const standard = (d: ts.Declaration) => d.getSourceFile().hasNoDefaultLib;
 const isWritten = (node: ts.Node) => assigned(node) || ts.isDeleteExpression(node.parent);
 
 /**
@@ -199,7 +199,7 @@ function escapes(node: ts.Node, checker: ts.TypeChecker, cls: boolean, seen = ne
       if (method === 'create' && parent.arguments.length > 1) return cls;
       return method === 'apply' || (index === 0 && !cls && mutators.includes(method));
     }
-    if (!callee || !checker.getSymbolAtLocation(callee.name)?.declarations?.every(standard)) return true;
+    if (!callee || !checker.getSymbolAtLocation(callee.name)?.declarations?.every(builtIn)) return true;
     return !(
       reads.test(callee.getText()) ||
       (callbacks.test(callee.name.text) && index === 0) ||

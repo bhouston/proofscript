@@ -3,7 +3,7 @@ import { knownNumericType, packType } from './jsdoc-numeric.js';
 import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
-import { declarationFile } from './extensions.js';
+import { builtIn, declarationFile } from './extensions.js';
 import { externalMethod, type ExternalMethod } from './external.js';
 import type { Sort } from './ir.js';
 import { dirname, resolve } from 'node:path';
@@ -66,7 +66,7 @@ export function approvals(names: string[]) {
 
 /** Whether a file declares the platform: the default library or @types/node. */
 export const platformFile = (source: ts.SourceFile) =>
-  source.hasNoDefaultLib || /[\\/]node_modules[\\/]@types[\\/]node[\\/]/.test(source.fileName);
+  builtIn(source) || /[\\/]node_modules[\\/]@types[\\/]node[\\/]/.test(source.fileName);
 
 /** The library types that an expression, a declaration or a type uses, for one that has no model. */
 export function libraryTypes(node: ts.Node, checker: ts.TypeChecker): string[] {

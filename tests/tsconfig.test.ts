@@ -203,7 +203,8 @@ test('a declaration file cannot pose as the standard library', async () => {
       '/// <reference no-default-lib="true"/>\ninterface Math { readonly PI: number }\ndeclare var Math: Math;',
     'tsconfig.json': config({ noLib: true }),
   });
-  expect(report).toEqual({ verified: [], messages: ['The no-default-lib reference is unsupported'] });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toMatch(/^Declarations cannot replace a member of the standard library/);
 });
 
 test('a replacement library package is not used', async () => {
@@ -343,7 +344,7 @@ test('lib and types choose the bundled contracts', async () => {
   const denied = await check({ ...files, 'a.ts': canvas }, {}, { approvedContracts: ['es'] });
   expect(denied.verified).toEqual([]);
   expect(denied.messages).toContain('Unapproved contract pack');
-  expect((await check({ ...files, 'a.ts': id1 }, { lib: 'dom' })).messages.join()).toMatch(/TS2318/);
+  expect((await check({ ...files, 'a.ts': id1 }, { lib: 'es2015.core' })).messages.join()).toMatch(/TS2318/);
 });
 
 test('finds the files with contracts in a project', () => {
@@ -421,4 +422,66 @@ test('explains configurations that cannot be used', () => {
   // A named file uses the referenced project that includes it.
   expect(loadProject([join(dir, 'vite/a.ts')]).configFiles).toEqual([join(dir, 'vite/tsconfig.app.json')]);
   expect(() => loadProject([join(dir, 'all/a.ts')])).toThrow(/only references other projects/);
+});
+
+// `Temporal` and the GPU types came with TypeScript 6.
+const ts6 = { target: 'esnext', lib: ['esnext', 'dom'] };
+const positive = '/** @ensures result >= 0 */\nexport function f(x: number): number { return x > 0 ? x : 0; }\n';
+
+test('library types of TypeScript 6 do not stop the other functions of a file', async () => {
+  const use = `export interface Adapter { getNavigator: () => { userAgent: string; gpu: GPU | null } }
+export const browser = { getNavigator: () => navigator } as Adapter;
+export function isSunday(date: Temporal.ZonedDateTime): boolean { return date.dayOfWeek === 7; }\n`;
+  const js = `/** @param {Temporal.ZonedDateTime} date */
+export function isSunday(date) { return date.dayOfWeek === 7; }
+/** @param {number} x @returns {number} @ensures result >= 0 */
+export function f(x) { return x > 0 ? x : 0; }\n`;
+  for (const [name, text] of [
+    ['a.ts', use + positive],
+    ['a.js', js],
+  ] as const) {
+    const report = await check({ [name]: text, 'tsconfig.json': config({ ...ts6, allowJs: true }) });
+    expect(report.verified).toEqual(['f']);
+    // Only the function that uses the type has a problem.
+    expect(report.messages.join()).toMatch(/^ZonedDateTime is a built-in object[^,]*$/);
+  }
+});
+
+// A function with a false contract that reaches a type in different ways.
+const reaching: [string, (type: string) => Record<string, string>][] = [
+  ['a parameter', (type) => ({ param: type, body: 'd ? 1 : 2' })],
+  ['a field', (type) => ({ param: `{ readonly at: ${type} }`, body: 'd.at ? 1 : 2' })],
+  ['a call', (type) => ({ param: `() => ${type}`, body: 'd() ? 1 : 2' })],
+  ['a contract', (type) => ({ param: type, body: '1', tag: '@requires d.dayOfWeek === 8' })],
+];
+test.each(reaching)('a checked function cannot use a type without a model through %s', async (_, reach) => {
+  for (const [type, message] of [
+    ['Temporal.ZonedDateTime', /^(?!.*TS\d)./s],
+    ['Temporal.ZonedDateTme', /TS2724/],
+    ['GPUAdaptr', /TS2552/],
+    ['Missing', /TS2304/],
+  ] as const) {
+    const { param, body, tag = '' } = reach(type);
+    const ts = `/** ${tag}\n * @ensures result === 3 */\nexport function g(d: ${param}): number { return ${body}; }\n`;
+    const js = `/** @param {${param}} d\n * @returns {number}\n * ${tag}\n * @ensures result === 3 */\nexport function g(d) { return ${body}; }\n`;
+    for (const [name, text] of [
+      ['a.ts', ts],
+      ['a.js', js],
+    ] as const) {
+      const report = await check({ [name]: text, 'tsconfig.json': config({ ...ts6, allowJs: true }) });
+      expect(report.verified).toEqual([]);
+      expect(report.messages.join('\n')).toMatch(message);
+    }
+  }
+});
+
+test('options that TypeScript 6 deprecates or changes work as before', async () => {
+  const old = { target: 'es5', lib: ['es2022'], module: 'commonjs', moduleResolution: 'node10', baseUrl: '.' };
+  const node = join(process.cwd(), 'node_modules/@types');
+  const report = await check({
+    // Without `types`, every type package is loaded.
+    'a.ts': `export type Environment = NodeJS.ProcessEnv;\n${positive}`,
+    'tsconfig.json': config({ ...old, types: undefined, typeRoots: [node] }),
+  });
+  expect(report).toEqual({ verified: ['f'], messages: [] });
 });
