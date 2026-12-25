@@ -259,6 +259,8 @@ interface GroupResult {
   throws: ReadonlySet<string>;
   /** Library types that the rejected code uses. */
   unmodeled: Set<string>;
+  /** Files with classes whose methods other code may replace. */
+  patchedClasses: string[];
   /** Successful queries by function, if requested. */
   goals?: Map<string, ProofGoal[]>;
 }
@@ -274,6 +276,7 @@ async function checkGroup(
 ): Promise<GroupResult> {
   const { program, checker, libs, untrusted, usage, rejectedSources, parsedSource } = loaded;
   const { sources, diagnostics, unmodeled } = checkTypes(files, loaded, library.verbatim);
+  let patchedClasses: string[] = [];
   const rejected = (): GroupResult => ({
     files,
     diagnostics,
@@ -287,6 +290,7 @@ async function checkGroup(
     verified: [],
     throws: new Set(),
     unmodeled,
+    patchedClasses,
   });
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
     lower(
@@ -305,7 +309,9 @@ async function checkGroup(
     // The other problems of the modules, so that one run lists them all.
     if (!config.projected) {
       const all = files.flatMap((file) => program.getSourceFile(file) ?? []);
-      diagnostics.push(...lowerAll(all, true).diagnostics);
+      const found = lowerAll(all, true);
+      diagnostics.push(...found.diagnostics);
+      ({ patchedClasses } = found);
     }
     return rejected();
   }
@@ -317,6 +323,7 @@ async function checkGroup(
     }),
   );
   const { unsupported } = lowered;
+  ({ patchedClasses } = lowered);
   const signatures = new Map<string, CheckedSignature>(lowered.signatures);
   let { functions } = lowered;
   const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
@@ -378,6 +385,7 @@ async function checkGroup(
     signatures,
     verified,
     throws: mayThrow(functions),
+    patchedClasses,
     unmodeled,
     goals,
   };
@@ -801,7 +809,11 @@ export async function analyze(
   const { loaded } = checked;
   for (const item of review ?? [])
     if (loaded.native.has(resolve(item.file))) item.file = resolve(item.file).slice(0, -3);
-  const selected = classInputs(loaded, new Set(checked.groups.flatMap(({ files }) => files)));
+  const patched = new Set(checked.groups.flatMap(({ patchedClasses }) => patchedClasses));
+  const selected = classInputs(
+    loaded,
+    new Set(checked.groups.flatMap(({ files }) => files).filter((file) => !patched.has(file))),
+  );
   diagnostics.push(...selected.diagnostics);
   if (selected.classes.roots.length) {
     const methods = await checkClasses(selected.classes, checkSettings(config, true), collectors, found.cases.length);

@@ -137,19 +137,36 @@ function createsFunction(value: ts.Expression | undefined): boolean {
 }
 
 /**
- * The first use of a built-in object or method, or of the iterator of an array, all of which other code can replace.
- * Operators, the length of an array or string and its elements are fixed.
+ * The first use of a built-in object or method, of the iterator of an array or of a default, all of which other code can
+ * replace.
+ * The value of a constant can depend on one too. Operators, the length of an array or string and its elements are fixed.
  */
-function builtinUse(node: ts.Node, checker: ts.TypeChecker): ts.Node | undefined {
+function builtinUse(node: ts.Node, checker: ts.TypeChecker, constants: Constants): ts.Node | undefined {
   if (ts.isTypeNode(node)) return;
   if (ts.isSpreadElement(node) || ts.isForOfStatement(node) || ts.isArrayBindingPattern(node)) return node;
-  if (
-    ts.isIdentifier(node) &&
-    !['length', 'undefined', 'NaN', 'Infinity'].includes(node.text) &&
-    checker.getSymbolAtLocation(node)?.declarations?.some((d) => d.getSourceFile().isDeclarationFile)
-  )
-    return node;
-  return ts.forEachChild(node, (child) => builtinUse(child, checker));
+  // An object without the field has the one of Object.prototype.
+  if (ts.isBindingElement(node) && node.initializer) return node;
+  if (ts.isIdentifier(node) && !['length', 'undefined', 'NaN', 'Infinity'].includes(node.text)) {
+    if (checker.getSymbolAtLocation(node)?.declarations?.some((d) => d.getSourceFile().isDeclarationFile)) return node;
+    const value = resolveSymbol(node, checker)?.valueDeclaration;
+    if (value && value !== node.parent && ts.isVariableDeclaration(value) && constants.has(value) && value.initializer)
+      return builtinUse(value.initializer, checker, constants) && node;
+  }
+  return ts.forEachChild(node, (child) => builtinUse(child, checker, constants));
+}
+
+/** A field with a default that an object without it may inherit instead. */
+function inheritedDefault(node: ts.Node, inherited: ReadonlySet<string>): ts.Node | undefined {
+  if (ts.isBindingElement(node) && node.initializer) {
+    const field = node.propertyName ?? node.name;
+    if (inherited.has(field.getText()) || inherited.has('*')) return field;
+  }
+  return inherited.size ? ts.forEachChild(node, (child) => inheritedDefault(child, inherited)) : undefined;
+}
+
+function mayReplace({ node, message }: Unsupported) {
+  const { file, line } = location(node);
+  return `may be replaced by code that is not checked, at ${basename(file)}:${line}. ${message}`;
 }
 
 /** Calls `found` for each name that code gives a value. TypeScript allows `(f as any) = g` for a function. */
@@ -830,6 +847,8 @@ export function lower(
   fatal: boolean;
   /** Components without a contract. */
   skipped: number;
+  /** Files with classes whose methods other code may replace. */
+  patchedClasses: string[];
 } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -1334,6 +1353,9 @@ export function lower(
   const replaced = new Set<string>();
   let unknown: Unsupported | undefined;
   const assigned = new Map<string, ts.Node>();
+  // Fields that Object.prototype may have.
+  const inherited = new Set<string>();
+  const written = new Map<ts.SourceFile, Unsupported | ReadonlySet<string>>();
   for (const file of projected ? [] : unread)
     try {
       assignments(file, (id) => {
@@ -1344,11 +1366,37 @@ export function lower(
       const found = file.text.includes('eval') && usesEval(file);
       // It can also replace the functions of the module.
       if (found) attempt(() => fail(found, 'eval may replace any declaration of the module'));
-      for (const name of moduleWrites(file).properties) replaced.add(name);
+      const { properties } = moduleWrites(file);
+      for (const name of properties) replaced.add(name);
+      if (/__proto__|getPrototypeOf|constructor/.test(file.text)) for (const name of properties) inherited.add(name);
+      written.set(file, moduleWrites(file).foreign);
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
       unknown ??= e;
+      written.set(file, e);
     }
+  // The check of a class reads its own file, so look for the writes of the others here.
+  const patchedClasses: string[] = [];
+  for (const cls of written.size ? sources.flatMap((file) => file.statements.filter(contractClass)) : [])
+    attempt(() => {
+      owner = '';
+      const own = cls.getSourceFile();
+      for (const [file, writes] of written) {
+        if (file === own) continue;
+        if (writes instanceof Unsupported) {
+          patchedClasses.push(own.fileName);
+          fail(cls, `A built-in object that the methods use ${mayReplace(writes)}`);
+        }
+        // `counts[key] = 1` is ordinary code in a file that does not name the class.
+        const any = writes.has('*') && file.text.includes(cls.name?.text ?? '');
+        const member = cls.members.find(
+          (m) => m.name && !ts.isPropertyDeclaration(m) && (any || writes.has(m.name.getText())),
+        );
+        if (!member) continue;
+        patchedClasses.push(own.fileName);
+        fail(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
+      }
+    });
   for (const { fn, declaration } of signatures.values()) {
     if ((!replaced.size && !unknown && !assigned.size) || fn.trusted || unsupported.has(fn.name)) continue;
     attempt(() => {
@@ -1359,14 +1407,10 @@ export function lower(
           assignment,
           `This gives the function ${assignment.getText()} another value. Remove the assignment to check the function`,
         );
-      const use = unknown && builtinUse(declaration, checker);
-      if (use) {
-        const { file, line } = location(unknown!.node);
-        fail(
-          use,
-          `${use.getText().split('\n')[0]} may be replaced by code that is not checked, at ${basename(file)}:${line}. ${unknown!.message}`,
-        );
-      }
+      const use = unknown && builtinUse(declaration, checker, constants);
+      if (use) fail(use, `${use.getText().split('\n')[0]} ${mayReplace(unknown!)}`);
+      const field = inheritedDefault(declaration, inherited);
+      if (field) fail(field, `Code that is not checked may give every object the field ${field.getText()}`);
       try {
         standardCalls(declaration, replaced, names);
       } catch (e) {
@@ -1384,5 +1428,6 @@ export function lower(
     unmodeled,
     fatal,
     skipped: components.length + skipped,
+    patchedClasses,
   };
 }

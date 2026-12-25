@@ -392,7 +392,7 @@ test.each<[string, Files, RegExp]>([
     /TS2303/,
   ],
   ['a constant', { 'a.ts': 'export const one = 2;' }, /TS2349/],
-  ['a mutable arrow', { 'a.ts': 'export let one = (): number => 1;' }, /Top-level let bindings/],
+  ['a mutable arrow', { 'a.ts': 'export let one = (): number => 1;' }, /variable that can change/],
   ['a typed arrow', { 'a.ts': 'export const one: () => number = () => 1;' }, /Unsupported top-level arrow/],
   [
     'a file outside the check that is a declaration',
@@ -460,7 +460,8 @@ export function f(${parameter}): number { return ${code}; }`;
 
 test('a relative import runs its module, so the module is checked even if nothing uses it', async () => {
   const patch = 'export const x = 1;\nMath.min = () => 7;';
-  const main = (statement: string) => `${statement}\n${typed('f', 2)}`;
+  const main = (statement: string) =>
+    `${statement}\n${typed('f', 2)}/** @ensures result <= 2 */\nexport function low(): number { return Math.min(2, 3); }\n`;
   for (const statement of [
     "import { x } from './patch.js';",
     "import * as p from './patch.js';",
@@ -474,11 +475,12 @@ test('a relative import runs its module, so the module is checked even if nothin
       'patch.ts': patch,
       'a.ts': "export * from './patch.js';",
     });
-    expect(report, statement).toMatchObject({ verified: [] });
+    expect(report, statement).toMatchObject({ verified: ['f'] });
     expect(report.messages.join('\n')).toContain('Unsupported top-level statement');
+    expect(report.messages.join('\n')).toContain('Math may be replaced by code that is not checked, at patch.ts:2');
   }
   const bare = await check({ 'main.ts': main("import './patch.js';"), 'patch.ts': patch });
-  expect(bare.verified).toEqual([]);
+  expect(bare.verified).toEqual(['f']);
   expect(bare.messages.join('\n')).toContain('An import without a name is unsupported');
 });
 

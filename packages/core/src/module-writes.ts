@@ -332,7 +332,8 @@ function origins(file: ts.SourceFile) {
   type Test = { value(node: ts.Expression): boolean; type(node: ts.TypeNode | undefined): boolean };
   // Whether every value given to `name` passes the test, and there is one.
   function every(name: string, test: Test) {
-    if (quoted.has(name)) return false;
+    // A private name is no identifier.
+    if (quoted.has(name) || !uses.has(name)) return false;
     let found = false;
     const value = (node: ts.Expression) => {
       found = true;
