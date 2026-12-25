@@ -4,8 +4,10 @@ import ts from 'typescript';
 import {
   children,
   declaredName,
+  excluded,
   isArray,
   isCollection,
+  isGeneric,
   isNullable,
   sortParts,
   sourceNames,
@@ -25,6 +27,13 @@ function scalar(name: string, sort: string): string {
     const missing = (['null', 'undefined'] as const).filter((value) => nil[value]);
     return [...missing.map((value) => `${name} === ${value}`), `(${scalar(name, base!)})`].join(' || ');
   }
+  // Every value has the type of a type parameter, except those that the proof relies on its constraint to exclude.
+  if (isGeneric(sort))
+    return (
+      excluded(sort)
+        .map((value) => (value === 'number' ? `typeof ${name} !== "number"` : `${name} !== ${value}`))
+        .join(' && ') || 'true'
+    );
   switch (sort) {
     case 'number':
       return `globalThis.Number.isSafeInteger(${name})`;
@@ -122,6 +131,8 @@ function sortChecks(path: string, sort: Param['sort'] | Shape, fail: (path: stri
         ];
       }),
     ];
+  const base = isArray(sort) || isCollection(sort) ? undefined : sortParts(sort).base;
+  if (isGeneric(base) && !excluded(base).length) return [];
   if (!isArray(sort)) return [`if (!(${scalar(path, sort)})) ${fail(path)}`];
   const check = scalar('__rattlescript_cell.value', sort.slice(0, -2));
   return [

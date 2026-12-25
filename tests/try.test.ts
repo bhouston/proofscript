@@ -334,6 +334,9 @@ export function f(n: int, xs: readonly int[]): int { ${body} }`;
 
 // The forms with a call inside: string methods, and arguments for records, patterns and fields that nobody reads.
 const forms = (post: string, body: string) => `${helpers}
+  function same<T>(x: T, i: int): T { ensures((r: T) => Object.is(r, x) && i > 0); if (i <= 0) throw new RangeError('i'); return x; }
+  function at<T>(xs: readonly T[], i: int): T { requires(i < xs.length); if (i < 0) throw new RangeError('i'); return xs[i]!; }
+  function need<T>(x: T, i: int): void { if (i <= 0) throw new RangeError('i'); }
   function word(n: int): string { if (n <= 0) throw new RangeError('n'); return 'ab'; }
   function read(p: { v: int; pos: { w: int } }): int { return p.v; }
   function take({ v, w = 2 }: { v: int; w?: int }): int { return v; }
@@ -350,6 +353,13 @@ test.each([
     .concat(".replaceAll('a', 'b')", ".split('b')[0]")
     .map((method) => `const m = word(n)${method};`),
   `const m = 'a'.padStart(guard(n));`,
+  `const m = same(n, n);`,
+  `const m = same('a', n).trim();`,
+  `const m = same(guard(n), 1);`,
+  `same(true, n);`,
+  `need(n, n);`,
+  `need(guard(n), 1);`,
+  `const xs: int[] = [1]; const m = at(xs, n <= 0 ? -1 : 0);`,
   `const m = word(n).toUpperCase() === 'AB' ? 1 : 0;`,
   `const m = read({ v: guard(n), pos: { w: 1 } });`,
   `const m = read({ v: 1, pos: { w: guard(n) } });`,
@@ -382,6 +392,8 @@ test('a call that cannot throw in its contract still reaches the catch in these 
     `const m = 'a,b'.split(',')[0];`,
     `const m = read({ v: n, pos: { w: 1 } });`,
     `const m = take({ v: n });`,
+    `const m = same(n, 1);`,
+    `need(n, 1);`,
     `const m = first({ v: 1, rest: positive(1) });`,
   ];
   for (const body of safe) expect((await check(forms('r === 1', body))).messages).toEqual(['Postcondition failed']);
@@ -405,6 +417,21 @@ test('a call statement can drop a result that is a number or void', async () => 
   expect(run(text('true'), ({ f }, n) => (f as (n: number) => number)(n), 'f')).toEqual(
     inputs.map((n) => (n < 0 ? 2 : 1)),
   );
+});
+
+test('a generic function can catch, and a value of its type parameter keeps its state', async () => {
+  const text = (post: string) => `${helpers}
+  export function f<T>(x: T, y: T, n: int): T {
+    ensures((r: T) => ${post});
+    let r = x; try { r = y; mustBePositive(n); r = x; } catch { return r; } return r;
+  }`;
+  expect(await check(text('n > 0 || Object.is(r, y)'))).toMatchObject({
+    verified: expect.arrayContaining(['f']),
+    messages: [],
+  });
+  expect((await check(text('Object.is(r, x)'))).messages).toEqual(['Postcondition failed']);
+  const call = ({ f }: Record<string, never>, n: number) => (f as (...args: unknown[]) => string)('x', 'y', n);
+  expect(run(text('true'), call, 'f')).toEqual(inputs.map((n) => (n > 0 ? 'x' : 'y')));
 });
 
 test('a try reads and assigns the names of a destructured parameter', async () => {

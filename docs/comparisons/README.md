@@ -25,7 +25,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Arrays of objects                                                | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#270](https://github.com/bhouston/rattlescript/issues/270) |
 | Writes to object parameters                                      | Theorem, RefScript                                                   | [#490](https://github.com/bhouston/rattlescript/issues/490) |
 | Tagged union parameters and `switch`                             | LemmaScript, Theorem, formver-ts. RefScript has unions               | [#492](https://github.com/bhouston/rattlescript/issues/492) |
-| Generic functions                                                | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392) |
+| Fields and callbacks on a type parameter                         | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392) |
 | Closures and function parameters                                 | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491) |
 | Subclasses and private fields by default                         | RefScript checks subclasses                                          | [#505](https://github.com/bhouston/rattlescript/issues/505) |
 | `await`                                                          | Theorem treats the awaited value as any value of its type            | [#496](https://github.com/bhouston/rattlescript/issues/496) |

@@ -1,4 +1,13 @@
-import { isArray, isNullable, sortParts, type Expr, type Fn, type ProofDiagnostic, type Scalar } from './ir.js';
+import {
+  isArray,
+  isGeneric,
+  isNullable,
+  sortParts,
+  type Expr,
+  type Fn,
+  type ProofDiagnostic,
+  type Scalar,
+} from './ir.js';
 
 /** One candidate replacement considered by {@link reviewContracts}. */
 export interface ReviewCase {
@@ -27,8 +36,15 @@ function* candidates(fn: Fn): Generator<[string, Expr]> {
   if (nil.null) yield ['null', convert({ kind: 'literal', loc, value: null })];
   if (nil.undefined) yield ['undefined', convert({ kind: 'literal', loc, value: undefined })];
   const floating = sort === 'float64' || sort === 'float32';
-  const values =
-    sort === 'boolean' ? [false, true] : sort === 'bigint' ? [0n, 1n] : sort === 'string' ? ['', 'a'] : [0, 1];
+  const values = isGeneric(sort)
+    ? []
+    : sort === 'boolean'
+      ? [false, true]
+      : sort === 'bigint'
+        ? [0n, 1n]
+        : sort === 'string'
+          ? ['', 'a']
+          : [0, 1];
   for (const value of values) {
     const shown = typeof value === 'string' ? JSON.stringify(value) : String(value) + (sort === 'bigint' ? 'n' : '');
     yield [shown, convert({ kind: 'literal', loc, value, floating })];
@@ -60,7 +76,8 @@ export async function reviewFunction(
     // private binding so it cannot capture any source parameter.
     const result = '#original';
     const loc = fn.loc;
-    const op = sortParts(fn.sort).base?.startsWith('float') ? 'is' : '===';
+    const { base: sort } = sortParts(fn.sort);
+    const op = isGeneric(sort) || sort?.startsWith('float') ? 'is' : '===';
     const equal: Expr = { kind: 'binary', loc, op, left: { kind: 'var', name: result, loc }, right: expr };
     const difference = await check({ ...fn, ensures: [{ result, expr: equal }] });
     if (!difference) results.push({ ...base, status: 'equivalent' });

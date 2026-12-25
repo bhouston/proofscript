@@ -101,7 +101,7 @@ const comparison = [
       ['try, catch and finally', null, 'Yes', 'No', 'Partial', 'No', 'No', 'No'],
       ['Arrays of objects', 270, 'No', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],
       ['Tagged union parameters', 492, 'No', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
-      ['Generic functions', 392, 'No', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
+      ['Generic functions', 392, 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
       ['Closures and function parameters', 491, 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
       ['Writes to object parameters', 490, 'No', 'No', 'Yes', 'No', 'No', 'Yes'],
       ['Classes', 505, 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],

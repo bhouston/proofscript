@@ -17,7 +17,7 @@ import { genericStep } from './callback-context.js';
 import { standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
 import { moduleWrites } from './module-writes.js';
-import { common, scalar, numeric, type Typed } from './scalar.js';
+import { common, opaque, parameterName as typeParameterName, scalar, numeric, type Typed } from './scalar.js';
 import type { Scope } from './loop-inference.js';
 import {
   assertion,
@@ -86,7 +86,7 @@ import {
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
-import { declaredName, isArray, isCollection, isNullable, nullable, sortParts, statements } from './ir.js';
+import { declaredName, isArray, isCollection, isGeneric, isNullable, nullable, sortParts, statements } from './ir.js';
 import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -200,7 +200,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const excluded = 'Nullish coalescing needs a left operand whose type excludes null and undefined';
     if (missing && !lowering.nullable) fail(node, excluded);
     const value = lowering.expression(node.left, scope, mode);
-    if (isNullable(value.sort)) return coalesce(node, value, lowering.expression(node.right, scope, mode));
+    if (isNullable(value.sort) || isGeneric(value.sort))
+      return coalesce(node, value, lowering.expression(node.right, scope, mode));
     // Under strict null checks a left operand of a non-nullable primitive
     // type is the value. The right operand never runs.
     if (missing) fail(node, excluded);
@@ -307,6 +308,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (spelling === 'Number' && !sort && ts.isPropertyAccessExpression(node))
       fail(node, `Number.${node.name.text} is unsupported in this mode. Try --float64`);
     if (!sort) missingBinding(lowering, node.expression);
+    refuseOpaque(node, sort);
     if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
     if (ts.isPropertyAccessExpression(node)) {
       if (node.name.text !== 'length') fail(node, 'Unsupported array property');
@@ -337,6 +339,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const bound = objectPath(lowering, receiver) ?? lowering.irName(receiver as ts.Identifier);
     const method = node.expression.name.text;
     const receiverSort = scope.get(bound);
+    refuseOpaque(node, receiverSort);
     if (isCollection(receiverSort)) return collectionRead(lowering, node, scope, mode)!;
     if (isArray(receiverSort)) {
       if (method === 'map' || method === 'filter' || method === 'slice')
@@ -357,6 +360,14 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (ts.isOptionalChain(node))
     fail(node, 'Optional chaining is unsupported. Compare the value with null or undefined first');
   return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
+}
+
+function refuseOpaque(node: ts.Expression, sort: Param['sort'] | undefined) {
+  if (sort && !isArray(sort) && !isCollection(sort) && isGeneric(sortParts(sort).base))
+    fail(
+      node,
+      `Cannot read a property of a value of the type parameter ${typeParameterName(sort)}. Declare the parameter with an object type that has the fields it reads`,
+    );
 }
 
 function branch(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
@@ -417,7 +428,10 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
       checker.getTypeAtLocation(part).flags & ts.TypeFlags.StringLike
     )
       return [...parts(part.left), ...parts(part.right)];
-    return [lowering.expression(part, scope, executable).expr];
+    const { sort, expr } = lowering.expression(part, scope, executable);
+    // Its toString method can throw or do anything else.
+    if (isGeneric(sortParts(sort).base)) fail(part, opaque('Conversion to string', sort));
+    return [expr];
   };
   return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
 }
@@ -963,7 +977,12 @@ export function lower(
         const params: Param[] = [];
         let callback: string | undefined;
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
-        if (node.typeParameters && !callbackContext) fail(node, 'Expected a generic step with one opaque context');
+        if (
+          node.typeParameters &&
+          !callbackContext &&
+          node.parameters.some((p) => increasingCallback(p.type, checker, true))
+        )
+          fail(node, 'Expected a generic step with one opaque context');
         const array = (type: ts.TypeNode | undefined, plain?: 'parameter') =>
           !!arraySort(type, checker, float64Policy, plain);
         const general = numericDefaults(
@@ -1083,6 +1102,9 @@ export function lower(
               (annotated === 'float64' || annotated === 'float32') &&
               numericAnnotationName(type, checker) !== 'NormalizedFloat';
             const sort = integer ? 'number' : annotated;
+            // A call would have to replace each undefined that the type parameter stands for.
+            if (param.initializer && !isArray(sort) && !isCollection(sort) && isGeneric(sortParts(sort).base))
+              fail(param, 'A parameter whose type is a type parameter cannot have a default');
             if (float64 && !numericPolicy.mixed && isArray(sort))
               fail(param, 'Array parameters are unsupported in float64 mode');
             params.push({ name: id, sort });
