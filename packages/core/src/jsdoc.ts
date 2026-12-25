@@ -70,6 +70,11 @@ export const contractImports = (bound: (name: string) => boolean) =>
     ...operations.filter((name) => !bound(name)),
   ].join(', ');
 
+/** Whether a position is in a clause from a comment. JavaScript never runs it, so `x!` is allowed there. */
+export const inClause = (node: ts.Node, offset: number): boolean =>
+  (ts.isCallExpression(node) && node.expression.getText().startsWith(prefix)) ||
+  !!ts.forEachChild(node, (child) => child.pos <= offset && offset < child.end && inClause(child, offset));
+
 const permissions = ['snapshot', 'reads', 'writes', 'preserves'];
 const everyTag = /@(requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves|numeric|structural)\b/g;
 

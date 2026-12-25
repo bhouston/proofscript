@@ -1,9 +1,9 @@
 import ts from 'typescript';
 import { tagExpression } from './contract-expression.js';
-import { dependencies } from './engine.js';
 import { nilOf, type Policy } from './declared-sorts.js';
-import { sortParts, type Fn, type Location, type Sort } from './ir.js';
+import type { Location } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
+import { conversions } from './scalar.js';
 import { proofOnly, refinement, type Parsed } from './syntax.js';
 import { location } from './unsupported.js';
 
@@ -23,7 +23,6 @@ export class Inexpressible extends Error {
 export interface ContractSource {
   parsed: Parsed;
   policy: (fn: ts.FunctionDeclaration) => Policy;
-  functions: Fn[];
 }
 
 type Replace = (node: ts.Node) => string | undefined;
@@ -64,24 +63,6 @@ const markers = new Map([
 
 export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, input: ContractSource) {
   const { parsed, policy } = input;
-  // Where lowering converted a value between numeric sorts, by source position.
-  const conversions = new Map<string, string>();
-  const key = (loc: Location) => [loc.file, loc.line, loc.column].join(':');
-  for (const fn of input.functions)
-    dependencies(fn, (e) => {
-      if (e.kind !== 'convert') return;
-      const { operand, target } = e;
-      if (operand.kind === 'literal' && (operand.value === null || operand.value === undefined)) return;
-      // Adding or excluding null and undefined does not convert the number. IR names are unique in a function.
-      const { name } = operand.kind === 'var' ? operand : { name: undefined };
-      const declared = fn.ensures.some((p) => p.result === name)
-        ? fn.sort
-        : fn.params.find((p) => p.name === name)?.sort;
-      const own = operand.kind === 'convert' ? operand.target : (declared as Sort | undefined);
-      if (own && sortParts(own).base === sortParts(target).base) return;
-      conversions.set(key(e.loc), target);
-    });
-
   // A type as it can be written in a comment of either output, where the
   // module's own type declarations are missing or have lost their numeric names.
   function typeText(node: ts.Node, safeInteger: boolean, open: readonly unknown[] = []): string {
@@ -189,9 +170,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       });
     }
     function converted(text: string, from: ts.Node, at: Location) {
-      let inner = from;
-      while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
-      const target = conversions.get(key(location(inner)));
+      const target = conversions.get(from);
       if (target && target !== 'float64')
         throw new Inexpressible(at, `A conversion to ${target === 'number' ? 'int' : target} has no JSDoc form`);
       if (target || pure) if (/^-?\d+$/.test(text)) return `(${text}.0)`;
@@ -217,7 +196,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       const name = refinement(source, type.typeName.text);
       if (!name) return;
       const spec = source.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === name);
-      const text = inline(spec as ts.FunctionDeclaration, [converted(value, at, location(at))], location(at));
+      const text = inline(spec as ts.FunctionDeclaration, [converted(value, type, location(at))], location(at));
       // The predicate says nothing about an optional parameter that is left out.
       const optional = ts.isParameter(at) && at.questionToken && !at.initializer;
       add(tag, optional ? `${value} === undefined || ${text}` : text, location(at));
