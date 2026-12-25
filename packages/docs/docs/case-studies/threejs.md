@@ -163,6 +163,6 @@ pnpm build
 pnpm rts check --isolated --float64 submodules/three.js/src/math/Line3.js
 ```
 
-To see the failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` in `build/three/math/Line3.js` with the upstream body above, delete the contract of `closestPointToPoint` in that file, and check it with the same flags. That method calls `at`. With its contract in place, the solver crashes and `rts` prints `Aborted` instead of a report.
+To see the failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` in `build/three/math/Line3.js` with the upstream body above, and check that file with the same flags.
 
 `pnpm check:three` checks the whole fork and takes much longer. The [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) lists every finding, including the ones that need extreme inputs.

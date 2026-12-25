@@ -65,6 +65,7 @@ import {
   children,
   collectionParts,
   declaredName,
+  displayName,
   elementSort,
   expressions,
   failed,
@@ -131,6 +132,16 @@ export function getContext() {
     // of a solver or a model frees anything, and the rest goes with the context.
     const { del_context: deleteContext } = Z3;
     let releasing = false;
+    // Z3 allocates while it frees a solver. Above its memory limit that aborts
+    // the module, and the abort would replace the error that says why the check
+    // ended. The module is discarded after this error, so free nothing.
+    let exhausted = false;
+    const { get_error_code: errorCode } = Z3;
+    Z3.get_error_code = (c) => {
+      const code = errorCode(c);
+      if (code === Z3_error_code.Z3_MEMOUT_FAIL) exhausted = true;
+      return code;
+    };
     const frees = Z3 as unknown as Record<string, (...args: unknown[]) => void>;
     for (const [name, free] of Object.entries(frees))
       if (/dec_ref$|^del_context$/.test(name))
@@ -142,6 +153,7 @@ export function getContext() {
       for (const { prototype } of [ctx.Solver, ctx.Model]) {
         const { release: free } = prototype;
         prototype.release = function () {
+          if (exhausted) return;
           releasing = true;
           try {
             free.call(this);
@@ -226,13 +238,14 @@ export function getContext() {
   }));
 }
 
-// From Z3's own limit, its allocator, or the engine when a new heap does not fit. Z3 also recurses over a long
-// expression on the stack of JavaScript. Its state is broken after either.
-const ranOut = (error: unknown) => {
+// Memory runs out at Z3's own limit, in its allocator, or in the engine when a new heap does not fit. Z3 also recurses
+// over a long expression on the stack of JavaScript, and can abort. Its state is broken after any of these.
+const breakdown = (error: unknown) => {
   if (!(error instanceof Error)) return;
-  if (error.message.startsWith('Maximum call stack size exceeded')) return 'stack space';
+  if (error.message.startsWith('Maximum call stack size exceeded')) return 'ran out of stack space';
   if (/out of memory|memory allocation failed|cannot enlarge memory|could not allocate memory/i.test(error.message))
-    return 'memory';
+    return 'ran out of memory';
+  if (error instanceof WebAssembly.RuntimeError || error.message.startsWith('Z3 module aborted')) return 'crashed';
 };
 
 // A module holds up to 2 GB, so drop everything that refers to its heap. Its
@@ -3116,7 +3129,7 @@ async function solveAlone(
   const throws = mayThrow(functions);
   const dropped = new WeakSet<Expr>();
   const certify = !!tape || !!options.requireCertificates;
-  // Running out of memory or stack space leaves this function without an answer. Nothing from
+  // Running out of memory or stack space, or a crash, leaves this function without an answer. Nothing from
   // that context is used again, so the others are checked in a new one.
   let simplify: (() => Promise<Simpler>) | undefined;
   const execute = async (
@@ -3136,11 +3149,13 @@ async function solveAlone(
       simplify = answering.simplify;
       return { diagnostic, refuted: execution.refuted };
     } catch (error) {
-      const lacking = ranOut(error);
-      if (!lacking) throw error;
+      const reason = breakdown(error);
+      if (!reason) throw error;
       await discardContext();
       const goal = answering?.current;
-      const message = inconclusive(goal) + `. The solver ran out of ${lacking}. A smaller function may help`;
+      const message =
+        inconclusive(goal) +
+        `. The solver ${reason} while checking ${displayName(fn.name, options)}. A smaller function may help`;
       const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message, kind: 'other' as const };
       return { diagnostic, refuted: execution?.refuted };
     }
@@ -3152,7 +3167,7 @@ async function solveAlone(
     try {
       return { ...shown, ...(await simplify()) };
     } catch (error) {
-      if (!ranOut(error)) throw error;
+      if (!breakdown(error)) throw error;
       // The violation found first still stands.
       await discardContext();
       return diagnostic;

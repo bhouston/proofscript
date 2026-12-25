@@ -432,6 +432,13 @@ export type Shape = { name: string; sort: Sort | Shape; refinement?: string; opt
 /** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
 export const declaredName = (name: string) => name.split(' ')[0]!;
 
+/** The name of a function in reports, where a method is `Line3.at` instead of `Line3$at`. */
+export function displayName(name: string, { methodNames }: { methodNames?: boolean }) {
+  if (!methodNames) return name;
+  const method = declaredName(name);
+  return method.replaceAll('$', '.') + name.slice(method.length);
+}
+
 /** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
 export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
 
