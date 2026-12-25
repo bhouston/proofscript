@@ -594,7 +594,12 @@ export function generate(seed: number): Program {
       ['Object.is(result, x ?? a)', 'return x ?? a;'],
       ['x === a ? result === a : Object.is(result, x)', 'let r = a;\nif (a !== x) r = x;\nreturn r;'],
       ['', 'return Object.is(a, x) ? a : x;'],
-      ...(isolated ? [] : [['Object.is(result, x)', `${list}\nxs.push(x);\nreturn xs.includes(x) ? xs[1] : a;`]]),
+      ...(isolated
+        ? []
+        : [
+            ['Object.is(result, x)', `${list}\nxs.push(x);\nreturn xs.includes(x) ? xs[1] : a;`],
+            ['Object.is(result, a ?? x)', `${list}\nreturn xs.find((y) => Object.is(y, a)) ?? x;`],
+          ]),
       ...(chance(unsafe) ? [['result === a', 'return a;']] : []),
     ]);
     const params: [string, string][] = [
