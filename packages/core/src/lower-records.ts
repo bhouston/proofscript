@@ -45,7 +45,7 @@ export function recordPath(lowering: Lowering, node: ts.Expression, scope: Scope
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const parent = recordPath(lowering, node.expression, scope, mode);
   if (!parent) return;
-  const { name, index, array } = parent;
+  const { name, array } = parent;
   if (array) {
     // The length is a number, which recordValue reads.
     if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') return;
