@@ -18,9 +18,9 @@ import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
 import { ignoredTag } from './jsdoc.js';
-import { guardExports } from './guards.js';
+import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
-import { emit } from './emit.js';
+import { emit, emitSources } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import type { ProofGoal } from './answer.js';
@@ -33,6 +33,7 @@ import { checkSettings, type Settings } from './settings.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
 import { functionNames, moduleSpecifier } from './module-scope.js';
+import { findJsx, location } from './unsupported.js';
 import type { CompileOptions, CompileReport, ContractSummary, Evidence, Options, Output } from './verify.js';
 
 /** Extra results that an entry point asks for. {@link analyze} adds to the lists that are present. */
@@ -607,35 +608,85 @@ function explainUnapproved(unapproved: string[], unmodeled: Set<string>): Diagno
     .map((path) => ({ file: path, line: 1, column: 1, message: 'Unapproved contract pack' }));
 }
 
-// Compile the requested modules of a program without diagnostics.
+// Why a .ts or .js module cannot be compiled with checks, or undefined. `kept` has the imports of its output.
+function unguarded(
+  source: ts.SourceFile,
+  kept: ReadonlySet<string>,
+  { program, checker }: LoadedProgram,
+): { node: ts.Node; message: string } | undefined {
+  const jsx = findJsx(source);
+  if (jsx || !/\.[jt]s$/.test(source.fileName))
+    return { node: jsx ?? source, message: 'Checked exports support .ts and .js files without JSX' };
+  const cls = source.statements.find(ts.isClassDeclaration);
+  if (cls)
+    return {
+      node: cls,
+      message: 'Checked exports do not support classes. Move the functions to check to a file without classes',
+    };
+  for (const node of source.statements) {
+    const specifier = moduleSpecifier(node);
+    if (!specifier || relativePath(specifier.text) || !kept.has(specifier.text)) continue;
+    const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
+    if (target && isImplementation(program)(target))
+      return {
+        node: specifier,
+        message: `Checked exports need relative imports. ${specifier.text} would load a module without checks`,
+      };
+  }
+}
+
+// Compile the requested modules of a program without diagnostics, and the .ts and .js modules that they import.
 function emitOutputs(
   { loaded, groups, names }: NonNullable<Checked['checked']>,
   checkedExports?: boolean,
 ): { outputs: Output[]; diagnostics: Diagnostic[] } {
-  const { program, checker, native, files } = loaded;
+  const { program, checker, native, files, parsedSource } = loaded;
   const outputs: Output[] = [];
   const diagnostics: Diagnostic[] = [];
+  const functionsOf = (path: string) =>
+    groups.flatMap((group) => group.functions).filter((fn) => resolve(fn.loc.file) === path);
+  const guard = (source: ts.SourceFile, output: Output, parsed: Pick<Parsed, 'original'>, postconditions: boolean) => {
+    const taken = guardName(source);
+    if (taken)
+      diagnostics.push(parsed.original({ ...location(taken), message: 'Checked exports cannot shadow ' + taken.text }));
+    const functions = functionsOf(resolve(source.fileName));
+    const result = guardExports(output.javascript, functions, parsed, postconditions);
+    output.javascript = result.javascript;
+    output.arrayScans = result.scans;
+    diagnostics.push(...result.diagnostics);
+  };
+  const written = groups.flatMap((group) => group.files).filter((path) => !native.has(path));
+  if (written.length)
+    for (const { output, diagnostics: errors } of emitSources(written, loaded.options, loaded.sourceHost)) {
+      const parsed = parsedSource(output.source) ?? { original: (d) => d };
+      const kept = new Set(ts.preProcessFile(output.javascript).importedFiles.map((file) => file.fileName));
+      const source = program.getSourceFile(output.source)!;
+      const problem = unguarded(source, kept, loaded);
+      diagnostics.push(...errors.map(diagnostic));
+      if (problem) diagnostics.push(parsed.original({ ...location(problem.node), message: problem.message }));
+      else guard(source, output, parsed, true);
+      outputs.push(output);
+    }
   for (const path of files) {
+    const parsed = native.get(path);
+    if (!parsed) continue;
     const source = program.getSourceFile(path)!;
-    const parsed = native.get(path)!;
-    const group = groups.find((g) => g.files.includes(path))!;
-    const { signatures } = group;
-    const functions = group.functions.filter((fn) => resolve(fn.loc.file) === path);
+    const { signatures } = groups.find((g) => g.files.includes(path))!;
+    const functions = functionsOf(path);
     const policy = (fn: ts.FunctionDeclaration) => signatures.get(names.get(fn)!)!.policy;
     let output: Output;
     try {
-      output = { name: basename(path, '.rts.ts'), ...emit(source, checker, { parsed, functions, policy }) };
+      output = {
+        source: path.slice(0, -3),
+        name: basename(path, '.rts.ts'),
+        ...emit(source, checker, { parsed, functions, policy }),
+      };
     } catch (e) {
       if (!(e instanceof Inexpressible)) throw e;
       diagnostics.push(parsed.original({ ...e.loc, message: e.message }));
       continue;
     }
-    if (checkedExports) {
-      const result = guardExports(output.javascript, functions, parsed);
-      output.javascript = result.javascript;
-      output.arrayScans = result.scans;
-      diagnostics.push(...result.diagnostics);
-    }
+    if (checkedExports) guard(source, output, parsed, false);
     outputs.push(output);
   }
   return { outputs, diagnostics };
