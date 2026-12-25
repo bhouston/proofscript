@@ -459,15 +459,8 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
   };
 }
 
-/** Whether a jump to the enclosing loop runs a `finally` block first. */
-function leavesFinally(node: ts.Node): boolean {
-  const { parent } = node;
-  if (ts.isIterationStatement(parent, false)) return false;
-  return (ts.isTryStatement(parent) && !!parent.finallyBlock && parent.finallyBlock !== node) || leavesFinally(parent);
-}
-
 function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
-  const { checker, returnsVoid, tails, methods } = lowering;
+  const { checker, returnsVoid, methods } = lowering;
   const own = methods?.statement(lowering, node, scope);
   if (own) return own;
   const loc = location(node);
@@ -477,16 +470,8 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
   if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
     const jump = ts.isBreakStatement(node) ? 'break' : 'continue';
-    const tail = tails.at(-1);
-    if (!tail) fail(node, `Unsupported ${jump} outside a loop`);
-    if (jump === 'break') return [{ loc, kind: jump }];
-    // The copy of the update would run before the `finally` block.
-    if (tail.length && leavesFinally(node))
-      fail(
-        node,
-        'continue in a for loop cannot leave a try with finally. Put the rest of the try block in an if instead',
-      );
-    return [...tail, { loc, kind: jump }];
+    if (!lowering.loops) fail(node, `Unsupported ${jump} outside a loop`);
+    return [{ loc, kind: jump }];
   }
   if (ts.isForInStatement(node))
     fail(node, 'for...in is unsupported. Use for...of over a readonly array or a counted for loop');

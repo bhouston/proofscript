@@ -321,6 +321,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
       decreases: Expr;
       inferred: { invariant?: string; decreases?: string };
       body: Stmt[];
+      /** The last statements of the body, which run after a `continue` too. */
+      update: Stmt[];
       // Inferred guesses. Verification keeps only those it proves inductive.
       candidates?: Expr[];
     }
@@ -329,8 +331,7 @@ export type Stmt = { loc: Location; calls?: boolean } & (
   | { kind: 'throw'; values: Expr[] }
   // The caught value is unknown. A rethrow is a `throw` without values.
   | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
-  // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
-  // continue is preceded by a copy of the loop update.
+  // Unlabeled jumps to the innermost loop.
   | { kind: 'break' }
   | { kind: 'continue' }
 );

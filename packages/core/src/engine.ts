@@ -2246,7 +2246,9 @@ class Execution {
       for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...finish];
     };
     back(next, end);
-    for (const jump of jumps.continue) back(jump.env, jump.path, jump.loc);
+    // The update runs outside each `try` that the `continue` leaves, and after its `finally`.
+    for (const { env: state, path: from, loc } of jumps.continue)
+      back(state, this.block(stmt.update, state, from, exits), loc);
     // Inner loops label their own queries first.
     for (const q of this.queries.slice(first)) if (!('assume' in q)) q.state ??= start;
     // A break leaves with its own state. It assumes neither the invariant nor the negated test.

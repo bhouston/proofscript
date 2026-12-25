@@ -31,7 +31,7 @@ export function loop(
   tail: Stmt[] = [],
   counter = false,
 ): Stmt {
-  const { checker, fn, tails } = lowering;
+  const { checker, fn } = lowering;
   const statements = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
   const invariants: Expr[] = [];
   let decreases: Expr | undefined;
@@ -60,9 +60,9 @@ export function loop(
   )
     fail(first, 'Unsupported loop. Put invariants before decreases');
   const inner = new Map(scope);
-  tails.push(tail);
+  lowering.loops++;
   const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => lowering.statement(s, inner)), ...tail];
-  tails.pop();
+  lowering.loops--;
   const inferred: { invariant?: string; decreases?: string } = {};
   let candidates: Expr[] | undefined;
   if (!invariants.length || !decreases || counter) {
@@ -92,6 +92,7 @@ export function loop(
     decreases,
     inferred,
     body,
+    update: tail,
     ...(candidates?.length && { candidates }),
   };
 }
@@ -184,7 +185,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
 }
 
 // `for (let i = a; test; update) body` is `let i = a; while (test) { body; update }`,
-// and `continue` is `update; continue`. Without closures the per-iteration binding is unobservable.
+// and a `continue` goes to the update. Without closures the per-iteration binding is unobservable.
 export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope): Stmt[] {
   const inner = new Map(scope);
   const init = node.initializer;

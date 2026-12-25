@@ -42,6 +42,7 @@ const helpers = `
   function guard(n: int): int { if (n <= 0) throw new RangeError('n'); return n; }
   function mustBePositive(n: int): void { if (n <= 0) throw new RangeError('n'); }
   function atLeastOne(n: int): void { ensures(() => n >= 1); if (n <= 0) throw new RangeError('n'); }
+  function upTo5(i: int): int { ensures((r: int) => r === i + 1 && i < 5); if (i >= 5) throw new RangeError('i'); return i + 1; }
   function deep(n: int): int { requires(n >= 0); decreases(n); return n === 0 ? 0 : deep(n - 1); }
 `;
 
@@ -137,6 +138,41 @@ const cases: [name: string, body: string, holds: string, fails: string][] = [
     `let x = 5; try { if (n > 0) { x = n; throw new Error(); } x = n; throw new Error(); } catch { return x; }`,
     'r === n',
     'r === 5',
+  ],
+  [
+    'the update after a continue throws outside the try that the continue leaves',
+    `let x = 1;
+     try {
+       for (let i = 0; i < 9; i = upTo5(i)) {
+         invariant(i >= 0 && i <= 5 && x === 1); decreases(9 - i);
+         try { if (i >= 5) x = 2; continue; } catch { x = 1; break; }
+       }
+     } catch { x = x + 10; }
+     return x;`,
+    'r === 1 || r === 11 || r === 12',
+    'r === 1 || r === 11',
+  ],
+  [
+    'a continue runs finally before the update',
+    `let x = 9;
+     for (let i = 0; i < 3; i++) {
+       invariant(i >= 0 && i <= 3 && x === (i === 0 ? 9 : i - 1)); decreases(3 - i);
+       try { if (i !== n) continue; } finally { x = i; }
+     }
+     return x;`,
+    'r === 2',
+    'r === 3',
+  ],
+  [
+    'a finally replaces a continue, and the update does not run',
+    `let x = 0;
+     for (let i = 0; i < 3; i++) {
+       invariant(i >= 0 && i <= 3 && x === 0); decreases(3 - i);
+       try { continue; } finally { if (i === 1) { x = i; break; } }
+     }
+     return x;`,
+    'r === 0 || r === 1',
+    'r === 0',
   ],
   [
     'a throw in finally replaces a return',
@@ -248,8 +284,18 @@ test('a function that catches every throw does not throw', async () => {
     export function open(n: int): int { try { return guard(n); } finally { mustBePositive(1); } }
     export function calls(n: int): int { return none(n); }
     export function nested(n: int): int { try { try { return guard(n); } finally { mustBePositive(n); } } catch { return 0; } }`);
-  expect(verified).toHaveLength(12);
-  expect(mayThrow).toEqual(['positive', 'guard', 'mustBePositive', 'atLeastOne', 'again', 'inside', 'last', 'open']);
+  expect(verified).toHaveLength(13);
+  expect(mayThrow).toEqual([
+    'positive',
+    'guard',
+    'mustBePositive',
+    'atLeastOne',
+    'upTo5',
+    'again',
+    'inside',
+    'last',
+    'open',
+  ]);
 });
 
 test('what the checker proves cannot throw does not reach the catch', async () => {
@@ -375,6 +421,60 @@ test('a try reads and assigns the names of a destructured parameter', async () =
   expect(run(text('true'), call, 'f')).toEqual(inputs.map((w) => (w > 0 ? 7 : w)));
 });
 
+// A declaration file does not say that a property is a getter.
+test.each([
+  ['Set', 'ReadonlySet<bigint>', 'x.size', 'new Set([1n])'],
+  ['Map', 'ReadonlyMap<bigint, bigint>', 'x.size', 'new Map([[1n, 1n]])'],
+  ['typed array', 'Float32Array', 'x.length', 'new Float32Array(3)'],
+  ['typed array in bytes', 'Uint8Array', 'x.byteLength', 'new Uint8Array(3)'],
+  ['DataView', 'DataView', 'x.byteLength', 'new DataView(new ArrayBuffer(8))'],
+])('the engine can end a getter of a %s for lack of stack', async (_name, type, read, value) => {
+  const text = (body: string) => `/** @ensures result === 1 */
+export function f(x: ${type}): int { ${body} }`;
+  for (const body of [hidden(read), hidden(`if (${read} > 2) { r = 2; }`, true)]) {
+    const report = await check(text(body));
+    expect(report).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  }
+  const code = ts.transpile(text(hidden(read)), { target: ts.ScriptTarget.ES2022 });
+  expect(overflow(`const x = ${value};\n${code}`, 'f(x)')).toBe('1,2');
+});
+
+test('a field of a typed array in a method can be a getter, and plain data cannot', async () => {
+  const text = (work: string) => `export class Item {
+    /** @type {number} */ r = 1;
+    /** @type {number} */ y = 0;
+    /**
+     * @param {Float32Array} x
+     * @param {readonly number[]} xs
+     * @ensures this.r === 1
+     */
+    f(x, xs) { this.r = 1; try { this.r = 2; this.y = ${work}; this.r = 1; } catch { } }
+  }`;
+  expect((await check(text('x.length'), {}, 'js')).messages).toEqual(['Postcondition failed']);
+  for (const work of ['this.y', 'Math.PI', 'Number.MAX_SAFE_INTEGER'])
+    expect((await check(text(work), {}, 'js')).verified).toEqual(['Item.f']);
+  const plain = await check(`/** @ensures result === 1 */
+export function f(xs: readonly int[], s: string, p: { v: int }): int {
+  let r = 1; try { r = 2; const m = xs.length; const l = s.length; const k = p.v; r = 1; } catch { return r; } return r;
+}`);
+  expect(plain).toMatchObject({ verified: ['f'], messages: [] });
+});
+
+test('a method can join more than two ways to throw', async () => {
+  const calls = (post: string) => `export class C {
+  /** @type {number} */ x = 0;
+  /** @param {number} n */
+  g(n) { this.x = n; if (n === 2) throw new Error('t'); }
+  /**
+   * @param {number} n
+   * @ensures ${post}
+   */
+  f(n) { try { this.g(n); this.g(n); } catch { this.x = 4; } }
+}`;
+  expect((await check(calls('n !== 0 || this.x === 0 || this.x === 4'), {}, 'js')).verified).toEqual(['C.f']);
+  expect((await check(calls('n !== 0 || this.x === 4'), {}, 'js')).messages).toEqual(['Postcondition failed']);
+});
+
 test('the engine can end a getter for lack of stack', async () => {
   const text = (work: string) => `export class Item {
     /** @type {number} */ a = 1;
@@ -412,7 +512,7 @@ test('termination and preconditions count inside the blocks and at a call statem
     export function forever(n: int): int { try { while (n > 0) { invariant(true); decreases(n); } } catch { } return 1; }
     export function recursive(n: int): void { try { recursive(n); } catch { } }
     export function asserted(n: int): int { try { mustBePositive(n); } catch { assert(n > 0); } return 1; }`);
-  expect(report.verified).toEqual(['positive', 'guard', 'mustBePositive', 'atLeastOne', 'deep']);
+  expect(report.verified).toEqual(['positive', 'guard', 'mustBePositive', 'atLeastOne', 'upTo5', 'deep']);
   expect(report.messages.toSorted()).toEqual(
     [
       ...Array<string>(4).fill('Precondition failed calling deep'),
@@ -423,8 +523,6 @@ test('termination and preconditions count inside the blocks and at a call statem
   );
 });
 
-const continued =
-  'continue in a for loop cannot leave a try with finally. Put the rest of the try block in an if instead';
 test.each([
   [
     `try { return n; } catch (e) { return e instanceof Error ? 1 : 0; }`,
@@ -433,10 +531,6 @@ test.each([
   [
     `try { return n; } catch (e) { const x = e; return 0; }`,
     'The caught value is unknown. The only use of it is throw e',
-  ],
-  [
-    `for (let i = 0; i < 3; i++) { try { if (i === n) continue; } finally { mustBePositive(1); } } return 1;`,
-    continued,
   ],
   [
     `try { return n; } catch { throw 'n'; }`,
