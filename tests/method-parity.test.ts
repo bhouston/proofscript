@@ -364,7 +364,7 @@ return r;`,
   },
   {
     name: 'nullable parameter',
-    gap: 'Unsupported numeric union',
+    gap: 'Expected a parameter with a supported JSDoc type',
     params: { x: 'int | null' },
     returns: 'int',
     ensures: 'result === (x === null ? 0 : x)',

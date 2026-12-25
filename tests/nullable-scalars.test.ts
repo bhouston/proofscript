@@ -214,14 +214,11 @@ export function either(x, y) { return x ?? y; }
  */
 export function sum(x, y) { return x ?? y ?? 0; }
 `;
-test.each<Options>([{}, { isolated: true }, { inlineCalls: true }])(
-  'checks JSDoc types with %o',
-  async (options) => {
-    const { verified, messages } = await check(javascript, '.js', options);
-    expect(messages).toEqual([]);
-    expect(verified).toEqual(['either', 'sum']);
-  },
-);
+test.each<Options>([{}, { isolated: true }, { inlineCalls: true }])('checks JSDoc types with %o', async (options) => {
+  const { verified, messages } = await check(javascript, '.js', options);
+  expect(messages).toEqual([]);
+  expect(verified).toEqual(['either', 'sum']);
+});
 
 test('checked exports accept what the type admits', async () => {
   const file = fixture(
