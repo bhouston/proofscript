@@ -819,18 +819,68 @@ export function g(): number { return f(${argument}); }`,
       expect(report.messages.join()).toContain('without aliases');
     },
   );
+  // TypeScript ignores these comments, and the author of the package relies on them.
+  const field = (text: string) => `export interface Row { ${text} }`;
+  const number = 'export type Num = /** @type {uint8} */ number;';
   test.each([
-    ['x: { readonly a: /** @type {uint8} */ number }', '{ a: 300 }'],
-    ['{ /** @type {uint8} */ a }: { readonly a: number }', '{ a: 300 }'],
-    ['{ a } /** @type {uint8} */: { readonly a: number }', '{ a: 300 }'],
-    ['{ /** @type {Byte} */ a }: { readonly a: number }', '{ a: 300 }'],
-    ['/** @type {Byte} */ x: number', '300'],
-    ['x: number /** @type {uint8} */', '300'],
-    ['x: number /** @type {uint8} */, y?: number', '300, 1'],
-  ])('a comment beside a name in %s', async (param, argument) => {
-    const report = await run('export type Byte = uint8;', 'Notes', param, argument);
+    ['', 'Notes', 'x: { readonly a: /** @type {uint8} */ number }', '{ a: 300 }'],
+    ['', 'Notes', '{ /** @type {uint8} */ a }: { readonly a: number }', '{ a: 300 }'],
+    ['', 'Notes', '{ a } /** @type {uint8} */: { readonly a: number }', '{ a: 300 }'],
+    ['', 'Notes', '{ /** @type {Byte} */ a }: { readonly a: number }', '{ a: 300 }'],
+    ['', 'Notes', '/** @type {Byte} */ x: number', '300'],
+    ['', 'Notes', 'x: number /** @type {uint8} */', '300'],
+    ['', 'Notes', 'x: number /** @type {uint8} */, y?: number', '300, 1'],
+    ['', 'Notes', '{ a }: { readonly /** @type {uint8} */ a: number }', '{ a: 300 }'],
+    ['', 'Notes', 'x: { readonly /** @type {uint8} */ a: number }', '{ a: 300 }'],
+    ['', 'Notes', '{ b: { a } }: { readonly b: { readonly /** @type {uint8} */ a: number } }', '{ b: { a: 300 } }'],
+    [field('readonly /** @type {uint8} */ a: number'), 'Notes', 'x: Row', '{ a: 300 }'],
+    [field('readonly /** @type {uint8} */ a: number'), 'Notes', "x: Row['a']", '300'],
+    ['', 'Notes', 'x: { readonly a: (/** @type {uint8} */ number) }', '{ a: 300 }'],
+    ['', 'Notes', 'x: { readonly a: (number /** @type {uint8} */) }', '{ a: 300 }'],
+    ['', 'Notes', 'x: (/** @type {uint8} */ number)', '300'],
+    ['', 'Notes', 'x: (number /** @type {uint8} */)', '300'],
+    [number, 'Notes', 'x: { readonly a: Num }', '{ a: 300 }'],
+    [number, 'Notes', 'x: Num', '300'],
+    [number + '\nexport type Twice = Num;', 'Notes', 'x: Twice', '300'],
+    [number, '@param {Num} x', 'x: number', '300'],
+    ['', 'Notes', 'x: readonly /** @type {uint8} */ number[]', '[300]'],
+    [field('\n/** @type uint8 */ readonly a: number'), 'Notes', 'x: Row', '{ a: 300 }'],
+    ['', 'Notes', '{ a }: {\n/** @type Byte */ readonly a: number }', '{ a: 300 }'],
+    [
+      '/** @type {{ readonly b: { c: string }; readonly a: uint8 }} */\nexport type Row = { readonly a: number };',
+      'Notes',
+      'x: Row',
+      '{ a: 300 }',
+    ],
+    ['/** @property {uint8} a */\n' + field('readonly a: number'), 'Notes', 'x: Row', '{ a: 300 }'],
+    [field('readonly a: number'), '@param {Row} x', 'x: { readonly /** @type {Byte} */ a: number }', '{ a: 300 }'],
+    ['', '@type {(x: uint8) => number}', 'x: number', '300'],
+  ])('a comment without effect in %s with %s and %s', async (declarations, tag, param, argument) => {
+    const report = await run('export type Byte = uint8;\n' + declarations, tag, param, argument);
     expect(report.verified).toEqual([]);
-    expect(report.messages).not.toEqual([]);
+    expect(report.messages.join()).toContain('in a comment has no effect. Write the type of a parameter in a @param');
+  });
+  test('such a comment in another file of the package', async () => {
+    const report = await check({
+      'acme/types.d.ts': number,
+      'acme/index.d.ts': `import type { Num as N } from './types.js';
+/** @ensures result <= 255 */
+export declare function f(x: N): number;`,
+      'main.ts': "import { f } from 'acme';\nexport function g(): number { return f(300); }",
+    });
+    expect(report.verified).toEqual([]);
+    expect(report.messages.join()).toContain('{uint8} in a comment has no effect');
+  });
+  test('a comment with an effect and a comment without a tag', async () => {
+    const applied = field('\n/** @type {uint8} */\nreadonly a: number');
+    expect(await run(applied, 'Notes', 'x: Row', '{ a: 200 }')).toMatchObject({ verified: ['g'], messages: [] });
+    const { verified, messages } = await run(applied, 'Notes', 'x: Row', '{ a: 300 }');
+    expect(verified).toEqual([]);
+    expect(messages.join()).toContain('Precondition failed');
+    const prose = field('\n/** Often larger than a uint8. */\nreadonly a: number');
+    expect(await run(prose, 'Notes', 'x: Row', '{ a: 300 }')).toMatchObject({ verified: ['g'], messages: [] });
+    const beside = 'x: /* not a uint8 */ number /* nor an int */';
+    expect(await run('', 'Notes', beside, '300')).toMatchObject({ verified: ['g'], messages: [] });
   });
   test('names of plain types are accepted', async () => {
     const plain = 'export interface Row { b: number }\nexport type Maybe = number | null;';
