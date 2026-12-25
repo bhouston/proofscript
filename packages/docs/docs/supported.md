@@ -133,6 +133,7 @@ export function firstWithin(xs: readonly (int | null)[], options: Options): int 
 - Write the element type in the array type, as in `(int | null)[]`. An alias for `int | null` is rejected there. A local array that starts with `null` needs a type too.
 - An array has no holes. A hole reads as `undefined`, but `find`, `map` and `every` treat it differently, so the proof assumes that callers pass none. [Runtime checks](jsdoc.md#check-calls-at-run-time) reject a hole.
 - `xs.filter((x) => x !== null)` keeps the element type of `xs`. To get an array without `null`, use `xs.map((x) => x ?? 0)`, or push the values to a new array in a loop.
+- An `int[]` cannot stand for an `(int | null)[]`. Convert it with `const ys: readonly (int | null)[] = xs.map((x) => x)`.
 - In `xs.reduce((n: int, x) => ..., 0)` give the first parameter a type. TypeScript would give it the type of the elements.
 - A field that is absent and one that holds `undefined` are the same in a proof, because both read as `undefined`. This does not depend on `exactOptionalPropertyTypes`, so handle both. An argument with another record type must declare the optional field. Otherwise the check reports `The type of the argument does not say what its field ... holds`.
 - A function of a package needs a value that is not `undefined` for an optional field too.

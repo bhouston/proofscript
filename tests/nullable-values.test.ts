@@ -525,8 +525,8 @@ test('checked exports accept what the type admits', async () => {
     expect(() => field(p)).toThrow('invalid argument p');
   expect(element([1, null], 1)).toBe(null);
   expect(() => element([1], 0)).toThrow('precondition failed');
-  const hole = [null, 2, 1];
-  delete hole[1];
+  const hole: unknown[] = [null];
+  hole.length = 2;
   for (const xs of [[null, undefined], hole, [null, 0.5]]) expect(() => element(xs, 0)).toThrow('invalid argument xs');
 });
 
@@ -550,6 +550,19 @@ test('built JavaScript and declarations keep the contract', async () => {
     skipLibCheck: false,
   });
   expect(program.getSemanticDiagnostics(program.getSourceFile(file)).map((d) => d.messageText)).toEqual([]);
+});
+
+// A specification call is replaced by its definition, where a read would lose what TypeScript knows about the name.
+test.each([
+  ['xs: readonly (int | null)[]', 'xs.length > 0 && half(xs[0], 0.25)'],
+  ['p: { readonly a?: float64 }', 'half(p.a, 0.25)'],
+  ['m: ReadonlyMap<string, float64>', "half(m.get('k'), 0.25)"],
+])('has no JSDoc form for %s in %s', async (params, clause) => {
+  const code = `spec function half(x: float64 | null | undefined, y: float64): boolean { return x == null || x !== y; }
+export function f(${params}): int requires ${clause}; { return 0; }`;
+  expect((await compile([fixture(code, '.rts')], {})).diagnostics).toMatchObject([
+    { message: 'An argument that can be null or undefined has a JSDoc form only as a name' },
+  ]);
 });
 
 test('a package with built declarations keeps the types of its fields', async () => {
