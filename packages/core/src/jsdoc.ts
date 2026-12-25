@@ -75,6 +75,19 @@ export const inClause = (node: ts.Node, offset: number): boolean =>
   (ts.isCallExpression(node) && node.expression.getText().startsWith(prefix)) ||
   !!ts.forEachChild(node, (child) => child.pos <= offset && offset < child.end && inClause(child, offset));
 
+/**
+ * Whether a position is in a `@param` tag of a comment that a later comment of the same declaration replaces.
+ * TypeScript and the lowering read only the last comment, so nothing has that type.
+ */
+export const inReplacedParam = (node: ts.Node, offset: number): boolean => {
+  const inside = ({ pos, end }: ts.Node) => pos <= offset && offset < end;
+  const { jsDoc = [] } = node as ts.Node & { jsDoc?: ts.JSDoc[] };
+  return (
+    jsDoc.slice(0, -1).some((doc) => doc.tags?.some((tag) => ts.isJSDocParameterTag(tag) && inside(tag))) ||
+    !!ts.forEachChild(node, (child) => inside(child) && inReplacedParam(child, offset))
+  );
+};
+
 const permissions = ['snapshot', 'reads', 'writes', 'preserves'];
 const everyTag = /@(requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves|numeric|structural)\b/g;
 
