@@ -26,6 +26,9 @@ import {
   reached,
   refersTo,
   usedClasses,
+  derivedClasses,
+  mayDerive,
+  overrides,
 } from './patches.js';
 import { common, opaque, parameterName as typeParameterName, scalar, numeric, type Typed } from './scalar.js';
 import type { Scope } from './loop-inference.js';
@@ -1382,9 +1385,13 @@ export function lower(
   const checkedClasses = sources.flatMap((file) => file.statements.filter(contractClass));
   const all = new Set([...sources, ...loaded]);
   // Each class that a check depends on, with the checked class and the place that needs it.
-  const needed = (projected ? [] : checkedClasses).flatMap((user) =>
-    [[user, undefined] as const, ...usedClasses(user, checker, all)].map(([cls, use]) => ({ cls, user, use })),
-  );
+  const needed = (projected ? [] : checkedClasses).flatMap((user) => {
+    const { found, members } = usedClasses(user, checker, all);
+    return [
+      { cls: user, user, use: undefined, members },
+      ...[...found].map(([cls, use]) => ({ cls, user, use, members: [] })),
+    ];
+  });
   const contractClasses = new Set<ts.Node>(needed.map(({ cls }) => cls));
   const replaced = new Set<string>();
   let unknown: Unsupported | undefined;
@@ -1431,14 +1438,29 @@ export function lower(
     }
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
-  for (const { cls, user, use } of written.size ? needed : [])
+  const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
+  for (const { cls, user, use, members } of needed)
     attempt(() => {
       owner = '';
       const own = user.getSourceFile();
-      const reject = (node: ts.Node, message: string) => {
+      const reject = (node: ts.Node, message: string, at = use) => {
         patchedClasses.push(own.fileName);
-        fail(use ?? node, message);
+        fail(at ?? node, message);
       };
+      for (const member of members) {
+        const other = subclasses.find(
+          (c) =>
+            ![own, member.cls.getSourceFile()].includes(c.getSourceFile()) &&
+            overrides(c, member) &&
+            mayDerive(c, member.cls, checker),
+        );
+        if (other)
+          reject(
+            cls,
+            `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${other.name?.text ?? 'a class expression'}, at ${basename(other.getSourceFile().fileName)}:${location(other).line}`,
+            member.at,
+          );
+      }
       for (const [file, writes] of written) {
         if (file === own || file === cls.getSourceFile() || writes instanceof Unsupported) continue;
         // `counts[key] = 1` is ordinary code in a file that does not use the class.

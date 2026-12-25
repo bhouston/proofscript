@@ -195,6 +195,8 @@ function escapes(node: ts.Node, checker: ts.TypeChecker, cls: boolean, seen = ne
     const method = reflected(parent);
     if (method) {
       if (index === 0 && returnsArgument.includes(method)) return follow(parent);
+      // `Object.create(C.prototype, members)` makes an instance with other methods.
+      if (method === 'create' && parent.arguments.length > 1) return cls;
       return method === 'apply' || (index === 0 && !cls && mutators.includes(method));
     }
     if (!callee || !checker.getSymbolAtLocation(callee.name)?.declarations?.every(standard)) return true;
@@ -319,36 +321,94 @@ export function reached(
 const resolved = (symbol: ts.Symbol, checker: ts.TypeChecker): ts.Symbol | undefined =>
   symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 
+/** A member of a class that a checked class uses, with the place in the checked class to report. */
+export interface MemberUse {
+  cls: ts.ClassDeclaration;
+  key: string;
+  /** A field. Only an accessor of a derived class changes how it is read. */
+  data: boolean;
+  at: ts.Node;
+}
+
 /**
  * The other classes whose methods and accessors a checked class uses, also through another class, each with a place in
- * the checked class to report. A contract can only read a getter. Comments have no symbols, so that goes by name.
+ * the checked class to report, and the members that it uses. A contract can only read a getter or a field. Comments have
+ * no symbols, so that goes by name.
  */
 export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, files: Iterable<ts.SourceFile>) {
   const found = new Map<ts.ClassDeclaration, ts.Node>();
-  const add = (d: ts.Declaration, at: ts.Node) => {
-    const cls = d.parent;
-    if ((!ts.isMethodDeclaration(d) && !ts.isAccessor(d)) || !ts.isClassDeclaration(cls)) return;
-    if (cls === user || found.has(cls) || cls.getSourceFile().isDeclarationFile) return;
+  const members: MemberUse[] = [];
+  const add = (d: ts.Declaration, key: string, at: ts.Node) => {
+    const data = !ts.isMethodDeclaration(d) && !ts.isAccessor(d);
+    // In JavaScript an assignment in the constructor declares a field.
+    const cls = data ? ts.findAncestor(d, ts.isClassDeclaration) : d.parent;
+    if (!cls || !ts.isClassDeclaration(cls) || cls.getSourceFile().isDeclarationFile) return;
+    members.push({ cls, key, data, at });
+    if (data || cls === user || found.has(cls)) return;
     found.set(cls, at);
     search(cls, at);
   };
   function search(cls: ts.ClassDeclaration, at?: ts.Node) {
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAccessExpression(node))
-        for (const d of checker.getSymbolAtLocation(node.name)?.declarations ?? []) add(d, at ?? node);
+        for (const d of checker.getSymbolAtLocation(node.name)?.declarations ?? []) add(d, node.name.text, at ?? node);
       ts.forEachChild(node, visit);
     };
     visit(cls);
     const comments = cls.getFullText().match(/\/\*\*[\s\S]*?\*\//g) ?? [];
-    const read = new Set([...comments.join('\n').matchAll(/\.\s*([\w$]+)/g)].map(([, name]) => name));
+    const read = new Set([...comments.join('\n').matchAll(/\.\s*([\w$]+)/g)].map(([, name]) => name!));
+    for (const key of read) members.push({ cls, key, data: true, at: at ?? cls });
     for (const file of read.size ? files : [])
       for (const other of file.statements)
         for (const member of ts.isClassDeclaration(other) ? other.members : [])
-          if (ts.isGetAccessor(member) && read.has(member.name.getText())) add(member, at ?? cls);
+          if (ts.isGetAccessor(member) && read.has(member.name.getText()))
+            add(member, member.name.getText(), at ?? cls);
   }
   search(user);
+  return { found, members };
+}
+
+const baseOf = (cls: ts.ClassLikeDeclaration) =>
+  cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+
+/** Every class of a file with a base class, also one in a function or an expression. */
+export function derivedClasses(file: ts.SourceFile) {
+  const found: ts.ClassLikeDeclaration[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isClassLike(node) && baseOf(node)) found.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
   return found;
 }
+
+/** Whether a class derives from another one. A base class that cannot be told, such as a parameter, may be any class. */
+export function mayDerive(cls: ts.ClassLikeDeclaration, from: ts.ClassDeclaration, checker: ts.TypeChecker): boolean {
+  const base = baseOf(cls);
+  if (!base) return false;
+  // `extends (Counter as any)` says nothing about the class.
+  let expression: ts.Expression = base.expression;
+  while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+  if (wrapper(expression)) return true;
+  const type = checker.getTypeAtLocation(base);
+  return (type.isIntersection() ? type.types : [type]).some(({ symbol }) => {
+    const d = (symbol as ts.Symbol | undefined)?.valueDeclaration;
+    if (!d) return true;
+    // The classes of the language and of packages do not derive from those of the program.
+    if (d.getSourceFile().isDeclarationFile) return false;
+    return !ts.isClassLike(d) || d === from || mayDerive(d, from, checker);
+  });
+}
+
+/** Whether a derived class declares another member in place of one that a checked class uses. */
+export const overrides = (cls: ts.ClassLikeDeclaration, { key, data }: MemberUse) =>
+  cls.members.some(
+    (m) =>
+      m.name &&
+      !(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static) &&
+      !(data && ts.isPropertyDeclaration(m)) &&
+      (memberKey(m.name) ?? key) === key,
+  );
 
 /** Whether a file names a class, or a value of it. */
 export function refersTo(file: ts.SourceFile, cls: ts.ClassDeclaration, checker: ts.TypeChecker): boolean {

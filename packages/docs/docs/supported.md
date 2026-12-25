@@ -52,6 +52,7 @@ Code that is not checked can still change what a proof relies on, so RattleScrip
 - If it writes a property called `every`, functions that read or call a member of that name are errors.
 - If it passes on a built-in constructor, a prototype or the global object, as `mixin(Array, mine)`, `extend(window, mine)` and `Object.getPrototypeOf(x)` can, writes in every file count. Functions that use a built-in object, or read a field that a record can leave out, are errors if some file writes a key that is known only at run time, or a member such as `exec` that built-in objects have. `xs.map(Number)`, `x instanceof Map` and `new Map()` pass nothing on.
 - If it passes on or stores a class with contracts or its prototype, as `mixin(Counter, [Loud])` and `container.register(Counter)` do, the methods of that class are errors. So are the methods of a class with contracts in a file that uses methods or getters of a class that is changed or passed on in this way. Creating objects, `instanceof`, `extends`, `Object.freeze(Counter)`, calls of static methods and exports are accepted.
+- If it has a subclass that overrides a method, as in `class Loud extends Counter { get() { return -7; } }`, checked methods that call `get` on a `Counter` are errors. A subclass that only adds other members is accepted.
 - If it gives a checked function another value, as in `(clamp as any) = other`, that function is an error.
 
 ```text
