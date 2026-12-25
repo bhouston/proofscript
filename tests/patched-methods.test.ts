@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -333,3 +334,33 @@ test.each(['Q.prototype.a as any', 'Q.prototype.a satisfies any', '<any>Q.protot
     expect((await verify([file])).verified).toEqual(['Q.a']);
   },
 );
+
+// In a script, `var` does not replace a property that the global object has already.
+test.each([
+  "if (typeof global === 'undefined') { var global = {}; }",
+  'var global; if (!global) global = {};',
+  'var global; global ||= {};',
+])('sees a write to the global object that a var names: %s', async (declaration) => {
+  const text = `/** @param {string} s
+ * @returns {boolean}
+ * @ensures result === true */
+function same(s) { return String(s) === s; }
+`;
+  const source = `${text}${declaration}\nglobal.String = () => 'x';`;
+  expect(execFileSync(process.execPath, ['-e', `${source}\nconsole.log(same('a'));`], { encoding: 'utf8' })).toBe(
+    'false\n',
+  );
+  expect(await check(source)).toEqual({ verified: [], message: shadowed });
+  // The var of a function is a new variable.
+  const local = `${text}function other() { var global = {}; global.String = () => 'x'; }`;
+  expect(await check(local)).toEqual({ verified: ['same'], message: undefined });
+});
+
+test.each([
+  'function find(rows) { top: for (const row of rows) { for (const x of row) if (x) continue top; } }',
+  'function other() {}\nexport { other as top };',
+  "export { parent } from './tree.js';",
+])('a label or the name of an export is no use of the global object: %s', async (code) => {
+  const source = `${method}${code}\nconst list = {};\nfor (const k of ['a']) list[k] = 1;`;
+  expect(await check(source)).toEqual({ verified: ['Q.a'], message: undefined });
+});

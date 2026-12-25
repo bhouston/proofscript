@@ -63,3 +63,15 @@ function bindingsOf(use: ts.Identifier): ts.Identifier[] {
 
 /** Whether a name denotes a global where it is used. */
 export const isGlobal = (use: ts.Identifier) => !bindingsOf(use).length;
+
+/** Whether a name is a `var` of the file, also one inside a block. */
+export const isFileVar = (use: ts.Identifier) =>
+  bindingsOf(use).some((name) => {
+    let node: ts.Node = name.parent;
+    while (ts.isBindingElement(node) || ts.isBindingName(node)) node = node.parent;
+    return (
+      ts.isVariableDeclaration(node) &&
+      !(ts.getCombinedNodeFlags(node) & ts.NodeFlags.BlockScoped) &&
+      ts.isSourceFile(scopeOf(name))
+    );
+  });

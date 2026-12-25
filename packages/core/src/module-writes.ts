@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { bodyTags, confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, jsdocNumericName, unnamedType } from './jsdoc-numeric.js';
-import { isGlobal } from './scopes.js';
+import { isFileVar, isGlobal } from './scopes.js';
 import { suppresses } from './untrusted.js';
 
 // Isolated checks read declarations and ignore the rest of the module. This is
@@ -597,7 +597,13 @@ function globalThisValue(node: ts.Node) {
 }
 
 const globalNames = new Set([...globalObjects, 'frames', 'top', 'parent']);
-// `var window = window || {}` in a script keeps the global object.
+// In a script, a `var` of the file keeps the value of the global with its name, as in
+// `if (typeof window === 'undefined') var window = {};`. Common names such as `parent` count only if the initializer
+// reads them, as in `var parent = parent || {}`.
+const keepsGlobal = (node: ts.Identifier) =>
+  (globalObjects.has(node.text) || node.text === 'frames') &&
+  !ts.isExternalModule(node.getSourceFile()) &&
+  isFileVar(node);
 const ownValue = (node: ts.Identifier) =>
   !!ts.findAncestor(
     node,
@@ -608,7 +614,7 @@ const globalObject = (node: ts.Node): boolean =>
   ts.isPropertyAccessExpression(node)
     ? globalNames.has(node.name.text) && globalObject(unwrap(node.expression))
     : ts.isIdentifier(node)
-      ? globalNames.has(node.text) && (isGlobal(node) || ownValue(node))
+      ? globalNames.has(node.text) && (isGlobal(node) || keepsGlobal(node) || ownValue(node))
       : globalThisValue(node);
 // Whether a node may give the global object another name, or a run-time key of it a value.
 function readsGlobal(node: ts.Node) {
@@ -647,6 +653,10 @@ function valueUse(node: ts.Node) {
     ts.isTypeNode(parent) ||
     ts.isQualifiedName(parent) ||
     ts.isTypeOfExpression(parent) ||
+    ts.isLabeledStatement(parent) ||
+    ts.isBreakOrContinueStatement(parent) ||
+    // An export can only name a declaration of a module.
+    ts.isExportSpecifier(parent) ||
     // The name of an export of another module.
     (ts.isImportSpecifier(parent) && parent.propertyName === node) ||
     ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) ||
