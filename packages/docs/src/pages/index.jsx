@@ -96,7 +96,7 @@ const comparison = [
   [
     'Code it accepts',
     [
-      ['null and undefined', 271, 'No', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
+      ['null and undefined', 525, 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
       ['throw', 520, 'Partial', 'Partial', 'No', 'No', 'No', 'Yes'],
       ['Arrays of objects', 270, 'No', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],
       ['Tagged union parameters', 492, 'No', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
@@ -259,8 +259,8 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> There is no support yet for <code>null</code>,{' '}
-              <code>try</code>/<code>catch</code>, <code>async</code> or arrays of objects.{' '}
+              <strong>It does not cover all of JavaScript.</strong> There is no support yet for <code>try</code>/
+              <code>catch</code>, <code>async</code> or arrays of objects.{' '}
               <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>

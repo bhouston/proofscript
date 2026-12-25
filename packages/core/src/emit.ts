@@ -54,7 +54,7 @@ function functionDoc(
     if (!tags.some((t) => ts.isJSDocTemplateTag(t))) added.push('@template ' + type.name.text);
   for (const p of node.parameters) {
     const name = p.name.getText();
-    const text = `@param {${docs.typeText(p.type!, safeInteger)}} ${name}`;
+    const text = `@param {${docs.typeText(p.type!, safeInteger)}} ${p.questionToken ? `[${name}]` : name}`;
     const tag = tags.find((t): t is ts.JSDocParameterTag => ts.isJSDocParameterTag(t) && t.name.getText() === name);
     if (!tag) {
       added.push(text);

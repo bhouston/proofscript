@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { trigArity } from './float64.js';
+import { isNullable, nullable, sortParts } from './ir.js';
 import type { Expr } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
@@ -65,7 +66,12 @@ export function mathCall(
     if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
       fail(node, 'Expected the global Object object');
     if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
-    const [left, right] = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
+    const [left, right] = node.arguments.map((arg) => {
+      const value = lowering.expression(arg, scope, mode);
+      const own = isNullable(value.sort) ? sortParts(value.sort) : undefined;
+      if (own && !own.base) return value.expr;
+      return convert(value, own ? nullable('float64', own) : 'float64', arg);
+    });
     return { sort: 'boolean', expr: { kind: 'binary', op: 'is', loc, left, right } };
   }
   if (

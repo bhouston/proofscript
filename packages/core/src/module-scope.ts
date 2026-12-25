@@ -58,6 +58,8 @@ export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: 
   )
     return true;
   if (ts.isParenthesizedExpression(node)) return recurse(node.expression);
+  // Only the default of a parameter can be null.
+  if (imports && node.kind === ts.SyntaxKind.NullKeyword) return true;
   if (ts.isPrefixUnaryExpression(node))
     return (
       (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.ExclamationToken) &&
