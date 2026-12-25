@@ -54,9 +54,62 @@ function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: string) {
   if (nil.null || nil.undefined) fail(type, `${what} cannot be ${nil.null ? 'null' : 'undefined'}`);
 }
 
+/**
+ * The sort of a type that TypeScript has found for a value of type unknown or any. There is none if the type is not one
+ * kind of scalar beside null and undefined.
+ */
+export function knownSort(type: ts.Type): Exclude<Sort, 'object' | 'unknown'> | undefined {
+  const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
+  const kinds = new Set<Scalar | undefined>();
+  for (const { flags } of type.isUnion() ? type.types : [type]) {
+    if (flags & (Null | Undefined | Void)) continue;
+    if (flags & BigIntLike) kinds.add('bigint');
+    else if (flags & NumberLike) kinds.add('float64');
+    else if (flags & BooleanLike) kinds.add('boolean');
+    else if (flags & StringLike) kinds.add('string');
+    else return;
+  }
+  if (kinds.size < 2) return nullable([...kinds][0], nilOf(type)) as Exclude<Sort, 'object' | 'unknown'>;
+}
+
+/** Whether a type is unknown or any. A type that TypeScript cannot find has the flag of any too, but another name. */
+export const anything = (type: ts.Type) =>
+  ['any', 'unknown'].includes((type as { intrinsicName?: string }).intrinsicName ?? '');
+export const isAny = (type: ts.Type) => anything(type) && !!(type.flags & ts.TypeFlags.Any);
+
+/**
+ * Whether TypeScript would let a value of this type, or an element or a field of it, stand for one of any type. Such a
+ * value could reach a parameter of type 0 | 1 without a check, because only TypeScript knows that type.
+ */
+export function holdsAny(type: ts.Type, checker: ts.TypeChecker, seen = new Set<ts.Type>()): boolean {
+  if (isAny(type)) return true;
+  if (seen.has(type)) return false;
+  seen.add(type);
+  const inner = (types: readonly ts.Type[]) => types.some((t) => holdsAny(t, checker, seen));
+  if (type.isUnionOrIntersection()) return inner(type.types);
+  if (!(type.flags & ts.TypeFlags.Object)) return false;
+  if ((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference)
+    if (inner(checker.getTypeArguments(type as ts.TypeReference))) return true;
+  const own = type.getProperties().filter((p) => !p.declarations?.some(builtIn));
+  return inner(own.map((p) => checker.getTypeOfSymbol(p)));
+}
+/** Reject an array whose elements have the type any, although their sort is known. */
+export function refuseAny(node: ts.Node, checker: ts.TypeChecker) {
+  if (holdsAny(checker.getTypeAtLocation(node), checker))
+    fail(
+      node,
+      'The type of this array contains any, which TypeScript accepts for every other type. Write the type of its elements',
+    );
+}
+
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   refuseEnum(type, node);
+  if (anything(type))
+    fail(
+      written(node),
+      `A value of type ${type.flags & ts.TypeFlags.Any ? 'any' : 'unknown'} is unsupported here. Only the parameters, results and locals of top-level functions can have this type. Give a scalar type, such as number | null`,
+    );
   if (type.isUnion()) {
     const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void));
     if (nothing)
@@ -78,11 +131,12 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
     found = ts.isParameter(node)
       ? ', found ' + name + '. Write ReadonlyMap<K, V> or ReadonlySet<K> directly, without an alias'
       : ', found ' + name + '. Map and Set results are unsupported';
-  else if (name === 'Array' || name === 'ReadonlyArray')
+  const elements = /\b(?:unknown|any)\b/.exec(written(node).getText());
+  if (name === 'Array' || name === 'ReadonlyArray')
     found = ts.isFunctionDeclaration(node)
       ? ', found an array. Declare array results as readonly number[]'
       : ts.isParameter(node)
-        ? ', found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as number[]'
+        ? `, found an array${elements ? ' of ' + elements[0] : ''}. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as number[]`
         : ', found an array';
   return fail(written(node), 'Expected bigint, number, boolean or string' + (nil ? ' beside ' + nil : '') + found);
 }
@@ -97,21 +151,103 @@ export function scalarAlias(node: ts.Node, checker: ts.TypeChecker): boolean {
   }
 }
 
+/** Whether every value of its sort has the type. `opaque` also admits the types that a value without a sort can have. */
+export function plain(type: ts.Type, opaque = false) {
+  const { Number, String, BigInt, BooleanLiteral, Null, Undefined } = ts.TypeFlags;
+  const { Any, Unknown, Object, NonPrimitive, ESSymbol } = ts.TypeFlags;
+  const allowed =
+    Number | String | BigInt | Null | Undefined | (opaque ? Any | Unknown | Object | NonPrimitive | ESSymbol : 0);
+  const types = type.isUnion() ? type.types : [type];
+  const booleans = types.filter((t) => t.flags & BooleanLiteral);
+  return booleans.length !== 1 && types.every((t) => t.flags & allowed || booleans.includes(t));
+}
+
+const logical = ['&&', '||', '??'];
+const calculation = /^(?:[-+*%&|^<>/]|\*\*|<<|>>>?|[<>]=)$/;
+/**
+ * Whether TypeScript can rely on more than the sort of a value, such as that it is 0 or 1. It does not where only a
+ * number, string or boolean is wanted, and not in calculations and conditions.
+ */
+export function reliedOn(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  let at: ts.Node = node;
+  for (; ; at = at.parent) {
+    const { parent } = at;
+    if (ts.isConditionalExpression(parent)) {
+      if (parent.condition === at) return false;
+    } else if (
+      !(ts.isBinaryExpression(parent) && logical.includes(parent.operatorToken.getText())) &&
+      !(ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) &&
+      !ts.isParenthesizedExpression(parent)
+    )
+      break;
+  }
+  const { parent } = at;
+  if (ts.isBinaryExpression(parent)) {
+    const operator = parent.operatorToken.getText();
+    if (calculation.test(operator)) return false;
+    // A comparison with another variable can narrow the type of that one.
+    if (/^[!=]==?$/.test(operator)) return ![parent.left, parent.right].some((side) => ts.isLiteralExpression(side));
+  }
+  if (ts.isPrefixUnaryExpression(parent) || ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return false;
+  const stored = ts.isVariableDeclaration(parent) || ts.isBinaryExpression(parent);
+  const context = checker.getContextualType(at as ts.Expression);
+  // After an assignment, TypeScript narrows a boolean variable to true or false.
+  if (context)
+    return (
+      !plain(context) || (stored && context.isUnion() && context.types.some((t) => t.flags & ts.TypeFlags.BooleanLike))
+    );
+  if (!ts.isVariableDeclaration(parent) || !(ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const)) return true;
+  // A constant has the type of the value, so its uses count.
+  const symbol = checker.getSymbolAtLocation(parent.name);
+  const used = (child: ts.Node): boolean =>
+    ts.isIdentifier(child) &&
+    child !== parent.name &&
+    (ts.isShorthandPropertyAssignment(child.parent)
+      ? checker.getShorthandAssignmentValueSymbol(child.parent)
+      : checker.getSymbolAtLocation(child)) === symbol
+      ? reliedOn(child, checker)
+      : !!ts.forEachChild(child, used);
+  return used(ts.findAncestor(parent, ts.isFunctionLike) ?? parent.getSourceFile());
+}
+
+/**
+ * Reject `n && 1` where TypeScript relies on its type, 0 | 1. For TypeScript, the only false number is 0, and a value
+ * of a type parameter or of a type such as Uppercase<string> is never false.
+ */
+export function refuseFalsy(node: ts.Expression, checker: ts.TypeChecker, integer: boolean) {
+  const { Literal, String, BigInt, Boolean, Null, Undefined, Void, Any, Unknown, Never, Number } = ts.TypeFlags;
+  const known = Literal | String | BigInt | Boolean | Null | Undefined | Void | Any | Unknown | Never;
+  const incomplete = (child: ts.Node): boolean => {
+    if (!ts.isBinaryExpression(child) || child.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
+      return false;
+    const left = checker.getTypeAtLocation(child.left);
+    return (left.isUnion() ? left.types : [left]).some(
+      (t) =>
+        !(t.flags & (integer ? known | Number : known)) &&
+        !checker.isTypeAssignableTo(t, checker.getTypeAtLocation(child)),
+    );
+  };
+  const within = (child: ts.Node): boolean => incomplete(child) || !!ts.forEachChild(child, within);
+  // TypeScript gives !(t && 1) the type false if it takes the operand for 1.
+  const folded =
+    ts.isPrefixUnaryExpression(node) && checker.getTypeAtLocation(node).flags & ts.TypeFlags.BooleanLiteral;
+  if ((folded ? within(node) : incomplete(node)) && reliedOn(node, checker))
+    fail(
+      node,
+      'TypeScript leaves false values such as NaN out of the type of this value. Declare the variable or parameter that takes it as number or string, or write a condition with ? and :',
+    );
+}
+
+const generic = (type: ts.Type): boolean =>
+  type.isUnionOrIntersection() ? type.types.some(generic) : !!(type.flags & ts.TypeFlags.Instantiable);
+
 /**
  * Reject a cast in a comment or a type predicate that claims more than the solver checks, such as `n is 0 | 1`.
  * A package function could rely on it. The solver proves the claim that a value is not null or undefined.
  */
 export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
-  const { Number, String, BigInt, BooleanLiteral, Null, Undefined } = ts.TypeFlags;
+  const { Null, Undefined } = ts.TypeFlags;
   const unproved = 'The checker cannot prove that the value has this type';
-  const plain = (type: ts.Type) => {
-    const types = type.isUnion() ? type.types : [type];
-    const booleans = types.filter((t) => t.flags & BooleanLiteral);
-    return (
-      booleans.length !== 1 &&
-      types.every((t) => t.flags & (Number | String | BigInt | Null | Undefined) || booleans.includes(t))
-    );
-  };
   // `x is T` claims no more than that x is not null or undefined if x has the type T beside them.
   const same = (claimed: ts.Type, given: ts.Type | undefined) => {
     const members = (type: ts.Type | undefined) =>
@@ -130,15 +266,33 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
       const predicate = signature && checker.getTypePredicateOfSignature(signature);
       const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
       const given = parameter && checker.getTypeOfSymbolAtLocation(parameter, child);
-      if (predicate?.type && !plain(predicate.type) && !same(predicate.type, given))
+      // An unknown value stays unknown where a caller sees an object type, so nothing relies on that claim.
+      if (predicate?.type && !plain(predicate.type, given && anything(given)) && !same(predicate.type, given))
         fail(result!, unproved + '. Return a boolean instead');
     }
+    // `x++` gives a variable of type T a value that no T may be.
+    const changed =
+      ts.isPrefixUnaryExpression(child) || ts.isPostfixUnaryExpression(child)
+        ? /\+\+|--/.test(ts.tokenToString(child.operator)!) && child.operand
+        : ts.isBinaryExpression(child) &&
+          child.operatorToken.kind >= ts.SyntaxKind.FirstCompoundAssignment &&
+          child.operatorToken.kind <= ts.SyntaxKind.LastCompoundAssignment &&
+          child.left;
+    if (changed && generic(checker.getTypeAtLocation(changed)))
+      fail(
+        child,
+        'A variable whose type is a type parameter cannot be changed in place. Declare it as number or bigint',
+      );
     if (ts.isParenthesizedExpression(child) && ts.getJSDocTypeTag(child)) {
       const type = checker.getTypeAtLocation(child);
+      const given = checker.getTypeAtLocation(child.expression);
+      // TypeScript accepts any for every type, so then it knows nothing.
       const known =
         !(type.flags & ts.TypeFlags.Any) &&
-        checker.isTypeAssignableTo(checker.getTypeAtLocation(child.expression), type);
-      if (!known && !plain(type)) fail(child, unproved + '. Test the value instead, as in n === 0 || n === 1');
+        (given === type || !holdsAny(given, checker)) &&
+        checker.isTypeAssignableTo(given, type);
+      if (!known && !plain(type, anything(given)))
+        fail(child, unproved + '. Test the value instead, as in n === 0 || n === 1');
     }
     ts.forEachChild(child, visit);
   };
@@ -246,6 +400,7 @@ export function scalarSort(
   checker: ts.TypeChecker,
   policy: Policy,
 ): Sort {
+  if (anything(type)) return 'unknown';
   const parameterized = parameterizedSort(type, node, annotation, checker, policy);
   if (parameterized) return parameterized;
   const value = checker.getNonNullableType(type);
@@ -379,7 +534,7 @@ export function arraySort(
     if (sort) {
       if (isNullable(sort)) fail(element, nullableElements);
       if (plain !== 'local' || (sort !== 'string' && sort !== 'boolean'))
-        return arrayOf(sort as Exclude<Sort, 'object'>);
+        return arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>);
     }
     const missing = nil.null || nil.undefined;
     const value = missing ? scalarAnnotation(element)! : element;
@@ -425,6 +580,8 @@ export function collectionSort(
     try {
       base = primitive(checker.getNonNullableType(type), a);
     } catch {
+      if (anything(type))
+        fail(a, `Map and Set keys and values of type ${a.getText()} are unsupported. Declare a scalar type`);
       return fail(
         a,
         'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',

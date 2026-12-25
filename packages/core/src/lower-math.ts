@@ -8,7 +8,7 @@ import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
 import { integer } from './lower-strings.js';
 import { namedConstant } from './module-scope.js';
-import { binary as scalarBinary, common, numeric, opaque, parameterName, type Typed } from './scalar.js';
+import { binary as scalarBinary, common, numeric, opaque, parameterName, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // `Number.EPSILON` and other constants. Returns undefined for one without a meaning in this mode.
@@ -55,6 +55,7 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   if (node.questionDotToken || node.arguments.length !== 1 || ts.isSpreadElement(arg!))
     return fail(node, `Expected ${method}(x) with one argument`);
   const { sort, expr } = lowering.expression(arg!, scope, mode);
+  if (sort === 'unknown') fail(node, untested(`${method}(x)`));
   if (method === 'Number' ? sort !== 'bigint' : !numeric(sort)) {
     const { base } = sortParts(sort);
     const way = isNullable(sort)
@@ -117,11 +118,13 @@ export function mathCall(
     if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
     const values = node.arguments.map((arg) => lowering.expression(arg, scope, mode));
     const generic = values.some(({ sort }) => isGeneric(sortParts(sort).base));
-    if (!float64 && !generic) return;
+    const unknown = values.some(({ sort }) => sort === 'unknown');
+    if (!float64 && !generic && !unknown) return;
     // Both sides have one type parameter, or one is only null or undefined.
     if (generic) common(values[0]!.sort, values[1]!.sort, node, fail);
     const [left, right] = values.map((value, i) => {
       const arg = node.arguments[i]!;
+      if (unknown) return convert(value, 'unknown', arg);
       if (generic) return value.expr;
       const own = isNullable(value.sort) ? sortParts(value.sort) : undefined;
       if (own && !own.base) return value.expr;

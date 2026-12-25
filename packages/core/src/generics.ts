@@ -61,7 +61,7 @@ export function instantiateSort(sort: Param['sort'], types: TypeArguments): stri
     const element = instantiateSort(elementSort(sort), types);
     // Only a type parameter has null and undefined among the values of its elements.
     if (isNullable(element) && !isGeneric(sortParts(element).base)) throw new NullableElements();
-    return arrayOf(element as Exclude<Sort, 'object'>);
+    return arrayOf(element as Exclude<Sort, 'object' | 'unknown'>);
   }
   const { base, ...nil } = sortParts(sort as Sort);
   const given = isGeneric(base) && types[base];

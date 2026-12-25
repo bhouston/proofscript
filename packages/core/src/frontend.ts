@@ -31,7 +31,7 @@ import {
   mayDerive,
   overrides,
 } from './patches.js';
-import { common, opaque, parameterName as typeParameterName, scalar, numeric, type Typed } from './scalar.js';
+import { common, opaque, parameterName as typeParameterName, scalar, numeric, untested, type Typed } from './scalar.js';
 import type { Scope } from './loop-inference.js';
 import {
   assertion,
@@ -69,6 +69,7 @@ import { assign, variables } from './lower-locals.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
+import { known, typeTest } from './lower-unknown.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -95,6 +96,7 @@ import {
 import {
   arraySort,
   checkClaims,
+  knownSort,
   nilOf,
   numericDefaults,
   parameterSort,
@@ -111,6 +113,7 @@ import {
   isArray,
   isCollection,
   isGeneric,
+  isMixed,
   isNullable,
   nullable,
   sortParts,
@@ -199,9 +202,21 @@ function narrowTo(value: Typed, sort: Sort): Typed {
 
 /** The value of a name, a field or an element where TypeScript has excluded null or undefined. */
 function narrowed(lowering: Lowering, node: ts.Expression, value: Typed): Typed {
+  if (value.sort === 'unknown') return known(lowering, node, value);
   if (!isNullable(value.sort)) return value;
   const { base, ...nil } = sortParts(value.sort);
-  const type = nilOf(lowering.checker.getTypeAtLocation(node));
+  const found = lowering.checker.getTypeAtLocation(node);
+  // Only null or undefined is left, which has to be proved like any other claim.
+  if (base && !isGeneric(base) && !sortParts(knownSort(found) ?? base).base)
+    return {
+      sort: value.sort,
+      expr: convert(
+        known(lowering, node, { sort: 'unknown', expr: convert(value, 'unknown', node) }),
+        value.sort,
+        node,
+      ),
+    };
+  const type = nilOf(found);
   const admits = { null: nil.null && type.null, undefined: nil.undefined && type.undefined };
   return base ? narrowTo(value, nullable(base, admits)) : value;
 }
@@ -268,6 +283,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       return nothing(undefined, loc);
     if (ts.isNonNullExpression(node)) {
       const value = lowering.expression(node.expression, scope, mode);
+      if (value.sort === 'unknown') fail(node, untested('!'));
       return narrowTo(value, sortParts(value.sort).base ?? fail(node, 'Expected a value before !'));
     }
   }
@@ -277,8 +293,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const excluded = 'Nullish coalescing needs a left operand whose type excludes null and undefined';
     if (missing && !lowering.nullable) fail(node, excluded);
     const value = lowering.expression(node.left, scope, mode);
-    if (isNullable(value.sort) || isGeneric(value.sort))
-      return coalesce(node, value, lowering.expression(node.right, scope, mode));
+    if (isMixed(value.sort)) return coalesce(node, value, lowering.expression(node.right, scope, mode));
     // Under strict null checks a left operand of a non-nullable primitive
     // type is the value. The right operand never runs. A field that a package
     // function takes is never undefined, although its type can say so.
@@ -301,6 +316,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
         expr: node.operatorToken.getText()[0] === '!' ? present : { kind: 'unary', op: '!', operand: present, loc },
       };
   }
+  const tested = lowering.nullable ? typeTest(lowering, node, scope, mode) : undefined;
+  if (tested) return tested;
   const simple = scalar(
     node,
     loc,
@@ -446,6 +463,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
 }
 
 function refuseOpaque(node: ts.Expression, sort: Param['sort'] | undefined) {
+  if (sort === 'unknown') fail(node, untested('A property or method'));
   if (sort && !isArray(sort) && !isCollection(sort) && isGeneric(sortParts(sort).base))
     fail(
       node,
@@ -477,7 +495,7 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
 
 /** Whether a return without a value is one of the results that the type of the function admits. */
 const omits = ({ fn, nullable: allowed }: Lowering) =>
-  allowed && !fn.fields && !fn.arrayResult && sortParts(fn.sort).undefined;
+  allowed && !fn.fields && !fn.arrayResult && (fn.sort === 'unknown' || sortParts(fn.sort).undefined);
 
 function returnsNothing({ fn }: Lowering, loc: Location): Stmt {
   return { kind: 'return', loc, expr: convert(nothing(undefined, loc), fn.sort, undefined!) };
@@ -511,9 +529,11 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
       checker.getTypeAtLocation(part).flags & ts.TypeFlags.StringLike
     )
       return [...parts(part.left), ...parts(part.right)];
-    const { sort, expr } = lowering.expression(part, scope, executable);
+    // A message can name a value that TypeScript has ruled out, as in the last branch over a union.
+    const { sort, expr } = expression(lowering, part, scope, executable, {});
     // Its toString method can throw or do anything else.
     if (isGeneric(sortParts(sort).base)) fail(part, opaque('Conversion to string', sort));
+    if (sort === 'unknown') fail(part, untested('Conversion to string'));
     return [expr];
   };
   return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
@@ -1260,7 +1280,7 @@ export function lower(
             for (const { name: field, sort, refinement: numericType } of leaves(id + '[]', elements))
               params.push({
                 name: field,
-                sort: arrayOf(sort as Exclude<Sort, 'object'>),
+                sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>),
                 ...(numericType && { refinement: numericType + '[]' }),
               });
           } else if (library) {
@@ -1275,6 +1295,13 @@ export function lower(
               (annotated === 'float64' || annotated === 'float32') &&
               numericAnnotationName(type, checker) !== 'NormalizedFloat';
             const sort = integer ? 'number' : annotated;
+            if (sort === 'unknown' && (param.initializer || external))
+              fail(
+                param,
+                external
+                  ? 'A parameter of type unknown or any is unsupported in a function of a package'
+                  : 'A parameter of type unknown or any cannot have a default. Write x ?? value or compare it with undefined in the body',
+              );
             // A call would have to replace each undefined that the type parameter stands for.
             if (param.initializer && !isArray(sort) && !isCollection(sort) && isGeneric(sortParts(sort).base))
               fail(param, 'A parameter whose type is a type parameter cannot have a default');

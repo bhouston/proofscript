@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
-import { declared, primitive, scalarAnnotation } from './declared-sorts.js';
+import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sorts.js';
 import { errorChecks } from './error-budget.js';
 import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
 import {
@@ -260,7 +260,9 @@ function instantiation(
   const parameter = (sort: Param['sort']) =>
     isCollection(sort) ? undefined : isArray(sort) ? elementSort(sort) : sort;
   for (const type of node.typeArguments ?? [])
-    if (numericAnnotationName(scalarAnnotation(type), checker))
+    if (holdsAny(checker.getTypeFromTypeNode(type), checker))
+      fail(type, 'The type any cannot be a type argument, because TypeScript accepts every value for it');
+    else if (numericAnnotationName(scalarAnnotation(type), checker))
       fail(type, 'A numeric type cannot be a type argument. Annotate the result of the call instead');
     else declared('number', type, checker, policy);
   for (const [i, input] of inputs.entries()) {
@@ -281,6 +283,11 @@ function instantiation(
       given = value.sort;
     }
     if (given === 'object') fail(arg, 'An object cannot be an argument for a type parameter here');
+    if (given === 'unknown')
+      fail(
+        arg,
+        'A value of type unknown or any cannot be an argument for a type parameter. Test its type first, or declare the parameter of the function as unknown',
+      );
     // What the parameter admits beside T is not part of T.
     const parts = sortParts(given);
     const value = nullable(parts.base, {
@@ -367,7 +374,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const defaults = parameters.map((p) => p.initializer);
   const optional = inputs.map((input) => {
     const sort = target.fn.params.find((p) => p.name === input)?.sort;
-    return isNullable(sort) && sortParts(sort).undefined;
+    return sort === 'unknown' || (isNullable(sort) && sortParts(sort).undefined);
   });
   const given = node.arguments.length - offset - Number(generic);
   if (
