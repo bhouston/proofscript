@@ -25,11 +25,13 @@ pnpm rts check examples/failing/clamp.ts
 
 The second command reports `Postcondition failed` with a counterexample and exits with an error.
 
-`pnpm rts` runs the CLI from source but uses the built core package, so run `pnpm build` again after editing `packages/core`. Most tests import core from source. Run one file while you work:
+`pnpm rts` runs the CLI from source but uses the built core package, so run `pnpm build` again after editing `packages/core`. Most tests import core from source. While you work, run only the files that cover your change, by name:
 
 ```sh
-pnpm exec vitest run tests/diagnostic-hints.test.ts
+pnpm exec vitest run tests/diagnostic-hints.test.ts tests/syntax-gaps.test.ts --maxWorkers=2
 ```
+
+Two workers leave room for other work on the machine. Do not choose the files with `vitest related` or `--changed`. Nearly every test imports the whole verifier, so a change in core selects most of the suite. A change to a contract pack selects nothing, and neither option sees tests that use the built packages or start the CLI. CI runs the full suite on every pull request.
 
 ## Make a small first change
 
@@ -66,11 +68,13 @@ Run these checks first:
 pnpm tsc
 pnpm lint
 pnpm exec oxfmt --check .
-pnpm test --coverage
+pnpm test
 pnpm check:core
 ```
 
 Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
+
+Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts), and the [coverage workflow](.github/workflows/coverage.yml) does so every week. To run it on a branch, use `gh workflow run coverage.yml --ref <branch>`.
 
 Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/core/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite, `pnpm check:core` and `pnpm check:three`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
 
