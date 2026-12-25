@@ -439,6 +439,7 @@ function origins(file: ts.SourceFile) {
   /** Whether a method is that of an array, because this file only calls it and defines no member of that name. */
   const arrayMethod = (name: string) =>
     !quoted.has(name) &&
+    !uses.has('Proxy') &&
     uses
       .get(name)!
       .every(
@@ -506,22 +507,23 @@ function reachesPrototype(node: ts.Node, arrayMethod: (name: string) => boolean)
   if (compared(node)) return false;
   if (['__proto__', 'getPrototypeOf'].includes(node.text)) return true;
   if (node.text === 'constructor') {
-    // `new this.constructor()`, `a.constructor === b.constructor`, `a.constructor.name` and `A.prototype.constructor = A`
+    // `new this.constructor()`, `a.constructor === b.constructor` and `a.constructor.name`
     const use = parent.parent;
     return !(
       ts.isPropertyAccessExpression(parent) &&
       (/^new this\.constructor\b/.test(use.getText()) ||
         compared(parent) ||
-        (ts.isPropertyAccessExpression(use) && use.name.text === 'name') ||
-        (ts.isBinaryExpression(use) && use.left === parent && /^\w+\.prototype$/.test(parent.expression.getText())))
+        (ts.isPropertyAccessExpression(use) && use.name.text === 'name'))
     );
   }
   if (node.text === 'prototype') return /^super\b/.test(parent.getText());
   if (!ts.isIdentifier(node) || !/^[A-Z][a-z]/.test(node.text) || !intrinsics.has(node.text)) return false;
-  // `xs.filter(Boolean)` calls the built-in, if the method is that of an array.
+  // `xs.filter(Boolean)` calls the built-in, if the method is that of an array. Nothing else receives it.
   const callback =
     ts.isCallExpression(parent) &&
-    parent.expression !== node &&
+    parent.arguments.length === 1 &&
+    parent.arguments[0] === node &&
+    ['Boolean', 'Number', 'String'].includes(node.text) &&
     ts.isPropertyAccessExpression(parent.expression) &&
     ['map', 'filter'].includes(parent.expression.name.text) &&
     arrayMethod(parent.expression.name.text);
