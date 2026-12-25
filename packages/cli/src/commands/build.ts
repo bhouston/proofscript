@@ -1,14 +1,17 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
 import { projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
 import { compile } from '@rattlescript/core';
 
 export const command = defineCommand({
   command: 'build [files..]',
-  describe: 'Verify RattleScript modules and emit JavaScript and TypeScript declarations',
+  describe: 'Verify modules and emit JavaScript and TypeScript declarations',
   builder: (parser) =>
-    sourceOptions(parser, '.rts files. Without files, build those of the nearest tsconfig.json').options({
+    sourceOptions(
+      parser,
+      '.rts files, or also .ts and .js files with --checked-exports. Without files, build the .rts files of the nearest tsconfig.json',
+    ).options({
       'checked-exports': { type: 'boolean', describe: 'Generate runtime checks for exported functions' },
       outDir: { type: 'string', requiresArg: true, default: 'build', describe: 'Write .js and .d.ts files here' },
     } as const),
@@ -19,10 +22,21 @@ export const command = defineCommand({
     const { files, compilerOptions, skipped } = projectOf(args, '.rts');
     const report = await compile(files, { ...options, compilerOptions, checkedExports });
     if (report.outputs.length) {
-      mkdirSync(outDir, { recursive: true });
+      // Compare the files and not their paths, which can differ in case or go through a link.
+      const id = (path: string) => {
+        const file = statSync(path, { throwIfNoEntry: false });
+        return file && `${file.dev}:${file.ino}`;
+      };
+      const sources = new Set(report.outputs.map(({ source }) => id(source)));
+      const replaced = report.outputs.find(({ name }) => {
+        const existing = id(join(outDir, name + '.js'));
+        return existing && sources.has(existing);
+      });
+      if (replaced) throw new Error(`${replaced.name}.js would replace a source file. Choose another --outDir`);
       for (const output of report.outputs) {
         for (const scan of output.arrayScans ?? []) console.log('Checked export scans ' + scan);
         const base = join(outDir, output.name);
+        mkdirSync(dirname(base), { recursive: true });
         writeFileSync(base + '.js', output.javascript);
         writeFileSync(base + '.d.ts', output.declarations);
         console.log(`Wrote ${base}.js and ${base}.d.ts`);

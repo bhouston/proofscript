@@ -1,3 +1,5 @@
+import { dirname, join, relative } from 'node:path';
+import { sourceProgram } from './class-types.js';
 import { contractDocs, Inexpressible, type ContractSource } from './contract-docs.js';
 import { isLemma, isNative, proofOnly } from './syntax.js';
 import ts from 'typescript';
@@ -225,4 +227,41 @@ export function emit(
     if (error) throw new Error(ts.flattenDiagnosticMessageText(error.messageText, '\n'));
   }
   return { javascript: js.outputText, declarations: dts.outputText };
+}
+
+/**
+ * Compile .ts and .js modules as they were written, with their contracts still in comments. The names keep the
+ * folders below the one that contains every module, so that relative imports between the outputs work.
+ */
+export function emitSources(paths: string[], options: ts.CompilerOptions, host: ts.CompilerHost) {
+  let root = dirname(paths[0]!);
+  while (paths.some((path) => relative(root, path).startsWith('..'))) root = dirname(root);
+  const program = sourceProgram(
+    paths,
+    {
+      ...options,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      newLine: ts.NewLineKind.LineFeed,
+      rewriteRelativeImportExtensions: true,
+      declaration: true,
+      noEmit: false,
+      // Nothing is written there. TypeScript does not compile a .js file in place.
+      rootDir: root,
+      outDir: join(root, 'checked'),
+    },
+    host,
+  );
+  return paths.map((path) => {
+    const output = {
+      source: path,
+      name: relative(root, path).replaceAll('\\', '/').slice(0, -3),
+      javascript: '',
+      declarations: '',
+    };
+    const { diagnostics } = program.emit(program.getSourceFile(path), (name, text) => {
+      output[name.endsWith('.d.ts') ? 'declarations' : 'javascript'] = text;
+    });
+    return { output, diagnostics };
+  });
 }
