@@ -1,6 +1,8 @@
 import type { Arith, Bool, Context, FP, Seq, SMTArray } from 'z3-solver';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
+import { admitted } from './generics.js';
+import { elementSort, isGeneric, sortParts } from './ir.js';
 import type { ArraySort, Sort } from './ir.js';
 import { bool, minusZero, safe, type Term } from './terms.js';
 
@@ -53,6 +55,17 @@ export function view(ctx: Context, { z: length, elem, values, signs }: Cells): A
   if (elem === 'string[]')
     return { length, sort: 'string', read: (index) => ({ sort: 'string', z: values.select(index) as Seq }) };
   if (elem === 'boolean[]') return { length, sort: 'boolean', read: (index) => bool(values.select(index) as Bool) };
+  const sort = elementSort(elem);
+  if (isGeneric(sortParts(sort).base))
+    return {
+      length,
+      sort,
+      read: (index) => {
+        const raw = values.select(index) as Arith;
+        // Zero is a value that every type parameter can have.
+        return { sort: 'generic', type: sort, z: ctx.If(admitted(sort, raw), raw, ctx.Int.val(0)) };
+      },
+    };
   return {
     length,
     sort: elem === 'bigint[]' ? 'bigint' : 'number',

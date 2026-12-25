@@ -285,14 +285,17 @@ test.each([
     'Expected bigint, number, boolean or string, found Other',
   ],
   [
-    'function f<T extends bigint>(step:Step<T>, n:bigint, context:T):bigint{return n;}',
+    'function f<T extends bigint>(step:GrowingStep<T>, n:bigint, context:T):bigint{return n;}',
     'Expected a generic step with one opaque context',
   ],
   [
-    'function f<T>(step:Step<T>, n:bigint, context:bigint):bigint{return n;}',
+    'function f<T>(step:GrowingStep<T>, n:bigint, context:bigint):bigint{return n;}',
     'Expected a generic step with one opaque context',
   ],
-  ['function f<T>(x:T):T{return x;}', 'Expected a generic step with one opaque context'],
+  [
+    'function f<T>(x:T):boolean{return !x;}',
+    expect.stringContaining('! is unsupported on a value of the type parameter T'),
+  ],
   [
     'function f<T>(step:GrowingStep<T>,x:bigint,c:T):bigint{return step(x,x);}',
     'Forward the unchanged callback context',

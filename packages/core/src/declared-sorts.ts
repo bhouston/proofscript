@@ -1,6 +1,6 @@
 import ts from 'typescript';
-import { nullable, sortParts } from './ir.js';
-import type { ArraySort, CollectionSort, Param, Sort } from './ir.js';
+import { isNullable, nullable, sortParts } from './ir.js';
+import type { ArraySort, CollectionSort, Generic, Param, Scalar, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { numericSort } from './numeric-refinement.js';
@@ -15,8 +15,16 @@ const written = (node: ts.Node) =>
 
 /** Which of null and undefined a type admits. A type that says nothing admits both. */
 export function nilOf(type: ts.Type) {
-  const has = (flags: ts.TypeFlags) =>
-    (type.isUnion() ? type.types : [type]).some((t) => t.flags & (flags | ts.TypeFlags.Any | ts.TypeFlags.Unknown));
+  const admits = (t: ts.Type, flags: ts.TypeFlags): boolean => {
+    if (t.isUnion()) return t.types.some((part) => admits(part, flags));
+    if (t.isIntersection()) return t.types.every((part) => admits(part, flags));
+    if (t.flags & ts.TypeFlags.InstantiableNonPrimitive) {
+      const constraint = t.getConstraint();
+      return !constraint || constraint === t || admits(constraint, flags);
+    }
+    return !!(t.flags & (flags | ts.TypeFlags.Any | ts.TypeFlags.Unknown));
+  };
+  const has = (flags: ts.TypeFlags) => admits(type, flags);
   // A value of type void is undefined, and TypeScript accepts undefined for one.
   return { null: has(ts.TypeFlags.Null), undefined: has(ts.TypeFlags.Undefined | ts.TypeFlags.Void) };
 }
@@ -99,13 +107,26 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
       types.every((t) => t.flags & (Number | String | BigInt | Null | Undefined) || booleans.includes(t))
     );
   };
+  // `x is T` claims no more than that x is not null or undefined if x has the type T beside them.
+  const same = (claimed: ts.Type, given: ts.Type | undefined) => {
+    const members = (type: ts.Type | undefined) =>
+      (type?.isUnion() ? type.types : [type]).filter((t) => t && !(t.flags & (Null | Undefined)));
+    const [own, ...others] = members(claimed);
+    const values = members(given);
+    return (
+      !others.length && !!(own && own.flags & ts.TypeFlags.TypeParameter) && values.length === 1 && values[0] === own
+    );
+  };
   const visit = (child: ts.Node) => {
     if (ts.isFunctionLike(child)) {
       // TypeScript infers a predicate only from a body that proves it.
       const result = child.type ?? ts.getJSDocReturnType(child) ?? ts.getJSDocType(child);
       const signature = result && checker.getSignatureFromDeclaration(child);
-      const claimed = signature && checker.getTypePredicateOfSignature(signature)?.type;
-      if (claimed && !plain(claimed)) fail(result, unproved + '. Return a boolean instead');
+      const predicate = signature && checker.getTypePredicateOfSignature(signature);
+      const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
+      const given = parameter && checker.getTypeOfSymbolAtLocation(parameter, child);
+      if (predicate?.type && !plain(predicate.type) && !same(predicate.type, given))
+        fail(result!, unproved + '. Return a boolean instead');
     }
     if (ts.isParenthesizedExpression(child) && ts.getJSDocTypeTag(child)) {
       const type = checker.getTypeAtLocation(child);
@@ -145,7 +166,69 @@ export function scalarAnnotation(type: ts.TypeNode | undefined): ts.TypeNode | u
   return values.length === 1 ? scalarAnnotation(values[0]) : type;
 }
 
-/** The sort of a scalar type that can also admit null or undefined. */
+/** Whether some number can have a type, such as one with a brand, or an object type without a required property. */
+function admitsNumber(type: ts.Type, checker: ts.TypeChecker): boolean {
+  if (type.isUnion() || type.isIntersection()) return type.types.some((t) => admitsNumber(t, checker));
+  return (
+    !!(type.flags & ts.TypeFlags.NumberLike) ||
+    checker.isTypeAssignableTo(checker.getNumberType(), type) ||
+    (!!(type.flags & ts.TypeFlags.Object) &&
+      !type.getCallSignatures().length &&
+      !type.getConstructSignatures().length &&
+      type.getProperties().every((p) => p.flags & ts.SymbolFlags.Optional))
+  );
+}
+
+/**
+ * The sort of a type parameter with the null or undefined beside it. A constraint that is one scalar type stands for the
+ * parameter. Otherwise the value is opaque, and the sort says which values the constraint leaves out.
+ */
+function parameterizedSort(
+  type: ts.Type,
+  node: ts.Node,
+  annotation: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Sort | undefined {
+  const members = type.isUnion() ? type.types : [type];
+  const parameter = members.find((t) => t.flags & ts.TypeFlags.TypeParameter);
+  if (!parameter) return;
+  const beside = members.filter((t) => t !== parameter);
+  const absent = ts.TypeFlags.Undefined | ts.TypeFlags.Void;
+  if (beside.some((t) => !(t.flags & (ts.TypeFlags.Null | absent))))
+    fail(
+      written(node),
+      `A type parameter can only be joined with null or undefined, found ${checker.typeToString(type)}. Give each type a parameter of its own`,
+    );
+  // A numeric annotation in the constraint would be lost.
+  if (annotation) declared('number', scalarAnnotation(annotation), checker, policy);
+  const nil = {
+    null: beside.some((t) => t.flags & ts.TypeFlags.Null),
+    undefined: beside.some((t) => t.flags & absent),
+  };
+  const constraint = parameter.getConstraint();
+  const own = constraint ? nilOf(constraint) : { null: true, undefined: true };
+  const value = constraint && checker.getNonNullableType(constraint);
+  const scalars = (value?.isUnion() ? value.types : [value]).map((t) =>
+    [ts.TypeFlags.BigIntLike, ts.TypeFlags.NumberLike, ts.TypeFlags.BooleanLike, ts.TypeFlags.StringLike].find(
+      (flags) => t && t.flags & flags,
+    ),
+  );
+  if (value && scalars[0] && scalars.every((flags) => flags === scalars[0]))
+    return nullable(declared(primitive(value, node), scalarAnnotation(annotation), checker, policy), {
+      null: nil.null || own.null,
+      undefined: nil.undefined || own.undefined,
+    });
+  const without = [
+    !own.null && 'null',
+    !own.undefined && 'undefined',
+    constraint && !admitsNumber(constraint, checker) && 'number',
+  ].filter(Boolean);
+  const name = parameter.symbol.name + (without.length ? ' without ' + without.join(', ') : '');
+  return nullable(`<${name}>`, nil);
+}
+
+/** The sort of a scalar type or a type parameter that can also admit null or undefined. */
 export function scalarSort(
   type: ts.Type,
   node: ts.Node,
@@ -153,6 +236,8 @@ export function scalarSort(
   checker: ts.TypeChecker,
   policy: Policy,
 ): Sort {
+  const parameterized = parameterizedSort(type, node, annotation, checker, policy);
+  if (parameterized) return parameterized;
   const value = checker.getNonNullableType(type);
   if (value === type) return declared(primitive(type, node), annotation, checker, policy);
   const nil = nilOf(type);
@@ -209,6 +294,10 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
         if (generatedType(binding))
           fail(node, 'The module does not export this type. Import numeric types from @rattlescript/core');
         if (ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
+        if (ts.isTypeParameterDeclaration(binding)) {
+          const constraint = ts.getEffectiveConstraintOfTypeParameter(binding);
+          if (constraint) checkNested(constraint);
+        }
         if (!ts.isTypeAliasDeclaration(binding)) continue;
         // A numeric type that another module passes on, as in `m.int`.
         if (
@@ -276,6 +365,11 @@ export function arraySort(
   if (element) {
     refuseNil(element, checker, 'Array elements');
     if (element.kind === ts.SyntaxKind.BigIntKeyword) return 'bigint[]';
+    const sort = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
+    if (sort) {
+      if (isNullable(sort)) fail(element, 'Array elements cannot be null or undefined');
+      if (plain !== 'local' || (sort !== 'string' && sort !== 'boolean')) return `${sort as Scalar | Generic}[]`;
+    }
     if (plain !== 'local' && element.kind === ts.SyntaxKind.StringKeyword) return 'string[]';
     if (plain !== 'local' && element.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean[]';
     if (element.kind === ts.SyntaxKind.NumberKeyword || annotationSort(element, checker)) {
@@ -314,7 +408,7 @@ export function collectionSort(
         'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',
       );
     }
-    return declared(base, a, checker, policy);
+    return declared(base, a, checker, policy) as Scalar;
   });
   return { sort: map ? `Map<${key!},${value!}>` : `Set<${key!}>`, readonly: text.startsWith('Readonly') };
 }
