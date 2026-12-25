@@ -5,7 +5,7 @@ import type { CheckedFunction } from './module-scope.js';
 import { fail } from './unsupported.js';
 
 export const unsupportedMethod = (method: string) =>
-  `Unsupported array method ${method}. Expected every, some, findIndex, includes, indexOf, map, filter, slice or reduce`;
+  `Unsupported array method ${method}. Expected every, some, find, findIndex, includes, indexOf, map, filter, slice or reduce`;
 
 /** The element type of a parameter written without `readonly`, such as number[]. */
 function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -17,6 +17,7 @@ function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
 const reads = new Set([
   'every',
   'some',
+  'find',
   'findIndex',
   'map',
   'filter',
@@ -25,7 +26,6 @@ const reads = new Set([
   'indexOf',
   'slice',
   'entries',
-  'find',
   'reduceRight',
 ]);
 const writes = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);

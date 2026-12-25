@@ -170,7 +170,7 @@ A comment that the checker cannot use is an error, for example before another st
 
 ## Check array callbacks
 
-JSDoc contracts and function bodies can use `every`, `some`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants with the imported `invariant(...)` helper at the start of a block-bodied reducer. Declare an array result with `@returns {readonly int[]}`. For example:
+JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants with the imported `invariant(...)` helper at the start of a block-bodied reducer. Declare an array result with `@returns {readonly int[]}`. For example:
 
 ```js
 /**

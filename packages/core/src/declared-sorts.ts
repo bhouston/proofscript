@@ -107,24 +107,27 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
       types.every((t) => t.flags & (Number | String | BigInt | Null | Undefined) || booleans.includes(t))
     );
   };
-  // TypeScript infers a predicate only from a body that proves it.
-  const result = node.type ?? ts.getJSDocReturnType(node) ?? ts.getJSDocType(node);
-  const signature = result && checker.getSignatureFromDeclaration(node);
-  const predicate = signature && checker.getTypePredicateOfSignature(signature);
-  const claimed = predicate?.type;
   // `x is T` claims no more than that x is not null or undefined if x has the type T beside them.
-  const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
-  const members = (type: ts.Type) =>
-    (type.isUnion() ? type.types : [type]).filter((t) => !(t.flags & (Null | Undefined)));
-  const same = () => {
-    const [own, other, ...rest] = members(claimed!);
-    const given = parameter ? members(checker.getTypeOfSymbolAtLocation(parameter, node)) : [];
+  const same = (claimed: ts.Type, given: ts.Type | undefined) => {
+    const members = (type: ts.Type | undefined) =>
+      (type?.isUnion() ? type.types : [type]).filter((t) => t && !(t.flags & (Null | Undefined)));
+    const [own, ...others] = members(claimed);
+    const values = members(given);
     return (
-      !other && !rest.length && own && own.flags & ts.TypeFlags.TypeParameter && given.length === 1 && given[0] === own
+      !others.length && !!(own && own.flags & ts.TypeFlags.TypeParameter) && values.length === 1 && values[0] === own
     );
   };
-  if (claimed && !plain(claimed) && !same()) fail(result!, unproved + '. Return a boolean instead');
   const visit = (child: ts.Node) => {
+    if (ts.isFunctionLike(child)) {
+      // TypeScript infers a predicate only from a body that proves it.
+      const result = child.type ?? ts.getJSDocReturnType(child) ?? ts.getJSDocType(child);
+      const signature = result && checker.getSignatureFromDeclaration(child);
+      const predicate = signature && checker.getTypePredicateOfSignature(signature);
+      const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
+      const given = parameter && checker.getTypeOfSymbolAtLocation(parameter, child);
+      if (predicate?.type && !plain(predicate.type) && !same(predicate.type, given))
+        fail(result!, unproved + '. Return a boolean instead');
+    }
     if (ts.isParenthesizedExpression(child) && ts.getJSDocTypeTag(child)) {
       const type = checker.getTypeAtLocation(child);
       const known =
