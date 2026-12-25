@@ -416,9 +416,24 @@ export function unitBounds(ctx: Context, op: 'min' | 'max' | 'select', terms: Fl
 // A guard and its negation can share a costly square root. Treat every
 // non-propositional predicate as an independent Boolean. Unsat of this
 // relaxation proves unsat of the original, but a model proves nothing.
-export async function booleanContradiction(formula: Bool, timeoutMs?: number) {
+// Two branches with equal results show it only arm by arm, so split on the
+// tests inside the arithmetic. The first arm with a model ends the search.
+export async function booleanContradiction(formula: Bool, timeoutMs?: number, splits = 16): Promise<boolean> {
   const ctx = formula.ctx;
   const cache = new Map<number, Bool>();
+  // A substitution can change the ids by which `arithmetic` orders two factors, so equal products need one name.
+  const names = new Map<number | string, number>();
+  function name(t: Expr): number {
+    let known = names.get(t.id());
+    if (known === undefined) {
+      const args = ctx.isApp(t) ? t.children().map(name) : [];
+      if (args.length && t.decl().kind() === Op.Z3_OP_FPA_MUL) args.sort((a, b) => a - b);
+      const shape = args.length ? [t.decl().id(), ...args].join() : 't' + t.id();
+      known = names.get(shape) ?? t.id();
+      names.set(shape, known).set(t.id(), known);
+    }
+    return known;
+  }
   function relax(t: Expr): Bool {
     const previous = cache.get(t.id());
     if (previous) return previous;
@@ -446,22 +461,56 @@ export async function booleanContradiction(formula: Bool, timeoutMs?: number) {
         result =
           (op === Op.Z3_OP_LE || op === Op.Z3_OP_GE) && ctx.isIntVal(t.arg(1)) && ctx.isConst(t.arg(0))
             ? (t as Bool)
-            : ctx.Bool.const('atom' + t.id());
+            : op === Op.Z3_OP_EQ && name(t.arg(0)) === name(t.arg(1))
+              ? ctx.Bool.val(true)
+              : ctx.Bool.const('atom' + name(t));
     }
     cache.set(t.id(), result);
     return result;
   }
-  const test = relax(await ctx.simplify(formula));
+  const simple = (await ctx.simplify(formula)) as Bool;
+  const test = relax(simple);
   if (ctx.isFalse(test)) return true;
   if (ctx.isTrue(test)) return false;
   const solver = new ctx.Solver();
   try {
     limitSolver(solver, resourceLimits.boolean, timeoutMs);
     solver.add(test);
-    return (await solver.check()) === 'unsat';
+    if ((await solver.check()) === 'unsat') return true;
   } finally {
     solver.release();
   }
+  const choice = splits && innerTest(simple);
+  if (!choice) return false;
+  for (const value of [true, false])
+    if (
+      !(await booleanContradiction(
+        ctx.substitute(simple, [choice, ctx.Bool.val(value)]) as Bool,
+        timeoutMs,
+        splits - 1,
+      ))
+    )
+      return false;
+  return true;
+}
+
+// A comparison that chooses between two numbers and does not itself depend on such a choice.
+function innerTest(formula: Expr): Bool | undefined {
+  const { ctx } = formula;
+  const seen = new Set<number>();
+  function find(t: Expr): Bool | undefined {
+    if (seen.has(t.id()) || !ctx.isApp(t)) return;
+    seen.add(t.id());
+    for (const child of t.children()) {
+      const found = find(child);
+      if (found) return found;
+    }
+    if (t.decl().kind() !== Op.Z3_OP_ITE || ctx.isBool(t)) return;
+    let test = t.arg(0);
+    while ([Op.Z3_OP_NOT, Op.Z3_OP_AND, Op.Z3_OP_OR].includes((test as Bool).decl().kind())) test = test.arg(0);
+    return test as Bool;
+  }
+  return find(formula);
 }
 
 // Arithmetic here describes the contract, independently of the rounded

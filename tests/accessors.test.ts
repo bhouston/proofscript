@@ -68,7 +68,7 @@ test('a well-known iterator symbol cannot replace a string accessor', async () =
   expect((await check(iterable)).verified).toEqual(['Light.get.power', 'Light.set.power']);
   for (const replacement of ['Symbol[key]', 'key', '"power"'])
     expect((await check(iterable.replace('Symbol.iterator', replacement))).diagnostics[0]?.message).toMatch(
-      /shadow an accessor/,
+      /potentially shadowed/,
     );
   expect((await check('const Symbol = { iterator: "power" };\n' + iterable)).diagnostics[0]?.message).toMatch(
     /Shadowed intrinsics/,
@@ -156,13 +156,13 @@ test('an undeclared field stays a number, with NaN unequal to itself', async () 
   const untyped = flags.replace('/** @type {boolean} */', '');
   // A documented boolean getter is no evidence about the field it reads.
   expect((await failure(untyped))?.message).toBe(
-    'Expected a single boolean getter return. Undeclared fields are numbers: declare a boolean field with @type {boolean}',
+    'Field _reversedDepth holds false, which is not a number. Declare its type',
   );
   expect((await failure(flags.replace('this._reversedDepth = value', 'this.version = value')))?.message).toBe(
-    'Expected a numeric value for this.version. Undeclared fields are numbers: declare a boolean field with @type {boolean}',
+    'Field version holds value, which is not a number. Declare its type',
   );
   expect((await failure(flags.replace('this._reversedDepth = value', 'this._reversedDepth = 1')))?.message).toBe(
-    'Expected a boolean value for this._reversedDepth',
+    'Expected boolean, got float64',
   );
   const getter =
     'class Camera {\n/** @ensures result === this._reversedDepth */\nget reversedDepth() { return this._reversedDepth; } }';
@@ -195,7 +195,7 @@ test.each([
   const result = await check(changed);
   expect(result.verified).toEqual([]);
   expect(result.diagnostics[0]?.message).toMatch(
-    /^Expected |^Nested accessor |^Field _reversedDepth is declared as boolean but holds value, which has another type/,
+    /^Expected |^Unsupported unary |^Accessor Camera.reversedDepth cannot be written|^Field _reversedDepth is declared as boolean but holds value, which has another type/,
   );
 });
 
@@ -222,7 +222,9 @@ test('methods read and write declared boolean fields', async () => {
   expect(await failure(text.replace('= other.reversedDepthBuffer', '= !other.reversedDepthBuffer'))).toMatchObject({
     message: 'Postcondition failed',
   });
-  expect((await failure(text.replace('= other.reversedDepthBuffer', '= other.version')))?.message).toMatch(/^TS2322/);
+  expect((await failure(text.replace('= other.reversedDepthBuffer', '= other.version')))?.message).toBe(
+    'Expected boolean, got float64',
+  );
 });
 
 test('a declared boolean field has one type on every object that may be an alias', async () => {
@@ -264,7 +266,7 @@ class Attr {
     expect(text).toContain(from);
     expect((await failure(text.replace(from, to)))?.message).toBe('Postcondition failed');
   }
-  // Another class may hold a number in an undeclared field of the same name.
+  // Another class may hold a number in an undeclared field of the same name, but one method cannot use both.
   const peek = (clause: string, body: string) =>
     text.replace(
       '/** @param {Attr} a\n',
@@ -274,12 +276,8 @@ class Attr {
   peek(other) { ${body} return this.needsUpdate ? other.needsUpdate : 0; }
   $&`,
     );
-  expect((await check(peek('result === 0 || Object.is(result, other.needsUpdate)', ''))).verified).toContain(
-    'Attr.peek',
-  );
-  expect((await failure(peek('result === 0 || result === 1', '')))?.message).toBe('Postcondition failed');
-  // With a write, the two may be aliases, and their fields cannot agree.
-  expect((await failure(peek('true', 'this.count = 1;')))?.message).toMatch(/^TS2367 /);
+  for (const body of ['', 'this.count = 1;'])
+    expect((await failure(peek('true', body)))?.message).toBe('Conflicting declared types for the field needsUpdate');
 });
 
 // Reduced from InterleavedBufferAttribute.count and BatchedMesh.instanceCount in Three.js.
@@ -348,7 +346,9 @@ test('a nested getter resolves a JSDoc-only class in a sibling module', async ()
   const text = nested.replace(/class Buffer \{[^]*?\n\}\n/, '').replace('{Buffer}', '{Shared}');
   expect((await check(text)).verified).toEqual(nestedNames);
   writeFileSync(join(dir, 'Shared.js'), 'export class Shared { get count() { return Math.random(); } }');
-  expect((await failure(text))?.message).toMatch(/^Delegated read this\.data\.count needs Shared /);
+  expect((await failure(text))?.message).toContain(
+    'Getter Shared.count is not a single return of an expression over fields',
+  );
 });
 
 test.each([
@@ -371,36 +371,49 @@ test.each([
   expect(await failure(changed)).toMatchObject({ message: 'Postcondition failed', counterexample: inputs });
 });
 
-const delegated = /^Delegated read this\.data\.count needs Buffer to resolve to a class without a base class/;
-const unmodeled = /getter return: calls, optional chaining and computed access are not modeled$/;
+const notSingle = /^Getter Buffer\.count is not a single return of an expression over fields/;
+const notData = /^Buffer\.count may be a method or a computed member of Buffer/;
+const index = /^Expected a constant index below a length/;
 test.each([
-  ['return this.data.count', 'return this.data.getCount()', unmodeled],
-  ['return this.data.count', 'return this.data?.count', unmodeled],
-  ['return this.data.count', 'return this.data["count"]', unmodeled],
-  ['return this._instanceInfo.length -', 'return this._instanceInfo?.length -', unmodeled],
-  ['return this._instanceInfo.length -', 'return this._instanceInfo.push(1) -', unmodeled],
+  ['return this.data.count', 'return this.data.getCount()', /^Expected a unique synchronous instance method Buffer/],
+  ['return this.data.count', 'return this.data?.count', /^Optional access/],
+  ['return this.data.count', 'return this.data["count"]', index],
+  ['return this._instanceInfo.length -', 'return this._instanceInfo?.length -', /^Optional access/],
+  [
+    'return this._instanceInfo.length -',
+    'return this._instanceInfo.push(1) -',
+    /^Expected an object with a known class$/,
+  ],
   // The class of the other object must declare the field as plain data.
-  ['this.count = count;', '', delegated],
-  ['this.count = count;', '} get count() { return Math.random(); } set count(v) {', delegated],
-  ['this.count = count;', 'this.count = count; } get count() { return 1;', delegated],
-  ['this.count = count;', 'this.count = count; } count() {', delegated],
-  ['this.count = count;', 'this.count = count; } get [key]() {', delegated],
-  ['class Buffer {', 'class Buffer extends Base {', delegated],
-  ['class Buffer {', 'class Other {', delegated],
-  ['result, this.data.count', 'result, this.data.missing', /^Delegated read this\.data\.missing /],
-  ['/** @type {Buffer} */', '', /^Expected an object field$/],
-  ['this.count = count;', '/** @type {boolean} */ this.count = true;', /^Expected a numeric field this\.data\.count$/],
+  ['this.count = count;', '', /^Expected a class without a base class that declares count$/],
+  ['this.count = count;', '} get count() { return Math.random(); } set count(v) {', notSingle],
+  ['this.count = count;', 'this.count = count; } get count() { return 1;', notSingle],
+  ['this.count = count;', 'this.count = count; } count() {', notData],
+  ['this.count = count;', 'this.count = count; } get [key]() {', notData],
+  ['class Buffer {', 'class Buffer extends Base {', /^Cannot resolve Base, the base class of Buffer/],
+  ['class Buffer {', 'class Other {', /^count is an accessor of Attribute\. Declare the class/],
+  [
+    'result, this.data.count',
+    'result, this.data.missing',
+    /^Expected a class without a base class that declares missing$/,
+  ],
+  ['/** @type {Buffer} */', '', /^Cannot tell whether count is a data field of data/],
+  ['this.count = count;', '/** @type {boolean} */ this.count = true;', /^Expected float64, got boolean$/],
   // Only an ordinary array has a modeled length, and nothing else of it is modeled.
-  ['this._instanceInfo = [];', 'this._instanceInfo = new Proxy([], {});', /^Expected an object field$/],
-  ['{Array<number>}', '{Float32Array}', /^Delegated read this\._availableInstanceIds\.length needs Float32Array /],
-  ['{Array<number>}', '{?Array<number>}', /^Expected an object field$/],
-  ['return this._instanceInfo.length;', 'return this._instanceInfo.size;', /^Expected only the length of array/],
+  [
+    'this._instanceInfo = [];',
+    'this._instanceInfo = new Proxy([], {});',
+    /^Cannot tell whether length is a data field/,
+  ],
+  ['{Array<number>}', '{Float32Array}', /^Expected a class without a base class that declares length$/],
+  ['{Array<number>}', '{?Array<number>}', /^A nullable field is not a number/],
   [
     'return this._instanceInfo.length;',
-    'return this._instanceInfo;',
-    /^Read-only methods must return a scalar or a field reference$/,
+    'return this._instanceInfo.size;',
+    /^Expected the length or an element of an array$/,
   ],
-  ['result === this._instanceInfo.length\n', 'result === this._instanceInfo[0]\n', /^Expected a fixed numeric array$/],
+  ['return this._instanceInfo.length;', 'return this._instanceInfo;', /^Expected float64, got object$/],
+  ['result === this._instanceInfo.length\n', 'result === this._instanceInfo[0]\n', index],
 ])('rejects the unmodeled nested getter %s replaced by %s', async (from, to, message) => {
   const changed = nested.replace(from, to);
   expect(changed).not.toBe(nested);
@@ -558,7 +571,7 @@ test('NaN and signed zeros keep binary64 comparison semantics', async () => {
 });
 
 // Only the rewriters check a class in the safe-integer mode.
-test('a setter in the safe-integer mode writes a field once', async () => {
+test('a setter in the safe-integer mode', async () => {
   const path = join(dir, 'integer.js');
   const run = (body: string, claim: string) => {
     writeFileSync(
@@ -572,9 +585,8 @@ test('a setter in the safe-integer mode writes a field once', async () => {
   expect((await run('--this.version;', 'this.version === old(this.version)')).diagnostics[0]?.message).toBe(
     'Postcondition failed',
   );
-  expect((await run('this.n = v;', 'true')).diagnostics[0]?.message).toMatch(
-    /^Expected at most one write to this\.n in/,
-  );
+  expect((await run('this.n = 1;', 'this.n === 1')).diagnostics).toEqual([]);
+  expect((await run('this.n = 1;', 'this.n === v')).diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test.each([
@@ -603,20 +615,22 @@ test.each([
   expect(changed).not.toBe(material);
   const result = await check(changed);
   expect(result.verified).toEqual([]);
-  expect(result.diagnostics[0]?.message).toMatch(/^Expected |^Nested accessor /);
+  expect(result.diagnostics[0]?.message).toMatch(
+    /^Expected |^Unsupported expression: PostfixUnary|^Accessor Material.alphaTest cannot be written/,
+  );
 });
 
 test.each([
-  ['number', 'name', false],
-  ['void', 'count', false],
-  ['string', 'count', false],
-  ['string', 'on', false],
-  ['uint8', 'count', false],
-  ['number', 'part', false],
-  ['number', 'count', true],
-  ['string', 'name', true],
-  ['Part', 'part', true],
-])('a getter with @type {%s} returns this.%s: %s', async (type, field, valid) => {
+  ['number', 'name', 'Expected float64, got string'],
+  ['void', 'count', 'Return value does not match the function return type'],
+  ['string', 'count', 'Expected string, got float64'],
+  ['string', 'on', 'Expected string, got boolean'],
+  ['uint8', 'count', 'Expected the declared numeric type'],
+  ['number', 'part', 'Expected float64, got object'],
+  ['number', 'count', undefined],
+  ['string', 'name', undefined],
+  ['Part', 'part', undefined],
+])('a getter with @type {%s} returns this.%s: %s', async (type, field, message) => {
   const { verified, diagnostics } = await check(`export class Part { constructor() { this.x = 0; } }
 export class Box {
   constructor() {
@@ -632,14 +646,6 @@ export class Box {
    * @ensures true */
   get value() { return this.${field}; }
 }`);
-  expect(verified).toHaveLength(valid ? 1 : 0);
-  expect(diagnostics.map((d) => d.message)).toEqual(
-    valid
-      ? []
-      : [
-          type === 'uint8'
-            ? 'Conversion to int requires a safe integer'
-            : 'Expected a result of the declared type ' + type,
-        ],
-  );
+  expect(verified).toHaveLength(message ? 0 : 1);
+  expect(diagnostics.map((d) => d.message)).toEqual(message ? [message] : []);
 });

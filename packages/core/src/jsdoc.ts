@@ -313,12 +313,13 @@ export function annotate(
   project = false,
   float64 = false,
   usage?: MethodFields,
-  packTypes?: ReadonlySet<string>,
+  packTypes: ReadonlySet<string> = new Set(),
   // A projection drops a module's own forall, which must not become the quantifier. `ownFunction` has rejected
   // a contract that calls the module's own version of the others, and code cannot call the contract function.
   projected = false,
   // Declarations that an isolated projection leaves out, because a comment hides a type error.
-  untrusted?: ReadonlySet<string>,
+  untrusted: ReadonlySet<string> = new Set(),
+  // A projection needs this to check classes.
   methodSources?: MethodSources,
   // Leave top-level functions out of the projection.
   classesOnly = false,
@@ -429,7 +430,7 @@ export function annotate(
       classesOnly,
       packTypes,
       untrusted,
-      methodSources,
+      methodSources!,
     );
     if ('message' in parsed) return labeled(parsed);
     return { ...parsed, labeled, original: (d) => labeled(parsed.original(d)) };
