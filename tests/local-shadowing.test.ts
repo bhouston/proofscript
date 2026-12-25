@@ -15,7 +15,7 @@ async function check(source: string, extra: Record<string, string> = {}) {
   return { verified, messages: diagnostics.map(({ message }) => message) };
 }
 
-const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
+const shadowed = expect.stringContaining('Shadowed intrinsics are unsupported');
 const checked = (ensures = 'Object.is(result, Math.abs(x))') => `
 /**
  * @param {number} x

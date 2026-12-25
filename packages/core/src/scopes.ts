@@ -62,8 +62,11 @@ export function bindingsOf(use: ts.Identifier): ts.Identifier[] {
   return [];
 }
 
-/** Whether a name denotes a global where it is used. */
-export const isGlobal = (use: ts.Identifier) => !bindingsOf(use).length;
+/** Whether a name denotes a global where it is used, also one that the file describes with `declare`. */
+export const isGlobal = (use: ts.Identifier) =>
+  bindingsOf(use).every(
+    (name) => ts.getCombinedModifierFlags(name.parent as ts.Declaration) & ts.ModifierFlags.Ambient,
+  );
 
 /** Whether a name is a `var` of the file, also one inside a block. */
 export const isFileVar = (use: ts.Identifier) =>

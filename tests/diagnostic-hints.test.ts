@@ -44,7 +44,7 @@ test.each([
   [fn('number', 'number', 'result === old(x)', 'return x;'), 'old() is available only in @ensures of class methods'],
   [
     fn('number', 'Promise<number>', 'true', 'return x;').replace('export function', 'export async function'),
-    'Unsupported top-level statement. Expected a named synchronous function, named import or const',
+    'Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one',
   ],
   [
     fn('number', 'number', 'result === x', 'switch (x) { default: return x; }'),

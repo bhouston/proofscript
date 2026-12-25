@@ -18,7 +18,7 @@ async function check(source: string) {
   return { verified, message: diagnostics[0]?.message };
 }
 
-const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
+const shadowed = expect.stringContaining('Shadowed intrinsics are unsupported');
 const method = `class Q {
   /** @returns {number}
    * @ensures result === 1 */

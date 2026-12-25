@@ -171,7 +171,7 @@ test('module code is still checked beside a component', async () => {
   const code = typed('total', '1n') + 'function View() { return <p />; }\n';
   for (const statement of ['export default <p />;', 'export default View();', 'View();']) {
     const report = await check({ 'a.tsx': code + statement });
-    expect(report.verified).toEqual([]);
+    expect(report.verified).toEqual(['total']);
     expect(report.problems).toEqual([expect.stringMatching(/^a\.tsx:4:1 Unsupported top-level statement/)]);
   }
 });

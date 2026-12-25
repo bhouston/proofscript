@@ -165,14 +165,18 @@ test('top-level constants inline their closed initializer in each numeric mode',
 });
 
 test.each([
-  ['const K = 4n / 0n;', 'Top-level constants need a closed initializer'],
-  ['const K = Math.random();', 'Top-level constants need a closed initializer'],
-  ['const K = [1];', 'Top-level constants need a closed initializer'],
-  ['function g(): number { return 1; }\nconst K = g();', 'Top-level constants need a closed initializer'],
-  ['const K: Uint8Array = new Uint8Array(1);', 'Top-level constants need a closed initializer'],
-])('rejects the top-level %s', async (decl, message) => {
-  const { messages } = await check(decl + '\nexport function f(a: number): number { return a; }');
-  expect(messages[0]).toContain(message);
+  'const K = 4n / 0n;',
+  'const K = Math.random();',
+  'const K = [1];',
+  'function g(): number { return 1; }\nconst K = g();',
+  'const K: Uint8Array = new Uint8Array(1);',
+])('only a function that uses it depends on the top-level %s', async (decl) => {
+  const { verified, messages } = await check(
+    decl + '\nexport function f(a: number): number { return a; }\nexport function use(): boolean { return K === K; }',
+  );
+  expect(verified).toContain('f');
+  expect(verified).not.toContain('use');
+  expect(messages).toEqual([expect.stringContaining('K is a module constant whose value is unknown here')]);
 });
 
 test('module let bindings only prevent checking functions that use them', async () => {
@@ -191,8 +195,8 @@ test('module let bindings only prevent checking functions that use them', async 
   ).toEqual({
     verified: ['clamp', 'shadow'],
     messages: [
-      "Unknown or unsupported variable 'calls'",
-      'Assignment only supported for let locals and parameters',
+      'calls is a module variable that can change. Declare it with const, or pass its value as a parameter',
+      'calls is a module variable that can change. Declare it with const, or pass its value as a parameter',
       'Postcondition failed',
     ],
   });
@@ -204,10 +208,10 @@ test.each([
   'let ignored = 1n / 0n;',
   'let first = 0, ignored = ++first;',
   'let { value } = { get value() { throw new Error(); } };',
-])('rejects potentially effectful module let: %s', async (declaration) => {
+])('a module let with effects does not stop the other functions: %s', async (declaration) => {
   const report = await check(`${declaration}\nexport function independent(): number { return 1; }`);
-  expect(report.verified).toEqual([]);
-  expect(report.messages[0]).toContain('Top-level let bindings need an initializer without effects or exceptions');
+  expect(report.verified).toContain('independent');
+  expect(report.messages).toEqual([]);
 });
 
 test('the safe integer bounds and Math.abs/sign/min/max need no contract pack', async () => {
@@ -452,7 +456,7 @@ test('const arrows check concise returns, leading contracts and calls through th
 test('async arrows are unsupported', async () => {
   const report = await check('export const f = async (n: number) => n;');
   expect(report.verified).toEqual([]);
-  expect(report.messages[0]).toContain('synchronous function');
+  expect(report.messages[0]).toContain('Checked functions must be synchronous');
 });
 
 test('a concise arrow checks the return expression for overflow', async () => {

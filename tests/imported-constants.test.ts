@@ -163,7 +163,7 @@ test.each([
   ['an approximate function', 'export const x = Math.pow(10, 8);', unknown],
   ['a destructured value', 'export const [x] = [2];', unknown],
   ['a conversion', "export const x = parseInt('2');", unknown],
-  ['an enum', 'export enum x { A = 2 }', 'Import must resolve to a supplied function declaration or constant'],
+  ['an enum', 'export enum x { A = 2 }', 'x is an enum, whose values are unknown here'],
 ])('%s is rejected', async (_, declaration, message) => {
   const main = (value: string) =>
     `import { x } from './b.js';\nimport * as m from './b.js';\nexport function f(): number { return Number(${value}); }`;
@@ -181,7 +181,7 @@ test('a constant cannot be initialized with an imported one', async () => {
     const b = `import { early } from './a.js';\nimport * as m from './a.js';\nexport const late = ${value};`;
     const report = await check({ 'a.ts': main, 'b.ts': b });
     expect(report.verified).toEqual([]);
-    expect(report.messages.join('\n')).toContain('earlier constants of the same file');
+    expect(report.messages.join('\n')).toContain('earlier constants of its file');
   }
 });
 

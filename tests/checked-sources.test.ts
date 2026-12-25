@@ -329,12 +329,12 @@ describe('unsupported forms', () => {
     [
       'a.ts',
       'export async function f(x: bigint): Promise<bigint> { return x; }',
-      'Unsupported top-level statement. Expected a named synchronous function, named import or const',
+      'Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one',
     ],
     [
       'a.ts',
       'export function* f(x: bigint): Generator<bigint> { yield x; }',
-      'Unsupported top-level statement. Expected a named synchronous function, named import or const',
+      'Unsupported top-level statement: a generator function. Checked functions return one value',
     ],
   ])('%s: %j is rejected', async (name, text, message) => {
     const { messages, outputs } = await build({ [name]: text });

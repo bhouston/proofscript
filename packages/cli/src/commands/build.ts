@@ -37,9 +37,10 @@ export const command = defineCommand({
         for (const scan of output.arrayScans ?? []) console.log('Checked export scans ' + scan);
         const base = join(outDir, output.name);
         mkdirSync(dirname(base), { recursive: true });
-        writeFileSync(base + '.js', output.javascript);
+        // Only the types of a module without code are used.
+        if (output.javascript) writeFileSync(base + '.js', output.javascript);
         writeFileSync(base + '.d.ts', output.declarations);
-        console.log(`Wrote ${base}.js and ${base}.d.ts`);
+        console.log(`Wrote ${output.javascript ? `${base}.js and ` : ''}${base}.d.ts`);
       }
     }
     printReport({ ...report, summaries, skippedFiles: skipped });
