@@ -174,11 +174,11 @@ function generate(seed: number) {
     return pick([
       () => `/** @type {${pick([type, type, 'any', 'unknown', 'number', 'string'])}} */ (${inner()})`,
       () => `${pick(['toAny', 'same'])}(${inner()})`,
-      () => `(${test(names)} ? ${inner()} : ${pick([first, second])})`,
+      () => `(${guard(names)} ? ${inner()} : ${pick([first, second])})`,
       () => `(${inner()} ${pick(['??', '||', '&&'])} ${pick([first, second])})`,
     ])();
   };
-  const test = (names: readonly string[]): string => {
+  const guard = (names: readonly string[]): string => {
     const x = pick(names);
     return pick([
       () => `(${x} === ${first} || ${x} === ${second})`,
@@ -193,9 +193,9 @@ function generate(seed: number) {
   const argument = next(3) ? value(names) : `/** @type {${type}} */ (${pick([...names, 'toAny(x)'])})`;
   return {
     parameter: pick(['unknown', 'unknown', 'any', 'any', name === 'bit' ? 'number' : 'string', type]),
-    body: `if (${test(['x'])}) {
+    body: `if (${guard(['x'])}) {
   ${local}
-  if (${test(names)}) { return ${name}(${argument}); }
+  if (${guard(names)}) { return ${name}(${argument}); }
   }
   return 0;`,
   };
