@@ -115,6 +115,30 @@ const cases: [name: string, body: string, holds: string, fails: string][] = [
     'r === n',
   ],
   [
+    'a block and a catch that cannot run assign the same value',
+    `let x = 5; try { x = n; } catch { x = n; } return x;`,
+    'r === n',
+    'r === 5',
+  ],
+  [
+    'a block and its catch assign the same value',
+    `let x = 5; try { mustBePositive(n); x = n; } catch { x = n; } return x;`,
+    'r === n',
+    'r === 5',
+  ],
+  [
+    'the block, the catch and a return before a finally leave the same value',
+    `let x = 5; try { if (n === 1) { x = n; return x; } mustBePositive(n); x = n; } catch { x = n; } finally { x = x + 1; } return x;`,
+    'r === (n === 1 ? 1 : n + 1)',
+    'r === (n === 1 ? 1 : 6)',
+  ],
+  [
+    'every throw leaves the same value',
+    `let x = 5; try { if (n > 0) { x = n; throw new Error(); } x = n; throw new Error(); } catch { return x; }`,
+    'r === n',
+    'r === 5',
+  ],
+  [
     'a throw in finally replaces a return',
     `try { try { return 1; } finally { if (n > 0) throw new Error(); } } catch { return 2; }`,
     'r === (n > 0 ? 2 : 1)',
@@ -274,7 +298,10 @@ test('the engine can end a getter for lack of stack', async () => {
   expect(overflow(text('this.twice'), 'new Item().f()')).toBe('1,2');
 });
 
-/** The results of a call at the deepest levels of the stack, where the frames have several sizes. */
+/**
+ * The results of a call at the deepest levels of the stack, where the frames have several sizes. Compiled code has
+ * frames of other sizes, and the time at which it takes over varies.
+ */
 function overflow(source: string, call: string) {
   const code = `${markers}${source.replaceAll(/^\s*(?:export|import .*)\s/gm, '')}
     const found = new Set();
@@ -284,7 +311,7 @@ function overflow(source: string, call: string) {
       try { new Function('f', 'found', 'return function dive() {' + locals + 'try { dive(); } catch {} try { found.add(f()); } catch {} }')(probe, found)(); } catch {}
     }
     console.log([...found].sort().join());`;
-  return spawnSync(process.execPath, ['--stack-size=100', '-e', code], { encoding: 'utf8' }).stdout.trim();
+  return spawnSync(process.execPath, ['--stack-size=100', '--jitless', '-e', code], { encoding: 'utf8' }).stdout.trim();
 }
 
 test('termination and preconditions count inside the blocks and at a call statement', async () => {
@@ -467,6 +494,50 @@ test('the wrong methods break their promises in Node', () => {
   const object = new (make(`try { this.half(n); this.high = 5; } catch { this.low = 0; }`))();
   object.m(1);
   expect(object.high).toBe(0);
+});
+
+test('the catch sees the fields where a called method throws, not where it returns', async () => {
+  const steps = (post: string) => `export class Steps {
+  /** @type {number} */ state = 0;
+  /** @param {number} n */
+  run(n) { this.state = 1; if (n > 0) throw new RangeError('n'); this.state = 2; }
+  /**
+   * @param {number} n
+   * @returns {number}
+   * @ensures ${post}
+   */
+  m(n) { this.state = 0; try { this.run(n); } catch { return this.state; } return this.state; }
+}`;
+  const right = await check(steps('!(n > 0) || result !== 2'), {}, 'js');
+  expect(right).toMatchObject({ verified: ['Steps.m'], messages: [] });
+  const wrong = await check(steps('result !== 1'), {}, 'js');
+  expect(wrong).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  const { Steps } = evaluate(steps('true'), 'Steps');
+  expect([new Steps().m(1), new Steps().m(0)]).toEqual([1, 2]);
+});
+
+test('a block and its catch can write the same value to a field', async () => {
+  const same = (post: string) => `export class Same {
+  /** @type {number} */ x = 0;
+  /** @param {number} n */
+  run(n) { if (n > 0) throw new RangeError('n'); }
+  /**
+   * @param {number} n
+   * @ensures ${post}
+   */
+  m(n) { this.x = 5; try { this.run(n); this.x = n; } catch { this.x = n; } }
+}`;
+  expect(await check(same('Object.is(this.x, n)'), {}, 'js')).toMatchObject({ verified: ['Same.m'], messages: [] });
+  expect(await check(same('this.x === 5'), {}, 'js')).toMatchObject({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  const { Same } = evaluate(same('true'), 'Same');
+  for (const n of [0, 1]) {
+    const object = new Same();
+    object.m(n);
+    expect(object.x).toBe(n);
+  }
 });
 
 test('a method needs the state between two effects in statements of its own', async () => {
