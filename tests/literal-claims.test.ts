@@ -169,7 +169,7 @@ function generate(seed: number) {
       () => `/** @type {${pick([type, type, 'any', 'unknown', 'number', 'string'])}} */ (${inner()})`,
       () => `${pick(['toAny', 'same'])}(${inner()})`,
       () => `(${test(names)} ? ${inner()} : ${pick([first, second])})`,
-      () => `(${inner()} ?? ${first})`,
+      () => `(${inner()} ${pick(['??', '||', '&&'])} ${pick([first, second])})`,
     ])();
   };
   const test = (names: readonly string[]): string => {

@@ -47,10 +47,14 @@ function callbackBody(
   body: ts.ConciseBody,
   scope: Scope,
   mode: Mode,
+  /** Whether only the truth of the result matters. */
+  tests = false,
   callbackStatements?: readonly ts.Statement[],
 ): Typed {
   const { checker, projected, policy } = lowering;
-  if (!ts.isBlock(body)) return lowering.expression(body, scope, mode);
+  const result = (node: ts.Expression, inner: Mode): Typed =>
+    tests ? { sort: 'boolean', expr: lowering.condition(node, scope, inner) } : lowering.expression(node, scope, inner);
+  if (!ts.isBlock(body)) return result(body, mode);
   // Branch lowering duplicates continuations, so bound the expression tree.
   let complexity = 0;
   function count(node: ts.Node) {
@@ -72,10 +76,10 @@ function callbackBody(
     const [first, ...rest] = items;
     if (!first) return fail(body, 'Array callback must return a value on every path');
     const inner: Mode = { ...mode, callbackLocals: locals, callbackDeclared };
-    if (ts.isReturnStatement(first) && first.expression) return lowering.expression(first.expression, scope, inner);
+    if (ts.isReturnStatement(first) && first.expression) return result(first.expression, inner);
     if (ts.isBlock(first)) return lowerCallback([...first.statements, ...rest], locals);
     if (ts.isIfStatement(first)) {
-      const test = lowering.expected(first.expression, scope, inner, 'boolean');
+      const test = lowering.condition(first.expression, scope, inner);
       const yes = lowerCallback([first.thenStatement, ...rest], locals);
       const no = lowerCallback(first.elseStatement ? [first.elseStatement, ...rest] : rest, locals);
       const sort = yes.sort === no.sort ? yes.sort : numeric(yes.sort) && numeric(no.sort) ? 'float64' : undefined;
@@ -184,7 +188,7 @@ export function iterate(
   inner.set(element!, elementSort(sort));
   if (position) inner.set(position, 'number');
   const wanted = method === 'map' ? target : 'boolean';
-  let value = callbackBody(lowering, body, inner, { ...mode, quantified: true, inCallback: true });
+  let value = callbackBody(lowering, body, inner, { ...mode, quantified: true, inCallback: true }, method !== 'map');
   if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
   const result = method === 'map' ? newArrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
   const expr: Expr = {
@@ -305,7 +309,7 @@ export function reduce(
     statements = arrow.body.statements.slice(count);
   }
   let next = convert(
-    callbackBody(lowering, arrow.body, new Map(state).set(element!, elementSort(sort)), callback, statements),
+    callbackBody(lowering, arrow.body, new Map(state).set(element!, elementSort(sort)), callback, false, statements),
     init.sort,
     arrow.body,
   );

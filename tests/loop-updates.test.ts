@@ -326,10 +326,6 @@ test.each([
   ['an index', 'return xs[i++];', value('++', 'i')],
   ['a return', 'return --i;', value('--', 'i')],
   ['do...while', 'do {} while (++i < n);', 'Unsupported statement: DoStatement'],
-  ['another number as a condition', 'while (n) {}', 'Expected boolean, got number'],
-  ['a prefix update as a condition', 'while (--n) {}', 'Expected boolean, got number'],
-  ['an increment as a condition', 'while (i++) {}', 'Expected boolean, got number'],
-  ['a number in ||', 'while (n-- || i < n) {}', /Expected|Invalid operands/],
   ['a const', 'const k = 0; while (++k < n) {}', 'Cannot assign to'],
   ['an element', 'while (++xs[0] < n) {}', 'only permits reading'],
   [

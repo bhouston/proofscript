@@ -11,7 +11,7 @@ import { javascriptFile } from './extensions.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { bindings } from './records.js';
 import { listedValues } from './string-tokens.js';
-import { convert as convertScalar, type ObjectType, type Typed } from './scalar.js';
+import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
 
@@ -471,6 +471,16 @@ export class Lowering {
     const made = lower();
     if (hasCall(node, this.checker) || this.hiddenCalls > hiddenCalls) for (const stmt of made) stmt.calls ??= true;
     return made;
+  }
+
+  /** A test that asks only whether a value is true. The operands of its `&&` and `||` can have different sorts. */
+  condition(node: ts.Expression, scope: Scope, mode: Mode): Expr {
+    if (ts.isParenthesizedExpression(node)) return this.condition(node.expression, scope, mode);
+    const op = ts.isBinaryExpression(node) ? node.operatorToken.getText() : '';
+    if (!ts.isBinaryExpression(node) || !/^(?:&&|\|\|)$/.test(op))
+      return truth(this.expression(node, scope, mode), node, fail);
+    const [left, right] = [node.left, node.right].map((side) => this.condition(side, scope, mode));
+    return { kind: 'binary', op, left: left!, right: right!, loc: location(node) };
   }
 
   expected(node: ts.Expression, scope: Scope, mode: Mode, sort: Sort): Expr {

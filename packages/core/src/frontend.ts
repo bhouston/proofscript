@@ -253,7 +253,15 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const tested = lowering.nullable ? typeTest(lowering, node, scope, mode) : undefined;
   if (tested) return tested;
-  const simple = scalar(node, loc, float64, mixed, (child) => lowering.expression(child, scope, mode), fail);
+  const simple = scalar(
+    node,
+    loc,
+    float64,
+    mixed,
+    (child) => lowering.expression(child, scope, mode),
+    (child) => lowering.condition(child, scope, mode),
+    fail,
+  );
   if (simple) return simple;
   const string = text(lowering, node, scope, mode);
   if (string) return string;
@@ -543,7 +551,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
       {
         loc,
         kind: 'if',
-        test: lowering.expected(node.expression, scope, executable, 'boolean'),
+        test: lowering.condition(node.expression, scope, executable),
         yes: branch(lowering, node.thenStatement, scope),
         else: node.elseStatement ? branch(lowering, node.elseStatement, scope) : [],
       },

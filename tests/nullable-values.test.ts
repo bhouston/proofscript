@@ -518,8 +518,6 @@ test.each([
   ['x: ReadonlySet<string | null>', 'return 0;', 'Map and Set keys cannot be null'],
   ['x: ReadonlyMap<string | undefined, number>', 'return 0;', 'Map and Set keys cannot be undefined'],
   ['x: readonly (readonly number[] | null)[]', 'return 0;', 'need the type directly, as in (number | null)[]'],
-  ['x: readonly (number | null)[]', 'return x.length > 0 && x[0] ? 1 : 0;', first],
-  ['x: readonly (number | null)[]', 'return x.some((y) => !y) ? 1 : 0;', first],
   ['x: { readonly s?: string }', 'return x.s?.length ?? 0;', 'Read record fields by name'],
   ['x: readonly number[]', 'const y: readonly (number | null)[] = x; return y.length;', 'Expected readonly'],
   ['x: int', 'const y = [null, x]; return y.length;', 'Declare the type of an array whose first element is null'],
