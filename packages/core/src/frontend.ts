@@ -105,7 +105,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
-import { javascriptFile, relativePath } from './extensions.js';
+import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import {
   arrayOf,
   declaredName,
@@ -340,7 +340,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     node.expression.text === 'Math' &&
     node.name.text === 'PI'
   ) {
-    if (!checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
+    if (!builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration))
       fail(node, 'Expected the global Math object');
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
@@ -358,11 +358,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (binding && mode.callbackDeclared?.has(binding)) fail(node, 'Callback local used before its declaration');
     if (binding && ghosts.has(binding) && !lowering.proofContext(mode))
       fail(node, 'Ghost values cannot affect executable code');
-    if (
-      float64 &&
-      (node.text === 'NaN' || node.text === 'Infinity') &&
-      binding?.valueDeclaration?.getSourceFile().hasNoDefaultLib
-    )
+    if (float64 && (node.text === 'NaN' || node.text === 'Infinity') && builtIn(binding?.valueDeclaration))
       return {
         sort: 'float64',
         expr: { kind: 'literal', loc, floating: true, value: node.text === 'NaN' ? NaN : Infinity },
@@ -518,7 +514,7 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
     !ts.isNewExpression(error) ||
     !ts.isIdentifier(error.expression) ||
     !errors.includes(error.expression.text) ||
-    !checker.getSymbolAtLocation(error.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib ||
+    !builtIn(checker.getSymbolAtLocation(error.expression)?.valueDeclaration) ||
     others.length ||
     (message && ts.isSpreadElement(message))
   )
@@ -930,9 +926,7 @@ export function lower(
   let classes = false;
   const components: ts.Node[] = [];
   const sources = Array.isArray(source) ? source : [source];
-  // This directive marks the default library, which is how globals are recognized.
   for (const file of sources) {
-    if (file.hasNoDefaultLib) attempt(() => fail(file, 'The no-default-lib reference is unsupported'));
     // Its exports can differ from its declarations, and TypeScript finds only some of the files that it loads.
     const { commonJsModuleIndicator } = file as { commonJsModuleIndicator?: ts.Node };
     const form =

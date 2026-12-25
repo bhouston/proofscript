@@ -1,3 +1,4 @@
+import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, CollectionSort, Nullable, Param, Scalar, Sort } from './ir.js';
@@ -411,7 +412,7 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
     ts.forEachChild(node, checkNested);
   }
   function checkDeclaration(node: ts.Declaration) {
-    if (node.getSourceFile().hasNoDefaultLib) return;
+    if (builtIn(node)) return;
     if (ts.isJSDocPropertyLikeTag(node)) return node.typeExpression && checkNested(node.typeExpression);
     const { type, initializer } = node as ts.VariableDeclaration;
     for (const given of [type, ts.getJSDocType(node), ts.getJSDocReturnType(node)]) if (given) checkNested(given);
@@ -428,7 +429,7 @@ export function arrayElement(type: ts.TypeNode, checker: ts.TypeChecker): ts.Typ
   if (ts.isArrayTypeNode(type)) return type.elementType;
   if (!ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array') return;
   const binding = checker.getSymbolAtLocation(type.typeName)?.declarations?.[0];
-  return binding?.getSourceFile().hasNoDefaultLib ? type.typeArguments?.[0] : undefined;
+  return builtIn(binding) ? type.typeArguments?.[0] : undefined;
 }
 
 // `plain` also admits a type without readonly, for a local that the body can
@@ -485,7 +486,7 @@ export function collectionSort(
   const text = ts.isIdentifier(name) ? name.text : '';
   const map = text === 'Map' || text === 'ReadonlyMap';
   const binding = checker.getSymbolAtLocation(name)?.declarations?.[0];
-  if ((!map && text !== 'Set' && text !== 'ReadonlySet') || !binding?.getSourceFile().hasNoDefaultLib) return;
+  if ((!map && text !== 'Set' && text !== 'ReadonlySet') || !builtIn(binding)) return;
   if (args?.length !== (map ? 2 : 1))
     fail(
       name,

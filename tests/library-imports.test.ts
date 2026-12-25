@@ -675,7 +675,7 @@ describe('a contract on checked code is never trusted', () => {
     };
     await rejected(files, 'Cannot use abs from');
     const posing = { 'acme/index.d.ts': '/// <reference no-default-lib="true"/>\n' + files['acme/index.d.ts'] };
-    await rejected({ ...files, ...posing }, 'The no-default-lib reference is unsupported');
+    await rejected({ ...files, ...posing }, 'Cannot use abs from');
   });
 });
 
@@ -963,6 +963,7 @@ export function smaller(x: bigint): bigint { return half(x); }`,
         target: 'es2022',
         module: 'nodenext',
         types: [],
+        rootDir: 'src',
         outDir: 'node_modules/acme',
       },
       files: ['src/index.js', 'src/half.ts', resolve('packages/core/jsdoc.d.ts')],
