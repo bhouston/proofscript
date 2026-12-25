@@ -1,24 +1,39 @@
 import { notificationTag } from './notifications.js';
 import type { MethodFields } from './field-access.js';
-import { confusedLimit, contractEdits, expressionExpected, tagExpression } from './contract-expression.js';
+import {
+  bodyClause,
+  bodyComments,
+  bodyProblem,
+  bodyTags,
+  confusedLimit,
+  contractEdits,
+  expressionExpected,
+  inBody,
+  loopMarkers,
+  quantifierEdits,
+  quantifiers,
+  strayTag,
+  tagExpression,
+  type BodyComment,
+} from './contract-expression.js';
 import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import type { MethodSources } from './method-source.js';
-import { classInvariants } from './methods.js';
+import { classInvariants, hasContractTag } from './methods.js';
 import { errorChecks } from './error-budget.js';
 import { sequenceRelations } from './lower-sequences.js';
 import { viewRelations } from './lower-views.js';
 import { constArrow } from './module-scope.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
+import { findJsx } from './unsupported.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
 /** In the order of their calls in the body. */
 const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
-const quantifiers = ['forall', 'exists'];
 const operations = [
   ...quantifiers,
   'uintRange',
@@ -44,20 +59,24 @@ interface Contracted {
     | ts.MethodDeclaration
     | ts.AccessorDeclaration
     | ts.ConstructorDeclaration;
+  /** Set for a comment in the body of a function instead of its contract. */
+  comment?: BodyComment;
 }
 /** The names that inserted contract calls use. A module's own `forall` or `exists` wins. */
 export const contractImports = (bound: (name: string) => boolean) =>
-  [...[...markers].map((name) => name + ' as ' + prefix + name), ...operations.filter((name) => !bound(name))].join(
-    ', ',
-  );
+  [
+    ...[...markers, 'invariant', 'assert'].map((name) => name + ' as ' + prefix + name),
+    ...operations.filter((name) => !bound(name)),
+  ].join(', ');
 
 const permissions = ['snapshot', 'reads', 'writes', 'preserves'];
+const everyTag = /@(requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves|numeric|structural)\b/g;
 
 /** The names that the clauses of a function use, with the name of the function itself. */
 function contractNames(node: ts.Node, own: string) {
   const names = new Set([own]);
   for (const tag of ts.getJSDocTags(node))
-    if ((markers.has(tag.tagName.text) || methodMarkers.has(tag.tagName.text)) && typeof tag.comment === 'string')
+    if ((contractTags.includes(tag.tagName.text) || tag.tagName.text === 'snapshot') && typeof tag.comment === 'string')
       for (const [name] of tag.comment.matchAll(/(?<![\w$.])[\p{ID_Start}$_][\p{ID_Continue}$]*/gu)) names.add(name);
   // The result is a parameter of its clause.
   names.delete('result');
@@ -88,8 +107,8 @@ export function declaredNames(node: ts.Statement): Set<string> {
 /** The contract tag that `name` spells, ignoring case and one wrong, missing, extra or swapped letter. */
 function intended(name: string, tags: Iterable<string>): string | undefined {
   const a = name.toLowerCase();
-  // A real word that other tools use as a tag.
-  if (a === 'required') return;
+  // Real words that other tools use as tags.
+  if (a === 'required' || a === 'asset') return;
   for (const b of tags) {
     let i = 0;
     while (i < a.length && a[i] === b[i]) i++;
@@ -103,7 +122,7 @@ function intended(name: string, tags: Iterable<string>): string | undefined {
       return b;
   }
 }
-const contractTags = [...markers, 'invariant'];
+const contractTags = [...markers, 'invariant', 'assert'];
 
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
@@ -142,7 +161,7 @@ export function ignoredTag(source: ts.SourceFile): { offset: number; message: st
 }
 
 /** Insert the clauses of each contract as calls at the start of the body, and map positions back. */
-function insertClauses(file: string, input: string, functions: readonly Contracted[]) {
+function insertClauses(file: string, input: string, functions: readonly Contracted[], projected = false) {
   const spans: {
     start: number;
     end: number;
@@ -160,10 +179,29 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     text += inserted;
     spans.push({ start, end: text.length, tag: origin, expression: start, origin, length: 0, edits: [] });
   }
-  for (const { node, name, fn } of functions) {
-    const body = fn?.body;
+  // Bodies that need text at their end.
+  const open: { end: number; text: string }[] = [];
+  function close(until: number) {
+    while (open.length && open.at(-1)!.end <= until) {
+      const last = open.pop()!;
+      text += input.slice(cursor, last.end);
+      cursor = last.end;
+      wrap(last.text, cursor);
+    }
+  }
+  const items = functions.flatMap((item) => [
+    item,
+    ...(item.fn ? bodyComments(item.node) : []).map((comment): Contracted => ({
+      node: comment.node,
+      name: '',
+      comment,
+    })),
+  ]);
+  for (const { node, name, fn, comment } of items) {
+    const loop = comment?.loop;
+    const body = loop?.statement ?? fn?.body;
     const cls = ts.isClassDeclaration(node) ? node : undefined;
-    const method = !fn || ts.isClassElement(fn);
+    const method = !comment && (!fn || ts.isClassElement(fn));
     const concise = body && !ts.isBlock(body) ? body : undefined;
     const params = new Set(fn?.parameters.map((p) => p.name.getText()));
     // Clauses are inserted into the body, where a local could hide the name that a clause means.
@@ -171,20 +209,21 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     let wrapped = false;
     const tags = cls
       ? classInvariants(cls)
-      : ts
+      : (comment?.tags ??
+        ts
           .getJSDocTags(node)
           .filter(
             (tag) => (method ? methodMarkers : markers).has(tag.tagName.text) && !(method && notificationTag(tag)),
-          );
+          ));
     // A postcondition can use a snapshot that is declared after it, and a precondition can use none.
-    if (method) {
-      const order = [...methodMarkers];
+    if (method || loop) {
+      const order = loop ? loopMarkers : [...methodMarkers];
       tags.sort((a, b) => order.indexOf(a.tagName.text) - order.indexOf(b.tagName.text));
     }
     for (const tag of tags) {
       const kind = cls ? 'requires' : tag.tagName.text;
-      const raw = input.slice(tag.tagName.end, tag.end);
-      const value = typeof tag.comment === 'string' ? tag.comment.trim() : '';
+      const raw = comment ? bodyClause(tag) : input.slice(tag.tagName.end, tag.end);
+      const value = comment ? raw.trim() : typeof tag.comment === 'string' ? tag.comment.trim() : '';
       const assigned = kind === 'snapshot' ? (/^[A-Za-z_]\w*\s*=(?!=)\s*/.exec(value)?.[0] ?? '') : '';
       let expr = value.slice(assigned.length).replace(/;$/, '').trimEnd();
       const leading = /^[ \t]+/.exec(raw)?.[0] ?? '';
@@ -194,16 +233,17 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         !tagExpression(expr) ||
         (kind === 'snapshot' && !assigned)
       ) {
-        if (!method) return { malformed: tag };
+        if (!method && !comment) return { malformed: tag };
         // Lowering rejects a call without an argument, and with it only this method.
         expr = '';
       }
 
-      const brace = body ? body.getStart() + (concise ? 0 : 1) : node.end - 1;
-      text += input.slice(cursor, brace);
-      cursor = brace;
-      if (cls && !wrapped) wrap(';' + invariantMethod + '() {', brace);
-      if (concise && !wrapped) wrap('{', brace);
+      const at = body ? body.getStart() + (concise ? 0 : 1) : comment ? node.getStart() : node.end - 1;
+      close(at);
+      text += input.slice(cursor, at);
+      cursor = at;
+      if (cls && !wrapped) wrap(';' + invariantMethod + '() {', at);
+      if (concise && !wrapped) wrap('{', at);
       wrapped = true;
       const start = text.length;
       text += (assigned && 'const ' + assigned) + prefix + kind + '(';
@@ -215,38 +255,40 @@ function insertClauses(file: string, input: string, functions: readonly Contract
           ? '(result: ' + resultType + ') => '
           : '/** @param {' + resultType + '} result */ (result) => ';
       }
+      // `assert` narrows the types after it. Without that, the comment cannot hide a type error.
+      if (kind === 'assert') text += '(';
+      const end = kind === 'assert' ? ') ? true : false);' : ');';
       const expression = text.length;
-      const edits = contractEdits(expr);
+      const edits = [...contractEdits(expr), ...(comment && projected ? quantifierEdits(expr, prefix) : [])].toSorted(
+        (a, b) => a.start - b.start,
+      );
       let from = 0;
       for (const edit of edits) {
         text += expr.slice(from, edit.start) + edit.text;
         from = edit.end;
       }
-      text += expr.slice(from) + ');';
+      text += expr.slice(from) + end;
       spans.push({
         start,
         end: text.length,
         tag: tag.getStart(),
         expression,
         origin: tag.tagName.end + leading.length + assigned.length,
-        length: text.length - expression - 2,
+        length: text.length - expression - end.length,
         edits,
       });
     }
     if (cls && wrapped) wrap('}', cursor);
     if (block && wrapped) {
       wrap('{', cursor);
-      text += input.slice(cursor, block.end - 1);
-      cursor = block.end - 1;
-      wrap('}', cursor);
+      open.push({ end: block.end - 1, text: '}' });
     }
     if (concise && wrapped) {
-      wrap('return ', cursor);
-      text += input.slice(cursor, concise.end);
-      cursor = concise.end;
-      wrap(';}', cursor);
+      if (!loop) wrap('return ', cursor);
+      open.push({ end: concise.end, text: loop ? '}' : ';}' });
     }
   }
+  close(input.length);
   text += input.slice(cursor);
   const origin = (offset: number) => {
     let origin = offset;
@@ -374,14 +416,18 @@ export function annotate(
   // Account for every marker, including detached JSDoc or tags on unsupported
   // declarations. TypeScript may otherwise leave such comments unattached.
   const unbound = new Set<number>();
+  // A tag that means nothing in a body must not look checked there. The checker skips a component.
+  const inChecked = (offset: number) =>
+    inBody(source, offset) && !source.statements.some((s) => s.pos <= offset && offset < s.end && findJsx(s));
   // Walk parsed tokens so that regex literals and template substitutions
   // cannot put a standalone scanner out of sync with later comments.
   function comment(start: number, end: number, kind: ts.CommentKind) {
     if (kind !== ts.SyntaxKind.MultiLineCommentTrivia || !input.startsWith('/**', start)) return;
     const pattern = project
-      ? /@(?:requires|ensures|decreases|invariant|snapshot|reads|writes|preserves)\b/g
-      : /@(?:requires|ensures|decreases|invariant)\b/g;
-    for (const match of input.slice(start, end).matchAll(pattern)) unbound.add(start + match.index);
+      ? /^(?:requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves)$/
+      : /^(?:requires|ensures|decreases|invariant|assert)$/;
+    for (const match of input.slice(start, end).matchAll(everyTag))
+      if (pattern.test(match[1]!) || inChecked(start + match.index)) unbound.add(start + match.index);
   }
   function inspect(node: ts.Node): Diagnostic | undefined {
     if (ts.isJSDoc(node)) {
@@ -412,6 +458,8 @@ export function annotate(
   }
   const issue = inspect(source);
   if (issue) return issue;
+  const problem = bodyProblem(source);
+  if (problem) return diagnostic(problem.tag.getStart(), problem.message);
   const limit = ownLimit(source);
   if (limit) return diagnostic(limit.getStart(), confusedLimit(limit.text));
   const call = ownFunction(source, project && !classesOnly);
@@ -439,20 +487,30 @@ export function annotate(
     const { name, fn } = ts.isFunctionDeclaration(node) ? { name: node.name, fn: node } : (constArrow(node) ?? {});
     return name && fn?.body ? [{ node, name: name.text, fn }] : [];
   });
-  const inserted = insertClauses(file, input, functions);
+  const inserted = insertClauses(file, input, functions, projected);
   if (inserted.malformed)
     return diagnostic(inserted.malformed.getStart(), expressionExpected(inserted.malformed.tagName.text));
   for (const { node } of functions)
-    for (const tag of ts.getJSDocTags(node)) if (markers.has(tag.tagName.text)) unbound.delete(tag.getStart());
+    for (const tag of [
+      ...ts.getJSDocTags(node).filter(({ tagName }) => markers.has(tagName.text)),
+      ...(findJsx(node) ? [] : bodyTags(node)),
+    ])
+      unbound.delete(tag.getStart());
   // Class contracts are checked by a separate pass with the isolated method checker.
   for (const offset of unbound)
-    if (!source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
-      return diagnostic(offset, 'Expected a contract tag on a top-level function or const arrow function');
+    if (
+      !source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end && hasContractTag(s))
+    )
+      return diagnostic(
+        offset,
+        strayTag(source, offset, 'Expected a contract tag on a top-level function or const arrow function'),
+      );
   if (!inserted.count) return;
   const end = inserted.text.length;
   const text =
     inserted.text +
     '\nimport { ' +
+    (projected ? quantifiers.map((name) => name + ' as ' + prefix + name + ', ').join('') : '') +
     contractImports(
       (name) => (projected && quantifiers.includes(name)) || source.statements.some((s) => declaredNames(s).has(name)),
     ) +

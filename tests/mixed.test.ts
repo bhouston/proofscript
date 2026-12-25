@@ -72,7 +72,7 @@ test('explains narrowing into an inferred integer accumulator', async () => {
   expect(report.diagnostics[0].message).toContain(
     's was inferred as an integer because it starts at 0. To let it hold any number, write let s: number = 0',
   );
-  expect(report.diagnostics[0].message).not.toContain('Write invariant');
+  expect(report.diagnostics[0].message).not.toContain('Write an invariant');
   expect(report.diagnostics[1].message).toBe('Conversion to int requires a safe integer');
 });
 

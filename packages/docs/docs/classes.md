@@ -78,11 +78,9 @@ This contract includes `point.swapFrom(point)`. Try reading `p.x` again after th
 
 A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. RattleScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
 
-A method can also contain the loops of a function if each starts with `invariant(...)`. Write `decreases(...)` after it unless an integer counts up to an integer parameter, local, literal or array length.
+A method can also contain the loops of a function if each has an [`@invariant` in a comment before it](jsdoc.md#loop-invariants-and-assertions). Add `@decreases` unless an integer counts up to an integer parameter, local, literal or array length.
 
 ```js
-import { invariant } from '@rattlescript/core';
-
 class Counter {
   constructor() {
     /** @type {int} */
@@ -97,8 +95,8 @@ class Counter {
    */
   addPairs(n) {
     const start = this.total;
+    /** @invariant 0 <= i && i <= n && this.total === start + 2 * i */
     for (let i = 0; i < n; i++) {
-      invariant(0 <= i && i <= n && this.total === start + 2 * i);
       this.total += 2;
     }
   }

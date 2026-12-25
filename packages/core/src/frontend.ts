@@ -361,8 +361,17 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     const method = external(lowering, call, scope, executable);
     if (method) return [method];
     if (!call.questionDotToken && marker(checker, call) === 'assert' && call.arguments.length === 1) {
-      const expr = lowering.expected(call.arguments[0]!, scope, assertion, 'boolean');
-      return [{ loc, kind: 'assert', expr }];
+      const arg = call.arguments[0]!;
+      // An `@assert` comment has the form `(condition) ? true : false`.
+      const condition =
+        ts.isConditionalExpression(arg) &&
+        ts.isParenthesizedExpression(arg.condition) &&
+        arg.whenTrue.kind === ts.SyntaxKind.TrueKeyword &&
+        arg.whenFalse.kind === ts.SyntaxKind.FalseKeyword &&
+        call.expression.getText().startsWith('__rattlescript_js_') &&
+        arg.condition.expression;
+      const expr = lowering.expected(condition || arg, scope, assertion, 'boolean');
+      return [{ loc: condition ? location(condition) : loc, kind: 'assert', expr }];
     }
   }
   return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);

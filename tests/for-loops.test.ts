@@ -212,7 +212,7 @@ test.each([
     {
       line: 3,
       column: 30,
-      message: 'Postcondition failed. No inferred invariant proves it. Write invariant(...) for the loop at line 4',
+      message: 'Postcondition failed. No inferred invariant proves it. Write an invariant for the loop at line 4',
     },
   ],
   [
@@ -252,7 +252,7 @@ test.each([
       line: 5,
       column: 9,
       message:
-        'Unsafe integer arithmetic. No inferred invariant proves it. Write invariant(...) for the loop at line 4',
+        'Unsafe integer arithmetic. No inferred invariant proves it. Write an invariant for the loop at line 4',
     },
   ],
   [
@@ -272,7 +272,7 @@ test.each([
       line: 8,
       column: 15,
       message:
-        'Array index out of bounds. No inferred invariant proves it. Write invariant(...) for the loop at line 4',
+        'Array index out of bounds. No inferred invariant proves it. Write an invariant for the loop at line 4',
     },
   ],
   [

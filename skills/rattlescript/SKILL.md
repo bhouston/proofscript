@@ -61,6 +61,7 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 - One expression per tag. `result` is the return value. Name a clause with `@ensures name: expression`.
 - `implies(a, b)` for conditional promises. `xs.every((x) => ...)` and `xs.some((x) => ...)` over arrays.
 - Types: `int` (safe integer), `number` (any JavaScript number, including NaN), `bigint`, `boolean`, `string`, `readonly int[]`.
+- For `Unsupported loop`, write a `/** ... */` comment with `@invariant expression` and `@decreases expression` tags on its own line directly before the loop. `/** @assert expression */` before a statement states a fact that must hold there. Do not import `invariant` or `assert`.
 - Recursion needs `@decreases expression`. `old(this.count)` is a field's value on entry to a class method.
 - Not supported: `async`, `throw`, `try`, `null`, arrays of objects, changing parameters, most library calls.
 - An isolated function can call only helpers that have contracts, in the same file.

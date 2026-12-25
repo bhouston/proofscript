@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { confusedLimit, limitName } from './contract-expression.js';
+import { bodyTags, confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import { suppresses } from './untrusted.js';
@@ -241,8 +241,8 @@ export function contractCalls(file: ts.SourceFile, byName: boolean) {
   for (const statement of file.statements) {
     const members = ts.isClassDeclaration(statement) ? statement.members : [];
     for (const host of [statement, ...members])
-      for (const tag of ts.getJSDocTags(host)) {
-        if (!['requires', 'ensures', 'invariant', 'decreases'].includes(tag.tagName.text)) continue;
+      for (const tag of [...ts.getJSDocTags(host), ...bodyTags(host)]) {
+        if (!['requires', 'ensures', 'invariant', 'decreases', 'assert'].includes(tag.tagName.text)) continue;
         const text = file.text.slice(tag.tagName.end, tag.end);
         for (const [name] of text.matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*(?=\s*\()/g))
           if (byName || ts.isClassDeclaration(statement) || name === 'implies') calls.push({ name, tag, host });

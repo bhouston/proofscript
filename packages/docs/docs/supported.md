@@ -25,7 +25,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Calling imported helpers              | Yes, with [every form of import](#imports-and-exports)               | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
 | Calling functions of a package        | Yes, if they have [contracts](contracts.md#contracts-of-packages)    | No                                                                         |
 | Array parameters                      | Yes                                                                  | Only in functions, and not with `--float64`                                |
-| `invariant(...)` for loops            | Yes                                                                  | No. Simple loops work without one                                          |
+| Loop invariants                       | In comments, or as calls of `invariant(...)`                         | In [comments](jsdoc.md#loop-invariants-and-assertions)                     |
 | `--gen-tests`                         | Exported functions                                                   | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                                                            | 10 seconds                                                                 |
 
@@ -107,7 +107,7 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Feature                             | Status      | Notes                                                                                                                                 |
 | ----------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `if`, `else`, ternary, early return | Supported   | Conditions must be booleans. `if (n)` on a number reports `Expected boolean, got number`.                                             |
-| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](rts.md#loop-with-for-and-forof) from you.                                    |
+| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                           |
 | `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                  |
 | `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                              |
 | `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                               |
@@ -187,11 +187,9 @@ Plain `number` includes NaN. A hint under the counterexample says when only NaN,
 
 ### `Unsupported loop`
 
-The checker could not work out why the loop stops or what it preserves. In the default mode, say what stays true and what shrinks.
+The checker could not work out why the loop stops or what it preserves. Say what stays true and what shrinks in a [comment before the loop](jsdoc.md#loop-invariants-and-assertions).
 
 ```js
-import { decreases, invariant } from '@rattlescript/core';
-
 /**
  * @param {int} n
  * @returns {int}
@@ -199,9 +197,11 @@ import { decreases, invariant } from '@rattlescript/core';
  * @ensures result === 1
  */
 export function halveToOne(n) {
+  /**
+   * @invariant n >= 1
+   * @decreases n
+   */
   while (n > 1) {
-    invariant(n >= 1);
-    decreases(n);
     n = Math.floor(n / 2);
   }
   return n;
@@ -210,13 +210,13 @@ export function halveToOne(n) {
 
 #### What `invariant` costs
 
-`invariant` and `decreases` are real imports, and `invariant` throws at runtime if its condition is false. That has a price that JSDoc contracts do not have:
+Loop comments cost nothing at runtime. You can also import `invariant` and `decreases` and call them at the start of the body. Those are real imports, and `invariant` throws at runtime if its condition is false. That has a price:
 
 - `@rattlescript/core` moves from `devDependencies` to `dependencies`. It brings Z3 and TypeScript with it, about 64 MB installed.
 - Importing it loads the whole checker. On an Apple M3 with Node 26, the median startup of an empty script went from 0.03 s to 0.10 s. A separate test measured 0.05 s to 0.22 s.
 - It imports Node.js modules, so keep it out of browser code.
 
-Prefer a plain loop that verifies without an invariant, or write the function in a [`.rts` module](rts.md), where invariants are removed when it is built. Writing them in comments is tracked in [#230](https://github.com/bhouston/rattlescript/issues/230).
+Prefer comments, except for the invariant of a [`reduce`](rts.md#fold-an-array-with-reduce), which needs the import in JavaScript and TypeScript. A [`.rts` module](rts.md) has clauses for both, which are removed when it is built.
 
 ### `Inconclusive solver result`
 
