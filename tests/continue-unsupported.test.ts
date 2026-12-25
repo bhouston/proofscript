@@ -255,7 +255,8 @@ test('reports and skips declarations that run no code, but rejects the rest', as
   const skipped = await verify([
     write(
       'inert.ts',
-      fn + 'interface Shape { x: number }\ntype Pair = [number, number];\nclass Box { y = 0; get v() { return 1; } }\n',
+      fn +
+        'interface Shape extends Object { x: number }\ntype Pair = [number, number];\nclass Box { y = 0; get v() { return 1; } }\n',
     ),
   ]);
   expect(skipped.verified).toEqual(['one']);

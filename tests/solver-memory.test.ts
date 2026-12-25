@@ -100,6 +100,30 @@ test('running out of memory leaves one function inconclusive and keeps the other
   expect(again.diagnostics[1]!.message).toBe(exhausted);
 });
 
+test('a long regular expression leaves one function inconclusive and keeps the other results', async () => {
+  control.megabytes = 1500;
+  const long = `/** @param {string} x
+ * @returns {boolean}
+ * @ensures result === result */
+export function long(x) { return /^${'[aA][bB]'.repeat(1500)}$/.test(x); }
+`;
+  const file = save(
+    light('good', 'result >= 0') + long + light('later', 'result >= 0') + light('wrong', 'result >= 5'),
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['good', 'later']);
+  expect(report.diagnostics).toEqual([
+    expect.objectContaining({
+      line: 9,
+      message: expect.stringMatching(
+        /^Inconclusive solver result.*The solver ran out of stack space\. A smaller function/,
+      ),
+    }),
+    expect.objectContaining({ message: 'Postcondition failed', counterexample: expect.anything() }),
+  ]);
+  expect(control.modules).toBe(2);
+});
+
 // Leave less room in the heap than Z3 may use, so that an allocation passes its end.
 test('a crash of Z3 at the end of the heap is an inconclusive result', async () => {
   control.megabytes = 1500;

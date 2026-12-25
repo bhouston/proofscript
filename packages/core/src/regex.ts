@@ -1,5 +1,5 @@
 import type { Context, Re } from 'z3-solver';
-import { stringLiteral } from './strings.js';
+import { stringLiteral } from './terms.js';
 
 // Regular-expression literals for RegExp.prototype.test, without the u or v
 // flag. A pattern matches UTF-16 code units, the alphabet of the Z3 strings

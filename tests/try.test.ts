@@ -286,6 +286,95 @@ export function f(n: int, xs: readonly int[]): int { ${body} }`;
   expect(overflow(ts.transpile(text, { target: ts.ScriptTarget.ES2022 }), 'f(1, [1, 2])')).toBe('1,2');
 });
 
+// The forms with a call inside: string methods, and arguments for records, patterns and fields that nobody reads.
+const forms = (post: string, body: string) => `${helpers}
+  function word(n: int): string { if (n <= 0) throw new RangeError('n'); return 'ab'; }
+  function read(p: { v: int; pos: { w: int } }): int { return p.v; }
+  function take({ v, w = 2 }: { v: int; w?: int }): int { return v; }
+  function inner({ pos: { w } }: { pos: { w: int } }): int { return w; }
+  function first({ v }: { v: int; rest?: unknown; next?: unknown }): int { return v; }
+  function strict({ v }: { v: int }): int { if (v <= 0) throw new RangeError('v'); return v; }
+  function check({ v }: { v: int }): void { if (v <= 0) throw new RangeError('v'); }
+  export function f(n: int): int {
+    ensures((r: int) => ${post});
+    let r = 1; try { r = 2; ${body} r = 1; } catch { return r; } return r;
+  }`;
+test.each([
+  ...['.trim()', '.trimStart()', '.trimEnd()', '.toLowerCase()', '.toUpperCase()', '.padStart(5)', ".padEnd(5, '-')"]
+    .concat(".replaceAll('a', 'b')", ".split('b')[0]")
+    .map((method) => `const m = word(n)${method};`),
+  `const m = 'a'.padStart(guard(n));`,
+  `const m = word(n).toUpperCase() === 'AB' ? 1 : 0;`,
+  `const m = read({ v: guard(n), pos: { w: 1 } });`,
+  `const m = read({ v: 1, pos: { w: guard(n) } });`,
+  `const m = take({ v: guard(n) });`,
+  `const m = take({ v: 1, w: guard(n) });`,
+  `const m = inner({ pos: { w: guard(n) } });`,
+  `const m = first({ v: 1, rest: guard(n) });`,
+  `const m = first({ v: 1, rest: { deep: [guard(n)] } });`,
+  `const m = first({ next: guard(n), v: 1 });`,
+  `const m = strict({ v: n });`,
+  `strict({ v: n });`,
+  `check({ v: n });`,
+  `check({ v: guard(n) });`,
+  `if (strict({ v: n }) > 0) { const m = 1; }`,
+])('a throw inside this form reaches the catch: %s', async (body) => {
+  const right = await check(forms('n > 0 || r === 2', body));
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toContain('f');
+  const wrong = await check(forms('r === 1', body));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.messages).toEqual(['Postcondition failed']);
+  const results = run(forms('true', body), ({ f }, n) => (f as (n: number) => number)(n), 'f');
+  expect(results).toEqual(inputs.map((n) => (n > 0 ? 1 : 2)));
+});
+
+test('a call that cannot throw in its contract still reaches the catch in these forms', async () => {
+  const safe = [
+    `const m = 'a'.trim();`,
+    `const m = 'a'.padStart(n);`,
+    `const m = 'a,b'.split(',')[0];`,
+    `const m = read({ v: n, pos: { w: 1 } });`,
+    `const m = take({ v: n });`,
+    `const m = first({ v: 1, rest: positive(1) });`,
+  ];
+  for (const body of safe) expect((await check(forms('r === 1', body))).messages).toEqual(['Postcondition failed']);
+  // The engine rejects a string of this length.
+  const long = forms('true', `const m = 'a'.padStart(n < 1 ? 1 : 2 ** 30);`);
+  expect(run(long, ({ f }, n) => (f as (n: number) => number)(n), 'f')).toEqual(inputs.map((n) => (n < 1 ? 1 : 2)));
+});
+
+test('a call statement can drop a result that is a number or void', async () => {
+  const text = (post: string) => `${helpers}
+  function maybe(n: number): number | void { if (n < 0) throw new RangeError('n'); if (n > 0) return n; return undefined; }
+  export function f(n: int): int {
+    ensures((r: int) => ${post});
+    let r = 1; try { r = 2; maybe(n); r = 1; } catch { return r; } return r;
+  }`;
+  expect(await check(text('n >= 0 || r === 2'))).toMatchObject({
+    verified: expect.arrayContaining(['f']),
+    messages: [],
+  });
+  expect((await check(text('r === 1'))).messages).toEqual(['Postcondition failed']);
+  expect(run(text('true'), ({ f }, n) => (f as (n: number) => number)(n), 'f')).toEqual(
+    inputs.map((n) => (n < 0 ? 2 : 1)),
+  );
+});
+
+test('a try reads and assigns the names of a destructured parameter', async () => {
+  const text = (post: string) => `${helpers}
+  export function f({ v, w = 2 }: { v: int; w?: int }): int {
+    ensures((r: int) => ${post});
+    try { v = w; mustBePositive(w); v = 7; } catch { return v; } finally { w = 0; }
+    return v + w;
+  }`;
+  const right = await check(text('r === 7 || r === w'));
+  expect(right.messages).toEqual([]);
+  expect((await check(text('r === 7 || r === v'))).messages).toEqual(['Postcondition failed']);
+  const call = ({ f }: Record<string, never>, w: number) => (f as (p: object) => number)({ v: 9, w });
+  expect(run(text('true'), call, 'f')).toEqual(inputs.map((w) => (w > 0 ? 7 : w)));
+});
+
 test('the engine can end a getter for lack of stack', async () => {
   const text = (work: string) => `export class Item {
     /** @type {number} */ a = 1;

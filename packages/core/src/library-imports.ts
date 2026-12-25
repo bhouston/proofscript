@@ -6,7 +6,7 @@ import { typescriptFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { annotate, contractImports, declaredNames } from './jsdoc.js';
 import { knownNumericType } from './jsdoc-numeric.js';
-import { ambientModule as ambient } from './library.js';
+import { ambientModule as ambient, platformFile } from './library.js';
 import type { ImportUse } from './module-scope.js';
 import { ownCall, ownLimit } from './module-writes.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -62,14 +62,61 @@ const named = (text: string) =>
 
 const oneLine = (text: string) => text.replace(/\s*\r?\n[\s*]*/g, ' ');
 
+// A tag with a type in braces, up to the last brace, or a `@type` with the rest of its line.
+const typeTag = /@(?:(type)\b[\s*]*|\w+[ \t]*)(?=\{((?:(?!\*\/|@)[^])*)\}|(.*))/g;
+const unusedTag = (text: string) =>
+  `The type {${oneLine(text).trim()}} in a comment has no effect. Write the type of a parameter in a @param tag, ` +
+  'and the type of a field in a @type tag with braces on the line before the field';
+
+// The type in the first tag that states a range without effect, in the comments of a declaration of a package or of
+// a type that it uses. This reads all the text, because TypeScript drops most of these comments.
+function unusedType(node: ts.FunctionDeclaration, checker: ts.TypeChecker): string | undefined {
+  const seen = new Set<ts.Node>();
+  const queue: ts.Node[] = [node];
+  for (const at of queue) {
+    if (seen.has(at)) continue;
+    seen.add(at);
+    const { text } = at.getSourceFile();
+    const applied = new Set<number>();
+    const visit = (child: ts.Node) => {
+      const tag = ts.isPropertySignature(child) && ts.getJSDocTypeTag(child);
+      if (tag && tag.typeExpression.type.getText() === child.type?.getText()) applied.add(tag.getStart());
+      if (ts.isIdentifier(child)) {
+        let symbol = checker.getSymbolAtLocation(child);
+        if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+        for (const found of symbol?.declarations ?? []) {
+          const file = found.getSourceFile();
+          const statement = ts.findAncestor(found, ts.isStatement);
+          if (statement && !ts.isModuleDeclaration(statement) && !platformFile(file) && !seen.has(statement))
+            if (owner(file.fileName).name !== '@rattlescript/core') queue.push(statement);
+        }
+      }
+      ts.forEachChild(child, visit);
+    };
+    const signature = ts.isFunctionDeclaration(at) ? at : undefined;
+    for (const part of signature ? [...signature.parameters, signature.type] : [at]) if (part) visit(part);
+    const end = signature?.body?.getStart() ?? at.end;
+    const after = ts.getTrailingCommentRanges(text, at.end)?.at(-1)?.end ?? end;
+    for (const [from, to] of [
+      [at.pos, end],
+      [at.end, after],
+    ] as const)
+      for (const m of text.slice(from, to).matchAll(typeTag)) {
+        const start = from + m.index;
+        // The @param and @returns tags before a function have an effect.
+        if (applied.has(start) || (signature && !m[1] && start < signature.parameters.pos)) continue;
+        const type = m[2] ?? (m[1] ? m[3]!.split('*/')[0]! : '');
+        if (numeric(type) || (m[1] && named(type))) return type;
+      }
+  }
+  return;
+}
+
 // A type in JSDoc can say more than the declared type, as in `@param {int} x`
 // on a number. TypeScript ignores it, so check that the two agree.
 function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
   const seen = new Set<ts.Node>();
   let checks = '';
-  for (const p of node.parameters)
-    if (numeric(node.getSourceFile().text.slice(p.pos, p.getStart())))
-      throw new Error('Write the numeric type of ' + p.name.getText() + ' in a @param tag');
   const tags = node.getChildren().flatMap((child) => (ts.isJSDoc(child) ? [...(child.tags ?? [])] : []));
   const names = 'param|arg|argument|returns?';
   if (
@@ -84,13 +131,18 @@ function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
     if (ts.isJSDocTypeLiteral(typeExpression.type)) throw new Error('Nested @param tags are unsupported');
     const text = oneLine(typeExpression.getText().slice(1, -1).trim());
     const target = ts.isJSDocParameterTag(tag)
-      ? node.parameters.find((p) => p.name.getText() === tag.name.getText())
+      ? // A destructured parameter has no name, so its tag is the one at its position.
+        node.parameters.find((p, i) =>
+          ts.isIdentifier(p.name) ? p.name.text === tag.name.getText() : tag === tags.filter(ts.isJSDocParameterTag)[i],
+        )
       : node;
     const parsed = ts.createSourceFile('type.ts', 'type T = ' + text, ts.ScriptTarget.ES2022);
     if ((parsed as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length)
       throw new Error('Expected a TypeScript type in @' + tag.tagName.text + ' {' + text + '}');
     if (!target?.type || seen.has(target)) {
-      if (numeric(tag.getText())) throw new Error('Cannot match @' + tag.tagName.text + ' {' + text + '} to a type');
+      // Such a tag also moves the position of those for the patterns.
+      if (numeric(tag.getText()) || node.parameters.some((p) => ts.isObjectBindingPattern(p.name)))
+        throw new Error('Cannot match @' + tag.tagName.text + ' {' + text + '} to a type');
       continue;
     }
     seen.add(target);
@@ -99,7 +151,11 @@ function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
     if (text === oneLine(declared)) continue;
     if (numeric(declared)) {
       if (numeric(text)) throw new Error('The types {' + text + '} and ' + oneLine(declared) + ' differ');
-    } else if (numeric(text) || named(text)) edits.push({ start: target.type.getStart(), end: target.type.end, text });
+    } else if (numeric(text) || named(text)) {
+      const inner = /@type\b[\s*]*\{?([^}]*)/.exec(declared);
+      if (inner) throw new Error(unusedTag(inner[1]!));
+      edits.push({ start: target.type.getStart(), end: target.type.end, text });
+    }
   }
   return checks;
 }
@@ -329,6 +385,8 @@ export function libraryImports(
     for (const p of node.parameters)
       if (p.type && ts.isArrayTypeNode(p.type))
         reject(`it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
+    const unused = unusedType(node, program.getTypeChecker());
+    if (unused) reject(unusedTag(unused));
     const issue =
       program.getSyntacticDiagnostics(source)[0] ??
       program

@@ -248,7 +248,7 @@ function instrument(module: Module, locate: (from: string, name: string) => stri
   const contracts: string[] = [];
   for (const target of targets) {
     const params = target.fn.parameters.map((p) => p.getText()).join(', ');
-    const names = target.fn.parameters.map((p) => (ts.isIdentifier(p.name) ? p.name.text : 'undefined'));
+    const names = target.fn.parameters.map((p) => rebuilt(p.name));
     const method = !!target.cls;
     const make = (body: string, extra = '') =>
       `function(${[extra, params].filter(Boolean).join(', ')}) { return (${body}); }`;
@@ -294,6 +294,13 @@ function instrument(module: Module, locate: (from: string, name: string) => stri
   return ts.transpileModule(text, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true },
   }).outputText;
+}
+
+/** An expression for the argument of a parameter, made from the names that it binds. */
+function rebuilt(name: ts.BindingName): string {
+  if (ts.isIdentifier(name)) return name.text;
+  if (ts.isArrayBindingPattern(name)) return 'undefined';
+  return `{ ${name.elements.map((e) => `${(e.propertyName ?? e.name).getText()}: ${rebuilt(e.name)}`).join(', ')} }`;
 }
 
 const strings = ['', 'a', '0', '-1', 'A', 'ab', ' ', 'a-vip', '\ud800', '\udc00', '\u{1f600}', '\u0000', 'é'];
@@ -515,7 +522,8 @@ class Values {
   private record(members: ts.NodeArray<ts.TypeElement>, source: ts.SourceFile) {
     const object: Record<string, unknown> = {};
     for (const m of members) {
-      if (!ts.isPropertySignature(m) || !m.type || m.questionToken) throw new Skip('record member ' + m.getText());
+      if (!ts.isPropertySignature(m) || !m.type) throw new Skip('record member ' + m.getText());
+      if (m.questionToken && this.next() < 0.3) continue;
       object[m.name.getText()] = this.make(m.type, source);
     }
     return object;
