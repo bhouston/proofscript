@@ -34,23 +34,57 @@ test.each([
   '[].constructor.prototype[key] = () => [];',
   'const { constructor: A } = []; A.prototype[key] = () => [];',
   'function patch(o, k, f) { o[k] = f; }\npatch([].__proto__, key, () => []);',
+  'const A = Array; A.prototype[key] = () => [];',
+  'function patch(C, k, f) { C.prototype[k] = f; }\npatch(Array, key, () => []);',
+  'const { prototype: p } = Array; p[key] = () => [];',
+  '[Array][0].prototype[key] = () => [];',
+  'class X extends Array { static p() { return super.prototype; } }\nX.p()[key] = () => [];',
+  `Reflect.get(Array, 'prototype')[key] = () => [];`,
+  'const A = Array; Object.assign(A.prototype, { [key]: () => [] });',
+  '[].__proto__.constructor = { [Symbol.species]: function () { return { length: 0 }; } };',
+  `Object.defineProperty([].__proto__, '1', { set() {}, get() { return 9; } });`,
 ])('rejects an array method in a file with %s', async (patch) => {
   const { verified, messages } = await check(key + patch, 'return xs.slice();');
   expect(verified).toEqual([]);
   expect(messages).toContain('The method slice may be replaced in this file');
 });
 
-test('rejects a spread in a file that may replace the array iterator', async () => {
-  const patch = '[].__proto__[Symbol.iterator] = function* () { yield 1; };';
+test.each([
+  '[].__proto__[Symbol.iterator] = function* () { yield 1; };',
+  'const A = Array; A.prototype[Symbol.iterator] = function* () {};',
+  '[].values().__proto__.next = () => ({ done: true });',
+  'Object.getPrototypeOf([].values()).next = () => ({ done: true });',
+])('rejects a spread in a file with %s', async (patch) => {
   const { verified, messages } = await check(patch, 'return [...xs, 1];', 'xs.length + 1');
   expect(verified).toEqual([]);
   expect(messages).toContain('The iterator of an array may be replaced in this file');
 });
 
 test.each([
+  [`global['Math'].max = () => 0;`, 'Using Math indirectly'],
+  [`const { 'Math': M } = global; M.max = () => 0;`, 'Using Math indirectly'],
+  [`const { ['Math']: M } = global; M.max = () => 0;`, 'Using Math indirectly'],
+  [`global.String = () => 'x';`, 'Shadowed intrinsics'],
+  [`global['String'] = () => 'x';`, 'Shadowed intrinsics'],
+  [`Object.defineProperty(global, 'String', { value: () => 'x' });`, 'Shadowed intrinsics'],
+  [`(0, eval)('Array.prototype.slice = () => []');`, 'eval may replace'],
+  [`const e = eval; e('Array.prototype.slice = () => []');`, 'eval may replace'],
+  [`Function('Array.prototype.slice = () => []')();`, 'Function may replace'],
+  [`new Function('Array.prototype.slice = () => []')();`, 'Function may replace'],
+  [`const F = Function; F('Array.prototype.slice = () => []')();`, 'Function may replace'],
+])('rejects a file with %s', async (patch, message) => {
+  const { verified, messages } = await check(patch, 'return xs.slice();');
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
+});
+
+test.each([
   'const counts = {};\nexport function add(k) { counts[k] = 1; }',
   'const counts = {};\nexport class C { clone(k) { counts[k] = 1; return new this.constructor(); } }',
   'export const proto = (o) => Object.getPrototypeOf(o);',
+  'const counts = {};\nexport function add(k, v) { if (v instanceof Array || Array.isArray(v)) counts[k] = Array.from(v); }',
+  'export const texts = (xs) => xs.map(String).filter(Boolean);\nexport const spec = { type: Array };',
+  'export class Node { link(n) { this.next = n; } }\nexport const isFunction = (f) => f instanceof Function;',
 ])('accepts array methods and spread beside %s', async (module) => {
   expect((await check(module, 'return xs.slice();')).verified).toEqual(['copy']);
   expect((await check(module, 'return [...xs, 1];', 'xs.length + 1')).verified).toEqual(['copy']);

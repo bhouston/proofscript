@@ -27,6 +27,9 @@ export const expressionExpected = (tag: string, lines = 'on one line ') =>
   `Expected one expression ${lines}after @${tag}. Put notes above the tags` +
   (tag === 'decreases' ? '' : `, and split a long condition into several @${tag} tags`);
 
+const isLiteralText = (node: ts.Node) =>
+  ts.isStringLiteral(node) || ts.isRegularExpressionLiteral(node) || ts.isTemplateLiteralToken(node);
+
 // A complete literal is inert text, unless it could end the comment or start
 // another tag. Blank the others, so that their contents are not read as syntax.
 // The braces of an object literal are a pair like any other. Those of a block stay.
@@ -37,14 +40,15 @@ function blankLiterals(text: string): string {
     output = output.slice(0, node.getStart() - 1) + blank + output.slice(node.end - 1);
   };
   (function visit(node: ts.Node) {
-    if (
-      (ts.isStringLiteral(node) || ts.isRegularExpressionLiteral(node) || ts.isTemplateLiteralToken(node)) &&
-      !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText())
-    )
+    if (isLiteralText(node) && !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText()))
       replace(node, '0'.repeat(node.end - node.getStart()));
     if (ts.isObjectLiteralExpression(node)) {
-      replace(node.getFirstToken()!, '(');
-      replace(node.getLastToken()!, ')');
+      const [open, close] = [node.getFirstToken(), node.getLastToken()];
+      // Text that is not an expression, such as `{@link a}`, can lack them. Its braces stay.
+      if (open && close) {
+        replace(open, '(');
+        replace(close, ')');
+      }
     }
     ts.forEachChild(node, visit);
   })(source);
@@ -108,13 +112,19 @@ export const bodyTags = (host: ts.Node) => bodyComments(host).flatMap(({ tags })
 
 /**
  * The text after the name of a tag in a function body. Each line break is blank, with the star after it,
- * so an expression can have several lines and every offset stays the same.
+ * so an expression can have several lines and every offset stays the same. A line break in a literal is part of
+ * its value, so that text is returned as it is, and {@link tagExpression} rejects it.
  */
-export const bodyClause = (tag: ts.JSDocTag) =>
-  tag
-    .getSourceFile()
-    .text.slice(tag.tagName.end, tag.end)
-    .replaceAll(/\r?\n[ \t]*\*?/g, (line) => ' '.repeat(line.length));
+export function bodyClause(tag: ts.JSDocTag): string {
+  const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
+  const text = raw.replaceAll(/\r?\n[ \t]*\*?/g, (line) => ' '.repeat(line.length));
+  const broken = (node: ts.Node): boolean =>
+    (isLiteralText(node) && /[\r\n]/.test(raw.slice(node.getStart() - 1, node.end - 1))) ||
+    !!ts.forEachChild(node, broken);
+  return text !== raw && broken(ts.createSourceFile('clause.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true))
+    ? raw
+    : text;
+}
 
 /** The first problem in a comment before a loop or a statement. The tags of a misplaced comment stay unbound. */
 export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string } | undefined {

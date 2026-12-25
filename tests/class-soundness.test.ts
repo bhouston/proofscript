@@ -2097,7 +2097,7 @@ export class C {
 export function g() {
   eval('f = () => 2');
 }`,
-    message: 'Direct eval may replace any declaration of the module',
+    message: 'eval may replace any declaration of the module',
   },
   {
     name: 'setter entry',
@@ -2449,7 +2449,7 @@ export class D extends A {
 export function g() {
   eval('A.prototype.h = () => 2');
 }`,
-    message: 'Direct eval may replace any declaration of the module',
+    message: 'eval may replace any declaration of the module',
   },
   {
     name: 'lost arr',

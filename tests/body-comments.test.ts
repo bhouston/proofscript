@@ -240,6 +240,22 @@ test.each([
   ],
   ['before an expression', 'return /** @assert n > 4n */ n;', '3:14 Expected @assert'],
   ['with prose', '/** @assert n is big */\n  return n;', '3:7 Expected one expression after @assert'],
+  [
+    'with a template of several lines',
+    '/** @assert `a\n   * b` === `a      b` */\n  return n;',
+    '3:7 Expected one expression after @assert',
+  ],
+  [
+    'with a string of several lines',
+    '/** @assert "a\n b" === "a  b" */\n  return n;',
+    '3:7 Expected one expression after @assert',
+  ],
+  [
+    'with a template of several lines and a substitution',
+    '/** @assert `${n}\r\n b` === `${n}  b` */\n  return n;',
+    '3:7 Expected one expression after @assert',
+  ],
+  ['with a link', '/** @assert n === {@link n} */\n  return n;', '3:7 Expected one expression after @assert'],
   ['with a typo', '/** @asert n > 4n */\n  return n;', '3:7 Unknown contract tag @asert. Did you mean @assert?'],
   ['in an ordinary comment', '// @assert n > 4n\n  return n;', '3:6 Contract tag @assert is ignored'],
   ['about a later local', '/** @assert a === n */\n  const a = n;\n  return a;', "'a' used before its declaration"],

@@ -101,6 +101,13 @@ function indirect(node: ts.Identifier) {
     ((ts.isPropertyAssignment(parent) || ts.isClassElement(parent) || ts.isTypeElement(parent)) && parent.name === node)
   );
 }
+// `global['Math']` and `const { 'Math': m } = global` are other names for the same object too.
+const namedMember = (node: ts.StringLiteralLike) =>
+  namespaces.has(node.text) &&
+  node.text !== 'Number' &&
+  ((ts.isElementAccessExpression(node.parent) && node.parent.argumentExpression === node) ||
+    (ts.isBindingElement(node.parent) && node.parent.propertyName === node) ||
+    (ts.isComputedPropertyName(node.parent) && ts.isBindingElement(node.parent.parent)));
 const comparisons = new Set([
   ts.SyntaxKind.InstanceOfKeyword,
   ts.SyntaxKind.EqualsEqualsToken,
@@ -485,13 +492,40 @@ export function returnsOnly(node: ts.Node, test: (value: ts.Expression) => boole
 /** Not a name that source text can write, so it cannot be the name of a property. */
 export const patchedBuiltins = '* of a built-in';
 
-// The ways to the prototype of a built-in that `builtin` and `indirect` do not reject.
-// ponytail: `[][a][b] = f` with both keys known only at run time is not found. Rejecting it would reject every
+// Whether a node may lead to the prototype of a built-in in a way that `builtin` and `indirect` do not reject:
+// from an instance, from a subclass, or from a constructor under another name.
+// ponytail: names built at run time are not found, such as `[][a][b] = f`. Rejecting them would reject every
 // write to a nested record.
-const reachesPrototype = (node: ts.Node) =>
-  (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
-  (['__proto__', 'getPrototypeOf'].includes(node.text) ||
-    (node.text === 'constructor' && !/^new this\.constructor\b/.test(node.parent.parent.getText())));
+function reachesPrototype(node: ts.Node) {
+  if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return false;
+  if (['__proto__', 'getPrototypeOf'].includes(node.text)) return true;
+  if (node.text === 'constructor') return !/^new this\.constructor\b/.test(node.parent.parent.getText());
+  if (node.text === 'prototype') return /^super\b/.test(node.parent.getText());
+  return ts.isIdentifier(node) && /^[A-Z][a-z]/.test(node.text) && intrinsics.has(node.text) && valueUse(node);
+}
+
+// Whether an identifier is used as a value: not called, not the object of a member access, and not only a name.
+function valueUse(node: ts.Identifier) {
+  const { parent } = node;
+  if (ts.isBinaryExpression(parent)) return !comparisons.has(parent.operatorToken.kind);
+  if (ts.isPropertyAccessExpression(parent)) return parent.name === node && globalMember(node);
+  return !(
+    ts.isTypeNode(parent) ||
+    ts.isQualifiedName(parent) ||
+    ts.isTypeOfExpression(parent) ||
+    ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) ||
+    ((ts.isPropertyAssignment(parent) || ts.isClassElement(parent) || ts.isTypeElement(parent)) && parent.name === node)
+  );
+}
+
+// `eval` and `Function` run text that this package does not read.
+function runsText(node: ts.Identifier) {
+  if (node.text === 'eval')
+    return valueUse(node) || (ts.isCallExpression(node.parent) && node.parent.expression === node);
+  return (
+    node.text === 'Function' && (valueUse(node) || ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent))
+  );
+}
 
 const cache = new WeakMap<ts.SourceFile, ModuleWrites>();
 const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
@@ -514,7 +548,11 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
     if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text)) throw new Error(shadowed);
   }
+  function globalValue(object: ts.Expression | undefined, key: string | undefined) {
+    if (object && key && globalObjects.has(unwrap(object).getText()) && intrinsics.has(key)) throw new Error(shadowed);
+  }
   function property(key: string, object?: ts.Expression, value?: Stored) {
+    globalValue(object, key);
     writes.properties.add(key);
     if (value) writes.stores.set(key, [...(writes.stores.get(key) ?? []), value]);
     if (!object || !ownInstance(object)) writes.foreign.add(key);
@@ -527,7 +565,6 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       writes.bindings.add(node.text);
     } else if (ts.isPropertyAccessExpression(node)) {
       builtin(node.expression);
-      if (node.expression.getText() === 'globalThis' && intrinsics.has(node.name.text)) throw new Error(shadowed);
       property(node.name.text, node.expression, value);
       if (node.name.text === '__proto__') define(undefined, undefined);
     } else if (ts.isElementAccessExpression(node)) {
@@ -561,8 +598,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     if (!object || !['Object', 'Reflect'].includes(callee.expression.getText())) return;
     if (['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf', 'set', 'deleteProperty'].includes(name))
       builtin(object);
-    if (name === 'defineProperty') define(key && literalKey(key), value);
-    else if (name === 'setPrototypeOf') define(undefined, undefined);
+    if (name === 'defineProperty') {
+      globalValue(object, key && literalKey(key));
+      define(key && literalKey(key), value);
+    } else if (name === 'setPrototypeOf') define(undefined, undefined);
     else if (name === 'set' || name === 'deleteProperty')
       property((key && literalKey(key)) ?? '*', object, name === 'set' ? 'unseen' : undefined);
     else if (name === 'defineProperties') {
@@ -591,7 +630,9 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   function visit(node: ts.Node): void {
     prototypes ||= reachesPrototype(node);
     if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) throw new Error(shadowed);
-    if (ts.isIdentifier(node) && indirect(node))
+    if (ts.isIdentifier(node) && runsText(node))
+      throw new Error(`${node.text} may replace any declaration of the module`);
+    if ((ts.isIdentifier(node) && indirect(node)) || (ts.isStringLiteralLike(node) && namedMember(node)))
       throw new Error(`Using ${node.text} indirectly is unsupported in isolated mode. Call its members directly`);
     if (
       (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
@@ -613,8 +654,6 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
       target(node.initializer, 'unseen');
     if (ts.isCallExpression(node)) {
-      if (node.expression.getText() === 'eval')
-        throw new Error('Direct eval may replace any declaration of the module');
       reflective(node);
     }
     // Scripts allow a second declaration of a function, and a nested one can
@@ -638,7 +677,11 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   const call = ownFunction(file, false);
   if (call) throw new Error(ownCall(call.name));
   visit(file);
-  if (prototypes && writes.properties.has('*')) writes.properties.add(patchedBuiltins);
+  // An array is read through its iterator and its constructor, and an accessor can stand in for an absent element.
+  const patches =
+    ['*', 'next', 'constructor'].some((key) => writes.properties.has(key)) ||
+    [...writes.accessors].some((key) => /^\d+$/.test(key));
+  if (prototypes && patches) writes.properties.add(patchedBuiltins);
   cache.set(file, writes);
   return writes;
 }
