@@ -94,3 +94,22 @@ test.each([
   const variable = 'function patch(q, f) { { let a; a = f; } }\npatch(Q.prototype, () => 2);';
   expect(await check(method + variable)).toEqual({ verified: ['Q.a'], message: undefined });
 });
+
+const entry = (code: string) => `${method}class Box {
+  constructor(options) { this.x = 1; ${code} }
+  put(q, f) { q[this.x] = f; }
+}
+`;
+
+test.each([
+  `${method}const shape = { x: 1 };\nconst cfg = JSON.parse('{"x":"a"}');\nQ.prototype[cfg.x] = () => 2;`,
+  `${method}const shape = { x: 1 };\nfunction put(o, f) { const k = o.x; Q.prototype[k] = f; }\nput({ ...JSON.parse('{"x":"a"}') }, () => 2);`,
+  `${entry('Object.assign(this, options);')}new Box({ x: 'a' }).put(Q.prototype, () => 2);`,
+])('a property is no number because another one of its name is: %s', async (source) => {
+  expect(breaks(source)).toBe(true);
+  expect(await check(source)).toEqual({ verified: [], message: replaced });
+});
+
+test('a field that its class only sets to numbers is a numeric key', async () => {
+  expect(await check(entry('this.x += options.length * 2;'))).toEqual({ verified: ['Q.a'], message: undefined });
+});

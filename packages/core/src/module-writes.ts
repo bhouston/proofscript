@@ -450,7 +450,10 @@ function origins(file: ts.SourceFile) {
       return op === '+' && numericKey(node.left, seen);
     }
     if (ts.isCallExpression(node)) return /^Math\.\w+$/.test(node.expression.getText()) && !rebound('Math');
-    const name = ts.isIdentifier(node) ? node : ts.isPropertyAccessExpression(node) ? node.name : undefined;
+    // An object can come from code that is not in this file, except for an instance of a class of this file. A write
+    // to `this` under a key known only at run time counts as one to every method.
+    const field = ts.isPropertyAccessExpression(node) && ownInstance(node.expression) ? node.name : undefined;
+    const name = ts.isIdentifier(node) ? node : field;
     if (!name) return false;
     // A cycle adds no value of its own.
     if (seen.has(name.text)) return true;
