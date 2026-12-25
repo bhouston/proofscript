@@ -2,6 +2,7 @@ import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { tableOf, tableProblem, type Table } from './constant-tables.js';
 import {
+  builtIn,
   compilesTo,
   implementationFile,
   javascriptFile,
@@ -97,7 +98,7 @@ export function isModuleValue(d: ts.Declaration) {
 }
 
 const globalObject = (id: ts.Expression, checker: ts.TypeChecker) =>
-  ts.isIdentifier(id) && !!checker.getSymbolAtLocation(id)?.valueDeclaration?.getSourceFile().hasNoDefaultLib;
+  ts.isIdentifier(id) && builtIn(checker.getSymbolAtLocation(id)?.valueDeclaration);
 
 /** The operands of a power, as `a ** b` or `Math.pow(a, b)`. */
 function powerOperands(node: ts.Node, checker: ts.TypeChecker) {
