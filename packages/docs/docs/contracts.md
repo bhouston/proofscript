@@ -44,7 +44,21 @@ boxes.ts:12:10  Precondition failed calling acme.boxes
 1 verified, 1 diagnostics
 ```
 
-The checker proves each `@requires` at every call and then assumes each `@ensures`. It never looks at the implementation in the package, so **the contract is trusted**. This includes that the function changes nothing the checked code can see: not its arguments, not the DOM and not any other shared object. Do not write a contract for a function that sets `document.title`, for example. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
+The checker proves each `@requires` at every call and then assumes each `@ensures`. It never looks at the implementation in the package, so **the contract is trusted**. This includes that the function changes nothing the checked code can see: not its arguments, not the DOM and not any other shared object. Do not write a contract for a function that sets `document.title`, for example. It also includes that the function does not run forever. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
+
+### A package function may throw
+
+A contract says which results are possible, not that there is one. The checker therefore treats a call to a package function like a call to a [function that may throw](supported.md#functions-that-throw):
+
+- The guarantees hold after the call, for the case that it returns. The code before the call and on other paths cannot rely on them.
+- The report says `May throw` for each function that calls it, directly or through other functions.
+- An assertion cannot call it, because a build erases assertions. Store the result in a `const` and use that in the assertion.
+
+```text
+An assertion cannot call acme.boxes, which may throw
+```
+
+[Contract packs](#contract-packs) are different. Their methods must return for every permitted call, so calling them does not add `May throw`.
 
 ### Where contracts come from
 
@@ -67,8 +81,10 @@ Functions of Node.js modules have no contracts, so an import such as `randomInt`
 
 ### Publish contracts
 
-- `rts build` writes the contracts of a `.rts` module into its `.d.ts` file. See [`.rts` modules](rts.md). A function that [may throw](supported.md#functions-that-throw) gets no contract there, because a contract in a declaration says that every permitted call returns.
-- `tsc` copies JSDoc comments into declaration files, unless `removeComments` is set. Use JSDoc tags for this. Contracts written as `requires(...)` calls are in the function body, which a declaration file does not have. `tsc` also copies the tags of a function that [may throw](supported.md#functions-that-throw), and an importer then assumes that every permitted call returns. Publish such a function only with a `@requires` that rules out the `throw`.
+A function that [may throw](#a-package-function-may-throw) can have a contract like any other.
+
+- `rts build` writes the contracts of a `.rts` module into its `.d.ts` file. See [`.rts` modules](rts.md).
+- `tsc` copies JSDoc comments into declaration files, unless `removeComments` is set. Use JSDoc tags for this. Contracts written as `requires(...)` calls are in the function body, which a declaration file does not have.
 
 Start each comment on a line of its own before the declaration. TypeScript does not attach a comment that follows `{` or `;` on the same line, and the checker reports a contract there as an error.
 
@@ -82,13 +98,13 @@ In a declaration, `int` and the other [numeric types](numbers.md) can appear in 
 | Parameters                                                                       | Scalars, readonly records, readonly arrays, `ReadonlyMap` and `ReadonlySet`.                    |
 | Results                                                                          | Scalars, readonly arrays and record types written in place, such as `{ readonly low: bigint }`. |
 | Readonly record types                                                            | Supported, with `import type`.                                                                  |
-| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can throw, run forever or change something.           |
+| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                  |
 | Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                       |
 | Mutable array and record parameters                                              | Rejected, because the function could change them.                                               |
 | Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                 |
 | Calls from class methods and with `--isolated`                                   | Rejected.                                                                                       |
 
-If a function needs nothing and you know that it returns normally, say so with `@requires true`.
+If a function needs nothing, and you know that it changes nothing and does not run forever, say so with `@requires true`.
 
 A misspelled tag or a contract that the checker cannot read is an error where a checked function uses the import. So is a call for which no result could satisfy the contract, if the solver finds that out:
 

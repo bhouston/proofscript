@@ -346,18 +346,27 @@ test('isolated functions can throw, and methods cannot', async () => {
   expect(ok).toEqual({ verified: ['root'], mayThrow: ['root'], messages: [] });
   const wrong = await check(checked(throwing.replace('0', '-1')), { isolated: true }, '.js');
   expect(wrong).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
-  for (const body of [throwing, 'return root(n);', 'this.count = -1; const m = root(n); this.count = 0; return m;'])
-    for (const isolated of [true, false]) {
+  const unsupported = 'throw is unsupported in a method. It could leave the object without its invariants';
+  const cases = [
+    [throwing, unsupported],
+    ['return root(n);', 'Expected a pure single-return helper: root'],
+    ['this.count = -1; const m = root(n); this.count = 0; return m;', 'Expected a pure single-return helper: root'],
+    ['this.count = -1; const m = via(n); this.count = 0; return m;', 'Expected a pure single-return helper: via'],
+  ] as const;
+  const via = '\n/** @param {number} n @returns {number} */\nfunction via(n) { return root(n); }\n';
+  const modes = [{}, { numericMode: 'float64' }, { numericMode: 'safe-integer' }] as const;
+  for (const [body, message] of cases)
+    for (const options of modes.flatMap((mode) => [mode, { ...mode, isolated: true }])) {
       const report = await check(
-        `${checked(throwing)}export class Counter {
+        `${checked(throwing)}${via}export class Counter {
           count = 0;
           ${checked(body).replace('export function root', 'next')}
         }`,
-        { isolated },
+        options,
         '.js',
       );
       expect(report.verified).not.toContain('Counter.next');
-      expect(report.messages).toHaveLength(1);
+      expect(report.messages).toContain(message);
     }
 });
 
@@ -430,7 +439,7 @@ export function f(n) { if (${guard}) throw new RangeError('n'); return n + 1n; }
   expect(after.stdout).toMatch(/# pass 0\n# fail 0\n[^]*# skipped 1/);
 });
 
-test('a build keeps the throw and declares no contract for a function that may throw', async () => {
+test('a build keeps the throw and declares the contract', async () => {
   const source = `
     export function positive(n: int): int ensures result === n && result > 0; {
       if (n <= 0) throw new RangeError(\`n: \${n}\`);
@@ -444,7 +453,10 @@ test('a build keeps the throw and declares no contract for a function that may t
     const { positive: compiled } = evaluate(outputs[0]!.javascript, 'positive');
     expect(compiled(2)).toBe(2);
     expect(() => compiled(-1)).toThrow(new RangeError('n: -1'));
-    expect(outputs[0]!.declarations.match(/@ensures.*|@requires.*/g)).toEqual(['@ensures result === n']);
+    expect(outputs[0]!.declarations.match(/@ensures.*|@requires.*/g)).toEqual([
+      '@ensures result === n && result > 0',
+      '@ensures result === n',
+    ]);
   }
 });
 

@@ -619,15 +619,12 @@ function emitOutputs(
     const source = program.getSourceFile(path)!;
     const parsed = native.get(path)!;
     const group = groups.find((g) => g.files.includes(path))!;
-    const { signatures, throws } = group;
+    const { signatures } = group;
     const functions = group.functions.filter((fn) => resolve(fn.loc.file) === path);
     const policy = (fn: ts.FunctionDeclaration) => signatures.get(names.get(fn)!)!.policy;
     let output: Output;
     try {
-      output = {
-        name: basename(path, '.rts.ts'),
-        ...emit(source, checker, { parsed, functions, policy, mayThrow: (fn) => throws.has(names.get(fn)!) }),
-      };
+      output = { name: basename(path, '.rts.ts'), ...emit(source, checker, { parsed, functions, policy }) };
     } catch (e) {
       if (!(e instanceof Inexpressible)) throw e;
       diagnostics.push(parsed.original({ ...e.loc, message: e.message }));

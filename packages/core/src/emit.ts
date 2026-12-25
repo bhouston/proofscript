@@ -43,7 +43,6 @@ function functionDoc(
   docs: ReturnType<typeof contractDocs>,
   declarations: boolean,
   safeInteger: boolean,
-  mayThrow: boolean,
 ) {
   const own = comments(node);
   const tags = own.flatMap((doc) => [...(doc.tags ?? [])]);
@@ -67,11 +66,9 @@ function functionDoc(
   if (returns) edits.set(returns, { end: returns.typeExpression?.end ?? returns.tagName.end, text: result });
   else added.push(result);
   const ordered = new Map([...edits].toSorted(([a], [b]) => a.pos - b.pos));
-  // A contract in a declaration says that a permitted call returns.
-  const undeclared = declarations && mayThrow;
-  const clauses = undeclared ? [] : docs.clauses(node, declarations);
+  const clauses = docs.clauses(node, declarations);
   // A checked function is safe to call. Without a clause its declaration would not say so.
-  if (declarations && !undeclared && !clauses.some((c) => !c.startsWith('@decreases'))) clauses.push('@requires true');
+  if (declarations && !clauses.some((c) => !c.startsWith('@decreases'))) clauses.push('@requires true');
   return comment([...own.flatMap((doc) => docLines(doc, ordered)), ...added, ...clauses]);
 }
 
@@ -91,7 +88,7 @@ function document(
     const add = (at: ts.Node, doc: string) => doc && inserts.push({ at: at.getStart(), text: doc });
     if (ts.isFunctionDeclaration(node)) {
       const safeInteger = contracts.policy(node).defaultSort === 'number';
-      add(target, functionDoc(node, docs, declarations, safeInteger, contracts.mayThrow(node)));
+      add(target, functionDoc(node, docs, declarations, safeInteger));
       return;
     }
     add(target, comment(comments(node).flatMap((doc) => docLines(doc, new Map()))));

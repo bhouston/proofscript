@@ -2453,10 +2453,14 @@ function* statements(body: Stmt[]): Generator<Stmt> {
 }
 const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], body });
 
-/** The functions with a throw statement, or with a call of such a function. */
+/**
+ * The functions with a throw statement, or with a call of such a function. A package function is one of
+ * them, because its contract does not say that it returns.
+ */
 export function mayThrow(functions: Fn[]): Set<string> {
   const throws = new Set<string>();
-  for (const { name, body } of functions) if ([...statements(body)].some((s) => s.kind === 'throw')) throws.add(name);
+  for (const { name, body, trusted } of functions)
+    if (trusted || [...statements(body)].some((s) => s.kind === 'throw')) throws.add(name);
   if (!throws.size) return throws;
   const calls = functions.map(({ name, body }) => [name, [...calledIn(body).keys()]] as const);
   for (let size = 0; size !== throws.size;) {
@@ -2652,10 +2656,11 @@ async function solveAlone(
     }
   }
   if (review && !report.diagnostics.length) {
+    const raises = mayThrow(functions.filter((fn) => !fn.trusted));
     for (const fn of functions) {
       // Projected methods can encode writes as synthetic return values.
       // An alternative body would have to throw on the same inputs.
-      if (fn.trusted || throws.has(fn.name) || (options.methodNames && declaredName(fn.name).includes('$'))) continue;
+      if (fn.trusted || raises.has(fn.name) || (options.methodNames && declaredName(fn.name).includes('$'))) continue;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
           return (await execute(variant, options)).diagnostic;

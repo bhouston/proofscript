@@ -146,7 +146,7 @@ export function truncate(s: string, n: int): string {
   May throw. Its postconditions hold whenever it returns
 ```
 
-- **The report names the functions that may throw,** because their contracts do not say for which inputs they return. With `--json` and in the API, `mayThrow` lists them. A function is on the list if it contains a `throw` or calls a function on the list, even if no input reaches the `throw`. If callers must never see the error, state the condition with `@requires` as well.
+- **The report names the functions that may throw,** because their contracts do not say for which inputs they return. With `--json` and in the API, `mayThrow` lists them. A function is on the list if it contains a `throw`, or calls a function on the list or a [function of a package](contracts.md#a-package-function-may-throw), even if no input reaches the `throw`. If callers must never see the error, state the condition with `@requires` as well.
 - **A call that throws ends the caller too.** After the call, the caller knows the postconditions of the callee. The postconditions of the caller also hold only when it returns.
 - **Some permitted input must return.** If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. A function in which every path ends in a `throw` is rejected.
 - **What can be thrown.** Only `new` with `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError`, and at most a message. The message can be a string, or a template or sum with numbers and booleans. Its own checks apply, such as array bounds. Options such as `{ cause }`, other values and other classes are rejected.
