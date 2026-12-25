@@ -46,7 +46,7 @@ const anyValue = ', got a value of any type. Test its type first';
 const cast = 'The checker cannot prove that the value has this type. Test the value instead';
 const anyArray = 'The type of this array contains any';
 const typeArgument = 'The type any cannot be a type argument';
-const nan = 'TypeScript leaves NaN out of the type of this value';
+const falsy = 'TypeScript leaves false values such as NaN out of the type of this value';
 const anyField = 'is any, which TypeScript accepts for every other type';
 const never = 'TypeScript finds that no value can get here';
 
@@ -84,12 +84,21 @@ test.each([
   ['n: number', 'return isText(n) ? mode(n) : 0;', never],
   ['n: number', 'let y: 0 | 1 = 0; if (!isNumber(n)) { y = n; } return bit(y);', never],
   // NaN is false, and TypeScript gives n && 1 the type 0 | 1.
-  ['n: number', 'return bit(n && 1);', nan],
-  ['n: number', 'const y = n && 1; return bit(y);', nan],
-  ['n: number', 'let b: 0 | 1 = 0; b = n && 1; return bit(b);', nan],
-  ['n: number, c: boolean', 'return bit(c ? (n && 1) : 0);', nan],
-  ['n: number', 'return bit((n && 1) && 1);', nan],
-  ['n: number | null', 'return bitOrNull(n && 1);', nan],
+  ['n: number', 'return bit(n && 1);', falsy],
+  ['n: number', 'const y = n && 1; return bit(y);', falsy],
+  ['n: number', 'let b: 0 | 1 = 0; b = n && 1; return bit(b);', falsy],
+  ['n: number, c: boolean', 'return bit(c ? (n && 1) : 0);', falsy],
+  ['n: number', 'return bit((n && 1) && 1);', falsy],
+  ['n: number | null', 'return bitOrNull(n && 1);', falsy],
+  ['n: number', 'const y = n && 1; if (y === 1) return 0; return record({ a: y });', falsy],
+  ['n: number', 'const a = n && 1; return record({ a });', falsy],
+  ['n: number, m: 0 | 1', 'const y = n && 0; return m !== y ? pass(m) : 0;', falsy],
+  // Nor does TypeScript see that such a value can be false.
+  ['s: Uppercase<string>', "return mode(s && 'up');", falsy],
+  ['s: Lowercase<string>', "const y = s && 'up'; return mode(y);", falsy],
+  // A boolean variable gets the type of the value that it holds.
+  ['b: boolean', 'let y: boolean = true; if (!isFlag(b)) { y = b; } return yes(y);', never],
+  ['n: number', 'if (isNumber(n)) return 0; const y = n; return bit(y);', never],
   ['n: number | null', 'return isNumber(n) ? 0 : bitOrNull(n);', 'The value can be something other than null'],
 ])('rejects f(%s) { %s }', async (parameters, body, message) => {
   const { verified, messages } = await check(`
@@ -99,6 +108,7 @@ function same<T>(x: T): T { return x; }
 function pass<T extends 0 | 1>(x: T): number { return bit(x); }
 function rest<T>(xs: readonly T[]): readonly T[] { return xs.slice(); }
 function isNumber(x: unknown): x is number { return false; }
+function isFlag(x: unknown): x is boolean { return false; }
 function isText(x: unknown): x is string { return true; }
 /** @ensures result >= 0 */
 export function f(${parameters}): number { ${body} }`);
@@ -138,6 +148,67 @@ export function result(x) { return /** @type {0 | 1} */ (${value}); }
   expect(verified).toEqual(['toAny']);
   expect(messages).toHaveLength(2);
   for (const message of messages) expect(message).toContain(cast);
+});
+
+const place = 'A variable whose type is a type parameter cannot be changed in place';
+test.each([
+  ['<T extends number>(t: T): 1', 'return t && 1;', falsy],
+  ['<T extends string>(t: T): "a"', 'return t && "a";', falsy],
+  ['<T extends bigint>(t: T): 1n', 'return t && 1n;', falsy],
+  ['<T extends boolean>(t: T): true', 'return t && true;', falsy],
+  ['<T extends number | null>(t: T): 1', 'return t && 1;', falsy],
+  ['<T extends A["a"]>(t: T): 1', 'return t && 1;', falsy],
+  ['<T extends number>(ts: readonly T[]): 1', 'const t = ts[0]; return ts.length > 0 ? t && 1 : 1;', falsy],
+  ['<T extends number>(t: T): 1', 'const y = t && 1; return y;', falsy],
+  ['<T extends number>(t: T): true', 'return !!(t && 1);', falsy],
+  ['<T extends number>(t: T): number', 'const y: boolean = !!(t && 1); return yes(y);', falsy],
+  ['<T extends boolean>(t: T): number', 'const y: boolean = t && true; return yes(y);', falsy],
+  ['<T extends number>(t: T, m: number): number', 'const y = t && 1; return m === y ? bit(m) : 0;', falsy],
+  ['<T extends number>(x: T): T', 'x++; return x;', place],
+  ['<T extends bigint>(x: T): T', 'let y = x; --y; return y;', place],
+  ['<T extends number>(x: T): T', 'let y: T | null = x; y++; return y;', place],
+  ['<T extends number>(x: T): T', 'for (let y: T = x; ; y++) { if (y > 1) return y; }', place],
+])('rejects f%s { %s }', async (signature, body, message) => {
+  const { verified, messages } = await check(`
+interface A { readonly a: number }
+export function f${signature} { ${body} }`);
+  expect({ verified, messages }).toEqual({ verified: [], messages: [expect.stringContaining(message)] });
+});
+
+test('accepts a value of a wrong literal type where nothing relies on that type', async () => {
+  const { verified, messages } = await check(`
+import type { int, uint8 } from '@rattlescript/core';
+/** @ensures result === s */
+export function a(s: 'up' | 'down'): string {
+  if (s === 'up') return s;
+  else if (s === 'down') return s;
+  return s;
+}
+/** @ensures result === b */
+export function b(b: boolean): boolean { if (b === true) return true; if (b === false) return false; return b; }
+/** @ensures Object.is(result, n) */
+export function c(n: number): number { if (n === null) return n; return n; }
+/** @ensures implies(n === 5, result === 2) */
+export function d(n: number): number { return (n && 1) * 2; }
+/** @ensures result === (n !== 0 && !Number.isNaN(n)) */
+export function e(n: number): boolean { return (n && 1) === 1; }
+/** @ensures implies(n > 0, result === 1) */
+export function g(n: number): number { const sign = n && (n > 0 ? 1 : -1); return sign; }
+/** @ensures result >= 0 */
+export function h(n: int): number { return bit(n && 1); }
+/** @ensures result >= 0 */
+export function i(n: uint8): number { return bit(n && 1); }
+export function j<T extends number>(t: T, u: T): T { return t && u; }
+export function k<T extends number>(t: T): number { let y: number = t && 1; y++; return y; }
+`);
+  expect({ verified, messages }).toEqual({
+    verified: ['a', 'b', 'c', 'd', 'e', 'g', 'h', 'i', 'j', 'k'],
+    messages: [],
+  });
+  const wrong = await check(`
+/** @ensures result === 1 || result === 0 */
+export function f(n: number): number { const sign = n && 1; return sign; }`);
+  expect(wrong).toEqual({ verified: [], messages: ['Postcondition failed'] });
 });
 
 test('accepts a value that a test shows to be one of the literals', async () => {
@@ -213,12 +284,13 @@ function generate(seed: number) {
     ['bit', '0 | 1', '0', '1'],
     ['mode', "'up' | 'down'", "'up'", "'down'"],
   ] as const);
+  const base = name === 'bit' ? 'number' : 'string';
   const value = (names: readonly string[], depth = 2): string => {
     const inner = () => value(names, depth - 1);
     if (!depth || next(2)) return pick([...names, ...names, ...names, first, second]);
     return pick([
       () => `/** @type {${pick([type, type, 'any', 'unknown', 'number', 'string'])}} */ (${inner()})`,
-      () => `${pick(['toAny', 'same'])}(${inner()})`,
+      () => `${pick(['toAny', 'same', 'and', 'step', 'step'])}(${inner()})`,
       () => `(${guard(names)} ? ${inner()} : ${pick([first, second])})`,
       () => `(${inner()} ${pick(['??', '||', '&&'])} ${pick([first, second])})`,
     ])();
@@ -229,20 +301,37 @@ function generate(seed: number) {
       () => `(${x} === ${first} || ${x} === ${second})`,
       () => `(${x} === ${first} || ${x} === ${second})`,
       () => `${x} === ${pick([first, second])}`,
-      () => `typeof ${x} === '${name === 'bit' ? 'number' : 'string'}'`,
+      () => `typeof ${x} === '${base}'`,
       () => `${pick(['', '!'])}lies(${x})`,
     ])();
   };
-  const local = next(2) ? `/** @type {${pick([type, 'any', 'unknown'])}} */\n  const y = ${value(['x'])};` : '';
+  const local = next(2)
+    ? `${pick(['', `/** @type {${pick([type, 'any', 'unknown'])}} */\n  `])}const y = ${value(['x'])};`
+    : '';
   const names = local ? ['x', 'y', 'y'] : ['x'];
-  const argument = next(3) ? value(names) : `/** @type {${type}} */ (${pick([...names, 'toAny(x)'])})`;
+  const argument = pick([
+    () => value(names),
+    () => value(names),
+    () => `/** @type {${type}} */ (${pick([...names, 'toAny(x)'])})`,
+    () => `and(${pick(names)})`,
+    () => `step(${pick([first, second])})`,
+  ])();
   return {
-    parameter: pick(['unknown', 'unknown', 'any', 'any', name === 'bit' ? 'number' : 'string', type]),
+    parameter: pick(['unknown', 'unknown', 'any', 'any', base, type]),
     body: `if (${guard(['x'])}) {
   ${local}
   if (${guard(names)}) { return ${name}(${argument}); }
   }
   return 0;`,
+    helpers: `
+/** @template {${base}} T
+ * @param {T} t
+ * @returns {${type}} */
+function and(t) { ${pick([`return t && ${first};`, `const r = t && ${second}; return r;`, `return t ? ${first} : ${second};`])} }
+/** @template {${base}} T
+ * @param {T} t
+ * @returns {T} */
+function step(t) { ${pick(['return t;', 'const r = t; return r;', ...(name === 'bit' ? ['t++; return t;', 'let r = t; --r; return r;'] : [])])} }`,
   };
 }
 
@@ -250,7 +339,7 @@ function generate(seed: number) {
 const programs = Number(process.env.LITERAL_PROGRAMS ?? 120);
 test(`agrees with JavaScript on ${programs} random programs`, { timeout: 60_000 + programs * 500 }, async () => {
   const sources = Array.from({ length: programs }, (_, i) => generate(i + 1));
-  const files = sources.map(({ parameter, body }, i) =>
+  const files = sources.map(({ parameter, body, helpers }, i) =>
     fixture(
       `
 /** @param {any} v
@@ -262,7 +351,7 @@ function toAny(v) { return v; }
 function same(v) { return v; }
 /** @param {unknown} v
  * @returns {v is ${body.includes('mode(') ? 'string' : 'number'}} */
-function lies(v) { return v === null; }
+function lies(v) { return v === null; }${helpers}
 /**
  * @param {${parameter}} x
  * @returns {number}
@@ -285,10 +374,10 @@ export function f${i}(x) {
   };
   const run = `const bit = (x) => x === 0 || x === 1 ? 1 : -1; const mode = (s) => s === 'up' || s === 'down' ? 1 : -1;
     const toAny = (v) => v; const same = toAny; const lies = (v) => v === null;`;
-  const wrong = sources.filter(({ parameter, body }, i) => {
+  const wrong = sources.filter(({ parameter, body, helpers }, i) => {
     if (!verified.includes(`f${i}`)) return false;
     // oxlint-disable-next-line no-new-func
-    const f = new Function('x', `${run} ${body}`) as (x: unknown) => number;
+    const f = new Function('x', `${run} ${helpers} ${body}`) as (x: unknown) => number;
     const inputs = values[parameter as keyof typeof values] ?? [...values.number, ...values.string, ...values.other];
     return !inputs.every((x) => f(x) >= 0);
   });

@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
-import { declared, isAny, primitive, refuseNaN, scalarAnnotation, type Policy } from './declared-sorts.js';
+import { declared, isAny, primitive, refuseFalsy, reliedOn, scalarAnnotation, type Policy } from './declared-sorts.js';
 import { elementSort, isArray, isCollection, isGeneric, isNullable, sortParts } from './ir.js';
 import type { Expr, Fn, Param, Scalar, Shape, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -471,12 +471,12 @@ export class Lowering {
     const { flags } = type;
     // A wrong type predicate can lead here. TypeScript accepts such a value for every type and leaves it out of a union.
     // A value of a type parameter stays opaque.
-    if (flags & ts.TypeFlags.Never && !isGeneric(sortParts(value.sort).base))
+    if (flags & ts.TypeFlags.Never && !isGeneric(sortParts(value.sort).base) && reliedOn(node, this.checker))
       fail(
         node,
-        'TypeScript finds that no value can get here, which the checker does not prove. Test the value in another way',
+        'TypeScript finds that no value can get here, which the checker does not prove. If that is right, write a throw here',
       );
-    refuseNaN(node, this.checker);
+    refuseFalsy(node, this.checker, sortParts(value.sort).base === 'number');
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
     if (isAny(type) && value.sort !== 'unknown') return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;

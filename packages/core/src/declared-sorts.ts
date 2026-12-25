@@ -90,7 +90,7 @@ export function holdsAny(type: ts.Type, checker: ts.TypeChecker, seen = new Set<
   if (!(type.flags & ts.TypeFlags.Object)) return false;
   if ((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference)
     if (inner(checker.getTypeArguments(type as ts.TypeReference))) return true;
-  const own = type.getProperties().filter((p) => !p.declarations?.some((d) => d.getSourceFile().hasNoDefaultLib));
+  const own = type.getProperties().filter((p) => !p.declarations?.some(builtIn));
   return inner(own.map((p) => checker.getTypeOfSymbol(p)));
 }
 /** Reject an array whose elements have the type any, although their sort is known. */
@@ -162,18 +162,84 @@ export function plain(type: ts.Type, opaque = false) {
   return booleans.length !== 1 && types.every((t) => t.flags & allowed || booleans.includes(t));
 }
 
-/** Reject `n && 1` where TypeScript relies on its type, 0 | 1. For TypeScript, the only false number is 0. */
-export function refuseNaN(node: ts.Expression, checker: ts.TypeChecker) {
-  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken) return;
-  if (plain(checker.getTypeAtLocation(node))) return;
-  const left = checker.getTypeAtLocation(node.left);
-  const context = checker.getContextualType(node);
-  if ((left.isUnion() ? left.types : [left]).some((t) => t.flags & ts.TypeFlags.Number) && !(context && plain(context)))
+const logical = ['&&', '||', '??'];
+const calculation = /^(?:[-+*%&|^<>/]|\*\*|<<|>>>?|[<>]=)$/;
+/**
+ * Whether TypeScript can rely on more than the sort of a value, such as that it is 0 or 1. It does not where only a
+ * number, string or boolean is wanted, and not in calculations and conditions.
+ */
+export function reliedOn(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  let at: ts.Node = node;
+  for (; ; at = at.parent) {
+    const { parent } = at;
+    if (ts.isConditionalExpression(parent)) {
+      if (parent.condition === at) return false;
+    } else if (
+      !(ts.isBinaryExpression(parent) && logical.includes(parent.operatorToken.getText())) &&
+      !(ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) &&
+      !ts.isParenthesizedExpression(parent)
+    )
+      break;
+  }
+  const { parent } = at;
+  if (ts.isBinaryExpression(parent)) {
+    const operator = parent.operatorToken.getText();
+    if (calculation.test(operator)) return false;
+    // A comparison with another variable can narrow the type of that one.
+    if (/^[!=]==?$/.test(operator)) return ![parent.left, parent.right].some((side) => ts.isLiteralExpression(side));
+  }
+  if (ts.isPrefixUnaryExpression(parent) || ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return false;
+  const stored = ts.isVariableDeclaration(parent) || ts.isBinaryExpression(parent);
+  const context = checker.getContextualType(at as ts.Expression);
+  // After an assignment, TypeScript narrows a boolean variable to true or false.
+  if (context)
+    return (
+      !plain(context) || (stored && context.isUnion() && context.types.some((t) => t.flags & ts.TypeFlags.BooleanLike))
+    );
+  if (!ts.isVariableDeclaration(parent) || !(ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const)) return true;
+  // A constant has the type of the value, so its uses count.
+  const symbol = checker.getSymbolAtLocation(parent.name);
+  const used = (child: ts.Node): boolean =>
+    ts.isIdentifier(child) &&
+    child !== parent.name &&
+    (ts.isShorthandPropertyAssignment(child.parent)
+      ? checker.getShorthandAssignmentValueSymbol(child.parent)
+      : checker.getSymbolAtLocation(child)) === symbol
+      ? reliedOn(child, checker)
+      : !!ts.forEachChild(child, used);
+  return used(ts.findAncestor(parent, ts.isFunctionLike) ?? parent.getSourceFile());
+}
+
+/**
+ * Reject `n && 1` where TypeScript relies on its type, 0 | 1. For TypeScript, the only false number is 0, and a value
+ * of a type parameter or of a type such as Uppercase<string> is never false.
+ */
+export function refuseFalsy(node: ts.Expression, checker: ts.TypeChecker, integer: boolean) {
+  const { Literal, String, BigInt, Boolean, Null, Undefined, Void, Any, Unknown, Never, Number } = ts.TypeFlags;
+  const known = Literal | String | BigInt | Boolean | Null | Undefined | Void | Any | Unknown | Never;
+  const incomplete = (child: ts.Node): boolean => {
+    if (!ts.isBinaryExpression(child) || child.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
+      return false;
+    const left = checker.getTypeAtLocation(child.left);
+    return (left.isUnion() ? left.types : [left]).some(
+      (t) =>
+        !(t.flags & (integer ? known | Number : known)) &&
+        !checker.isTypeAssignableTo(t, checker.getTypeAtLocation(child)),
+    );
+  };
+  const within = (child: ts.Node): boolean => incomplete(child) || !!ts.forEachChild(child, within);
+  // TypeScript gives !(t && 1) the type false if it takes the operand for 1.
+  const folded =
+    ts.isPrefixUnaryExpression(node) && checker.getTypeAtLocation(node).flags & ts.TypeFlags.BooleanLiteral;
+  if ((folded ? within(node) : incomplete(node)) && reliedOn(node, checker))
     fail(
       node,
-      'TypeScript leaves NaN out of the type of this value. Declare the variable or parameter that takes it as number, or write a condition with ? and :',
+      'TypeScript leaves false values such as NaN out of the type of this value. Declare the variable or parameter that takes it as number or string, or write a condition with ? and :',
     );
 }
+
+const generic = (type: ts.Type): boolean =>
+  type.isUnionOrIntersection() ? type.types.some(generic) : !!(type.flags & ts.TypeFlags.Instantiable);
 
 /**
  * Reject a cast in a comment or a type predicate that claims more than the solver checks, such as `n is 0 | 1`.
@@ -204,6 +270,19 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
       if (predicate?.type && !plain(predicate.type, given && anything(given)) && !same(predicate.type, given))
         fail(result!, unproved + '. Return a boolean instead');
     }
+    // `x++` gives a variable of type T a value that no T may be.
+    const changed =
+      ts.isPrefixUnaryExpression(child) || ts.isPostfixUnaryExpression(child)
+        ? /\+\+|--/.test(ts.tokenToString(child.operator)!) && child.operand
+        : ts.isBinaryExpression(child) &&
+          child.operatorToken.kind >= ts.SyntaxKind.FirstCompoundAssignment &&
+          child.operatorToken.kind <= ts.SyntaxKind.LastCompoundAssignment &&
+          child.left;
+    if (changed && generic(checker.getTypeAtLocation(changed)))
+      fail(
+        child,
+        'A variable whose type is a type parameter cannot be changed in place. Declare it as number or bigint',
+      );
     if (ts.isParenthesizedExpression(child) && ts.getJSDocTypeTag(child)) {
       const type = checker.getTypeAtLocation(child);
       const given = checker.getTypeAtLocation(child.expression);

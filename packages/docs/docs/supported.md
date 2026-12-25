@@ -202,7 +202,7 @@ export function toCount(value: any): number {
 - After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
 - Every other use needs a test first. Arithmetic, conditions, templates, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. This includes `if (x)`, `!x` and `+x`. Passing the value as a `number` reports `Expected float64, got a value of any type`.
 - TypeScript accepts a value of type `any` for every other type, such as the parameter `x: 0 | 1` of a package function. RattleScript does not, also where it knows that the value is a number, as with an `any` result of a callback. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
-- A wrong type predicate can make TypeScript conclude that a value is impossible and give it the type `never`. Using such a value in code is an error, except in the message of a `throw`.
+- A wrong type predicate can make TypeScript conclude that a value is impossible and give it the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
 - Fields of an object with an unknown type, and objects of a type such as `Date` as a result, are unsupported. So are `unknown` and `any` in records, arrays, `Map`, `Set` and class members, as an argument for a type parameter, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
 - The claim of a predicate about an object, such as `x is Date`, is not checked, and no proof uses it.
 
@@ -321,7 +321,7 @@ export function limit(n: number): number {
 
 - `a && b` and `a || b` give one of the operands, as in JavaScript. The operands need one type, beside which either can be `null` or `undefined`. In a condition they can have different types: `if (s && n)` checks with a string and a number, but `const x = s && n` is rejected.
 - The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
-- TypeScript gives `n && 1` with `n: number` the type `0 | 1`, although it is `NaN` for `NaN`. RattleScript accepts it only where a `number` is expected, as in `const y: number = n && 1`.
+- TypeScript gives `n && 1` with `n: number` the type `0 | 1`, although it is `NaN` for `NaN`. RattleScript accepts it in calculations and where only a `number` is wanted, as in `const y: number = n && 1`, but not for a parameter `x: 0 | 1`. The same goes for a left operand of a [type parameter](#type-parameters) or of a type such as `Uppercase<string>`, which TypeScript never takes for a false value. With `n: int` there is no `NaN`, so `n && 1` is `0` or `1`.
 - A contract clause is a boolean. Write `@requires !!s`, not `@requires s`.
 - Arrays, records, objects, values of a [type parameter](#type-parameters) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
 
