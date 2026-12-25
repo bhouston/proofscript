@@ -213,10 +213,14 @@ export function getContext() {
   }));
 }
 
-// From Z3's own limit, its allocator, or the engine when a new heap does not fit.
-const outOfMemory = (error: unknown) =>
-  error instanceof Error &&
-  /out of memory|memory allocation failed|cannot enlarge memory|could not allocate memory/i.test(error.message);
+// From Z3's own limit, its allocator, or the engine when a new heap does not fit. Z3 also recurses over a long
+// expression on the stack of JavaScript. Its state is broken after either.
+const ranOut = (error: unknown) => {
+  if (!(error instanceof Error)) return;
+  if (/^Maximum call stack size exceeded/.test(error.message)) return 'stack space';
+  if (/out of memory|memory allocation failed|cannot enlarge memory|could not allocate memory/i.test(error.message))
+    return 'memory';
+};
 
 // A module holds up to 2 GB, so drop everything that refers to its heap. Its
 // threads do. V8 also keeps a heap alive while Atomics.waitAsync waits on it,
@@ -2715,7 +2719,7 @@ async function solveAlone(
   const throws = mayThrow(functions);
   const dropped = new WeakSet<Expr>();
   const certify = !!tape || !!options.requireCertificates;
-  // Running out of memory leaves this function without an answer. Nothing from
+  // Running out of memory or stack space leaves this function without an answer. Nothing from
   // that context is used again, so the others are checked in a new one.
   let simplify: (() => Promise<Simpler>) | undefined;
   const execute = async (
@@ -2735,10 +2739,11 @@ async function solveAlone(
       simplify = answering.simplify;
       return { diagnostic, refuted: execution.refuted };
     } catch (error) {
-      if (!outOfMemory(error)) throw error;
+      const lacking = ranOut(error);
+      if (!lacking) throw error;
       await discardContext();
       const goal = answering?.current;
-      const message = inconclusive(goal) + '. The solver ran out of memory. A smaller function may help';
+      const message = inconclusive(goal) + `. The solver ran out of ${lacking}. A smaller function may help`;
       const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message, kind: 'other' as const };
       return { diagnostic, refuted: execution?.refuted };
     }
@@ -2750,7 +2755,7 @@ async function solveAlone(
     try {
       return { ...shown, ...(await simplify()) };
     } catch (error) {
-      if (!outOfMemory(error)) throw error;
+      if (!ranOut(error)) throw error;
       // The violation found first still stands.
       await discardContext();
       return diagnostic;
