@@ -273,7 +273,12 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     given > inputs.length ||
     (given < inputs.length && (offset || generic || defaults.slice(given).some((d, i) => !d && !optional[given + i])))
   )
-    fail(node, 'Wrong argument count');
+    fail(
+      node,
+      target.trusted
+        ? `The declaration of ${target.fn.name} does not show the defaults of its parameters. Pass every argument`
+        : 'Wrong argument count',
+    );
   const callback = target.fn.callback
     ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)
     : undefined;

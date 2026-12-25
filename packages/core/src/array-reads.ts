@@ -94,6 +94,12 @@ export function checkArrayReads(
         use.expression !== node
       )
         return;
+      // Lowering accepts it only as a field that the called function cannot read.
+      if ((ts.isPropertyAssignment(use) && use.initializer === node) || ts.isShorthandPropertyAssignment(use)) {
+        let argument: ts.Node = use.parent;
+        while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
+        if (ts.isCallExpression(argument.parent) && argument.parent.expression !== argument) return;
+      }
       fail(
         node,
         `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, declare it as readonly ${element.getText()}[]`,

@@ -524,6 +524,80 @@ test.each([
   expect(messages(report).join()).toContain(message);
 });
 
+// Reading a parameter or a field that its type declares as data does nothing else.
+const copies = `interface Meta { tags: string[] }
+interface Order {
+  total: bigint; tags: string[]; meta: Meta; log(): void; names: Map<string, string>;
+  maybe?: Meta; readonly index: { [key: string]: string }; get live(): string[];
+}
+/** @ensures result === o.total */
+export function total(o: { total: bigint; tags: unknown }): bigint { return o.total; }
+`;
+test('accepts an unread field that is copied from a parameter', async () => {
+  const source = `${copies}/** @ensures result === o.total + 1n */
+export function withFee(o: Order): bigint { return total({ total: o.total + 1n, tags: o.tags }); }
+/** @ensures result === o.total */
+export function nested(o: Order): bigint { return total({ total: o.total, tags: { a: o.meta.tags, b: [o.maybe, o.log] } }); }
+/** @ensures result === n */
+export function plain(n: bigint, tags: string[]): bigint { return total({ total: n, tags }); }
+/** @ensures result === n */
+export function pattern({ total: n, meta: { tags } }: Order): bigint { return total({ total: n, tags }); }`;
+  expect(await verify([save(source)])).toEqual({
+    verified: ['total', 'withFee', 'nested', 'plain', 'pattern'],
+    diagnostics: [],
+  });
+  const { withFee, nested, plain, pattern } = await load(source);
+  const order = { total: 4n, tags: ['a'], meta: { tags: [] }, log() {} };
+  expect([withFee(order), nested(order), plain(3n, []), pattern(order)]).toEqual([5n, 4n, 3n, 4n]);
+});
+test('a copied field proves nothing', async () => {
+  const source = `${copies}/** @ensures result === o.total + 1n */
+export function wrong(o: Order): bigint { return total({ total: o.total, tags: o.tags }); }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['total']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  expect((await load(source)).wrong({ total: 4n, tags: [] })).not.toBe(5n);
+});
+test.each([
+  ['o.live', 'Expected a data field'],
+  ['o.log()', 'is a function of an object parameter'],
+  ['o.names.size', 'Record fields must be'],
+  ['o.tags[0]', 'Record fields must be'],
+  ['o.maybe?.tags', 'Optional record fields'],
+  ['o.index.a', 'Index signatures are unsupported'],
+  ['total', "Unknown or unsupported variable 'total'"],
+  ['new Map()', 'Unsupported expression'],
+  ['(o.tags = [])', 'Unsupported binary operator ='],
+])('rejects %s for an unread field', async (value, message) => {
+  const report = await verify([
+    save(`${copies}/** @ensures true */
+export function f(o: Order): bigint { return total({ total: o.total, tags: ${value} }); }`),
+  ]);
+  expect(report.verified).toEqual(['total']);
+  expect(messages(report).join()).toContain(message);
+});
+test.each(['const p = { total: 1n, tags }; return total(p);', '({ tags }).tags.push("a"); return 1n;'])(
+  'a mutable array cannot be kept in an object: %s',
+  async (body) => {
+    const report = await verify([
+      save(`${copies}/** @ensures true */\nexport function f(tags: string[]): bigint { ${body} }`),
+    ]);
+    expect(report.verified).toEqual(['total']);
+    expect(messages(report).join()).toContain('Array parameter tags can only be read here');
+  },
+);
+test.each(['g', '[g]', '{ g }'])('a ghost value cannot be the value %s of an unread field', async (value) => {
+  const source = `function total(o: { total: bigint; tags: unknown }): bigint
+  ensures result === o.total;
+{ return o.total; }
+export function f(n: bigint): bigint
+  ensures result === n;
+{ ghost const g = n; return total({ total: n, tags: ${value} }); }`;
+  const report = await verify([save(source, 'rts')]);
+  expect(report.verified).toEqual(['total']);
+  expect(messages(report)).toEqual(['Ghost values cannot affect executable code']);
+});
+
 test('a pattern can leave out a field with a range, because the function cannot read it', async () => {
   const source = `import type { uint8 } from '@rattlescript/core';
 /** @ensures result === a */

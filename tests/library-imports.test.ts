@@ -1211,3 +1211,58 @@ export function bad3(): number { return clash({ x: 1 }, 2.5, 1); }`,
     expect(messages).toHaveLength(3);
   });
 });
+
+// The defaults of a built package are not in its declaration, so a call gives every value.
+describe('a built function that destructures its parameter', () => {
+  const build = async (parameter: string, main: string) => {
+    const dir = project({
+      'lib.rts': `export function add(${parameter}): bigint
+  ensures result === a + b;
+{ return a + b; }`,
+    });
+    const { outputs, diagnostics } = await compile([join(dir, 'lib.rts')]);
+    expect(diagnostics).toEqual([]);
+    return check({
+      'acme/index.d.ts': outputs[0]!.declarations,
+      'main.ts': `import { add } from 'acme';\n${main}`,
+    });
+  };
+  const body = (call: string, name = 'f') =>
+    `/** @ensures result === 3n */\nexport function ${name}(): bigint { return ${call}; }\n`;
+  test.each([
+    [
+      '{ a, b }: { readonly a: bigint; readonly b: bigint } = { a: 1n, b: 2n }',
+      'add()',
+      'does not show the defaults of its parameters',
+    ],
+    [
+      '{ a, b = 2n }: { readonly a: bigint; readonly b?: bigint }',
+      'add({ a: 1n })',
+      'whether the field b has a default',
+    ],
+    ['{ a = 1n, b = 2n }: { readonly a?: bigint; readonly b?: bigint } = {}', 'add({})', 'whether the field a'],
+  ])('%s', async (parameter, omitted, message) => {
+    const { verified, messages } = await build(
+      parameter,
+      body('add({ a: 1n, b: 2n })') + body('add({ a: 2n, b: 2n })', 'wrong') + body(omitted, 'omits'),
+    );
+    expect(verified).toEqual(['f']);
+    expect(messages).toHaveLength(2);
+    expect(messages).toContain('Postcondition failed');
+    expect(messages.join()).toContain(message);
+  });
+  test('a field that can be undefined', async () => {
+    const { verified, messages } = await build(
+      '{ a, b = 2n }: { readonly a: bigint; readonly b?: bigint }',
+      `/** @ensures true */
+export function given(b: bigint | undefined): bigint { return add({ a: 1n, b }); }
+/** @ensures true */
+export function part(p: { readonly a: bigint }): bigint { return add(p); }
+/** @ensures true */
+export function optional(p: { readonly a: bigint; readonly b?: bigint }): bigint { return add(p); }`,
+    );
+    expect(verified).toEqual([]);
+    expect(messages[0]).toContain('got bigint|undefined');
+    expect(messages.slice(1).every((m) => m.includes('needs a required field b'))).toBe(true);
+  });
+});

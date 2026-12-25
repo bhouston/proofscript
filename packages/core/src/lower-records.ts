@@ -3,6 +3,7 @@ import type { Expr, Fn, Shape, Sort, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { contract, type Lowering, type Mode } from './lowering.js';
 import { leaves, missingField, propertyKey } from './records.js';
+import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { fail, location } from './unsupported.js';
 
@@ -13,12 +14,16 @@ export function bindRecord(lowering: Lowering, id: ts.Identifier, fields: NonNul
   records.set(binding, fields);
 }
 
+/** The binding that a name reads, also in the shorthand `{ name }`. */
+const valueSymbol = (node: ts.Identifier, checker: ts.TypeChecker) =>
+  ts.isShorthandPropertyAssignment(node.parent)
+    ? checker.getShorthandAssignmentValueSymbol(node.parent)
+    : checker.getSymbolAtLocation(node);
+
 export function recordPath(lowering: Lowering, node: ts.Expression): Shape[number] | undefined {
   const { checker, recordParams } = lowering;
   if (ts.isIdentifier(node)) {
-    const binding = ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node);
+    const binding = valueSymbol(node, checker);
     return binding && recordParams.get(binding);
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
@@ -72,6 +77,24 @@ const dataFields = (literal: ts.ObjectLiteralExpression) =>
     return [p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name];
   });
 
+/** Whether an expression is a parameter, or a property that the type of one declares as data. Reading it has no effect. */
+function isStored(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (ts.isPropertyAccessExpression(node))
+    return (
+      !node.questionDotToken &&
+      !!checker
+        .getSymbolAtLocation(node.name)
+        ?.declarations?.every(
+          (d) => (ts.isPropertySignature(d) || ts.isMethodSignature(d)) && !platformFile(d.getSourceFile()),
+        ) &&
+      isStored(node.expression, checker)
+    );
+  if (!ts.isIdentifier(node)) return false;
+  let from = valueSymbol(node, checker)?.valueDeclaration;
+  while (from && ts.isBindingElement(from)) from = from.parent.parent;
+  return !!from && ts.isParameter(from);
+}
+
 /** The expressions that can fail or call a function in the value of a field that the callee does not read. */
 function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: Mode): Expr[] {
   if (ts.isParenthesizedExpression(value)) return effects(lowering, value.expression, scope, mode);
@@ -81,6 +104,10 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
     return value.elements.flatMap((inner) => effects(lowering, inner, scope, mode));
   // Nothing can call the function, because no checked function reads the field.
   if (ts.isArrowFunction(value)) return [];
+  if (isStored(value, lowering.checker)) return [];
+  const binding = ts.isIdentifier(value) && valueSymbol(value, lowering.checker);
+  if (binding && lowering.ghosts.has(binding) && !lowering.proofContext(mode))
+    fail(value, 'Ghost values cannot affect executable code');
   if (recordPath(lowering, value) || (ts.isIdentifier(value) && scope.has(lowering.irName(value)))) return [];
   return [lowering.expression(value, scope, mode).expr];
 }
@@ -134,7 +161,11 @@ export function recordArgument(
     const given = values.get(name);
     if (given) return given;
     const initial = element(name)?.initializer;
-    if (!initial) return fail(arg, 'Missing field ' + name);
+    if (!initial)
+      return fail(
+        arg,
+        `The declaration does not show whether the field ${name} has a default. Pass a value that is not undefined`,
+      );
     return [lowering.expected(initial, new Map(), mode, sort as Sort)];
   });
 }

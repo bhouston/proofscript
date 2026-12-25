@@ -179,7 +179,8 @@ export function recordShape(
   let problem: Unsupported | undefined;
   for (const member of list)
     try {
-      shape.push(recordField(member, checker, policy, { open: [...open, list], budget, all }));
+      // A call has to give a package function its optional fields too. See `recordArgument`.
+      shape.push(recordField(member, checker, policy, { open: [...open, list], budget, all }, all));
     } catch (e) {
       // Only a function that uses the field has to know why it is missing. See `missingField`.
       if (!(e instanceof Unsupported) || budget.left < 0 || all) throw e;
