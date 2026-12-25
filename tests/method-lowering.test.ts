@@ -2705,7 +2705,7 @@ describe('a field that is counted up or down', () => {
   });
   test.each([
     ['a string becomes a number', 'this.label++; return true;', 'Expected a number'],
-    ['the value of an update', 'return this.count++ > 0;', 'Unsupported expression'],
+    ['the value of an update', 'return this.count++ > 0;', 'Unsupported ++ as a value'],
     ['an accessor', 'this.price--; return true;', 'Accessor Cart.price cannot be written'],
   ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Cart.run')).rejects.toThrow(message);

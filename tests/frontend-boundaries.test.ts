@@ -80,7 +80,10 @@ test.each([
   ['function f(a:readonly number[]):number{return a;}', 'Arrays support only'],
   ['function f(a:number):number{return a.length;}', 'Expected a readonly array parameter'],
   ['function f():number{return missing;}', 'Unknown or unsupported variable'],
-  ['function f():void{let x=0;let y=0;y=x++;}', 'Unsupported expression: PostfixUnaryExpression'],
+  [
+    'function f():void{let x=0;let y=0;y=x++;}',
+    'Unsupported ++ as a value, except at the start of a while condition. Update x in its own statement',
+  ],
   ['function f():void{while(true) return;}', 'Unsupported loop'],
   ['function f():void{while(true){invariant();}}', 'Expected one loop annotation argument'],
   ['function f():void{while(true){decreases(1); invariant(true);}}', 'Put invariants before decreases'],

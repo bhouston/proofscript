@@ -27,12 +27,13 @@ export function inferLoop(
   let guard = test;
   while (guard.kind === 'binary' && guard.op === '&&') guard = guard.left;
   if (guard.kind !== 'binary') return;
-  if (guard.op === '>=') return countdown(guard, scope, body, start);
+  if (guard.op === '>=' || (stepBack(guard.left) && (guard.op === '>' || guard.op === '!==')))
+    return countdown(guard, scope, body, start);
   if (guard.op !== '<') return;
   const { right, loc } = guard;
   const offset =
     guard.left.kind === 'binary' &&
-    guard.left.op === '+' &&
+    (guard.left.op === '+' || guard.left.op === '-') &&
     guard.left.right.kind === 'literal' &&
     (typeof guard.left.right.value === 'number' || typeof guard.left.right.value === 'bigint') &&
     guard.left.right.value >= 0
@@ -63,9 +64,10 @@ export function inferLoop(
   }
   const literal = (x: bigint): Expr => ({ kind: 'literal', value: sort === 'bigint' ? x : Number(x), loc });
   const show = (x: bigint) => String(x) + (sort === 'bigint' ? 'n' : '');
+  // The type of a counter can add an assertion after its update.
   // A final increment is a candidate, never an assumption. All writes,
   // including those hidden in nested control flow, still need induction.
-  const last = body.at(-1);
+  const last = body.findLast((s) => s.kind !== 'assert');
   const update = last?.kind === 'assign' && last.name === left.name ? last.expr : undefined;
   const step =
     update?.kind === 'binary' &&
@@ -78,7 +80,8 @@ export function inferLoop(
       ? BigInt(update.right.value)
       : 1n;
   const other: Expr | undefined = startsAtZero(left.name) ? undefined : { kind: 'var', name: start, loc };
-  const lookahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value!) : 0n;
+  const ahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value!) : 0n;
+  const lookahead = offset?.op === '-' ? -ahead : ahead;
   const slack = step - 1n - lookahead;
   // Subtract from the index to avoid overflowing a large bound.
   const upper = slack > 0n ? binary('-', left, literal(slack)) : left;
@@ -130,9 +133,15 @@ function assigns(body: Stmt[], name: string): boolean {
   );
 }
 
+/** The value before a decrement, as in `i-- > 0` and `while (i--)`. */
+const stepBack = (e: Expr) =>
+  e.kind === 'binary' && e.op === '+' && e.right.kind === 'literal' && e.right.value === 1 ? e.left : undefined;
+
 // `i >= 0` with a final decrement: the visited elements are those after the index.
-function countdown({ left, right, loc }: Extract<Expr, { kind: 'binary' }>, scope: Scope, body: Stmt[], start: string) {
-  const last = body.at(-1);
+function countdown(guard: Extract<Expr, { kind: 'binary' }>, scope: Scope, body: Stmt[], start: string) {
+  const { right, loc } = guard;
+  const left = guard.op === '>=' ? guard.left : stepBack(guard.left)!;
+  const last = body.findLast((s) => s.kind !== 'assert');
   if (
     left.kind !== 'var' ||
     scope.get(left.name) !== 'number' ||

@@ -1,9 +1,10 @@
 import ts from 'typescript';
 import { isArray } from './ir.js';
-import type { Expr, Stmt } from './ir.js';
+import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { assign, variables } from './lower-locals.js';
 import { contract, elementSort, loopTest, marker, type Lowering } from './lowering.js';
+import { compoundOperator, numeric } from './scalar.js';
 import { isNative } from './syntax.js';
 import { fail, location } from './unsupported.js';
 
@@ -15,14 +16,61 @@ export function measure(lowering: Lowering, arg: ts.Expression, scope: Scope): E
   return value.expr;
 }
 
-export function condition(lowering: Lowering, node: ts.Expression, scope: Scope): Expr {
+function condition(lowering: Lowering, node: ts.Expression, scope: Scope): Expr {
   return lowering.expected(node, scope, loopTest, 'boolean');
+}
+
+/** The `++` or `--` that a test evaluates before anything else, and always. */
+function leadingUpdate(test: ts.Expression) {
+  let first = test;
+  while (ts.isParenthesizedExpression(first) || ts.isBinaryExpression(first))
+    first = ts.isBinaryExpression(first) ? first.left : first.expression;
+  if ((ts.isPrefixUnaryExpression(first) || ts.isPostfixUnaryExpression(first)) && compoundOperator(first.operator))
+    return first;
+}
+
+// `while (++i < n) body` is `i = i + 1; while (i < n) { body; i = i + 1 }`, and `continue` is `i = i + 1; continue`.
+// The update runs before each evaluation of the test, also the last one, and `break` skips it.
+export function whileLoop(lowering: Lowering, node: ts.WhileStatement, scope: Scope): Stmt[] {
+  const update = leadingUpdate(node.expression);
+  const step = update ? assign(lowering, update, update, scope)! : [];
+  if (update) {
+    const loc = location(update);
+    const name = lowering.irName(update.operand as ts.Identifier);
+    const sort = scope.get(name) as Sort;
+    const value: Expr = { kind: 'var', name, loc };
+    if (!numeric(sort) && sort !== 'bigint') fail(update, 'Expected a number');
+    if (ts.isPrefixUnaryExpression(update)) lowering.updates.set(update, { sort, expr: value });
+    else {
+      // In binary64, undoing the update can give another value than the one before it.
+      if (sort !== 'number' && sort !== 'bigint')
+        fail(update, `${update.getText()} in a condition needs an integer. Declare ${update.operand.getText()} as int`);
+      const literal = (x: number): Expr => ({ kind: 'literal', value: sort === 'bigint' ? BigInt(x) : x, loc });
+      const down = update.operator === ts.SyntaxKind.MinusMinusToken;
+      const old: Expr = { kind: 'binary', op: down ? '+' : '-', left: value, right: literal(1), loc };
+      // `while (n--)` runs until n was zero. An integer is never NaN.
+      let whole: ts.Node = update;
+      while (
+        whole !== node.expression &&
+        (ts.isParenthesizedExpression(whole.parent) ||
+          (whole.parent as ts.BinaryExpression).operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+      )
+        whole = whole.parent;
+      lowering.updates.set(
+        update,
+        down && whole === node.expression
+          ? { sort: 'boolean', expr: { kind: 'binary', op: '!==', left: old, right: literal(0), loc } }
+          : { sort, expr: old },
+      );
+    }
+  }
+  return [...step, ...loop(lowering, node, scope, condition(lowering, node.expression, scope), undefined, step)];
 }
 
 // Every loop form lowers to the same checked while. `head` runs after the
 // annotations (so invariants cannot see it) and `tail` after the body.
 // A for...of counter is hidden, so its bounds are always added.
-export function loop(
+function loop(
   lowering: Lowering,
   node: ts.IterationStatement,
   scope: Scope,
@@ -67,8 +115,11 @@ export function loop(
   // Unique, so that no loop inside this one changes it.
   const start = '#start' + node.pos;
   const before: Stmt[] = [];
+  const update = ts.isWhileStatement(node) ? leadingUpdate(node.expression) : undefined;
+  const up = update?.operator === ts.SyntaxKind.PlusPlusToken;
+  const zero = update ? (up ? '-1' : '1') : '0';
   if (!invariants.length || !decreases || counter) {
-    const candidate = inferLoop(test, scope, body, start, (index) => counter || startsAt(lowering, node, index, '0'));
+    const candidate = inferLoop(test, scope, body, start, (index) => counter || startsAt(lowering, node, index, zero));
     if (!candidate)
       fail(
         node,
@@ -88,6 +139,15 @@ export function loop(
       decreases = candidate.decreases;
       inferred.decreases = candidate.distance;
     }
+  }
+  // The value before a postfix update is a safe integer, so the test can compute it from the value after.
+  if (update && ts.isPostfixUnaryExpression(update)) {
+    const loc = location(update);
+    const value: Expr = { kind: 'var', name: lowering.irName(update.operand as ts.Identifier), loc };
+    const last: Expr = { kind: 'literal', value: Number.MAX_SAFE_INTEGER, loc };
+    const least: Expr = { kind: 'unary', op: '-', operand: last, loc };
+    if (scope.get(value.name) === 'number')
+      invariants.push({ kind: 'binary', op: '<', left: up ? least : value, right: up ? value : last, loc });
   }
   return [
     ...before,

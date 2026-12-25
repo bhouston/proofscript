@@ -333,7 +333,7 @@ while (i < items.length && items[i] === 0n) {
 
 For an integer guard starting with `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
 
-The scan can start anywhere. Unless a declaration such as `let i = 0` directly shows a start of zero, the invariant also admits a start outside the bounds, and `start` in the evidence stands for the value of `i` before the loop. The invariant is then `(0 <= i || start < 0) && (i <= limit || i === start)`, so a loop that starts past the limit runs no iteration. RattleScript also guesses `start <= i`, which proves that a search from a parameter returns nothing before it:
+The scan can start anywhere. Unless a declaration such as `let i = 0` directly shows a start of zero, the invariant also admits a start outside the bounds, and `start` in the evidence stands for the value of `i` before the loop. The invariant is then `(0 <= i || start < 0) && (i <= limit || i === start)`, which allows a loop that starts past the limit and runs no iteration. A scan from zero to a variable, which can be negative, gets `0 <= i && (i <= limit || i === 0)`. RattleScript also guesses `start <= i`, which proves that a search from a parameter returns nothing before it:
 
 ```ts
 export function search(xs: readonly number[], v: number, from: int): int {
@@ -351,6 +351,36 @@ A final update such as `i += 3` or `i = i + 3` (or `i++` for a step of one) lets
 A guard `i >= 0` with a final `i--` also needs no annotations. The invariant is `-1 <= i || i === start` and the measure is `i`. The guessed invariants include `i <= start` and describe the elements after `i`.
 
 The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. The first-match example also verifies without its loop annotations, because the [guessed invariants](#infer-invariants-for-sums-counts-maxima-and-searches) include `allZero(items, index)`. Inferred clauses add no runtime checks.
+
+### Update the counter in the condition
+
+A `while` condition can start with `++i`, `--i`, `i++` or `i--` on a numeric `let` local or parameter. This search needs only its contract:
+
+```js
+/**
+ * @param {readonly number[]} array
+ * @param {number} value
+ * @param {int} fromIndex
+ * @returns {int}
+ * @requires 0 <= fromIndex && fromIndex <= array.length
+ * @ensures result === -1 || (fromIndex <= result && result < array.length && array[result] === value)
+ */
+export function strictIndexOf(array, value, fromIndex) {
+  let index = fromIndex - 1;
+  const length = array.length;
+  while (++index < length) {
+    if (array[index] === value) return index;
+  }
+  return -1;
+}
+```
+
+`while (++i < n) body` is checked as `i = i + 1; while (i < n) { body; i = i + 1 }`. The update runs before each evaluation of the condition, including the last one, so `i` is `n` after the loop and `while (n--) {}` leaves `n` at `-1`. `continue` runs it and `break` does not. The rest of the condition reads the new value, as in `while (++i < xs.length && xs[i] > 0)`. Invariants and the measure describe the state after the update.
+
+- `i++` and `i--` have the value before the update, which requires an integer or a `bigint` counter.
+- `while (n--)` runs until `n` was zero, and `while (n-- && ok)` also stops when `ok` is false. Such a loop is accepted only for an integer that starts at zero or above, so a function that takes any `n` needs `@requires n >= 0`. Every other condition must be a boolean.
+- Bounds and progress are inferred for `++i < limit`, `i++ < limit`, `--i >= 0`, `i-- > 0` and `i--`, alone or before `&&`. Other conditions need annotations.
+- Elsewhere, `++` and `--` cannot be used as values. That includes the right side of `&&`, `||` or a comparison, the branches of `?:`, the condition of a `for` loop and contracts. Update the variable in its own statement.
 
 ### Infer invariants for sums, counts, maxima and searches
 

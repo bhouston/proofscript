@@ -186,6 +186,8 @@ export class Lowering {
   readonly nullable: boolean;
   /** The update of each enclosing loop, innermost last, replayed before a continue. */
   readonly tails: Stmt[][] = [];
+  /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
+  readonly updates = new Map<ts.Expression, Typed>();
   /** Constants whose initializer divides two safe integers, with the divisor. */
   readonly quotients = new Map<ts.Symbol, Expr>();
   readonly ghosts = new Set<ts.Symbol>();

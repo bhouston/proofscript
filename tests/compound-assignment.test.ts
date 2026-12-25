@@ -139,7 +139,10 @@ test('loose equality between same-sort primitives is strict equality', async () 
 test.each([
   ['export function f(a: number, b: bigint): boolean { return a == b; }', 'have no overlap'],
   ['export function f(a: number, b: string): boolean { return a == b; }', 'have no overlap'],
-  ['export function f(a: number): number { let x = a; let y = 0; y = x++; return y; }', 'Unsupported expression'],
+  [
+    'export function f(a: number): number { let x = a; let y = 0; y = x++; return y; }',
+    'Update x in its own statement',
+  ],
   ['export function f(a: number): number { let x = a; x /= 2; return x; }', 'Unsupported division'],
 ])('still rejects %s', async (body, message) => {
   const { verified, messages } = await check(body);

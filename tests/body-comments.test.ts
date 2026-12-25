@@ -121,7 +121,11 @@ test.each([
   ['two comments', count('/** @invariant 0n <= i */\n' + proof), `6:7 Expected @invariant ${own} a loop`],
   ['a label', count(proof + ' outer:'), `6:7 Expected @invariant ${own} a loop`],
   ['a do loop', count(proof, 'do { i++; k++; } while (i !== n);'), 'Unsupported statement: DoStatement'],
-  ['a side effect', count('/** @invariant i++ >= 0n */'), 'Unsupported expression: PostfixUnaryExpression'],
+  [
+    'a side effect',
+    count('/** @invariant i++ >= 0n */'),
+    'Unsupported ++ as a value, except at the start of a while condition. Update i in its own statement',
+  ],
   [
     'the element of a for...of loop',
     'export function f(xs: readonly number[]): number {\n  /** @invariant x === x */\n  for (const x of xs) {}\n  return 0;\n}',
