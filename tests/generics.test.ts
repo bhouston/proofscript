@@ -438,3 +438,16 @@ test('string methods and object parameters work beside a type parameter', async 
   );
   expect(wrong.messages).toEqual(['Postcondition failed']);
 });
+
+test.each([
+  '<T extends string | void>(x: T): T',
+  '<T extends object | void>(x: T): T',
+  '<T extends object>(x: T | void): T | void',
+])('void admits undefined in %s', async (signature) => {
+  const { verified, messages, diagnostics } = await check(
+    `/** @ensures result !== undefined */ export function f${signature} { return x; }`,
+  );
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(['Postcondition failed']);
+  expect(diagnostics[0]?.counterexample).toMatchObject({ x: 'undefined', $result: 'undefined' });
+});

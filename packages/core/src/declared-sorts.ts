@@ -25,7 +25,8 @@ export function nilOf(type: ts.Type) {
     return !!(t.flags & (flags | ts.TypeFlags.Any | ts.TypeFlags.Unknown));
   };
   const has = (flags: ts.TypeFlags) => admits(type, flags);
-  return { null: has(ts.TypeFlags.Null), undefined: has(ts.TypeFlags.Undefined) };
+  // A value of type void is undefined, and TypeScript accepts undefined for one.
+  return { null: has(ts.TypeFlags.Null), undefined: has(ts.TypeFlags.Undefined | ts.TypeFlags.Void) };
 }
 
 // TypeScript accepts any number for a numeric enum, and an enum for a union of its values.
@@ -52,7 +53,7 @@ export function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: stri
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   refuseEnum(type, node);
   if (type.isUnion()) {
-    const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+    const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void));
     if (nothing)
       fail(
         written(node),
@@ -190,7 +191,8 @@ function parameterizedSort(
   const parameter = members.find((t) => t.flags & ts.TypeFlags.TypeParameter);
   if (!parameter) return;
   const beside = members.filter((t) => t !== parameter);
-  if (beside.some((t) => !(t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined))))
+  const absent = ts.TypeFlags.Undefined | ts.TypeFlags.Void;
+  if (beside.some((t) => !(t.flags & (ts.TypeFlags.Null | absent))))
     fail(
       written(node),
       `A type parameter can only be joined with null or undefined, found ${checker.typeToString(type)}. Give each type a parameter of its own`,
@@ -199,7 +201,7 @@ function parameterizedSort(
   if (annotation) declared('number', scalarAnnotation(annotation), checker, policy);
   const nil = {
     null: beside.some((t) => t.flags & ts.TypeFlags.Null),
-    undefined: beside.some((t) => t.flags & ts.TypeFlags.Undefined),
+    undefined: beside.some((t) => t.flags & absent),
   };
   const constraint = parameter.getConstraint();
   const own = constraint ? nilOf(constraint) : { null: true, undefined: true };
