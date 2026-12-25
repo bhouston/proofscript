@@ -180,14 +180,13 @@ test('a postcondition without a counterexample keeps its wording and position bu
   set(v) { this.x = v; return this; }
 }`,
   );
-  // A method that is lowered from its source fails on an earlier proof without a certificate.
   const certified = { ...options, numericMode: 'safe-integer', requireCertificates: true } as const;
   const report = await verifyWithTests([files.source], files.output, certified);
   expect(report.diagnostics).toEqual([
     {
       file: resolve(files.source),
       line: 4,
-      column: 6,
+      column: 21,
       clause: 'xSet',
       message: 'No checked linear certificate for Postcondition failed',
     },

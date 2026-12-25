@@ -125,28 +125,28 @@ test.each([
     `/** @param {Object} a
    * @ensures this.untyped === a */
   set(a) { this.untyped = a; return this; }`,
-    'Expected a field declared with an object @type to store a reference: untyped',
+    'Field untyped holds {}, which is not a number. Declare its type',
   ],
   [
     'a nullable field',
     `/** @param {Object} a
    * @ensures this.maybe === a */
   set(a) { this.maybe = a; return this; }`,
-    'Expected null or undefined for the nullable object field this.maybe',
+    'Expected null or undefined in a comparison with the nullable object field in this.maybe === a',
   ],
   [
     'a nullable parameter',
     `/** @param {?Object} a
    * @ensures this.options === a */
   set(a) { this.options = a; return this; }`,
-    'Unsupported isolated method parameter type',
+    'Expected a parameter with a supported JSDoc type',
   ],
   [
     'a reference of another type',
     `/** @param {Object} a
    * @ensures this.header === a */
   set(a) { this.header = a; return this; }`,
-    'Expected a reference of the declared type Header for header',
+    'Expected the declared class',
   ],
   [
     'a field that is an accessor',
@@ -157,12 +157,12 @@ test.each([
     'Expected a data field, but Loader.options is an accessor without a single getter',
   ],
   [
-    'a conditional store',
+    'a wrong claim about a conditional store',
     `/** @param {Object} a
    * @param {number} s
-   * @ensures result === this */
+   * @ensures this.options === a */
   set(a, s) { if (s > 0) { this.options = a; } return this; }`,
-    'Conditional reference writes are unsupported',
+    'Postcondition failed',
   ],
   [
     'a read through a possible alias of the receiver',
@@ -170,10 +170,25 @@ test.each([
    * @param {Loader} other
    * @ensures other.options === a */
   set(a, other) { this.options = a; return this; }`,
-    'Ambiguous reference field options through a possible alias',
+    'Postcondition failed',
   ],
 ])('rejects %s', async (_, members, expected) => {
   expect(await message(members, '/** @type {?Object} */\n    this.maybe = null;')).toEqual([expected]);
+});
+
+// NaN is not equal to itself, and only an object is sure to be.
+test.each([
+  ['Object', 'p === p', true],
+  ['Missing', 'p === p', false],
+  ['Missing|Unknown', 'p === p', false],
+  ['Object', 'p !== undefined', true],
+  ['Missing', 'p !== undefined', false],
+])('knows that a value is an object only by its type: {%s} %s', async (type, claim, holds) => {
+  const { verified, diagnostics } = await check(
+    loader(`/** @param {${type}} p\n * @ensures result === true */\n  keep(p) { return ${claim}; }`),
+  );
+  expect(verified).toEqual(holds ? ['Loader.keep'] : []);
+  expect(diagnostics).toHaveLength(holds ? 0 : 1);
 });
 
 test('a getter that returns a reference field is expanded', async () => {
@@ -216,4 +231,48 @@ test('a base class must be known not to intercept the field', async () => {
   expect((await check(derived(''))).diagnostics[0]?.message).toBe(
     'Cannot resolve Base, the base class of Loader, which may redefine its members',
   );
+});
+
+// Each feature must work in a method that also uses an object of an unknown class or a string with listed values.
+test.each([
+  ['a missing class', '@param {Missing|Unknown} p', 'p', 'this.y = p.x;', 'Object.is(this.y, old(p.x))'],
+  ['an object', '@param {Object} p', 'p', 'this.options = p;', 'this.options === p'],
+  ['listed strings', '@returns {Loader}', '', "this.mode = 'low';", "this.mode === 'low'"],
+])('combines %s with other features', async (_, tag, params, body, claim) => {
+  const features = [
+    ['this.n = null;', 'this.n === null'],
+    ['this.x = 2;', 'implies(this.y > 0, this.x === 2)'],
+    ['this.x = +Infinity;', 'this.x === Infinity'],
+    ['let t = 1; if (this.z > 0) { t = 2; } this.x = t;', 'this.x === (this.z > 0 ? 2 : 1)'],
+  ];
+  const fields = `this.x = 0;
+    this.y = 0;
+    this.z = 0;
+    /** @type {number|null} */
+    this.n = null;
+    /** @type {('low'|'high')} */
+    this.mode = 'high';`;
+  const run = (all: string) =>
+    message(
+      features
+        .map(
+          ([code, ensures], i) => `/** ${tag}
+   * @ensures ${all.replace('#', `${claim} && (${ensures})`)} */
+  run${i}(${params}) { ${body} ${code} return this; }`,
+        )
+        .join('\n  '),
+      fields,
+    );
+  expect(await run('#')).toEqual([]);
+  expect(await run('!(#)')).toEqual(features.map(() => 'Postcondition failed'));
+});
+
+test('a store in a branch keeps the old reference on the other path', async () => {
+  const set = (claim: string) =>
+    message(`/** @param {Object} a
+   * @param {number} s
+   * @ensures this.options === (s > 0 ? ${claim}) */
+  set(a, s) { if (s > 0) { this.options = a; } return this; }`);
+  expect(await set('a : old(this.options)')).toEqual([]);
+  expect(await set('old(this.options) : a')).toEqual(['Postcondition failed']);
 });

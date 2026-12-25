@@ -292,22 +292,73 @@ export class Counter {
     return this.total;
   }
 }`;
-test('comments work in the methods and accessors of a TypeScript class', async () => {
-  expect(await check(counter)).toEqual({
+const modes: Options[] = [{}, { numericMode: 'safe-integer' }];
+test.each(modes)('comments work in the methods and accessors of a TypeScript class with %o', async (options) => {
+  expect(await check(counter, 'ts', options)).toEqual({
     verified: ['Counter.constructor', 'Counter.add', 'Counter.get.now'],
     problems: [],
   });
-  const broken = async (from: string, to: string) => (await check(counter.replace(from, to))).problems;
+  const broken = async (from: string, to: string) => (await check(counter.replace(from, to), 'ts', options)).problems;
   expect(await broken('=== start + i\n', '=== start + i + 1\n')).toEqual(['12:19 Loop invariant failed on entry']);
+  expect(await broken('@decreases n - i', '@decreases i + 1')).toEqual([
+    '14:19 Loop measure did not strictly decrease',
+  ]);
   expect(await broken('i > 2) */', 'i > 4) */')).toEqual(['20:17 Assertion failed']);
   expect(await broken('@assert this.total >= 0', '@assert this.total > 0')).toEqual(['25:17 Assertion failed']);
   // The comment runs nothing, so it cannot call a method that writes.
   expect((await broken('implies(n > 3, i > 2)', 'this.add(0) === 0'))[0]).toContain('outside executable code');
 });
 
-test('a method outside float64 mode and an unchecked method reject the comments', async () => {
-  const { problems } = await check(counter, 'ts', { numericMode: 'safe-integer' });
-  expect(problems[0]).toContain('@invariant in the body of a method requires float64 mode');
+// A call of a method runs its body in the caller, with the comments in it.
+const caller = `export class Counter {
+  /** @type {int} */
+  total = 0;
+  /** @param {int} n
+   * @returns {int}
+   * @requires n >= 0 && n <= 100 && this.total >= 0 && this.total <= 1000
+   * @ensures this.total === old(this.total) + n */
+  add(n) {
+    const start = this.total;
+    let i = 0;
+    /** @invariant 0 <= i && i <= n && this.total === start + i
+     * @decreases n - i */
+    while (i < n) {
+      this.total += 1;
+      i++;
+    }
+    /** @assert i === n */
+    return i;
+  }
+  /** @returns {int}
+   * @requires this.total === 0
+   * @ensures result === 5 && this.total === 5 */
+  five() {
+    const a = this.add(2);
+    const b = this.add(3);
+    return a + b;
+  }
+}`;
+test.each(modes.flatMap((mode) => [mode, { ...mode, isolated: true }]))(
+  'a caller runs a method that has comments in its body with %o',
+  async (options) => {
+    const run = (from = '', to = '') => check(caller.replace(from, to), 'js', options);
+    const { verified, problems } = await run();
+    expect(problems).toEqual([]);
+    expect(verified).toEqual(expect.arrayContaining(['Counter.add', 'Counter.five']));
+    const wrong = await run('result === 5 &&', 'result === 6 &&');
+    expect(wrong.verified).not.toContain('Counter.five');
+    expect(wrong.problems).toEqual(['22:15 Postcondition failed']);
+    // The caller knows only what the invariant says about the field.
+    const weak = await run(' && this.total === start + i', '');
+    expect(weak.verified).not.toContain('Counter.add');
+    expect(weak.verified).not.toContain('Counter.five');
+    const failing = await run('@assert i === n', '@assert i > 2');
+    expect(failing.verified).not.toContain('Counter.add');
+    expect(failing.verified).not.toContain('Counter.five');
+  },
+);
+
+test('a method without a contract rejects the comments in its body', async () => {
   const unchecked = counter.replace(/ {2}\/\*\* @requires[^/]*\*\/\n/, '');
   expect((await check(unchecked)).problems.join('\n')).toContain('9:8 Expected @invariant');
 });

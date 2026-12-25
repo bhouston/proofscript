@@ -616,12 +616,6 @@ export class Methods {
     return fields;
   }
 
-  // Whether the class itself declares the string field.
-  ownString(type: ClassRef, field: string) {
-    const cls = this.classDeclaration(type);
-    return !!cls && stringFields(cls).has(field);
-  }
-
   // The named base class of a declaration, whether or not it can be resolved.
   private base(cls: ts.ClassLikeDeclaration): ClassRef | undefined {
     const base = cls.heritageClauses?.[0]?.types[0]?.expression;
@@ -996,17 +990,6 @@ export class Methods {
     return typeof declared === 'object' ? { ...declared, field: { owner: type, key } } : declared;
   }
 
-  // A reference field is declared with a plain object type and holds whatever
-  // object was last stored. A member of the same name on the class or a base
-  // class could run code on a read or write, so the whole chain must be known.
-  referenceField(type: ClassRef, key: string) {
-    const node = this.fieldTypeNode(type, key);
-    const declared = isNumberArray(node) ? undefined : fieldType(node);
-    if (!declared || typeof declared === 'string' || declared.record || declared.element) return;
-    if (this.accessor(type, key)) throw new Error('Reference field ' + key + ' may be an accessor');
-    return declared;
-  }
-
   // A field read as a number must not be declared as something else. A union
   // of names may list numeric constants, as in `@type {(Once|Repeat)}`. Such
   // names are taken to be numbers unless one of them is a class.
@@ -1078,11 +1061,6 @@ export class Methods {
   // A field holds null or undefined only if its declaration says so.
   nullable(type: ClassRef, key: string) {
     return nullableDomain(this.fieldTypeNode(type, key));
-  }
-
-  // A field declared `@type {Array<number>}` is dense numeric storage.
-  numberArray(type: ClassRef, key: string) {
-    return isNumberArray(this.fieldTypeNode(type, key));
   }
 
   // Where a class creates one of its own fields: a property declaration or a

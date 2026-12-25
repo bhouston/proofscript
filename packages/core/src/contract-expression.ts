@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { expandLimits, limitEdits } from './numeric-limits.js';
+import { limitEdits } from './numeric-limits.js';
 
 // `Int32.MAX_VALUE` and similar limits are replaced by name in a clause, so a
 // value with one of these names would be read as the limit.
@@ -58,7 +58,7 @@ export function tagExpression(text: string): boolean {
 
 // Prose after an expression, such as `x > 0 must be positive` or `x > 0, always`,
 // would otherwise surface as several TypeScript errors in the generated call.
-export function parsesAsExpression(text: string): boolean {
+function parsesAsExpression(text: string): boolean {
   const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022);
   if ((source as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length) return false;
   // singleExpression has balanced the delimiters, so the outer parentheses match.
@@ -159,42 +159,6 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
   return loopMarkers.includes(name)
     ? `Expected @${name} on its own line directly before a loop of a checked function`
     : `@${name} has no meaning inside a function body`;
-}
-
-/** The text of a contract tag, or '' unless the source has exactly that text after the tag name. */
-export function clauseText(tag: ts.JSDocTag): string {
-  const text = typeof tag.comment === 'string' ? tag.comment.trim() : '';
-  const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
-  return /^\s/.test(raw) && raw.trimStart().startsWith(text) ? text : '';
-}
-
-/**
- * Parse the one expression of a contract tag for an isolated rewriter, with
- * numeric limits expanded. Throws `malformed` unless the text is one expression
- * without `$`, and `invalid` when it does not parse. Pass `strings` only if the
- * caller never pastes the text of a string literal into the generated source.
- */
-export function clauseExpression(
-  tag: ts.JSDocTag,
-  malformed: string,
-  invalid = malformed,
-  strings = false,
-): ts.ParenthesizedExpression {
-  const text = clauseText(tag).replace(/;$/, '');
-  // A complete one-line string literal is inert text.
-  const inert = strings ? text.replaceAll(/"[^"\\\r\n@*]*"|'[^'\\\r\n@*]*'/g, '0') : text;
-  if (!singleExpression(inert) || text.includes('$')) throw new Error(malformed);
-  const file = ts.createSourceFile('contract.js', '(' + expandLimits(text) + ')', ts.ScriptTarget.ES2022, true);
-  const [line] = file.statements;
-  if (
-    (file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length ||
-    file.statements.length !== 1 ||
-    !line ||
-    !ts.isExpressionStatement(line) ||
-    !ts.isParenthesizedExpression(line.expression)
-  )
-    throw new Error(invalid);
-  return line.expression;
 }
 
 // Implication is syntax inside a proof clause. Lower it before type checking so

@@ -251,8 +251,7 @@ test.each([
     {
       line: 5,
       column: 9,
-      message:
-        'Unsafe integer arithmetic. No inferred invariant proves it. Write an invariant for the loop at line 4',
+      message: 'Unsafe integer arithmetic. No inferred invariant proves it. Write an invariant for the loop at line 4',
     },
   ],
   [
@@ -271,8 +270,7 @@ test.each([
     {
       line: 8,
       column: 15,
-      message:
-        'Array index out of bounds. No inferred invariant proves it. Write an invariant for the loop at line 4',
+      message: 'Array index out of bounds. No inferred invariant proves it. Write an invariant for the loop at line 4',
     },
   ],
   [

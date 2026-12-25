@@ -41,13 +41,13 @@ test.each([
   ['index === 1', 'index === 2', 'out of bounds'],
   ['index === 1', 'index > 0', 'safe integer'],
   ['this.output.length === 2', 'this.output.length === 1', 'out of bounds'],
-  ['this.stride === 2', 'this.stride === 0', 'a constant number of iterations'],
-  ['++i', '--i', 'a constant number of iterations'],
-  ['this.stride === 2', 'this.stride <= 2', 'a constant number of iterations'],
+  ['this.stride === 2', 'this.stride === 0', 'Unsupported loop. Add /** @invariant ... @decreases ... */'],
+  ['++i', '--i', 'Unsupported loop. Add /** @invariant ... @decreases ... */'],
+  ['this.stride === 2', 'this.stride <= 2', 'Unsupported loop. Add /** @invariant ... @decreases ... */'],
   ['output[i]=', 'input[i]=', 'Cannot write'],
   ['return output', 'return input', 'Postcondition failed'],
   ['this.output.length === 2', 'this.output.length > 0', 'out of bounds'],
-  ['this.input, this.output', 'this.input, this.input', 'Expected an object'],
+  ['this.input, this.output', 'this.input, this.input', 'Conflicting declared types for the field '],
 ])('rejects invalid shape or loop %s -> %s', async (from, to, message) => {
   const report = await check(fixture.replace(from, to));
   expect(report.verified).toEqual([]);
@@ -386,14 +386,16 @@ test.each([
   expect(report.diagnostics[0]?.message).toContain(reason);
 });
 
-test('a shape precondition alone cannot certify a buffer update', async () => {
+test('a method with only preconditions is checked for its own failures', async () => {
   const source = vertex.replace(/\s*\* @ensures [^\n]+/g, '');
-  expect((await check(source)).diagnostics[0]?.message).toContain('Expected a method postcondition');
+  expect((await check(source)).diagnostics).toEqual([]);
+  const shape = source.replace(/\s*\* @requires [^\n]+/g, '\n * @requires true');
+  expect((await check(shape)).verified).toEqual([]);
 });
 
 test('a getter with side effects cannot forward a nested view', async () => {
   const source = interleaved.replace('return this.data.array;', 'this.touch();');
-  expect((await check(source)).diagnostics[0]?.message).toContain('Unsupported getter array');
+  expect((await check(source)).diagnostics[0]?.message).toContain('Getter Attribute.array is not a single return');
   // Without a declared class, the storage could itself be an Attribute.
   expect((await check(interleaved.replace('/** @type {Interleaved} */', ''))).diagnostics[0]?.message).toContain(
     'Cannot tell whether array is a data field',
@@ -578,22 +580,22 @@ test.each([
   [
     'a loop that never ends',
     views(['@requires this.k === 1', '@ensures false'], 'm() { for (let i = 0; i !== this.k; i += 2) {} }'),
-    'Expected a loop with an invariant',
+    'Unsupported loop. Add /** @invariant ... @decreases ... */',
   ],
   [
     'a loop of unknown length',
     views(['@param {number} n', '@ensures true'], 'm(n) { for (let i = 0; i < n; i++) { this.a[0] = i; } }'),
-    'Expected a loop with an invariant',
+    'Unsupported loop. Add /** @invariant ... @decreases ... */',
   ],
   [
     'a loop with a break',
     views(['@requires this.k === 1', '@ensures true'], 'm() { for (let i = 0; i !== this.k; i++) { break; } }'),
-    'Expected a loop with an invariant',
+    'Unsupported loop. Add /** @invariant ... @decreases ... */',
   ],
   [
     'a loop over a flag',
     views(['@requires this.f === false', '@ensures true'], 'm() { for (let i = 0; this.f; i++) {} }'),
-    'Expected a loop with an invariant',
+    'Unsupported loop. Add /** @invariant ... @decreases ... */',
   ],
   [
     'a layout without a stride',
