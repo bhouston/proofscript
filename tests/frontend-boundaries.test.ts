@@ -297,7 +297,7 @@ test.each([
   ],
   [
     'function f<T>(x:T):boolean{return !x;}',
-    expect.stringContaining('! is unsupported on a value of the type parameter T'),
+    expect.stringContaining('A condition is unsupported on a value of the type parameter T'),
   ],
   [
     'function f<T>(step:GrowingStep<T>,x:bigint,c:T):bigint{return step(x,x);}',

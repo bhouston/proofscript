@@ -146,7 +146,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. JavaScript code has no `!`, but a contract in a comment of a `.js` file can use it. What a type predicate such as `x is number` claims is checked in the same way. One that claims more, such as `x is 0 | 1`, is an error, and so is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - A caller can omit an argument for an optional parameter. For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default. A function whose result type includes `undefined` can end without a `return`.
 - Give a local that starts without a value a type, as in `let best: int | null = null`.
-- Conditions, arithmetic and templates need a value: `if (flag)` with `flag: boolean | null` reports `Compare it with null or undefined first`.
+- Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](#values-as-conditions) takes a missing value as false.
 - `?.` and `as` are unsupported.
 
 This function reads an array and a record with missing values:
@@ -223,7 +223,7 @@ export function firstPositive(xs: readonly number[]): number {
 
 | Feature                             | Status      | Notes                                                                                                                                 |
 | ----------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `if`, `else`, ternary, early return | Supported   | Conditions must be booleans, except in `while (n--)`. `if (n)` on a number reports `Expected boolean, got number`.                    |
+| `if`, `else`, ternary, early return | Supported   | A condition can be [any scalar](#values-as-conditions).                                                                               |
 | `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                           |
 | `++` and `--` as statements         | Supported   | They check like `i = i + 1` and `i = i - 1`.                                                                                          |
 | `++` and `--` as values             | Partial     | Only [at the start of a `while` condition](rts.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`.     |
@@ -248,6 +248,27 @@ export function firstPositive(xs: readonly number[]): number {
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](numbers.md#bigint-shifts-and-conversions).  |
+
+### Values as conditions
+
+A string, number, bigint or boolean works as a condition, also where it can be `null` or `undefined`. That covers `if`, `while`, `for`, `? :`, `!`, `&&`, `||` and the result of `every`, `some`, `find`, `findIndex` and `filter` callbacks. The false values are `''`, `0`, `-0`, `NaN`, `0n`, `null`, `undefined` and `false`:
+
+```ts
+/** @ensures result === (s === undefined || s === '' ? 0 : s.length) */
+export function size(s: string | undefined): number {
+  return s ? s.length : 0;
+}
+
+/** @ensures result === (n === 0 || Number.isNaN(n) ? 100 : n) */
+export function limit(n: number): number {
+  return n || 100;
+}
+```
+
+- `a && b` and `a || b` give one of the operands, as in JavaScript. The operands need one type, beside which either can be `null` or `undefined`. In a condition they can have different types: `if (s && n)` checks with a string and a number, but `const x = s && n` is rejected.
+- The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
+- A contract clause is a boolean. Write `@requires !!s`, not `@requires s`.
+- Arrays, records, objects and values of a [type parameter](#type-parameters) are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
 
 ### Variables declared with `var`
 

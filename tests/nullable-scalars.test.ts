@@ -193,8 +193,6 @@ test.each([
   ['x?: { readonly a: number }', 'number', 'return 0;', optional],
   ['x?: readonly number[]', 'number', 'return 0;', optional],
   ['x: number | null', 'readonly number[] | null', 'return null;', 'string beside null'],
-  ['x: boolean | null', 'number', 'return x ? 1 : 0;', first],
-  ['x: number | null', 'boolean', 'return !x;', first],
   ['x: number | null', 'string', 'return `${x}`;', first],
   ['x: number | null', 'number', 'requires((x ?? f(x)) > 0); return 0;', 'Calls inside contracts are unsupported'],
   ['x: string | null', 'number', 'return x?.length ?? 0;', 'Optional chaining is unsupported'],

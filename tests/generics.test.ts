@@ -288,8 +288,8 @@ test.each([
 
 const opaque = 'is unsupported on a value of the type parameter T';
 test.each([
-  ['<T>(x: T): boolean', 'return !x;', '! ' + opaque],
-  ['<T>(x: T): number', 'return x ? 1 : 2;', 'Expected boolean, got <T>'],
+  ['<T>(x: T): boolean', 'return !x;', 'A condition ' + opaque],
+  ['<T>(x: T): number', 'return x ? 1 : 2;', 'A condition ' + opaque],
   ['<T>(x: T, y: T): T', 'return x || y;', '|| ' + opaque],
   ['<T>(x: T, y: T): boolean', 'return x == y;', '== ' + opaque],
   ['<T>(x: T | null, y: T | null): boolean', 'return x == y;', '== ' + opaque],
