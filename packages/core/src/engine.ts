@@ -85,7 +85,6 @@ import type {
   Expr,
   ExternalCall,
   Fn,
-  Generic,
   Guard,
   HeapField,
   Location,

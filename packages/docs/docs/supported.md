@@ -87,7 +87,9 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Changing an object parameter | Unsupported | `Object parameter p.x is changed here, but a checked function can only read it`. [Class methods](classes.md) can change fields.                                                                                                                                                                                                                                                                                                                                                  |
 | Literal unions               | Partial     | Accepted, but `'a' \| 'b'` is checked as any string and `0 \| 1` as any number. Add a `@requires` for the allowed values.                                                                                                                                                                                                                                                                                                                                                        |
 | Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`. [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                                                                                                |
-| `any`, enums and `as` casts  | Unsupported | TypeScript accepts any number for a numeric enum, so write a union of its values, such as `0 \| 1`.                                                                                                                                                                                                                                                                                                                                                                              |
+| `unknown` and `any`          | Partial     | [Parameters, results and locals](#values-of-any-type) of functions. Test the value first, as in `typeof x === 'number'`.                                                                                                                                                                                                                                                                                                                                                         |
+| `as` casts                   | Partial     | On a value of type `unknown` or `any`, as in `x as number`. The checker must prove it.                                                                                                                                                                                                                                                                                                                                                                                           |
+| Enums                        | Unsupported | TypeScript accepts any number for a numeric enum, so write a union of its values, such as `0 \| 1`.                                                                                                                                                                                                                                                                                                                                                                              |
 
 ### Values that can be `null` or `undefined`
 
@@ -115,7 +117,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 - A caller can omit an argument for an optional parameter. For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default. A function whose result type includes `undefined` can end without a `return`.
 - Give a local that starts without a value a type, as in `let best: int | null = null`.
 - Conditions, arithmetic and templates need a value: `if (flag)` with `flag: boolean | null` reports `Compare it with null or undefined first`.
-- `?.` and `as` are unsupported.
+- `?.` is unsupported, and so is `as` for these values.
 
 This function reads an array and a record with missing values:
 
@@ -138,6 +140,38 @@ export function firstWithin(xs: readonly (int | null)[], options: Options): int 
 - In `xs.reduce((n: int, x) => ..., 0)` give the first parameter a type. TypeScript would give it the type of the elements.
 - A field that is absent and one that holds `undefined` are the same in a proof, because both read as `undefined`. This does not depend on `exactOptionalPropertyTypes`, so handle both. An argument with another record type must declare the optional field. Otherwise the check reports `The type of the argument needs a field ... of a supported type`.
 - A function of a package needs a value that is not `undefined` for an optional field too.
+
+### Values of any type
+
+A parameter, result or local of a function can have the type `unknown` or `any`. Its proof holds for every value that JavaScript code can pass, including `NaN`, symbols, functions and objects:
+
+```ts
+/** @ensures result === (typeof value === 'number') */
+export function isNumber(value: unknown): value is number {
+  return typeof value === 'number';
+}
+
+/** @ensures implies(value === null, !result) */
+export function isDate(value: unknown): value is Date {
+  return value instanceof Date;
+}
+
+/** @ensures result >= 0 */
+export function toCount(value: any): number {
+  if (isNumber(value) && value >= 0) return value;
+  return typeof value === 'string' ? value.length : 0;
+}
+```
+
+- `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`. As in JavaScript, `typeof null` is `'object'`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
+- Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.
+- `Array.isArray(x)` and `x instanceof Date` work for the classes that the platform declares. The proof knows only that the value is then an object or, for `instanceof`, a function, and that the same question gets the same answer. It does not know that a `Date` is not a `Map`. `instanceof` with a class of your own is unsupported.
+- After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
+- Every other use needs a test first. Arithmetic, conditions, templates, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. This includes `if (x)`, `!x` and `+x`, which can run code of the object. Passing the value as a `number` reports `Expected float64, got a value of any type`.
+- Fields of an object with an unknown type, and objects of a type such as `Date` as a result, are unsupported. So are `unknown` and `any` in records, arrays, `Map`, `Set` and class members, as an argument for a type parameter, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
+- The claim of a predicate about an object, such as `x is Date`, is not checked, and no proof uses it.
+
+The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes, and it leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a revoked `Proxy`, for which `Array.isArray` and `instanceof` throw.
 
 ### Type parameters
 

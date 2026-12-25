@@ -90,11 +90,13 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
   }
   if (ts.isAsExpression(node)) {
     const value = lowering.expression(node.expression, scope, mode);
-    if (value.sort !== 'unknown')
-      fail(node, 'as is supported only on a value of type unknown or any');
-    if (!plain(checker.getTypeAtLocation(node), true))
+    const type = checker.getTypeAtLocation(node);
+    // After a test, `x as number` states what the checker knows already.
+    const same = value.sort === knownSort(type);
+    if (value.sort !== 'unknown' && !same) fail(node, 'as is supported only on a value of type unknown or any');
+    if (!plain(type, true))
       fail(node.type, 'The checker cannot prove that the value has this type. Test the value instead');
-    return known(lowering, node, value);
+    return same ? value : known(lowering, node, value);
   }
 }
 const typeofHint =
