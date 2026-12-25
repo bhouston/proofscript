@@ -149,7 +149,7 @@ export function sum({ a: left, b: right, scale = 1n }: { a: bigint; b: bigint; s
 
 Array parameters may contain numeric, bigint, boolean or string elements. The type can be `readonly number[]`, `number[]` or `Array<number>`. Without `readonly`, the function can only read the array or pass it directly to another checked function. Record elements remain unsupported. String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
 
-In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
+In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 
 ```ts
 export function curve(scores: readonly int[], bonus: int): readonly int[]
@@ -165,10 +165,11 @@ export function curve(scores: readonly int[], bonus: int): readonly int[]
 Remove the second precondition and the addition can overflow for some element. The checker reports `Unsafe integer arithmetic` inside the callback even though no contract mentions it.
 
 - A callback is an arrow with one or two simple parameters and either an expression body or a block with scalar `const` locals, `if` statements and returns on every path. Its parameters and locals can shadow outer names. It can read captured bindings, other arrays and call specification functions inside contracts. It cannot call executable functions or library methods.
-- Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some` and `findIndex` at the first match.
+- Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some`, `find` and `findIndex` at the first match.
 - Bind a `map` result or an array-returning call directly to a `const`, or return it. Contracts and callers can use `result.length`, `result[i]`, quantifiers and callbacks on the result. A literal such as `[a, b]` is also an array value. The emitted JavaScript keeps the original call.
 - `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
-- `find` is rejected because its result can be `undefined`. Use `findIndex` and an indexed read. Array methods that this guide does not list, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
+- The result of `find` can be `undefined`. [Compare it or use `??`](supported.md#values-that-can-be-null-or-undefined) before you use the value. `xs.find((x) => x > 0) ?? 1` returns a match that is `0`, as in JavaScript. Class methods cannot use `find`.
+- `find`, `findIndex`, `indexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this guide does not list, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
 
 ## Search, copy and join arrays
 

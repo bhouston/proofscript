@@ -112,6 +112,16 @@ test.each([
   'xs.length === 0 || xs.includes(xs[0])',
   'xs.length === 0 || xs.indexOf(xs[0]) === 0',
   'xs.length === 0 || xs.indexOf(xs[0]) <= 0',
+  'xs.find((y) => y === x) === undefined || xs.includes(x)',
+  // An element that find returns can be undefined itself.
+  '(xs.find((y) => y === x) === undefined) === (xs.findIndex((y) => y === x) === -1)',
+  'xs.find((y) => y === x) !== undefined || xs.indexOf(x) === -1',
+  'xs.find((y) => y === x) !== undefined || xs.indexOf(x) === -1 || x === undefined',
+  'xs.find((y) => y === null) === null || !xs.some((y) => y === null)',
+  'xs.find((y) => y == null) === null || !xs.some((y) => y === null)',
+  'Object.is(xs.find((y) => Object.is(y, x)) ?? x, x)',
+  'Object.is(xs.find((y) => y === x) ?? x, x)',
+  'xs.find((y, i) => i === 1) === undefined || xs.length > 1',
 ])('proves %s exactly if it holds for every array', async (text) => {
   const claim = text.replace(' === xs.indexOf(x) >= 0', ' === (xs.indexOf(x) >= 0)');
   const run = new Function('xs', 'x', `return ${claim};`) as (xs: unknown[], x: unknown) => boolean;
@@ -143,6 +153,43 @@ test.each<[body: string, ensures: string, counterexample: Record<string, string>
     `const f = (x, d) => { ${body} }; const [x, d] = [${x}, ${d}]; const result = f(x, d); return ${ensures};`,
   )();
   expect(holds).toBe(false);
+});
+
+// An undefined result means that nothing was found exactly if T leaves undefined out.
+test.each<[parameter: string, holds: boolean]>([
+  ['T', false],
+  ['T extends object | undefined', false],
+  ['T extends unknown', false],
+  ['T extends string', true],
+  ['T extends number', true],
+  ['T extends {}', true],
+  ['T extends object | null', true],
+])('find with <%s> says whether there was a match: %s', async (parameter, holds) => {
+  const { verified, diagnostics, messages } = await check(`
+    /** @ensures result === undefined || result === x */
+    export function match<${parameter}>(xs: readonly T[], x: T): T | undefined { return xs.find((y) => y === x); }
+    /** @ensures (result === undefined) === (xs.findIndex((y) => y === x) === -1) */
+    export function says<${parameter}>(xs: readonly T[], x: T): T | undefined { return xs.find((y) => y === x); }
+    /** @ensures result !== undefined */
+    export function always<${parameter}>(xs: readonly T[], x: T): T | undefined { return xs.find((y) => y === x); }`);
+  expect(verified).toEqual(holds ? ['match', 'says'] : ['match']);
+  expect(messages).toEqual(Array(holds ? 1 : 2).fill('Postcondition failed'));
+  if (!holds) expect(diagnostics[0]!.counterexample).toMatchObject({ x: 'undefined', $result: 'undefined' });
+});
+
+test('a call of a generic find has the type of the caller', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures result === undefined || result === x */
+    export function match<T>(xs: readonly T[], x: T): T | undefined { return xs.find((y) => y === x); }
+    /** @ensures result === undefined || result === 5 */
+    export function five(xs: readonly int[]): int | undefined { return match(xs, 5); }
+    /** @ensures result === s */
+    export function or(xs: readonly string[], s: string): string { return match(xs, s) ?? s; }
+    /** @ensures result === 5 */
+    export function wrong(xs: readonly int[]): int | undefined { return match(xs, 5); }
+    export function missing<T>(xs: readonly T[], x: T): T { return xs.find((y) => y === x)!; }`);
+  expect(verified).toEqual(['match', 'five', 'or']);
+  expect(messages).toEqual(['Postcondition failed', 'The value can be undefined']);
 });
 
 // `x === x` holds if the constraint leaves NaN out.
