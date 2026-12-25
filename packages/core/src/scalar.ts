@@ -224,17 +224,19 @@ export function compoundOperator(kind: ts.SyntaxKind): string | undefined {
 }
 
 /**
- * ToString of a string, safe integer or bigint. Integers print as exact
+ * ToString of a string, boolean, safe integer or bigint. Integers print as exact
  * decimal, so binary64 values must be proved safe integers. Fractions,
  * exponents, NaN and infinities are not modeled.
  */
 export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
   if (value.sort === 'string') return value.expr;
-  if (value.sort === 'boolean') fail(node, 'Boolean to string conversion is unsupported');
   if (value.sort === 'object') fail(node, references);
   if (isGeneric(value.sort)) fail(node, opaque('Conversion to string', value.sort));
   if (isNullable(value.sort)) fail(node, `Conversion of ${value.sort} to string is unsupported. ${compareFirst}`);
   const { loc } = value.expr;
+  const literal = (text: string): Expr => ({ loc, kind: 'literal', value: text });
+  if (value.sort === 'boolean')
+    return { loc, kind: 'conditional', test: value.expr, yes: literal('true'), else: literal('false') };
   const operand: Expr =
     value.sort === 'number' || value.sort === 'bigint'
       ? value.expr
