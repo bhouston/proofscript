@@ -8,6 +8,7 @@ import {
   excluded,
   isArray,
   isCollection,
+  isConversion,
   isGeneric,
   isNullable,
   sortParts,
@@ -111,6 +112,7 @@ function predicate(e: Expr): string | undefined {
       if (errorChecks.includes(e.method)) return;
       const args = e.args.map(predicate);
       if (args.includes(undefined)) return;
+      if (isConversion(e.method)) return `globalThis.${e.method}(${args.join(', ')})`;
       const owner = e.method.startsWith('is') ? 'Number' : 'Math';
       return `globalThis.${owner}.${e.method}(${args.join(', ')})`;
     }

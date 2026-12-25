@@ -53,9 +53,9 @@ import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordPath } from './lower-records.js';
 import { arrayValue, iterate, push, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
+import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
-import { mathCall, numberConstant } from './lower-math.js';
+import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import {
   arrowBinding,
@@ -207,6 +207,8 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
 
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
+  const updated = lowering.updates.get(node);
+  if (updated) return updated;
   const own = methods?.expression(lowering, node, scope, mode);
   if (own) return own;
   const loc = location(node);
@@ -279,6 +281,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple) return simple;
   const string = text(lowering, node, scope, mode);
   if (string) return string;
+  const converted = conversion(lowering, node, scope, mode);
+  if (converted) return converted;
   if (
     float64 &&
     ts.isPropertyAccessExpression(node) &&
@@ -531,7 +535,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   const own = methods?.statement(lowering, node, scope);
   if (own) return own;
   const loc = location(node);
-  if (ts.isWhileStatement(node)) return [loop(lowering, node, scope, condition(lowering, node.expression, scope))];
+  if (ts.isWhileStatement(node)) return whileLoop(lowering, node, scope);
   if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
   if (ts.isForOfStatement(node)) return forOf(lowering, node, scope);
   if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
