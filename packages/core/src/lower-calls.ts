@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
 import { primitive } from './declared-sorts.js';
 import { errorChecks } from './error-budget.js';
-import { isArray, isCollection, isNullable, sortParts } from './ir.js';
+import { isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Shape, Sort } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { recordArgument } from './lower-records.js';
@@ -294,6 +294,17 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     if (shape) return recordArgument(lowering, arg!, shape.sort as Shape, scope, mode);
     // Defaults are closed scalars, so a record input is never omitted.
     const sort = target.fn.params.find((p) => p.name === input)!.sort;
+    if (target.trusted && optional[i]) {
+      // The contract of a package reads a parameter after its default, and a declaration does not show the default.
+      const { base, null: nil } = sortParts(sort as Sort);
+      if (!arg || !base)
+        fail(
+          arg ?? node,
+          `The declaration of ${target.fn.name} does not show whether ${input} has a default. Pass a value that is not undefined`,
+        );
+      const present = nullable(base, { null: nil, undefined: false });
+      return [convert({ sort: present, expr: lowering.expected(arg, scope, mode, present) }, sort as Sort, arg)];
+    }
     if (!arg && !defaults[i])
       return [convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, sort as Sort, node)];
     if (!arg) return [lowering.expected(defaults[i]!, new Map(), mode, sort as Sort)];

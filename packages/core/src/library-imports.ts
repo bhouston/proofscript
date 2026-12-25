@@ -56,6 +56,10 @@ function numericTags(node: ts.Node, tags: string): number {
   return [...around.matchAll(new RegExp(`@(?:${tags})\\s*\\{([^}]*)`, 'g'))].filter((m) => numeric(m[1]!)).length;
 }
 
+// A named type can be an alias of a numeric type.
+const named = (node: ts.Node): boolean =>
+  ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node) || !!ts.forEachChild(node, named);
+
 const oneLine = (text: string) => text.replace(/\s*\r?\n[\s*]*/g, ' ');
 
 // A type in JSDoc can say more than the declared type, as in `@param {int} x`
@@ -95,7 +99,7 @@ function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
     if (text === oneLine(declared)) continue;
     if (numeric(declared)) {
       if (numeric(text)) throw new Error('The types {' + text + '} and ' + oneLine(declared) + ' differ');
-    } else if (numeric(text) || target.type.kind === ts.SyntaxKind.NumberKeyword)
+    } else if (numeric(text) || named(parsed))
       edits.push({ start: target.type.getStart(), end: target.type.end, text });
   }
   return checks;

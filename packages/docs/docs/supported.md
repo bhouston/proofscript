@@ -109,7 +109,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 
 - Compare with `===`, `!==`, `==` or `!=`, or use `??`. After a comparison, an early return, a ternary, `&&` or `||`, use the value like any other scalar, in code and in contracts.
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. What a type predicate such as `x is number` claims is checked in the same way.
-- A caller can omit an argument for an optional parameter. A function whose result type includes `undefined` can end without a `return`.
+- A caller can omit an argument for an optional parameter. For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default. A function whose result type includes `undefined` can end without a `return`.
 - Give a local that starts without a value a type, as in `let best: int | null = null`.
 - Conditions, arithmetic and templates need a value: `if (flag)` with `flag: boolean | null` reports `Compare it with null or undefined first`.
 - `?.` and `as` are unsupported.
