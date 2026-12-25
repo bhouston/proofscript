@@ -99,12 +99,14 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
       types.every((t) => t.flags & (Number | String | BigInt | Null | Undefined) || booleans.includes(t))
     );
   };
-  // TypeScript infers a predicate only from a body that proves it.
-  const result = node.type ?? ts.getJSDocReturnType(node) ?? ts.getJSDocType(node);
-  const signature = result && checker.getSignatureFromDeclaration(node);
-  const claimed = signature && checker.getTypePredicateOfSignature(signature)?.type;
-  if (claimed && !plain(claimed)) fail(result, unproved + '. Return a boolean instead');
   const visit = (child: ts.Node) => {
+    if (ts.isFunctionLike(child)) {
+      // TypeScript infers a predicate only from a body that proves it.
+      const result = child.type ?? ts.getJSDocReturnType(child) ?? ts.getJSDocType(child);
+      const signature = result && checker.getSignatureFromDeclaration(child);
+      const claimed = signature && checker.getTypePredicateOfSignature(signature)?.type;
+      if (claimed && !plain(claimed)) fail(result, unproved + '. Return a boolean instead');
+    }
     if (ts.isParenthesizedExpression(child) && ts.getJSDocTypeTag(child)) {
       const type = checker.getTypeAtLocation(child);
       const known =
