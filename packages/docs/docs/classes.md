@@ -359,6 +359,18 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 
 These checks read the module and the classes it names, including writes that the module makes to an imported class. They do not see writes made by other modules, proxies, or an object of another class that another module passes where a class is declared. A value whose type is `any` is assumed to fit, and so is every value that passes through `any`. Examples are an untyped parameter, an element added by `new Array(1).fill(value)` or `Array.prototype.push.call(list, value)`, and a class name that TypeScript cannot resolve because the module does not import it. So are `this` and a value of a generic type. A union that includes the class is assumed to hold it, and TypeScript merges types of one shape, as in `const rate = cached ? new Rate() : { get() { return 3; } }`. An array of a subclass may be passed for an array of its base class, and is assumed to receive no other instances there.
 
+### What isolated mode assumes about the rest of the file
+
+RattleScript rejects the forms listed above. It does not see every way in which a file can replace a built-in or a method. `--isolated` assumes that the file does none of the following, and reports nothing if it does. A contract could then be reported as verified although it is false.
+
+- **Changing the global object through another reference.** Examples are `exports = global; exports.String = f`, and a method that sets `this.String` and is called with `set.call(global, f)`.
+- **Changing a built-in without naming it,** as in `(5).constructor.isInteger = f` or `Reflect.get(global, 'Math').abs = f`.
+- **Running code from text through a property,** as in `const g = global; g.eval(text)` or `(() => {}).constructor(text)()`. A call of `eval`, `global.eval` or `Function` is rejected.
+- **Writing to a prototype that looks like another object.** The prototype can come from an iterator or a property descriptor, as in `iterator.next().value[key] = f`, from a property with a calculated name, as in `{ ['it' + 'ems']: Box.prototype }`, or from a write to `arguments[0]`.
+- **Using a key that only looks like a number.** Examples are a method that writes `target[this.index]` and is called on another object whose `index` is a string, and a class with a method named `NaN` or `Infinity`.
+
+The same goes for code in other files. A built-in that any file replaces is replaced for the whole program.
+
 ## Check numeric and boolean getters and setters
 
 Annotate the accessor itself. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field directly, for example `@ensures Object.is(this.intensity, power / Math.PI)`. Setters expose no `result`. RattleScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`. A body can use the statements of a chainable method, such as constants, branches and field assignments, and it can write a field more than once. A setter needs no return. Other fields must be ordinary data properties.
