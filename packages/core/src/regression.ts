@@ -5,6 +5,7 @@ import { declaredName, type Diagnostic, type Expr, type Fn } from './ir.js';
 // Substitute concrete literals so parameter names cannot shadow the test harness.
 function render(expr: Expr, bindings: Map<string, string>): string | undefined {
   const print = (e: Expr) => render(e, bindings);
+  // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
   switch (expr.kind) {
     case 'literal':
       if (typeof expr.value === 'string') return JSON.stringify(expr.value);
@@ -38,8 +39,6 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       const no = print(expr.else);
       return test && yes && no && `(${test} ? ${yes} : ${no})`;
     }
-    default:
-      break;
   }
 }
 

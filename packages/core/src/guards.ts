@@ -30,6 +30,7 @@ function scalar(name: string, sort: string): string {
 // Emit only the executable fragment. In particular, a verified specification
 // call cannot be retained because its definition is erased from the module.
 function predicate(e: Expr): string | undefined {
+  // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
   switch (e.kind) {
     case 'literal':
       if (e.value === -Infinity) return '(-globalThis.Infinity)';
@@ -92,8 +93,6 @@ function predicate(e: Expr): string | undefined {
       const owner = e.method.startsWith('is') ? 'Number' : 'Math';
       return `globalThis.${owner}.${e.method}(${args.join(', ')})`;
     }
-    default:
-      break;
   }
 }
 

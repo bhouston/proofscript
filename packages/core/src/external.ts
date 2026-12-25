@@ -21,6 +21,7 @@ type Reject = (node: ts.Node, message: string) => never;
 function primitive(node: ts.TypeNode | undefined, float64: boolean): Sort | undefined {
   const alias = numericSort(packType(node));
   if (alias) return alias;
+  // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
   switch (node?.kind) {
     case ts.SyntaxKind.NumberKeyword:
       return float64 ? 'float64' : 'number';
@@ -30,8 +31,6 @@ function primitive(node: ts.TypeNode | undefined, float64: boolean): Sort | unde
       return 'bigint';
     case ts.SyntaxKind.StringKeyword:
       return 'string';
-    default:
-      break;
   }
 }
 

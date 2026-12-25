@@ -763,6 +763,7 @@ class Execution {
   }
 
   private arrayValue(e: Expr, env: Env, path: Bool): ArrayValue {
+    // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
     switch (e.kind) {
       case 'array': {
         const value = this.array(e.name, env);
@@ -809,8 +810,6 @@ class Execution {
         const { array } = this.call(e, env, path);
         if (array) return array;
       }
-      default:
-        break;
     }
     throw new Unsupported(e.loc, 'Expected an array value');
   }
