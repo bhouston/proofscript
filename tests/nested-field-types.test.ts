@@ -696,5 +696,5 @@ export class A {
 }`;
   const { verified, messages } = await check(code);
   expect(verified).toEqual(valid ? ['A.m'] : []);
-  expect(messages).toEqual(valid ? [] : ['Field e has the type (E|F), which is not modeled as a number']);
+  expect(messages).toEqual(valid ? [] : ['Expected float64, got object']);
 });

@@ -51,9 +51,9 @@ const unknown = 'Cannot tell whether count is a data field of ';
 test.each([
   ['random getter', inner('get count() { return Math.random(); }'), notSingle],
   ['stateful getter', inner(stateful), notSingle],
-  ['incrementing getter', inner('get count() { return ++this._n; }'), notSingle],
-  ['postfix getter', inner('get count() { return this._n--; }'), notSingle],
-  ['assigning getter', inner('get count() { return (this._n = 1 - this._n); }'), notSingle],
+  ['incrementing getter', inner('get count() { return ++this._n; }'), 'Unsupported unary operation'],
+  ['postfix getter', inner('get count() { return this._n--; }'), 'Unsupported expression: PostfixUnaryExpression'],
+  ['assigning getter', inner('get count() { return (this._n = 1 - this._n); }'), 'Unsupported binary operator ='],
   ['method', inner('count() { return 1; }'), 'may be a method or a computed member of '],
 ])('rejects a nested read through a %s, declared or inherited', async (_, cls, message) => {
   for (const source of [cls, cls.replace('class Inner', 'class Base') + 'class Inner extends Base {}\n']) {
@@ -90,8 +90,8 @@ test.each([
   ['an import type', outer("import('./inner.js').Inner", 'input'), unknown + "data: import('./inner.js').Inner"],
   ['a qualified name', "import * as ns from './inner.js';\n" + outer('ns.Inner', 'new ns.Inner()'), unknown],
   ['a non-null type', imported + outer('!Inner'), unknown + 'data: !Inner'],
-  ['a parenthesized type', imported + outer('(Inner)'), unknown],
-  ['a nullable type', imported + outer('Inner|null'), unknown],
+  ['a parenthesized type', imported + outer('(Inner)'), notSingle],
+  ['a nullable type', imported + outer('Inner|null'), notSingle],
   ['any type', imported + outer('*'), unknown],
   ['a wrapper type', imported + outer('Readonly<Inner>', 'input'), 'Cannot resolve Readonly'],
   ['the type Object', imported + outer('Object'), unknown + 'new Inner()'],
@@ -127,13 +127,17 @@ test.each([
     outer('', 'input').replace('constructor', "/** @param {import('./inner.js').Inner} input */\n  constructor"),
     unknown + 'input',
   ],
-  ['a wrapped method parameter', imported + param('Readonly<Inner>'), 'Cannot resolve Readonly'],
+  [
+    'a wrapped method parameter',
+    imported + param('Readonly<Inner>'),
+    'Expected a parameter with a supported JSDoc type',
+  ],
   [
     'a field of a union parameter',
     imported +
       'class A { constructor() { this.d = new Inner(); } }\nclass B { constructor() { this.d = new Inner(); } }\n' +
       param('A|B', 'p.d.count'),
-    unknown + 'new Inner()',
+    'Field d holds new Inner(), which is not a number',
   ],
   [
     'an inherited field',

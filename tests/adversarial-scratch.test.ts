@@ -11,7 +11,7 @@ describe('@scratch temporaries', () => {
 class Point {
   /** @param {number} x */
   set(x){this.x = x;return this;}
-  /** @param {Point} p */
+  /** @param {Point|Holder} p */
   copy(p){this.x = p.x;return this;}
   /** @param {number} x */
   add(x){this.x += x;return this;}

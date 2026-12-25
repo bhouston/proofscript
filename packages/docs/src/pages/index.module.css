@@ -149,6 +149,16 @@
   white-space: nowrap;
 }
 
+.tableWrap .comparison {
+  min-width: 58rem;
+}
+.comparison tbody th[scope='row'] {
+  font-weight: 400;
+}
+.comparison th[scope='rowgroup'] {
+  padding-top: 1.75rem;
+}
+
 @media (max-width: 996px) {
   .hero,
   .columns {
