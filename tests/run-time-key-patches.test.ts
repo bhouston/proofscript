@@ -36,6 +36,16 @@ test.each([
   'function patch(o, k, f) { o[k] = f; }\npatch([].__proto__, key, () => []);',
   'const A = Array; A.prototype[key] = () => [];',
   'function patch(C, k, f) { C.prototype[k] = f; }\npatch(Array, key, () => []);',
+  'const o = { map(C) { C.prototype[key] = () => []; } }; o.map(Array);',
+  'class O { filter(C) { C.prototype[key] = () => []; } }\nnew O().filter(Array);',
+  'const same = [].constructor === Array; const A = [].constructor; A.prototype[key] = () => [];',
+  'const K = [].constructor; K.prototype.constructor = K; K.prototype[key] = () => [];',
+  'export const q = [1, 2]; q.constructor = { [Symbol.species]: function () { return { length: 0 }; } };',
+  '[1].map(function () { this.prototype[key] = () => []; }, Array);',
+  `import * as L from './lib.js'; L.map(Array, (C) => { C.prototype[key] = () => []; });`,
+  'new Proxy({}, { get: () => (C) => { C.prototype[key] = () => []; } }).map(Array);',
+  'const A = Array.prototype.constructor || 0; A.prototype[key] = () => [];',
+  'const o = { prototype: [1, 2] }; o.prototype.constructor = { [Symbol.species]: function () { return { length: 0 }; } };',
   'const { prototype: p } = Array; p[key] = () => [];',
   '[Array][0].prototype[key] = () => [];',
   'class X extends Array { static p() { return super.prototype; } }\nX.p()[key] = () => [];',
@@ -85,6 +95,11 @@ test.each([
   'const counts = {};\nexport function add(k, v) { if (v instanceof Array || Array.isArray(v)) counts[k] = Array.from(v); }',
   'export const texts = (xs) => xs.map(String).filter(Boolean);\nexport const spec = { type: Array };',
   'export class Node { link(n) { this.next = n; } }\nexport const isFunction = (f) => f instanceof Function;',
+  'const o = {};\nexport function put(k, v) { o[k] = v; }\nexport const f = (a) => a.map(String).map(Number).filter(Boolean);',
+  'const o = {};\nexport function put(k, v) { o[k] = v; }\nexport const n = (a) => a.constructor.name;',
+  'const o = {};\nexport function put(k, v) { o[k] = v; }\nexport const same = (a, b) => a.constructor === b.constructor;',
+  "const o = {};\nexport function put(k, v) { o[k] = v; }\nexport const safe = (k) => k !== '__proto__' && 'constructor' !== k;",
+  `import { Function as Token } from './tokens.js';\nexport const token = () => Token;`,
 ])('accepts array methods and spread beside %s', async (module) => {
   expect((await check(module, 'return xs.slice();')).verified).toEqual(['copy']);
   expect((await check(module, 'return [...xs, 1];', 'xs.length + 1')).verified).toEqual(['copy']);
