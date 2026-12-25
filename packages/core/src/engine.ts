@@ -154,6 +154,8 @@ export function getContext() {
     // Z3 can crash instead, when one allocation passes the end of the heap below
     // its own limit. The crashed thread gives no answer and may hold the lock of
     // the allocator, so reject the check and let no later call enter the module.
+    // A message from another thread that ends would enter it too, and wait for
+    // that lock forever. Stopping the threads also drops the messages they sent.
     const crash = (reason: unknown) => {
       const error = new Error('Z3 module aborted: ' + reason);
       const fail = () => {
@@ -161,6 +163,7 @@ export function getContext() {
       };
       for (const name of Object.keys(calls)) calls[name] = fail;
       em._free = () => {};
+      em.PThread.terminateAllThreads();
       em.async_cancel(error);
     };
     em.onAbort = crash;
@@ -196,8 +199,8 @@ const outOfMemory = (error: unknown) =>
 // and Emscripten waits again whenever a wait ends. End that wait, and never
 // settle the next one. It is on the field of the main thread's record that
 // holds the record's own address, in the static data at the start of the heap.
-async function releaseHeap({ PThread, HEAPU32 }: { PThread: Record<string, Worker[]>; HEAPU32: Uint32Array }) {
-  for (const worker of [...PThread.runningWorkers!, ...PThread.unusedWorkers!]) worker.terminate();
+async function releaseHeap({ PThread, HEAPU32 }: { PThread: { terminateAllThreads(): void }; HEAPU32: Uint32Array }) {
+  PThread.terminateAllThreads();
   const atomics = Atomics as { waitAsync?: (array: Int32Array, ...rest: number[]) => unknown };
   const { waitAsync } = atomics;
   if (!waitAsync) return;
