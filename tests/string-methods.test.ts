@@ -332,3 +332,80 @@ test.each(Object.entries(calls))('rejects %s in a file that may replace it', asy
     }
   }
 });
+
+// The solver decides the precondition at each call, and the guard runs it. They must agree.
+test.each(['ts', 'js'])('the guard of a .%s file means what was proved', async (ext) => {
+  const inputs = [
+    ['s.trim()', '\u00a0 a b\ufeff\n', '\u200b '],
+    ['s.trimStart()', '\u2003a ', ' \ud83d'],
+    ['s.trimEnd()', ' a\u2029', '\ude00\t'],
+    ["(s.toLowerCase() === 'a-z' ? 'yes' : 'no')", 'A-z', 'Ab'],
+    ["(s.toUpperCase().endsWith('Z') ? 'yes' : 'no')", 'a-z', 'zB'],
+    ["s.replaceAll('aa', 'a')", 'aaaa', 'aba'],
+    ["s.replaceAll('\\u2028', '')", 'a\u2028', '\u2028\u2028'],
+    ["s.split('||')[0]", 'a||b', '|||'],
+    ['s.padStart(3)', 'a', '\ud83d\ude00'],
+    ["s.padEnd(4, '\\ud83d')", 'abc', ''],
+  ] as const;
+  const type = (name: string, ts: string) => (ext === 'ts' ? `${name}: ${ts}` : name);
+  const docs = '/** @param {string | null} s\n * @param {string} t\n * @returns {boolean}\n';
+  const lines = inputs.map(
+    ([call], i) => `${ext === 'ts' ? '/**' : docs} * @requires s === null || ${call} === t */
+export function f${i}(${type('s', 'string | null')}, ${type('t', 'string')}) { return true; }`,
+  );
+  const calls = inputs.flatMap(([call, ...strings], i) =>
+    strings.flatMap((s, k) => {
+      // oxlint-disable-next-line no-new-func
+      const value = new Function('s', `return ${call}`)(s) as string;
+      return [value, value + ' '].map((t, wrong) => ({ name: `c${i}_${k}_${wrong}`, i, s, t, wrong }));
+    }),
+  );
+  const callers = calls.map(
+    ({ name, i, s, t }) =>
+      `/** @returns {boolean}\n * @ensures result */\nexport function ${name}() { return f${i}(${JSON.stringify(s)}, ${JSON.stringify(t)}); }`,
+  );
+  const path = join(dir, `guards.${ext}`);
+  writeFileSync(
+    path,
+    [...lines, ...callers].join('\n').replace(/\) \{ return/g, ext === 'ts' ? '): boolean { return' : '$&'),
+  );
+  const right = calls.filter((c) => !c.wrong).map((c) => c.name);
+  const report = await verify([path]);
+  expect(report.verified.filter((name) => name.startsWith('c'))).toEqual(right);
+  // An inconclusive answer would not show that the model and the guard agree.
+  const problems = report.diagnostics.map((d) => d.message);
+  expect(problems).toHaveLength(right.length);
+  for (const problem of problems) expect(problem).toMatch(/^(?!Inconclusive).*precondition/i);
+
+  writeFileSync(path, lines.join('\n').replace(/\) \{ return/g, ext === 'ts' ? '): boolean { return' : '$&'));
+  const { outputs, diagnostics } = await compile([path], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const module = (await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript)
+  )) as Record<string, (s: string | null, t: string) => boolean>;
+  for (const { name, i, s, t, wrong } of calls) {
+    const run = () => module['f' + i]!(s, t);
+    if (wrong) expect(run, name).toThrow('precondition failed');
+    else expect(run(), name).toBe(true);
+    expect(module['f' + i]!(null, t)).toBe(true);
+  }
+});
+
+test('a string that can be null needs a check first', async () => {
+  const report = await check(`
+/** @ensures result === null || result === result.trim() */
+export function narrowed(s: string | null): string | null { return s === null ? null : s.trim(); }
+/** @ensures result === (n !== null && s.toLowerCase() === n) */
+export function same(s: string, n: string | null): boolean { return s.toLowerCase() === n; }
+/** @ensures result === s */
+export function wrong(s: string | null): string | null { return s === null ? null : s.trim(); }
+export function asserted(s: string | null): string { return s!.split(',')[0]; }`);
+  expect(report).toMatchObject({
+    verified: ['narrowed', 'same'],
+    messages: ['Postcondition failed', 's can be null'],
+  });
+  for (const body of ['s.trim()', "s.split(',')[0]", 's.toLowerCase()'])
+    expect((await check(`export function f(s: string | null): string { return ${body}; }`)).messages).toEqual([
+      "TS18047 's' is possibly 'null'.",
+    ]);
+});

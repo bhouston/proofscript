@@ -1765,7 +1765,9 @@ class Execution {
             e.method === 'startsWith' ? '^' : '',
             e.method === 'endsWith' ? '$' : '',
           );
-        const grows = /^(?:replace|pad|to)/.test(e.method);
+        // The bound on a cased string makes the solver slow, so state it only where the length is read.
+        if (e.method === 'length' && this.cased.has(args[0]!.z.id())) this.concat(args[0]!.z as Seq, path);
+        const grows = /^(?:replace|pad)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
       case 'sequence': {
