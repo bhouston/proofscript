@@ -45,7 +45,10 @@ test.each([
   ['this.x=new n();', 'Field x holds new n(), which is not a number. Declare its type'],
   ['this.x=new Point();', 'Field x holds new Point(), which is not a number. Declare its type'],
   ['let n;', 'Expected valid declarations'],
-  ['while(n>0){}', 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)'],
+  [
+    'while(n>0){}',
+    'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+  ],
 ])('declines unsupported mutation body %s', async (body, message) => {
   expect(await project(body)).toMatchObject({ message });
 });
@@ -64,7 +67,7 @@ test.each([
   ['if(n<0)return false; for(let i=0;i<2;i++){if(i===n)return true;}', 'Postcondition failed'],
   [
     'for(let i=0;i<n;i++){if(i===n)return true;}',
-    'Unsupported loop. Start the body with invariant(...) followed by decreases(...)',
+    'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
   ],
   ['if(n<0)return false; this.x=n;', 'Postcondition failed'],
 ])('rejects unsupported read-only search %s', async (body, message) => {

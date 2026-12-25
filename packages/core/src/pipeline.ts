@@ -201,7 +201,7 @@ function checkTypes(
     if (native.has(file)) {
       const rts = file.slice(0, -3);
       const text = ts.sys.readFile(rts) ?? '';
-      const tag = /@(?:requires|ensures|decreases|invariant)\b/;
+      const tag = /@(?:requires|ensures|decreases|invariant|assert)\b/;
       const ignored = [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].find((m) => tag.test(m[0]));
       if (ignored) {
         const before = text.slice(0, ignored.index + ignored[0].search(tag));

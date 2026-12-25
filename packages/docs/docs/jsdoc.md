@@ -79,7 +79,7 @@ Contract tags can contain string, template and regular expression literals on on
 
 ## Loop over an array
 
-JSDoc tags describe functions only. A [counted `for` loop or `for...of`](rts.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `rts check count.js`.
+A [counted `for` loop or `for...of`](rts.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `rts check count.js`.
 
 ```js
 /**
@@ -97,13 +97,11 @@ export function countPositive(amounts) {
 }
 ```
 
-When the checker asks for a loop invariant, import `invariant` and state what is true at the start of every iteration. The import has a [runtime cost](supported.md#what-invariant-costs), and needs `npm install @rattlescript/core`.
+When the checker asks for a loop invariant, state what is true at the start of every iteration in a comment before the loop. [Loop invariants and assertions](#loop-invariants-and-assertions) describes the tags.
 
 To build an array in a loop, annotate the local and push to it. This function keeps the positive amounts. See [push](rts.md#build-an-array-with-push) for the rules. Here `xs.filter((x) => x > 0)` would verify without an invariant.
 
 ```js
-import { invariant } from '@rattlescript/core';
-
 /**
  * @param {readonly number[]} xs
  * @returns {readonly number[]}
@@ -113,9 +111,11 @@ import { invariant } from '@rattlescript/core';
 export function positives(xs) {
   /** @type {number[]} */
   const kept = [];
+  /**
+   * @invariant kept.length <= i
+   * @invariant kept.every((k) => k > 0)
+   */
   for (const [i, x] of xs.entries()) {
-    invariant(kept.length <= i);
-    invariant(kept.every((k) => k > 0));
     if (x > 0) kept.push(x);
   }
   return kept;
@@ -135,6 +135,38 @@ export function stockOrZero(counts, item) {
   return counts.get(item) ?? 0;
 }
 ```
+
+## Loop invariants and assertions
+
+Two kinds of comment can stand inside a function or a [class method](classes.md) that is checked. They need no import and do nothing at runtime. This function finds the last element that reaches a limit. Save it as `reaches.js`. It verifies in the default mode and with `--isolated`.
+
+```js
+/**
+ * @param {readonly float64[]} values
+ * @param {float64} limit
+ * @returns {boolean}
+ * @ensures result === values.some((v) => v >= limit)
+ */
+export function reaches(values, limit) {
+  /**
+   * @invariant -1 <= i && i < values.length
+   * @invariant forall(i + 1, values.length, (j) => !(values[j] >= limit))
+   * @decreases i + 1
+   */
+  for (let i = values.length - 1; i >= 0; i--) {
+    /** @assert i < values.length */
+    if (values[i] >= limit) return true;
+  }
+  return false;
+}
+```
+
+- **`@invariant` and `@decreases` before a loop** mean the same as calls of the imported `invariant(...)` and `decreases(...)` at the start of its body. An invariant must hold before the loop and after every iteration. The measure is an integer that stays at or above zero and shrinks in every iteration. Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body. Use as many `@invariant` tags as you need and at most one `@decreases`. Leave one out if the checker can [infer it](rts.md#infer-bounds-and-progress-for-an-integer-scan).
+- **`@assert` before a statement** must hold each time execution gets there. Later code can use the fact. A false one fails with a counterexample. It does not narrow a TypeScript type.
+
+The comment starts with `/**` and stands on its own line directly before the loop or the statement, inside braces for `@assert`. An expression can have several lines. In `--isolated` mode and in class methods, a value with the plain type `number` is binary64 unless you use `--safe-integer`, so give a counter that a measure uses an integer bound such as `int` or a length.
+
+A comment that the checker cannot use is an error, for example before another statement, in a callback, or in a function that is not checked. Labeled loops and `do` loops are unsupported. For the invariants of `reduce`, use the imported [`invariant(...)`](#check-array-callbacks).
 
 ## Check array callbacks
 
@@ -176,7 +208,7 @@ rts check change.ts
 
 The caller must pay at least the price. Returning `0n` would satisfy the first guarantee but fail the second whenever the customer overpays. RattleScript reports the failure at the expression in the comment.
 
-You can combine tags with imported helpers. The checker reads the tags before the clauses at the start of the body. Use the imported `invariant(...)` helper for loops.
+You can combine tags with imported helpers. The checker reads the tags before the clauses at the start of the body, and those before a loop before the clauses at the start of its body.
 
 ## Use helpers in TypeScript or JavaScript
 

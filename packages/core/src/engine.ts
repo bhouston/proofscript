@@ -2629,7 +2629,7 @@ async function solveAlone(
         ...diagnostic,
         message:
           diagnostic.message +
-          '. No inferred invariant proves it. Write invariant(...) for the loop at line ' +
+          '. No inferred invariant proves it. Write an invariant for the loop at line ' +
           [...lines].join(', '),
       };
     }
