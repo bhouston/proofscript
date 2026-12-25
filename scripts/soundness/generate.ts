@@ -972,8 +972,12 @@ export function generate(seed: number): Program {
     }
   }
   inputs.sort((a, b) => Number(a.initial !== undefined) - Number(b.initial !== undefined));
-  if (inputs.some((x) => /\bRec\b/.test(x.type)))
-    prelude += `interface Rec { ${pick(['', 'readonly '])}x: ${integer}; ${pick(['', 'readonly '])}a: ${integer}${nullable ? `; ${pick(['', 'readonly '])}n?: ${integer} | null` : ''} }\n`;
+  if (inputs.some((x) => /\bRec\b/.test(x.type))) {
+    const fields = `${pick(['', 'readonly '])}x: ${integer}; ${pick(['', 'readonly '])}a: ${integer}${nullable ? `; ${pick(['', 'readonly '])}n?: ${integer} | null` : ''}`;
+    prelude += chance(0.3)
+      ? `interface Whole { ${fields}; more: string }\ntype Rec = Readonly<Omit<Whole, 'more'>>;\n`
+      : `interface Rec { ${fields} }\n`;
+  }
   // Contract terms over the parameters only.
   const callable = generic;
   generic = false;

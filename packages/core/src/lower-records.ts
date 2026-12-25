@@ -21,6 +21,9 @@ const valueSymbol = (node: ts.Identifier, checker: ts.TypeChecker) =>
     ? checker.getShorthandAssignmentValueSymbol(node.parent)
     : checker.getSymbolAtLocation(node);
 
+const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeChecker) =>
+  missingField(node, field?.declarations?.[0], checker, !!field && !!(field.flags & ts.SymbolFlags.Optional));
+
 export const unsupportedCall = (method: string) =>
   `Array method ${method} is unsupported on an array of objects. Use every, some, findIndex, map, reduce or a loop, which can read the fields`;
 
@@ -58,7 +61,7 @@ export function recordPath(lowering: Lowering, node: ts.Expression, scope: Scope
   if (node.questionDotToken || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === node.name.text);
-  if (!field) return missingField(node, checker.getSymbolAtLocation(node.name)?.declarations?.[0], checker);
+  if (!field) return missing(node, checker.getSymbolAtLocation(node.name), checker);
   return fieldOf(parent, field);
 }
 
@@ -125,10 +128,7 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
       fail(element, 'Name each field in this pattern, without rest elements, defaults or computed keys');
     const field = path.sort.find((f) => f.name === propertyKey(element));
     // The pattern reads the field, whether the function uses the name or not.
-    if (!field) {
-      const declared = checker.getTypeAtLocation(name).getProperty(propertyKey(element));
-      return missingField(element, declared?.declarations?.[0], checker);
-    }
+    if (!field) return missing(element, checker.getTypeAtLocation(name).getProperty(propertyKey(element)), checker);
     bindPath(lowering, element.name, fieldOf(path, field), scope);
   }
 }
@@ -176,7 +176,7 @@ export function missingBinding(lowering: Lowering, id: ts.Identifier) {
   const element = checker.getSymbolAtLocation(id)?.valueDeclaration;
   if (!element || !ts.isBindingElement(element)) return;
   const field = checker.getTypeAtLocation(element.parent).getProperty(propertyKey(element));
-  missingField(id, field?.declarations?.[0], checker);
+  missing(id, field, checker);
 }
 
 const dataFields = (literal: ts.ObjectLiteralExpression) =>

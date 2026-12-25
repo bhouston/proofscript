@@ -388,3 +388,59 @@ export function same(xs: readonly { readonly a: number }[], ys: readonly { reado
   expect(same(of(1, 2), of(2, 1))).toBe(true);
   expect(same(of(1, 5), of(1, 9))).toBe(false);
 });
+
+test('the elements can have a utility type', async () => {
+  const report = await check(`
+interface A { a: int; b: string; c?: int }
+export function picked(xs: readonly Pick<A, 'a'>[]): int {
+  requires(xs.length > 0); ensures((r: int) => r === xs[0].a); return xs[0].a;
+}
+export function frozen(xs: Readonly<A>[]): boolean {
+  ensures((r: boolean) => r === xs.every((x) => x.a > 0)); return xs.every(({ a }) => a > 0);
+}
+export function partial(xs: readonly Partial<A>[]): int {
+  requires(xs.length > 0); ensures((r: int) => r === (xs[0].a === undefined ? 7 : xs[0].a)); return xs[0].a ?? 7;
+}
+export function needed(xs: readonly Required<A>[]): int {
+  requires(xs.length > 0); ensures((r: int) => r === xs[0].c); return xs[0].c;
+}
+export function wrongPicked(xs: readonly Pick<A, 'a'>[]): int {
+  requires(xs.length > 0); ensures((r: int) => r > 0); return xs[0].a;
+}
+// False for [{}].
+export function wrongPartial(xs: readonly Partial<A>[]): boolean {
+  requires(xs.length > 0); ensures((r: boolean) => r); return xs[0].a !== undefined;
+}
+// False for [{}] and [{ a: 7 }].
+export function wrongDefault(xs: readonly Partial<A>[]): int {
+  requires(xs.length > 0); ensures((r: int) => r !== 7); return xs[0].a ?? 7;
+}`);
+  const names = report.verified.filter((name) => !['one', 'first', 'other', 'maybe', 'same'].includes(name));
+  expect(names).toEqual(['picked', 'frozen', 'partial', 'needed']);
+  const failure = report.diagnostics.find((d) => d.counterexample?.xs?.includes('a: undefined'));
+  expect(failure?.message).toBe('Postcondition failed');
+  const left = await check(
+    `export function f(xs: readonly Omit<S, 'a'>[]): int { return xs.length > 0 ? xs[0].a : 0; }`,
+  );
+  expect(left.verified).not.toContain('f');
+});
+
+test('a guard with nested patterns reads elements of utility types', async () => {
+  const source = `
+interface A { a: number; b: string }
+/** @requires xs.every(({ a }, i) => ys.some(({ a: b, b: a }, i) => b === undefined ? a === 'any' : b > i) && (i > 0 || a > 0)) */
+export function f(xs: readonly Pick<A, 'a'>[], ys: Partial<A>[]): number { return xs.length; }
+/** @requires xs.every(({ a }, i) => ys.some(({ a: b }, i) => a === (b ?? 7))) */
+export function g(xs: readonly Readonly<A>[], ys: readonly Partial<A>[]): number { return ys.length; }`;
+  const result = await compile([save(source)], { checkedExports: true });
+  expect(result.diagnostics).toEqual([]);
+  const { f, g } = await load(result.outputs[0].javascript);
+  expect(f([{ a: 1 }], [{ b: 'any' }])).toBe(1);
+  expect(f([{ a: 1 }, { a: 0 }], [{}, { a: 2 }])).toBe(2);
+  expect(() => f([{ a: 1 }], [{}, { a: 1 }])).toThrow(/precondition failed/);
+  expect(() => f([{ a: 0 }], [{ a: 2 }])).toThrow(/precondition failed/);
+  expect(() => f([{}], [{ a: 2 }])).toThrow(/invalid argument xs\[i\]\.a/);
+  const [one, seven] = [1, 7].map((a) => ({ a, b: '' }));
+  expect(g([one, seven], [{}, { a: 1 }])).toBe(2);
+  expect(() => g([one, seven], [{ a: 1 }, { a: 2 }])).toThrow(/precondition failed/);
+});
