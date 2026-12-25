@@ -283,7 +283,10 @@ test.each([
 });
 
 test.each([
-  ['function f<T>(step:Other<T>,x:bigint,c:T):bigint{return x;}', 'Expected a GrowingStep callback'],
+  [
+    'function f<T>(step:Other<T>,x:bigint,c:T):bigint{return x;}',
+    'Expected bigint, number, boolean or string, found Other',
+  ],
   [
     'function f<T extends bigint>(step:GrowingStep<T>, n:bigint, context:T):bigint{return n;}',
     'Expected a generic step with one opaque context',

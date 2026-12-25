@@ -71,7 +71,9 @@ export function knownSort(type: ts.Type): Exclude<Sort, 'object' | 'unknown'> | 
   if (kinds.size < 2) return nullable([...kinds][0], nilOf(type)) as Exclude<Sort, 'object' | 'unknown'>;
 }
 
-export const anything = (type: ts.Type) => !!(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown));
+/** Whether a type is unknown or any. A type that TypeScript cannot find has the flag of any too, but another name. */
+export const anything = (type: ts.Type) =>
+  ['any', 'unknown'].includes((type as { intrinsicName?: string }).intrinsicName ?? '');
 
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
