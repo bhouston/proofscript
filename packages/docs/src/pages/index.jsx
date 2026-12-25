@@ -99,7 +99,7 @@ const comparison = [
       ['null and undefined', 525, 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
       ['throw', null, 'Yes', 'Partial', 'No', 'No', 'No', 'Yes'],
       ['try, catch and finally', null, 'Yes', 'No', 'Partial', 'No', 'No', 'No'],
-      ['Arrays of objects', 270, 'No', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],
+      ['Arrays of objects', 598, 'Partial', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],
       ['Tagged union parameters', 492, 'No', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
       ['Generic functions', 392, 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
       ['Closures and function parameters', 491, 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
@@ -260,9 +260,8 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> There is no support yet for <code>try</code>/
-              <code>catch</code>, <code>async</code> or arrays of objects.{' '}
-              <Link to="/docs/supported">See what is supported</Link>
+              <strong>It does not cover all of JavaScript.</strong> There is no support yet for <code>async</code> or
+              for writes to object parameters. <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>
               <strong>It does not guard your callers at runtime.</strong> JSDoc contracts are comments, so validate

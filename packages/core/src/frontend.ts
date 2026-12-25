@@ -2,6 +2,7 @@ import { checkArrayReads } from './array-reads.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { boundNames, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
+  elementShape,
   leaves,
   packageRecord,
   patternInputs,
@@ -62,8 +63,8 @@ import {
 } from './lower-objects.js';
 import { text } from './lower-strings.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
-import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordPath } from './lower-records.js';
-import { arrayValue, iterate, push, reduce, search } from './lower-arrays.js';
+import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordValue } from './lower-records.js';
+import { arrayValue, iterate, push, recordCall, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
@@ -102,6 +103,7 @@ import {
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
 import {
+  arrayOf,
   declaredName,
   elementSort,
   isArray,
@@ -315,12 +317,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, 'Expected the global Math object');
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
-  const path = recordPath(lowering, node);
-  if (path) {
-    if (typeof path.sort !== 'string')
-      fail(node, 'Pass a record directly to a verified function or read its fields by name');
-    return narrowed(lowering, node, { sort: path.sort, expr: { loc, kind: 'var', name: path.name } });
-  }
+  const field = recordValue(lowering, node, scope, mode);
+  if (field) return narrowed(lowering, node, field);
   if (ts.isIdentifier(node)) {
     if (objectPath(lowering, node)) whole(lowering, node);
     const named = fieldPath(lowering, node);
@@ -396,6 +394,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
   const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
+  const visited = ts.isCallExpression(node) && !member && recordCall(lowering, node, scope, mode);
+  if (visited) return visited;
   if (ts.isCallExpression(node) && ofRecord(lowering, node.expression))
     fail(
       node,
@@ -1127,7 +1127,7 @@ export function lower(
         if (signatures.has(name)) fail(node, 'Duplicate function');
         owner = name;
         const objects: Libraries = new Map();
-        const records: Shape = [];
+        const records: NonNullable<Fn['records']> = [];
         const params: Param[] = [];
         let callback: string | undefined;
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
@@ -1138,7 +1138,7 @@ export function lower(
         )
           fail(node, 'Expected a generic step with one opaque context');
         const array = (type: ts.TypeNode | undefined, plain?: 'parameter') =>
-          !!arraySort(type, checker, float64Policy, plain);
+          !!arraySort(type, checker, float64Policy, plain) || (!!plain && !!elementShape(type, checker, float64Policy));
         const general = numericDefaults(
           node,
           checker,
@@ -1238,15 +1238,27 @@ export function lower(
             : external
               ? packageRecord(param, type, checker, numericPolicy)
               : recordShape(type, checker, numericPolicy);
+          const elements = library || shape ? undefined : elementShape(type, checker, numericPolicy);
           const given = checker.getTypeAtLocation(param);
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
             (checker.isOptionalParameter(param) || (!(given.flags & ts.TypeFlags.Any) && nilOf(given).undefined));
-          if (omitted && (shape || library)) fail(param, onlyScalars);
+          if (omitted && (shape || elements || library)) fail(param, onlyScalars);
           if (shape) {
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
+          } else if (elements) {
+            // Its declaration would have to show that it writes to no element.
+            if (external) fail(param, 'it takes an array of objects, which only a checked function can take');
+            if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
+            records.push({ name: id, sort: elements, array: true });
+            for (const { name: field, sort, refinement: numericType } of leaves(id + '[]', elements))
+              params.push({
+                name: field,
+                sort: arrayOf(sort as Exclude<Sort, 'object'>),
+                ...(numericType && { refinement: numericType + '[]' }),
+              });
           } else if (library) {
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));

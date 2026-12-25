@@ -2,8 +2,10 @@ import { errorChecks } from './error-budget.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
 import {
+  arrayName,
   children,
   declaredName,
+  elementName,
   elementSort,
   excluded,
   isArray,
@@ -48,6 +50,11 @@ function scalar(name: string, sort: string): string {
   }
 }
 
+/** Whether an expression reads an array of records by a name that a callback around it gives to something else. */
+const hidesRecords = (e: Expr, names: (string | undefined)[]): boolean =>
+  (e.kind === 'index' && e.name.includes('[]') && names.some((n) => n && sourceNames(n) === arrayName(e.name))) ||
+  children(e).some((child) => hidesRecords(child, names));
+
 // Emit only the executable fragment. In particular, a verified specification
 // call cannot be retained because its definition is erased from the module.
 function predicate(e: Expr): string | undefined {
@@ -62,10 +69,10 @@ function predicate(e: Expr): string | undefined {
     case 'var':
       return sourceNames(e.name);
     case 'length':
-      return sourceNames(e.name) + '.length';
+      return sourceNames(arrayName(e.name)) + '.length';
     case 'index': {
       const i = predicate(e.index);
-      return i && `${sourceNames(e.name)}[${i}]`;
+      return i && elementName(sourceNames(e.name), i);
     }
     case 'convert':
       return predicate(e.operand);
@@ -103,10 +110,12 @@ function predicate(e: Expr): string | undefined {
     case 'iterate': {
       // Call the intrinsic, never a method an argument could override.
       const body = predicate(e.body);
-      if (!body || e.method === 'map') return;
+      if (!body || e.method === 'map' || hidesRecords(e.body, [e.element, e.position])) return;
       const params = e.position ? `${e.element}, ${e.position}` : e.element;
       // The clause nests its scopes in the same way, so each name can shadow again.
-      return sourceNames(`globalThis.Array.prototype.${e.method}.call(${e.name}, (${params}) => `) + `${body})`;
+      return (
+        sourceNames(`globalThis.Array.prototype.${e.method}.call(${arrayName(e.name)}, (${params}) => `) + `${body})`
+      );
     }
     case 'math': {
       if (errorChecks.includes(e.method)) return;
@@ -121,7 +130,23 @@ function predicate(e: Expr): string | undefined {
 
 // Statements that throw unless a value has its sort. A record must be an object whose fields are own data
 // properties. Accessors are rejected before any field is read.
-function sortChecks(path: string, sort: Param['sort'] | Shape, fail: (path: string) => string): string[] {
+function sortChecks(
+  path: string,
+  sort: Param['sort'] | Shape,
+  fail: (path: string) => string,
+  array = false,
+): string[] {
+  if (array) {
+    const at = '__rattlescript_i';
+    const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${at})`;
+    return [
+      `if (!globalThis.Array.isArray(${path})) ${fail(path)}`,
+      `for (let ${at} = 0; ${at} < ${path}.length; ${at}++) {
+        if (!${cell} || !globalThis.Object.hasOwn(${cell}, "value")) ${fail(path)}
+        ${sortChecks(`${path}[${at}]`, sort, (inner) => fail(inner.replace(at, 'i'))).join('\n        ')}
+    }`,
+    ];
+  }
   if (typeof sort !== 'string')
     return [
       `if (typeof ${path} !== "object" || ${path} === null) ${fail(path)}`,
@@ -229,12 +254,12 @@ export function guardExports(
       diagnostics.push(error(fn.loc, 'Checked exports cannot destructure a parameter. Name it and read its fields'));
       continue;
     }
-    const inputs = [...new Set(fn.params.map((p) => p.name.split('.')[0]!))];
+    const root = (p: Param) => p.name.split(/[.[]/)[0]!;
+    const inputs = [...new Set(fn.params.map(root))];
     if (
       fn.params.some(
         (p) =>
-          (p.range ?? isCollection(p.sort)) ||
-          (p.name.includes('.') && !fn.records?.some((r) => p.name.startsWith(r.name + '.'))),
+          (p.range ?? isCollection(p.sort)) || (p.name.includes('.') && !fn.records?.some((r) => r.name === root(p))),
       ) ||
       parameters.length !== inputs.length ||
       inputs.some((input, i) => input !== parameters[i].name.getText())
@@ -254,11 +279,12 @@ export function guardExports(
     const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !p.name.includes('.'))];
     const checks = [
-      ...values.flatMap((p) => sortChecks(p.name, p.sort, argument)),
+      ...values.flatMap((p) => sortChecks(p.name, p.sort, argument, 'array' in p)),
       ...new Set(fn.copied?.flatMap((steps) => copyChecks(steps, argument))),
       ...fn.requires.map((e) => clause(e, 'precondition', (text) => text)),
     ];
-    for (const p of values) if (typeof p.sort === 'string' && isArray(p.sort)) scans.push(name + '.' + p.name);
+    for (const p of values)
+      if ('array' in p || (typeof p.sort === 'string' && isArray(p.sort))) scans.push(name + '.' + p.name);
 
     const concise = !ts.isBlock(body);
     const start = body.getStart() + (concise ? 0 : 1);
@@ -269,6 +295,11 @@ export function guardExports(
       if (checks.length && concise) insert(end, ';\n}');
       continue;
     }
+    // An array is not copied, and neither are the records in it.
+    const atEntry = (input: string) => {
+      const value = values.find((p) => p.name === input)!;
+      return 'array' in value ? input : entry(input, value.sort);
+    };
     // The clauses read the parameters at entry, so they are arguments that JavaScript evaluates before the body.
     // An arrow function keeps `this` and `arguments`, and a body that throws has no result to check.
     const fail = (path: string) => failure(fn.loc, 'invalid result' + path.slice(returned.length));
@@ -293,7 +324,7 @@ export function guardExports(
     ${checks.join('\n    ')}
     return ((${[...inputs, returned].join(', ')}) => {
     ${guarantees.join('\n    ')}
-    })(${inputs.map((input) => entry(input, values.find((p) => p.name === input)!.sort) + ', ').join('')}${concise ? '' : '(() => {'}`,
+    })(${inputs.map((input) => atEntry(input) + ', ').join('')}${concise ? '' : '(() => {'}`,
     );
     insert(end, concise ? ');\n}' : '})());\n');
   }

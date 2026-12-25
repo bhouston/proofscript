@@ -14,7 +14,9 @@ import {
   parameterName,
   type Lowering,
   type Mode,
+  type RecordPath,
 } from './lowering.js';
+import { bindPath, firstField, recordPath, unsupportedCall } from './lower-records.js';
 import { binary, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -143,6 +145,52 @@ function callbackBody(
   return lowerCallback(callbackStatements ?? body.statements, mode.callbackLocals ?? new Map());
 }
 
+/**
+ * Introduce the names of an element and its position in a callback. An object has no value, so its name, or the names in
+ * its pattern, stand for its fields at the position. Only the scope from `enter` has the element.
+ */
+function visited(
+  lowering: Lowering,
+  [item, index]: readonly ts.ParameterDeclaration[],
+  scope: Scope,
+  sort: ArraySort,
+  records?: RecordPath,
+) {
+  const pattern = !!records && ts.isObjectBindingPattern(item!.name);
+  if (pattern && (item!.dotDotDotToken || item!.initializer))
+    fail(item!, 'Only simple required parameters are supported');
+  const name = pattern ? item!.name : parameterName(item!);
+  const element = records ? lowering.freshCallbackBinding() : lowering.introduce(name as ts.Identifier, scope);
+  // The position of an object is read wherever its fields are, also where an inner name hides the one in the source.
+  const unique = records && lowering.freshCallbackBinding();
+  const named = index && lowering.introduce(parameterName(index), scope, false, unique);
+  const position = unique ?? named;
+  if (position) scope.set(position, 'number');
+  const enter = () => {
+    const inner = new Map(scope);
+    if (!records) return inner.set(element, elementSort(sort));
+    const at: Expr = { kind: 'var', name: position!, loc: location(item!) };
+    bindPath(lowering, name, { name: records.name + '[]', sort: records.sort, index: at }, inner);
+    return inner;
+  };
+  return { element, position, enter };
+}
+
+/** A method of an array of records whose result is a scalar. Undefined if the receiver is no such array. */
+export function recordCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const callee = node.expression;
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
+  const records = recordPath(lowering, callee.expression, scope, mode);
+  if (!records?.array) return;
+  if (node.questionDotToken || callee.questionDotToken) fail(node, 'Optional chaining is unsupported');
+  const method = callee.name.text;
+  const { name, sort } = firstField(records);
+  if (method === 'map') fail(node, 'Bind a map result directly to a const or return it');
+  if (method === 'reduce') return reduce(lowering, node, scope, mode, name, sort, records);
+  const { expr } = iterate(lowering, node, scope, mode, name, sort, method, undefined, records);
+  return { sort: method === 'findIndex' ? 'number' : 'boolean', expr };
+}
+
 // Lower an inline pure arrow over a readonly dense array. The body is a
 // single expression evaluated for every index, so its obligations are
 // checked for all elements, including ones after a short-circuit.
@@ -155,6 +203,7 @@ export function iterate(
   sort: ArraySort,
   method: string,
   target?: Sort,
+  records?: RecordPath,
 ) {
   const { mutable } = lowering;
   const loc = location(node);
@@ -181,11 +230,9 @@ export function iterate(
     );
   const body = arrow.body;
   const inner = new Map(scope);
-  const [element, position] = arrow.parameters.map((p) => lowering.introduce(parameterName(p), inner));
-  inner.set(element!, elementSort(sort));
-  if (position) inner.set(position, 'number');
+  const { element, position, enter } = visited(lowering, arrow.parameters, inner, sort, records);
   const wanted = method === 'map' ? target : 'boolean';
-  let value = callbackBody(lowering, body, inner, { ...mode, quantified: true, inCallback: true }, method !== 'map');
+  let value = callbackBody(lowering, body, enter(), { ...mode, quantified: true, inCallback: true }, method !== 'map');
   if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
   const result = method === 'map' ? newArrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
   const expr: Expr = {
@@ -193,7 +240,7 @@ export function iterate(
     loc,
     method: method as ArrayMethod,
     name,
-    element: element!,
+    element,
     ...(position && { position }),
     body: value.expr,
     ...(result && { sort: result }),
@@ -263,6 +310,7 @@ export function reduce(
   mode: Mode,
   name: string,
   sort: ArraySort,
+  records?: RecordPath,
 ): Typed {
   const { checker, policy } = lowering;
   const loc = location(node);
@@ -283,9 +331,10 @@ export function reduce(
   if (isNullable(init.sort)) fail(initial, 'The accumulator of reduce cannot be null or undefined');
   if (isGeneric(init.sort)) fail(initial, 'The accumulator of reduce cannot be of a type parameter. Use a loop');
   const state = new Map(scope);
-  const [acc, element, position] = arrow.parameters.map((p) => lowering.introduce(parameterName(p), state));
-  state.set(acc!, init.sort);
-  if (position) state.set(position, 'number');
+  const [first, ...others] = arrow.parameters;
+  const acc = lowering.introduce(parameterName(first!), state);
+  state.set(acc, init.sort);
+  const { element, position, enter } = visited(lowering, others, state, sort, records);
   const callback: Mode = { ...mode, quantified: true, inCallback: true };
   const invariants: Expr[] = [];
   let statements: readonly ts.Statement[] | undefined;
@@ -304,11 +353,7 @@ export function reduce(
     }
     statements = arrow.body.statements.slice(count);
   }
-  let next = convert(
-    callbackBody(lowering, arrow.body, new Map(state).set(element!, elementSort(sort)), callback, false, statements),
-    init.sort,
-    arrow.body,
-  );
+  let next = convert(callbackBody(lowering, arrow.body, enter(), callback, false, statements), init.sort, arrow.body);
   if (next.kind === 'convert' && next.target === 'number' && ts.isNumericLiteral(initial))
     next = {
       ...next,
@@ -320,8 +365,8 @@ export function reduce(
       kind: 'reduce',
       loc,
       name,
-      acc: acc!,
-      element: element!,
+      acc,
+      element,
       ...(position && { position }),
       init: init.expr,
       body: next,
@@ -412,10 +457,13 @@ export function arrayValue(
     ts.isIdentifier(node.expression.expression) &&
     ['map', 'filter', 'slice'].includes(node.expression.name.text)
   ) {
-    const name = lowering.irName(node.expression.expression);
+    const path = recordPath(lowering, node.expression.expression, scope, mode);
+    const records = path?.array && path;
+    const name = records ? firstField(records).name : lowering.irName(node.expression.expression);
     const method = node.expression.name.text;
     const sort = scope.get(name);
     if (!isArray(sort)) return;
+    if (records && method !== 'map') fail(node, unsupportedCall(method));
     if (method === 'slice') {
       if (node.typeArguments || node.arguments.length > 2)
         fail(node, 'Expected slice(start, end) with at most two positions');
@@ -431,6 +479,7 @@ export function arrayValue(
         sort,
         method,
         method === 'map' && target ? elementSort(target) : undefined,
+        records,
       );
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
@@ -454,7 +503,13 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const sort =
     (annotation && arraySort(annotation, checker, policy, 'local')) ??
     (values[0] ? newArrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
-  if (!sort) return fail(d, 'Annotate the element type of a mutable array local, for example number[]');
+  if (!sort)
+    return fail(
+      d,
+      annotation
+        ? 'A local array that changes needs elements of a numeric or bigint type'
+        : 'Annotate the element type of a mutable array local, for example number[]',
+    );
   const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
   scope.set(name, sort);
   mutable.add(name);
