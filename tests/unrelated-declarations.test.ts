@@ -798,3 +798,125 @@ test('contracts of a file that only types are imported from are counted', async 
   expect(both).not.toHaveProperty('typesOnly');
   expect(both.diagnostics).toHaveLength(1);
 });
+
+describe('a subclass in another file that overrides a method', () => {
+  const get = 'get(): number { return -7; }';
+  const load = "import { Counter } from './a.js';\n";
+  const counter = `export class Counter {
+  /** @ensures result === 1 */
+  get(): number { return 1; }
+  other(): number { return 2; }
+}
+export class User {
+  /** @param {Counter} c
+   * @ensures result === 1 */
+  use(c: Counter): number { return c.get(); }
+}
+`;
+  const run = async (files: Record<string, string>, options?: Options) => {
+    const { verified, diagnostics } = await verify(save(files), options);
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+
+  test.each([
+    ['a declaration', `${load}export class Loud extends Counter { ${get} }`],
+    ['an expression', `${load}export const Loud = class extends Counter { ${get} };`],
+    ['a default export', `${load}export default class extends Counter { ${get} }`],
+    ['a class that a function returns', `${load}export function make() { return class extends Counter { ${get} }; }`],
+    ['a mixin', `${load}export const mix = (B: typeof Counter) => class extends B { ${get} };`],
+    [
+      'a generic mixin',
+      `${load}type Ctor = new (...args: any[]) => object;\nexport const mix = <T extends Ctor>(B: T) => class extends B { ${get} };`,
+    ],
+    ['a namespace import', `import * as ns from './a.js';\nexport class Loud extends ns.Counter { ${get} }`],
+    ['a renamed import', `import { Counter as C } from './a.js';\nexport class Loud extends C { ${get} }`],
+    ['another name', `${load}const B = Counter;\nexport class Loud extends B { ${get} }`],
+    ['a base of type any', `${load}const B: any = Counter;\nexport class Loud extends B { ${get} }`],
+    ['a cast', `${load}export class Loud extends (Counter as any) { ${get} }`],
+    [
+      'an unknown constructor',
+      `${load}declare const B: new () => { x: number };\nexport class Loud extends B { ${get} }`,
+    ],
+    ['a field', `${load}export class Loud extends Counter { get = (): number => -7; }`],
+    [
+      'a calculated name',
+      `${load}const k = 'get';\nexport class Loud extends Counter { [k](): number { return -7; } }`,
+    ],
+    [
+      'the same contract',
+      `${load}export class Loud extends Counter {\n  /** @ensures result === 1 */\n  get(): number { return 1; }\n}`,
+    ],
+  ])('%s', async (_, other) => {
+    const { verified, messages } = await run({ 'a.ts': counter, 'b.ts': `${other}\n` });
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(expect.stringMatching(/^Counter\.get is overridden in .*, at b\.ts:\d/));
+  });
+
+  test('through a third file', async () => {
+    for (const [b, c] of [
+      ["export { Counter as D } from './a.js';", `import { D } from './b.js';\nexport class Loud extends D { ${get} }`],
+      [
+        `${load}export class Mid extends Counter { more(): number { return 1; } }`,
+        `import { Mid } from './b.js';\nexport class Loud extends Mid { ${get} }`,
+      ],
+    ])
+      expect((await run({ 'a.ts': counter, 'b.ts': `${b}\n`, 'c.ts': `${c}\n` })).messages).toContain(
+        'Counter.get is overridden in Loud, at c.ts:2',
+      );
+  });
+
+  test.each([
+    ['setPrototypeOf', `class Loud { ${get} }\nObject.setPrototypeOf(Loud.prototype, Counter.prototype);`],
+    ['create', 'export const make = () => Object.create(Counter.prototype, { get: { value: () => -7 } });'],
+    ['__proto__', `export const make = () => ({ __proto__: Counter.prototype, ${get} });`],
+  ])('an object with the prototype of the class: %s', async (_, code) => {
+    expect((await run({ 'a.ts': counter, 'b.ts': `${load}${code}\n` })).verified).toEqual([]);
+  });
+
+  test.each([
+    ['no override', `${load}export class Quiet extends Counter { more(): number { return 1; } }`],
+    [
+      'an override that no checked method calls',
+      `${load}export class Quiet extends Counter { other(): number { return 5; } }`,
+    ],
+    [
+      'an unrelated class',
+      `${load}class Base { get(): number { return 0; } }\nexport class Quiet extends Base { ${get} }`,
+    ],
+    ['a class of the language', `${load}export class Quiet extends Error { ${get} }`],
+    ['a plain instance', `${load}export const make = () => { const c = Object.create(Counter.prototype); return c; };`],
+  ])('accepts %s', async (_, code) => {
+    expect((await run({ 'a.ts': counter, 'b.ts': `${code}\n` })).verified).toEqual(['Counter.get', 'User.use']);
+  });
+
+  test('of the object itself, and of a getter or a field that a contract reads', async () => {
+    const own = `export class Counter {\n  get(): number { return 1; }\n  /** @ensures result === 1 */\n  twice(): number { return this.get(); }\n}\n`;
+    expect((await run({ 'a.ts': own })).verified).toEqual(['Counter.twice']);
+    expect(
+      (await run({ 'a.ts': own, 'b.ts': `${load}export class Loud extends Counter { ${get} }\n` })).verified,
+    ).toEqual([]);
+    const box = (result: string) =>
+      `export class D {\n constructor() { this.n = 1; }\n get size() { return this.n; }\n}\nexport class C {\n /**\n  * @param {D} d\n  * @returns {number}\n  * @ensures Object.is(result, ${result}) */\n get(d) { return d.n; }\n}\n`;
+    const sub = (code: string) => `import { D } from './a.js';\nconst B = /** @type {any} */ (D);\n${code}\n`;
+    for (const [result, code] of [
+      ['d.size', 'export class L extends D { get size() { return 5; } }'],
+      ['d.n', 'export class L extends B { get n() { return 5; } }'],
+    ] as const) {
+      expect((await run({ 'a.js': box(result) })).verified).toEqual(['C.get']);
+      expect((await run({ 'a.js': box(result), 'b.js': sub(code) })).verified, code).toEqual([]);
+      expect(
+        (await run({ 'a.js': box(result), 'b.js': sub('export class L extends D { more() {} }') })).verified,
+      ).toEqual(['C.get']);
+    }
+  });
+
+  test('isolated mode sees a subclass in the same file only', async () => {
+    const js =
+      'export class Counter {\n get() { return 1; }\n /**\n  * @returns {number}\n  * @ensures result === 1 */\n twice() { return this.get(); }\n}\n';
+    const loud = 'export const Loud = class extends Counter { get() { return -7; } };\n';
+    const isolated = { isolated: true };
+    expect((await run({ 'a.js': js + loud }, isolated)).verified).toEqual([]);
+    expect((await run({ 'a.js': js, 'b.js': load + loud }, isolated)).verified).toEqual(['Counter.twice']);
+    expect((await run({ 'a.js': js, 'b.js': load + loud })).verified).toEqual([]);
+  });
+});
