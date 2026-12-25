@@ -189,7 +189,7 @@ test('a constructor that cannot be checked is reported and the methods are still
   const thrown = save(floor("if (v < 0) throw new Error('v');\n    " + declared + 'v;', 'v'));
   const report = await verify([thrown]);
   expect(report.diagnostics).toMatchObject([
-    { file: thrown, line: 7, message: expect.stringContaining(unchecked + 'Unsupported statement') },
+    { file: thrown, line: 7, message: expect.stringContaining(unchecked + 'throw is unsupported in a method') },
   ]);
   expect(report.verified).toEqual(['Base.one', 'Floor.get']);
   const derived = await verify([save(floor('super();\n    ' + declared + '1;', '', ' extends Base'))]);
