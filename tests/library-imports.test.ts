@@ -445,8 +445,8 @@ describe('unsupported declarations', () => {
     ['a promise', '/** @ensures true */ export declare function half(x: bigint): Promise<bigint>;', 'found Promise'],
     [
       'an optional parameter',
-      '/** @ensures true */ export declare function half(x: bigint, y?: bigint): bigint;',
-      'Optional parameters',
+      '/** @ensures true */ export declare function half(x: bigint, y?: readonly bigint[]): bigint;',
+      'parameter can be optional',
     ],
     [
       'a mutable array',

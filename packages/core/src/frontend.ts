@@ -7,11 +7,12 @@ import { genericStep } from './callback-context.js';
 import { standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
 import { moduleWrites } from './module-writes.js';
-import { scalar, numeric, type Typed } from './scalar.js';
+import { common, scalar, numeric, type Typed } from './scalar.js';
 import type { Scope } from './loop-inference.js';
 import {
   assertion,
   contract,
+  convert,
   declaredFunction,
   elementSort,
   executable,
@@ -63,17 +64,17 @@ import {
 } from './module-scope.js';
 import {
   arraySort,
-  declared,
+  nilOf,
   numericDefaults,
   parameterSort,
-  primitive,
   scalarAlias,
+  scalarSort,
   type Policy,
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
-import { declaredName, isArray, isCollection } from './ir.js';
-import type { Diagnostic, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
+import { declaredName, isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
+import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
@@ -104,6 +105,42 @@ function complete(loc: Location): Stmt {
   return { kind: 'return', loc, expr: { kind: 'literal', loc, value: true } };
 }
 
+const nothing = (value: null | undefined, loc: Location): Typed => ({
+  sort: value === null ? 'null' : 'undefined',
+  expr: { kind: 'literal', loc, value },
+});
+
+/** The value with a sort that admits less. The engine has to prove that the value is one of the sort. */
+function narrowTo(value: Typed, sort: Sort): Typed {
+  if (sort === value.sort) return value;
+  const { loc } = value.expr;
+  return { sort, expr: { kind: 'convert', target: sort as Nullable, operand: value.expr, loc } };
+}
+
+/** The value of a name where TypeScript has excluded null or undefined. */
+function narrowed(lowering: Lowering, node: ts.Expression, value: Typed): Typed {
+  if (!isNullable(value.sort)) return value;
+  const { base, ...nil } = sortParts(value.sort);
+  const type = nilOf(lowering.checker.getTypeAtLocation(node));
+  const admits = { null: nil.null && type.null, undefined: nil.undefined && type.undefined };
+  return base ? narrowTo(value, nullable(base, admits)) : value;
+}
+
+/** `left ?? right` for a left operand that can be null or undefined. */
+function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
+  const { base, ...nil } = sortParts(left.sort);
+  const sort = base ? common(base, right.sort, node, fail) : right.sort;
+  const from = convert(left, nullable(sortParts(sort).base, nil), node.left);
+  const expr: Expr = {
+    kind: 'binary',
+    op: '??',
+    left: from,
+    right: convert(right, sort, node.right),
+    loc: location(node),
+  };
+  return { sort, expr };
+}
+
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const own = methods?.expression(lowering, node, scope, mode);
@@ -129,13 +166,31 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
     }
   }
+  if (lowering.nullable) {
+    if (node.kind === ts.SyntaxKind.NullKeyword) return nothing(null, loc);
+    // The global has no declaration.
+    if (
+      ts.isIdentifier(node) &&
+      node.text === 'undefined' &&
+      !checker.getSymbolAtLocation(node)?.declarations?.length &&
+      !scope.has('#undefined')
+    )
+      return nothing(undefined, loc);
+    if (ts.isNonNullExpression(node)) {
+      const value = lowering.expression(node.expression, scope, mode);
+      return narrowTo(value, sortParts(value.sort).base ?? fail(node, 'Expected a value before !'));
+    }
+  }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+    const type = checker.getTypeAtLocation(node.left);
+    const missing = type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || checker.getNonNullableType(type) !== type;
+    const excluded = 'Nullish coalescing needs a left operand whose type excludes null and undefined';
+    if (missing && !lowering.nullable) fail(node, excluded);
+    const value = lowering.expression(node.left, scope, mode);
+    if (isNullable(value.sort)) return coalesce(node, value, lowering.expression(node.right, scope, mode));
     // Under strict null checks a left operand of a non-nullable primitive
     // type is the value. The right operand never runs.
-    const type = checker.getTypeAtLocation(node.left);
-    if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || checker.getNonNullableType(type) !== type)
-      fail(node, 'Nullish coalescing needs a left operand whose type excludes null and undefined');
-    const value = lowering.expression(node.left, scope, mode);
+    if (missing) fail(node, excluded);
     // The declared type of a field can admit null where the checker has narrowed it away.
     if (value.sort === 'object') fail(node, 'Nullish coalescing of objects is unsupported');
     return value;
@@ -183,7 +238,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       ? checker.getShorthandAssignmentValueSymbol(node.parent)
       : checker.getSymbolAtLocation(node);
     const callbackLocal = binding && mode.callbackLocals?.get(binding);
-    if (callbackLocal) return callbackLocal;
+    if (callbackLocal) return narrowed(lowering, node, callbackLocal);
     if (binding && mode.callbackDeclared?.has(binding)) fail(node, 'Callback local used before its declaration');
     if (binding && ghosts.has(binding) && !lowering.proofContext(mode))
       fail(node, 'Ghost values cannot affect executable code');
@@ -202,7 +257,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
     if (isCollection(sort))
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
-    return { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) };
+    return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) });
   }
   const accessed =
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !node.questionDotToken
@@ -277,6 +332,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken)
     return functionCall(lowering, node, scope, mode, use);
+  if (ts.isOptionalChain(node))
+    fail(node, 'Optional chaining is unsupported. Compare the value with null or undefined first');
   return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
 }
 
@@ -301,6 +358,14 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   return { loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) };
 }
 
+/** Whether a return without a value is one of the results that the type of the function admits. */
+const omits = ({ fn, nullable: allowed }: Lowering) =>
+  allowed && !fn.fields && !fn.arrayResult && sortParts(fn.sort).undefined;
+
+function returnsNothing({ fn }: Lowering, loc: Location): Stmt {
+  return { kind: 'return', loc, expr: convert(nothing(undefined, loc), fn.sort, undefined!) };
+}
+
 function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
   const { checker, returnsVoid, tails, methods } = lowering;
   const own = methods?.statement(lowering, node, scope);
@@ -320,6 +385,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     fail(node, 'for...in is unsupported. Use for...of over a readonly array or a counted for loop');
   if (ts.isReturnStatement(node)) {
     if (returnsVoid && !node.expression) return [complete(loc)];
+    if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
     if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
     return [returned(lowering, node.expression, scope, loc)];
   }
@@ -377,10 +443,10 @@ export function lowerBody(signature: Signature, environment: Environment) {
   lowering.refine(fn.params);
   for (const parameter of declaration.parameters) {
     const name = parameterName(parameter, true).text;
-    const required = lowering.obligation(parameter.type ?? ts.getJSDocType(parameter), name, parameter);
+    const input = fn.params.find((p) => p.name === name);
+    const required = lowering.obligation(parameter.type ?? ts.getJSDocType(parameter), name, parameter, input?.sort);
     if (required) {
       fn.requires.push(required.expr);
-      const input = fn.params.find((p) => p.name === name);
       if (input) input.refinement = required.refinement;
     }
   }
@@ -389,6 +455,7 @@ export function lowerBody(signature: Signature, environment: Environment) {
     declaration.type ?? ts.getJSDocReturnType(declaration),
     resultName,
     declaration.type ?? declaration,
+    fn.sort,
   );
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
   for (const { name, refinement: type } of fn.fields ?? []) {
@@ -417,25 +484,23 @@ export function lowerBody(signature: Signature, environment: Environment) {
     new Map(fn.params.slice(0, fn.params.length - declaration.parameters.length + i).map((p) => [p.name, p.sort]));
   for (const [i, parameter] of declaration.parameters.entries())
     // The only default of a method that is no scalar is `[]`, and the parameter stands for any array.
-    if (parameter.initializer && !(methods && ts.isArrayLiteralExpression(parameter.initializer)))
+    if (parameter.initializer && !(methods && ts.isArrayLiteralExpression(parameter.initializer))) {
+      const sort = fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort;
       fn.body.push(
         ...lowering.write(
           {
             loc: location(parameter.initializer),
             kind: 'const',
             name: '#default:' + i,
-            expr: lowering.expected(
-              parameter.initializer,
-              methods ? before(i) : new Map(),
-              contract,
-              fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort,
-            ),
+            expr: lowering.expected(parameter.initializer, methods ? before(i) : new Map(), contract, sort),
           },
           parameter.type ?? ts.getJSDocType(parameter),
           '#default:' + i,
           parameter.initializer,
+          sort,
         ),
       );
+    }
   if (methods?.initializers) fn.body.push(...methods.initializers(lowering));
   const locals = new Map(params);
   if (!ts.isBlock(implementation)) {
@@ -495,15 +560,18 @@ export function lowerBody(signature: Signature, environment: Environment) {
           // An unannotated callback can infer unknown. Its value here always
           // has the return sort of the function being verified.
           // The sort of a method comes from its @returns type.
-          if (
-            !methods &&
-            !fn.lemma &&
-            !fn.fields &&
-            !fn.arrayResult &&
-            !(resultType.flags & ts.TypeFlags.Unknown) &&
-            primitive(resultType, param) !== (numeric(fn.sort) ? 'number' : fn.sort)
-          )
-            fail(param, 'Result type does not match function return type');
+          if (!methods && !fn.lemma && !fn.fields && !fn.arrayResult && !(resultType.flags & ts.TypeFlags.Unknown)) {
+            const [given, own] = [scalarSort(resultType, param, undefined, checker, lowering.policy), fn.sort].map(
+              (sort) => sortParts(sort),
+            );
+            const kind = (sort: Sort | undefined) => (sort && numeric(sort) ? 'number' : sort);
+            if (
+              kind(given!.base) !== kind(own!.base) ||
+              given!.null !== own!.null ||
+              given!.undefined !== own!.undefined
+            )
+              fail(param, 'Result type does not match function return type');
+          }
           if (methods?.result) methods.known.set(result, methods.result);
           fn.ensures.push({
             result,
@@ -526,6 +594,8 @@ export function lowerBody(signature: Signature, environment: Environment) {
   // The engine checks direct induction for lemmas and executable functions alike.
   if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
   if (returnsVoid) fn.body.push(complete(fn.loc));
+  // The end of a function returns undefined.
+  if (omits(lowering) && !fn.trusted) fn.body.push(returnsNothing(lowering, fn.loc));
   // Leave out the strings and booleans that nothing mentions. Every string input brings its length
   // limit into each query, which no linear certificate covers.
   fn.params = fn.params.filter(
@@ -534,6 +604,7 @@ export function lowerBody(signature: Signature, environment: Environment) {
   );
 }
 
+const onlyScalars = 'Only a bigint, number, boolean or string parameter can be optional';
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
@@ -795,6 +866,8 @@ export function lower(
           if (taken.has(id)) fail(param, 'Duplicate parameter');
           taken.add(id);
           const type = param.type ?? ts.getJSDocType(param);
+          if (param.questionToken && (callbackContext || increasingCallback(param.type, checker, !!callbackContext)))
+            fail(param, onlyScalars);
           if (callbackContext && param === node.parameters[2]) continue;
           if (increasingCallback(param.type, checker, !!callbackContext)) {
             if (
@@ -826,6 +899,12 @@ export function lower(
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
           const shape = library ? undefined : recordShape(type, checker, numericPolicy.defaultSort, fail);
+          const given = checker.getTypeAtLocation(param);
+          // The checker does not know the type of a library object.
+          const omitted =
+            !param.initializer &&
+            (checker.isOptionalParameter(param) || (!(given.flags & ts.TypeFlags.Any) && nilOf(given).undefined));
+          if (omitted && (shape || library)) fail(param, onlyScalars);
           if (shape) {
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
@@ -833,7 +912,8 @@ export function lower(
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
-            const annotated = parameterSort(param, checker, general);
+            const annotated = parameterSort(param, checker, general, true);
+            if (omitted && (isArray(annotated) || isCollection(annotated))) fail(param, onlyScalars);
             // The domain of NormalizedFloat is stated in binary64.
             const integer =
               ranged.includes(param) &&
@@ -876,7 +956,7 @@ export function lower(
           ? 'number'
           : returnsVoid || fields
             ? 'boolean'
-            : declared(primitive(result, node), node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
+            : scalarSort(result, node, node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
         signatures.set(name, {
           declaration: node,
           policy: numericPolicy,

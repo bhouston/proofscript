@@ -68,7 +68,7 @@ No. Z3 runs locally as WebAssembly. `rts check` does not execute your code or co
 
 ## Will it work on my existing code?
 
-On some functions. RattleScript handles a subset of JavaScript and rejects the rest with an error. Async code, exceptions, `null` and most object mutation are outside it. Use `--isolated` on existing files so that unrelated code does not stop the check. See [Will it work on my code?](supported.md)
+On some functions. RattleScript handles a subset of JavaScript and rejects the rest with an error. Async code, exceptions and most object mutation are outside it. Use `--isolated` on existing files so that unrelated code does not stop the check. See [Will it work on my code?](supported.md)
 
 As one data point, 515 of 3,909 eligible declarations in Three.js verify (13.2%), including 369 of 556 in its math code (66.4%). Those contracts were written for this project on a fork, not inferred by RattleScript, and many of them restate the formula. No fix has been accepted upstream. The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 

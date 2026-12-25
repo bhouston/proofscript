@@ -1,5 +1,6 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr } from 'z3-solver';
 import type { FloatTerm, IntegerTerm } from './float64.js';
+import type { Nullable } from './ir.js';
 import type { StringTerm } from './strings.js';
 
 /** A reference. Equal terms denote one object, and null is a value of the same sort. */
@@ -14,6 +15,25 @@ export type Apart = { yes?: readonly string[]; no?: readonly string[]; exact?: b
 
 /** The Z3 encoding of one value that is not an array or a collection. */
 export type Term = FloatTerm | { sort: 'boolean'; z: Bool; apart?: Apart } | IntegerTerm | StringTerm | ObjectTerm;
+
+/**
+ * A value that can be null or undefined. At most one of the flags is true. `value` means something only if both are
+ * false, and it is absent only if the sort has no base.
+ */
+export interface NullableTerm {
+  sort: 'nullable';
+  type: Nullable;
+  null: Bool;
+  undefined: Bool;
+  value?: Term;
+}
+export type AnyTerm = Term | NullableTerm;
+
+/** The parts of a value as one that could be null or undefined. */
+export function lifted(ctx: Context, term: AnyTerm): Pick<NullableTerm, 'null' | 'undefined' | 'value'> {
+  const never = ctx.Bool.val(false);
+  return term.sort === 'nullable' ? term : { null: never, undefined: never, value: term };
+}
 
 export function bool(z: Bool, apart?: Apart): Term {
   return { sort: 'boolean', z, ...(apart && { apart }) };

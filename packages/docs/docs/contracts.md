@@ -76,17 +76,17 @@ In a declaration, `int` and the other [numeric types](numbers.md) can appear in 
 
 ### What is supported
 
-| Declaration                                                                      | Status                                                                                          |
-| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).         |
-| Parameters                                                                       | Scalars, readonly records, readonly arrays, `ReadonlyMap` and `ReadonlySet`.                    |
-| Results                                                                          | Scalars, readonly arrays and record types written in place, such as `{ readonly low: bigint }`. |
-| Readonly record types                                                            | Supported, with `import type`.                                                                  |
-| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can throw, run forever or change something.           |
-| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                       |
-| Mutable array and record parameters                                              | Rejected, because the function could change them.                                               |
-| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                 |
-| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                       |
+| Declaration                                                                      | Status                                                                                                          |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).                         |
+| Parameters                                                                       | Scalars (also optional or nullable), readonly records and arrays, `ReadonlyMap`, `ReadonlySet`.                 |
+| Results                                                                          | Scalars (also nullable), readonly arrays and record types written in place, such as `{ readonly low: bigint }`. |
+| Readonly record types                                                            | Supported, with `import type`.                                                                                  |
+| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can throw, run forever or change something.                           |
+| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                       |
+| Mutable array and record parameters                                              | Rejected, because the function could change them.                                                               |
+| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                                 |
+| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                                       |
 
 If a function needs nothing and you know that it returns normally, say so with `@requires true`.
 

@@ -51,6 +51,8 @@ export interface Parsed {
   written?(start: number, end: number): { clause?: string; text: string };
 }
 const clauses = new Set(['requires', 'ensures', 'invariant', 'decreases', 'assert']);
+const scalars = new Set(['bigint', 'boolean', 'number', 'string', 'int', 'float64', 'float32']);
+const nil = new Set(['null', 'undefined']);
 const prefix = '__rattlescript_';
 
 /**
@@ -209,13 +211,21 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       resultType = input.slice(tokens[i - 4].start, tokens[i - 1].end);
       record = true;
     }
+    // A scalar that can also be null or undefined, such as `: int | null`.
+    if (!assertion && !loop && !record && tokens[i - 2]?.text === '|') {
+      let start = i - 1;
+      while (tokens[start - 1]?.text === '|') start -= 2;
+      const members = tokens.slice(start, i).filter((_, k) => k % 2 === 0);
+      if (tokens[start - 1]?.text === ':' && members.every(({ text }) => scalars.has(text) || nil.has(text))) {
+        resultType = input.slice(tokens[start]!.start, tokens[i - 1].end);
+        record = true;
+      }
+    }
     if (
       !assertion &&
       !loop &&
       !record &&
-      ((!['bigint', 'boolean', 'number', 'string', 'int', 'float64', 'float32', 'void'].includes(resultType) &&
-        !aliases.has(resultType)) ||
-        tokens[i - 2]?.text !== ':')
+      ((!scalars.has(resultType) && resultType !== 'void' && !aliases.has(resultType)) || tokens[i - 2]?.text !== ':')
     ) {
       return error(first.start, 'Expected a function contract after an explicit return type');
     }

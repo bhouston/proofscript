@@ -60,9 +60,9 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 
 - One expression per tag. `result` is the return value. Name a clause with `@ensures name: expression`.
 - `implies(a, b)` for conditional promises. `xs.every((x) => ...)` and `xs.some((x) => ...)` over arrays.
-- Types: `int` (safe integer), `number` (any JavaScript number, including NaN), `bigint`, `boolean`, `string`, `readonly int[]`.
+- Types: `int` (safe integer), `number` (any JavaScript number, including NaN), `bigint`, `boolean`, `string`, `readonly int[]`. A scalar can include `null` or `undefined`, as in `int | null`. Compare it or use `??` before you use the value.
 - Recursion needs `@decreases expression`. `old(this.count)` is a field's value on entry to a class method.
-- Not supported: `async`, `throw`, `try`, `null`, arrays of objects, changing parameters, most library calls.
+- Not supported: `async`, `throw`, `try`, `?.`, arrays of objects, changing parameters, most library calls.
 - An isolated function can call only helpers that have contracts, in the same file.
 - `rts check --gen-tests name.test.mjs file.js` saves counterexamples as Node tests, for exported functions in the default mode. The file must not exist yet.
 

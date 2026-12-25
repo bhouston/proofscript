@@ -1,0 +1,303 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { compile, reviewContracts, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
+
+// Scalars that can be null or undefined, in functions (#271).
+const dir = resolve(mkdtempSync('nullable-scalars-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+function fixture(text: string, extension = '.ts') {
+  const file = join(dir, `case${count++}${extension}`);
+  const imports = "import { decreases, ensures, invariant, requires } from '@rattlescript/core';\n";
+  const types = "import type { float32, int, uint8 } from '@rattlescript/core';\n";
+  writeFileSync(file, extension === '.ts' ? imports + types + text : text);
+  return file;
+}
+async function check(text: string, extension?: string, options?: Options) {
+  const { verified, diagnostics } = await verify([fixture(text, extension)], options);
+  return { verified, diagnostics, messages: diagnostics.map((d) => d.message) };
+}
+
+test('verifies functions that take, hold and return missing values', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures result === null || result < 0 */
+    export function firstNegative(xs: readonly int[]): int | null {
+      for (let i = 0; i < xs.length; i++) if (xs[i] < 0) return xs[i];
+      return null;
+    }
+    /** @ensures result <= 0 */
+    export function caller(xs: readonly int[]): int {
+      const n = firstNegative(xs);
+      if (n !== null && n < -5) return n;
+      return n ?? 0;
+    }
+    /** @ensures x == null || x !== x ? Object.is(result, d) : Object.is(result, x) */
+    export function defaultTo(x: number | null | undefined, d: number): number { return x == null || x !== x ? d : x; }
+    /** @ensures result === (x === null || x === undefined) */
+    export function isNil(x: string | null | undefined): boolean { return x == null; }
+    /** @ensures Object.is(result, y === undefined ? x : y) */
+    export function optional(x: number, y?: number): number { return y ?? x; }
+    /** @ensures Object.is(result, x) */
+    export function omits(x: number): number { return optional(x); }
+    /** @ensures (result === null) === (b === undefined)
+     * @ensures b === undefined || result === b + 1n */
+    export function next(b: bigint | undefined): bigint | null { return b === undefined ? null : b + 1n; }
+    /** @ensures b === null || result === b */
+    export function early(b: boolean | null): boolean { if (b === null) return false; return b; }
+    export function byte(x: uint8 | null): uint8 | null { return x === null || x === 255 ? x : x + 1; }
+    /** @ensures (result === undefined) === (x < 0) */
+    export function falls(x: int): int | undefined { if (x >= 0) return x; }
+    /** @ensures result === undefined */
+    export function bare(x: int): int | undefined { if (x > 0) return; return undefined; }
+    /** @ensures result === null || result > 3 */
+    export function last(xs: readonly int[]): int | null {
+      let best: int | null = null;
+      for (const x of xs) { invariant(best === null || best > 3); if (x > 3) best = x; }
+      return best;
+    }
+    /** @requires n >= 0
+     * @decreases n
+     * @ensures result === null || result === 7 */
+    export function recursive(n: int): int | null { return n === 0 ? null : recursive(n - 1) ?? 7; }
+    /** @ensures result === 0 || Object.is(result, x) */
+    export function nullDefault(x: number | null = null): number { return x ?? 0; }
+    /** @ensures result === 0 */
+    export function usesDefault(): number { return nullDefault(); }
+    export function below(xs: readonly int[], m: int | null): boolean { return xs.every((x) => m === null || x < m); }
+    export function present(x: int | null): int { requires(x !== null); return x!; }
+  `);
+  expect(messages).toEqual([]);
+  expect(verified).toHaveLength(17);
+});
+
+const values: Record<string, number | null | undefined> = { null: null, undefined, NaN, '-0': -0, 0: 0, 1: 1 };
+const T = 'number | null | undefined';
+type Value = number | null | undefined;
+const operations: Record<string, [string, (x: Value, y: Value) => unknown]> = {
+  strict: ['x === y', (x, y) => x === y],
+  unequal: ['x !== y', (x, y) => x !== y],
+  // oxlint-disable-next-line eqeqeq -- the operator under test
+  loose: ['x == y', (x, y) => x == y],
+  // oxlint-disable-next-line eqeqeq -- the operator under test
+  looseUnequal: ['x != y', (x, y) => x != y],
+  is: ['Object.is(x, y)', (x, y) => Object.is(x, y)],
+  coalesce: ['x ?? y', (x, y) => x ?? y],
+  finite: ['Number.isFinite(x) || Number.isNaN(y)', (x, y) => Number.isFinite(x) || Number.isNaN(y)],
+};
+const shown = (value: unknown) => (Object.is(value, -0) ? '-0' : String(value));
+
+test.each(Object.entries(operations))('%s has the results of JavaScript', async (_, [text, run]) => {
+  const names = Object.keys(values);
+  const clauses = names.flatMap((a) =>
+    names.map((b) => {
+      const result = run(values[a], values[b]);
+      const same = typeof result === 'boolean' ? `result === ${result}` : `Object.is(result, ${shown(result)})`;
+      return `@ensures !(Object.is(x, ${a}) && Object.is(y, ${b})) || ${same}`;
+    }),
+  );
+  const returns = text === 'x ?? y' ? T : 'boolean';
+  const { verified, messages } = await check(
+    `/** ${clauses.join('\n * ')} */\nexport function f(x: ${T}, y: ${T}): ${returns} { return ${text}; }`,
+  );
+  expect(messages).toEqual([]);
+  expect(verified).toEqual(['f']);
+});
+
+// Each body breaks its contract for the inputs of the counterexample, in the checker and in Node.
+test.each<[body: string, params: string, returns: string, ensures: string, counterexample: Record<string, string>]>([
+  ['return x ?? 0;', 'x: number | null', 'number', 'Object.is(result, x)', { x: 'null' }],
+  ['return x == null;', 'x: number | null | undefined', 'boolean', 'result === (x === null)', { x: 'undefined' }],
+  ['return x === undefined;', 'x: number | null | undefined', 'boolean', 'result || x !== null', { x: 'null' }],
+  ['return x;', 'x: string | null', 'string | null', 'result !== null', { x: 'null' }],
+  ["return x === 'null';", 'x: string | null', 'boolean', '!result', { x: '"null"' }],
+  ['return x === null ? -0 : x;', 'x: number | null', 'number', 'x !== null || Object.is(result, 0)', { x: 'null' }],
+  [
+    'return x ?? y;',
+    'x: number | null, y?: number',
+    'number | undefined',
+    'y === undefined || result === y || x !== x',
+    {},
+  ],
+  ['if (x > 0) return 1;', 'x: int', 'int | undefined', 'result === 1', {}],
+  [
+    'return x === y;',
+    'x: number | null, y: number | null',
+    'boolean',
+    'result || x !== null || y === null',
+    { x: 'null' },
+  ],
+])('%s does not verify for %s with %s and %s', async (body, params, returns, ensures, counterexample) => {
+  const { verified, diagnostics } = await check(
+    `/** @ensures ${ensures} */\nexport function f(${params}): ${returns} { ${body} }`,
+  );
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample }]);
+  const names = params.split(',').map((p) => p.trim().split(/[?:]/)[0]!);
+  const inputs = names.map((name) => diagnostics[0]!.counterexample![name] ?? 'undefined').join(', ');
+  // The strings of a counterexample are JavaScript literals.
+  const holds = new Function(
+    `const f = (${names.join(', ')}) => { ${body} };
+    return ((${names.join(', ')}) => { const result = f(${names.join(', ')}); return ${ensures}; })(${inputs});`,
+  )();
+  expect(holds).toBe(false);
+});
+
+test('proves what a type assertion or a type predicate claims', async () => {
+  const { verified, diagnostics } = await check(`
+    function isNumber(x: number | null): x is number { return true; }
+    export function lies(x: number | null): number { if (isNumber(x)) return x; return 0; }
+    export function asserted(x: number | null): number { return x!; }
+    export function captured(xs: readonly int[], m: int | undefined): boolean { return xs.every((x) => x < m!); }
+    export function late(x: int | null): int { let y: int | null = x; for (let i = 0; i < 3; i++) y = null; return y!; }`);
+  expect(verified).toEqual(['isNumber']);
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    'x can be null',
+    'x can be null',
+    'm can be undefined',
+    'y can be null',
+  ]);
+  expect(diagnostics[0]!.counterexample).toEqual({ x: 'null' });
+});
+
+test('evaluates both operands and keeps numeric refinements', async () => {
+  const { messages } = await check(`
+    export function divides(x: bigint | null, y: bigint): boolean { return x === 1n / y; }
+    export function grows(x: uint8 | null): uint8 | null { return x === null ? null : x + 1; }`);
+  expect(messages).toEqual(['Division by zero', 'Return type invariant failed: uint8']);
+});
+
+const optional = 'Only a bigint, number, boolean or string parameter can be optional';
+const first = 'Compare it with null or undefined first';
+test.each([
+  ['x: { readonly a: number | null }', 'number', 'return 0;', 'Record fields cannot be null'],
+  ['x: readonly (number | undefined)[]', 'number', 'return 0;', 'Array elements cannot be undefined'],
+  ['x: ReadonlyMap<string, number | null>', 'number', 'return 0;', 'keys and values cannot be null'],
+  ['x: { readonly a: number } | null', 'number', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
+  ['x: number[] | undefined', 'number', 'return 0;', 'string beside undefined, found an array'],
+  ['x?: { readonly a: number }', 'number', 'return 0;', optional],
+  ['x?: readonly number[]', 'number', 'return 0;', optional],
+  ['x: number | null', 'readonly number[] | null', 'return null;', 'string beside null'],
+  ['x: boolean | null', 'number', 'return x ? 1 : 0;', first],
+  ['x: number | null', 'boolean', 'return !x;', first],
+  ['x: number | null', 'string', 'return `${x}`;', first],
+  ['x: number | null', 'number', 'requires((x ?? f(x)) > 0); return 0;', 'Calls inside contracts are unsupported'],
+  ['x: string | null', 'number', 'return x?.length ?? 0;', 'Optional chaining is unsupported'],
+  ['x: number | null', 'number', 'return x as number;', 'Unsupported expression: AsExpression'],
+  ['x: number | null', 'number', 'let y = null; return 0;', 'Declare the type of a local that starts without a value'],
+  ['xs: readonly int[]', 'int', 'return xs.reduce((a: int | null, x) => x, null) ?? 0;', 'accumulator of reduce'],
+])('rejects %s with result %s in %s', async (params, returns, body, message) => {
+  const { verified, messages } = await check(`export function f(${params}): ${returns} { ${body} }`);
+  expect(verified).toEqual([]);
+  expect(messages[0]).toContain(message);
+});
+
+test('points at the type that admits a missing value', async () => {
+  const { diagnostics } = await check('export function f(x: number, y: number[] | null): number { return x; }');
+  expect(diagnostics).toMatchObject([{ line: 3, column: 33 }]);
+});
+
+const javascript = `
+/**
+ * @param {number | null} x
+ * @param {number} [y]
+ * @returns {number | undefined}
+ * @ensures x === null || Object.is(result, x)
+ */
+export function either(x, y) { return x ?? y; }
+/**
+ * @param {?int} x
+ * @param {int=} y
+ * @returns {int}
+ * @ensures result === 0 || result === x || result === y
+ */
+export function sum(x, y) { return x ?? y ?? 0; }
+`;
+test.each<Options>([{}, { isolated: true }, { inlineCalls: true }])(
+  'checks JSDoc types with %o',
+  async (options) => {
+    const { verified, messages } = await check(javascript, '.js', options);
+    expect(messages).toEqual([]);
+    expect(verified).toEqual(['either', 'sum']);
+  },
+);
+
+test('checked exports accept what the type admits', async () => {
+  const file = fixture(
+    `export function f(x: int | null, s: string | undefined, y?: int): int | null
+  requires x !== null || s === undefined;
+  requires y == null || y > 0;
+  ensures result === null || result === x;
+{ return x; }`,
+    '.rts',
+  );
+  const { outputs, diagnostics } = await compile([file], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { javascript: code, declarations } = outputs[0]!;
+  expect(declarations).toContain('@param {int} [y]');
+  const { f } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(code));
+  expect(f(null, undefined)).toBe(null);
+  expect(f(3, 'a', 2)).toBe(3);
+  expect(() => f(undefined, undefined)).toThrow('invalid argument x');
+  expect(() => f(1, null)).toThrow('invalid argument s');
+  expect(() => f(1, 'a', null)).toThrow('invalid argument y');
+  expect(() => f(1, 'a', -1)).toThrow('precondition failed');
+  expect(() => f(null, 'a')).toThrow('precondition failed');
+});
+
+test('compiled contracts keep the refinement of an optional parameter', async () => {
+  const file = fixture(
+    `type Positive = bigint where positive;
+spec function positive(x: bigint): boolean { return x > 0n; }
+export function f(x?: Positive): bigint ensures result > 0n; { return x ?? 1n; }`,
+    '.rts',
+  );
+  const { outputs, diagnostics } = await compile([file], {});
+  expect(diagnostics).toEqual([]);
+  expect(outputs[0]!.declarations).toContain('@param {bigint} [x]');
+  expect(outputs[0]!.declarations).toContain('@requires x === undefined || (x > 0n)');
+  expect(await check(outputs[0]!.javascript, '.js')).toMatchObject({ verified: ['f'], messages: [] });
+});
+
+test('a conversion inside an erased specification has no JSDoc form', async () => {
+  const file = fixture(
+    `spec function atLeast(x: float64 | null, y: float64): boolean { return x === null || x !== y; }
+export function f(x: int | null): int | null requires atLeast(x, 0.0); { return x; }`,
+    '.rts',
+  );
+  const { diagnostics } = await compile([file], {});
+  expect(diagnostics.map((d) => d.message)).toEqual(['A conversion to float64|null has no JSDoc form']);
+});
+
+test('generated tests pass missing values', async () => {
+  const file = fixture(
+    `/** @param {number | null} x
+ * @param {string | undefined} s
+ * @returns {number | null}
+ * @ensures result !== null */
+export function f(x, s) { return s === undefined ? x : 1; }`,
+    '.js',
+  );
+  const output = join(dir, 'generated.test.mjs');
+  const { tests } = await verifyWithTests([file], output);
+  expect(tests).toContain('f(null, undefined)');
+  writeFileSync(output, tests!);
+  const run = spawnSync(process.execPath, ['--test', output], { encoding: 'utf8' });
+  expect(run.status).toBe(1);
+  expect(run.stdout).toContain('AssertionError');
+});
+
+test('review tries missing values', async () => {
+  const file = fixture(
+    'function f(x: int | null): int | null ensures result === null || result === x; { return x; }',
+    '.rts',
+  );
+  const { review } = await reviewContracts([file]);
+  expect(review.map(({ replacement, status }) => [replacement, status])).toEqual([
+    ['null', 'allowed'],
+    ['0', 'rejected'],
+    ['1', 'rejected'],
+    ['x', 'equivalent'],
+  ]);
+});

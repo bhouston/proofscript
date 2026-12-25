@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Location, Sort } from './ir.js';
 import type { ClassRef } from './methods.js';
 
@@ -14,9 +15,8 @@ const binaryOperators = {
   [ts.SyntaxKind.GreaterThanEqualsToken]: '>=',
   [ts.SyntaxKind.EqualsEqualsEqualsToken]: '===',
   [ts.SyntaxKind.ExclamationEqualsEqualsToken]: '!==',
-  // Loose equality is strict equality once both operands share a primitive sort (common() rejects mixed sorts).
-  [ts.SyntaxKind.EqualsEqualsToken]: '===',
-  [ts.SyntaxKind.ExclamationEqualsToken]: '!==',
+  [ts.SyntaxKind.EqualsEqualsToken]: '==',
+  [ts.SyntaxKind.ExclamationEqualsToken]: '!=',
   [ts.SyntaxKind.AmpersandToken]: '&',
   [ts.SyntaxKind.AmpersandAmpersandToken]: '&&',
   [ts.SyntaxKind.BarToken]: '|',
@@ -63,12 +63,29 @@ export function convert(
   fail: (node: ts.Node, message: string) => never,
 ): Expr {
   if (value.sort === sort || (value.sort === 'float32' && sort === 'float64')) return value.expr;
+  if (isNullable(value.sort) || isNullable(sort)) {
+    const from = sortParts(value.sort);
+    const to = sortParts(sort);
+    const extra = (from.null && !to.null) || (from.undefined && !to.undefined);
+    if (extra) fail(node, `Expected ${sort}, got ${value.sort}` + (from.base ? '. ' + compareFirst : ''));
+    if (from.base && to.base !== from.base && !(numeric(from.base) && to.base && numeric(to.base)))
+      fail(node, `Expected ${sort}, got ${value.sort}`);
+    const operand = isNullable(value.sort) ? value.expr : convert(value, to.base!, node, fail);
+    return { kind: 'convert', target: sort as Exclude<Sort, 'object'>, operand, loc: value.expr.loc };
+  }
   if (!numeric(value.sort) || !numeric(sort)) fail(node, `Expected ${sort}, got ${value.sort}`);
   return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
 }
-function common(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, message: string) => never): Sort {
+const compareFirst = 'Compare it with null or undefined first';
+/** The sort of a value that has one of two sorts. */
+export function common(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, message: string) => never): Sort {
   if (a === b) return a;
   if (numeric(a) && numeric(b)) return 'float64';
+  if ((isNullable(a) || isNullable(b)) && a !== 'object' && b !== 'object') {
+    const [x, y] = [sortParts(a), sortParts(b)];
+    const base = x.base && y.base ? common(x.base, y.base, node, fail) : (x.base ?? y.base);
+    return nullable(base, { null: x.null || y.null, undefined: x.undefined || y.undefined });
+  }
   fail(node, `Expected ${a}, got ${b}`);
 }
 // Keep scalar operators and sort checks identical in source and pack predicates.
@@ -110,6 +127,7 @@ export function scalar(
     const { sort, expr: operand } = expression(node.operand);
     const op = ts.tokenToString(node.operator);
     if (sort === 'object') fail(node, references);
+    if (isNullable(sort)) fail(node, `Expected a value for ${op}, got ${sort}. ${compareFirst}`);
     if (op === '~') {
       if (!numeric(sort)) fail(node, wordOperands);
       return word({ loc, kind: 'unary', op, operand }, float64 && !mixed);
@@ -189,6 +207,7 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
   if (value.sort === 'string') return value.expr;
   if (value.sort === 'boolean') fail(node, 'Boolean to string conversion is unsupported');
   if (value.sort === 'object') fail(node, references);
+  if (isNullable(value.sort)) fail(node, `Conversion of ${value.sort} to string is unsupported. ${compareFirst}`);
   const { loc } = value.expr;
   const operand: Expr =
     value.sort === 'number' || value.sort === 'bigint'
@@ -207,7 +226,7 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
 export function binary(
   node: ts.Node,
   loc: Location,
-  op: string,
+  operator: string,
   leftNode: ts.Expression,
   a: Typed,
   rightNode: ts.Expression,
@@ -216,6 +235,20 @@ export function binary(
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
 ): Typed {
+  if (isNullable(a.sort) || isNullable(b.sort)) {
+    if (!/^[!=]==?$/.test(operator))
+      fail(node, `Expected values for ${operator}, got ${a.sort} and ${b.sort}. ${compareFirst}`);
+    const { base } = sortParts(common(a.sort, b.sort, node, fail));
+    // Each side keeps its own null and undefined, and only its number changes.
+    const side = (value: Typed, at: ts.Node) =>
+      convert(value, sortParts(value.sort).base ? nullable(base, sortParts(value.sort)) : value.sort, at, fail);
+    return {
+      sort: 'boolean',
+      expr: { loc, kind: 'binary', op: operator, left: side(a, leftNode), right: side(b, rightNode) },
+    };
+  }
+  // Loose equality is strict equality once both operands share a primitive sort (common() rejects mixed sorts).
+  const op = operator.replace(/^([!=]=)$/, '$1=');
   if (wordOperators.includes(op)) {
     // Each operand converts from its own sort, so neither is widened first.
     if (!numeric(a.sort)) fail(leftNode, wordOperands);

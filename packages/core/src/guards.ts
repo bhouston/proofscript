@@ -5,6 +5,8 @@ import {
   declaredName,
   isArray,
   isCollection,
+  isNullable,
+  sortParts,
   sourceNames,
   type Diagnostic,
   type Expr,
@@ -15,6 +17,11 @@ import {
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
+  if (isNullable(sort)) {
+    const { base, ...nil } = sortParts(sort);
+    const missing = (['null', 'undefined'] as const).filter((value) => nil[value]);
+    return [...missing.map((value) => `${name} === ${value}`), `(${scalar(name, base!)})`].join(' || ');
+  }
   switch (sort) {
     case 'number':
       return `globalThis.Number.isSafeInteger(${name})`;

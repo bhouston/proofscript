@@ -3,6 +3,7 @@ import type { ArrayValue } from './arrays.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import type { Coll } from './collections.js';
 import * as fp from './float64.js';
+import type { IntegerTerm } from './float64.js';
 import type { Heap } from './heap.js';
 import { isCollection, sourceNames } from './ir.js';
 import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Stmt } from './ir.js';
@@ -10,7 +11,7 @@ import { support, type Assumption, type Support } from './premises.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { showString } from './strings.js';
-import { bool, type Term } from './terms.js';
+import { bool, type AnyTerm, type Term } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { Settings } from './settings.js';
 import type { QueryTiming } from './verify.js';
@@ -43,14 +44,14 @@ export interface Query {
   expectSat?: boolean;
   // The path to a library call, whose contract must not contradict itself there.
   library?: Bool;
-  result?: Term;
-  fields?: Term[];
+  result?: AnyTerm;
+  fields?: AnyTerm[];
   // The violated clause and the comparisons in it by === or Object.is.
   clause?: { test: Bool; equalities: Equality[] };
   // Raised while checking this loop candidate. In a Houdini round its failure drops the candidate.
   candidate?: [Expr, Loop];
   // Labelled loop state shown with a counterexample.
-  state?: [string, Term][];
+  state?: [string, AnyTerm][];
 }
 export type Loop = Extract<Stmt, { kind: 'while' }>;
 export type Equality = { op: '===' | 'is'; left: FP; right: FP; test: Bool };
@@ -76,7 +77,11 @@ function modelOf(solver: Solver): Model | undefined {
   }
 }
 
-function display(ctx: Context, model: Model, term: Term | Coll): string {
+function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
+  if (term.sort === 'nullable') {
+    if (ctx.isTrue(model.eval(term.null, true))) return 'null';
+    return !term.value || ctx.isTrue(model.eval(term.undefined, true)) ? 'undefined' : display(ctx, model, term.value);
+  }
   if (term.sort === 'string') return showString(ctx, model, term.z);
   if (term.sort === 'number' && term.negativeZero && ctx.isTrue(model.eval(term.negativeZero, true))) return '-0';
   const x = term.z;
@@ -95,7 +100,7 @@ export type Simpler = Omit<Diagnostic, 'message' | keyof Location>;
 export interface Problem {
   fn: Fn;
   /** The term of each parameter. */
-  args: (Term | Coll)[];
+  args: (AnyTerm | Coll)[];
   /** The objects of a method at entry. */
   heap?: Heap;
   /** What the type alone says about each parameter. */
@@ -397,7 +402,9 @@ export class Answering {
                 ),
               );
           }
-          const lengths = fn.params.flatMap(({ name }, i) => (problem.arrays.has(name) ? [args[i]!.z as Arith] : []));
+          const lengths = fn.params.flatMap(({ name }, i) =>
+            problem.arrays.has(name) ? [(args[i] as IntegerTerm).z] : [],
+          );
           if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
           if (floating) restrictions.push([]);
           for (const facts of restrictions) {
@@ -431,7 +438,9 @@ export class Answering {
           const describe = (model: Model) => {
             // Objects are different unless a line says otherwise.
             const distinct = (name: string, i: number) =>
-              !!problem.heap && name.startsWith('alias.') && !this.ctx.isTrue(model.eval(args[i]!.z as Bool, true));
+              !!problem.heap &&
+              name.startsWith('alias.') &&
+              !this.ctx.isTrue(model.eval((args[i] as Term).z as Bool, true));
             const counterexample = Object.fromEntries(
               fn.params.flatMap(({ name, sort, range }, i) =>
                 sort === 'object' || (range && range.min === range.max) || distinct(name, i)

@@ -1,13 +1,43 @@
 import ts from 'typescript';
+import { nullable, sortParts } from './ir.js';
 import type { ArraySort, CollectionSort, Param, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { numericSort } from './numeric-refinement.js';
 import { dateHint, fail } from './unsupported.js';
 
-export function primitive(type: ts.Type, node: ts.Node): Sort {
+const written = (node: ts.Node) =>
+  (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)
+    ? (node.type ?? ts.getJSDocReturnType(node))
+    : ts.isParameter(node) || ts.isVariableDeclaration(node)
+      ? (node.type ?? ts.getJSDocType(node))
+      : undefined) ?? node;
+
+/** Which of null and undefined a type admits. A type that says nothing admits both. */
+export function nilOf(type: ts.Type) {
+  const has = (flags: ts.TypeFlags) =>
+    (type.isUnion() ? type.types : [type]).some((t) => t.flags & (flags | ts.TypeFlags.Any | ts.TypeFlags.Unknown));
+  return { null: has(ts.TypeFlags.Null), undefined: has(ts.TypeFlags.Undefined) };
+}
+
+/** Reject a field or an element that can be null or undefined. */
+export function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: string) {
+  const given = checker.getTypeFromTypeNode(type);
+  const nil = nilOf(given);
+  if (given.isUnion() && (nil.null || nil.undefined))
+    fail(type, `${what} cannot be ${nil.null ? 'null' : 'undefined'}`);
+}
+
+/** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
+export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   if (type.isUnion()) {
-    const sorts = new Set(type.types.map((t) => primitive(t, node)));
+    const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+    if (nothing)
+      fail(
+        written(node),
+        `A type with ${nothing.flags & ts.TypeFlags.Null ? 'null' : 'undefined'} is unsupported here. Only the parameters, results and locals of top-level functions can have one`,
+      );
+    const sorts = new Set(type.types.map((t) => primitive(t, node, nil)));
     if (sorts.size === 1) return [...sorts][0]!;
   }
   if (type.flags & ts.TypeFlags.BigIntLike) return 'bigint';
@@ -27,14 +57,14 @@ export function primitive(type: ts.Type, node: ts.Node): Sort {
       : ts.isParameter(node)
         ? ', found an array. Array parameters need numeric, boolean or string elements, in a type such as number[]'
         : ', found an array';
-  return fail(node, 'Expected bigint, number, boolean or string' + found);
+  return fail(written(node), 'Expected bigint, number, boolean or string' + (nil ? ' beside ' + nil : '') + found);
 }
 
 /** Whether a declaration is an alias of a scalar type, such as `type Kind = 'a' | 'b'`. It runs no code. */
 export function scalarAlias(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (!ts.isTypeAliasDeclaration(node)) return false;
   try {
-    return !!primitive(checker.getTypeAtLocation(node), node);
+    return !!primitive(checker.getNonNullableType(checker.getTypeAtLocation(node)), node);
   } catch {
     return false;
   }
@@ -52,6 +82,35 @@ function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker):
   return numericSort(numericAnnotationName(type, checker));
 }
 
+/** The annotation of the value in a type such as `int | null`, `?int` or `int=`, so that its numeric name is found. */
+export function scalarAnnotation(type: ts.TypeNode | undefined): ts.TypeNode | undefined {
+  if (!type) return;
+  if (ts.isParenthesizedTypeNode(type) || ts.isJSDocNullableType(type) || ts.isJSDocOptionalType(type))
+    return scalarAnnotation(type.type);
+  if (!ts.isUnionTypeNode(type)) return type;
+  const values = type.types.filter(
+    (t) =>
+      t.kind !== ts.SyntaxKind.UndefinedKeyword &&
+      !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword),
+  );
+  return values.length === 1 ? scalarAnnotation(values[0]) : type;
+}
+
+/** The sort of a scalar type that can also admit null or undefined. */
+export function scalarSort(
+  type: ts.Type,
+  node: ts.Node,
+  annotation: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Sort {
+  const value = checker.getNonNullableType(type);
+  if (value === type) return declared(primitive(type, node), annotation, checker, policy);
+  const nil = nilOf(type);
+  const names = [nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' and ');
+  return nullable(declared(primitive(value, node, names), scalarAnnotation(annotation), checker, policy), nil);
+}
+
 export function numericDefaults(
   node: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration,
   checker: ts.TypeChecker,
@@ -65,7 +124,7 @@ export function numericDefaults(
   function annotated(n: ts.Node): boolean {
     return (
       ((ts.isTypeReferenceNode(n) || ts.isImportTypeNode(n)) && !!annotationSort(n, checker)) ||
-      (ts.isVariableDeclaration(n) && !!annotationSort(ts.getJSDocType(n), checker)) ||
+      (ts.isVariableDeclaration(n) && !!annotationSort(scalarAnnotation(ts.getJSDocType(n)), checker)) ||
       !!ts.forEachChild(n, annotated)
     );
   }
@@ -77,7 +136,7 @@ export function numericDefaults(
       const t = ts.getJSDocType(param);
       return t && annotated(t);
     }) ||
-    !!annotationSort(ts.getJSDocReturnType(node), checker);
+    !!annotationSort(scalarAnnotation(ts.getJSDocReturnType(node)), checker);
   const floating = mixed || legacyFloat;
   return { mixed, floating, defaultSort: floating && mode !== 'int' ? 'float64' : 'number' };
 }
@@ -142,6 +201,7 @@ export function arraySort(
         : undefined);
   const element = array && arrayElement(array, checker);
   if (element) {
+    refuseNil(element, checker, 'Array elements');
     if (element.kind === ts.SyntaxKind.BigIntKeyword) return 'bigint[]';
     if (plain !== 'local' && element.kind === ts.SyntaxKind.StringKeyword) return 'string[]';
     if (plain !== 'local' && element.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean[]';
@@ -171,6 +231,7 @@ export function collectionSort(
       `Annotate the ${map ? 'key and value types' : 'element type'}, for example ${map ? 'Map<string, number>' : 'Set<string>'}`,
     );
   const [key, value] = args.map((a) => {
+    refuseNil(a, checker, 'Map and Set keys and values');
     let base: Sort;
     try {
       base = primitive(checker.getTypeFromTypeNode(a), a);
@@ -191,7 +252,13 @@ export function annotatedCollection(type: ts.TypeNode | undefined, checker: ts.T
     : undefined;
 }
 
-export function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeChecker, policy: Policy): Param['sort'] {
+export function parameterSort(
+  param: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  /** Whether the parameter can be null or undefined. */
+  nil = false,
+): Param['sort'] {
   const annotation = param.type ?? ts.getJSDocType(param);
   const collection = annotatedCollection(annotation, checker, policy);
   if (collection) {
@@ -202,8 +269,16 @@ export function parameterSort(param: ts.ParameterDeclaration, checker: ts.TypeCh
       );
     return collection.sort;
   }
+  const array = arraySort(annotation, checker, policy, 'parameter');
+  if (nil && !array) {
+    const sort = scalarSort(checker.getTypeAtLocation(param), param, annotation, checker, policy);
+    if (!param.initializer) return sort;
+    // The default replaces undefined.
+    const parts = sortParts(sort);
+    return nullable(parts.base, { ...parts, undefined: false });
+  }
   return (
-    arraySort(annotation, checker, policy, 'parameter') ??
+    array ??
     declared(
       primitive(
         // A JSDoc optional parameter with a default is never undefined in the body.

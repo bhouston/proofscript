@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { tagExpression } from './contract-expression.js';
 import { dependencies } from './engine.js';
 import type { Policy } from './declared-sorts.js';
-import type { Fn, Location } from './ir.js';
+import { isNullable, sortParts, type Fn, type Location, type Sort } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
 import { proofOnly, refinement, type Parsed } from './syntax.js';
 import { location } from './unsupported.js';
@@ -69,7 +69,15 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
   const key = (loc: Location) => [loc.file, loc.line, loc.column].join(':');
   for (const fn of input.functions)
     dependencies(fn, (e) => {
-      if (e.kind === 'convert') conversions.set(key(e.loc), e.target);
+      if (e.kind !== 'convert') return;
+      // Adding or excluding null and undefined does not convert the number.
+      const { operand, target } = e;
+      const { name } = operand.kind === 'var' ? operand : { name: undefined };
+      const own = fn.ensures.some((p) => p.result === name) ? fn.sort : fn.params.find((p) => p.name === name)?.sort;
+      if (own && sortParts(own as Sort).base === sortParts(target).base) return;
+      // The sort of the number shows in the conversion inside this one.
+      if (isNullable(target) && (operand.kind === 'literal' || operand.kind === 'convert')) return;
+      conversions.set(key(e.loc), target);
     });
 
   // A type as it can be written in a comment of either output, where the
@@ -194,11 +202,10 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       const name = refinement(source, type.typeName.text);
       if (!name) return;
       const spec = source.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === name);
-      add(
-        tag,
-        inline(spec as ts.FunctionDeclaration, [converted(value, at, location(at))], location(at)),
-        location(at),
-      );
+      const text = inline(spec as ts.FunctionDeclaration, [converted(value, at, location(at))], location(at));
+      // The predicate says nothing about an optional parameter that is left out.
+      const optional = ts.isParameter(at) && at.questionToken && !at.initializer;
+      add(tag, optional ? `${value} === undefined || ${text}` : text, location(at));
     }
     for (const p of node.parameters) refined(p.type, 'requires', p.name.getText(), p);
     refined(node.type, 'ensures', 'result', node.type!);

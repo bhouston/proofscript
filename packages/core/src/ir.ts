@@ -3,7 +3,23 @@ import type { Range, ReadMethod } from './library.js';
 // 'number' is the original exact safe-integer sort. Float32 values
 // are represented by binary64 terms constrained to the binary32 subset.
 // 'object' is a reference or null. Only method-lowering.ts produces it.
-export type Sort = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string' | 'object';
+export type Sort = Scalar | 'object' | Nullable;
+export type Scalar = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string';
+type Nil = 'null' | 'undefined' | 'null|undefined';
+/** A scalar that can also be null or undefined, such as `number|null`. An expression without a scalar, such as `null`, has no base. */
+export type Nullable = Nil | `${Scalar}|${Nil}`;
+export function isNullable(sort: string | undefined): sort is Nullable {
+  return /(?:^|\|)(?:null|undefined)$/.test(sort ?? '');
+}
+/** What a sort admits besides its base. */
+export function sortParts(sort: Sort): { base?: Exclude<Sort, Nullable>; null: boolean; undefined: boolean } {
+  const parts = sort.split('|');
+  const base = parts.find((part) => !isNullable(part)) as Exclude<Sort, Nullable> | undefined;
+  return { ...(base && { base }), null: parts.includes('null'), undefined: parts.includes('undefined') };
+}
+export function nullable(base: Sort | undefined, nil: { null: boolean; undefined: boolean }): Sort {
+  return [base, nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join('|') as Sort;
+}
 export type StringMethod =
   | 'length'
   | 'index'
@@ -99,11 +115,18 @@ export interface ExternalCall {
 export type Guard = string[];
 export type Expr = { loc: Location } & (
   | ExternalCall
-  | { kind: 'literal'; value: bigint | boolean | number | string; floating?: boolean; intrinsic?: string }
+  | {
+      kind: 'literal';
+      value: bigint | boolean | number | string | null | undefined;
+      floating?: boolean;
+      intrinsic?: string;
+    }
   // `message` explains that a variable was inferred as an integer.
   // A 'bigint' is an integer without a limit, for layouts in contracts.
-  | { kind: 'convert'; target: 'number' | 'float64' | 'float32' | 'bigint'; operand: Expr; message?: string }
+  // Between a scalar and a nullable sort, it keeps the value and obliges it to be one that the target has.
+  | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string }
   | { kind: 'var'; name: string; guard?: Guard }
+  // `==`, `!=` and `??` have an operand that can be null or undefined. Other operands compare with `===` and `!==`.
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'unary'; op: string; operand: Expr }
   | { kind: 'conditional'; test: Expr; yes: Expr; else: Expr }
