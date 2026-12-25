@@ -140,8 +140,8 @@ export function sum({ a: left, b: right, scale = 1n }: { a: bigint; b: bigint; s
 ```
 
 - Fields can be renamed, and patterns can nest, as in `{ min: { x } }`.
-- A field with a constant default can be left out, or be optional in the type. A default must fit the type of its field.
-- Rest elements, computed and quoted keys, array patterns and defaults that are not constant are rejected. So are a default for a nested pattern and one for the whole parameter, as in `{ a } = {}`.
+- A field with a constant default can be left out, or be optional in the type. A default must fit the type of its field. The whole parameter can have a constant default too, as in `{ scale = 1n } = {}`.
+- Rest elements, computed and quoted keys, array patterns, a default for a nested pattern and defaults that are not constant are rejected.
 - Name the parameter instead in methods, in callbacks and in functions that `--checked-exports` guards.
 
 ## Check array callbacks

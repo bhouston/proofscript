@@ -138,7 +138,7 @@ export function g(s: { v: number; store: History }): number { return s.store.len
 });
 
 test('the fields of a type limit how much is read', async () => {
-  const names = [...'abcdefgh'];
+  const names = 'abcdefgh'.split('');
   const fields = names.map((x) => `${x}: N${x}`).join('; ');
   const source =
     names.map((x) => `interface N${x} { v: bigint; ${fields} }`).join('\n') +
