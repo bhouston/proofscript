@@ -57,6 +57,7 @@ rts check --watch file.js          # check again whenever a file changes
 rts check --format github file.js  # also annotate failures in GitHub Actions
 rts check --json file.js           # print the report as JSON
 rts build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files with its contracts to build/
+rts build --checked-exports file.js # verify a module, then write a copy to build/ whose exports check their contracts
 ```
 
 With a `tsconfig.json`, `rts` uses your `paths`, `lib`, `types` and other settings. See [TypeScript projects](https://bhouston.github.io/rattlescript/docs/tsconfig).

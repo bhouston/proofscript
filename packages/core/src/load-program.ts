@@ -319,6 +319,8 @@ function rewriteProgram(
   return {
     program,
     host,
+    /** Reads every file as it was written. */
+    sourceHost,
     virtual,
     calls,
     originals,

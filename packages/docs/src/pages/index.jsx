@@ -69,7 +69,7 @@ const comparison = [
       ['Installs with npm alone', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
       ['Every annotation can be a comment', 519, 'Partial', 'Yes', 'No', 'Yes', 'No', 'Yes'],
       ['Contracts for library functions', null, 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
-      ['Runtime checks on exports', 500, 'Partial', 'Yes', 'No', 'Yes', 'No', 'No'],
+      ['Runtime checks on exports', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'No'],
       ['Errors in the editor', null, 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
     ],
   ],
