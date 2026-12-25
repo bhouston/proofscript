@@ -32,6 +32,7 @@ import {
   sequenceFact,
   sequencePaths,
 } from './lower-sequences.js';
+import { builtInText } from './lower-strings.js';
 import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
 import { convert, marker, type Lowering, type Mode, type ObjectForms } from './lowering.js';
 import type { MethodSources } from './method-source.js';
@@ -1264,6 +1265,7 @@ function lowerWith(
       if (fact) return fact;
       const entry = ts.isCallExpression(node) && entryValue(node, mode);
       if (entry) return lowering.expression(entry, scope, { ...mode, post: true, entry: true });
+      if (ts.isCallExpression(node) && builtInText(node, checker)) return;
       if (ts.isCallExpression(node) || ts.isNewExpression(node))
         return (!lowering.proofContext(mode) && ts.isCallExpression(node) && isHelper(node)) ||
           refers(lowering, node, scope, mode)

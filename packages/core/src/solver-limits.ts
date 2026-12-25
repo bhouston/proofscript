@@ -24,7 +24,7 @@ export const resourceLimits = {
   simpler: 300_000,
   /** All those attempts for one failure. */
   simplest: 1_000_000,
-  /** The check that treats every predicate as an independent Boolean. */
+  /** The whole check of a goal that treats every predicate as an independent Boolean, case splits included. */
   boolean: 100_000,
   /** The check that relies on unit bounds in place of rounded comparisons. */
   unit: 1_000_000,
