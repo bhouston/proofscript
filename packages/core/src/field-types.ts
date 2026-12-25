@@ -175,12 +175,21 @@ function namesOf(file: ts.SourceFile) {
 // The declaration that a use of a name refers to, or undefined for a global or
 // a name that is declared twice in one scope.
 export function bindingOf(use: ts.Identifier): ts.Identifier | undefined {
+  const here = bindingsOf(use);
+  return here.length === 1 ? here[0] : undefined;
+}
+
+function bindingsOf(use: ts.Identifier): ts.Identifier[] {
   const declared = namesOf(use.getSourceFile()).get(use.text)!.filter(bindingName);
   for (let node: ts.Node = use; node; node = node.parent) {
     const here = declared.filter((name) => scopeOf(name) === node);
-    if (here.length) return here.length === 1 ? here[0] : undefined;
+    if (here.length) return here;
   }
+  return [];
 }
+
+/** Whether a name denotes a global where it is used. */
+export const isGlobal = (use: ts.Identifier) => !bindingsOf(use).length;
 
 // What a variable is assigned after its declaration, or undefined if no
 // variable of its name is written again.

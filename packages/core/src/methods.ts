@@ -6,6 +6,8 @@ import {
   moduleWrites,
   instanceClass,
   returnsOnly,
+  shadowed,
+  shadows,
   storing,
   type Stored,
 } from './module-writes.js';
@@ -17,6 +19,7 @@ import {
   castType,
   elementType,
   foreignName,
+  isGlobal,
   placesOf,
   placeType,
   placeValue,
@@ -135,15 +138,15 @@ export function hasMethodCall(node: ts.Node): boolean {
 }
 
 export function iteratorKey(name: ts.ComputedPropertyName) {
-  // moduleWrites rejects local Symbol bindings. The well-known iterator
-  // symbol cannot equal the string name of a method or accessor.
+  // The well-known iterator symbol cannot equal the string name of a method or accessor.
   const key = name.expression;
   return (
     ts.isPropertyAccessExpression(key) &&
     !key.questionDotToken &&
     ts.isIdentifier(key.expression) &&
     key.expression.text === 'Symbol' &&
-    key.name.text === 'iterator'
+    key.name.text === 'iterator' &&
+    isGlobal(key.expression)
   );
 }
 
@@ -191,7 +194,7 @@ function isMember(node: ts.Node, key: string): node is ts.PropertyAccessExpressi
 }
 
 const isAbsent = (node: ts.Expression) =>
-  node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined');
+  node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined' && isGlobal(node));
 
 // Every value that a class gives its own field `key`.
 function storedValues(cls: ts.ClassDeclaration, key: string) {
@@ -227,14 +230,14 @@ function results(givenNode: ts.Expression): ts.Expression[] {
 // spelling does not tell.
 function containerOf(node: ts.Expression): string | undefined {
   if (ts.isArrayLiteralExpression(node)) return 'Array';
-  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) return node.expression.text;
-  if (
-    ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    ['from', 'of'].includes(node.expression.name.text) &&
-    container.test(node.expression.expression.getText())
-  )
-    return node.expression.expression.getText();
+  const made = ts.isNewExpression(node)
+    ? node.expression
+    : ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      ['from', 'of'].includes(node.expression.name.text) &&
+      container.test(node.expression.expression.getText()) &&
+      node.expression.expression;
+  if (made && ts.isIdentifier(made)) return intrinsics.has(made.text) && !isGlobal(made) ? undefined : made.text;
   const param = ts.isIdentifier(node) && enclosingParameter(node);
   return param ? containerType(ts.getJSDocType(param)) : undefined;
 }
@@ -644,6 +647,8 @@ export class Methods {
       ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric')
     )
       throw new Error('Expected a pure single-return helper: ' + type.name);
+    const shadowing = (node: ts.Node): boolean => shadows(node) || !!ts.forEachChild(node, shadowing);
+    if (shadowing(fn)) throw new Error(shadowed);
     rejectLostType(fn);
     return { fn, body: stmt.expression };
   }
@@ -1371,7 +1376,7 @@ export class Methods {
 
   private nameOrigins(node: ts.Identifier, seen: ReadonlySet<ts.Node>): Origin[] {
     const name = bindingOf(node);
-    if (!name) return [node.text === 'undefined' ? { literal: node } : {}];
+    if (!name) return [isAbsent(node) ? { literal: node } : {}];
     const { parent } = name;
     if (ts.isClassLike(parent) && !moduleWrites(name.getSourceFile()).bindings.has(name.text))
       return [{ literal: node }];
@@ -1396,7 +1401,7 @@ export class Methods {
     if (!ts.isIdentifier(expression)) return {};
     const { text } = expression;
     const binding = bindingOf(expression);
-    if (!binding) return builtin(text) ? { literal: node } : {};
+    if (!binding) return builtin(text) && isGlobal(expression) ? { literal: node } : {};
     if (ts.findAncestor(binding, (n) => ts.isFunctionLike(n) || ts.isBlock(n))) return {};
     const cls = this.known(() => this.declaration({ file: node.getSourceFile(), name: text }, ts.isClassDeclaration));
     const itself = (c: ts.ClassLikeDeclaration) => {

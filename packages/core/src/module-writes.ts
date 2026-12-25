@@ -327,6 +327,7 @@ function origins(file: ts.SourceFile) {
     ts.forEachChild(node, index);
   };
   index(file);
+  const rebound = (name: string) => !!uses.get(name)?.some(bindingName);
 
   type Test = { value(node: ts.Expression): boolean; type(node: ts.TypeNode | undefined): boolean };
   // Whether every value given to `name` passes the test, and there is one.
@@ -403,7 +404,7 @@ function origins(file: ts.SourceFile) {
       // a method, short of one that starts with NaN or Infinity.
       return op === '+' && numericKey(node.left, seen);
     }
-    if (ts.isCallExpression(node)) return /^Math\.\w+$/.test(node.expression.getText());
+    if (ts.isCallExpression(node)) return /^Math\.\w+$/.test(node.expression.getText()) && !rebound('Math');
     const name = ts.isIdentifier(node) ? node : ts.isPropertyAccessExpression(node) ? node.name : undefined;
     if (!name) return false;
     // A cycle adds no value of its own.
@@ -436,7 +437,10 @@ function origins(file: ts.SourceFile) {
     if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node)) return true;
     if (ts.isNewExpression(node))
       return (
-        ts.isIdentifier(node.expression) && intrinsics.has(node.expression.text) && node.expression.text !== 'Proxy'
+        ts.isIdentifier(node.expression) &&
+        intrinsics.has(node.expression.text) &&
+        node.expression.text !== 'Proxy' &&
+        !rebound(node.expression.text)
       );
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const { name, expression } = node.expression;
@@ -536,7 +540,34 @@ function runsText(node: ts.Identifier) {
 }
 
 const cache = new WeakMap<ts.SourceFile, ModuleWrites>();
-const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
+export const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
+
+/** Whether a node binds the name of a built-in. */
+export const shadows = (node: ts.Node): node is ts.Identifier =>
+  ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node);
+
+// Any code with one of these is checked, or stops the check of its file.
+const contractTag = /@(?:requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves)\b/;
+
+// Whether only unchecked code can see a name: a parameter or a variable in a function without a contract. The
+// members of a top-level class are out, because a checked method can expand them. `helper` rejects such a function.
+function unchecked(name: ts.Identifier) {
+  let node: ts.Node = name.parent;
+  while (ts.isBindingElement(node) || ts.isBindingName(node)) node = node.parent;
+  // Other declarations, and a variable that holds a class or a constructor, give a JSDoc type another meaning.
+  if (!ts.isParameter(node) && !ts.isVariableDeclaration(node)) return false;
+  const value = node.initializer && unwrap(node.initializer);
+  if (value && (ts.isFunctionExpression(value) || ts.isClassExpression(value))) return false;
+  let local = false;
+  for (; !ts.isSourceFile(node); node = node.parent) {
+    // `with (window) { var Array = x; }` writes the global.
+    if (ts.isWithStatement(node)) return false;
+    local ||= ts.isFunctionLike(node);
+    if (ts.isSourceFile(node.parent) && (ts.isClassDeclaration(node) || contractTag.test(node.getFullText())))
+      return false;
+  }
+  return local;
+}
 
 export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   const cached = cache.get(file);
@@ -636,8 +667,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   let prototypes = false;
   function visit(node: ts.Node): void {
+    // The checks below go by name, so they also apply to every use of a local name.
+    if (shadows(node) && unchecked(node)) return;
     prototypes ||= reachesPrototype(node, arrayMethod);
-    if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) throw new Error(shadowed);
+    if (shadows(node)) throw new Error(shadowed);
     if (ts.isIdentifier(node) && runsText(node))
       throw new Error(`${node.text} may replace any declaration of the module`);
     if ((ts.isIdentifier(node) && indirect(node)) || (ts.isStringLiteralLike(node) && namedMember(node)))
