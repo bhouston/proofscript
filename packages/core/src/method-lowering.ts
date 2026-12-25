@@ -537,7 +537,8 @@ function lowerWith(
     );
     const layout = views.views.size > 0 || method.parameters.some((param) => isView(ts.getJSDocType(param)));
     const permissions = ts.isMethodDeclaration(method) ? [] : ['reads', 'writes', 'preserves'];
-    const unknown = ['invariant', 'numeric', ...permissions];
+    // A helper function can have a measure of its own, which is checked where the function is.
+    const unknown = ['invariant', 'numeric', 'assert', ...(isMethod ? ['decreases'] : []), ...permissions];
     for (const { tagName } of ts.getJSDocTags(method))
       if (unknown.includes(tagName.text)) fail(method, '@' + tagName.text + ' is unsupported here');
     found.numeric ||= layout;

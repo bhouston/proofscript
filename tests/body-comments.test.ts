@@ -379,6 +379,38 @@ test('a method without a contract rejects the comments in its body', async () =>
   expect((await check(unchecked)).problems.join('\n')).toContain('9:8 Expected @invariant');
 });
 
+test.each(
+  ['js', 'ts'].flatMap((extension) =>
+    ['constructor', 'method', 'getter'].flatMap((place) =>
+      ['@assert false', '@decreases -1'].map((tag) => [tag, place, extension] as const),
+    ),
+  ),
+)('%s in the comment of a %s is an error in .%s', async (tag, place, extension) => {
+  const at = (name: string) => (name === place ? '\n   * ' + tag : '');
+  const source = `export class A {
+  /** @ensures this.x === 0${at('constructor')} */
+  constructor() { this.x = 0; }
+  /** @param {number} n
+   * @returns {number}
+   * @requires n > 0${at('method')}
+   * @ensures result === n */
+  m(n) { return n; }
+  /** @returns {number}
+   * @ensures Object.is(result, this.x)${at('getter')} */
+  get g() { return this.x; }
+}`;
+  const typed = source.replace('class A {', 'class A {\n  x: number;').replace('m(n)', 'm(n: number): number');
+  const text = extension === 'ts' ? typed.replace('get g()', 'get g(): number') : source;
+  const name = { constructor: 'A.constructor', method: 'A.m', getter: 'A.get.g' }[place]!;
+  for (const isolated of extension === 'ts' ? [false] : [false, true]) {
+    const all = await check(text.replaceAll('\n   * ' + tag, ''), extension, { isolated });
+    expect(all).toEqual({ verified: ['A.constructor', 'A.m', 'A.get.g'], problems: [] });
+    const { verified, problems } = await check(text, extension, { isolated });
+    expect(verified).not.toContain(name);
+    expect(problems.join('\n')).toContain(tag.split(' ')[0]);
+  }
+});
+
 test('a .rts file rejects an assertion in a comment', async () => {
   const { problems } = await check(
     'function f(n: int): int\n  ensures result === n;\n{\n  /** @assert n > 1 */\n  return n;\n}',
