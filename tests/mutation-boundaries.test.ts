@@ -33,7 +33,7 @@ test.each([
   ['@reads this', 'Expected field paths in reads'],
   ['@writes n.x\n * @ensures true', 'Undeclared write of this.x in move'],
   ['@reads this.x\n * @reads this.y', 'Expected one reads list'],
-  ['@decreases n', 'Expected a method postcondition'],
+  ['@decreases n', '@decreases is unsupported here'],
 ])('reports an invalid mutation contract %s', async (contract, message) => {
   expect(await project('this.x=n;', contract)).toMatchObject({ message });
 });
