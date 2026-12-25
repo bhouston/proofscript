@@ -22,6 +22,17 @@ export function numericRefinement(type: string, name: string, loc: Location, arr
 
 function predicate(type: string, value: Expr): Expr | undefined {
   const { loc } = value;
+  // The values of a literal union, from listedValues.
+  if (type.startsWith('"'))
+    return (JSON.parse('[' + type.replaceAll('"|"', '","') + ']') as string[])
+      .map((text): Expr => ({
+        kind: 'binary',
+        op: '===',
+        left: value,
+        right: { kind: 'literal', value: text, loc },
+        loc,
+      }))
+      .reduce((left, right) => ({ kind: 'binary', op: '||', left, right, loc }));
   if (type === 'FiniteNumber') return { kind: 'math', method: 'isFinite', args: [value], loc };
   const floating = type === 'NormalizedFloat';
   function bound(limit: number): Expr {

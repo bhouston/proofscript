@@ -38,6 +38,8 @@ export interface ObjectType {
   type?: ClassRef;
   /** The possible classes, if there is more than one. */
   union?: ClassRef[];
+  /** Whether a type can also name a number. NaN is not equal to itself, unlike an object. */
+  unsure?: true;
   array?: true;
   /** The class of the elements of an array of objects. */
   elements?: ClassRef;
@@ -228,6 +230,8 @@ export function binary(
   }
   let sort = common(a.sort, b.sort, node, fail);
   if (sort === 'object' && op !== '===' && op !== '!==') fail(node, references);
+  if (a.object?.unsure || b.object?.unsure)
+    fail(node, 'Cannot compare a value whose type may name a number by identity');
   if (sort === 'string' && !['+', '===', '!==', '<', '<=', '>', '>='].includes(op))
     fail(node, `Unsupported string operator ${op}`);
   if (op === '||' && (sort === 'float64' || sort === 'float32')) {
