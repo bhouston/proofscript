@@ -158,12 +158,12 @@ test.each([
   [
     'an undeclared field',
     '/** @return {void}\n * @ensures true */\n reset() { this.offset = null; }',
-    'Cannot assign null to this.offset: undeclared fields are numbers. Declare a nullable field with a type such as @type {number|null}',
+    'Field offset holds null, which is not a number. Declare its type',
   ],
   [
     'undefined in an undeclared field',
     '/** @return {void}\n * @ensures true */\n reset() { this.offset = undefined; }',
-    'Cannot assign undefined to this.offset: undeclared fields are numbers. Declare a nullable field with a type such as @type {number|null}',
+    'Field offset holds undefined, which is not a number. Declare its type',
   ],
   [
     'a value outside the declared domain',
@@ -198,7 +198,7 @@ test.each([
   [
     'null compared with an undeclared field',
     '/** @return {Layout}\n * @ensures this.offset !== null */\n next() { this.offset = 1; return this; }',
-    'Expected a field declared nullable, such as @type {number|null}, in this.offset !== null',
+    'Expected float64, got object',
   ],
 ])('rejects %s', async (_, method, message) => {
   expect(await failure(layout(method))).toBe(message);
@@ -237,4 +237,60 @@ test('a null precondition still specializes a declared nullable collaborator', a
 }`;
   expect(await check(timer)).toEqual({ verified: ['Timer.tick'], diagnostics: [] });
   expect(await failure(timer.replace('this.value = time;', 'this.value = 1;'))).toBe('Postcondition failed');
+});
+
+const values = (doc: string, method: string) => `class Cell {
+  constructor() {
+    /** @type {number|null} */
+    this.value = null;
+    /** @type {int|null} */
+    this.index = null;
+    this.size = 0;
+  }
+  get current() { return this.value; }
+  /** @param {Cell} other
+   * @param {int} i
+   * @ensures ${doc} */
+  run(other, i) { ${method} }
+}`;
+test.each([
+  [
+    'a getter of a nullable field',
+    'result === (this.value === null)',
+    'result === (this.value !== null)',
+    'return this.current === null;',
+  ],
+  ['a nullable integer', 'this.index === i', 'this.index !== i', 'this.index = i; return this;'],
+  [
+    'two nullable fields',
+    'result === (this.value === other.value)',
+    'result === (this.value === null)',
+    'return this.value === other.value;',
+  ],
+])('%s', async (_, right, wrong, body) => {
+  expect(await check(values(right, body))).toEqual({ verified: ['Cell.run'], diagnostics: [] });
+  expect(await failure(values(wrong, body))).toBe('Postcondition failed');
+});
+test.each([
+  [
+    'in a quantifier',
+    'forall(0, 2, (k) => this.value === null)',
+    'this.value = null; return this;',
+    'Fields are unsupported in a quantifier or a callback',
+  ],
+  [
+    'copied from another nullable field',
+    'true',
+    'this.value = other.value; return this;',
+    'A nullable field is not a number: compare it with === null or === undefined',
+  ],
+])('rejects a nullable field %s', async (_, claim, body, message) => {
+  expect(await failure(values(claim, body))).toBe(message);
+});
+
+test('a class field starts as null', async () => {
+  const cell = (claim: string) =>
+    `class Cell {\n  /** @type {number|null} */\n  value = null;\n  /** @ensures this.value === ${claim} */\n  constructor() {}\n}`;
+  expect(await check(cell('null'))).toEqual({ verified: ['Cell.constructor'], diagnostics: [] });
+  expect(await failure(cell('undefined'))).toBe('Postcondition failed');
 });

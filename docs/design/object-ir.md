@@ -1,12 +1,12 @@
 # Objects in the intermediate representation
 
-This is the design for [#422](https://github.com/bhouston/rattlescript/issues/422), which is implemented in part. A method uses it if everything in the method is supported, and the rewriters otherwise. The choices are listed [at the end](#decisions).
+This is the design for [#422](https://github.com/bhouston/rattlescript/issues/422), which every method uses. The choices are listed [at the end](#decisions).
 
 **In short:** lower methods from the syntax tree to an IR with object references, field reads and field writes. Let `Execution` in the engine keep one map per field name, as it already keeps locals, and give each entry value a scalar symbol. Do not use SMT arrays for fields.
 
 ## Problem
 
-`mutation.ts` executes a method symbolically to print JavaScript text, and the engine then executes that text again. Both are part of the trusted base. The first needs its own alias model, branch merging and inlining, and each specialised rewriter accepts its own subset of JavaScript. The engine already does all of these for functions, except objects.
+The engine executes functions symbolically, with branches, loops and calls, but a function has no objects. A separate rewriter that prints a method as a plain function would need its own alias model, branch merging and inlining, and its own subset of JavaScript. Both it and the engine would then be part of the trusted base.
 
 ## Additions to the IR
 
@@ -69,6 +69,8 @@ The type of a field holds at entry and after a loop forgets it, so each write mu
 The annotations and the test of a loop run, unlike the contract. They can read fields, and those reads count as field assumptions. They cannot use `old`, because nothing declares it when the loop runs. A `const` before the loop keeps an entry value.
 
 **Null.** Reading or writing a field of a reference that can be `null` is a proof obligation at that access. If no field in use is nullable there is nothing to prove.
+
+A field declared as a number or another type that can be `null` or `undefined` has a hidden integer field `f.kind` beside it: 0 is `null`, 1 is `undefined` and any other value means that `f` holds a value. A comparison with `null` reads only the kind. A precondition `this.f === null` on a field without a type gives it a kind too. A branch behind `this.f !== null` then need not lower, and the solver proves that no path reaches it. Such a field cannot be a number in another method of the same proof.
 
 **Fresh objects.** A reference is a word of 32 bits. The words of `null`, of every parameter and of every reference read from an entry map are below 2^31, whether they are read before or after the allocation, and the `k`th object that the method makes is 2^31 + `k`. So a fresh object differs from all of these and from every other fresh object, and the engine knows most of that without the solver. The constructor then runs as an expanded callee with the fresh object as `this`, after the initializers of the declared fields.
 
@@ -140,13 +142,13 @@ In a method with a loop, the engine does not know every object that an iteration
 
 Objects have no printable value. The engine names each entry object by the first path that reached it, such as `this`, `a` or `third.f`, and each scalar as that name and the field: `third.f.v = 3`. Aliases print as `alias.this.a = true`. The names come from IR nodes, so there is no `$` to decode and nothing for a user's own `$` to collide with. `Execution.build` makes the objects and hands them over in `Problem.heap`, and `answer.ts` adds them to the values it shows.
 
-Direct lowering prints an alias only if it is true. The rewriters print every pair, true or false.
+An alias is printed only if it is true.
 
 ## Unsupported
 
 The current limits stay: Proxies, dynamic property names, `delete`, `defineProperty`, prototypes changed after the class, accessors with effects, recursion without a measure, and calls whose target can be replaced.
 
-Direct lowering also rejects these, which the rewriters support in some form: fields and parameters with listed strings such as `('low'|'high')`, nullable parameters and results, a default that names another parameter in a call with other calls in its arguments, and a `@snapshot` with a conditional, which can be too hard for the solver but is allowed in a method with a Float64Array. It rejects a field in a quantifier or an array callback. A parameter with several classes, such as `Vector3|Vector4`, can be compared and used for fields that hold a number in each class, but it cannot be passed on or receive a call. The method is checked for objects that have these fields, so `v.w !== undefined` holds. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
+These are rejected too: nullable parameters and results, a default that names another parameter in a call with other calls in its arguments, and a field in a quantifier or an array callback. A parameter with several classes, such as `Vector3|Vector4`, can be compared and used for fields that hold a number in each class, but it cannot be passed on or receive a call. The method is checked for objects that have these fields, so `v.w !== undefined` holds. One field name with two declared types in one method is rejected too. `new` needs a class with one constructor and no base class.
 
 Array elements are fields named by a constant index, which needs a length in `@requires`. The index is a literal, or a sum with a parameter whose value a precondition states, such as `array[offset + 1]` with `@requires offset === 0`. The index can also be the counter of an unrolled loop. Only a [Float64Array](#elements-of-a-float64array) has elements at a symbolic index.
 
@@ -178,8 +180,6 @@ A store rounds nothing, because every other element type is rejected. The view m
 
 ## Soundness assumptions
 
-The first three are the same as for the current path.
-
 - Declared types hold for arguments and for every object reachable from them at entry. Callers outside the checked code must respect them.
 - Fields are ordinary data properties, and `Methods` finds the only possible target of each call.
 - No other code runs during the method.
@@ -195,12 +195,12 @@ The unit is Z3's resource count, which does not depend on the load of the machin
 
 The verifier has only the scalar encoding. The code for all the encodings, and the scripts that produced these numbers, are in commit [3c711fc](https://github.com/bhouston/rattlescript/tree/3c711fc26bd3f8090b4392f5bd73f081dcecf9c8/studies/object-ir).
 
-- **Current** is `mutation.ts`: scalars with one Boolean per pair of objects.
+- **Rewriter** prints the method as a plain function: scalars with one Boolean per pair of objects.
 - **Scalars** gives each entry value a symbol. If two objects are equal, their values are equal. The engine resolves reads over writes.
 - **Arrays** has one SMT array per field and leaves reads over writes to Z3.
 - **Selects** is a diagnostic: entry values come from an array, but the engine resolves reads over writes.
 
-| Method               |    Current |    Scalars |      Selects |                Arrays |
+| Method               |   Rewriter |    Scalars |      Selects |                Arrays |
 | -------------------- | ---------: | ---------: | -----------: | --------------------: |
 | Vector3.add          |      1,835 |         10 |           10 |                    10 |
 | Vector3.crossVectors |      2,978 |         10 |           10 |                    10 |
@@ -218,15 +218,15 @@ The verifier has only the scalar encoding. The code for all the encodings, and t
 | Box3.translate       | 11,067,120 | 11,704,951 |    9,193,544 |            12,777,808 |
 | Vector3.crossVectors | 12,027,474 | 12,384,035 | inconclusive |          inconclusive |
 
-The same comparison on all contract methods of 18 files in `src/math`, with one process per file. The current path verifies all of them. The prototype supports 217 of the 346 methods, and the totals are for those 217.
+The same comparison on all contract methods of 18 files in `src/math`, with one process per file. The rewriter verifies all of them. The prototype supports 217 of the 346 methods, and the totals are for those 217.
 
-|                                     |    Current |    Scalars |    Selects |     Arrays |
+|                                     |   Rewriter |    Scalars |    Selects |     Arrays |
 | ----------------------------------- | ---------: | ---------: | ---------: | ---------: |
 | Verified                            |        217 |        217 |        217 |        216 |
 | Resources                           | 17,852,078 | 14,189,237 | 15,308,211 | 79,873,271 |
 | Resources without the 7 most costly |    736,555 |    112,025 |    340,507 | 64,728,692 |
 
-**Scalars cost no more than today in nearly every method.** On small methods most of the gain is one query. The current path asks whether its alias constraints can be satisfied, and the prototype has no such constraints. The goals themselves cost 2 units on both paths. On methods with costly goals the gain is small, because the solver does the same floating-point work.
+**Scalars cost no more than the rewriter in nearly every method.** On small methods most of the gain is one query. The rewriter asks whether its alias constraints can be satisfied, and the prototype has no such constraints. The goals themselves cost 2 units on both paths. On methods with costly goals the gain is small, because the solver does the same floating-point work.
 
 **Arrays are much worse when two writes can alias.** With scalars, the engine resolves a read before Z3 sees it. If the references are known to differ, the two sides of `Object.is` become the same term and the goal is trivial. With arrays, Z3 gets two different terms over a chain of stores and starts to convert the floating-point arithmetic to bits before it settles the aliases. `Selects` shows that this is the cause: with the same arrays at entry and the engine resolving the writes, the cost is close to scalars. Methods that write through one object are not affected.
 
@@ -238,25 +238,20 @@ The same comparison on all contract methods of 18 files in `src/math`, with one 
 
 **The pruning of distinct references is necessary.** Without it for `if (this.end !== this.start)`, `Line3.applyMatrix4` runs out of memory with scalars too.
 
-**What this does not show.** The 129 unsupported methods include those with scratch objects, trigonometry and conditional calls. Their cost is unknown. The files outside `src/math` were not measured, and neither were fresh objects or methods with many nullable references. #425 should repeat the comparison for each feature it adds.
+**What this does not show.** The 129 unsupported methods include those with scratch objects, trigonometry and conditional calls. Their cost is unknown. The files outside `src/math` were not measured, and neither were fresh objects or methods with many nullable references.
 
-## Migration
+## Conditions with their own lowering
 
-1. **This design**, with the decisions below.
-2. **[#423](https://github.com/bhouston/rattlescript/issues/423), bitwise.** The engine has the 32-bit operators, and direct lowering checks methods that use masks, also in a class with invariants.
-3. **[#424](https://github.com/bhouston/rattlescript/issues/424), data layouts.** `uintRange` is a condition that `lower-calls.ts` lowers, and as a precondition it makes a parameter an integer. `someAtLeast` and `noNaN` lower to quantifiers over the indices. `firstMinimum` and `firstMaximum` lower to a fold, for which the engine keeps the sequence of intermediate values. `writableRanges` and `boundedSequence` declare [arrays of records](#unsupported). The clauses about a Float64Array declare [views](#elements-of-a-float64array).
-4. **[#425](https://github.com/bhouston/rattlescript/issues/425), `mutation.ts`.** In order: fresh objects, scratch objects, permissions, strings and nullable parameters.
-
-While both paths exist, `lowerMethod` either lowers a method completely or throws `Unsupported`, and only then does a rewriter get the method. `pnpm check:three` compares the verdicts on the Three.js files with a baseline.
+`uintRange` is a condition that `lower-calls.ts` lowers, and as a precondition it makes a parameter an integer. `someAtLeast` and `noNaN` lower to quantifiers over the indices. `firstMinimum` and `firstMaximum` lower to a fold, for which the engine keeps the sequence of intermediate values. `writableRanges` and `boundedSequence` declare [arrays of records](#unsupported). The clauses about a Float64Array declare [views](#elements-of-a-float64array).
 
 ## Decisions
 
 | Subject                                | Decision                                                                                                                               |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Encoding of fields                     | **Scalars**, not SMT arrays. Arrays verify less and cost more, see [the measurements](#measurements)                                   |
-| References of unrelated classes        | **May alias**, as in the current path. Assuming otherwise needs a closed class hierarchy                                               |
-| One field name with two declared types | **Rejected** at first. If real code needs it, use the weaker type and assume the stronger one per read                                 |
-| Calls                                  | **Expand bodies**, as in the current path. Contracts need a new clause for what a method leaves alone                                  |
+| References of unrelated classes        | **May alias**. Assuming otherwise needs a closed class hierarchy                                                                       |
+| One field name with two declared types | **Rejected**. If real code needs it, use the weaker type and assume the stronger one per read                                          |
+| Calls                                  | **Expand bodies**. Contracts need a new clause for what a method leaves alone                                                          |
 | Where methods are lowered              | **`lowerBody`**, with the forms that use objects in `method-lowering.ts`                                                               |
 | False aliases in counterexamples       | **Print only the true ones.** It changes output, so it is a separate change after the migration, and the current text stays until then |
 | `@snapshot` and `old`                  | **Keep both.** Snapshots also avoid evaluating a long expression once per clause                                                       |
