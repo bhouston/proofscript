@@ -254,6 +254,17 @@ export function read({ opt = 0n }: { readonly opt?: bigint }): bigint { return o
       expect((await check(patch + f + good)).verified, patch).toEqual(['same']);
   });
 
+  test('a field that a record can leave out', async () => {
+    const f = `/** @ensures result === o.opt || result === 0n */
+export function read(o: { readonly opt?: bigint }): bigint { return o.opt ?? 0n; }\n`;
+    expect((await check('const o = {};\n' + f)).verified).toEqual(['read']);
+    for (const patch of [
+      "const q = Object.assign(Object.prototype, { opt: 'x' });\n",
+      "const p: any = Object.getPrototypeOf({}); const q = (p.opt = 'x');\n",
+    ])
+      expect((await check(patch + f + good)).verified, patch).toEqual(['same']);
+  });
+
   test('a class of another file', async () => {
     const cls = `export class C {
   v = 1;

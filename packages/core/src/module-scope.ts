@@ -13,6 +13,7 @@ import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { isNative, proofOnly } from './syntax.js';
 import { fail } from './unsupported.js';
+import { varProblem } from './var-scope.js';
 
 // Top-level constants and parameter defaults. Every operand is a literal,
 // an earlier constant or a global Math or Number member, so evaluation is
@@ -44,18 +45,26 @@ const initialize =
   'Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter';
 
 /** Why a function cannot use a name from the top level of a file that is no checked function or constant. */
-export function moduleValue(name: string, declaration: ts.Declaration | undefined, imported: boolean) {
+export function moduleValue(
+  name: string,
+  declaration: ts.Declaration | undefined,
+  imported: boolean,
+  checker: ts.TypeChecker,
+) {
   const [a, value] = imported ? ['an imported', 'Import'] : ['a module', name];
   if (declaration && ts.isEnumDeclaration(declaration))
     return `${name} is an enum, whose values are unknown here. Declare a constant for each value, or a union of the values as a type`;
   if (!declaration || (!ts.isVariableDeclaration(declaration) && !ts.isBindingElement(declaration)))
     return `${value} must ${imported ? 'resolve to' : 'be'} a supplied function declaration or constant`;
   const statement = ts.findAncestor(declaration, ts.isVariableStatement);
+  const kind = ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped;
+  const problem = !kind && ts.isVariableDeclaration(declaration) && varProblem(declaration, checker);
+  if (problem) return problem;
   const lost = statement && javascriptFile.test(declaration.getSourceFile().fileName) && lostStatementType(statement);
   if (lost) return lost;
   const type = ts.isVariableDeclaration(declaration) && (declaration.type ?? ts.getJSDocType(declaration));
   const typed = type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind);
-  return (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+  return !kind || kind === ts.NodeFlags.Const
     ? `${name} is ${a} constant whose value is unknown here. ${initialize}` +
         (typed ? '. Its type can only be number, bigint, boolean or string, or left out' : '')
     : `${name} is ${a} variable that can change. Declare it with const, or pass its value as a parameter`;
@@ -241,8 +250,9 @@ export function constant(
     if (kind === ts.NodeFlags.Let) {
       if (!ts.isIdentifier(d.name) || (d.initializer && !known))
         unknown(d, 'Top-level let bindings need an initializer without effects or exceptions');
-    } else if (kind !== ts.NodeFlags.Const || node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword))
+    } else if (kind > ts.NodeFlags.Const || node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword))
       unknown(d, 'Only top-level const declarations are supported');
+    else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
     else if (!ts.isIdentifier(d.name) || !known || (type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind)))
       unknown(

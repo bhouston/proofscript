@@ -75,17 +75,17 @@ We put the upstream body of `at` back under the fork's contract and ran the chec
 
 ```console
 $ pnpm rts check --isolated --float64 build/three/math/Line3.js
-build/three/math/Line3.js:160:5  Postcondition failed
+build/three/math/Line3.js:160:14  Postcondition failed
   160 | 	 * @ensures Object.is( target.x, t === 0 ? old( this.start.x ) : …
-      | 	   ^
-  Counterexample  t = 1, target.x = 1, target.y = 1, target.z = 1, this.end.x = 1, this.end.y = 1, this.end.z = 1, this.start.x = 1, this.start.y = 1, this.start.z = 1, alias.target.this.end = false, alias.target.this.start = true, alias.this.end.this.start = false
+      | 	            ^
+  Counterexample  t = 1, this.end.x = 1, this.start.x = 1, this.end.y = 1, this.start.y = 1, this.end.z = 1, this.start.z = 1, alias.target.this.start = true
 ```
 
 The useful part is `alias.target.this.start = true`: the target is the start. The line runs from (1, 1, 1) to (1, 1, 1), so every point on it is (1, 1, 1). On unmodified upstream, `line.at( 1, line.start )` returns (0, 0, 0).
 
-With the coordinates fixed to the first example by extra `@requires` lines, the solver makes the same choice: `t = 0.5`, start 1, end 5, `alias.this.start.target = true`.
+With the coordinates fixed to the first example by extra `@requires` lines, the solver makes the same choice: `t = 0.5`, start 1, end 5, `alias.target.this.start = true`.
 
-`Ray.at` was harder. With no restriction on the inputs, most of our runs ended as `Inconclusive solver result`, which is neither a proof nor a bug. A few found a counterexample, with extremely large or small numbers. With the origin, direction and distance fixed to the example above, the solver found the sharing: `alias.this.direction.target = true`.
+`Ray.at` is harder. With no restriction on the inputs, the check ends as `Inconclusive solver result`, which is neither a proof nor a bug. With the origin, direction and distance fixed to the example above, the solver found the sharing: `alias.target.this.direction = true`.
 
 ## The fix
 
@@ -131,11 +131,11 @@ line.set(line.end, line.start);
 console.log(line.start.x, line.end.x); // 5 5
 ```
 
-The expected result is `5 1`. Upstream copies the new start first, which overwrites the vector it is about to read as the new end. With the upstream body under the fork's contract, the solver reports `alias.this.start.end = true`: the incoming end is the current start. The fork saves the incoming end before writing, and that version verifies.
+The expected result is `5 1`. Upstream copies the new start first, which overwrites the vector it is about to read as the new end. With the upstream body under the fork's contract, the solver reports `alias.end.this.start = true`: the incoming end is the current start. The fork saves the incoming end before writing, and that version verifies.
 
 ## How much of Three.js was checked
 
-RattleScript verifies **515 of 3,909 eligible declarations (13.2%)** on the fork. Of these, 369 are among the 556 functions and methods in `src/math` (66.4%). Outside math, it verifies 113 of 3,241 functions and methods. It also verifies 33 of 383 accessors. Constructors and static members are not counted.
+RattleScript verifies **515 of 3,909 eligible declarations (13.2%)** on the fork. Of these, 369 are among the 541 functions and methods in `src/math` (68.2%). Outside math, it verifies 113 of 3,178 functions and methods. It also verifies 33 of 190 accessors. Constructors and static members are not counted.
 
 Read those figures with these limits in mind:
 
@@ -163,6 +163,6 @@ pnpm build
 pnpm rts check --isolated --float64 submodules/three.js/src/math/Line3.js
 ```
 
-To see the failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` in `build/three/math/Line3.js` with the upstream body above, and check that file with the same flags.
+To see the failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` in `build/three/math/Line3.js` with the upstream body above, delete the contract of `closestPointToPoint` in that file, and check it with the same flags. That method calls `at`. With its contract in place, the solver crashes and `rts` prints `Aborted` instead of a report.
 
 `pnpm check:three` checks the whole fork and takes much longer. The [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) lists every finding, including the ones that need extreme inputs.

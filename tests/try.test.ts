@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -821,4 +821,136 @@ export class Box {
   expect(wrong.messages).toContain(leak);
   const right = await check(classes(`this.a = n; if (!(n > 0)) throw new RangeError('n');`), {}, 'js');
   expect(right).toMatchObject({ verified: expect.arrayContaining(['Box.fill']), messages: [] });
+});
+
+// Values that can be null or undefined keep that on every way out of a try.
+test.each<[name: string, body: string, holds: string, fails: string]>([
+  [
+    'a call on the right of ?? can throw',
+    `const m: int | null = n > 2 ? n : null; let r: int = 0; try { const y = m ?? guard(n); r = y; } catch { r = -1; } return r;`,
+    'r === -1 || r === n || n <= 0',
+    'r === n',
+  ],
+  [
+    'the catch sees each value from before a call',
+    `let x: Value = undefined; try { mustBePositive(n); x = null; mustBePositive(n - 1); x = n; } catch { return x; } return x;`,
+    'r === undefined || r === null || r === n',
+    'r !== null',
+  ],
+  [
+    'the join after a catch keeps undefined',
+    `let x: Value = null; try { x = guard(n); } catch { x = undefined; } return x;`,
+    'r === undefined || r === n',
+    'r !== undefined',
+  ],
+  [
+    'finally reads and changes the value',
+    `let x: Value = undefined; try { x = guard(n); x = null; x = guard(n - 1); } catch { } finally { if (x === null) x = -9; } return x;`,
+    'r === undefined || r === -9 || r === n || r === n - 1',
+    'r === undefined || r === n - 1',
+  ],
+  [
+    'a return keeps its value where finally assigns',
+    `let x: Value = null; try { return x; } finally { x = undefined; }`,
+    'r === null',
+    'r === undefined',
+  ],
+  [
+    'an assignment after a check of null',
+    `let x: Value = n; if (x !== null) { try { x = null; mustBePositive(n); x = guard(n); } catch { return x; } } return x;`,
+    'r === null || r === n',
+    'r !== null',
+  ],
+  [
+    'a guard that throws for null',
+    `const x: int | null = n > 0 ? n : null; try { present(x); } catch { return x; } return x === null ? -5 : x;`,
+    'r === null || r === n',
+    'r === n',
+  ],
+  [
+    'a continue leaves through finally',
+    `let x: Value = undefined; for (let i = 0; i < 3; i++) { invariant(0 <= i && i <= 3 && (i === 0 || x === null)); try { if (i === 1) continue; x = i; } finally { x = null; } } return x;`,
+    'r === null',
+    'r === 2',
+  ],
+  [
+    'the update after a continue throws outside the inner try',
+    `let x: int | null = null;
+     try { for (let i = 0; i < 9; i = upTo5(i)) { invariant(0 <= i && i <= 9 && (x === null || x === 7)); try { if (i > 3) { x = null; continue; } x = 7; continue; } catch { x = 1; } } } catch { return x; }
+     return x;`,
+    'r === null || r === 7',
+    'r === 7',
+  ],
+  [
+    'an element of a local array',
+    `const xs: (int | null)[] = [1]; try { xs[0] = null; mustBePositive(n); xs[0] = 2; } catch { return xs[0]; } return xs[0];`,
+    'r === null || r === 2',
+    'r === 2',
+  ],
+  [
+    'a value of a local Map',
+    `const m = new Map<int, int | null>(); try { m.set(0, null); mustBePositive(n); m.set(0, 2); } catch { return m.get(0); } return m.get(0);`,
+    'r === undefined || r === null || r === 2',
+    'r === undefined || r === 2',
+  ],
+])('null and undefined: %s', async (_name, body, holds, fails) => {
+  const program = (post: string) =>
+    `${helpers} function present(x: int | null): void { ensures(() => x !== null); if (x === null) throw new RangeError('x'); }
+     export function f(n: int): Value { ensures((r: Value) => ${post}); ${body} }`.replaceAll(
+      /\bValue\b/g,
+      'int | null | undefined',
+    );
+  expect((await check(program(holds))).messages).toEqual([]);
+  const wrong = await check(program(fails));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.messages).toEqual(['Postcondition failed']);
+  const results = run(program(holds), ({ f }, n) => [(f as (n: number) => unknown)(n)], 'f') as [unknown][];
+  const test = (post: string) =>
+    results.every(([r], i) => new Function('r', 'n', `return ${post}`)(r, inputs[i]) as boolean);
+  expect(test(holds)).toBe(true);
+  expect(test(fails)).toBe(false);
+});
+
+test('reads of null, find and package fields inside a try', async () => {
+  const folder = join(dir, 'package');
+  mkdirSync(join(folder, 'node_modules/acme'), { recursive: true });
+  writeFileSync(join(folder, 'package.json'), '{"name":"shop","type":"module"}');
+  writeFileSync(
+    join(folder, 'node_modules/acme/package.json'),
+    '{"name":"acme","version":"1.0.0","type":"module","types":"./index.d.ts"}',
+  );
+  writeFileSync(
+    join(folder, 'node_modules/acme/index.d.ts'),
+    'export interface Options { readonly a?: bigint; readonly b: bigint | null }',
+  );
+  const file = join(folder, 'main.ts');
+  const reached = (name: string, param: string, statement: string) => `/** @ensures result === 1n */
+export function ${name}(${param}): bigint { let r = 0n; try { ${statement} r = 1n; } catch { r = 2n; } return r; }\n`;
+  writeFileSync(
+    file,
+    `import type { Options } from 'acme';\n` +
+      reached('own', 'o: { readonly a?: bigint; readonly b: bigint | null }', 'const y = o.a ?? 3n; const z = o.b;') +
+      reached('optional', 'o: Options', 'const y = o.a;') +
+      reached('nullable', 'o: Options', 'if (o.b === null) r = 3n;') +
+      reached('find', 'xs: readonly (bigint | null)[]', 'const y = xs.find((x) => x === null);') +
+      `/** @ensures true */
+export function read(n: bigint | null): bigint {
+  let x: bigint | null = n;
+  if (x !== null) { try { x = null; own({ b: 1n }); x = 4n; } catch { return x! + 1n; } }
+  return 0n;
+}`,
+  );
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['own']);
+  expect(diagnostics.map((d) => d.message)).toEqual([...Array(3).fill('Postcondition failed'), 'x can be null']);
+
+  const calls = await check(`${helpers}
+    export function callback(xs: readonly (int | null)[]): int {
+      try { const y = xs.find((x) => x !== null && guard(x) > 1); return 1; } catch { return 2; }
+    }
+    export function pattern({ a = guard(1) }: { readonly a?: int }): int { try { return a; } catch { return 0; } }`);
+  expect(calls.messages.toSorted()).toEqual([
+    'Array callbacks can only call specification functions in contracts',
+    'Defaults of a destructured parameter must be constant',
+  ]);
 });

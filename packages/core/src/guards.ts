@@ -4,6 +4,7 @@ import ts from 'typescript';
 import {
   children,
   declaredName,
+  elementSort,
   excluded,
   isArray,
   isCollection,
@@ -125,8 +126,10 @@ function sortChecks(path: string, sort: Param['sort'] | Shape, fail: (path: stri
       ...sort.flatMap((field) => {
         const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${JSON.stringify(field.name)})`;
         const value = path + '.' + field.name;
+        // An optional field can be absent, but not inherited.
+        const none = field.optional ? `${JSON.stringify(field.name)} in ${path}` : 'true';
         return [
-          `if (!${cell} || !globalThis.Object.hasOwn(${cell}, "value")) ${fail(value)}`,
+          `if (${cell} ? !globalThis.Object.hasOwn(${cell}, "value") : ${none}) ${fail(value)}`,
           ...sortChecks(value, field.sort, fail),
         ];
       }),
@@ -134,7 +137,7 @@ function sortChecks(path: string, sort: Param['sort'] | Shape, fail: (path: stri
   const base = isArray(sort) || isCollection(sort) ? undefined : sortParts(sort).base;
   if (isGeneric(base) && !excluded(base).length) return [];
   if (!isArray(sort)) return [`if (!(${scalar(path, sort)})) ${fail(path)}`];
-  const check = scalar('__rattlescript_cell.value', sort.slice(0, -2));
+  const check = scalar('__rattlescript_cell.value', elementSort(sort));
   return [
     `if (!globalThis.Array.isArray(${path})) ${fail(path)}`,
     `for (let __rattlescript_i = 0; __rattlescript_i < ${path}.length; __rattlescript_i++) {

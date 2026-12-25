@@ -3,6 +3,7 @@ import ts from 'typescript';
 import { intrinsics, memberKey } from './module-writes.js';
 import { resolveSymbol, type Constants } from './module-scope.js';
 import { location, type Unsupported } from './unsupported.js';
+import { assigned } from './untrusted.js';
 
 // Code that no check reads can replace a built-in object or method, or a method of a checked class. The names that
 // it writes are found by `moduleWrites`. This finds the objects that it writes them to.
@@ -34,8 +35,8 @@ export function builtinUse(
   }
   if (!names) {
     if (ts.isSpreadElement(node) || ts.isForOfStatement(node) || ts.isArrayBindingPattern(node)) return node;
-    // An object without the field has the one of Object.prototype.
-    if (ts.isBindingElement(node) && node.initializer) return node;
+    const field = inheritedField(node, checker);
+    if (field) return field;
   }
   return ts.forEachChild(node, (child) => builtinUse(child, checker, constants, names, statics));
 }
@@ -50,13 +51,18 @@ const ownLength = (d: ts.Declaration) =>
   ts.isInterfaceDeclaration(d.parent) &&
   ['Array', 'ReadonlyArray', 'String'].includes(d.parent.name.text);
 
-/** A field with a default that an object without it may inherit instead. */
-export function inheritedDefault(node: ts.Node, inherited: ReadonlySet<string>): ts.Node | undefined {
-  if (ts.isBindingElement(node) && node.initializer) {
-    const field = node.propertyName ?? node.name;
-    if (inherited.has(field.getText()) || inherited.has('*')) return field;
-  }
-  return inherited.size ? ts.forEachChild(node, (child) => inheritedDefault(child, inherited)) : undefined;
+/** The name of a field that can be absent. An object without the field has the one of Object.prototype. */
+function inheritedField(node: ts.Node, checker: ts.TypeChecker) {
+  if (ts.isBindingElement(node)) return node.initializer && (node.propertyName ?? node.name);
+  if (!ts.isPropertyAccessExpression(node)) return;
+  return (checker.getSymbolAtLocation(node.name)?.flags ?? 0) & ts.SymbolFlags.Optional ? node.name : undefined;
+}
+
+/** A field that can be absent and has one of these names. */
+export function inheritedUse(node: ts.Node, checker: ts.TypeChecker, names: ReadonlySet<string>): ts.Node | undefined {
+  const field = inheritedField(node, checker);
+  if (field && (names.has(field.getText()) || names.has('*'))) return field;
+  return ts.forEachChild(node, (child) => inheritedUse(child, checker, names));
 }
 
 export function mayReplace({ node, message }: Unsupported) {
@@ -70,7 +76,7 @@ export function mayReplace({ node, message }: Unsupported) {
  * file with contracts can have an import that this package adds.
  */
 export function assignments(node: ts.Node, found: (name: ts.Identifier) => void): void {
-  if (ts.isIdentifier(node) && isAssigned(node)) found(node);
+  if (ts.isIdentifier(node) && assigned(node)) found(node);
   if (
     ts.isFunctionDeclaration(node) &&
     node.name &&
@@ -79,36 +85,6 @@ export function assignments(node: ts.Node, found: (name: ts.Identifier) => void)
   )
     found(node.name);
   ts.forEachChild(node, (child) => assignments(child, found));
-}
-
-function isAssigned(node: ts.Node): boolean {
-  let target = node;
-  let { parent } = target;
-  while (
-    ts.isParenthesizedExpression(parent) ||
-    ts.isAssertionExpression(parent) ||
-    ts.isNonNullExpression(parent) ||
-    ts.isSatisfiesExpression(parent) ||
-    // The parts of a pattern.
-    ts.isArrayLiteralExpression(parent) ||
-    ts.isObjectLiteralExpression(parent) ||
-    ts.isPropertyAssignment(parent) ||
-    ts.isShorthandPropertyAssignment(parent) ||
-    ts.isSpreadElement(parent) ||
-    ts.isSpreadAssignment(parent)
-  ) {
-    target = parent;
-    ({ parent } = target);
-  }
-  const { FirstAssignment, LastAssignment, PlusPlusToken, MinusMinusToken } = ts.SyntaxKind;
-  return ts.isBinaryExpression(parent)
-    ? parent.left === target &&
-        parent.operatorToken.kind >= FirstAssignment &&
-        parent.operatorToken.kind <= LastAssignment
-    : ts.isForInStatement(parent) || ts.isForOfStatement(parent)
-      ? parent.initializer === target
-      : (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
-        [PlusPlusToken, MinusMinusToken].includes(parent.operator);
 }
 
 // What leads from an object to the one that all objects of its class share.
@@ -158,7 +134,7 @@ const callbacks = /^(map|filter|every|some|find\w*|flatMap|forEach|then|includes
 const reads = /\bprototype\.(hasOwnProperty|isPrototypeOf|propertyIsEnumerable|toString)\.call$/;
 
 const standard = (d: ts.Declaration) => d.getSourceFile().hasNoDefaultLib;
-const isWritten = (node: ts.Node) => isAssigned(node) || ts.isDeleteExpression(node.parent);
+const isWritten = (node: ts.Node) => assigned(node) || ts.isDeleteExpression(node.parent);
 
 function wrapper(node: ts.Node) {
   return (

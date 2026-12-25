@@ -1,9 +1,10 @@
 import ts from 'typescript';
-import { declared, primitive, refuseNil, type Policy } from './declared-sorts.js';
-import type { Expr, Field, Shape, Sort } from './ir.js';
+import { declared, nilIn, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
+import { isNullable, nullable, sortParts } from './ir.js';
+import type { Expr, Field, Location, Nullable, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
-import { dateHint, fail as unsupported, Unsupported } from './unsupported.js';
+import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
@@ -12,6 +13,32 @@ type Fail = (node: ts.Node, reason: string) => never;
 // for a parameter field and an obligation for a result field.
 function refined(type: string | undefined) {
   return type && numericRefinement(type, '', { file: '', line: 0, column: 0 }, false) ? { refinement: type } : {};
+}
+
+const hasType = (prop: ts.PropertySignature): prop is ts.PropertySignature & { type: ts.TypeNode } => !!prop.type;
+
+/**
+ * The type of the value in a field, and the null and undefined that a read can give instead, which `names` names. An
+ * optional field that is absent reads as undefined, like one that holds undefined. A default replaces both.
+ */
+function fieldType(
+  prop: ts.PropertySignature & { type: ts.TypeNode },
+  checker: ts.TypeChecker,
+  fail: Fail,
+  defaulted = false,
+) {
+  const optional = !!prop.questionToken;
+  // Such a read would find the member of the prototype instead.
+  if (optional && !defaulted && prop.name.getText() in Object.prototype)
+    fail(prop, `Every object has a member ${prop.name.getText()}, so this field cannot be optional`);
+  const nil = nilIn(prop.type, checker);
+  if (optional) nil.undefined = true;
+  return {
+    value: nil.null || nil.undefined ? scalarAnnotation(prop.type)! : prop.type,
+    names: [nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' and '),
+    admit: (sort: Sort) => nullable(sort, { ...nil, undefined: nil.undefined && !defaulted }),
+    ...(optional && !defaulted && { optional: true as const }),
+  };
 }
 
 // Inline records have no aliases, index signatures, getters or inherited fields.
@@ -38,10 +65,9 @@ export function recordFields(
         !ts.isIdentifier(prop.name) ||
         prop.name.text === '__proto__' ||
         !prop.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) ||
-        prop.questionToken ||
-        !prop.type
+        !hasType(prop)
       )
-        return fail(prop, 'Expected a required readonly data field');
+        return fail(prop, 'Expected a readonly data field');
       const name = prop.name.text;
       if (tagged && name === 'ok') {
         const literal = ts.isLiteralTypeNode(prop.type) && prop.type.literal.kind;
@@ -51,17 +77,24 @@ export function recordFields(
         tags.add(tag);
         continue;
       }
-      const numericType = numericAnnotationName(prop.type, checker);
+      const { value, admit, optional } = fieldType(prop, checker, fail);
+      const numericType = numericAnnotationName(value, checker);
       const sort =
-        prop.type.kind === ts.SyntaxKind.BigIntKeyword
+        value.kind === ts.SyntaxKind.BigIntKeyword
           ? 'bigint'
-          : prop.type.kind === ts.SyntaxKind.NumberKeyword
+          : value.kind === ts.SyntaxKind.NumberKeyword
             ? numeric
-            : prop.type.kind === ts.SyntaxKind.BooleanKeyword
+            : value.kind === ts.SyntaxKind.BooleanKeyword
               ? 'boolean'
               : (numericSort(numericType) ?? fail(prop, 'Expected a scalar field type'));
       if (fields.some((f) => f.name === name)) fail(prop, 'Duplicate record field');
-      fields.push({ name, sort, ...refined(numericType), ...(tagged && { payload: true }) });
+      fields.push({
+        name,
+        sort: admit(sort),
+        ...refined(numericType),
+        ...(optional && { optional }),
+        ...(tagged && { payload: true }),
+      });
     }
     if (tagged && (tag === undefined || (!tag && arm.members.length !== 1)))
       fail(arm, 'Expected a success record and a bare false ok tag');
@@ -69,6 +102,12 @@ export function recordFields(
   if (!fields.length || (tagged && tags.size !== 2)) fail(type, 'Invalid record result');
   if (tagged) fields.unshift({ name: 'ok', sort: 'boolean' });
   return fields;
+}
+
+/** A field of this sort without a value. */
+function missing(sort: Nullable, loc: Location): Expr {
+  const value = sortParts(sort).undefined ? undefined : null;
+  return { kind: 'convert', target: sort, operand: { kind: 'literal', value, loc }, loc };
 }
 
 export function recordValues(
@@ -96,12 +135,13 @@ export function recordValues(
   const ok = tag?.kind === ts.SyntaxKind.TrueKeyword;
   if (fields.some((f) => f.payload) && !ok && tag?.kind !== ts.SyntaxKind.FalseKeyword)
     fail(node, 'Return an explicit ok tag');
-  return fields.map(({ name, sort, payload }) => {
+  return fields.map(({ name, sort, payload, optional }) => {
     const value = props.get(name);
     if (payload && !ok) {
       if (value) fail(value, 'No payload on failure');
       // Padding for merging paths. A separate obligation guards every read.
       // Zero lies in every refined numeric type.
+      if (isNullable(sort)) return missing(sort, expected(tag!, 'boolean').loc);
       return {
         kind: 'literal',
         loc: expected(tag!, 'boolean').loc,
@@ -109,7 +149,7 @@ export function recordValues(
         floating: sort === 'float64' || sort === 'float32',
       };
     }
-    if (!value) return fail(node, 'Missing field ' + name);
+    if (!value) return optional ? missing(sort as Nullable, location(node)) : fail(node, 'Missing field ' + name);
     return expected(value, sort);
   });
 }
@@ -179,7 +219,7 @@ export function recordShape(
   let problem: Unsupported | undefined;
   for (const member of list)
     try {
-      // A call has to give a package function its optional fields too. See `recordArgument`.
+      // A call has to give a package function its optional fields too. See `packageRecord`.
       shape.push(recordField(member, checker, policy, { open: [...open, list], budget, all }, all));
     } catch (e) {
       // Only a function that uses the field has to know why it is missing. See `missingField`.
@@ -190,13 +230,13 @@ export function recordShape(
   return shape;
 }
 
-/** The field that a member of an object type declares. `optional` admits one that a default replaces. */
+/** The field that a member of an object type declares. A constant default replaces undefined in a `defaulted` one. */
 function recordField(
   prop: ts.TypeElement,
   checker: ts.TypeChecker,
   policy: Policy,
   reading?: Reading,
-  optional = false,
+  defaulted = false,
 ): Shape[number] {
   if (reading && --reading.budget.left < 0)
     unsupported(
@@ -208,26 +248,27 @@ function recordField(
   if (!ts.isPropertySignature(prop)) unsupported(prop, 'Expected a data field, not a method or signature');
   if (!ts.isIdentifier(prop.name) || prop.name.text === '__proto__')
     unsupported(prop, 'Expected a plain field name other than __proto__');
-  if (!prop.type) unsupported(prop, 'Expected a field with a type');
-  if (prop.questionToken && !optional)
-    unsupported(
-      prop,
-      'Optional record fields are unsupported. Destructure the parameter and give the field a constant default, as in { x = 0 }',
-    );
-  refuseNil(prop.type, checker, 'Record fields');
-  const numericType = numericAnnotationName(prop.type, checker);
-  const sort = numericSort(numericType) ?? recordShape(prop.type, checker, policy, reading);
-  if (sort) return { name: prop.name.text, sort, ...refined(numericType) };
+  if (!hasType(prop)) return unsupported(prop, 'Expected a field with a type');
+  const { value, names, admit, optional } = fieldType(prop, checker, unsupported, defaulted);
+  const mark = optional && { optional };
+  const name = prop.name.text;
+  const numericType = numericAnnotationName(value, checker);
+  const sort = numericSort(numericType);
+  if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
+  const nested = recordShape(value, checker, policy, reading);
+  if (nested && names)
+    unsupported(prop, 'A nested record cannot be optional, null or undefined. Only a field with a scalar can');
+  if (nested) return { name, sort: nested };
   let base: Sort;
   try {
-    base = primitive(checker.getTypeFromTypeNode(prop.type), prop.type);
+    base = primitive(checker.getNonNullableType(checker.getTypeFromTypeNode(prop.type)), prop.type, names);
   } catch {
     return unsupported(
       prop.type,
       'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record',
     );
   }
-  return { name: prop.name.text, sort: declared(base, prop.type, checker, policy) };
+  return { name, sort: admit(declared(base, value, checker, policy)), ...mark };
 }
 
 /** Say at a use why a declared field is not in the shape of its record. */
@@ -259,6 +300,7 @@ export function readableField(prop: ts.PropertySignature, checker: ts.TypeChecke
 /**
  * The fields of an object that a package function takes. Its body is not checked, so it can read every field
  * and rely on the range of each, and only `readonly` says that it writes to none.
+ * A call must give each field a value that is not undefined, because a declaration does not show the defaults.
  */
 export function packageRecord(
   param: ts.ParameterDeclaration,
