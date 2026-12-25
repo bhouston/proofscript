@@ -68,6 +68,8 @@ With the write before the `throw`, the check fails with `The class invariant of 
 Use `rts check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
 
 ```js
+/** @typedef {{ x: number }} Point */
+
 class Box {
   /**
    * @param {Point} point
@@ -81,7 +83,7 @@ class Box {
 }
 ```
 
-RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript checks the classes it can find, as described in [getters and replaced methods](#getters-setters-and-replaced-methods). A type it cannot find, such as `Point` above, is assumed to hold plain numeric fields. So is an object field that neither the class nor the rest of the module declares or stores. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
+RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript checks the classes it can find, as described in [getters and replaced methods](#getters-setters-and-replaced-methods). A method that reads or writes a field through a class name that it cannot find is rejected, since the field could be a getter. Import the class with `import`, or with `/** @import { Point } from './Point.js' */` if only comments use it, or list the fields in a `@typedef` as above. A property that TypeScript's browser declarations give a type, such as `refDistance` of a `PannerNode`, needs no import and is assumed to be a plain numeric field. So is every field of a `@typedef`, of an `Object` or of a built-in type, and an object field that neither the class nor the rest of the module declares or stores. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
 
 A mutating method can use local constants, write direct numeric fields of `this` with `=`, `+=`, `-=`, `*=` or `/=`, and return an object such as `this` or an output parameter. In a postcondition, `old(p.x)` means the value on entry. Use `Object.is` to check signed zero and NaN exactly.
 
@@ -198,7 +200,7 @@ class Pair {
 
 ## Follow calls between methods
 
-An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, RattleScript resolves the receiver from its JSDoc type, including local classes and named imports from relative `.js` files. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
+An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, RattleScript resolves the receiver from its JSDoc type, including local classes and imports from relative `.js` files, also with `@import`. A re-exported class is not found. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
 
 ```js
 class Span {

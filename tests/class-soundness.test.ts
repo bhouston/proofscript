@@ -92,6 +92,31 @@ const foreign = (value: string, type = 'One', name = 'One') =>
   `Expected ${type}, but ${value} is not or does not hold an instance of ${name}. Use an instance of ${name} or of a subclass`;
 
 /** Only a constructor in `verified` keeps its claim. */
+// A class in another file, named only in a comment.
+const one = `export class One {
+  constructor() {
+    /** @type {number} */
+    this.w = 1;
+  }
+  get v() { return Math.random(); }
+}`;
+const named = (type: string, read: string, { before = '', result = read } = {}) => `${before}
+export class H {
+  constructor(input) {
+    /** @type {${type}} */
+    this.one = input;
+  }
+  /** @param {${type}} p
+   * @returns {number}
+   * @ensures Object.is(result, ${read}) */
+  read(p) {
+    return ${result};
+  }
+}`;
+const importOne = "/** @import { One } from './o.js' */";
+const cannotResolve = (type: string, key: string) =>
+  `Cannot resolve ${type}, so ${key} may be an accessor. Import the class with \`import\` or \`@import\`, or list the fields in a \`@typedef\``;
+
 const falseClaims: (Case & { message: string; verified?: string[] })[] = [
   ...[true, false].map((isolated) => ({
     name: 'this.constructor in a class with a derived class' + (isolated ? ', isolated' : ''),
@@ -2710,7 +2735,7 @@ export class C {
   }
 }`,
     },
-    message: 'Cannot resolve I, so c may be an accessor',
+    message: 'Getter I.c is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'class union',
@@ -4120,6 +4145,34 @@ export class Q {
 }`,
     message: 'Q.a may be replaced: m.js writes a property a',
   },
+  ...(
+    [
+      ['field', named('One', 'this.one.v'), cannotResolve('One', 'v')],
+      ['parameter', named('One', 'p.v'), cannotResolve('One', 'v')],
+      ['union', named('One|Two', 'p.v'), cannotResolve('One', 'v')],
+      ['contract only', named('One', 'p.v', { result: '1' }), cannotResolve('One', 'v')],
+      [
+        'getter found by @import',
+        named('One', 'p.v', { before: importOne }),
+        'Getter One.v is not a single return of an expression over fields, so it cannot be expanded',
+      ],
+      ['wrong claim with @import', named('One', 'p.w', { before: importOne, result: '2' }), 'Postcondition failed'],
+      [
+        'type from an import() alias',
+        named('One', 'p.w', { before: "/** @typedef {import('./o.js').One} One */" }),
+        'Cannot resolve One, so w may be an accessor',
+      ],
+      ['browser method', named('GainNode', 'p.connect'), cannotResolve('GainNode', 'connect')],
+      ['project class with the name of a browser type', named('Node', 'p.uuid'), cannotResolve('Node', 'uuid')],
+      ['other member of a typed array', named('TypedArray', 'p.count'), cannotResolve('TypedArray', 'count')],
+    ] as const
+  ).map(([name, source, message]) => ({
+    name: `unresolved name: ${name}`,
+    isolated: true,
+    source,
+    extra: { 'o.js': one },
+    message,
+  })),
 ];
 
 test.each(falseClaims)('does not verify: $name', async (item) => {
@@ -4129,6 +4182,22 @@ test.each(falseClaims)('does not verify: $name', async (item) => {
 });
 
 const trueClaims: (Case & { verified: string[] })[] = [
+  ...(
+    [
+      ['data of a class found by @import', named('One', 'p.w + this.one.w', { before: importOne })],
+      ['renamed @import', named('T', 'p.w', { before: "/** @import { One as T } from './o.js' */" })],
+      ['no read through it', named('One', '1')],
+      ['typedef', named('P', 'p.w', { before: '/** @typedef {{ w: number }} P */' })],
+      ['browser type', named('GainNode', 'this.one.gain.value + p.channelCount')],
+      ['length of a typed array', named('TypedArray', 'p.length')],
+    ] as const
+  ).map(([name, source]) => ({
+    name: `unresolved name: ${name}`,
+    isolated: true,
+    source,
+    extra: { 'o.js': one },
+    verified: ['H.read'],
+  })),
   ...instances.map(([name, source]) => ({
     name: `instance: ${name}`,
     isolated: true,
