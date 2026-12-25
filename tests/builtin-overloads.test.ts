@@ -119,7 +119,7 @@ test('declare global in a source file follows the same rules, also for the other
   const added = augment('interface ReadonlyMap<K, V> { get(key: K): V }') + other;
   // Nothing imports b.ts, but its declarations are global.
   const { verified, messages } = await check('', get + positive, { 'b.ts': added });
-  expect(verified).toEqual(['positive']);
+  expect(verified).toEqual(['other', 'positive']);
   expect(messages.join()).toContain('a.ts:2 g depends on the overload of get');
   const length = await check('', positive, {
     'b.ts': augment('interface Array<T> { length: 3 }') + other,

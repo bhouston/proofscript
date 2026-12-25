@@ -199,8 +199,10 @@ export function isolate(
   }
 }
 
+export const commonJsUnsupported = 'CommonJS require and module.exports are unsupported';
+
 // A .cjs file states its exports and imports in code that the projection leaves out.
-function commonJs(node: ts.Node): ts.Node | undefined {
+export function commonJs(node: ts.Node): ts.Node | undefined {
   if (
     ts.isIdentifier(node) &&
     ['require', 'module', 'exports'].includes(node.text) &&
@@ -230,7 +232,7 @@ function project(
   }
   // The ordinary checker reports these in a class-only pass.
   const form = !classesOnly && source.fileName.endsWith('.cjs') && commonJs(source);
-  if (form) return error(form.getStart(), 'CommonJS require and module.exports are unsupported');
+  if (form) return error(form.getStart(), commonJsUnsupported);
   for (const statement of source.statements)
     for (const node of ts.isClassDeclaration(statement) ? statement.members : classesOnly ? [] : [statement]) {
       const jsx = ts.getJSDocTags(node).some((tag) => unbound.has(tag.getStart())) && findJsx(node);

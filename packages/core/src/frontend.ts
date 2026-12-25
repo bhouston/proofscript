@@ -14,7 +14,7 @@ import {
 } from './records.js';
 import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { standardCalls } from './isolated.js';
+import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
 import { moduleWrites, usesEval } from './module-writes.js';
 import { common, opaque, parameterName as typeParameterName, scalar, numeric, type Typed } from './scalar.js';
@@ -881,8 +881,16 @@ export function lower(
   const components: ts.Node[] = [];
   const sources = Array.isArray(source) ? source : [source];
   // This directive marks the default library, which is how globals are recognized.
-  for (const file of sources)
+  for (const file of sources) {
     if (file.hasNoDefaultLib) attempt(() => fail(file, 'The no-default-lib reference is unsupported'));
+    // Its exports can differ from its declarations, and TypeScript finds only some of the files that it loads.
+    const { commonJsModuleIndicator } = file as { commonJsModuleIndicator?: ts.Node };
+    const form =
+      (/\.c[jt]s$/.test(file.fileName) && commonJs(file)) ||
+      commonJsModuleIndicator ||
+      file.statements.find((s) => ts.isImportEqualsDeclaration(s) || (ts.isExportAssignment(s) && s.isExportEquals));
+    if (form) attempt(() => fail(form, commonJsUnsupported));
+  }
   // Constants first, so a default can name one declared later in the file.
   // Any other value is an error only where a function uses it. In a .rts file every declaration has to be supported.
   const constants: Constants = new Set();
@@ -1418,8 +1426,10 @@ export function lower(
       }
     });
   }
-  if (sources[0] && !signatures.size && !diagnostics.length && !classes && !statementsOnly)
-    diagnostics.push({ ...location(sources[0]), message: 'No functions to verify' });
+  // A file that others import types from has done its part.
+  const [first] = sources;
+  if (first && !types.includes(first) && !signatures.size && !diagnostics.length && !classes && !statementsOnly)
+    diagnostics.push({ ...location(first), message: 'No functions to verify' });
   return {
     signatures,
     functions: fatal ? [] : [...signatures.values()].map((s) => s.fn).filter((fn) => !unsupported.has(fn.name)),

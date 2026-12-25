@@ -267,6 +267,20 @@ export function read({ opt = 0n }: { readonly opt?: bigint }): bigint { return o
     }
   });
 
+  test('CommonJS can export another value', async () => {
+    const js = '/** @returns {bigint} @ensures result === 1n */\nexport function f() { return 1n; }\n';
+    const message = 'CommonJS require and module.exports are unsupported';
+    for (const [name, code] of [
+      ['a.js', js.replace('export ', '') + 'module.exports = { f: () => 2n };'],
+      ['a.cts', good + "const q = require('./b.cjs');"],
+      ['a.cts', good + "import q = require('./b.cjs');"],
+    ]) {
+      const { verified, messages } = await check({ [name!]: code! });
+      expect(verified, code).toEqual([]);
+      expect(messages.join(), code).toMatch(new RegExp(message + '|TS'));
+    }
+  });
+
   test('eval can replace any function', async () => {
     const { verified, messages } = await check(`const q = eval('1');\n${good}`);
     expect(verified).toEqual([]);
@@ -309,6 +323,17 @@ describe('a file that only types are imported from', () => {
     const { messages } = await check({ 'a.ts': use(statement), 'b.ts': lib }, options);
     expect(messages).toContain('Postcondition failed');
     expect(messages.join()).toContain('ExpressionStatement');
+  });
+
+  test('can be an input of its own', async () => {
+    const files = save({
+      'a.ts': use("import type { K } from './b.js';"),
+      'b.ts': 'export interface K { readonly v: bigint }',
+    });
+    expect(await verify(files)).toMatchObject({ verified: ['f', 'abs'], diagnostics: [] });
+    expect((await verify(files.slice(1))).diagnostics).toMatchObject([{ message: 'No functions to verify' }]);
+    const loaded = save({ 'a.ts': use("import type { K } from './b.js';"), 'b.ts': lib });
+    expect((await verify(loaded)).diagnostics.map((d) => d.message)).toContain('Postcondition failed');
   });
 
   test('gives no contract to a caller', async () => {
