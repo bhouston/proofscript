@@ -200,11 +200,17 @@ export function generate(seed: number): Program {
     const extra = chance(unsafe) ? pick([` + 1`, ` + ${i}`]) : '';
     return `${xs}.reduce((${acc}, ${x}, ${i}) => { invariant(${acc} === 2 * ${i}${extra});\nreturn ${acc} + 2; }, 0)`;
   }
+  /** A condition: a boolean, or a variable of another type. TypeScript rejects a literal that is always true. */
+  const test = (depth = 2) =>
+    (chance(0.3) && variable(pick(nullable ? (['int', 'num', 'big', 'str', 'nil'] as const) : scalars))) ||
+    expr('bool', depth);
   function expr(kind: Kind, depth = 2): string {
     const v = variable(kind);
     if (v && (depth <= 0 || chance(0.45))) return v;
     const sub = (k: Kind) => expr(k, depth - 1);
-    if (depth > 0 && chance(0.1)) return `(${sub('bool')} ? ${sub(kind)} : ${sub(kind)})`;
+    if (depth > 0 && chance(0.1)) return `(${test(depth - 1)} ? ${sub(kind)} : ${sub(kind)})`;
+    // `&&` and `||` give one of the operands.
+    if (v && depth > 0 && chance(0.15)) return `(${v} ${pick(['&&', '||'])} ${sub(kind)})`;
     if (generic && depth > 0 && chance(0.25)) return `pass(${sub(kind)}, ${sub(kind)})`;
     switch (kind) {
       case 'int': {
@@ -226,7 +232,7 @@ export function generate(seed: number): Program {
           const sets = find('set');
           const records = find('rec');
           const nils = find('nils');
-          if (nullable) options.push(() => `(${maybe(depth - 1)} ?? ${sub('int')})`);
+          if (nullable) options.push(() => `(${maybe(depth - 1)} ${pick(['??', '||'])} ${sub('int')})`);
           if (nils.length) {
             const xs = pick(nils).name;
             options.push(
@@ -318,7 +324,8 @@ export function generate(seed: number): Program {
           () => pair('str', depth - 1, ['===', '!==']),
           () => pair('big', depth - 1, ['<', '>=', '===']),
           () => `(${sub('bool')} ${pick(['&&', '||'])} ${sub('bool')})`,
-          () => `!${sub('bool')}`,
+          () => `!${test(depth - 1)}`,
+          () => `!(${test(depth - 1)} ${pick(['&&', '||'])} ${test(depth - 1)})`,
           () => `${sub('str')}.${pick(['startsWith', 'includes', 'endsWith'])}(${sub('str')})`,
         ];
         const nils = find('nils');
@@ -658,10 +665,10 @@ export function generate(seed: number): Program {
     }
     if (roll < 0.65) return mutate();
     if (scopes.length > 3) return mutate();
-    if (roll < 0.8) return `if (${expr('bool')}) ${block([])}${chance(0.4) ? ` else ${block([])}` : ''}`;
+    if (roll < 0.8) return `if (${test()}) ${block([])}${chance(0.4) ? ` else ${block([])}` : ''}`;
     if (roll < 0.86) return block([]);
     if (roll < 0.93) return loop();
-    return `if (${expr('bool')}) return ${finish()};`;
+    return `if (${test()}) return ${finish()};`;
   }
   /** Declares a local that can hold null and undefined, or an array of them. */
   function absent(): string {

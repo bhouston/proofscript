@@ -46,10 +46,14 @@ function callbackBody(
   body: ts.ConciseBody,
   scope: Scope,
   mode: Mode,
+  /** Whether only the truth of the result matters. */
+  tests = false,
   callbackStatements?: readonly ts.Statement[],
 ): Typed {
   const { checker, projected, policy } = lowering;
-  if (!ts.isBlock(body)) return lowering.expression(body, scope, mode);
+  const result = (node: ts.Expression, inner: Mode): Typed =>
+    tests ? { sort: 'boolean', expr: lowering.condition(node, scope, inner) } : lowering.expression(node, scope, inner);
+  if (!ts.isBlock(body)) return result(body, mode);
   // Branch lowering duplicates continuations, so bound the expression tree.
   let complexity = 0;
   function count(node: ts.Node) {
@@ -71,10 +75,10 @@ function callbackBody(
     const [first, ...rest] = items;
     if (!first) return fail(body, 'Array callback must return a value on every path');
     const inner: Mode = { ...mode, callbackLocals: locals, callbackDeclared };
-    if (ts.isReturnStatement(first) && first.expression) return lowering.expression(first.expression, scope, inner);
+    if (ts.isReturnStatement(first) && first.expression) return result(first.expression, inner);
     if (ts.isBlock(first)) return lowerCallback([...first.statements, ...rest], locals);
     if (ts.isIfStatement(first)) {
-      const test = lowering.expected(first.expression, scope, inner, 'boolean');
+      const test = lowering.condition(first.expression, scope, inner);
       const yes = lowerCallback([first.thenStatement, ...rest], locals);
       const no = lowerCallback(first.elseStatement ? [first.elseStatement, ...rest] : rest, locals);
       const sort = yes.sort === no.sort ? yes.sort : numeric(yes.sort) && numeric(no.sort) ? 'float64' : undefined;
@@ -157,7 +161,10 @@ function visited(
     fail(item!, 'Only simple required parameters are supported');
   const name = pattern ? item!.name : parameterName(item!);
   const element = records ? lowering.freshCallbackBinding() : lowering.introduce(name as ts.Identifier, scope);
-  const position = index ? lowering.introduce(parameterName(index), scope) : records && lowering.freshCallbackBinding();
+  // The position of an object is read wherever its fields are, also where an inner name hides the one in the source.
+  const unique = records && lowering.freshCallbackBinding();
+  const named = index && lowering.introduce(parameterName(index), scope, false, unique);
+  const position = unique ?? named;
   if (position) scope.set(position, 'number');
   const enter = () => {
     const inner = new Map(scope);
@@ -225,7 +232,7 @@ export function iterate(
   const inner = new Map(scope);
   const { element, position, enter } = visited(lowering, arrow.parameters, inner, sort, records);
   const wanted = method === 'map' ? target : 'boolean';
-  let value = callbackBody(lowering, body, enter(), { ...mode, quantified: true, inCallback: true });
+  let value = callbackBody(lowering, body, enter(), { ...mode, quantified: true, inCallback: true }, method !== 'map');
   if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
   const result = method === 'map' ? newArrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
   const expr: Expr = {
@@ -346,7 +353,7 @@ export function reduce(
     }
     statements = arrow.body.statements.slice(count);
   }
-  let next = convert(callbackBody(lowering, arrow.body, enter(), callback, statements), init.sort, arrow.body);
+  let next = convert(callbackBody(lowering, arrow.body, enter(), callback, false, statements), init.sort, arrow.body);
   if (next.kind === 'convert' && next.target === 'number' && ts.isNumericLiteral(initial))
     next = {
       ...next,
@@ -496,7 +503,13 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const sort =
     (annotation && arraySort(annotation, checker, policy, 'local')) ??
     (values[0] ? newArrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
-  if (!sort) return fail(d, 'Annotate the element type of a mutable array local, for example number[]');
+  if (!sort)
+    return fail(
+      d,
+      annotation
+        ? 'A local array that changes needs elements of a numeric or bigint type'
+        : 'Annotate the element type of a mutable array local, for example number[]',
+    );
   const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
   scope.set(name, sort);
   mutable.add(name);

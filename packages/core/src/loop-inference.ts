@@ -121,6 +121,7 @@ export function inferLoop(
     bounds: sourceNames(bounds),
     decreases: binary('-', right, left),
     distance: sourceNames(bound + ' - ' + left.name),
+    down: undefined,
     guesses,
     start: !!other,
   };
@@ -156,7 +157,7 @@ function countdown(guard: Extract<Expr, { kind: 'binary' }>, scope: Scope, body:
     index: left.name,
     sort: 'number' as const,
     limit: right,
-    down: true,
+    down: binary('-', first, left),
     invariant: binary('||', binary('<=', minus, left), binary('===', left, first)),
     bounds: `(-1 <= ${name} || ${name} === start)`,
     decreases: left,
@@ -178,8 +179,9 @@ export function guess(
   scope: Scope,
   body: Stmt[],
   fn: Fn,
-  down: boolean,
-  // Tried last, so the limit never drops another guess for one of these.
+  // How far a countdown has gone from its start.
+  down: Expr | undefined,
+  // Tried after the others, so the limit never drops another guess for one of these.
   bounds: Expr[],
 ): Expr[] {
   const { loc } = limit;
@@ -350,28 +352,33 @@ export function guess(
     if (upper !== undefined) add(bin('<=', ref(name), num(upper, 'number')));
   }
   const booleans = [...modified].filter((v) => scope.get(v) === 'boolean');
-  const templates: ((v: string, s: Sort) => Expr | undefined)[] = [
-    (v, s) => bin('<=', num(0, s), ref(v)),
+  type Template = (v: string, s: Sort) => Expr | undefined;
+  const within = (distance: Expr): Template[] => [
     ...[...constants].map((k) => (v: string, s: Sort) => {
       if (s !== sort) return undefined;
-      return bin('<=', ref(v), k === 1 ? i : bin('*', num(k), i));
+      return bin('<=', ref(v), k === 1 ? distance : bin('*', num(k), distance));
     }),
     ...[...constants].map((k) => (v: string, s: Sort) => {
       if (s !== sort) return undefined;
-      return bin('<=', { kind: 'unary', op: '-', operand: k === 1 ? i : bin('*', num(k), i), loc }, ref(v));
+      const operand = k === 1 ? distance : bin('*', num(k), distance);
+      return bin('<=', { kind: 'unary', op: '-', operand, loc }, ref(v));
     }),
-    (v, s) => bin('===', ref(v), num(-1, s)),
   ];
+  const fill = (templates: Template[]) => {
+    for (const template of templates)
+      for (const v of integers) {
+        // Such guesses are rarely true of bits, and expensive to refute.
+        if (words.has(v)) continue;
+        const e = template(v, scope.get(v) as Sort);
+        if (e) add(e);
+      }
+  };
   for (const v of booleans) add(ref(v));
   for (const v of booleans) add({ kind: 'unary', op: '!', operand: ref(v), loc });
-  for (const template of templates)
-    for (const v of integers) {
-      // Such guesses are rarely true of bits, and expensive to refute.
-      if (words.has(v)) continue;
-      const e = template(v, scope.get(v) as Sort);
-      if (e) add(e);
-    }
+  fill([(v, s) => bin('<=', num(0, s), ref(v)), ...within(i), (v, s) => bin('===', ref(v), num(-1, s))]);
   bounds.forEach(add);
+  // After the bounds, which keep the distance of a countdown in range.
+  if (down) fill(within(down));
   return out;
 }
 

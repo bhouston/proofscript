@@ -382,7 +382,7 @@ function predicate(term: AnyTerm, loc: Location): Bool {
   return term.z;
 }
 
-function apart(term: Term): Apart {
+function apart(term: AnyTerm): Apart {
   return (term.sort === 'boolean' && term.apart) || {};
 }
 
@@ -830,6 +830,29 @@ class Execution {
     return bool(op.startsWith('!') ? same.not() : same);
   }
 
+  /** Whether JavaScript takes a value for true in a condition. */
+  private truth(term: AnyTerm, loc: Location, env: Env, path: Bool): Bool {
+    const { null: isNull, undefined: isUndefined, value } = lifted(this.ctx, term);
+    if (!value) return this.ctx.Bool.val(false);
+    let holds: Bool;
+    if (value.sort === 'boolean') holds = value.z;
+    else {
+      const floating = value.sort === 'float64';
+      const zero = value.sort === 'string' ? '' : value.sort === 'bigint' ? 0n : 0;
+      const left: Expr = { kind: 'var', name: '#value', loc };
+      const test: Expr = {
+        kind: 'binary',
+        op: '!==',
+        left,
+        right: { kind: 'literal', value: zero, floating, loc },
+        loc,
+      };
+      holds = predicate(this.expr(test, new Map(env).set('#value', value), path), loc);
+      if (floating) holds = holds.and(fp.classify('isNaN', value).not());
+    }
+    return term.sort === 'nullable' ? isNull.or(isUndefined).not().and(holds) : holds;
+  }
+
   private symbol(sort: Exclude<Term, GenericTerm>['sort'], name: string): Term {
     if (sort === 'object') return { sort, z: reference(this.ctx, name) };
     if (sort === 'boolean') return bool(this.ctx.Bool.const(name));
@@ -1216,7 +1239,7 @@ class Execution {
     const throws = e.kind === 'call' && this.throws.has(e.name);
     if (throws && !this.functions.find((fn) => fn.name === e.name)?.expanded) return true;
     if (this.handler?.guarded) {
-      const arithmetic = e.kind === 'binary' ? !comparisons.has(e.op) : e.kind === 'unary' && e.op !== '!';
+      const arithmetic = e.kind === 'binary' ? !comparisons.has(e.op) : e.kind === 'unary' && !e.op.startsWith('!');
       const small = arithmetic
         ? this.isNumber(e, env)
         : quiet.has(e.kind) ||
@@ -1620,6 +1643,7 @@ class Execution {
         );
       }
       case 'unary': {
+        if (e.op === '!!') return bool(this.truth(this.anyExpr(e.operand, env, path), loc, env, path));
         const v = evaluate(e.operand);
         if (e.op === '!') {
           const { yes, no, exact } = apart(v);
@@ -1641,26 +1665,23 @@ class Execution {
       }
       case 'binary': {
         const a = this.anyExpr(e.left, env, path);
-        if (e.op === '??') {
+        if (e.op === '??' || ((e.op === '&&' || e.op === '||') && a.sort !== 'boolean')) {
           const { null: isNull, undefined: isUndefined, value } = lifted(this.ctx, a);
-          const missing = isNull.or(isUndefined);
-          const other = this.anyExpr(e.right, env, path.and(missing));
+          const holds = e.op === '??' ? isNull.or(isUndefined).not() : this.truth(a, loc, env, path);
+          // Where the right side runs, it is the result.
+          const runs = e.op === '&&' ? holds : holds.not();
+          const scope = new Map(env);
+          const other = this.anyExpr(e.right, scope, path.and(runs));
+          this.join(env, runs, scope, env, {}, loc);
+          if (e.op === '&&') return select(this.ctx, runs, other, a, loc);
           if (!value) return other;
           // The right side has the type of the result, which the left side without null and undefined has too.
           if (value.sort === 'generic' && other.sort === 'generic')
-            return { ...other, z: this.ctx.If(missing, other.z, value.z) };
-          if (other.sort !== 'nullable') return select(this.ctx, missing, other, value, loc);
-          return select<AnyTerm>(this.ctx, missing, other, { ...other, ...lifted(this.ctx, value) }, loc);
-        }
-        if (e.op === '||' && a.sort === 'float64') {
-          const fallback = a.z.isZero().or(fp.classify('isNaN', a));
-          const right = new Map(env);
-          const other = this.expr(e.right, right, path.and(fallback));
-          this.join(env, fallback, right, env, {}, loc);
-          return select(this.ctx, fallback, other, a, loc);
+            return { ...other, z: this.ctx.If(runs, other.z, value.z) };
+          if (other.sort !== 'nullable') return select(this.ctx, runs, other, value, loc);
+          return select<AnyTerm>(this.ctx, runs, other, { ...other, ...lifted(this.ctx, value) }, loc);
         }
         if (e.op === '&&' || e.op === '||') {
-          if (a.sort === 'nullable') throw new Unsupported(loc, 'Expected a boolean');
           const left = predicate(a, loc);
           const side = e.op === '&&' ? 'yes' : 'no';
           const known = apart(a)[side];

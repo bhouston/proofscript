@@ -2,7 +2,7 @@ import { packType } from './jsdoc-numeric.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
-import { scalar, type Typed } from './scalar.js';
+import { convert, scalar, type Typed } from './scalar.js';
 import type { Expr, Location, Sort } from './ir.js';
 import type { Library } from './library.js';
 
@@ -101,7 +101,9 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
         const omitted: Expr = { kind: 'unary', op: '!', operand: given, loc };
         return { sort: 'boolean', expr: node.operatorToken.getText() === '!==' ? given : omitted };
       }
-      const simple = scalar(node, loc, float64, mixed, expression, (_, message) => reject(tag, message));
+      const refuse = (_: ts.Node, message: string) => reject(tag, message);
+      const condition = (test: ts.Expression) => convert(expression(test), 'boolean', test, refuse);
+      const simple = scalar(node, loc, float64, mixed, expression, condition, refuse);
       if (simple) return simple;
       if (ts.isStringLiteral(node)) return { sort: 'string', expr: { kind: 'literal', value: node.text, loc } };
       if (ts.isIdentifier(node)) {

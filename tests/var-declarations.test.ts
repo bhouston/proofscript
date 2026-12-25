@@ -120,7 +120,53 @@ test.each([
     'Expected local with init',
   ],
   ['declared twice', 'var x = 1; var x = 2; return x;', 'The var x is declared again'],
-  ['in two loops', 'for (var x = 0; x < 3; x++) {} for (var x = 0; x < 3; x++) {} return 1;', 'is declared again'],
+  ['declared twice in a list', 'for (var x = 0, x = 1; x < 3; x++) {} return 1;', 'The var x is declared again'],
+  ['declared again inside its loop', 'for (var x = 0; x < 3; x++) { { var x = 5; } } return 1;', 'is declared again'],
+  ['declared again around a loop', 'var x = 4; for (var x = 0; x < 3; x++) {} return x;', 'is declared again'],
+  ['declared again by for...of', 'for (var x = 0; x < 3; x++) {} for (var x of xs) {} return 1;', 'is declared again'],
+  ['declared again without a value', 'for (var x = 0; x < 3; x++) {} { var x; } return 1;', "Variable 'x' must be"],
+  ['declared again with another type', "{ var x = 1; } { var x = 'a'; } return 1;", "Variable 'x' must be"],
+  ['declared again without a block', 'if (xs.length) var x = 1; { var x = 2; } return 1;', 'might not run'],
+  [
+    'after two loops',
+    'for (var x = 0; x < 3; x++) {} for (var x = 0; x < 3; x++) {} return x;',
+    'outside the block that',
+  ],
+  [
+    'between two loops',
+    'for (var x = 0; x < 3; x++) {} var y = x; for (var x = 0; x < 3; x++) {} return y;',
+    'outside',
+  ],
+  [
+    'in the initializer of the second loop',
+    'for (var x = 0; x < 3; x++) {} for (var x = x; x < 5; x++) {} return x;',
+    'x',
+  ],
+  [
+    'before the second declaration',
+    '{ var x = 1; } { var y = x; var x = 2; return y; }',
+    'used before its declaration',
+  ],
+  [
+    'after try, catch and finally',
+    'try { var x = 1; } catch { var x = 2; } finally { var x = 3; } return x;',
+    'outside',
+  ],
+  [
+    'in two loops named like a parameter',
+    'for (var xs = 0; xs < 3; xs++) {} for (var xs = 0; xs < 3; xs++) {} return 1;',
+    "Variable 'xs' must be",
+  ],
+  [
+    'in two loops named like a function',
+    'for (var x = 0; x < 3; x++) {} for (var x = 0; x < 3; x++) {} function x() {} return 1;',
+    "Duplicate identifier 'x'",
+  ],
+  [
+    'in two blocks and a callback',
+    '{ var x = 1; } { var x = 2; if (xs.some((y) => y === x)) return 1; } return 1;',
+    'inner function',
+  ],
   ['named like a parameter', 'var xs = xs; return 1;', 'The var xs is declared again'],
   ['named arguments', 'var arguments = 1; return 1;', "Invalid use of 'arguments'"],
   ['with a nested function', 'var x = 1; function g() { return x; } return 1;', 'Unsupported statement'],
@@ -138,6 +184,154 @@ test.each([
   );
   expect(verified).toEqual([]);
   expect(diagnostics[0]!.message).toContain(message);
+});
+
+const int = (ensures: string, body: string) =>
+  `${contract(ensures, '@param {readonly int[]} xs')}export function f(xs) {\n${body}\n}`;
+const inputs = [[], [0], [1], [0, 1], [1, 0], [2, 2, 1], [2, 2, 2, 2]];
+test.each<[string, string, string, string, string]>([
+  [
+    'the example of issue 569',
+    'result < xs.length',
+    'result < 1',
+    'for (var i = 0; i < xs.length; i++) if (xs[i] === 0) return i;\nfor (var i = 0; i < xs.length; i++) if (xs[i] === 1) return i;\nreturn -1;',
+    'js',
+  ],
+  [
+    'loops with two variables and an invariant with a quantifier',
+    'result === (xs.some((x) => x === 1) ? 1 : 0)',
+    'result === 0',
+    `for (var i = 0, n = 3; i < n; i++) {}
+/**
+ * @invariant 0 <= i && i <= n && n === xs.length && forall(0, i, (k) => xs[k] !== 1)
+ * @decreases n - i
+ */
+for (var i = 0, n = xs.length; i < n; i++) { if (xs[i] === 1) return 1; }
+return 0;`,
+    'js',
+  ],
+  [
+    'branches and a loop around them',
+    'result === (xs.length > 1 ? 6 : 9)',
+    'result === 6',
+    `var s = 0;
+/**
+ * @invariant 0 <= j && j <= 3 && s === j * (xs.length > 1 ? 2 : 3)
+ * @decreases 3 - j
+ */
+for (var j = 0; j < 3; j++) { if (xs.length > 1) { var i = 2; s += i; } else { var i = 1; i += 2; s += i; } }
+return s;`,
+    'js',
+  ],
+  [
+    'try, catch and finally',
+    'result === (xs.length > 1 ? 13 : 9)',
+    'result === 9',
+    `var s = 0;
+try { { var i = 1; s += i; } if (xs.length > 1) throw new Error('e'); { var i = 2; s += i; } }
+catch { var i = 6; s += i; }
+finally { var i = 6; s += i; }
+return s;`,
+    'js',
+  ],
+  [
+    'numeric types of their own',
+    'result === 303',
+    'result === 47',
+    '{ var k: uint8 = 3; }\n{ var k: int = 3; k += 300; return k; }',
+    'ts',
+  ],
+  [
+    'a local array',
+    'result === 1',
+    'result === 2',
+    '{ var a = [1]; a.push(2); }\n{ var a = [3]; return a.length; }',
+    'js',
+  ],
+])('a name can have several var declarations: %s', async (_, ensures, wrong, body, extension) => {
+  const code = (post: string) =>
+    extension === 'js'
+      ? int(post, body)
+      : `import type { int, uint8 } from '@rattlescript/core';\n/** @ensures ${post} */\nexport function f(xs: readonly int[]): int {\n${body}\n}`;
+  const right = await check({ ['a.' + extension]: code(ensures) });
+  expect(right).toMatchObject({ verified: ['f'], diagnostics: [] });
+  const { f } = (await import(pathToFileURL(right.path).href)) as { f: (xs: number[]) => number };
+  // Both contracts are ordinary JavaScript.
+  const holds = (post: string) => {
+    // oxlint-disable-next-line typescript/no-implied-eval -- the contract is a constant of this test
+    const satisfies = new Function('xs', 'result', 'return ' + post) as (xs: number[], result: number) => boolean;
+    return inputs.every((xs) => satisfies(xs, f([...xs])));
+  };
+  expect([holds(ensures), holds(wrong)]).toEqual([true, false]);
+  if (extension === 'js')
+    expect(await check(int(ensures, body), { isolated: true })).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect(await check({ ['a.' + extension]: code(wrong) })).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: expect.stringMatching(/^Postcondition failed/) }],
+  });
+});
+
+test('each of several var declarations has its own numeric type', async () => {
+  const types = (first: string, second: string) => `import type { int, uint8 } from '@rattlescript/core';
+/** @ensures result === 300 */
+export function f(): int {
+  { var k: ${first} = 3; }
+  { var k: ${second} = 4; k = 300; return k; }
+}`;
+  expect((await check({ 'a.ts': types('uint8', 'int') })).verified).toEqual(['f']);
+  expect(await check({ 'a.ts': types('int', 'uint8') })).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: 'Type invariant failed: uint8' }],
+  });
+  const starts = int('result === 1', '{ var a = 0.5; a += 1; }\n{ var a = 1; a += 0.5; }\nreturn 1;');
+  expect((await check(starts)).diagnostics[0]!.message).toContain('because it starts at 1.');
+});
+
+// Sums over small loops and blocks. A `var` of one of them has the name of a `var` in another.
+test('generated functions with repeated var declarations agree with Node', async () => {
+  let seed = 569;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const part = (sum: number): [code: string, sum: number] => {
+    const [from, times, step] = [random(3), random(4), 1 + random(3)];
+    const to = from + times;
+    const head = `/**\n * @invariant ${from} <= i && i <= ${to} && s === ${sum} + (i - ${from}) * ${step}\n * @decreases ${to} - i\n */\n`;
+    return [
+      [`${head}for (var i = ${from}; i < ${to}; i++) { var n = ${step}; s += n; }`, sum + times * step],
+      [`{\nvar i = ${from};\n${head}while (i < ${to}) { i++; s += ${step}; }\ns += i;\n}`, sum + times * step + to],
+      [`{ var i = ${from}, n = ${step}; s += i; i += n; s += i; }`, sum + 2 * from + step],
+      [`try { var i = ${from}; s += i; } finally { var i = ${step}; s += i; }`, sum + from + step],
+    ][random(4)] as [string, number];
+  };
+  const bodies = Array.from({ length: 12 }, () => {
+    let sum = 0;
+    const parts = Array.from({ length: 3 }, () => {
+      const [code, next] = part(sum);
+      sum = next;
+      return code;
+    });
+    return `var s = 0;\n${parts.join('\n')}\nreturn s;`;
+  });
+  const file = (results: number[], name: string) =>
+    bodies
+      .map((body, i) => `${contract('result === ' + results[i])}export function ${name}${i}() {\n${body}\n}`)
+      .join('\n');
+  const { path } = await check(
+    file(
+      bodies.map(() => -1),
+      'f',
+    ),
+  );
+  const module = (await import(pathToFileURL(path).href)) as Record<string, () => number>;
+  const results = bodies.map((_, i) => module['f' + i]!());
+  const { verified } = await check(
+    file(results, 'right') +
+      '\n' +
+      file(
+        results.map((n) => n + 1),
+        'wrong',
+      ),
+  );
+  expect(verified).toEqual(bodies.map((_, i) => 'right' + i).toSorted());
 });
 
 test('a contract cannot mean a var of the body', async () => {
@@ -393,4 +587,76 @@ export class A {
     expect(after.verified).toEqual([]);
     expect(after.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('outside the block'));
   }
+});
+
+// The loops of a method are unrolled if the number of iterations is known.
+test('a method can have several var declarations of a name', async () => {
+  const method = (ensures: string, body: string) => `export class A {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+    /** @type {number} */
+    this.y = 0;
+  }
+  /** @ensures ${ensures} */
+  set() { ${body} return this; }
+}`;
+  for (const [body, x, y] of [
+    ['for (var i = 0; i < 3; i++) this.x = i; for (var i = 0; i < 4; i++) this.y = i;', 2, 3],
+    ['for (var i = 0; i < 3; i++) this.x = i; { var i = 5; this.y = i; }', 2, 5],
+    [
+      '{ var n = 3; for (var i = 0; i < n; i++) this.x = i; } { var n = 4; for (var i = 0; i < n; i++) this.y = i; }',
+      2,
+      3,
+    ],
+  ] as const) {
+    const right = await check(method(`this.x === ${x} && this.y === ${y}`, body));
+    expect(right).toMatchObject({ verified: ['A.set'], diagnostics: [] });
+    const { A } = (await import(pathToFileURL(right.path).href)) as { A: new () => { set(): object } };
+    expect(new A().set()).toEqual({ x, y });
+    for (const wrong of [x, y + 1])
+      expect(await check(method(`this.y === ${wrong}`, body))).toMatchObject({
+        verified: [],
+        diagnostics: [{ message: 'Postcondition failed' }],
+      });
+  }
+  const after = await check(
+    method('true', 'for (var i = 0; i < 3; i++) {} for (var i = 0; i < 4; i++) {} this.x = i;'),
+  );
+  expect(after.verified).toEqual([]);
+  expect(after.diagnostics[0]!.message).toContain('outside the block');
+});
+
+test('a method cannot store the object of another var with the name', async () => {
+  const code = (stored: string) => `export class Rate {
+  constructor() {
+    /** @type {number} */
+    this.v = 1;
+  }
+  /** @ensures result === 1 */
+  get() { return 1; }
+}
+export class Other {
+  constructor() {
+    /** @type {number} */
+    this.v = 1;
+  }
+  get() { return 3; }
+}
+export class H {
+  constructor() {
+    /** @type {Rate} */
+    this.rate = new Rate();
+    /** @type {Other} */
+    this.other = new Other();
+  }
+  /** @ensures true */
+  set() { { var r = this.rate; } { var r = this.${stored}; this.rate = r; } return this; }
+}`;
+  expect((await check(code('rate'))).verified).toContain('H.set');
+  const { verified, diagnostics } = await check(code('other'));
+  expect(verified).not.toContain('H.set');
+  expect(diagnostics.map((d) => d.message)).toContain(
+    'Field rate is declared as Rate but holds r, which has another type. Declare one type',
+  );
 });

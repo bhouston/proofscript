@@ -4,6 +4,8 @@ import { isNative } from './syntax.js';
 import { fail, findJsx } from './unsupported.js';
 import { assigned } from './untrusted.js';
 
+const contracts = '@rattlescript/core';
+
 // `var` is hoisted: it belongs to the whole function or module, and it holds `undefined` until its declaration runs.
 // A `var` for which that makes no difference is lowered like `let`, or like a constant at the top level.
 
@@ -15,13 +17,16 @@ function declarationsOf(name: ts.Identifier, checker: ts.TypeChecker) {
   return symbol?.declarations ?? [];
 }
 
-/** The uses of a variable in a node, without its declaration. */
+/** The uses of a variable in a node, without its declarations. */
 function uses(within: ts.Node, name: ts.Identifier, checker: ts.TypeChecker): ts.Identifier[] {
   const d = name.parent as ts.VariableDeclaration;
   const found: ts.Identifier[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && node !== name && node.text === name.text && declarationsOf(node, checker).includes(d))
-      found.push(node);
+    if (ts.isIdentifier(node) && node.text === name.text) {
+      const declarations = declarationsOf(node, checker);
+      if (declarations.includes(d) && !declarations.some((other) => ts.getNameOfDeclaration(other) === node))
+        found.push(node);
+    }
     ts.forEachChild(node, visit);
   };
   visit(within);
@@ -31,9 +36,42 @@ function uses(within: ts.Node, name: ts.Identifier, checker: ts.TypeChecker): ts
 const repeated = (name: string) =>
   `The var ${name} is declared again, or has the name of a parameter or a function. Give each variable a name of its own`;
 
+/** The node that directly contains the statement or the `for` loop with a declaration, or that loop itself. */
+const scopeOf = ({ parent: { parent } }: ts.VariableDeclaration) =>
+  ts.isVariableStatement(parent) ? parent.parent : parent;
+
+const inside = (node: ts.Node, outer: ts.Node) => node.pos >= outer.pos && node.end <= outer.end;
+
+/**
+ * The declaration that gives a local its value where it is used. All `var` declarations of a name share one symbol,
+ * and `checkVars` makes sure that only one of them has the use in its scope.
+ */
+export function localDeclaration(use: ts.Node, checker: ts.TypeChecker): ts.Declaration | undefined {
+  const symbol = checker.getSymbolAtLocation(use);
+  return (
+    symbol?.declarations?.find((d) => ts.isVariableDeclaration(d) && inside(use, scopeOf(d))) ??
+    symbol?.valueDeclaration
+  );
+}
+
+/** Whether an inner function uses a name. One in a contract does not count, because it does not run. */
+const captured = (use: ts.Node, within: ts.Node, checker: ts.TypeChecker) =>
+  !!ts.findAncestor(use, (node) => (node === within ? 'quit' : ts.isFunctionLike(node))) &&
+  !ts.findAncestor(
+    use,
+    (node) =>
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      declarationsOf(node.expression, checker).some(
+        (d) =>
+          ts.isImportSpecifier(d) && (d.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text === contracts,
+      ),
+  );
+
 /**
  * Reject a local `var` that could differ from `let`. With an initializer, which lowering requires, its declaration
  * runs before every use that follows it in its own block, and again in each iteration of a loop around that block.
+ * So another `var` of the name is a variable of its own if neither is in the scope of the other.
  */
 function checkVar(d: ts.VariableDeclaration, within: ts.Node, checker: ts.TypeChecker) {
   const list = d.parent as ts.VariableDeclarationList;
@@ -41,12 +79,21 @@ function checkVar(d: ts.VariableDeclaration, within: ts.Node, checker: ts.TypeCh
   // Lowering rejects a pattern.
   if (!ts.isIdentifier(d.name)) return;
   const name = d.name.text;
-  if (name === 'arguments' || declarationsOf(d.name, checker).length !== 1) fail(d, repeated(name));
-  const scope = ts.isVariableStatement(list.parent) ? list.parent.parent : list.parent;
+  const scope = scopeOf(d);
+  const others = declarationsOf(d.name, checker).filter((other) => other !== d);
+  const apart = (other: ts.Declaration) =>
+    ts.isVariableDeclaration(other) && !!other.initializer && !inside(other, scope) && !inside(d, scopeOf(other));
+  if (name === 'arguments' || !others.every(apart)) fail(d, repeated(name));
   if (!ts.isBlock(scope) && !ts.isForStatement(scope))
     fail(d, `The declaration of the var ${name} might not run. Put it directly in a block`);
   for (const use of uses(within, d.name, checker)) {
-    if (use.pos < scope.pos || use.end > scope.end)
+    if (others.length && captured(use, within, checker))
+      fail(
+        use,
+        `The var ${name} is declared again and used in an inner function. Give each variable a name of its own`,
+      );
+    if (others.some((other) => inside(use, scopeOf(other as ts.VariableDeclaration)))) continue;
+    if (!inside(use, scope))
       fail(
         use,
         `The var ${name} is used outside the block that declares it, where it can be undefined. Declare it with let`,
@@ -71,8 +118,6 @@ export function checkVars(fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecke
   };
   if (fn.body) visit(fn.body);
 }
-
-const contracts = '@rattlescript/core';
 
 const contains = (node: ts.Node, test: (node: ts.Node) => boolean): boolean =>
   test(node) || !!ts.forEachChild(node, (child) => contains(child, test));

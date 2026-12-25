@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { arrayElement, declared, nilIn, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
+import { arrayElement, declared, nilIn, nilOf, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
 import { isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Field, Location, Nullable, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -438,7 +438,20 @@ export function elementShape(
     type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
   let element = array && arrayElement(array, checker);
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
-  return recordShape(element, checker, policy);
+  const shape = recordShape(element, checker, policy);
+  if (shape || !element) return shape;
+  const given = checker.getTypeFromTypeNode(element);
+  const isObject = (t: ts.Type): boolean =>
+    t.isUnionOrIntersection() ? t.types.every(isObject) : !!(t.flags & ts.TypeFlags.Object);
+  if (!isObject(checker.getNonNullableType(given))) return;
+  const nil = nilOf(given);
+  if (nil.null || nil.undefined) unsupported(element, 'Elements that are objects cannot be null or undefined');
+  if (given.isIntersection() || (ts.isTypeReferenceNode(element) && element.typeArguments))
+    unsupported(
+      element,
+      `${element.getText()} is unsupported for the elements of an array. Declare an interface or object type with its fields`,
+    );
+  return;
 }
 
 export function leaves(prefix: string, shape: Shape): { name: string; sort: Sort; refinement?: string }[] {

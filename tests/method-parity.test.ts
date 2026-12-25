@@ -71,6 +71,14 @@ async function checkMethod(row: Row) {
 
 const rows: Row[] = [
   {
+    name: 'scalars as conditions',
+    params: { s: 'string', n: 'number' },
+    returns: 'number',
+    ensures: "Object.is(result, s === '' ? 3 : n === 0 || Number.isNaN(n) ? 5 : n)",
+    wrong: "Object.is(result, s === '' ? 3 : n === 0 ? 5 : n)",
+    body: 'if (!s) return 3; return n || 5;',
+  },
+  {
     name: 'number arithmetic',
     params: { x: 'number' },
     returns: 'number',

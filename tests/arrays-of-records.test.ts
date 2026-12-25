@@ -203,7 +203,20 @@ test.each([
   ['xs: { a: int }[]', 'xs.reverse(); return 1;', changed],
   ['xs: C[]', 'return xs[0].a;', elements],
   ['xs: Date[]', 'return xs.length;', 'Date is unsupported'],
-  ['xs: (S | null)[]', 'return xs.length;', 'Array elements that can be null or undefined need the type directly'],
+  ['xs: (S | null)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
+  ['xs: (S | undefined)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
+  ['xs: (S & Item)[]', 'return xs.length;', 'S & Item is unsupported for the elements of an array'],
+  ['xs: Array<S & Item>', 'return xs.length;', 'S & Item is unsupported for the elements of an array'],
+  [
+    'xs: S[]',
+    'const ys: S[] = []; ys.push(xs[0]); return 1;',
+    'A local array that changes needs elements of a numeric',
+  ],
+  ['xs: S[]', 'return xs[0] ? 1 : 2;', identity],
+  ['xs: S[]', 'if (!xs[0]) return 1; return 2;', identity],
+  ['xs: S[]', 'for (const x of xs) if (x) return 1; return 2;', identity],
+  ['xs: S[]', 'return xs.some((x) => x) ? 1 : 2;', identity],
+  ['xs: readonly S[]', 'return xs ? 1 : 2;', identity],
   ['xs: (S | Item)[]', 'return xs.length;', elements],
   ['xs: S[][]', 'return xs.length;', elements],
   ['xs: [S, S]', 'return xs[0].a;', 'Expected bigint, number, boolean or string'],
@@ -320,4 +333,58 @@ export function f(xs: readonly { readonly v: bigint }[]): bigint { return sum(xs
   expect(report.diagnostics.map((d) => d.message).join()).toContain(
     'it takes an array of objects, which only a checked function can take',
   );
+});
+
+test('a field can be a condition', async () => {
+  const report = await check(`
+export function named(xs: readonly Item[]): int {
+  requires(xs.length > 0);
+  ensures((r: int) => (r === 1) === (xs[0].name !== ''));
+  if (xs[0].name) return 1;
+  return 0;
+}
+export function priced(xs: readonly Item[]): boolean {
+  ensures((r: boolean) => r === xs.some((x) => x.price !== 0));
+  return xs.some((x) => x.price);
+}
+export function wrong(xs: readonly Item[]): boolean {
+  ensures((r: boolean) => r === xs.some((x) => x.w !== 0));
+  return xs.some((x) => x.w);
+}`);
+  expect(report.verified).toEqual(expect.arrayContaining(['named', 'priced']));
+  // NaN is not 0, and it is false as a condition.
+  expect(report.verified).not.toContain('wrong');
+});
+
+test('a guard reads an outer element where an inner callback uses the name of its index', async () => {
+  const source = `
+/** @requires xs.every((x, i) => ys.some((y, i) => x.a === y.a))
+ *  @ensures xs.length === 0 || result */
+export function covered(xs: readonly { readonly a: number }[], ys: readonly { readonly a: number }[]): boolean {
+  return ys.length > 0;
+}
+/** @requires xs.every((x, i) => ks.every((i) => x.a > i)) */
+export function above(xs: readonly { readonly a: number }[], ks: readonly number[]): boolean {
+  return true;
+}
+/** @requires xs.every(({ a }, i) => i === 0 || ks.every((k, i) => a > k + i)) */
+export function pattern(xs: readonly { readonly a: number }[], ks: readonly number[]): boolean {
+  return true;
+}
+/** @ensures result === xs.every(({ a }, i) => ys.some(({ a: b }, i) => a === b)) */
+export function same(xs: readonly { readonly a: number }[], ys: readonly { readonly a: number }[]): boolean {
+  return xs.every((x) => ys.some((y) => x.a === y.a));
+}`;
+  const result = await compile([save(source)], { checkedExports: true });
+  expect(result.diagnostics).toEqual([]);
+  const { covered, above, pattern, same } = await load(result.outputs[0].javascript);
+  const of = (...values: number[]) => values.map((a) => ({ a }));
+  expect(covered(of(1, 2), of(2, 1))).toBe(true);
+  expect(() => covered(of(1, 5), of(1, 9))).toThrow(/precondition failed/);
+  expect(above(of(5, 6), [2])).toBe(true);
+  expect(() => above(of(0, 9), [1, 1])).toThrow(/precondition failed/);
+  expect(pattern(of(0, 9), [7, 7])).toBe(true);
+  expect(() => pattern(of(0, 8), [7, 7])).toThrow(/precondition failed/);
+  expect(same(of(1, 2), of(2, 1))).toBe(true);
+  expect(same(of(1, 5), of(1, 9))).toBe(false);
 });
