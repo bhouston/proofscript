@@ -284,7 +284,7 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
       for (const match of scanner
         .getTokenText()
         .matchAll(/@(?:requires|ensures|float64|elements|range|reads|encoding|intrinsic)\b/g))
-        unbound.add(scanner.getTokenPos() + match.index);
+        unbound.add(scanner.getTokenStart() + match.index);
     }
     for (const node of source.statements) {
       if (

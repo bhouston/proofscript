@@ -99,10 +99,10 @@ test.each([
   ['this.bits |=', 'this.bits +=', 'Postcondition failed'],
   ['this.bits |= 1 << index;', 'if (index > 0) this.bits |= 1 << index;', 'Postcondition failed'],
   ['1 << index;', '4294967296 | index;', 'Postcondition failed'],
-  ['1 << index;', '((index | 0) === 0) | 1;', 'final method return'],
-  ['!== 0', '!==', 'final method return'],
-  ['!== 0', '|| 0', 'final method return'],
-  ['!== 0', '!== 0; true', 'final method return'],
+  ['1 << index;', '((index | 0) === 0) | 1;', 'Bitwise operators require number operands'],
+  ['!== 0', '!==', 'Expected one contract argument'],
+  ['!== 0', '|| 0', 'Expected boolean, got float64'],
+  ['!== 0', '!== 0; true', 'Expected one contract argument'],
 ])('rejects the mask change %s → %s', async (before, after, message) => {
   const report = await check(fixture.replace(before, after));
   expect(report.verified).toEqual([]);

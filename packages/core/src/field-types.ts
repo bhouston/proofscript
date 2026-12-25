@@ -3,7 +3,8 @@ import { lostSignature, lostStatementType } from './jsdoc-numeric.js';
 import { bindingName, memberKey, moduleWrites, storing } from './module-writes.js';
 import { declaredType } from './string-tokens.js';
 
-export function unwrapped(node: ts.Expression) {
+export function unwrapped(givenNode: ts.Expression) {
+  let node = givenNode;
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   return node;
 }

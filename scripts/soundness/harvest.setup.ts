@@ -1,3 +1,4 @@
+import type * as Verify from '../../packages/core/src/verify.js';
 // Records every check made while the ordinary tests run, so that
 // scripts/false-proofs.ts can execute the verified code. Used only through
 // harvest.config.ts.
@@ -45,7 +46,7 @@ function record(run: Run, options: (rest: unknown[]) => Checked['options']): Run
 }
 
 vi.mock('../../packages/core/src/verify.js', async (original) => {
-  const actual = await original<typeof import('../../packages/core/src/verify.js')>();
+  const actual = await original<typeof Verify>();
   const path = expect.getState().testPath ?? '';
   // Tests that fake part of the verifier prove false contracts on purpose.
   if (/\bvi\.(?:spyOn|mock)\(/.test(path && readFileSync(path, 'utf8'))) return actual;

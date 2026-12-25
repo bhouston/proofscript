@@ -305,13 +305,15 @@ export function checkModule(
       if (target && isNative(target)) fail(node, 'Ambiguous relative import. Use the exact implementation path');
       const candidates = implementationFile(path) ? undefined : pathCandidates(requested);
       const exact = candidates ? !!resolved && candidates.means(resolved) : tsBuild || resolved === requested;
-      const rival = exact ? candidates?.rival(resolved!, ts.sys.fileExists) : resolved && requested;
+      const rival = exact
+        ? candidates?.rival(resolved!, (candidate) => ts.sys.fileExists(candidate))
+        : resolved && requested;
       const files = rival && ts.sys.fileExists(rival) ? `'${path}' can mean ${resolved} or ${rival}. ` : '';
       if (!exact || rival) fail(node, `Ambiguous relative import. ${files}Use the exact implementation path`);
     }
   }
   for (const specifier of (contracts || (relative && isNative(source)) ? named : undefined) ?? []) {
-    if (clause!.isTypeOnly || specifier.isTypeOnly) {
+    if (clause!.phaseModifier === ts.SyntaxKind.TypeKeyword || specifier.isTypeOnly) {
       const imported = (specifier.propertyName ?? specifier.name).text;
       if (contracts && !knownNumericType(imported) && imported !== 'IncreasingBigInt' && imported !== 'GrowingStep')
         fail(specifier, typeImport);

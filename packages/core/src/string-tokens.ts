@@ -4,7 +4,8 @@ import { memberKey } from './module-writes.js';
 
 // The literals of a type such as `('low'|'high')`, or undefined for any other
 // type. A string of this type is one of the listed values.
-export function literalUnion(type: ts.TypeNode | undefined): string[] | undefined {
+export function literalUnion(givenType: ts.TypeNode | undefined): string[] | undefined {
+  let type = givenType;
   while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
   if (!type) return;
   const literals: string[] = [];

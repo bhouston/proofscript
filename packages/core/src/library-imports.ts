@@ -3,11 +3,13 @@ import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
 import { confusedLimit } from './contract-expression.js';
 import { typescriptFile } from './extensions.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { annotate, contractImports, declaredNames } from './jsdoc.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { ambientModule as ambient } from './library.js';
 import type { ImportUse } from './module-scope.js';
 import { ownCall, ownLimit } from './module-writes.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { withoutAliases } from './project.js';
 
 // Contracts of external libraries. TypeScript resolves the package and its

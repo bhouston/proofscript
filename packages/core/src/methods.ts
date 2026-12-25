@@ -175,7 +175,8 @@ function describeWrite(source: ts.SourceFile, names: ReadonlySet<string>, key: s
 }
 
 // Whether an expression is the member `key` of the receiver, however it is spelled.
-function isOwnField(node: ts.Expression, key: string) {
+function isOwnField(givenNode: ts.Expression, key: string) {
+  let node = givenNode;
   node = unwrapped(node);
   return isMember(node, key) && unwrapped(node.expression).kind === ts.SyntaxKind.ThisKeyword;
 }
@@ -211,7 +212,8 @@ function assigns(node: ts.Node): node is ts.BinaryExpression {
 
 // The values an expression may produce: both arms of a conditional or a
 // logical operator, and the value that an assignment stores.
-function results(node: ts.Expression): ts.Expression[] {
+function results(givenNode: ts.Expression): ts.Expression[] {
+  let node = givenNode;
   node = unwrapped(node);
   if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse].flatMap(results);
   if (ts.isBinaryExpression(node)) {
@@ -584,7 +586,7 @@ export class Methods {
       const { fileName } = type.file;
       const path = [extensionOf(fileName), '.js', '.mjs', '.cjs', '.jsx']
         .map((extension) => resolve(dirname(fileName), type.name + extension))
-        .find(ts.sys.fileExists);
+        .find((candidate) => ts.sys.fileExists(candidate));
       if (path) cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
     }
     return cls;
@@ -689,7 +691,8 @@ export class Methods {
 
   // The classes an instance is built from, most derived first. The whole chain
   // must be known: a base class can add accessors and replace methods.
-  private *chain(cls: ts.ClassDeclaration) {
+  private *chain(givenCls: ts.ClassDeclaration) {
+    let cls = givenCls;
     const seen = new Set<ts.ClassDeclaration>();
     for (;;) {
       const name = cls.name?.text ?? 'class';
@@ -1312,7 +1315,8 @@ export class Methods {
 
   // Where the values that an expression may produce come from. `seen` stops at
   // a value that depends on itself.
-  private origins(node: ts.Expression, seen: ReadonlySet<ts.Node> = new Set()): Origin[] {
+  private origins(node: ts.Expression, givenSeen: ReadonlySet<ts.Node> = new Set()): Origin[] {
+    let seen = givenSeen;
     const cast = castType(node);
     if (cast && !anyType(cast)) return [typed(cast)];
     if (seen.has(node)) return [{}];

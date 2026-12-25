@@ -14,10 +14,13 @@ import {
 } from './declared-sorts.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerBody } from './frontend.js';
 import { declaredName, fieldsRead, isArray, isCollection } from './ir.js';
 import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { invariantMethod } from './jsdoc.js';
 import { jsdocNumericName, rejectLostType } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
@@ -170,6 +173,19 @@ function plain(node: ts.TypeNode): boolean {
 }
 
 /** The test and the annotations of a loop run, and the contract of a method does not. */
+/** The first value of a local. Undefined if two locals have the name. */
+function firstValue(body: ts.Node, name: string): ts.Expression | undefined {
+  const declared: ts.VariableDeclaration[] = [];
+  let assigned: ts.Expression | undefined;
+  some(body, (node) => {
+    if (ts.isVariableDeclaration(node) && node.name.getText() === name) declared.push(node);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+      if (node.left.getText() === name) assigned ??= node.right;
+    return false;
+  });
+  return declared.length === 1 ? (declared[0]!.initializer ?? assigned) : undefined;
+}
+
 const inLoop = (node: ts.Node) => !!ts.findAncestor(node, (parent) => ts.isIterationStatement(parent, false));
 
 /** The statement in the file that has the contracts as code. Both files have the same statements in the same places. */
@@ -445,8 +461,17 @@ function lowerWith(
     if (ts.isParenthesizedExpression(value)) return objectOf(value.expression, type, method);
     if (ts.isBinaryExpression(value) && /^(&&|\|\|)$/.test(value.operatorToken.getText()))
       return objectOf(value.right, type, method);
+    if (ts.isConditionalExpression(value)) return objectOf(value.whenTrue, type, method);
     const parameter = method.parameters.find(({ name }) => name.getText() === value.getText());
     if (parameter) return declaredType(ts.getJSDocType(parameter));
+    if (ts.isIdentifier(value)) {
+      const first = firstValue(method.body!, value.text);
+      if (!first || active.has(first)) return;
+      active.add(first);
+      const got = objectOf(first, type, method);
+      active.delete(first);
+      return got;
+    }
     const callee = ts.isCallExpression(value) ? value.expression : value;
     if (callee !== value && ts.isIdentifier(callee)) {
       const cls = { file: value.getSourceFile(), name: callee.text };
@@ -493,7 +518,7 @@ function lowerWith(
     caller?: Views,
     inherited: ReadonlyMap<string, number> = new Map(),
   ): Body {
-    const sizes = JSON.stringify([...inherited].sort());
+    const sizes = [...inherited].map(String).sort().join();
     const known = lowered.find((body) => body.method === method && body.sizes === sizes);
     if (known) return known;
     const isMethod = !ts.isFunctionDeclaration(method);
@@ -534,7 +559,7 @@ function lowerWith(
         (returnType(method) || returnsVoid
           ? declaredType(returnType(method))
           : resultOf(type, method, declaration, checker));
-    const unsupported = result?.nullable || !(result || returnsVoid || plain(returnType(method)!));
+    const unsupported = result?.nullable || !((result ?? returnsVoid) || plain(returnType(method)!));
     if (!returnsVoid && unsupported) return fail(method, 'Expected a supported @return type');
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
@@ -1130,7 +1155,8 @@ function lowerWith(
         const written =
           omitted && !initializer && ts.isMethodDeclaration(target) && overloadDefault(target, name.getText());
         return {
-          arg: (omitted ? initializer || written : arg) || fail(node, 'Expected every argument of ' + callee.getText()),
+          arg:
+            (omitted ? (initializer ?? written) : arg) || fail(node, 'Expected every argument of ' + callee.getText()),
           omitted,
         };
       });
@@ -1415,8 +1441,11 @@ function lowerWith(
       const local = checker.getSymbolAtLocation(left)?.valueDeclaration;
       // In a nested block, the assignment might not run.
       if (!local || !ts.isVariableDeclaration(local) || !isOpen(local) || local.parent.parent.parent !== block) return;
-      const { sort, expr } = lowering.expression(right, scope, {});
-      if (sort === 'object') return fail(node, 'Expected an object local with initializer');
+      const { sort, expr, object } = lowering.expression(right, scope, {});
+      if (sort === 'object') {
+        if (!object) return fail(node, 'Expected an object of a known class');
+        lowering.methods!.known.set(name, { ...object, path: undefined });
+      }
       scope.set(name, sort);
       return [{ kind: 'let', name, expr, loc: location(node) }];
     }
@@ -1503,7 +1532,7 @@ function lowerWith(
         return declare(lowering, effect, scope, node.parent) ?? store(lowering, effect, scope);
       if (!ts.isCallExpression(effect) || !refers(lowering, effect, scope, {})) return;
       const callee = effect.expression as ts.PropertyAccessExpression;
-      const optional = effect.questionDotToken || callee.questionDotToken;
+      const optional = effect.questionDotToken ?? callee.questionDotToken;
       const resized =
         !optional && !hasMethodCall(callee.expression) && resize(lowering, callee, effect.arguments, scope);
       if (resized) return resized;
@@ -1627,9 +1656,21 @@ function lowerWith(
     else accesses.unsupported();
   return {
     declaration: root,
-    texts: lowered.map(({ method }) =>
-      ts.isFunctionDeclaration(method) ? method.getFullText() : `class C {${method.getFullText()}}`,
-    ),
+    texts: lowered.map(({ method }) => {
+      let text = method.getFullText();
+      // The name of a class in the type of a parameter or result means that class, also if a library has the name.
+      for (const node of [...method.parameters.map((param) => ts.getJSDocType(param)), ts.getJSDocReturnType(method)])
+        if (node)
+          some(node, (at) => {
+            const known = ts.isTypeNode(at) && !jsdocNumericName(at) && namedType(at);
+            if (known && !known.element && !known.generic && methods.classDeclaration(known)) {
+              const start = at.getStart() - method.getFullStart();
+              text = text.slice(0, start) + 'C'.padEnd(at.getWidth()) + text.slice(start + at.getWidth());
+            }
+            return false;
+          });
+      return ts.isFunctionDeclaration(method) ? text : `class C {${text}}`;
+    }),
     functions: bodies.map(({ fn }) => fn),
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
     accesses,

@@ -39,6 +39,18 @@ export class Holder {
 test.each([
   ['a getter that reads a getter', 'return this.outer;', 'result, this.p.x + this.n', 'result, this.p.x'],
   ['an omitted argument', 'return this.add();', 'this.n, old(this.n) + 2', 'this.n, old(this.n) + 3'],
+  [
+    'a local that gets an object later',
+    'let q; q = this.p; q.x = 4; return q.x;',
+    'this.p.x, 4',
+    'this.p.x, old(this.p.x)',
+  ],
+  [
+    'a local that gets another object',
+    'let q; q = this.p.clone(); q.x = 4; return q.x;',
+    'this.p.x, old(this.p.x)',
+    'this.p.x, 4',
+  ],
   ['a field of the result of an imported method', 'return this.p.clone().x;', 'result, this.p.x', 'result, this.n'],
 ])('checks %s', async (_, body, right, wrong) => {
   const method = (claim: string) => `/** @ensures Object.is(${claim}) */\n  run() { ${body} }`;

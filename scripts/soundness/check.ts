@@ -97,6 +97,7 @@ function execute(program: Program, body: string, aliased: boolean, seen: Value[]
   } catch (error) {
     // Generated loops and recursion are short, so running on means no end.
     const known = error instanceof runtime.Violation || error instanceof RangeError || error === tick.budget;
+    // oxlint-disable-next-line typescript/no-base-to-string -- the thrown value is printed whatever it is
     return known ? { result: 0, after: [], facts: [], broken: String(error) } : undefined;
   } finally {
     state.active = false;

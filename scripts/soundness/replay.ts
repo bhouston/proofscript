@@ -191,7 +191,8 @@ function steps(body: ts.Statement): Edit[] {
     { at: body.end, end: body.end, text: '}' },
   ];
 }
-function apply(text: string, edits: Edit[]) {
+function apply(givenText: string, edits: Edit[]) {
+  let text = givenText;
   for (const edit of edits.toSorted((a, b) => b.at - a.at))
     text = text.slice(0, edit.at) + edit.text + text.slice(edit.end);
   return text;
@@ -255,19 +256,20 @@ function instrument(module: Module, locate: (from: string, name: string) => stri
       const ensures = clauses(target, 'ensures').map((c) => {
         const { before, text } = olds(c.text);
         const extra = '$old, ' + (c.result ?? 'result');
-        return `{ text: ${JSON.stringify(c.text)}, before: [${before.map((b) => make(b))}], test: ${make(text, extra)} }`;
+        return `{ text: ${JSON.stringify(c.text)}, before: [${before.map((b) => make(b)).join()}], test: ${make(text, extra)} }`;
       });
       for (const text of [...requires, ...clauses(target, 'ensures').map((c) => c.text)])
         if (ts.transpileModule('(' + text + ')', { reportDiagnostics: true }).diagnostics?.length)
           throw new Skip('contract is not a JavaScript expression');
       contracts.push(
-        `${JSON.stringify(target.name)}: { requires: [${requires.map((r) => make(r))}], ` + `ensures: [${ensures}] }`,
+        `${JSON.stringify(target.name)}: { requires: [${requires.map((r) => make(r)).join()}], ` +
+          `ensures: [${ensures.join()}] }`,
       );
       const { body } = target.fn;
       if (body && ts.isBlock(body) && !ts.isAccessor(target.fn))
         insert(
           body.getStart() + 1,
-          `$enter(() => $contracts[${JSON.stringify(target.name)}], ${method ? 'this' : 'undefined'}, [${names}]);`,
+          `$enter(() => $contracts[${JSON.stringify(target.name)}], ${method ? 'this' : 'undefined'}, [${names.join()}]);`,
         );
     } catch (error) {
       if (!(error instanceof Skip)) throw error;
@@ -279,15 +281,15 @@ function instrument(module: Module, locate: (from: string, name: string) => stri
       .getJSDocTags(cls)
       .filter((t) => t.tagName.text === 'invariant')
       .map((t) => `function() { return (${ts.getTextOfJSDocComment(t.comment)}); }`);
-    return cls.name && tests.length ? [`${JSON.stringify(cls.name.text)}: [${tests}]`] : [];
+    return cls.name && tests.length ? [`${JSON.stringify(cls.name.text)}: [${tests.join()}]`] : [];
   });
   let text = apply(source.text, edits);
   const bound = bindings(source);
   const values = new Set(targets.map((t) => t.name.split('.')[0]!));
   for (const node of source.statements) if (ts.isClassDeclaration(node) && node.name) values.add(node.name.text);
   text +=
-    `\nimport { tick as $tick, enter as $enter, ${helpers.filter((h) => !bound.has(h) && h !== 'enter')} } from ${JSON.stringify(runtime)};` +
-    `\nexport const $contracts: any = {${contracts.join(',\n')}};\nexport const $invariants = {${invariants}};\nexport const $values = {${[...values]}};\n`;
+    `\nimport { tick as $tick, enter as $enter, ${helpers.filter((h) => !bound.has(h) && h !== 'enter').join()} } from ${JSON.stringify(runtime)};` +
+    `\nexport const $contracts: any = {${contracts.join(',\n')}};\nexport const $invariants = {${invariants.join()}};\nexport const $values = {${[...values].join()}};\n`;
   return ts.transpileModule(text, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, removeComments: true },
   }).outputText;
@@ -495,6 +497,8 @@ class Values {
         return this.next() < 0.1 ? BigInt(this.pick(integers)) * 10n ** 20n : BigInt(this.number('int'));
       case ts.SyntaxKind.UndefinedKeyword:
         return undefined;
+      default:
+        break;
     }
     if (ts.isImportTypeNode(type) && type.qualifier) return this.named(type.qualifier.getText(), [], source, true);
     if (ts.isTypeReferenceNode(type)) return this.named(type.typeName.getText(), type.typeArguments ?? [], source);
@@ -818,7 +822,9 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
         } catch (error) {
           if (error instanceof Violation) return { problem: error.message, call };
           if (error === tick.budget || (error instanceof RangeError && limits.test(error.message))) {
+            // oxlint-disable-next-line typescript/no-base-to-string -- the thrown value is printed whatever it is
             if (!small || /length|BigInt/.test(String(error))) continue;
+            // oxlint-disable-next-line typescript/no-base-to-string -- the thrown value is printed whatever it is
             return { problem: `does not finish: ${String(error)}`, call };
           }
           if ([...modules.values()].some((m) => m.missing)) throw new Skip('missing import');

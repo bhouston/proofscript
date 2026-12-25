@@ -3,6 +3,7 @@ import type { MethodFields } from './field-access.js';
 import { confusedLimit, contractEdits, expressionExpected, tagExpression } from './contract-expression.js';
 import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import type { MethodSources } from './method-source.js';
@@ -307,7 +308,7 @@ export function methodContracts(source: ts.SourceFile) {
 
 export function annotate(
   file: string,
-  input: string,
+  givenInput: string,
   // Rewrite the declarations with contracts as a projection, which leaves out the rest of the file.
   project = false,
   float64 = false,
@@ -323,6 +324,7 @@ export function annotate(
   // Leave top-level functions out of the projection.
   classesOnly = false,
 ): Parsed | Diagnostic | undefined {
+  let input = givenInput;
   if (!project && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, contractTags))) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
   function diagnostic(offset: number, message: string): Diagnostic {

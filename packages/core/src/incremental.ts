@@ -19,8 +19,8 @@ export class ProofPass {
   async prove(members: Fn[], dependencies: Proof[], check: () => Promise<ProofDiagnostic | undefined>) {
     const key = JSON.stringify(members.map((fn) => [fn.loc.file, fn.name]));
     const old = this.previous?.get(key);
-    // A library contract is compared like a proof, but it is not one.
-    const count = members[0]!.trusted ? 0 : members.length;
+    // A library contract and a body that its callers run are compared like a proof, but have none.
+    const count = members.filter((fn) => !fn.trusted && !fn.expanded).length;
     // Compare the complete lowered input including signed zeros, BigInts,
     // sets and the actual specifications loaded from external declarations.
     if (

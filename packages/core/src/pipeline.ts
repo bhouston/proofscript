@@ -65,7 +65,8 @@ function topLevelFunctions(source: ts.SourceFile): number {
 function connectedFiles(program: ts.Program, files: string[], aliased: (target: ts.SourceFile) => boolean): string[][] {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
-  function visit(file: string) {
+  function visit(givenFile: string) {
+    let file = givenFile;
     file = resolve(file);
     if (edges.has(file)) return;
     const links = new Set<string>();
@@ -149,12 +150,22 @@ function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagno
 // Type check the files of one group. A file with a problem is left out of `sources`.
 function checkTypes(
   group: string[],
-  { program, checker, options, host, native, virtual, annotationErrors, parsedSource }: LoadedProgram,
+  {
+    program,
+    checker,
+    options,
+    host,
+    native,
+    virtual,
+    annotationErrors,
+    parsedSource,
+    unmodeled: rejected,
+  }: LoadedProgram,
 ) {
   const implementation = isImplementation(program);
   const diagnostics: Diagnostic[] = [];
   const sources: ts.SourceFile[] = [];
-  const unmodeled = new Set<string>();
+  const unmodeled = new Set<string>(rejected);
   for (const file of group) {
     const source = program.getSourceFile(file);
     const reject = (message: string) => diagnostics.push({ file, line: 1, column: 1, message });
@@ -268,7 +279,7 @@ async function checkGroup(
     // Nothing is left of a file if each of its methods was lowered from the source itself.
     sources.filter((source) => {
       const { methods, problems } = parsedSource(source.fileName) ?? {};
-      return source.statements.length || !(methods?.length || problems?.length);
+      return source.statements.length || (!methods?.length && !problems?.length);
     }),
     checker,
     libs,
@@ -447,7 +458,7 @@ async function checkProgram(
   }: { classes?: ClassInputs; proposal?: string; kinds?: boolean; firstCase?: number },
 ): Promise<Checked> {
   const { pass, tests } = collectors;
-  const describe = !!(collectors.assumptions || collectors.evidence);
+  const describe = !!(collectors.assumptions ?? collectors.evidence);
   const loaded = loadProgram(paths, config, {
     classes,
     proposal,

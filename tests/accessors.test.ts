@@ -162,7 +162,7 @@ test('an undeclared field stays a number, with NaN unequal to itself', async () 
     'Field version holds value, which is not a number. Declare its type',
   );
   expect((await failure(flags.replace('this._reversedDepth = value', 'this._reversedDepth = 1')))?.message).toBe(
-    'Expected a boolean value for this._reversedDepth',
+    'Expected boolean, got float64',
   );
   const getter =
     'class Camera {\n/** @ensures result === this._reversedDepth */\nget reversedDepth() { return this._reversedDepth; } }';

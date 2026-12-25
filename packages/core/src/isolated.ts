@@ -1,4 +1,5 @@
 import { methodFile } from './extensions.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerMethod, permittedPaths, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
 import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
@@ -63,6 +64,7 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
           return;
         }
         used.add(access.name.text);
+        // oxlint-disable-next-line typescript/no-misused-spread -- code points, as before this rule; changing it changes offsets for astral names
         chars.splice(access.getStart(), 5, ...'this$');
         return;
       }
@@ -239,6 +241,7 @@ function project(
   }
   /** The problem that stops a check, at the code that has it. */
   function stopped(node: ts.Node, e: unknown): Diagnostic {
+    if (e instanceof Unsupported) methodSources.reject(e.node);
     return e instanceof Unsupported
       ? { ...location(e.node), message: e.message }
       : error(node.getStart(), (e as Error).message);

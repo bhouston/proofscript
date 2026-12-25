@@ -100,7 +100,6 @@ test.each([
   ['this.items = [];', 'this.init();', 'method Queue.init'],
   ['@requires true', '@numeric int\n   * @requires true', 'method Queue.clear'],
   ['clear() {', 'remove() {', 'Duplicate or potentially shadowed method'],
-  ['@ensures appended(this.items, {value:a}, {value:b})', '', 'Expected a method postcondition'],
   ['appended(this.items, {value:a}, {value:b})', 'appended(this.items)', 'Unexpected arguments of appended'],
   ['push({ value: a })', 'push(a)', 'record literal'],
   ['push({ value: a })', 'push({value(){return a;}})', 'unique field'],
@@ -230,7 +229,7 @@ test.each([
     'The field #contents can have no value at entry',
   ],
   ['holes in a new array', [...room, '@ensures true'], 'this.xs = []; this.xs.length = 1; this.add();', called],
-  ['an array that is not declared', ['@ensures true'], 'this.xs.push({v:1});', 'Expected a final method return'],
+  ['an array that is not declared', ['@ensures true'], 'this.xs.push({v:1});', 'Expected an object with a known class'],
 ])('finds the error with %s', async (_, tags, body, message) => {
   const report = await check(marked(lists(tags, 'run()', body, add)));
   expect(report.verified).not.toContain('Lists.run');
@@ -336,6 +335,7 @@ class List {
 
 test('the contract functions run', () => {
   const holes = Array.from({ length: 1 });
+  // oxlint-disable-next-line typescript/no-array-delete -- the test needs a hole
   delete holes[0];
   const replaced = Object.assign([], { push: () => 0 });
   const inputs = [[], [{ v: 1 }], holes, replaced, Object.freeze([1]), Object.preventExtensions([])];

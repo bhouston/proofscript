@@ -63,7 +63,12 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   if (!binding || !ts.isImportSpecifier(binding) || binding.isTypeOnly) return;
   const clause = binding.parent.parent;
   const source = clause.parent.moduleSpecifier;
-  if (clause.isTypeOnly || !ts.isStringLiteral(source) || source.text !== '@rattlescript/core') return;
+  if (
+    clause.phaseModifier === ts.SyntaxKind.TypeKeyword ||
+    !ts.isStringLiteral(source) ||
+    source.text !== '@rattlescript/core'
+  )
+    return;
   return (binding.propertyName ?? binding.name).text;
 }
 

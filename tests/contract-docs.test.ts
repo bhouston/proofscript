@@ -1,3 +1,4 @@
+import type * as Frontend from '../packages/core/src/frontend.js';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { compile, verify, type CompileOptions } from '../packages/core/src/verif
 
 const lowered = vi.hoisted(() => ({ functions: [] as unknown[] }));
 vi.mock('../packages/core/src/frontend.js', async (original) => {
-  const module = await original<typeof import('../packages/core/src/frontend.js')>();
+  const module = await original<typeof Frontend>();
   return {
     ...module,
     lower: (...args: Parameters<typeof module.lower>) => {

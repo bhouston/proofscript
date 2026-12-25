@@ -909,12 +909,7 @@ test.each([
     'let c; if (k > 0) c = 1; this.scale = c; return this;',
     'Assignment only supported',
   ],
-  [
-    'an object local without a value',
-    same,
-    'let c; c = this; return this;',
-    'Expected an object local with initializer',
-  ],
+  ['a null local without a type', same, 'let c; c = null; return this;', 'Expected an object of a known class'],
   ['a null local', same, 'const c = null; return this;', 'Expected an object of a known class'],
   ['a call in an assignment target', same, 'this.change(k, this).scale += 1; return this;', 'Unsupported call in'],
   ['another statement', same, 'k; return this;', 'Unsupported statement: ExpressionStatement'],
