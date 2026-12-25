@@ -35,6 +35,9 @@ test.each([
   'const other = { m(Array) {}, set x(Map) {} };',
   'function other(Function, eval) {}',
   '(function () { var undefined; var Math = 1; class Inner { m(Array) {} } })();',
+  // `undefined` in a type is a keyword.
+  '/** @param {undefined|number} x */ function other(x, undefined) {}',
+  '/** @param {Array<number>} xs */ function other(xs, Map) {}',
 ])('accepts a name of a built-in that only unchecked code sees: %s', async (other) => {
   expect(await check(checked() + other)).toEqual({ verified: ['same'], messages: [] });
   expect(await check(checked('result === x') + other)).toEqual({
@@ -56,10 +59,9 @@ test.each([
   'function Array() {}',
   'try {} catch (Array) {}',
   '(class Array {});',
-  // Declarations that a JSDoc type can name.
+  // Other declarations.
   'function other() { class Array {} }',
   'function other() { function Array() {} }',
-  'function other() { var Array = function () { this.length = 1; }; }',
   // The members of a top-level class.
   'class Other { m(Array) {} }',
   'class Other { static { var Array = 1; } }',

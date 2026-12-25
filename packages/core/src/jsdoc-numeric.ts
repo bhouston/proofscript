@@ -35,18 +35,17 @@ function boundTypes(source: ts.SourceFile) {
     if (ts.isNamespaceImport(bindings)) add(bindings.name);
     else for (const member of bindings.elements) add(member.name);
   }
+  // Any comment can declare a type, also one inside a function.
+  function declared(node: ts.Node) {
+    if (ts.isClassDeclaration(node)) add(node.name);
+    if (ts.isJSDocTypedefTag(node) || ts.isJSDocCallbackTag(node)) add(node.name);
+    if (ts.isJSDocTemplateTag(node)) node.typeParameters.forEach(({ name }) => add(name));
+    if (ts.isJSDocImportTag(node)) imports(node.importClause);
+    node.getChildren(source).forEach(declared);
+  }
   for (const statement of [...source.statements, source.endOfFileToken]) {
     if (ts.isImportDeclaration(statement)) imports(statement.importClause);
-    if (ts.isClassDeclaration(statement)) add(statement.name);
-    // getJSDocTags only inspects the closest comment. A typedef can
-    // also live in its own comment above the function's documentation.
-    for (const child of statement.getChildren(source)) {
-      if (!ts.isJSDoc(child)) continue;
-      for (const tag of child.tags ?? []) {
-        if (ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag)) add(tag.name);
-        if (ts.isJSDocImportTag(tag)) imports(tag.importClause);
-      }
-    }
+    declared(statement);
   }
   return bound;
 }

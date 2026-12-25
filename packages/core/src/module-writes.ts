@@ -305,7 +305,52 @@ function isPattern(node: ts.Node): boolean {
   );
 }
 
-const arrayType = (type: ts.TypeNode | undefined) => !!type && /^[\w.]*Array\b|\[\]$/.test(type.getText());
+// Whether a type only allows built-in arrays, null and undefined. `ownType` rejects a file that gives `Array` another meaning.
+function arrayType(type: ts.TypeNode | undefined): boolean {
+  if (!type) return false;
+  if (ts.isUnionTypeNode(type)) return type.types.every((t) => arrayType(t) || t.getText() === 'null');
+  if (
+    ts.isParenthesizedTypeNode(type) ||
+    ts.isTypeOperatorNode(type) ||
+    ts.isJSDocNullableType(type) ||
+    ts.isJSDocNonNullableType(type) ||
+    ts.isJSDocOptionalType(type)
+  )
+    return arrayType(type.type);
+  const name = ts.isTypeReferenceNode(type) ? type.typeName.getText() : '';
+  if (name) return name.endsWith('Array') && intrinsics.has(name);
+  return ts.isArrayTypeNode(type) || type.kind === ts.SyntaxKind.UndefinedKeyword;
+}
+
+/**
+ * Whether the type name of a built-in may mean something else in a file. The analysis reads type names as text, so
+ * a file cannot declare such a type, or use the name for a type next to a local value: TypeScript also takes a type
+ * from an `@enum` or a `require`.
+ */
+function ownType(file: ts.SourceFile) {
+  const declares = (node: ts.Node) =>
+    ts.isJSDocTypedefTag(node) ||
+    ts.isJSDocCallbackTag(node) ||
+    ts.isTypeParameterDeclaration(node) ||
+    ts.isTypeAliasDeclaration(node) ||
+    ts.isInterfaceDeclaration(node) ||
+    !!ts.findAncestor(node, ts.isJSDocImportTag);
+  return [...file.statements, file.endOfFileToken].some((statement) => {
+    const bound = new Set<string>();
+    const named = new Set<string>();
+    const visit = (node: ts.Node): boolean => {
+      // The members of `declare global` add to the built-in.
+      if (ts.isModuleDeclaration(node) && node.flags & ts.NodeFlags.GlobalAugmentation) return false;
+      if (ts.isIdentifier(node) && intrinsics.has(node.text)) {
+        if (declares(node.parent) && (node.parent as ts.NamedDeclaration).name === node) return true;
+        if (bindingName(node)) bound.add(node.text);
+        if (ts.isTypeReferenceNode(node.parent)) named.add(node.text);
+      }
+      return node.getChildren(file).some(visit);
+    };
+    return visit(statement) || [...bound].some((name) => named.has(name));
+  });
+}
 
 // Where the values of a name come from, to tell when a write such as
 // `target[key] = value` cannot replace a method. Scopes are not distinguished:
@@ -412,7 +457,8 @@ function origins(file: ts.SourceFile) {
     const next = new Set([...seen, name.text]);
     return every(name.text, {
       value: (value) => numericKey(value, next),
-      type: (type) => type?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(type),
+      type: (type) =>
+        type?.kind === ts.SyntaxKind.NumberKeyword || (!!jsdocNumericName(type) && !rebound(type!.getText())),
     });
   }
 
@@ -554,10 +600,7 @@ const contractTag = /@(?:requires|ensures|decreases|invariant|assert|snapshot|re
 function unchecked(name: ts.Identifier) {
   let node: ts.Node = name.parent;
   while (ts.isBindingElement(node) || ts.isBindingName(node)) node = node.parent;
-  // Other declarations, and a variable that holds a class or a constructor, give a JSDoc type another meaning.
   if (!ts.isParameter(node) && !ts.isVariableDeclaration(node)) return false;
-  const value = node.initializer && unwrap(node.initializer);
-  if (value && (ts.isFunctionExpression(value) || ts.isClassExpression(value))) return false;
   let local = false;
   for (; !ts.isSourceFile(node); node = node.parent) {
     // `with (window) { var Array = x; }` writes the global.
@@ -717,6 +760,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   if (limit) throw new Error(confusedLimit(limit.text));
   const call = ownFunction(file, false);
   if (call) throw new Error(ownCall(call.name));
+  if (ownType(file)) throw new Error(shadowed);
   visit(file);
   // An array is read through its iterator and its constructor, and an accessor can stand in for an absent element.
   const patches =
