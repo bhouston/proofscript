@@ -309,13 +309,8 @@ test('counterexamples print escaped JS string literals', async () => {
 });
 
 test.each([
-  ['s.toUpperCase()', 'String method toUpperCase is unsupported'],
-  ['s.toLowerCase()', 'String method toLowerCase is unsupported'],
-  ['s.trim()', 'String method trim is unsupported'],
-  ["s.padStart(3, ' ')", 'String method padStart is unsupported'],
   ['s.repeat(2)', 'String method repeat is unsupported'],
   ['s.normalize()', 'String method normalize is unsupported'],
-  ["s.split(',')[0]", 'String method split is unsupported'],
   ["s.lastIndexOf('a') === 0 ? s : s", 'String method lastIndexOf is unsupported'],
   ['s.codePointAt(0) === 0 ? s : s', 'String method codePointAt is unsupported'],
   ["s.localeCompare('a') === 0 ? s : s", 'String method localeCompare is unsupported'],
