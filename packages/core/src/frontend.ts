@@ -201,8 +201,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (isNullable(value.sort) || isGeneric(value.sort))
       return coalesce(node, value, lowering.expression(node.right, scope, mode));
     // Under strict null checks a left operand of a non-nullable primitive
-    // type is the value. The right operand never runs.
-    if (missing) fail(node, excluded);
+    // type is the value. The right operand never runs. A field that a package
+    // function takes is never undefined, although its type can say so.
+    if (missing && (value.expr.kind !== 'var' || type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)))
+      fail(node, excluded);
     // The declared type of a field can admit null where the checker has narrowed it away.
     if (value.sort === 'object') fail(node, 'Nullish coalescing of objects is unsupported');
     return value;
