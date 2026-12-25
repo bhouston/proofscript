@@ -169,9 +169,13 @@ export type Expr = { loc: Location } & (
       /** Only in contracts: the exact value after this number of elements. */
       upper?: Expr;
     }
-  // Array-valued forms: an existing binding or a literal.
+  // Array-valued forms: an existing binding, a literal, a join or a slice.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
+  // The elements of several arrays of one sort in order, as in `[...xs, x]`.
+  | { kind: 'join'; arrays: Expr[]; sort: ArraySort }
+  // `name.slice(from, to)`. The positions are safe integers and can be negative.
+  | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
   // An unaliased local array that the function may mutate. `fresh` creates it
   // from a dense literal; `push` and `store` are the values of the assignments
   // that lower `name.push(...values)` and `name[index] = value`.
@@ -222,6 +226,10 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'fresh':
     case 'push':
       return { ...e, values: e.values.map((x) => f(x)) };
+    case 'join':
+      return { ...e, arrays: e.arrays.map((x) => f(x)) };
+    case 'slice':
+      return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
     case 'convert':
     case 'unary':
     case 'increase':
@@ -306,6 +314,8 @@ export type Stmt = { loc: Location } & (
       candidates?: Expr[];
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
+  // Ends the path. The values only make the message, so nothing depends on them but their own checks.
+  | { kind: 'throw'; values: Expr[] }
   // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
   // continue is preceded by a copy of the loop update.
   | { kind: 'break' }
@@ -390,6 +400,8 @@ export interface Report {
   verified: string[];
   /** Source errors, unsupported constructs and unsuccessful proof obligations. */
   diagnostics: Diagnostic[];
+  /** The names in `verified` whose code can throw, itself or in a call. Their postconditions hold whenever they return. */
+  mayThrow?: string[];
   /** Top-level functions that were not checked: components without a contract, and all of a module group that could not be checked. */
   unchecked?: number;
 }

@@ -148,6 +148,7 @@ export function printReport(
   } else {
     for (const [i, name] of report.verified.entries()) {
       console.log('✓ ' + name);
+      if (report.mayThrow?.includes(name)) console.log('  May throw. Its postconditions hold whenever it returns');
       const summary = report.summaries?.[i];
       if (!summary) continue;
       const { preconditions, postconditions, trivialPostconditions, returnRefinements } = summary;

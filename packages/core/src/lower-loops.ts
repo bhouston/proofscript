@@ -4,6 +4,7 @@ import type { Expr, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { assign, variables } from './lower-locals.js';
 import { contract, elementSort, loopTest, marker, type Lowering } from './lowering.js';
+import { isNative } from './syntax.js';
 import { fail, location } from './unsupported.js';
 
 export function measure(lowering: Lowering, arg: ts.Expression, scope: Scope): Expr {
@@ -65,7 +66,13 @@ export function loop(
   let candidates: Expr[] | undefined;
   if (!invariants.length || !decreases || counter) {
     const candidate = inferLoop(test, scope, body);
-    if (!candidate) fail(node, 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)');
+    if (!candidate)
+      fail(
+        node,
+        isNative(node.getSourceFile())
+          ? 'Unsupported loop. Write invariant and decreases clauses before the body'
+          : 'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+      );
     if (!invariants.length) {
       inferred.invariant = candidate.bounds;
       candidates = guess(candidate.index, candidate.sort, candidate.limit, scope, body, fn, 'down' in candidate);

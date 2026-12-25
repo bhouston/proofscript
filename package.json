@@ -9,7 +9,7 @@
   },
   "type": "module",
   "scripts": {
-    "build": "pnpm --filter @rattlescript/cli... run build",
+    "build": "pnpm --filter @rattlescript/cli... --filter @rattlescript/typescript-plugin run build",
     "test": "pnpm build && vitest run",
     "check": "tsx packages/cli/src/cli.ts check",
     "rts": "tsx packages/cli/src/cli.ts",

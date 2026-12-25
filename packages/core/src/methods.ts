@@ -517,12 +517,13 @@ export class Methods {
   }
 
   // Expand a closed, exported const without running the imported module.
-  numericImport(id: ts.Identifier) {
-    const file = id.getSourceFile();
+  /** The value of an imported constant. Set `at` for a name in a comment, to the node with the comment. */
+  numericImport(id: ts.Identifier, at: ts.Node = id) {
+    const file = at.getSourceFile();
     const binding = importedName(file, id.text);
     if (!binding) return;
     const method = ts.findAncestor(
-      id,
+      at,
       (n) => ts.isMethodDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isAccessor(n),
     );
     if (!method) return;

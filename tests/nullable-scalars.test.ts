@@ -257,14 +257,105 @@ export function f(x?: Positive): bigint ensures result > 0n; { return x ?? 1n; }
   expect(await check(outputs[0]!.javascript, '.js')).toMatchObject({ verified: ['f'], messages: [] });
 });
 
-test('a conversion inside an erased specification has no JSDoc form', async () => {
-  const file = fixture(
-    `spec function atLeast(x: float64 | null, y: float64): boolean { return x === null || x !== y; }
-export function f(x: int | null): int | null requires atLeast(x, 0.0); { return x; }`,
-    '.rts',
-  );
-  const { diagnostics } = await compile([file], {});
-  expect(diagnostics.map((d) => d.message)).toEqual(['A conversion to float64|null has no JSDoc form']);
+// A definition replaces the call, so a changed number type or an argument that cannot be narrowed has no JSDoc form.
+const half = `spec function half(x: float64 | null, y: float64): boolean { return x === null || x !== y; }
+spec function chain(x: int | null | undefined): boolean { return x === undefined || half(x, 0.25); }
+spec function next(x: int): boolean { return x !== 7; }
+`;
+const compiled = (code: string) => compile([fixture(half + 'export function f' + code, '.rts')], {});
+const conversion = 'A conversion to float64|null has no JSDoc form';
+const named = 'An argument that can be null or undefined has a JSDoc form only as a name';
+test.each([
+  ['(x: int | null): int requires half(x, 0.25); { return 0; }', conversion],
+  ['(x: int | null | undefined): int requires x === undefined || half(x, 0.25); { return 0; }', conversion],
+  ['(x: int | null | undefined): int requires chain(x); { return 0; }', conversion],
+  // Two names with different sorts, and a parameter that a callback shadows.
+  ['(y: int | null, x: float64 | null): int requires half(x, 0.25) && half(y, 0.25); { return 0; }', conversion],
+  ['(x: float64 | null): int | null ensures half(result, 0.25); { return null; }', conversion],
+  ['(x: int | null, xs: readonly float64[]): int requires xs.every((x) => half(x, 0.25)); { return 0; }', conversion],
+  ['(b: boolean, x: int): int requires half(b ? x : null, 0.25); { return 0; }', named],
+  ['(x: int | null): int requires half(null, 0.25); { return 0; }', named],
+])('has no JSDoc form for %s', async (code, message) => {
+  expect((await compiled(code)).diagnostics.map((d) => d.message)).toEqual([message]);
+});
+
+test.each([
+  ['(x: float64 | null): int requires half(x, 0.25); { return 0; }', '(x === null || x !== 0.25)'],
+  [
+    '(x: int | null): float64 | null ensures half(result, 0.25); { return null; }',
+    '(result === null || result !== 0.25)',
+  ],
+  [
+    '(x: float64 | null): int requires forall(0, 3, (x: int) => half(x, 0.25)); { return 0; }',
+    'forall(0, 3, (x) => (((x) * 1.0) === null || ((x) * 1.0) !== 0.25))',
+  ],
+  ['(x: int | null): int requires x === null || next(x); { return 0; }', 'x === null || (x !== 7)'],
+])('compiled contracts keep the meaning of %s', async (code, clause) => {
+  const { outputs, diagnostics } = await compiled(code);
+  expect(diagnostics).toEqual([]);
+  expect(outputs[0]!.javascript).toContain(clause + '\n');
+  expect(await check(outputs[0]!.javascript, '.js')).toMatchObject({ verified: ['f'], messages: [] });
+});
+
+test('a call that can throw keeps a missing result', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures result === null || result > 0 */
+    export function may(x: int): int | null { if (x < 0) throw new RangeError('negative'); return x === 0 ? null : x; }
+    /** @ensures result >= 1 */
+    export function use(x: int): int { return may(x) ?? 1; }
+    /** @ensures x !== null && Object.is(result, x) */
+    export function guard(x: number | null): number { if (x === null) throw new TypeError(\`Got \${x}\`); return x; }
+    /** @ensures x > 0 && result === undefined */
+    export function bare(x: int): int | undefined { if (x > 0) return; throw new RangeError(); }
+    export function asserted(x: int): int { return may(x)!; }
+    /** @ensures result === 1 */
+    export function falls(x: int): int | undefined { if (x > 5) throw new Error(); if (x > 0) return 1; }
+    export function wrongGuard(x?: number | null): number { if (x === null) throw new Error(); return x!; }`);
+  expect(verified).toEqual(['may', 'use', 'guard', 'bare']);
+  expect(messages).toEqual(['The value can be null', 'Postcondition failed', 'The value can be undefined']);
+});
+
+test('assertions and invariants in comments prove that a value is there', async () => {
+  const loop = (invariant: string, body: string) =>
+    `let best: int | null = 9;
+/** @invariant i >= 0 && ${invariant} */
+for (let i = 0; i < xs.length; i++) { ${body} } return best;`;
+  const { verified, messages } = await check(`
+    export function states(x: int | null): int {
+      const y = x ?? 0;
+      /** @assert x !== null || y === 0 */
+      return y;
+    }
+    export function wrong(x: int | null): int {
+      /** @assert x !== null */
+      return 0;
+    }
+    export function bang(x: int | null): int {
+      /** @assert x! > 0 || x! <= 0 */
+      return 0;
+    }
+    export function keeps(xs: readonly int[]): int | null { ${loop('(best === null || best > 3)', 'best = xs[i] > 3 ? xs[i] : null;')} }
+    export function loses(xs: readonly int[]): int | null { ${loop('best! > 3', 'best = null;')} }`);
+  expect(verified).toEqual(['states', 'keeps']);
+  expect(messages).toEqual(['Assertion failed', 'x can be null', 'best can be null']);
+});
+
+test('array methods take only values that are there', async () => {
+  const { verified, messages } = await check(`
+    export function position(xs: readonly number[], x?: number): number { return x === undefined ? -1 : xs.indexOf(x); }
+    export function append(xs: readonly int[], x: int | null): readonly int[] { if (x === null) return xs; return [...xs, x]; }
+    export function from(xs: readonly int[], start?: int): readonly int[] { return xs.slice(start ?? 0); }
+    export function a(xs: readonly number[], x: number | null): boolean { return xs.includes(x!); }
+    export function b(xs: readonly int[], x: int | null): readonly int[] { return [...xs, x!]; }
+    export function c(xs: readonly int[], end?: int): readonly int[] { return xs.slice(0, end!); }
+    export function d(xs: readonly int[], end?: int): readonly int[] { return xs.slice(0, end); }`);
+  expect(verified).toEqual(['position', 'append', 'from']);
+  expect(messages.toSorted()).toEqual([
+    'Expected number, got number|undefined. Compare it with null or undefined first',
+    'end can be undefined',
+    'x can be null',
+    'x can be null',
+  ]);
 });
 
 test('generated tests pass missing values', async () => {

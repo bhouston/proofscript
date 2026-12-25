@@ -8,7 +8,8 @@ import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { viewClause } from './lower-views.js';
 import { Methods, stable, hasContractTag } from './methods.js';
-import { bindingName, contractCalls, moduleWrites } from './module-writes.js';
+import { bindingName, contractCalls, moduleWrites, patchedBuiltins } from './module-writes.js';
+import { bodyClause, bodyComments, bodyTags, strayTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
@@ -101,14 +102,18 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
 function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   const body = fn.body;
   if (!body || fn.parameters.some((p) => !ts.isIdentifier(p.name))) return [];
-  const names = new Map<string, ts.Identifier>();
+  // Each name, and the node of this file that uses it.
+  const names = new Map<string, [id: ts.Identifier, at: ts.Node]>();
   const own = new Set(fn.parameters.map((p) => p.name.getText()));
-  function visit(node: ts.Node) {
-    if (ts.isIdentifier(node) && bindingName(node)) own.add(node.text);
+  function visit(node: ts.Node, at?: ts.Node) {
+    if (ts.isIdentifier(node) && !at && bindingName(node)) own.add(node.text);
     if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node))
-      names.set(node.text, node);
-    ts.forEachChild(node, visit);
+      names.set(node.text, [node, at ?? node]);
+    ts.forEachChild(node, (child) => visit(child, at));
   }
+  for (const { node, tags } of bodyComments(ts.isArrowFunction(fn) ? fn.parent.parent.parent : fn))
+    for (const tag of tags)
+      visit(ts.createSourceFile('clause.js', '(' + bodyClause(tag) + ')', ts.ScriptTarget.ES2022, true), node);
   visit(body);
   for (const name of own) names.delete(name);
   const parts: Piece[] = [];
@@ -126,16 +131,17 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
       parts.push({ origin: d.getStart(), text: 'const ' + d.getText() + ';\n' });
     }
   }
-  for (const [name, id] of names) {
-    const value = methods.numericImport(id);
-    if (value !== undefined) parts.push({ origin: id.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
+  for (const [name, [id, at]] of names) {
+    const value = methods.numericImport(id, at);
+    if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
   }
   return parts;
 }
 
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
 // property of that name may have replaced it on a built-in prototype. A key
-// known only at run time is not counted: `counts[key] = 1` is ordinary code.
+// known only at run time counts only in a file that reaches the prototype of a
+// built-in: `counts[key] = 1` is ordinary code.
 // `own` has the members of imported namespaces, which no code can replace.
 export function standardCalls(
   node: ts.Node,
@@ -146,10 +152,15 @@ export function standardCalls(
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     !['Math', 'Number', 'Object'].includes(node.expression.expression.getText()) &&
-    written.has(node.expression.name.text) &&
+    (written.has(node.expression.name.text) || written.has(patchedBuiltins)) &&
     !own?.has(node.expression)
   )
     throw new Error('The method ' + node.expression.name.text + ' may be replaced in this file');
+  if (
+    written.has(patchedBuiltins) &&
+    (ts.isSpreadElement(node) || ts.isForOfStatement(node) || ts.isArrayBindingPattern(node))
+  )
+    throw new Error('The iterator of an array may be replaced in this file');
   ts.forEachChild(node, (child) => standardCalls(child, written, own));
 }
 
@@ -248,8 +259,10 @@ function project(
   }
   // Reporting counts the clauses of the source.
   const isolatedTags = new Map<string, ts.JSDocTag[]>();
-  function contracts(node: ts.Node) {
+  // Set `checked` for a function that is checked even without tags of its own.
+  function contracts(node: ts.Node, checked = false) {
     const tags = ts.getJSDocTags(node).filter((tag) => unbound.has(tag.getStart()));
+    if (tags.length || checked) for (const tag of bodyTags(node)) unbound.delete(tag.getStart());
     const name = ts.isVariableStatement(node) ? constArrow(node)?.name : ts.isFunctionDeclaration(node) && node.name;
     if (name) isolatedTags.set(name.text, tags);
     if (ts.isClassDeclaration(node.parent) && node.parent.name && ts.isClassElement(node)) {
@@ -341,7 +354,7 @@ function project(
     // With --isolated, existing instances are assumed to satisfy invariants.
     const invariants = classesOnly ? methods.invariants({ file: source, name: statement.name.text }) : [];
     const constructor = statement.members.find(ts.isConstructorDeclaration);
-    const own = constructor ? contracts(constructor) : [];
+    const own = constructor ? contracts(constructor, invariants.length > 0) : [];
     if (own.length || (invariants.length && (constructor || statement.heritageClauses))) {
       try {
         lower(statement.name);
@@ -411,7 +424,7 @@ function project(
   }
   for (const offset of unbound)
     if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
-      return error(offset, 'Expected a contract on a function or instance method');
+      return error(offset, strayTag(source, offset, 'Expected a contract on a function or instance method'));
   if (pieces.some((piece) => piece.construction))
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@rattlescript/core';\n" });
   const input = pieces.map((p) => p.text).join('');

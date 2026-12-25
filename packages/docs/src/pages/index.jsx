@@ -67,10 +67,10 @@ const comparison = [
     [
       ['Source files', null, 'JS, TS', 'TS', 'TS', 'TS', 'JS', 'TS'],
       ['Installs with npm alone', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Every annotation can be a comment', 230, 'Partial', 'Yes', 'No', 'Yes', 'No', 'Yes'],
+      ['Every annotation can be a comment', 519, 'Partial', 'Yes', 'No', 'Yes', 'No', 'Yes'],
       ['Contracts for library functions', null, 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
       ['Runtime checks on exports', 500, 'Partial', 'Yes', 'No', 'Yes', 'No', 'No'],
-      ['Errors in the editor', 498, 'No', 'No', 'Yes', 'No', 'Yes', 'Yes'],
+      ['Errors in the editor', null, 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
     ],
   ],
   [
@@ -96,8 +96,8 @@ const comparison = [
   [
     'Code it accepts',
     [
-      ['null and undefined', 271, 'No', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
-      ['throw', 268, 'No', 'Partial', 'No', 'No', 'No', 'Yes'],
+      ['null and undefined', null, 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
+      ['throw', 520, 'Partial', 'Partial', 'No', 'No', 'No', 'Yes'],
       ['Arrays of objects', 270, 'No', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],
       ['Tagged union parameters', 492, 'No', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
       ['Generic functions', 392, 'No', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
@@ -168,8 +168,7 @@ export default function Home() {
               <h3>JSDoc, on the code you have</h3>
               <p>
                 Add <code>@requires</code> and <code>@ensures</code> to an existing function. There is no build step.
-                Some loops also need an imported <code>invariant()</code> call, which does run. Here is the fix, under
-                the same comment:
+                Some loops also need an invariant, which can be a comment too. Here is the fix, under the same comment:
               </p>
               <CodeBlock language="js" title="checkout.js">
                 {fix}
@@ -260,8 +259,8 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> There is no support yet for <code>null</code>,{' '}
-              <code>throw</code>, <code>async</code> or arrays of objects.{' '}
+              <strong>It does not cover all of JavaScript.</strong> There is no support yet for <code>try</code>/
+              <code>catch</code>, <code>async</code> or arrays of objects.{' '}
               <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>

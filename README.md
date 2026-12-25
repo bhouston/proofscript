@@ -89,7 +89,7 @@ export function discount(price: bigint, coupon: bigint): bigint {
 
 Plain `number` means a real JavaScript number, including fractions, NaN and infinities. Use [`int`](packages/docs/docs/numbers.md) for safe integers. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even when a function has no `@ensures`.
 
-In an existing JavaScript file, `rts check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `rts check` without files uses your [`tsconfig.json`](https://bhouston.github.io/rattlescript/docs/tsconfig). Add `--watch` to check again whenever a file changes. Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
+In an existing JavaScript file, `rts check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `rts check` without files uses your [`tsconfig.json`](https://bhouston.github.io/rattlescript/docs/tsconfig). Add `--watch` to check again whenever a file changes, or [see failures in your editor](packages/docs/docs/editor.md). Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
 
 ## Or write a `.rts` module
 
@@ -114,7 +114,7 @@ RattleScript also reads contracts from the type declarations of [packages you im
 
 ## What it can check today
 
-- **Works on:** synchronous functions using numbers, bigints, booleans, strings, readonly records, arrays that the function only reads, and local `Map` and `Set` values. Branches, loops, recursion and calls between checked functions are supported. Some loops need an invariant that you write, which in JavaScript and TypeScript is a [runtime import with a cost](packages/docs/docs/supported.md#what-invariant-costs).
+- **Works on:** synchronous functions using numbers, bigints, booleans, strings, readonly records, arrays that the function only reads, and local `Map` and `Set` values. Branches, loops, recursion and calls between checked functions are supported. Some loops need an invariant that you write, in a [comment before the loop](packages/docs/docs/jsdoc.md#loop-invariants-and-assertions).
 - **Does not work on:** async code, JSDoc functions that return objects (TypeScript ones can), most mutation of shared objects, calls to libraries without contracts, and much of everyday application code. Unsupported code is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](SECURITY.md).
 - **Can give up:** hard arithmetic, especially floating point, can exhaust the solver's budget. That is reported as inconclusive and fails the check.
 

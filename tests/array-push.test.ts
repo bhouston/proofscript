@@ -278,7 +278,7 @@ test('mutation that could be observed through another reference is rejected', as
     ['export function g(): int { [0].push(1); return 0; }', 'push is supported only on a local array'],
     [
       'export function g(xs: readonly int[]): readonly int[] { const r = [...xs]; r.push(1); return r; }',
-      'Expected a dense array literal without spreads',
+      'A local array that changes must start as an array literal without spreads',
     ],
     ['export function g(): int { const r = []; r.push(1); return r.length; }', 'Annotate the element type'],
   ];

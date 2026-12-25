@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { arraySort, declared, primitive } from './declared-sorts.js';
 import { isArray, isCollection, isNullable } from './ir.js';
+import { unsupportedMethod } from './array-reads.js';
 import type { ArrayMethod, ArraySort, Expr, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
@@ -14,7 +15,7 @@ import {
   type Lowering,
   type Mode,
 } from './lowering.js';
-import { numeric, type Typed } from './scalar.js';
+import { binary, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 export function aliasing(operation: string) {
@@ -23,6 +24,8 @@ export function aliasing(operation: string) {
     ' is supported only on a local array initialized with an array literal in this function. Parameters and other bindings may be aliased'
   );
 }
+
+const dense = 'Expected an array literal without holes';
 
 function arrayOf(sort: Sort, node: ts.Node): ArraySort {
   if (sort === 'boolean' || sort === 'string' || sort === 'object' || isNullable(sort))
@@ -152,8 +155,7 @@ export function iterate(
   if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
-  if (!['every', 'some', 'findIndex', 'map', 'filter'].includes(method))
-    fail(node, 'Unsupported array method ' + method + '. Expected every, some, findIndex, map, filter or reduce');
+  if (!['every', 'some', 'findIndex', 'map', 'filter'].includes(method)) fail(node, unsupportedMethod(method));
   const arrow = node.arguments[0];
   if (
     node.typeArguments ||
@@ -189,6 +191,51 @@ export function iterate(
     ...(result && { sort: result }),
   };
   return { sort: result, expr };
+}
+
+// `xs.includes(e)` is `xs.some((x) => x === e)`, except that NaN equals itself. `xs.indexOf(e)` is
+// `xs.findIndex((x) => x === e)`. Neither equality separates 0 from -0.
+export function search(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  scope: Scope,
+  mode: Mode,
+  name: string,
+  sort: ArraySort,
+  method: 'includes' | 'indexOf',
+): Typed {
+  const { float64, mixed } = lowering;
+  const loc = location(node);
+  const [argument] = node.arguments;
+  if (node.typeArguments || node.arguments.length !== 1 || ts.isSpreadElement(argument!))
+    return fail(node, `Expected ${method}(value) on an array with one argument. A start position is unsupported`);
+  const variable = (id: string): Expr => ({ kind: 'var', loc, name: id });
+  const value = lowering.expression(argument!, scope, mode);
+  // Evaluate the value once. A name or a literal has nothing to evaluate, and gives the same formula as `some`.
+  const { kind } = value.expr;
+  const simple = kind === 'literal' || (kind === 'var' && !value.expr.guard);
+  const bound = simple ? undefined : lowering.freshCallbackBinding();
+  const wanted: Typed = bound ? { sort: value.sort, expr: variable(bound) } : value;
+  const element = lowering.freshCallbackBinding();
+  const found: Typed = { sort: elementSort(sort), expr: variable(element) };
+  let { expr: body } = binary(node, loc, '===', node, found, argument!, wanted, float64, mixed, fail);
+  if (method === 'includes' && numeric(found.sort) && found.sort !== 'number') {
+    const left = convert(found, 'float64', node);
+    const same: Expr = { kind: 'binary', op: 'is', loc, left, right: convert(wanted, 'float64', argument!) };
+    body = { kind: 'binary', op: '||', loc, left: body, right: same };
+  }
+  const match: Expr = {
+    kind: 'iterate',
+    loc,
+    method: method === 'includes' ? 'some' : 'findIndex',
+    name,
+    element,
+    body,
+  };
+  return {
+    sort: method === 'includes' ? 'boolean' : 'number',
+    expr: bound ? { kind: 'binding', loc, name: bound, value: value.expr, body: match } : match,
+  };
 }
 
 // A left fold with an explicit initial value. The callback may start with
@@ -267,7 +314,41 @@ export function reduce(
   };
 }
 
-// Array-valued expressions: a binding, a dense literal, map, or a call to a
+// `[a, ...xs, b]`. Each run of plain elements between two spreads is an array of its own.
+function joined(
+  lowering: Lowering,
+  node: ts.ArrayLiteralExpression,
+  scope: Scope,
+  mode: Mode,
+  target?: ArraySort,
+): { sort: ArraySort; expr: Expr } {
+  let sort = target;
+  const parts = node.elements.map((e) => {
+    if (ts.isOmittedExpression(e)) return fail(e, dense);
+    if (!ts.isSpreadElement(e)) return { node: e, value: lowering.expression(e, scope, mode) };
+    // A spread copies the elements that a local array has now, so it creates no alias.
+    const array = arrayValue(lowering, e.expression, scope, mode, sort, true);
+    if (!array)
+      return fail(e, 'Expected to spread an array binding, literal, map, filter, slice or array-returning call');
+    ({ sort } = array);
+    return { node: e, array: array.expr };
+  });
+  const arrays: Expr[] = [];
+  for (const part of parts) {
+    if (part.array) {
+      arrays.push(part.array);
+      continue;
+    }
+    const value = convert(part.value, elementSort(sort!), part.node);
+    const last = arrays.at(-1);
+    // An array literal that is spread can go on with the next elements too.
+    if (last?.kind === 'elements') last.values.push(value);
+    else arrays.push({ kind: 'elements', loc: location(part.node), sort: sort!, values: [value] });
+  }
+  return { sort: sort!, expr: { kind: 'join', loc: location(node), sort: sort!, arrays } };
+}
+
+// Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
 export function arrayValue(
   lowering: Lowering,
@@ -294,9 +375,11 @@ export function arrayValue(
     if (mutable.has(name) && !returning)
       fail(node, 'A mutable local array cannot be aliased. Return it or read it with .length and indexing');
     result = { sort, expr: { kind: 'array', loc, name } };
+  } else if (ts.isArrayLiteralExpression(node) && node.elements.some(ts.isSpreadElement)) {
+    result = joined(lowering, node, scope, mode, target);
   } else if (ts.isArrayLiteralExpression(node)) {
     const values = node.elements.map((e) => {
-      if (ts.isSpreadElement(e) || ts.isOmittedExpression(e)) fail(e, 'Expected a dense array literal without spreads');
+      if (ts.isOmittedExpression(e)) fail(e, dense);
       return lowering.expression(e, scope, mode);
     });
     const sort = target ?? (values[0] ? arrayOf(values[0].sort, node) : undefined);
@@ -309,23 +392,30 @@ export function arrayValue(
     ts.isPropertyAccessExpression(node.expression) &&
     !node.expression.questionDotToken &&
     ts.isIdentifier(node.expression.expression) &&
-    (node.expression.name.text === 'map' || node.expression.name.text === 'filter')
+    ['map', 'filter', 'slice'].includes(node.expression.name.text)
   ) {
     const name = lowering.irName(node.expression.expression);
     const method = node.expression.name.text;
     const sort = scope.get(name);
     if (!isArray(sort)) return;
-    const mapped = iterate(
-      lowering,
-      node,
-      scope,
-      mode,
-      name,
-      sort,
-      method,
-      method === 'map' && target ? elementSort(target) : undefined,
-    );
-    result = { sort: mapped.sort!, expr: mapped.expr };
+    if (method === 'slice') {
+      if (node.typeArguments || node.arguments.length > 2)
+        fail(node, 'Expected slice(start, end) with at most two positions');
+      const [from, to] = node.arguments.map((e) => lowering.expected(e, scope, mode, 'number'));
+      result = { sort, expr: { kind: 'slice', loc, name, ...(from && { from }), ...(to && { to }) } };
+    } else {
+      const mapped = iterate(
+        lowering,
+        node,
+        scope,
+        mode,
+        name,
+        sort,
+        method,
+        method === 'map' && target ? elementSort(target) : undefined,
+      );
+      result = { sort: mapped.sort!, expr: mapped.expr };
+    }
   } else return;
   if (target && result.sort !== target) fail(original, 'Expected readonly ' + target);
   return result;
@@ -338,7 +428,8 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   if (!ts.isArrayLiteralExpression(init))
     fail(d, 'Only an array literal assigned to a local can be mutated with push or index assignment');
   const values = init.elements.map((e) => {
-    if (ts.isSpreadElement(e) || ts.isOmittedExpression(e)) fail(e, 'Expected a dense array literal without spreads');
+    if (ts.isSpreadElement(e)) fail(e, 'A local array that changes must start as an array literal without spreads');
+    if (ts.isOmittedExpression(e)) fail(e, dense);
     return lowering.expression(e, scope, executable);
   });
   const annotation = d.type ?? ts.getJSDocType(d);

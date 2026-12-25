@@ -72,6 +72,8 @@ test.each([
   [loop('i < 5', 'invariant next(i) > 0;'), call],
   [f('ghost const g = next(x); return x;'), call],
   [f('trivial(next(x)); return x;'), call],
+  [f('return x;', 'requires xs.includes(next(x));'), call],
+  [f('return x;', 'requires xs.indexOf(s.read(0)) === 0;'), unmodeled],
   [reducer('invariant(next(a) > 0);'), callback],
   // Assertions. A call is evaluated like in executable code.
   [f('assert s.probe(1) > 0; return x;'), external],
@@ -92,6 +94,8 @@ test.each([
   [f('return xs.every(y => s.probe(y) > 0) ? 1 : 0;'), external],
   [f('return xs.every(y => next(y) > 0) ? 1 : 0;'), callback],
   [f('assert xs.every(y => next(y) > 0); return x;'), callback],
+  [f('return xs.every(y => xs.includes(next(y))) ? 1 : 0;'), callback],
+  [f('return xs.every(y => xs.slice(1) === xs) ? 1 : 0;'), 'Bind a slice result directly to a const or return it'],
   [f('return xs.every(y => valid(y)) ? 1 : 0;'), spec],
   [f('return xs.reduce((a, y) => next(a), 0);'), callback],
   [f('return xs.reduce((a, y) => a + s.probe(y), 0);'), external],
