@@ -83,6 +83,23 @@ const mixedClass = (node: ts.ClassDeclaration): Diagnostic => {
   return { file: source.fileName, line: line + 1, column: character + 1, message };
 };
 
+function remember<T>() {
+  const known = new Map<string, T>();
+  return (key: string, make: () => T): T => {
+    if (!known.has(key)) known.set(key, make());
+    return known.get(key)!;
+  };
+}
+// TypeScript's own library and the bundled packs do not change while a process runs, and reading them takes most of
+// the time of a small check. Programs can share parsed files, as in TypeScript's language service: a checker keeps
+// what it finds to itself. So must this package. A value kept for a shared file may depend on its text only, never on
+// the options, the approved packs or the project of a check.
+const librarySources = remember<ts.SourceFile | undefined>();
+/** The part of a bundled pack that TypeScript reads, by path and `lib`. */
+const checkerPacks = remember<ts.SourceFile>();
+/** The models of a list of bundled packs. */
+const packModels = remember<Libraries>();
+
 // The contracts of a project declaration file, with a diagnostic for a block that nothing reads.
 function readDeclarations(path: string) {
   const text = ts.sys.readFile(path);
@@ -135,7 +152,7 @@ function rewriteProgram(
   { classes, proposal, trackFields, keepOriginals }: LoadRequest,
 ) {
   const { native } = inputs;
-  const { projectPacks, definitions } = packs;
+  const { bundled, projectPacks, definitions } = packs;
   const { projected, classesOnly, float64 } = config;
   // Types described by a pack, which a projection must not confuse
   // with a type of the same name in the checked file.
@@ -143,10 +160,10 @@ function rewriteProgram(
   let packFiles: Map<string, ts.SourceFile> | undefined;
   const readPacks = () =>
     (packFiles ??= new Map(
-      definitions.map((path) => [
-        path,
-        ts.createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022, true),
-      ]),
+      definitions.map((path) => {
+        const source = () => ts.createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022, true);
+        return [path, bundled.includes(path) ? librarySources('pack ' + path, source)! : source()];
+      }),
     ));
   const packTypes = () =>
     (packNames ??= new Set(
@@ -162,11 +179,23 @@ function rewriteProgram(
   const virtual = (path: string) => native.has(resolve(path)) || !!classes?.generated.has(resolve(path));
   host.fileExists = (path) => virtual(path) || ts.sys.fileExists(resolve(path));
   const parse = host.getSourceFile.bind(host);
+  const libraryFolder = resolve(host.getDefaultLibLocation!());
   const parsedFiles = new Map<string, ts.SourceFile | undefined>();
   const read: typeof parse = (givenPath, ...format) => {
     let path = givenPath;
     path = resolve(path);
-    if (!parsedFiles.has(path)) parsedFiles.set(path, parse(path, ...format));
+    if (!parsedFiles.has(path)) {
+      const [parsing] = format;
+      const { languageVersion, impliedNodeFormat } =
+        typeof parsing === 'object' ? parsing : { languageVersion: parsing, impliedNodeFormat: undefined };
+      const source = () => parse(path, ...format);
+      parsedFiles.set(
+        path,
+        dirname(path) === libraryFolder || bundled.includes(path)
+          ? librarySources([languageVersion, impliedNodeFormat, path].join('\n'), source)
+          : source(),
+      );
+    }
     return parsedFiles.get(path);
   };
   const sourceHost = { ...host, getSourceFile: read };
@@ -181,7 +210,7 @@ function rewriteProgram(
   const libraryFiles = new Map<string, ts.SourceFile | undefined>();
   let declared: ReturnType<typeof libraryMembers> | undefined;
   const readLibrary = (name: string) => {
-    const path = resolve(host.getDefaultLibLocation!(), name);
+    const path = resolve(libraryFolder, name);
     if (!libraryFiles.has(path)) libraryFiles.set(path, read(path, ts.ScriptTarget.ES2022));
     return libraryFiles.get(path);
   };
@@ -189,10 +218,7 @@ function rewriteProgram(
   const methodSources = new MethodSources(
     options,
     host,
-    (path) =>
-      dirname(path) === resolve(host.getDefaultLibLocation!())
-        ? readLibrary(basename(path))
-        : read(path, ts.ScriptTarget.ES2022),
+    (path) => (dirname(path) === libraryFolder ? readLibrary(basename(path)) : read(path, ts.ScriptTarget.ES2022)),
     // The diagnostics come from the load of the whole program.
     () => (libs ??= loadContracts(readPacks(), packs).libs),
   );
@@ -226,7 +252,10 @@ function rewriteProgram(
       if (original && definitions.includes(path)) {
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(original), format);
         packSources.set(path, original);
-        return packForChecker(original, (declared ??= libraryMembers(options, readLibrary)));
+        const libraries = options.lib ?? [ts.getDefaultLibFileName(options)];
+        return checkerPacks([original.impliedNodeFormat, path, ...libraries].join('\n'), () =>
+          packForChecker(original, (declared ??= libraryMembers(options, readLibrary))),
+        );
       }
       if (!projected && original && implementationFile(path) && original.statements.some(contractClass))
         classFiles.set(path, original);
@@ -353,11 +382,14 @@ function inspectProgram(
 // Read the models of the packs.
 function loadContracts(
   packSources: ReadonlyMap<string, ts.SourceFile>,
-  { trusted, projectPacks, definitions }: Packs,
+  { trusted, bundled, projectPacks, definitions }: Packs,
 ): { libs: Libraries; declarations: ts.SourceFile[]; diagnostics: Diagnostic[] } {
   const diagnostics: Diagnostic[] = [];
   const declarations = definitions.flatMap((path) => packSources.get(path) ?? []);
-  const libs = loadLibraries(declarations);
+  const names = declarations.map((source) => resolve(source.fileName));
+  const libs = names.every((name) => bundled.includes(name))
+    ? new Map(packModels(names.join('\n'), () => loadLibraries(declarations)))
+    : loadLibraries(declarations);
   for (const [path, pack] of projectPacks) {
     const reject = (line: number, message: string) => diagnostics.push({ file: path, line, column: 1, message });
     if (!trusted(path)) {
