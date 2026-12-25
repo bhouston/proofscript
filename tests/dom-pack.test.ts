@@ -568,8 +568,8 @@ test('nested objects have independent inputs, and a const can name one', async (
   expect(report.verified).toEqual(['kids', 'filtered', 'secure', 'located', 'cancel']);
   expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
     'Expected a declared library field',
+    ...Array(2).fill('Optional chaining is unsupported. Compare the value with null or undefined first'),
     ...Array(4).fill('Postcondition failed'),
-    ...Array(2).fill('Unsupported expression: PropertyAccessExpression'),
     ...Array(3).fill('Whole library objects cannot be used as values'),
   ]);
 });
