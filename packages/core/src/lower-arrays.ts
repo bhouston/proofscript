@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { arraySort, declared, nullableElements, primitive } from './declared-sorts.js';
+import { arraySort, declared, nullableElements, primitive, refuseAny } from './declared-sorts.js';
 import { instantiateSort } from './generics.js';
 import { arrayOf, elementSort, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import { unsupportedMethod } from './array-reads.js';
@@ -17,7 +17,7 @@ import {
   type RecordPath,
 } from './lowering.js';
 import { bindPath, firstField, recordPath, unsupportedCall } from './lower-records.js';
-import { binary, numeric, type Typed } from './scalar.js';
+import { binary, numeric, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 export function aliasing(operation: string) {
@@ -33,8 +33,11 @@ const dense = 'Expected an array literal without holes';
 function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
   const { base } = sortParts(sort);
   if (!base) fail(node, 'Declare the type of an array whose first element is null or undefined');
-  if (base === 'boolean' || base === 'string' || sort === 'object')
-    return fail(node, 'Array elements must be bigint or numeric');
+  if (base === 'boolean' || base === 'string' || sort === 'object' || sort === 'unknown')
+    return fail(
+      node,
+      `Array elements must be bigint or numeric${sort === 'unknown' ? ', but this value has the type unknown or any' : ''}`,
+    );
   if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
   return arrayOf(sort);
 }
@@ -341,6 +344,7 @@ export function reduce(
   const init = lowering.expression(initial, scope, mode);
   if (isNullable(init.sort)) fail(initial, 'The accumulator of reduce cannot be null or undefined');
   if (isGeneric(init.sort)) fail(initial, 'The accumulator of reduce cannot be of a type parameter. Use a loop');
+  if (init.sort === 'unknown') fail(initial, untested('reduce'));
   const state = new Map(scope);
   const [first, ...others] = arrow.parameters;
   const acc = lowering.introduce(parameterName(first!), state);
@@ -495,6 +499,7 @@ export function arrayValue(
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
   } else return;
+  if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker);
   if (target && result.sort !== target) fail(original, `Expected readonly ${target}, got ${result.sort}`);
   return result;
 }
@@ -514,6 +519,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const sort =
     (annotation && arraySort(annotation, checker, policy, 'local')) ??
     (values[0] ? newArrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
+  if (annotation) refuseAny(d, checker);
   if (!sort)
     return fail(
       d,

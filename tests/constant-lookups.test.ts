@@ -422,7 +422,7 @@ test.each([
   'Object.assign(T[k], v);',
   'Object.defineProperty(T[k], m, v);',
 ])('a value of a table is not written: %s', async (code) => {
-  const read = `/** @returns {number}\n * @ensures result === 1 */\nexport function f() { return T.a; }\n`;
+  const read = `/** @returns {boolean}\n * @ensures result */\nexport function f() { return 'a' in T; }\n`;
   for (const value of ['{ a: 1 }', 'Object.freeze({ a: 1 })'])
     for (const options of [{}, { isolated: true }]) {
       const table = `/** @type {any} */\nconst T = ${value};\n${read}`;

@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { isAny } from './declared-sorts.js';
 import { arrayOf, sortParts, type Expr, type Fn, type Location, type Shape, type Sort, type Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { contract, convert, executable, type Lowering, type Mode, type RecordPath } from './lowering.js';
@@ -77,7 +78,7 @@ const read = (name: string, index: Expr | undefined, loc: Location): Expr =>
 /** The first field of an array of records. It stands for the array where only the length matters. */
 export function firstField({ name, sort }: RecordPath) {
   const [field] = leaves(name + '[]', sort as Shape);
-  return { name: field!.name, sort: arrayOf(field!.sort as Exclude<Sort, 'object'>) };
+  return { name: field!.name, sort: arrayOf(field!.sort as Exclude<Sort, 'object' | 'unknown'>) };
 }
 
 /** A field that a record parameter leads to, or the length of an array of records. */
@@ -245,6 +246,11 @@ export function checkFields(checker: ts.TypeChecker, arg: ts.Expression, wanted:
       `The type of the argument does not declare ${name} as a plain field, so reading it could run a getter. Pass a new object with the values`,
     );
   function compare(given: ts.Type, want: ts.Type, path: string) {
+    if (isAny(given) && !isAny(want))
+      fail(
+        arg,
+        `The type of ${path.slice(0, -1) || 'this argument'} is any, which TypeScript accepts for every other type. Write the type of the value`,
+      );
     if (given === want || seen.get(want)?.has(given)) return;
     seen.set(want, (seen.get(want) ?? new Set()).add(given));
     for (const to of objects(want))
@@ -261,7 +267,10 @@ export function checkFields(checker: ts.TypeChecker, arg: ts.Expression, wanted:
   }
   function visit(node: ts.Expression, want: ts.Type, path: string): void {
     // A cast in a comment does not change the object.
-    if (ts.isParenthesizedExpression(node)) return visit(node.expression, want, path);
+    if (ts.isParenthesizedExpression(node)) {
+      compare(checker.getTypeAtLocation(node), want, path);
+      return visit(node.expression, want, path);
+    }
     if (!ts.isObjectLiteralExpression(node)) return compare(checker.getTypeAtLocation(node), want, path);
     for (const [name, value] of dataFields(node))
       for (const to of objects(want)) {

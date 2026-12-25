@@ -35,10 +35,26 @@ export interface NullableTerm {
   undefined: Bool;
   value?: Term;
 }
-export type AnyTerm = Term | NullableTerm;
+/** What typeof gives, but null has a tag of its own. The tag of a term is a position in this list. */
+export const tags = ['undefined', 'null', 'boolean', 'number', 'bigint', 'string', 'symbol', 'function', 'object'];
+/**
+ * Any JavaScript value. A view means something only under its tag, and is absent if the value never has that tag.
+ * Two symbols, functions or objects are one value if their tags and their identities are equal.
+ */
+export interface UnknownTerm {
+  sort: 'unknown';
+  tag: Arith;
+  views: { [tag: string]: Term };
+  identity?: Arith;
+}
+export const hasTag = ({ tag }: UnknownTerm, ...names: string[]): Bool =>
+  tag.ctx.Or(...names.map((name) => tag.eq(tags.indexOf(name))));
+
+export type AnyTerm = Term | NullableTerm | UnknownTerm;
 
 /** The parts of a value as one that could be null or undefined. */
 export function lifted(ctx: Context, term: AnyTerm): Pick<NullableTerm, 'null' | 'undefined' | 'value'> {
+  if (term.sort === 'unknown') throw new Error('Expected a value of a known type');
   if (term.sort === 'generic')
     return { null: isValue(term, 'null'), undefined: isValue(term, 'undefined'), value: term };
   const never = ctx.Bool.val(false);

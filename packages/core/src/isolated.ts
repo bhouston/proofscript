@@ -188,6 +188,9 @@ export function standardCalls(
     (ts.isSpreadElement(node) || ts.isForOfStatement(node) || ts.isArrayBindingPattern(node))
   )
     throw new Error('The iterator of an array may be replaced in this file');
+  // Code can also reach the class under another name, so the name of the symbol is enough.
+  if (node.kind === ts.SyntaxKind.InstanceOfKeyword && node.getSourceFile().text.includes('hasInstance'))
+    throw new Error('Symbol.hasInstance may replace instanceof in this file');
   ts.forEachChild(node, (child) => standardCalls(child, written, own));
 }
 
