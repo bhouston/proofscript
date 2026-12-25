@@ -1,10 +1,10 @@
 import ts from 'typescript';
 import { trigArity } from './float64.js';
-import { isNullable, nullable, sortParts } from './ir.js';
+import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
-import { binary as scalarBinary, type Typed } from './scalar.js';
+import { binary as scalarBinary, common, opaque, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // `Number.EPSILON` and other constants. Returns undefined for one without a meaning in this mode.
@@ -62,12 +62,18 @@ export function mathCall(
     const args = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
     return { sort: 'float64', expr: { kind: 'math', loc, method, args } };
   }
-  if (float64 && name === 'Object' && method === 'is') {
+  if (name === 'Object' && method === 'is') {
     if (!checker.getSymbolAtLocation(receiver)?.valueDeclaration?.getSourceFile().hasNoDefaultLib)
       fail(node, 'Expected the global Object object');
     if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
-    const [left, right] = node.arguments.map((arg) => {
-      const value = lowering.expression(arg, scope, mode);
+    const values = node.arguments.map((arg) => lowering.expression(arg, scope, mode));
+    const generic = values.some(({ sort }) => isGeneric(sortParts(sort).base));
+    if (!float64 && !generic) return;
+    // Both sides have one type parameter, or one is only null or undefined.
+    if (generic) common(values[0]!.sort, values[1]!.sort, node, fail);
+    const [left, right] = values.map((value, i) => {
+      const arg = node.arguments[i]!;
+      if (generic) return value.expr;
       const own = isNullable(value.sort) ? sortParts(value.sort) : undefined;
       if (own && !own.base) return value.expr;
       return convert(value, own ? nullable('float64', own) : 'float64', arg);
@@ -85,6 +91,7 @@ export function mathCall(
     if (node.arguments.length !== 1) fail(node, 'Expected one argument to Number.' + method);
     const { sort, expr } = lowering.expression(node.arguments[0]!, scope, mode);
     if (sort === 'object') fail(node, 'Expected a scalar argument to Number.' + method);
+    if (method !== 'isNaN' && isGeneric(sortParts(sort).base)) fail(node, opaque('Number.' + method, sort));
     const args = [expr];
     return { sort: 'boolean', expr: { kind: 'math', loc, method, args } };
   }

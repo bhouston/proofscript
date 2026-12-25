@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { bodyTags, confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
-import { jsdocNumericName } from './jsdoc-numeric.js';
+import { bindingName, jsdocNumericName } from './jsdoc-numeric.js';
 import { suppresses } from './untrusted.js';
 
 // Isolated checks read declarations and ignore the rest of the module. This is
@@ -39,27 +39,6 @@ export const intrinsics = new Set(
     'JSON Promise Reflect Proxy Intl Iterator ReadonlyArray ReadonlyMap ReadonlySet'
   ).split(' '),
 );
-
-// A name introduced for code: a variable, parameter, import, function, class,
-// enum or namespace. Property names, labels and types introduce none.
-export function bindingName(node: ts.Identifier) {
-  const parent = node.parent;
-  return (
-    (ts.isVariableDeclaration(parent) ||
-      ts.isParameter(parent) ||
-      ts.isBindingElement(parent) ||
-      ts.isFunctionDeclaration(parent) ||
-      ts.isFunctionExpression(parent) ||
-      ts.isClassLike(parent) ||
-      ts.isEnumDeclaration(parent) ||
-      ts.isModuleDeclaration(parent) ||
-      ts.isImportEqualsDeclaration(parent) ||
-      ts.isImportClause(parent) ||
-      ts.isNamespaceImport(parent) ||
-      ts.isImportSpecifier(parent)) &&
-    parent.name === node
-  );
-}
 
 // Objects whose members have a fixed meaning. A module that holds one under
 // another name could replace a member, or a method of a class, unseen.
