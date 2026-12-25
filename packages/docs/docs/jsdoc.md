@@ -32,6 +32,27 @@ rts check discount.js
 
 Try changing `? 0n` to `? price`. The first guarantee allows the original price, and the second is automatically true when `coupon >= price`. Only the final guarantee catches the mistake. For example, a 100-cent coupon on a 100-cent purchase must leave zero to pay.
 
+## Add a contract to a documented function
+
+You can leave existing documentation as it is and write the contract in a second comment directly before the function. Save this as `empty.js`:
+
+```js
+/**
+ * Check if an array has no elements.
+ * @param {Array} array The array to inspect.
+ */
+/**
+ * @param {readonly number[]} array
+ * @returns {boolean}
+ * @ensures result === (array.length === 0)
+ */
+export function empty(array) {
+  return array.length === 0;
+}
+```
+
+As in TypeScript, only the last comment gives the function its parameter and result types, so it must have the type of every parameter. The `@param` and `@returns` types of an earlier comment can be generic types without type arguments, such as `{Array}`, or names that TypeScript does not know. TypeScript reports such a type in the last comment, and in an `@overload`, `@callback` or `@typedef` of any comment.
+
 ## State a conditional guarantee
 
 Use `implies(condition, consequence)` in a native contract clause or JSDoc contract, including isolated method specifications. Both arguments must be Boolean. For a function that returns the first number or zero on an empty array, write
