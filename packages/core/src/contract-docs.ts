@@ -71,7 +71,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
     dependencies(fn, (e) => {
       if (e.kind !== 'convert') return;
       const { operand, target } = e;
-      if (operand.kind === 'literal' && operand.value == null) return;
+      if (operand.kind === 'literal' && (operand.value === null || operand.value === undefined)) return;
       // Adding or excluding null and undefined does not convert the number. IR names are unique in a function.
       const { name } = operand.kind === 'var' ? operand : { name: undefined };
       const declared = fn.ensures.some((p) => p.result === name)
