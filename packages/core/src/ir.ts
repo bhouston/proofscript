@@ -381,6 +381,8 @@ export interface Fn {
   effectKey?: string;
   // Record parameters by source name, in declaration order.
   records?: Shape;
+  /** The property chains of parameters that the body copies into fields which the called function cannot read. */
+  copied?: { name: string; optional?: boolean }[][];
   // Record returns carry ordered projections alongside a boolean completion
   // value. The completion value is never accessible as a source expression.
   fields?: Field[];
