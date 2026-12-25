@@ -377,6 +377,9 @@ describe('unreadable contracts are errors', () => {
     expect(await number('@param {Cents} x', '(x: number): number', '\nexport type Cents = int;')).toContain(
       'without aliases',
     );
+    expect(
+      await number('@param {Cents} x', '(x: number | null): number', '\nexport type Cents = int | null;'),
+    ).toContain('without aliases');
     expect(await number('', '(/** @type {int} */ x: number): number')).toContain('in a @param tag');
     expect(await number('@param {number} x', '(x: uint8): number')).toContain('Conversion to int');
     expect(await number('@param {int} x', '(x: number): number')).toContain('Conversion to int');
@@ -447,8 +450,8 @@ describe('unsupported declarations', () => {
     ['a promise', '/** @ensures true */ export declare function half(x: bigint): Promise<bigint>;', 'found Promise'],
     [
       'an optional parameter',
-      '/** @ensures true */ export declare function half(x: bigint, y?: bigint): bigint;',
-      'Optional parameters',
+      '/** @ensures true */ export declare function half(x: bigint, y?: readonly bigint[]): bigint;',
+      'parameter can be optional',
     ],
     [
       'a mutable array',
@@ -752,6 +755,103 @@ import { half as h } from 'bare';\n/** @requires x >= 0n */ export function g(x:
     expect(report).toMatchObject({ verified: [], checked: 1, reused: 0 });
     expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
   });
+});
+
+test('an alias in @param cannot hide the element type of an array', async () => {
+  const { verified, messages } = await check({
+    'acme/index.d.ts': `export type Bytes = readonly uint8[];
+/** @param {Bytes} xs
+ * @requires true
+ * @ensures result <= 255 */
+export declare function first(xs: readonly number[]): number;`,
+    'main.ts': `import { first } from 'acme';
+/** @ensures result <= 255 */
+export function f(xs: readonly number[]): number { return first(xs); }`,
+  });
+  expect(verified).toEqual([]);
+  expect(messages[0]).toContain('found Bytes');
+});
+
+describe('a numeric type that a declaration names in another way', () => {
+  const run = (declarations: string, tag: string, param: string, argument = '300') =>
+    check({
+      'acme/index.d.ts': `${declarations}
+/**
+ * ${tag}
+ * @requires true
+ * @ensures result <= 255 */
+export declare function f(${param}): number;`,
+      'main.ts': `import { f } from 'acme';
+/** @ensures result <= 255 */
+export function g(): number { return f(${argument}); }`,
+    });
+  const row = 'export interface Row { b: uint8 }';
+  const limit = 'export declare const limit: uint8;';
+  test.each([
+    [row, 'Notes', "x: Row['b']"],
+    [row, 'Notes', "x: Row['b'] | null"],
+    [row, 'Notes', "x: Pick<Row, 'b'>['b']"],
+    [row, "@param {Row['b']} x", 'x: number'],
+    [row, "@param {Row['b'] | null} x", 'x: number | null'],
+    ['export interface Table { [key: string]: uint8 }', 'Notes', "x: Table['b']"],
+    ['export type List = { readonly items: readonly uint8[] };', 'Notes', "x: List['items'][number]"],
+    [limit, 'Notes', 'x: typeof limit'],
+    [limit, '@param {typeof limit} x', 'x: number'],
+    ['export declare function make(): uint8;', 'Notes', 'x: ReturnType<typeof make>'],
+  ])('%s with %s and %s', async (declarations, tag, param) => {
+    const { verified, messages } = await run(declarations, tag, param);
+    expect(verified).toEqual([]);
+    expect(messages.join()).toContain('without aliases');
+  });
+  test.each(['/** @type {Byte} */ readonly a: number', '/** @type {Byte} */\n  readonly a: number'])(
+    'a record field with %s',
+    async (field) => {
+      const report = await run('export type Byte = uint8;', 'Notes', `x: { ${field} }`, '{ a: 300 }');
+      expect(report.verified).toEqual([]);
+    },
+  );
+  // The body of a package is not checked, so it can rely on the range of every field.
+  test.each(['x: { readonly k: number; readonly a: Byte }', '{ k }: { readonly k: number; readonly a: Byte }'])(
+    'a field beside one that can be read, in %s',
+    async (param) => {
+      const report = await run('export type Byte = uint8;', 'Notes', param, '{ k: 1, a: 300 }');
+      expect(report.verified).toEqual([]);
+      expect(report.messages.join()).toContain('without aliases');
+    },
+  );
+  test('names of plain types are accepted', async () => {
+    const plain = 'export interface Row { b: number }\nexport type Maybe = number | null;';
+    for (const [tag, param] of [
+      ['Notes', "x: Row['b']"],
+      ['Notes', "x: Row['b'] | null"],
+      ['@param {Maybe} x', 'x: number | null'],
+    ] as const)
+      expect(await run(plain, tag, param)).toMatchObject({ verified: ['g'], messages: [] });
+  });
+});
+
+// `on = true` in the code is `on?: boolean` or `on: boolean | undefined` in the declaration, and the contract reads
+// the parameter after the default.
+test.each(['on?: boolean', 'on: boolean | undefined'])('a declared %s can have a default', async (param) => {
+  const run = (code: string) =>
+    check({
+      'acme/index.d.ts': `/** @ensures result === (on === true ? 1 : 0) */
+export declare function level(${param}): number;`,
+      'main.ts': `import { level } from 'acme';\n${code}`,
+    });
+  const missing = param.includes('?') ? ['', 'undefined'] : ['undefined'];
+  for (const argument of missing) {
+    const { verified, messages } = await run(
+      `/** @ensures result === 0 */\nexport function f(): number { return level(${argument}); }`,
+    );
+    expect(verified).toEqual([]);
+    expect(messages).not.toEqual([]);
+  }
+  expect((await run('export function f(x?: boolean): number { return level(x); }')).verified).toEqual([]);
+  expect(
+    await run(`/** @ensures result === (x === true ? 1 : 0) */
+export function f(x?: boolean): number { return x === undefined ? 0 : level(x); }`),
+  ).toMatchObject({ verified: ['f'], messages: [] });
 });
 
 test('a package built by tsc ships its contracts, and its code agrees with them', async () => {

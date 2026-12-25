@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { arraySort, declared, primitive } from './declared-sorts.js';
-import { isArray, isCollection } from './ir.js';
+import { isArray, isCollection, isNullable } from './ir.js';
 import { unsupportedMethod } from './array-reads.js';
 import type { ArrayMethod, ArraySort, Expr, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -28,7 +28,7 @@ export function aliasing(operation: string) {
 const dense = 'Expected an array literal without holes';
 
 function arrayOf(sort: Sort, node: ts.Node): ArraySort {
-  if (sort === 'boolean' || sort === 'string' || sort === 'object')
+  if (sort === 'boolean' || sort === 'string' || sort === 'object' || isNullable(sort))
     return fail(node, 'Array elements must be bigint or numeric');
   return (sort + '[]') as ArraySort;
 }
@@ -117,7 +117,7 @@ function callbackBody(
         if (!symbol) return fail(d, 'Unbound array callback local');
         lowering.noteQuotient(d.name, value);
         const name = lowering.freshCallbackBinding();
-        const check = lowering.obligation(annotation, name, d);
+        const check = lowering.obligation(annotation, name, d, value.sort);
         const next = new Map(env).set(symbol, { sort: value.sort, expr: { kind: 'var', loc: location(d), name } });
         const result = bind(index + 1, next);
         const loc = location(d);
@@ -265,6 +265,7 @@ export function reduce(
   )
     return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
   const init = lowering.expression(initial, scope, mode);
+  if (isNullable(init.sort)) fail(initial, 'The accumulator of reduce cannot be null or undefined');
   const state = new Map(scope);
   const [acc, element, position] = arrow.parameters.map((p) => lowering.introduce(parameterName(p), state));
   state.set(acc!, init.sort);

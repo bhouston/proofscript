@@ -31,11 +31,14 @@ import {
 } from './int32.js';
 import {
   bool,
+  lifted,
   minusZero,
   reference,
   safe,
   slicePosition,
+  type AnyTerm,
   type Apart,
+  type NullableTerm,
   type ObjectTerm,
   type Place,
   type Term,
@@ -55,7 +58,17 @@ import { emptied, freshCollection, has, inserted, keyOf, removed, valueAt, type 
 import type { Settings } from './settings.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
-import { children, declaredName, failed, fieldsRead, isArray, isCollection } from './ir.js';
+import {
+  children,
+  declaredName,
+  failed,
+  fieldsRead,
+  isArray,
+  isCollection,
+  isNullable,
+  sortParts,
+  sourceNames,
+} from './ir.js';
 import type {
   Expr,
   ExternalCall,
@@ -63,6 +76,7 @@ import type {
   Guard,
   HeapField,
   Location,
+  Nullable,
   ProofDiagnostic,
   ProofReport,
   Sort,
@@ -292,8 +306,15 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
 }
 
 // A field map has the key '.' + its name, which no binding has.
-type Env = Map<string, Term | Cells | Coll | FieldMap>;
-type Exit = { path: Bool; result: Term; fields?: Term[]; array?: ArrayValue; state?: Env; apart?: readonly string[] };
+type Env = Map<string, AnyTerm | Cells | Coll | FieldMap>;
+type Exit = {
+  path: Bool;
+  result: AnyTerm;
+  fields?: Term[];
+  array?: ArrayValue;
+  state?: Env;
+  apart?: readonly string[];
+};
 
 class Unsupported extends Error {
   constructor(
@@ -321,7 +342,7 @@ function compareIntegers(op: string, a: Arith, b: Arith) {
   }
 }
 
-function predicate(term: Term, loc: Location): Bool {
+function predicate(term: AnyTerm, loc: Location): Bool {
   if (term.sort !== 'boolean') throw new Unsupported(loc, 'Expected a boolean');
   return term.z;
 }
@@ -351,14 +372,21 @@ function given(path: Bool, test: Bool): Bool {
   return test.ctx.substitute(test, ...facts) as Bool;
 }
 
-function select<T extends Term | Cells | Coll>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
+function select<T extends AnyTerm | Cells | Coll>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
 function select(
   ctx: Context,
   test: Bool,
-  a: Term | Cells | Coll,
-  b: Term | Cells | Coll,
+  a: AnyTerm | Cells | Coll,
+  b: AnyTerm | Cells | Coll,
   loc: Location,
-): Term | Cells | Coll {
+): AnyTerm | Cells | Coll {
+  if (a.sort === 'nullable' && b.sort === 'nullable' && a.type === b.type)
+    return {
+      ...a,
+      null: ctx.If(test, a.null, b.null),
+      undefined: ctx.If(test, a.undefined, b.undefined),
+      value: a.value && b.value && select<Term>(ctx, test, a.value, b.value, loc),
+    };
   if (a.sort === 'object' && b.sort === 'object')
     return a.z.eqIdentity(b.z) ? a : { sort: 'object', z: ctx.If(test, a.z, b.z) };
   if (a.sort === 'collection' && b.sort === 'collection' && a.type === b.type) {
@@ -599,8 +627,82 @@ class Execution {
     return this.heap ? this.heap.within(pairs, run) : run();
   }
 
-  private termSort(sort: Sort) {
+  private termSort(sort: Sort): Term['sort'] {
+    if (isNullable(sort)) throw new Error('Expected a sort without null');
     return sort === 'float32' ? 'float64' : sort;
+  }
+
+  private fits(term: AnyTerm | Coll, sort: Sort) {
+    return isNullable(sort)
+      ? term.sort === 'nullable' && term.type === sort
+      : term.sort === (sort === 'float32' ? 'float64' : sort);
+  }
+
+  /** An arbitrary value of a sort that admits null or undefined, and what the sort says about it. */
+  private arbitrary(type: Nullable, name: string): { term: NullableTerm; domain: Bool } {
+    const { base, ...nil } = sortParts(type);
+    const flag = (key: 'null' | 'undefined') => (nil[key] ? this.ctx.Bool.const(name + key) : this.ctx.Bool.val(false));
+    const value = this.symbol(this.termSort(base!), name);
+    const term = { sort: 'nullable' as const, type, null: flag('null'), undefined: flag('undefined'), value };
+    const facts = [term.null.and(term.undefined).not()];
+    if (value.sort === 'number') facts.push(safe(value.z));
+    if (value.sort === 'string') facts.push(lengthBound(value));
+    if (base === 'float32') facts.push((value.z as FP).eq(fp.fround(value.z as FP)));
+    return { term, domain: this.ctx.And(...facts) };
+  }
+
+  /** Change a value into one of a nullable sort or back. Oblige it not to be what the target leaves out. */
+  private retype(e: Extract<Expr, { kind: 'convert' }>, source: AnyTerm, env: Env, path: Bool): AnyTerm {
+    const from = lifted(this.ctx, source);
+    const to = sortParts(e.target);
+    const name =
+      e.operand.kind === 'var' && !e.operand.name.startsWith('#') ? sourceNames(e.operand.name) : 'The value';
+    for (const nil of ['null', 'undefined'] as const)
+      if (!to[nil] && !this.ctx.isFalse(from[nil]))
+        this.queries.push({ loc: e.loc, message: `${name} can be ${nil}`, formula: path.and(from[nil]) });
+    let { value } = from;
+    if (to.base && !value) {
+      // Nothing reads the value of null or undefined.
+      const zero = to.base === 'boolean' ? false : to.base === 'string' ? '' : to.base === 'bigint' ? 0n : 0;
+      value = this.expr({ kind: 'literal', value: zero, floating: to.base.startsWith('float'), loc: e.loc }, env, path);
+    } else if (to.base && source.sort === 'nullable' && sortParts(source.type).base !== to.base) {
+      const inner = new Map(env).set('#value', value!);
+      const present = path.and(from.null.or(from.undefined).not());
+      value = this.expr(
+        { ...e, operand: { kind: 'var', name: '#value', loc: e.loc }, target: to.base as 'number' },
+        inner,
+        present,
+      );
+    }
+    if (!isNullable(e.target)) return value!;
+    return { sort: 'nullable', type: e.target, null: from.null, undefined: from.undefined, value: to.base && value };
+  }
+
+  /** `===`, `!==`, `==`, `!=` or Object.is where an operand can be null or undefined. Both are evaluated by now. */
+  private compareNullable(
+    e: Extract<Expr, { kind: 'binary' }>,
+    left: AnyTerm,
+    right: AnyTerm,
+    env: Env,
+    path: Bool,
+  ): Term {
+    const { op, loc } = e;
+    if (!/^(?:[!=]==?|is)$/.test(op)) throw new Unsupported(loc, 'Expected a value, not null or undefined');
+    const [a, b] = [lifted(this.ctx, left), lifted(this.ctx, right)];
+    const missing = (x: typeof a) => x.null.or(x.undefined);
+    let same =
+      op === '==' || op === '!=' ? missing(a).and(missing(b)) : a.null.and(b.null).or(a.undefined.and(b.undefined));
+    if (a.value && b.value) {
+      const scope = new Map(env).set('#left', a.value).set('#right', b.value);
+      const operand = (name: string): Expr => ({ kind: 'var', name, loc });
+      // A literal keeps the comparison simple for the solver.
+      const literal = e.right.kind === 'literal' || floatingLiteral(e.right) !== undefined;
+      const other = literal && right.sort !== 'nullable' ? e.right : operand('#right');
+      const equal: Expr = { kind: 'binary', op: op === 'is' ? op : '===', left: operand('#left'), right: other, loc };
+      const present = missing(a).or(missing(b)).not();
+      same = same.or(present.and(predicate(this.expr(equal, scope, path.and(present)), loc)));
+    }
+    return bool(op.startsWith('!') ? same.not() : same);
   }
 
   private symbol(sort: Term['sort'], name: string): Term {
@@ -866,9 +968,9 @@ class Execution {
     throw new Unsupported(e.loc, 'Expected an array value');
   }
 
-  private call(e: Extract<Expr, { kind: 'call' }>, env: Env, path: Bool): { result: Term; array?: ArrayValue } {
+  private call(e: Extract<Expr, { kind: 'call' }>, env: Env, path: Bool): { result: AnyTerm; array?: ArrayValue } {
     const { loc } = e;
-    const evaluate = (x: Expr) => this.expr(x, env, path);
+    const evaluate = (x: Expr) => this.anyExpr(x, env, path);
     const fn = this.functions.find((f) => f.name === e.name);
     if (!fn) throw new Unsupported(loc, 'Unknown function ' + e.name);
     // A contract does not say which fields a method leaves alone, so only its body can stand for it.
@@ -876,7 +978,7 @@ class Execution {
     // Evaluate all arguments in caller scope before rebinding array names.
     const caller = this.arrays;
     const arrays: typeof caller = new Map();
-    const argument = (x: Expr, i: number): Term | Coll => {
+    const argument = (x: Expr, i: number): AnyTerm | Coll => {
       const param = fn.params[i];
       if (param && isCollection(param.sort)) {
         // The callee cannot keep the collection, so it reads the current state.
@@ -901,7 +1003,7 @@ class Execution {
         if (fn.body.length !== 1 || statement?.kind !== 'return')
           throw new Unsupported(loc, 'Expected a single specification expression');
         const scope: Env = new Map(fn.params.map((p, i) => [p.name, args[i]!]));
-        return { result: this.expr(statement.expr, scope, path) };
+        return { result: this.anyExpr(statement.expr, scope, path) };
       }
       if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
       const { result, output, array } = this.invoke(fn, args, path, loc, env);
@@ -1016,12 +1118,26 @@ class Execution {
     return operate(e.op, toWord(a), toWord(b))!;
   }
 
+  /** Evaluate an expression whose sort does not admit null or undefined. */
   private expr(e: Expr, env: Env, path: Bool): Term {
+    const value = this.anyExpr(e, env, path);
+    if (value.sort === 'nullable') throw new Unsupported(e.loc, 'Expected a value, not null or undefined');
+    return value;
+  }
+
+  private anyExpr(e: Expr, env: Env, path: Bool): AnyTerm {
     const { loc } = e;
     if (--this.remaining < 0) throw new Unsupported(loc, 'Inlining budget exceeded');
     const evaluate = (x: Expr, guard = path) => this.expr(x, env, guard);
     switch (e.kind) {
       case 'literal':
+        if (e.value === null || e.value === undefined)
+          return {
+            sort: 'nullable',
+            type: e.value === null ? 'null' : 'undefined',
+            null: this.ctx.Bool.val(e.value === null),
+            undefined: this.ctx.Bool.val(e.value === undefined),
+          };
         if (typeof e.value === 'boolean') return bool(this.ctx.Bool.val(e.value));
         if (typeof e.value === 'string') return { sort: 'string', z: stringLiteral(this.ctx, e.value) };
         if (typeof e.value === 'bigint') return { sort: 'bigint', z: this.ctx.Int.val(e.value) };
@@ -1029,7 +1145,8 @@ class Execution {
         if (!Number.isSafeInteger(e.value)) throw new Unsupported(loc, 'Expected a safe integer literal');
         return { sort: 'number', z: this.ctx.Int.val(e.value) };
       case 'convert': {
-        const source = evaluate(e.operand);
+        const source = this.anyExpr(e.operand, env, path);
+        if (source.sort === 'nullable' || isNullable(e.target)) return this.retype(e, source, env, path);
         if (e.target === 'bigint' && source.sort === 'number') return { sort: 'bigint', z: source.z };
         if (source.sort !== 'number' && source.sort !== 'float64')
           throw new Unsupported(loc, 'Expected a numeric conversion');
@@ -1190,7 +1307,15 @@ class Execution {
         throw new Unsupported(loc, 'Unsupported unary operation ' + e.op);
       }
       case 'binary': {
-        const a = evaluate(e.left);
+        const a = this.anyExpr(e.left, env, path);
+        if (e.op === '??') {
+          const { null: isNull, undefined: isUndefined, value } = lifted(this.ctx, a);
+          const missing = isNull.or(isUndefined);
+          const other = this.anyExpr(e.right, env, path.and(missing));
+          if (!value) return other;
+          if (other.sort !== 'nullable') return select(this.ctx, missing, other, value, loc);
+          return select<AnyTerm>(this.ctx, missing, other, { ...other, ...lifted(this.ctx, value) }, loc);
+        }
         if (e.op === '||' && a.sort === 'float64') {
           const fallback = a.z.isZero().or(fp.classify('isNaN', a));
           const right = new Map(env);
@@ -1199,6 +1324,7 @@ class Execution {
           return select(this.ctx, fallback, other, a, loc);
         }
         if (e.op === '&&' || e.op === '||') {
+          if (a.sort === 'nullable') throw new Unsupported(loc, 'Expected a boolean');
           const left = predicate(a, loc);
           const side = e.op === '&&' ? 'yes' : 'no';
           const known = apart(a)[side];
@@ -1220,7 +1346,8 @@ class Execution {
           const both = [...(known ?? []), ...(apart(other)[side] ?? [])];
           return bool(e.op === '&&' ? left.and(right) : left.or(right), both.length ? { [side]: both } : undefined);
         }
-        const b = evaluate(e.right);
+        const b = this.anyExpr(e.right, env, path);
+        if (a.sort === 'nullable' || b.sort === 'nullable') return this.compareNullable(e, a, b, env, path);
         if (['&', '|', '^', '<<', '>>', '>>>'].includes(e.op)) return this.bitwise(e, a, b, path);
         if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
         if (a.sort === 'string' && b.sort === 'string') {
@@ -1424,28 +1551,35 @@ class Execution {
         const test = predicate(value, loc);
         const left = new Map(env),
           right = new Map(env);
-        const yes = this.within(apart(value).yes, () => this.expr(e.yes, left, path.and(test)));
-        const no = this.within(apart(value).no, () => this.expr(e.else, right, path.and(test.not())));
+        const yes = this.within(apart(value).yes, () => this.anyExpr(e.yes, left, path.and(test)));
+        const no = this.within(apart(value).no, () => this.anyExpr(e.else, right, path.and(test.not())));
         this.join(env, test, left, right, apart(value), loc);
         return select(this.ctx, test, yes, no, loc);
       }
       case 'binding': {
-        const value = evaluate(e.value);
+        const value = this.anyExpr(e.value, env, path);
         const scope = new Map(env).set(e.name, value);
-        if (!e.check) return this.expr(e.body, scope, path);
+        if (!e.check) return this.anyExpr(e.body, scope, path);
         const test = predicate(this.expr(e.check.expr, scope, path), e.loc);
         this.queries.push({
           loc,
           message: 'Type invariant failed: ' + e.check.refinement,
           formula: path.and(test.not()),
         });
-        return this.expr(e.body, scope, path.and(test));
+        return this.anyExpr(e.body, scope, path.and(test));
       }
       case 'math': {
         // Classification never coerces its argument. Evaluate it even when
         // its static sort determines the answer, to check intermediate safety.
         if (['isNaN', 'isFinite', 'isInteger', 'isSafeInteger'].includes(e.method)) {
-          const value = evaluate(e.args[0]);
+          const value = this.anyExpr(e.args[0], env, path);
+          if (value.sort === 'nullable') {
+            // It is false for null and undefined.
+            if (!value.value) return bool(this.ctx.Bool.val(false));
+            const scope = new Map(env).set('#value', value.value);
+            const test = this.expr({ ...e, args: [{ kind: 'var', name: '#value', loc }] }, scope, path);
+            return bool(value.null.or(value.undefined).not().and(predicate(test, loc)));
+          }
           if (value.sort === 'float64') {
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
             return bool(fp.classify(e.method, value));
@@ -1766,7 +1900,7 @@ class Execution {
     };
     visit(body);
     // What an iteration starts with, for counterexamples.
-    const start: [string, Term][] = [];
+    const start: [string, AnyTerm][] = [];
     // A write can reach any object, so a written field is forgotten in all of them. The other fields keep their values.
     const written = new Set([...this.running([stmt])].flatMap((s) => (s.kind === 'write' ? s.field : [])));
     for (const field of this.heap?.fields ?? []) {
@@ -1779,6 +1913,12 @@ class Execution {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
       const symbol = 'loop' + this.fresh++;
+      if (old.sort === 'nullable') {
+        const { term, domain } = this.arbitrary(old.type, symbol);
+        path = path.and(domain);
+        env.set(name, term);
+        continue;
+      }
       if (old.sort === 'collection') {
         const { coll, facts } = freshCollection(this.ctx, old.type, symbol, 'key' + this.fresh++);
         path = path.and(facts);
@@ -1800,7 +1940,7 @@ class Execution {
       const value = env.get(name);
       // ponytail: mutable local arrays are not printed. The identity of an object has no text.
       if (value && value.sort !== 'cells' && value.sort !== 'object')
-        start.push([name + ' (iteration start)', value as Term]);
+        start.push([name + ' (iteration start)', value as AnyTerm]);
     }
     const first = this.queries.length;
     for (const inv of invariants) {
@@ -1842,11 +1982,11 @@ class Execution {
         ...clause('decreases', 'Loop measure did not strictly decrease' + suffix),
         formula: guard.and(after.z.ge(before.z)),
       });
-      const finish = start.flatMap(([key]): [string, Term][] => {
+      const finish = start.flatMap(([key]): [string, AnyTerm][] => {
         const name = key.slice(0, key.indexOf(' ('));
         const value = state.get(name);
         // ponytail: only the start value of a field is printed. Its end value needs the object here.
-        return value ? [[name + ' (iteration end)', value as Term]] : [];
+        return value ? [[name + ' (iteration end)', value as AnyTerm]] : [];
       });
       for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...finish];
     };
@@ -1862,7 +2002,7 @@ class Execution {
         if (taken === value) continue;
         if (taken.sort === 'field' && value.sort === 'field')
           env.set(name, this.heap!.merge(jump.path, taken, value, { yes: jump.apart }));
-        else env.set(name, select(this.ctx, jump.path, taken as Term, value as Term, jump.loc));
+        else env.set(name, select(this.ctx, jump.path, taken as AnyTerm, value as AnyTerm, jump.loc));
       }
       exit = exit.or(jump.path);
     }
@@ -1877,7 +2017,7 @@ class Execution {
       if (a === b) continue;
       if (a.sort === 'field' && b.sort === 'field') {
         env.set(name, this.heap!.merge(test, a, b, sides));
-      } else env.set(name, select(this.ctx, test, a as Term, b as Term, loc));
+      } else env.set(name, select(this.ctx, test, a as AnyTerm, b as AnyTerm, loc));
     }
   }
 
@@ -1932,7 +2072,7 @@ class Execution {
         return this.ctx.Bool.val(false);
       }
       if (stmt.kind === 'throw') {
-        for (const value of stmt.values) this.expr(value, env, path);
+        for (const value of stmt.values) this.anyExpr(value, env, path);
         return this.ctx.Bool.val(false);
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
@@ -1958,7 +2098,7 @@ class Execution {
         continue;
       }
       const known = this.equalities.length;
-      const value = this.expr(stmt.expr, env, path);
+      const value = this.anyExpr(stmt.expr, env, path);
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
         exits.push({
@@ -1972,6 +2112,7 @@ class Execution {
       if ('name' in stmt) {
         env.set(stmt.name, value);
       } else {
+        if (value.sort === 'nullable') throw new Unsupported(stmt.loc, 'Expected a boolean');
         const test = predicate(value, stmt.loc);
         this.queries.push({
           loc: stmt.loc,
@@ -2089,17 +2230,17 @@ class Execution {
 
   private invoke(
     fn: Fn,
-    args: (Term | Coll)[],
+    args: (AnyTerm | Coll)[],
     path: Bool,
     call?: Location,
     caller?: Env,
-  ): { result: Term; output: Term[]; array?: ArrayValue } {
+  ): { result: AnyTerm; output: Term[]; array?: ArrayValue } {
     const output: Term[] = [];
     let array: ArrayValue | undefined;
     const loc = call ?? fn.loc;
     const entry = path;
     const { fresh } = this;
-    const postScope = (name: string, value: Term) => {
+    const postScope = (name: string, value: AnyTerm) => {
       const scope = new Map(env).set(name, value);
       if (array) this.arrays.set(name, array);
       fn.fields?.forEach((field, i) => scope.set(name + '.' + field.name, output[i]));
@@ -2114,7 +2255,7 @@ class Execution {
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (isArray(sort)) return;
-      if (!isCollection(sort) && arg.sort !== this.termSort(sort))
+      if (!isCollection(sort) && !this.fits(arg, sort))
         throw new Unsupported(loc, 'Incorrect argument type for ' + name);
       env.set(name, arg);
     });
@@ -2177,7 +2318,12 @@ class Execution {
         output.push(term);
       }
       const symbol = 'result' + this.fresh++;
-      const result = this.symbol(this.termSort(fn.sort), symbol);
+      let result: AnyTerm;
+      if (isNullable(fn.sort)) {
+        const { term, domain } = this.arbitrary(fn.sort, symbol);
+        result = term;
+        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(domain) });
+      } else result = this.symbol(this.termSort(fn.sort), symbol);
       if (fn.arrayResult && result.sort === 'number') {
         array = freshArray(this.ctx, fn.arrayResult, symbol, result.z);
         this.queries.push({ assume: result.z.ge(0).and(result.z.le(0xffffffff)) });
@@ -2230,7 +2376,7 @@ class Execution {
     });
     array = exits[0].array;
     for (const exit of exits) {
-      if (exit.result.sort !== this.termSort(fn.sort)) throw new Unsupported(loc, 'Incorrect return type');
+      if (!this.fits(exit.result, fn.sort)) throw new Unsupported(loc, 'Incorrect return type');
       if (!!exit.array !== !!fn.arrayResult) throw new Unsupported(loc, 'Incorrect return type');
       if (exit === exits[0]) continue;
       result = select(this.ctx, exit.path, exit.result, result, loc);
@@ -2238,7 +2384,7 @@ class Execution {
       if (yes && no) {
         if (yes.sort !== no.sort) throw new Unsupported(loc, 'Incorrect return type');
         array = {
-          length: result.z as Arith,
+          length: (result as IntegerTerm).z,
           sort: yes.sort,
           read: (index) => select(this.ctx, exit.path, yes.read(index), no.read(index), loc),
         };
@@ -2275,7 +2421,8 @@ class Execution {
       // A guard proving an endpoint result should not need to solve a division
       // on another path. Calls still receive the merged result above.
       // The same holds for the fields that each return path leaves.
-      const cases: Exit[] = result.sort === 'float64' || this.heap ? exits : [{ path, result }];
+      const cases: Exit[] =
+        result.sort === 'float64' || result.sort === 'nullable' || this.heap ? exits : [{ path, result }];
       for (const exit of cases) {
         const scope = new Map(common);
         // The fields that this return leaves, and the snapshots at the start of the body.
@@ -2381,8 +2528,13 @@ class Execution {
         fields.map(([field, value]) => [field, this.expr(value, new Map(), path)]),
       );
     this.invariants = fn.invariants ?? [];
-    const args = fn.params.map(({ name, sort, range, class: type }, i): Term | Coll => {
+    const args = fn.params.map(({ name, sort, range, class: type }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
+      if (!isCollection(sort) && isNullable(sort)) {
+        const { term, domain } = this.arbitrary(sort, symbol);
+        narrow(domain);
+        return term;
+      }
       if (sort === 'object' && this.heap) return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type);
       if (isCollection(sort)) {
         const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);

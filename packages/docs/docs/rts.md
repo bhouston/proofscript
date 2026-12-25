@@ -120,7 +120,7 @@ export function span(n: int): int
 
 Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. The function can read fields of type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. In JavaScript and TypeScript, a type such as [`uint8`](numbers.md) adds its range as a precondition.
 
-The type can have other fields too, such as methods, arrays, optional fields and an index signature. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters, `Record<string, T>`, classes and built-in objects such as `Date` are rejected.
+The type can have other fields too, such as methods, arrays, optional fields, fields that can be `null` and an index signature. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters, `Record<string, T>`, classes and built-in objects such as `Date` are rejected.
 
 Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with exactly the declared fields to another verified function or a specification. The record itself cannot be stored in a local, returned or read with a computed key.
 

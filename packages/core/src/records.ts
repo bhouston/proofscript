@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { declared, primitive, type Policy } from './declared-sorts.js';
+import { declared, primitive, refuseNil, type Policy } from './declared-sorts.js';
 import type { Expr, Field, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
@@ -161,13 +161,15 @@ function members(type: ts.TypeNode, checker: ts.TypeChecker): ts.NodeArray<ts.Ty
 interface Reading {
   open: ts.NodeArray<ts.TypeElement>[];
   budget: { left: number };
+  /** Reject a type with a field that cannot be read. */
+  all?: boolean;
 }
 
 export function recordShape(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget }: Reading = { open: [], budget: { left: 1000 } },
+  { open, budget, all }: Reading = { open: [], budget: { left: 1000 } },
 ): Shape | undefined {
   const list = type && members(type, checker);
   if (!list) return;
@@ -177,10 +179,10 @@ export function recordShape(
   let problem: Unsupported | undefined;
   for (const member of list)
     try {
-      shape.push(recordField(member, checker, policy, { open: [...open, list], budget }));
+      shape.push(recordField(member, checker, policy, { open: [...open, list], budget, all }));
     } catch (e) {
       // Only a function that uses the field has to know why it is missing. See `missingField`.
-      if (!(e instanceof Unsupported) || budget.left < 0) throw e;
+      if (!(e instanceof Unsupported) || budget.left < 0 || all) throw e;
       problem ??= e;
     }
   if (!shape.length) throw problem!;
@@ -211,6 +213,7 @@ function recordField(
       prop,
       'Optional record fields are unsupported. Destructure the parameter and give the field a constant default, as in { x = 0 }',
     );
+  refuseNil(prop.type, checker, 'Record fields');
   const numericType = numericAnnotationName(prop.type, checker);
   const sort = numericSort(numericType) ?? recordShape(prop.type, checker, policy, reading);
   if (sort) return { name: prop.name.text, sort, ...refined(numericType) };
@@ -252,8 +255,25 @@ export function readableField(prop: ts.PropertySignature, checker: ts.TypeChecke
   }
 }
 
+/**
+ * Check an object that a package function takes. Its body is not checked, so it can read every field
+ * and rely on the range of each, and only `readonly` says that it writes to none.
+ */
+export function packageRecord(param: ts.ParameterDeclaration, type: ts.TypeNode | undefined, checker: ts.TypeChecker) {
+  recordShape(
+    type,
+    checker,
+    { mixed: false, floating: true, defaultSort: 'float64' },
+    { open: [], budget: { left: 1000 }, all: true },
+  );
+  const written = writableField(type, checker);
+  if (!written) return;
+  const path = ts.isIdentifier(param.name) ? `${param.name.text}.${written}` : written;
+  unsupported(param, `it can change the field ${path}. Only readonly fields are supported`);
+}
+
 /** The path of a field that a function which gets the record could write to. */
-export function writableField(
+function writableField(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   open: ts.NodeArray<ts.TypeElement>[] = [],

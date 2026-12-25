@@ -110,7 +110,7 @@ test.each([
   ['an array field', 'return s.xs.length === 1 ? 1n : 2n;', 'Record fields must be'],
   ['an array field by index', 'return s.xs[0] === 1 ? 1n : 2n;', 'Record fields must be'],
   ['an optional field', 'return s.o === 1n ? 1n : 2n;', 'Optional record fields are unsupported'],
-  ['a field that can be null', 'return s.nil === null ? 1n : 2n;', 'Record fields must be'],
+  ['a field that can be null', 'return s.nil === null ? 1n : 2n;', 'Record fields cannot be null'],
   ['an undeclared field by key', "return s['v'];", 'Read record fields by name'],
   ['identity', 'return s === t ? 1n : 2n;', 'Pass a record directly'],
 ])('rejects %s', async (_, body, message) => {
@@ -315,7 +315,7 @@ test.each([
   ['an optional field of the caller', 'g(p)', 'needs a required field a'],
   // The object behind q can have a field `a` that its type does not mention.
   ['a type without the field', 'g(q)', 'needs a required field a'],
-  ['undefined', 'g({ a: undefined })', "Unknown or unsupported variable 'undefined'"],
+  ['undefined', 'g({ a: undefined })', 'Expected bigint, got undefined'],
   ['a call in a field that nothing reads', 'g({ b: fails(x) })', 'The function does not read b'],
   // The object would inherit the field from the value.
   ['a prototype', 'g({ __proto__: q })', 'Expected a named data field'],
@@ -344,7 +344,7 @@ test.each([
   ['a default that reads another name', '{ a, o = a }: S', 'must be constant'],
   ['a default of a nested pattern', '{ n: { a } = { a: 1n } }: { n?: { a: bigint } }', 'nested pattern cannot have'],
   ['a default that reads a name', '{ a }: { a: bigint } = Z', 'must be constant'],
-  ['a field that can be null', '{ o = 1n }: { o?: bigint | null }', 'Record fields must be'],
+  ['a field that can be null', '{ o = 1n }: { o?: bigint | null }', 'Record fields cannot be null'],
   ['one field twice', '{ a, a: b }: S', 'reads a twice'],
   ['a field that every object has', '{ toString = 1n }: { toString?: bigint }', 'Every object has a member toString'],
 ])('rejects %s', async (_, params, message) => {
@@ -428,4 +428,63 @@ test('a recursive type can be compiled unless a contract comment has to spell it
   expect(good.diagnostics).toEqual([]);
   const bad = await compile([save(tree + 'export function f(t: Tree): int { return t.v; }', 'rts')]);
   expect(messages(bad)).toEqual(['A recursive type has no JSDoc form']);
+});
+
+test('a default replaces undefined only, so a value that can be missing is not passed for a field', async () => {
+  const source = (call: string, param = 'n: bigint | undefined') => `
+/** @ensures result === scale */
+function scaled({ scale = 1n }: { scale?: bigint }): bigint { return scale; }
+/** @ensures n !== undefined || result === 1n */
+export function f(${param}): bigint { ${call} }`;
+  const good = 'if (n === undefined) return scaled({}); return scaled({ scale: n });';
+  const report = await verify([save(source(good))]);
+  expect(report).toEqual({ verified: ['scaled', 'f'], diagnostics: [] });
+  const wrong = good.replace('return scaled({})', 'return scaled({ scale: 2n })');
+  const code = source(wrong);
+  expect(messages(await verify([save(code)]))).toEqual(['Postcondition failed']);
+  expect((await load(code)).f(undefined)).toBe(2n);
+  for (const [call, message] of [
+    ['return scaled({ scale: n });', 'Expected bigint, got bigint|undefined'],
+    ['return scaled({ scale: undefined });', 'Expected bigint, got undefined'],
+  ] as const) {
+    const { verified, diagnostics } = await verify([save(source(call))]);
+    expect(verified).toEqual(['scaled']);
+    expect(diagnostics[0]!.message).toContain(message);
+  }
+});
+
+test.each([
+  ['{ s = 1n }: { s?: bigint | null }', 's ?? 0n', 'Record fields cannot be null'],
+  ['{ s = 1n }: { s: bigint | undefined }', 's', 'Record fields cannot be undefined'],
+  ['{ s = undefined }: { s?: bigint }', 's ?? 0n', 'must be constant'],
+  ['{ s }: { s?: bigint }', 's ?? 0n', 'Optional record fields'],
+  ['p: { s: bigint | null }', 'p.s ?? 0n', 'Record fields cannot be null'],
+  ['p: { s?: bigint; t: bigint }', 'p.s ?? 0n', 'Optional record fields'],
+  ['p?: { t: bigint }', 'p === undefined ? 0n : p.t', 'can be optional'],
+])('rejects %s with a value that can be missing', async (param, value, message) => {
+  const report = await verify([save(`/** @ensures true */\nexport function f(${param}): bigint { return ${value}; }`)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain(message);
+});
+
+test('a field that is not read can be missing', async () => {
+  const report = await verify([
+    save(`/** @ensures result === t */
+function last({ s, t }: { s?: bigint; t: bigint; u: bigint | null }): bigint { return t; }
+/** @ensures result === n */
+export function f(n: bigint, u: bigint | null): bigint { return last({ u, t: n }); }`),
+  ]);
+  expect(report).toEqual({ verified: ['last', 'f'], diagnostics: [] });
+});
+
+test.each(['x: Row["b"]', 'x: typeof limit', 'x: Byte'])('the range of a field %s is not lost', async (field) => {
+  const report = await verify([
+    save(`import type { uint8 } from '@rattlescript/core';
+interface Row { b: uint8 }
+type Byte = uint8;
+const limit = 5 as uint8;
+/** @ensures result <= 255 */
+export function f(p: { ${field}; y: number }): number { return p.x; }`),
+  ]);
+  expect(report.verified).toEqual([]);
 });

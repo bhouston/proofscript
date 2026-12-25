@@ -251,6 +251,37 @@ describe('postconditions', () => {
     const { f } = await (await build(files('Number(x) + 1'))).load();
     expect(() => f(1n)).toThrow('f invalid result');
   });
+  test('a clause reads the fields of an object at entry', async () => {
+    const { messages, load } = await build({
+      'main.ts': `
+        import { touch } from 'acme';
+        /** @ensures result === p.v + p.min.v */
+        export function before(p: { v: bigint; min: { v: bigint }; on(): void }): bigint {
+          const sum = p.v + p.min.v;
+          const n = touch(p.min);
+          return sum;
+        }
+        /** @ensures result === p.min.v */
+        export function after(p: { min: { v: bigint } }): bigint { const n = touch(p.min); return p.min.v; }`,
+      'node_modules/acme/package.json': '{"name":"acme","version":"1.0.0","type":"module","types":"./index.d.ts"}',
+      'node_modules/acme/index.js': 'export const touch = (p) => ++p.v;',
+      'node_modules/acme/index.d.ts':
+        '/** @ensures true */\nexport declare function touch(p: { readonly v: bigint }): bigint;',
+    });
+    expect(messages).toEqual([]);
+    const { before, after } = await load();
+    expect(before({ v: 1n, min: { v: 2n } })).toBe(3n);
+    expect(() => after({ min: { v: 2n } })).toThrow('after postcondition failed');
+    expect(() =>
+      after({
+        min: {
+          get v() {
+            return 2n;
+          },
+        },
+      }),
+    ).toThrow('after invalid argument p.min.v');
+  });
   test('an implementation that the verifier rejects is not compiled', async () => {
     const { messages, outputs } = await build(files('x', 'result >= 0n'));
     expect(messages).toEqual(['Postcondition failed']);
@@ -328,6 +359,30 @@ describe('unsupported forms', () => {
     await expect(build({ 'a.ts': f, 'a.rts': rts }, {}, ['a.ts', 'a.rts'])).rejects.toThrow('Duplicate output');
     await expect(build({ 'a.ts': f }, { checkedExports: false })).rejects.toThrow('Other files need checked exports');
   });
+});
+
+test('nullable and optional parameters and results', async () => {
+  const { messages, load } = await build({
+    'nullable.ts': `
+/** @requires x === null || x > 0
+ * @ensures x === null ? result === undefined : result === x */
+export function positive(x: number | null): number | undefined { return x === null ? undefined : x; }
+/** @ensures y === undefined ? result === x : result === y */
+export function pick(x: bigint, y?: bigint): bigint { return y ?? x; }
+/** @ensures n === null || n === undefined ? result === null : Object.is(result, n) */
+export function either(n: number | null | undefined): number | null { return n ?? null; }
+/** @ensures result === (s ?? 'none') */
+export function text(s: string | null = 'x'): string { return s ?? 'none'; }`,
+  });
+  expect(messages).toEqual([]);
+  const { positive, pick, either, text } = await load();
+  expect([positive(null), positive(5)]).toEqual([undefined, 5]);
+  expect(() => positive(-1)).toThrow('positive precondition failed');
+  for (const value of [undefined, 'a']) expect(() => positive(value)).toThrow('invalid argument x');
+  expect([pick(1n), pick(1n, 2n), pick(1n, undefined)]).toEqual([1n, 2n, 1n]);
+  for (const value of [null, 3]) expect(() => pick(1n, value)).toThrow('invalid argument y');
+  expect([either(), either(null), either(NaN), either(-0)]).toEqual([null, null, NaN, -0]);
+  expect([text(), text(null), text(undefined)]).toEqual(['x', 'none', 'x']);
 });
 
 test('the command writes the output and never replaces a source', () => {

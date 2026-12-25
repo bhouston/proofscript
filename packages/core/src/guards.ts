@@ -6,6 +6,8 @@ import {
   declaredName,
   isArray,
   isCollection,
+  isNullable,
+  sortParts,
   sourceNames,
   type Diagnostic,
   type Expr,
@@ -18,6 +20,11 @@ import { inertArrowBinding } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
+  if (isNullable(sort)) {
+    const { base, ...nil } = sortParts(sort);
+    const missing = (['null', 'undefined'] as const).filter((value) => nil[value]);
+    return [...missing.map((value) => `${name} === ${value}`), `(${scalar(name, base!)})`].join(' || ');
+  }
   switch (sort) {
     case 'number':
       return `globalThis.Number.isSafeInteger(${name})`;
@@ -124,6 +131,12 @@ function sortChecks(path: string, sort: Param['sort'] | Shape, fail: (path: stri
     }`,
   ];
 }
+
+// The value of a parameter at entry. A record is copied, because the body can pass it to code that a package gives.
+const entry = (path: string, sort: Param['sort'] | Shape): string =>
+  typeof sort === 'string'
+    ? path
+    : `{ ${sort.map((field) => `${field.name}: ${entry(path + '.' + field.name, field.sort)}`).join(', ')} }`;
 
 const returned = '__rattlescript_result';
 const reserved = new Set(['globalThis', '__rattlescript_i', '__rattlescript_cell', returned]);
@@ -248,7 +261,7 @@ export function guardExports(
     ${checks.join('\n    ')}
     return ((${[...inputs, returned].join(', ')}) => {
     ${guarantees.join('\n    ')}
-    })(${inputs.map((input) => input + ', ').join('')}${concise ? '' : '(() => {'}`,
+    })(${inputs.map((input) => entry(input, values.find((p) => p.name === input)!.sort) + ', ').join('')}${concise ? '' : '(() => {'}`,
     );
     insert(end, concise ? ');\n}' : '})());\n');
   }

@@ -2,12 +2,12 @@ import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
 import { primitive } from './declared-sorts.js';
 import { errorChecks } from './error-budget.js';
-import { isArray, isCollection } from './ir.js';
+import { isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Shape, Sort } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { recordArgument } from './lower-records.js';
 import type { CheckedFunction } from './module-scope.js';
-import { marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
+import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -262,10 +262,17 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   // Record parameters are flattened into one input per field.
   const parameters = target.declaration.parameters.slice(offset, generic ? -1 : undefined);
   const inputs = parameters.map((p) => p.name.getText());
-  // Omitted trailing arguments take their constant defaults.
+  // Omitted trailing arguments take their constant defaults or are undefined.
   const defaults = parameters.map((p) => p.initializer);
+  const optional = inputs.map((input) => {
+    const sort = target.fn.params.find((p) => p.name === input)?.sort;
+    return isNullable(sort) && sortParts(sort).undefined;
+  });
   const given = node.arguments.length - offset - Number(generic);
-  if (given > inputs.length || (given < inputs.length && (offset || generic || defaults.slice(given).some((d) => !d))))
+  if (
+    given > inputs.length ||
+    (given < inputs.length && (offset || generic || defaults.slice(given).some((d, i) => !d && !optional[given + i])))
+  )
     fail(node, 'Wrong argument count');
   const callback = target.fn.callback
     ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)
@@ -288,6 +295,19 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       return recordArgument(lowering, arg ?? defaults[i]!, shape.sort as Shape, arg ? scope : new Map(), mode, name);
     }
     const sort = target.fn.params.find((p) => p.name === input)!.sort;
+    if (target.trusted && optional[i]) {
+      // The contract of a package reads a parameter after its default, and a declaration does not show the default.
+      const { base, null: nil } = sortParts(sort as Sort);
+      if (!arg || !base)
+        fail(
+          arg ?? node,
+          `The declaration of ${target.fn.name} does not show whether ${input} has a default. Pass a value that is not undefined`,
+        );
+      const present = nullable(base, { null: nil, undefined: false });
+      return [convert({ sort: present, expr: lowering.expected(arg, scope, mode, present) }, sort as Sort, arg)];
+    }
+    if (!arg && !defaults[i])
+      return [convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, sort as Sort, node)];
     if (!arg) return [lowering.expected(defaults[i]!, new Map(), mode, sort as Sort)];
     if (isCollection(sort)) {
       if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort) fail(arg, `Expected a ${sort} binding`);

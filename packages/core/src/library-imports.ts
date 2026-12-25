@@ -47,14 +47,18 @@ function functions(source: ts.SourceFile) {
   return found;
 }
 
-// JSDoc types with a numeric name in the comments around a node. TypeScript attaches
+// JSDoc types in the comments around a node. TypeScript attaches
 // only a comment that starts on its own line, and the others must not be lost.
-function numericTags(node: ts.Node, tags: string): number {
+function tagTypes(node: ts.Node, tags: string): string[] {
   const { text } = node.getSourceFile();
   const after = (ts.getTrailingCommentRanges(text, node.end) ?? []).map((c) => text.slice(c.pos, c.end));
   const around = [text.slice(node.pos, node.getStart()), ...after].join('');
-  return [...around.matchAll(new RegExp(`@(?:${tags})\\s*\\{([^}]*)`, 'g'))].filter((m) => numeric(m[1]!)).length;
+  return [...around.matchAll(new RegExp(`@(?:${tags})\\s*\\{([^}]*)`, 'g'))].map((m) => m[1]!.trim());
 }
+
+// A type with a name in it can stand for a numeric type.
+const named = (text: string) =>
+  /[\w$]/.test(text.replaceAll(/\b(?:number|bigint|boolean|string|null|undefined)\b/g, ''));
 
 const oneLine = (text: string) => text.replace(/\s*\r?\n[\s*]*/g, ' ');
 
@@ -69,7 +73,7 @@ function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
   const tags = node.getChildren().flatMap((child) => (ts.isJSDoc(child) ? [...(child.tags ?? [])] : []));
   const names = 'param|arg|argument|returns?';
   if (
-    numericTags(node, names) !==
+    tagTypes(node, names).filter(numeric).length !==
     tags.filter((tag) => RegExp(`^@(?:${names})\\s*\\{`).test(tag.getText()) && numeric(tag.getText().split('}')[0]!))
       .length
   )
@@ -98,8 +102,7 @@ function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
     if (text === oneLine(declared)) continue;
     if (numeric(declared)) {
       if (numeric(text)) throw new Error('The types {' + text + '} and ' + oneLine(declared) + ' differ');
-    } else if (numeric(text) || target.type.kind === ts.SyntaxKind.NumberKeyword)
-      edits.push({ start: target.type.getStart(), end: target.type.end, text });
+    } else if (numeric(text) || named(text)) edits.push({ start: target.type.getStart(), end: target.type.end, text });
   }
   return checks;
 }
@@ -160,7 +163,8 @@ export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTa
   }
   // `/** @type {int} */ readonly count: number` in a record.
   (function fields(node: ts.Node) {
-    const written = ts.isPropertySignature(node) && node.type ? numericTags(node, 'type') : 0;
+    const field = ts.isPropertySignature(node) && node.type?.getText();
+    const written = field ? tagTypes(node, 'type').filter((text) => text !== field && named(text)).length : 0;
     if (written) {
       const { type } = node as ts.PropertySignature & { type: ts.TypeNode };
       const name = written === 1 ? (ts.getJSDocTypeTag(node)?.typeExpression.type.getText() ?? '') : '';

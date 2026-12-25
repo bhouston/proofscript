@@ -55,7 +55,7 @@ function functionDoc(
   for (const [i, p] of node.parameters.entries()) {
     // TypeScript finds the tag of a destructured parameter by its position.
     const name = ts.isIdentifier(p.name) ? p.name.text : 'param' + i;
-    const text = `@param {${docs.typeText(p.type!, safeInteger)}} ${name}`;
+    const text = `@param {${docs.typeText(p.type!, safeInteger)}} ${p.questionToken ? `[${name}]` : name}`;
     const tag = tags.find((t): t is ts.JSDocParameterTag => ts.isJSDocParameterTag(t) && t.name.getText() === name);
     if (!tag) {
       added.push(text);

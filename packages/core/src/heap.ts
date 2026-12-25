@@ -1,6 +1,6 @@
 import type { Arith, BitVec, Bool, Context, Expr } from 'z3-solver';
 import type { HeapField, Sort } from './ir.js';
-import { difference, reference, type Apart, type ObjectTerm, type Place, type Term } from './terms.js';
+import { difference, reference, type Apart, type ObjectTerm, type Place, type Term, type AnyTerm } from './terms.js';
 
 /** The current value of one field in every object, or of every element of the views. Merging branches and writing a field make a new map. */
 export type FieldMap = {
@@ -229,7 +229,7 @@ export class Heap {
    * the one at the start of an iteration, which needs a check of that type at every write. `shown` gets the
    * scalar values that are read from the objects in {@link objects}. A field that has a value `before` keeps one.
    */
-  arbitrary(field: HeapField, shown?: [string, Term][], before?: FieldMap): FieldMap {
+  arbitrary(field: HeapField, shown?: [string, AnyTerm][], before?: FieldMap): FieldMap {
     const { host } = this;
     const seen: { object: Place; value: Term }[] = [];
     const read = (object: Place) => {

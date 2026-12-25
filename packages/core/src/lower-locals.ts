@@ -1,6 +1,6 @@
 import ts from 'typescript';
-import { arraySort, declared, primitive } from './declared-sorts.js';
-import { isArray, isCollection } from './ir.js';
+import { arraySort, declared, primitive, scalarSort } from './declared-sorts.js';
+import { isArray, isCollection, sortParts } from './ir.js';
 import type { ArraySort, Expr, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal } from './lower-arrays.js';
@@ -69,9 +69,14 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       return [{ loc: location(d), kind: 'const', name, expr: initial.expr } as Stmt];
     }
     const annotation = d.type ?? ts.getJSDocType(d);
-    const sort = annotation
-      ? declared(primitive(checker.getTypeAtLocation(d), d), annotation, checker, policy)
-      : initial.sort;
+    const type = checker.getTypeAtLocation(d);
+    const sort = !annotation
+      ? initial.sort
+      : lowering.nullable
+        ? scalarSort(type, d, annotation, checker, policy)
+        : declared(primitive(type, d), annotation, checker, policy);
+    if (!sortParts(sort).base)
+      fail(d, 'Declare the type of a local that starts without a value, such as number | null');
     const expr = convert(initial, sort, d);
     if (flags === ts.NodeFlags.Const) lowering.noteQuotient(d.name, { sort, expr });
     if (ghost) {
@@ -90,6 +95,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       annotation,
       name,
       d,
+      sort,
     );
   });
 }
@@ -188,5 +194,5 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     ts.isVariableDeclaration(binding) || ts.isParameter(binding)
       ? (binding.type ?? ts.getJSDocType(binding))
       : undefined;
-  return lowering.write({ loc, kind: 'assign', name, expr }, type, name, node);
+  return lowering.write({ loc, kind: 'assign', name, expr }, type, name, node, sort);
 }
