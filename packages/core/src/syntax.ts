@@ -142,8 +142,20 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   const declaresImplies = tokens.some(
     (token, i) => token.text === 'implies' && (tokens[i + 1]?.text !== '(' || tokens[i - 1]?.text === 'function'),
   );
+  const typeParameters = new Set<string>();
   for (let i = 0; i < tokens.length; i++) {
     const first = tokens[i]!;
+    // The names in `function f<T, U extends string>`.
+    if (first.text === 'function') {
+      let depth = 0;
+      for (let j = tokens[i + 1]?.text === '<' ? i + 1 : i + 2; j < tokens.length; j++) {
+        const { text } = tokens[j]!;
+        if (text === '<') depth++;
+        if (text === '>') depth--;
+        if (!depth) break;
+        if (depth === 1 && (text === '<' || text === ',')) typeParameters.add(tokens[j + 1]?.text ?? '');
+      }
+    }
     if (first.text === 'type' && tokens[i + 2]?.text === '=' && tokens[i + 4]?.text === 'where') {
       const name = tokens[i + 1].text;
       const predicate = tokens[i + 5];
@@ -211,12 +223,15 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       resultType = input.slice(tokens[i - 4].start, tokens[i - 1].end);
       record = true;
     }
-    // A scalar that can also be null or undefined, such as `: int | null`.
+    // A scalar or type parameter that can also be null or undefined, such as `: int | null`.
     if (!assertion && !loop && !record && tokens[i - 2]?.text === '|') {
       let start = i - 1;
       while (tokens[start - 1]?.text === '|') start -= 2;
       const members = tokens.slice(start, i).filter((_, k) => k % 2 === 0);
-      if (tokens[start - 1]?.text === ':' && members.every(({ text }) => scalars.has(text) || nil.has(text))) {
+      if (
+        tokens[start - 1]?.text === ':' &&
+        members.every(({ text }) => scalars.has(text) || nil.has(text) || typeParameters.has(text))
+      ) {
         resultType = input.slice(tokens[start]!.start, tokens[i - 1].end);
         record = true;
       }
@@ -225,7 +240,11 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       !assertion &&
       !loop &&
       !record &&
-      ((!scalars.has(resultType) && resultType !== 'void' && !aliases.has(resultType)) || tokens[i - 2]?.text !== ':')
+      ((!scalars.has(resultType) &&
+        resultType !== 'void' &&
+        !aliases.has(resultType) &&
+        !typeParameters.has(resultType)) ||
+        tokens[i - 2]?.text !== ':')
     ) {
       return error(first.start, 'Expected a function contract after an explicit return type');
     }

@@ -152,18 +152,25 @@ export class PackError extends Error {
   }
 }
 
-/**
- * Which members of a bundled pack TypeScript already knows, from its own library. This includes inherited members
- * and every index signature. `read` supplies the library files that `options` select.
- */
-export function libraryMembers(options: ts.CompilerOptions, read: (name: string) => ts.SourceFile | undefined) {
-  const interfaces = new Map<string, { members: Set<string>; bases: string[] }>();
+/** The files of TypeScript's own library that `options` select. `read` supplies a file by its name. */
+export function* libraryFiles(options: ts.CompilerOptions, read: (name: string) => ts.SourceFile | undefined) {
   const names = new Set(options.lib ?? [ts.getDefaultLibFileName(options)]);
   // Files added during the loop are visited too.
   for (const file of names) {
     const source = read(file);
     for (const { fileName } of source?.libReferenceDirectives ?? []) names.add(`lib.${fileName.toLowerCase()}.d.ts`);
-    for (const node of source?.statements ?? []) {
+    if (source) yield source;
+  }
+}
+
+/**
+ * Which members of a bundled pack TypeScript already knows, from its own library. This includes inherited members
+ * and every index signature.
+ */
+export function libraryMembers(options: ts.CompilerOptions, read: (name: string) => ts.SourceFile | undefined) {
+  const interfaces = new Map<string, { members: Set<string>; bases: string[] }>();
+  for (const source of libraryFiles(options, read)) {
+    for (const node of source.statements) {
       if (!ts.isInterfaceDeclaration(node)) continue;
       const entry = interfaces.get(node.name.text) ?? { members: new Set(), bases: [] };
       interfaces.set(node.name.text, entry);

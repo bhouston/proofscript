@@ -370,7 +370,10 @@ export function libraryImports(
         'it is a constant or variable, whose value is not in its declaration, and only function declarations are supported. Pass the value as a parameter, or declare a constant in your own code',
       );
     if (!ts.isFunctionDeclaration(node)) return reject('only function declarations are supported');
-    if (node.typeParameters) reject('generic functions are unsupported');
+    if (node.typeParameters)
+      reject(
+        'generic functions are unsupported. Declare it with the types of your calls in place of its type parameters',
+      );
     if (node.type && ts.isTypePredicateNode(node.type)) reject('type predicates are unsupported');
     const source = node.getSourceFile();
     const module = use.module.text;

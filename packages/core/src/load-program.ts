@@ -6,6 +6,7 @@ import {
   approvals,
   contractFiles,
   type Libraries,
+  libraryFiles as librarySourceFiles,
   libraryMembers,
   loadLibraries,
   PackError,
@@ -154,8 +155,8 @@ function rewriteProgram(
   const { native } = inputs;
   const { bundled, projectPacks, definitions } = packs;
   const { projected, classesOnly, float64 } = config;
-  // Types described by a pack, which a projection must not confuse
-  // with a type of the same name in the checked file.
+  // Types described by a pack or by TypeScript's own library, which a projection
+  // must not confuse with a type of the same name in the checked file.
   let packNames: Set<string> | undefined;
   let packFiles: Map<string, ts.SourceFile> | undefined;
   const readPacks = () =>
@@ -167,7 +168,7 @@ function rewriteProgram(
     ));
   const packTypes = () =>
     (packNames ??= new Set(
-      [...readPacks().values()].flatMap((pack) =>
+      [...readPacks().values(), ...(projected ? librarySourceFiles(options, readLibrary) : [])].flatMap((pack) =>
         pack.statements.flatMap((s) =>
           'name' in s && ts.isIdentifier(s.name as ts.Node) ? [(s.name as ts.Identifier).text] : [],
         ),
