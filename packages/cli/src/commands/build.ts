@@ -1,5 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
 import { projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
 import { compile } from '@rattlescript/core';
@@ -22,8 +22,16 @@ export const command = defineCommand({
     const { files, compilerOptions, skipped } = projectOf(args, '.rts');
     const report = await compile(files, { ...options, compilerOptions, checkedExports });
     if (report.outputs.length) {
-      const sources = new Set(report.outputs.map(({ source }) => source));
-      const replaced = report.outputs.find(({ name }) => sources.has(resolve(outDir, name + '.js')));
+      // Compare the files and not their paths, which can differ in case or go through a link.
+      const id = (path: string) => {
+        const file = statSync(path, { throwIfNoEntry: false });
+        return file && `${file.dev}:${file.ino}`;
+      };
+      const sources = new Set(report.outputs.map(({ source }) => id(source)));
+      const replaced = report.outputs.find(({ name }) => {
+        const existing = id(join(outDir, name + '.js'));
+        return existing && sources.has(existing);
+      });
       if (replaced) throw new Error(`${replaced.name}.js would replace a source file. Choose another --outDir`);
       for (const output of report.outputs) {
         for (const scan of output.arrayScans ?? []) console.log('Checked export scans ' + scan);

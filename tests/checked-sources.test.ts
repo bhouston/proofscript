@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -350,6 +350,11 @@ test('the command writes the output and never replaces a source', () => {
   const same = cli(dir);
   expect(same.status).toBe(2);
   expect(same.stderr).toContain('clamp.js would replace a source file');
+  // Another name for the same folder, as on a file system that ignores case.
+  const link = join(write({ 'other.js': clamp }), 'link');
+  symlinkSync(dir, link, 'junction');
+  expect(cli(link).stderr).toContain('clamp.js would replace a source file');
+  expect(readFileSync(join(dir, 'clamp.js'), 'utf8')).toBe(clamp);
   expect(readFileSync(join(dir, 'clamp.js'), 'utf8')).toBe(clamp);
   expect(cli(join(dir, 'out')).status).toBe(0);
   const run = (call: string) =>
