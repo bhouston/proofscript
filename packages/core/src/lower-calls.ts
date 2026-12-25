@@ -17,6 +17,7 @@ import {
 import type { Expr, Fn, Param, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
+import { aliasCall } from './lower-math.js';
 import { checkFields, recordArgument } from './lower-records.js';
 import type { CheckedFunction } from './module-scope.js';
 import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
@@ -337,7 +338,10 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0])
     return increase(lowering, node, scope, mode);
   const target = lowering.signatureOf(node.expression);
-  if (!target) return fail(node, 'Only direct calls to verified functions are supported');
+  if (!target)
+    return (
+      aliasCall(lowering, node, scope, mode) ?? fail(node, 'Only direct calls to verified functions are supported')
+    );
   if (target.fn.lemma) {
     if (!use.lemma) fail(node, 'Call a lemma only as a standalone proof statement');
   } else if (target.returnsVoid && !use.statement) fail(node, 'Void functions cannot be used as values');

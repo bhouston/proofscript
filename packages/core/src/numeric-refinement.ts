@@ -1,13 +1,28 @@
-import type { Expr, Location } from './ir.js';
+import { isNullable, sortParts, type Expr, type Location, type Scalar, type Sort } from './ir.js';
 
 // These are restrictions on JavaScript numbers. They never coerce or wrap values.
 // The underlying integer sort already enforces integrality and safe range.
-export function numericRefinement(type: string, name: string, loc: Location, array: boolean): Expr | undefined {
-  if (!array) return predicate(type, { kind: 'var', name, loc });
+// `sort` is that of the value, or of each element. It says nothing about null and undefined.
+export function numericRefinement(
+  type: string,
+  name: string,
+  loc: Location,
+  array: boolean,
+  sort?: Sort,
+): Expr | undefined {
+  const admitted = (operand: Expr): Expr | undefined => {
+    if (!isNullable(sort)) return predicate(type, operand);
+    const test = predicate(type, { kind: 'convert', target: sortParts(sort).base as Scalar, operand, loc });
+    if (!test) return;
+    const nothing: Expr = { kind: 'literal', value: null, loc };
+    const missing: Expr = { kind: 'binary', op: '==', left: operand, right: nothing, loc };
+    return { kind: 'conditional', test: missing, yes: { kind: 'literal', value: true, loc }, else: test, loc };
+  };
+  if (!array) return admitted({ kind: 'var', name, loc });
   // Quantify only over actual elements. The same obligation is checked at calls
   // where the caller may have a wider array type.
   const index: Expr = { kind: 'var', name: '#element', loc };
-  const body = predicate(type, { kind: 'index', name, index, loc });
+  const body = admitted({ kind: 'index', name, index, loc });
   if (!body) return;
   return {
     kind: 'quantifier',

@@ -1,5 +1,5 @@
 import type { Arith, Bool } from 'z3-solver';
-import { elementSort, excluded, isArray, isGeneric, isNullable, nullable, sortParts } from './ir.js';
+import { arrayOf, elementSort, excluded, isArray, isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Fn, Generic, Param, Sort } from './ir.js';
 
 /** The sorts that a call gives to the type parameters of a function. */
@@ -57,10 +57,11 @@ export class NullableElements extends Error {
 export function instantiateSort<S extends Param['sort']>(sort: S, types: TypeArguments): S;
 export function instantiateSort(sort: Param['sort'], types: TypeArguments): string {
   if (isArray(sort)) {
+    if (!isGeneric(sortParts(elementSort(sort)).base)) return sort;
     const element = instantiateSort(elementSort(sort), types);
     // Only a type parameter has null and undefined among the values of its elements.
     if (isNullable(element) && !isGeneric(sortParts(element).base)) throw new NullableElements();
-    return element + '[]';
+    return arrayOf(element as Exclude<Sort, 'object'>);
   }
   const { base, ...nil } = sortParts(sort as Sort);
   const given = isGeneric(base) && types[base];
