@@ -216,6 +216,15 @@ return r;`,
     body: "return s.startsWith('a');",
   },
   {
+    name: 'toString() of an integer',
+    params: { n: 'int' },
+    returns: 'string',
+    requires: '0 <= n && n < 10',
+    ensures: 'result === String(n) && result.length === 1',
+    wrong: "result === ''",
+    body: 'return n.toString();',
+  },
+  {
     name: 'string length',
     params: { s: 'string' },
     returns: 'int',
@@ -513,6 +522,16 @@ test.each(rows)('$name', async (row) => {
 
 const total = '/** @type {int} */\ntotal = 0;';
 const methodRows: MethodRow[] = [
+  {
+    name: 'toString() of a field',
+    fields: total,
+    params: {},
+    returns: 'string',
+    requires: 'this.total === -5',
+    ensures: "result === '-5'",
+    wrong: "result === '5'",
+    body: 'return this.total.toString();',
+  },
   {
     name: 'loop result stored in a field',
     fields: total,

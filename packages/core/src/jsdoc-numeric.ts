@@ -18,6 +18,13 @@ const names = new Set([
 
 const numericWord = new RegExp('\\b(?:' + [...names].join('|') + ')\\b', 'g');
 
+/** The code whose name an `@enum`, or a `@typedef` or `@callback` without a name, gives to a type. */
+export function unnamedType(node: ts.Node) {
+  const unnamed =
+    ts.isJSDocEnumTag(node) || ((ts.isJSDocTypedefTag(node) || ts.isJSDocCallbackTag(node)) && !node.fullName);
+  return unnamed ? ts.getNameOfJSDocTypedef(node as ts.JSDocTypedefTag) : undefined;
+}
+
 const bindings = new WeakMap<ts.SourceFile, Set<string>>();
 // Every type name the module binds.
 function boundTypes(source: ts.SourceFile) {
@@ -25,7 +32,7 @@ function boundTypes(source: ts.SourceFile) {
   if (cached) return cached;
   const bound = new Set<string>();
   bindings.set(source, bound);
-  function add(name: ts.Identifier | undefined) {
+  function add(name: ts.MemberName | undefined) {
     if (name) bound.add(name.text);
   }
   function imports(clause: ts.ImportClause | undefined) {
@@ -35,18 +42,18 @@ function boundTypes(source: ts.SourceFile) {
     if (ts.isNamespaceImport(bindings)) add(bindings.name);
     else for (const member of bindings.elements) add(member.name);
   }
+  // Any comment can declare a type, also one inside a function.
+  function declared(node: ts.Node) {
+    if (ts.isClassDeclaration(node)) add(node.name);
+    if (ts.isJSDocTypedefTag(node) || ts.isJSDocCallbackTag(node)) add(node.name);
+    add(unnamedType(node));
+    if (ts.isJSDocTemplateTag(node)) node.typeParameters.forEach(({ name }) => add(name));
+    if (ts.isJSDocImportTag(node)) imports(node.importClause);
+    node.getChildren(source).forEach(declared);
+  }
   for (const statement of [...source.statements, source.endOfFileToken]) {
     if (ts.isImportDeclaration(statement)) imports(statement.importClause);
-    if (ts.isClassDeclaration(statement)) add(statement.name);
-    // getJSDocTags only inspects the closest comment. A typedef can
-    // also live in its own comment above the function's documentation.
-    for (const child of statement.getChildren(source)) {
-      if (!ts.isJSDoc(child)) continue;
-      for (const tag of child.tags ?? []) {
-        if (ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag)) add(tag.name);
-        if (ts.isJSDocImportTag(tag)) imports(tag.importClause);
-      }
-    }
+    declared(statement);
   }
   return bound;
 }

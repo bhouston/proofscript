@@ -1,7 +1,8 @@
 import ts from 'typescript';
 import { bodyTags, confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
-import { bindingName, jsdocNumericName } from './jsdoc-numeric.js';
+import { bindingName, jsdocNumericName, unnamedType } from './jsdoc-numeric.js';
+import { isFileVar, isGlobal } from './scopes.js';
 import { suppresses } from './untrusted.js';
 
 // Isolated checks read declarations and ignore the rest of the module. This is
@@ -95,10 +96,18 @@ const comparisons = new Set([
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
 ]);
 
+const wrapper = (
+  node: ts.Node,
+): node is ts.ParenthesizedExpression | ts.AssertionExpression | ts.SatisfiesExpression | ts.NonNullExpression =>
+  ts.isParenthesizedExpression(node) ||
+  ts.isAsExpression(node) ||
+  ts.isTypeAssertionExpression(node) ||
+  ts.isSatisfiesExpression(node) ||
+  ts.isNonNullExpression(node);
+
 function unwrap(givenNode: ts.Expression): ts.Expression {
   let node = givenNode;
-  while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node))
-    node = node.expression;
+  while (wrapper(node)) node = node.expression;
   return node;
 }
 
@@ -141,6 +150,13 @@ function bindsItself(node: ts.BinaryExpression) {
     call.arguments[0]!.kind === ts.SyntaxKind.ThisKeyword &&
     call.expression.getText() === 'this.' + node.left.name.text + '.bind'
   );
+}
+
+/** The member of `Object` or `Reflect` that a node calls. */
+export function reflected(node: ts.Node) {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { expression, name } = node.expression;
+  return ts.isIdentifier(expression) && ['Object', 'Reflect'].includes(expression.text) ? name.text : undefined;
 }
 
 // A data descriptor written out in full cannot run code on a read.
@@ -290,7 +306,7 @@ function importNames(node: ts.ImportDeclaration) {
 }
 
 // An array or object literal on the left of an assignment or of `for ... of`.
-function isPattern(node: ts.Node): boolean {
+export function isPattern(node: ts.Node): boolean {
   const parent = node.parent;
   if (ts.isBinaryExpression(parent) && parent.left === node)
     return parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
@@ -305,7 +321,53 @@ function isPattern(node: ts.Node): boolean {
   );
 }
 
-const arrayType = (type: ts.TypeNode | undefined) => !!type && /^[\w.]*Array\b|\[\]$/.test(type.getText());
+// Whether a type only allows built-in arrays, null and undefined. `ownType` rejects a file that gives `Array` another meaning.
+function arrayType(type: ts.TypeNode | undefined): boolean {
+  if (!type) return false;
+  if (ts.isUnionTypeNode(type)) return type.types.every((t) => arrayType(t) || t.getText() === 'null');
+  if (
+    ts.isParenthesizedTypeNode(type) ||
+    ts.isTypeOperatorNode(type) ||
+    ts.isJSDocNullableType(type) ||
+    ts.isJSDocNonNullableType(type) ||
+    ts.isJSDocOptionalType(type)
+  )
+    return arrayType(type.type);
+  const name = ts.isTypeReferenceNode(type) ? type.typeName.getText() : '';
+  if (name) return name.endsWith('Array') && intrinsics.has(name);
+  return ts.isArrayTypeNode(type) || type.kind === ts.SyntaxKind.UndefinedKeyword;
+}
+
+/**
+ * Whether the type name of a built-in may mean something else in a file. The analysis reads type names as text, so
+ * a file cannot declare such a type, or use the name for a type next to a local value: TypeScript also takes a type
+ * from an `@enum` or a `require`.
+ */
+function ownType(file: ts.SourceFile) {
+  const declares = (node: ts.Node) =>
+    ts.isJSDocTypedefTag(node) ||
+    ts.isJSDocCallbackTag(node) ||
+    ts.isTypeParameterDeclaration(node) ||
+    ts.isTypeAliasDeclaration(node) ||
+    ts.isInterfaceDeclaration(node) ||
+    !!ts.findAncestor(node, ts.isJSDocImportTag);
+  return [...file.statements, file.endOfFileToken].some((statement) => {
+    const bound = new Set<string>();
+    const named = new Set<string>();
+    const visit = (node: ts.Node): boolean => {
+      // The members of `declare global` add to the built-in.
+      if (ts.isModuleDeclaration(node) && node.flags & ts.NodeFlags.GlobalAugmentation) return false;
+      if (intrinsics.has(unnamedType(node)?.text ?? '')) return true;
+      if (ts.isIdentifier(node) && intrinsics.has(node.text)) {
+        if (declares(node.parent) && (node.parent as ts.NamedDeclaration).name === node) return true;
+        if (bindingName(node)) bound.add(node.text);
+        if (ts.isTypeReferenceNode(node.parent)) named.add(node.text);
+      }
+      return node.getChildren(file).some(visit);
+    };
+    return visit(statement) || [...bound].some((name) => named.has(name));
+  });
+}
 
 // Where the values of a name come from, to tell when a write such as
 // `target[key] = value` cannot replace a method. Scopes are not distinguished:
@@ -314,11 +376,11 @@ const arrayType = (type: ts.TypeNode | undefined) => !!type && /^[\w.]*Array\b|\
 function origins(file: ts.SourceFile) {
   // A hidden type error can make a declared type wrong.
   const typed = !suppresses(file);
-  const uses = new Map<string, ts.Identifier[]>();
+  const uses = new Map<string, ts.MemberName[]>();
   // A property can also be written by its quoted name.
   const quoted = new Set<string>();
   const index = (node: ts.Node): void => {
-    if (ts.isIdentifier(node)) {
+    if (ts.isMemberName(node)) {
       const list = uses.get(node.text);
       if (list) list.push(node);
       else uses.set(node.text, [node]);
@@ -327,6 +389,7 @@ function origins(file: ts.SourceFile) {
     ts.forEachChild(node, index);
   };
   index(file);
+  const rebound = (name: string) => !!uses.get(name)?.some((name) => ts.isIdentifier(name) && bindingName(name));
 
   type Test = { value(node: ts.Expression): boolean; type(node: ts.TypeNode | undefined): boolean };
   // Whether every value given to `name` passes the test, and there is one.
@@ -339,7 +402,8 @@ function origins(file: ts.SourceFile) {
     };
     const ok = uses.get(name)!.every((id) => {
       const parent = id.parent;
-      const place = ts.isPropertyAccessExpression(parent) && parent.name === id ? parent : id;
+      let place: ts.Node = ts.isPropertyAccessExpression(parent) && parent.name === id ? parent : id;
+      while (wrapper(place.parent)) place = place.parent;
       const user = place.parent;
       if (
         ts.isBinaryExpression(user) &&
@@ -403,15 +467,19 @@ function origins(file: ts.SourceFile) {
       // a method, short of one that starts with NaN or Infinity.
       return op === '+' && numericKey(node.left, seen);
     }
-    if (ts.isCallExpression(node)) return /^Math\.\w+$/.test(node.expression.getText());
-    const name = ts.isIdentifier(node) ? node : ts.isPropertyAccessExpression(node) ? node.name : undefined;
+    if (ts.isCallExpression(node)) return /^Math\.\w+$/.test(node.expression.getText()) && !rebound('Math');
+    // An object can come from code that is not in this file, except for an instance of a class of this file. A write
+    // to `this` under a key known only at run time counts as one to every method.
+    const field = ts.isPropertyAccessExpression(node) && ownInstance(node.expression) ? node.name : undefined;
+    const name = ts.isIdentifier(node) ? node : field;
     if (!name) return false;
     // A cycle adds no value of its own.
     if (seen.has(name.text)) return true;
     const next = new Set([...seen, name.text]);
     return every(name.text, {
       value: (value) => numericKey(value, next),
-      type: (type) => type?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(type),
+      type: (type) =>
+        type?.kind === ts.SyntaxKind.NumberKeyword || (!!jsdocNumericName(type) && !rebound(type!.getText())),
     });
   }
 
@@ -436,7 +504,12 @@ function origins(file: ts.SourceFile) {
     if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node)) return true;
     if (ts.isNewExpression(node))
       return (
-        ts.isIdentifier(node.expression) && intrinsics.has(node.expression.text) && node.expression.text !== 'Proxy'
+        ts.isIdentifier(node.expression) &&
+        intrinsics.has(node.expression.text) &&
+        node.expression.text !== 'Proxy' &&
+        // `new Object(value)` is the value itself.
+        (node.expression.text !== 'Object' || !node.arguments?.length) &&
+        !rebound(node.expression.text)
       );
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const { name, expression } = node.expression;
@@ -458,12 +531,14 @@ function origins(file: ts.SourceFile) {
       );
     }
     const name = ts.isIdentifier(node) ? node : ts.isPropertyAccessExpression(node) ? node.name : undefined;
+    // The values below are those of every variable and property of the name.
+    if (globalObject(node)) return false;
     if (!name || ['prototype', '__proto__', 'constructor'].includes(name.text)) return false;
     if (seen.has(name.text)) return true;
     const next = new Set([...seen, name.text]);
     return every(name.text, { value: (value) => separate(value, next), type: arrayType });
   }
-  return { numericKey, separate, arrayMethod };
+  return { numericKey, separate, arrayMethod, rebound };
 }
 
 // Whether every value a body returns satisfies `test`.
@@ -510,15 +585,78 @@ function reachesPrototype(node: ts.Node, arrayMethod: (name: string) => boolean)
 }
 const compared = ({ parent }: ts.Node) => ts.isBinaryExpression(parent) && comparisons.has(parent.operatorToken.kind);
 
+// Whether `this` may be the global object: in a script, outside a class or in a function that is called without an
+// object. A function that is a property or a constructor is taken to have one.
+function globalThisValue(node: ts.Node) {
+  if (node.kind !== ts.SyntaxKind.ThisKeyword || ts.isExternalModule(node.getSourceFile())) return false;
+  const owner = ts.findAncestor(node, (n) => (ts.isFunctionLike(n) && !ts.isArrowFunction(n)) || ts.isClassElement(n));
+  if (!owner) return true;
+  if (ts.isFunctionExpression(owner))
+    return !(ts.isPropertyAssignment(owner.parent) || ts.isBinaryExpression(owner.parent));
+  return ts.isFunctionDeclaration(owner) && !/^[A-Z]/.test(owner.name?.text ?? '');
+}
+
+const globalNames = new Set([...globalObjects, 'frames', 'top', 'parent']);
+// In a script, a `var` of the file keeps the value of the global with its name, as in
+// `if (typeof window === 'undefined') var window = {};`. Common names such as `parent` count only if the initializer
+// reads them, as in `var parent = parent || {}`.
+const keepsGlobal = (node: ts.Identifier) =>
+  (globalObjects.has(node.text) || node.text === 'frames') &&
+  !ts.isExternalModule(node.getSourceFile()) &&
+  isFileVar(node);
+const ownValue = (node: ts.Identifier) =>
+  !!ts.findAncestor(
+    node,
+    (n) => ts.isVariableDeclaration(n) && n.name !== node && ts.isIdentifier(n.name) && n.name.text === node.text,
+  );
+// Whether a node denotes the global object, such as `window` or `window.self`.
+const globalObject = (node: ts.Node): boolean =>
+  ts.isPropertyAccessExpression(node)
+    ? globalNames.has(node.name.text) && globalObject(unwrap(node.expression))
+    : ts.isIdentifier(node)
+      ? globalNames.has(node.text) && (isGlobal(node) || keepsGlobal(node) || ownValue(node))
+      : globalThisValue(node);
+// Whether a node may give the global object another name, or a run-time key of it a value.
+function readsGlobal(node: ts.Node) {
+  if (!globalObject(node)) return false;
+  const { parent } = node;
+  if (ts.isPropertyAccessExpression(parent)) return false;
+  // `{ parent: p }` and `<Row parent={p}>` only name a property.
+  if (parent.kind === ts.SyntaxKind.JsxAttribute || (ts.isBindingElement(parent) && parent.propertyName === node))
+    return false;
+  // A function that receives it as `this` is judged by its own code.
+  const passed =
+    ts.isCallExpression(parent) &&
+    parent.arguments[0] === node &&
+    ts.isPropertyAccessExpression(parent.expression) &&
+    ['call', 'apply', 'bind'].includes(parent.expression.name.text);
+  return node.kind === ts.SyntaxKind.ThisKeyword ? !passed && !compared(node) : valueUse(node);
+}
+
+// `const N = w.Number` could be another name for the built-in. Only direct uses of `Number` are checked by name.
+function memberNumber(node: ts.Node) {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'Number') return false;
+  const { parent } = node;
+  return !(
+    ts.isPropertyAccessExpression(parent) ||
+    ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) ||
+    compared(node)
+  );
+}
+
 // Whether an identifier is used as a value: not called, not the object of a member access, and not only a name.
-function valueUse(node: ts.Identifier) {
+function valueUse(node: ts.Node) {
   const { parent } = node;
   if (ts.isBinaryExpression(parent)) return !comparisons.has(parent.operatorToken.kind);
-  if (ts.isPropertyAccessExpression(parent)) return parent.name === node && globalMember(node);
+  if (ts.isPropertyAccessExpression(parent)) return parent.name === node && ts.isIdentifier(node) && globalMember(node);
   return !(
     ts.isTypeNode(parent) ||
     ts.isQualifiedName(parent) ||
     ts.isTypeOfExpression(parent) ||
+    ts.isLabeledStatement(parent) ||
+    ts.isBreakOrContinueStatement(parent) ||
+    // An export can only name a declaration of a module.
+    ts.isExportSpecifier(parent) ||
     // The name of an export of another module.
     (ts.isImportSpecifier(parent) && parent.propertyName === node) ||
     ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) ||
@@ -536,7 +674,29 @@ function runsText(node: ts.Identifier) {
 }
 
 const cache = new WeakMap<ts.SourceFile, ModuleWrites>();
-const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
+export const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
+
+/** Whether a node binds the name of a built-in. */
+export const shadows = (node: ts.Node): node is ts.Identifier =>
+  ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node);
+
+// Any code with one of these is checked, or stops the check of its file.
+const contractTag = /@(?:requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves)\b/;
+
+// Whether only unchecked code can see a name: a parameter or a variable in a function without a contract. The
+// members of a top-level class are out, because a checked method can expand them. `helper` rejects such a function.
+function unchecked(name: ts.Identifier) {
+  let node: ts.Node = name.parent;
+  while (ts.isBindingElement(node) || ts.isBindingName(node)) node = node.parent;
+  if (!ts.isParameter(node) && !ts.isVariableDeclaration(node)) return false;
+  let local = false;
+  for (; !ts.isSourceFile(node); node = node.parent) {
+    local ||= ts.isFunctionLike(node);
+    if (ts.isSourceFile(node.parent) && (ts.isClassDeclaration(node) || contractTag.test(node.getFullText())))
+      return false;
+  }
+  return local;
+}
 
 export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   const cached = cache.get(file);
@@ -549,15 +709,25 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     accessors: new Set(),
   };
   const declared = new Set<string>();
-  const { numericKey, separate, arrayMethod } = origins(file);
+  const { numericKey, separate, arrayMethod, rebound } = origins(file);
 
   function builtin(node: ts.Expression) {
     let root = unwrap(node);
-    while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
+    while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) {
+      globalValue(
+        root.expression,
+        ts.isPropertyAccessExpression(root) ? root.name.text : literalKey(root.argumentExpression),
+      );
+      root = unwrap(root.expression);
+    }
     if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text)) throw new Error(shadowed);
   }
+  // Any object may be the global one, except for an instance of a class, a new object and the exports of a module.
   function globalValue(object: ts.Expression | undefined, key: string | undefined) {
-    if (object && key && globalObjects.has(unwrap(object).getText()) && intrinsics.has(key)) throw new Error(shadowed);
+    if (!object || !key || !intrinsics.has(key)) return;
+    const exported =
+      /^(?:module\.)?exports$/.test(unwrap(object).getText()) && !rebound('exports') && !rebound('module');
+    if (!exported && !instanceClass(object) && !separate(object)) throw new Error(shadowed);
   }
   function property(key: string, object?: ts.Expression, value?: Stored) {
     globalValue(object, key);
@@ -601,9 +771,11 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     if (!ts.isPropertyAccessExpression(callee)) return;
     const [object, key, value] = call.arguments;
     const name = callee.name.text;
-    if (name === '__defineGetter__' || name === '__defineSetter__')
+    if (name === '__defineGetter__' || name === '__defineSetter__') {
+      globalValue(callee.expression, object && literalKey(object));
       return define(object && literalKey(object), undefined);
-    if (!object || !['Object', 'Reflect'].includes(callee.expression.getText())) return;
+    }
+    if (!object || !reflected(call)) return;
     if (['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf', 'set', 'deleteProperty'].includes(name))
       builtin(object);
     if (name === 'defineProperty') {
@@ -614,8 +786,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       property((key && literalKey(key)) ?? '*', object, name === 'set' ? 'unseen' : undefined);
     else if (name === 'defineProperties') {
       if (!key || !ts.isObjectLiteralExpression(key)) return define(undefined, undefined);
-      for (const p of key.properties)
+      for (const p of key.properties) {
+        globalValue(object, p.name && memberKey(p.name));
         define(p.name && memberKey(p.name), ts.isPropertyAssignment(p) ? p.initializer : undefined);
+      }
     } else if (name === 'assign' && !separate(object))
       for (const source of call.arguments.slice(1)) {
         // A clone receives the fields that its original already has.
@@ -635,9 +809,17 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     else for (const item of name.elements) if (ts.isBindingElement(item)) variable(item.name);
   }
   let prototypes = false;
+  let globals = false;
+  let numbers = false;
   function visit(node: ts.Node): void {
+    // Any name in it may be a property: `with (Q.prototype) { a = f; }`.
+    if (ts.isWithStatement(node)) throw new Error('A with statement may replace any declaration of the module');
+    // The checks below go by name, so they also apply to every use of a local name.
+    if (shadows(node) && unchecked(node)) return;
     prototypes ||= reachesPrototype(node, arrayMethod);
-    if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) throw new Error(shadowed);
+    globals ||= readsGlobal(node);
+    numbers ||= memberNumber(node);
+    if (shadows(node)) throw new Error(shadowed);
     if (ts.isIdentifier(node) && runsText(node))
       throw new Error(`${node.text} may replace any declaration of the module`);
     if ((ts.isIdentifier(node) && indirect(node)) || (ts.isStringLiteralLike(node) && namedMember(node)))
@@ -684,11 +866,14 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   if (limit) throw new Error(confusedLimit(limit.text));
   const call = ownFunction(file, false);
   if (call) throw new Error(ownCall(call.name));
+  if (ownType(file)) throw new Error(shadowed);
   visit(file);
   // An array is read through its iterator and its constructor, and an accessor can stand in for an absent element.
   const patches =
     ['*', 'next', 'constructor'].some((key) => writes.properties.has(key)) ||
     [...writes.accessors].some((key) => /^\d+$/.test(key));
+  if (globals && (numbers || writes.properties.has('*')))
+    throw new Error('A built-in may be replaced through another name of the global object');
   if (prototypes && patches) writes.properties.add(patchedBuiltins);
   cache.set(file, writes);
   return writes;
