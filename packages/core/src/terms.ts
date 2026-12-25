@@ -1,5 +1,7 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr } from 'z3-solver';
 import type { FloatTerm, IntegerTerm } from './float64.js';
+import type { GenericTerm } from './generics.js';
+import { isValue } from './generics.js';
 import type { Nullable } from './ir.js';
 import type { StringTerm } from './strings.js';
 
@@ -14,7 +16,13 @@ export type Place = ObjectTerm & { index?: Arith };
 export type Apart = { yes?: readonly string[]; no?: readonly string[]; exact?: boolean };
 
 /** The Z3 encoding of one value that is not an array or a collection. */
-export type Term = FloatTerm | { sort: 'boolean'; z: Bool; apart?: Apart } | IntegerTerm | StringTerm | ObjectTerm;
+export type Term =
+  | FloatTerm
+  | { sort: 'boolean'; z: Bool; apart?: Apart }
+  | IntegerTerm
+  | StringTerm
+  | ObjectTerm
+  | GenericTerm;
 
 /**
  * A value that can be null or undefined. At most one of the flags is true. `value` means something only if both are
@@ -31,6 +39,8 @@ export type AnyTerm = Term | NullableTerm;
 
 /** The parts of a value as one that could be null or undefined. */
 export function lifted(ctx: Context, term: AnyTerm): Pick<NullableTerm, 'null' | 'undefined' | 'value'> {
+  if (term.sort === 'generic')
+    return { null: isValue(term, 'null'), undefined: isValue(term, 'undefined'), value: term };
   const never = ctx.Bool.val(false);
   return term.sort === 'nullable' ? term : { null: never, undefined: never, value: term };
 }

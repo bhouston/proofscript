@@ -162,7 +162,6 @@ The third column is what stops the function itself. The last says whether the re
 
 Some messages did not say what was wrong:
 
-- `Expected a generic step with one opaque context` means that generic functions are unsupported.
 - `Import must resolve to a supplied function declaration` means that an imported constant cannot be used.
 - `Ambiguous relative import. Use the exact implementation path` also appears when only the file extension is missing.
 - `Unsupported top-level statement. Expected a named synchronous function, named import or const` is the message for a type alias.

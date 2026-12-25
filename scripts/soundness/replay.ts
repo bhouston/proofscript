@@ -501,7 +501,12 @@ class Values {
         break;
     }
     if (ts.isImportTypeNode(type) && type.qualifier) return this.named(type.qualifier.getText(), [], source, true);
-    if (ts.isTypeReferenceNode(type)) return this.named(type.typeName.getText(), type.typeArguments ?? [], source);
+    if (ts.isTypeReferenceNode(type)) {
+      const parameter = typeParameter(type);
+      if (!parameter) return this.named(type.typeName.getText(), type.typeArguments ?? [], source);
+      const constraint = ts.getEffectiveConstraintOfTypeParameter(parameter);
+      return constraint ? this.make(constraint, source) : this.pick(anything);
+    }
     throw new Skip('parameter type ' + type.getText());
   }
   private array(element: ts.TypeNode, source: ts.SourceFile) {
@@ -577,6 +582,19 @@ class Values {
     if (name === 'FiniteNumber') return Number.isFinite(value);
     if (name === 'NormalizedFloat') return (value as number) >= 0 && (value as number) <= 1;
     return true;
+  }
+}
+
+/** Values of a type parameter. The objects are the same each time, so that two arguments can be equal. */
+const anything: unknown[] = [undefined, null, NaN, 0, -0, 1, '', 'a', true, 1n, {}, Object.create(null), []];
+
+/** The type parameter of an enclosing function that a type names. */
+function typeParameter(type: ts.TypeReferenceNode) {
+  for (let node: ts.Node = type; node; node = node.parent) {
+    const found =
+      ts.isFunctionLike(node) &&
+      ts.getEffectiveTypeParameterDeclarations(node).find((p) => p.name.text === type.typeName.getText());
+    if (found) return found;
   }
 }
 

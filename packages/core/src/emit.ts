@@ -50,8 +50,20 @@ function functionDoc(
   const tags = own.flatMap((doc) => [...(doc.tags ?? [])]);
   const edits = new Map<ts.JSDocTag, { end: number; text: string }>();
   const added: string[] = [];
-  for (const type of node.typeParameters ?? [])
-    if (!tags.some((t) => ts.isJSDocTemplateTag(t))) added.push('@template ' + type.name.text);
+  // A tag without the constraint would state the contract for more types.
+  const templates = new Map(
+    node.typeParameters?.map(({ name, constraint }) => [
+      name.text,
+      `@template ${constraint ? `{${docs.typeText(constraint, safeInteger)}} ` : ''}${name.text}`,
+    ]),
+  );
+  for (const tag of tags.filter(ts.isJSDocTemplateTag)) {
+    const names = tag.typeParameters.map(({ name }) => name.text);
+    const lines = names.flatMap((name) => templates.get(name) ?? []);
+    if (lines.length) edits.set(tag, { end: tag.typeParameters.at(-1)!.end, text: lines.join('\n') });
+    names.forEach((name) => templates.delete(name));
+  }
+  added.push(...templates.values());
   for (const p of node.parameters) {
     const name = p.name.getText();
     const text = `@param {${docs.typeText(p.type!, safeInteger)}} ${p.questionToken ? `[${name}]` : name}`;

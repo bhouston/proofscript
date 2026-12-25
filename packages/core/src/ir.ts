@@ -1,13 +1,25 @@
 import type { ExternalMethod } from './external.js';
+import type { TypeArguments } from './generics.js';
 import type { Range, ReadMethod } from './library.js';
 // 'number' is the original exact safe-integer sort. Float32 values
 // are represented by binary64 terms constrained to the binary32 subset.
 // 'object' is a reference or null. Only method-lowering.ts produces it.
-export type Sort = Scalar | 'object' | Nullable;
+export type Sort = Scalar | Generic | 'object' | Nullable;
 export type Scalar = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string';
+/**
+ * The values of a type parameter, such as `<T>`. If its constraint leaves out null, undefined or every number, the sort
+ * says so, as in `<T without null, undefined>`.
+ */
+export type Generic = `<${string}>`;
+export function isGeneric(sort: string | undefined): sort is Generic {
+  return !!sort?.startsWith('<') && sort.endsWith('>');
+}
+export function excluded(sort: Generic): string[] {
+  return / without (.*)>$/.exec(sort)?.[1]!.split(', ') ?? [];
+}
 type Nil = 'null' | 'undefined' | 'null|undefined';
 /** A scalar that can also be null or undefined, such as `number|null`. An expression without a scalar, such as `null`, has no base. */
-export type Nullable = Nil | `${Scalar}|${Nil}`;
+export type Nullable = Nil | `${Scalar | Generic}|${Nil}`;
 export function isNullable(sort: string | undefined): sort is Nullable {
   return /(?:^|\|)(?:null|undefined)$/.test(sort ?? '');
 }
@@ -35,21 +47,17 @@ export type StringMethod =
   | 'test'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
-export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]' | 'string[]' | 'boolean[]';
+export type ArraySort = `${Scalar | Generic}[]`;
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
-  return (
-    sort === 'bigint[]' ||
-    sort === 'number[]' ||
-    sort === 'float64[]' ||
-    sort === 'float32[]' ||
-    sort === 'string[]' ||
-    sort === 'boolean[]'
-  );
+  return !!sort?.endsWith('[]');
+}
+export function elementSort(sort: ArraySort): Sort {
+  return sort.slice(0, -2) as Sort;
 }
 
 // A JS Map or Set with scalar keys compared by SameValueZero. Parameters are
 // readonly; locals are created empty and never escape.
-export type CollectionSort = `Map<${Sort},${Sort}>` | `Set<${Sort}>`;
+export type CollectionSort = `Map<${Scalar},${Scalar}>` | `Set<${Scalar}>`;
 export function isCollection(sort: Param['sort'] | undefined): sort is CollectionSort {
   return !!sort && (sort.startsWith('Map<') || sort.startsWith('Set<'));
 }
@@ -143,7 +151,15 @@ export type Expr = { loc: Location } & (
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
   // `regex` is the literal of a RegExp test, whose only argument is the subject.
   | { kind: 'string'; method: StringMethod; args: Expr[]; regex?: string }
-  | { kind: 'call'; name: string; bind?: string; args: Expr[]; callback?: { name: string; loc: Location } }
+  | {
+      kind: 'call';
+      name: string;
+      /** What the type parameters of a generic function stand for in this call. */
+      types?: TypeArguments;
+      bind?: string;
+      args: Expr[];
+      callback?: { name: string; loc: Location };
+    }
   // An inline pure arrow over a readonly dense array. `map` is array-valued and
   // appears only as a const initializer, a return value or inside another array value.
   | {

@@ -21,6 +21,8 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
 };
 
 function stringType(type: ts.Type): boolean {
+  const constraint = type.flags & ts.TypeFlags.TypeParameter && type.getConstraint();
+  if (constraint) return stringType(constraint);
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
 }
 

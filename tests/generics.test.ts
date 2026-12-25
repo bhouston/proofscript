@@ -1,0 +1,395 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { compile, reviewContracts, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
+
+// Functions with type parameters (#392). A value of a type parameter can be any JavaScript value.
+const dir = resolve(mkdtempSync('generics-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+function fixture(text: string, extension = '.ts') {
+  const file = join(dir, `case${count++}${extension}`);
+  const imports = "import { decreases, ensures, forall, invariant, requires } from '@rattlescript/core';\n";
+  const types = "import type { float32, int, uint8 } from '@rattlescript/core';\n";
+  writeFileSync(file, extension === '.ts' ? imports + types + text : text);
+  return file;
+}
+async function check(text: string, extension?: string, options?: Options) {
+  const { verified, diagnostics } = await verify([fixture(text, extension)], options);
+  return { verified, diagnostics, messages: diagnostics.map((d) => d.message) };
+}
+
+test('verifies functions that pass on, return and compare values of any type', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures !(value === null) || !result */
+    export function isNotNil<T>(value: T): boolean { return value != null; }
+    /** @ensures Object.is(result, x ?? d) */
+    export function defaultTo<T>(x: T | null | undefined, d: T): T { return x ?? d; }
+    /** @ensures xs.length === 0 ? result === undefined : Object.is(result, xs[0]) */
+    export function head<T>(xs: readonly T[]): T | undefined { return xs.length === 0 ? undefined : xs[0]; }
+    /** @ensures Object.is(result, b ? x : y) */
+    export function choose<T>(b: boolean, x: T, y: T): T { let r = x; if (!b) r = y; return r; }
+    /** @ensures result === xs.includes(x) */
+    export function contains<T>(xs: readonly T[], x: T): boolean {
+      for (let i = 0; i < xs.length; i++) {
+        invariant(0 <= i && i <= xs.length);
+        invariant(forall(0, i, (k) => xs[k] !== x && !Object.is(xs[k], x)));
+        if (xs[i] === x || Object.is(xs[i], x)) return true;
+      }
+      return false;
+    }
+    /** @ensures result === xs.every((x) => ys.includes(x)) */
+    export function isSubset<T>(ys: readonly T[], xs: readonly T[]): boolean { return xs.every((x) => ys.includes(x)); }
+    /** @ensures result.length === xs.length && forall(0, xs.length, (i) => Object.is(result[i], xs[i])) */
+    export function copy<T>(xs: readonly T[]): readonly T[] {
+      const out: T[] = [];
+      for (let i = 0; i < xs.length; i++) {
+        invariant(0 <= i && i <= xs.length);
+        invariant(out.length === i && forall(0, i, (k) => Object.is(out[k], xs[k])));
+        out.push(xs[i]);
+      }
+      return out;
+    }
+    /** @ensures result.every((x) => x !== null && x !== undefined) */
+    export function compact<T>(xs: readonly T[]): readonly T[] { return xs.filter((x) => x != null); }
+    /** @ensures Object.is(result[xs.length], x) */
+    export function append<T>(xs: readonly T[], x: T): readonly T[] { return [...xs, x]; }
+    /** @ensures result === undefined || xs.includes(result) */
+    export function lastPresent<T>(xs: readonly T[]): T | undefined {
+      let found: T | undefined = undefined;
+      for (const x of xs) if (x != null) found = x;
+      return found;
+    }
+    /** @requires n >= 0n
+     * @decreases n
+     * @ensures Object.is(result, x) || Object.is(result, y) */
+    export function alternate<T>(n: bigint, x: T, y: T): T { return n === 0n ? x : alternate(n - 1n, y, x); }
+    /** @requires n >= 0
+     * @decreases n
+     * @ensures result === 0 */
+    export function changes<T>(n: int, x: T): int { return n === 0 ? 0 : changes(n - 1, n); }
+  `);
+  expect(messages).toEqual([]);
+  expect(verified).toHaveLength(12);
+});
+
+const shared = {};
+const values: unknown[] = [NaN, 0, -0, 1, null, undefined, '', 'a', false, 0n, shared, Object.create(null), []];
+// Each claim is proved exactly if it holds in Node for all of these values.
+test.each([
+  'x === x',
+  'Object.is(x, x)',
+  'x === x || Number.isNaN(x)',
+  '(x !== x) === Number.isNaN(x)',
+  'x !== y || y === x',
+  'x !== y || Object.is(x, y)',
+  '!Object.is(x, y) || x === y',
+  '!Object.is(x, y) || x === y || Number.isNaN(y)',
+  'x !== null',
+  'x !== null || x !== undefined',
+  '(x == null) === (x === null || x === undefined)',
+  '(x != null) === (x !== null)',
+  'x === null || x === undefined || Object.is(x ?? y, x)',
+  'Object.is(x ?? y, x)',
+  '(x ?? null) !== undefined',
+  '(x ?? y) !== undefined',
+  'Object.is(x, y) || x !== y',
+])('proves %s exactly if it holds for every value', async (claim) => {
+  const run = new Function('x', 'y', `return ${claim};`) as (x: unknown, y: unknown) => boolean;
+  const holds = values.every((x) => values.every((y) => run(x, y)));
+  const { verified, messages } = await check(`/** @ensures result */
+    export function f<T>(x: T, y: T): boolean { return ${claim}; }`);
+  expect(verified).toEqual(holds ? ['f'] : []);
+  expect(messages).toEqual(holds ? [] : ['Postcondition failed']);
+});
+
+test.each([
+  'xs.includes(x) === xs.indexOf(x) >= 0',
+  'xs.indexOf(x) < 0 || xs.includes(x)',
+  'xs.includes(x) === (xs.indexOf(x) >= 0 || (Number.isNaN(x) && xs.some((y) => Number.isNaN(y))))',
+  'xs.includes(x) === xs.some((y) => y === x)',
+  'xs.includes(x) === xs.some((y) => Object.is(y, x))',
+  'xs.length === 0 || xs.includes(xs[0])',
+  'xs.length === 0 || xs.indexOf(xs[0]) === 0',
+  'xs.length === 0 || xs.indexOf(xs[0]) <= 0',
+])('proves %s exactly if it holds for every array', async (text) => {
+  const claim = text.replace(' === xs.indexOf(x) >= 0', ' === (xs.indexOf(x) >= 0)');
+  const run = new Function('xs', 'x', `return ${claim};`) as (xs: unknown[], x: unknown) => boolean;
+  const arrays = [[], ...values.map((a) => [a]), ...values.flatMap((a) => values.map((b) => [a, b]))];
+  const holds = arrays.every((xs) => values.every((x) => run(xs, x)));
+  const { verified, messages } = await check(`/** @ensures result */
+    export function f<T>(xs: readonly T[], x: T): boolean { return ${claim}; }`);
+  expect(verified).toEqual(holds ? ['f'] : []);
+  expect(messages).toEqual(holds ? [] : ['Postcondition failed']);
+});
+
+test.each<[body: string, ensures: string, counterexample: Record<string, string>]>([
+  ['return x;', 'result === x', { x: 'NaN' }],
+  ['return x;', 'result !== null', { x: 'null' }],
+  ['return x ?? d;', 'Object.is(result, x)', {}],
+  ['return d;', 'Object.is(result, x)', {}],
+])('%s does not verify with %s', async (body, ensures, counterexample) => {
+  const { verified, diagnostics } = await check(
+    `/** @ensures ${ensures} */\nexport function f<T>(x: T, d: T): T { ${body} }`,
+  );
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample }]);
+  // Two different numbers in a counterexample are two different values.
+  const [x, d] = ['x', 'd'].map((name) => {
+    const text = diagnostics[0]!.counterexample![name]!;
+    return text.startsWith('value') ? JSON.stringify(text) : text;
+  });
+  const holds = new Function(
+    `const f = (x, d) => { ${body} }; const [x, d] = [${x}, ${d}]; const result = f(x, d); return ${ensures};`,
+  )();
+  expect(holds).toBe(false);
+});
+
+// `x === x` holds if the constraint leaves NaN out.
+test.each([
+  ['object', true],
+  ['{ readonly id: number }', true],
+  ['readonly unknown[]', true],
+  ['(x: number) => number', true],
+  ['string | boolean', true],
+  ['string', true],
+  ["'a' | 'b' | null", true],
+  ['bigint | undefined', true],
+  ['number', false],
+  ['string | number', false],
+  ['1 | 2 | object', false],
+  ['{}', false],
+  ['unknown', false],
+  ['any', false],
+  ['{ a?: number }', false],
+  ['{ [key: string]: number }', false],
+  ['{ toFixed(): string }', false],
+  ["number & { readonly brand: 'id' }", false],
+])('a constraint of %s leaves NaN out: %s', async (constraint, reflexive) => {
+  const { verified, messages } = await check(`/** @ensures result */
+    export function f<T extends ${constraint}>(x: T): boolean { return x === x; }`);
+  expect(verified).toEqual(reflexive ? ['f'] : []);
+  expect(messages).toEqual(reflexive ? [] : ['Postcondition failed']);
+});
+
+const library = `
+  /** @ensures Object.is(result, x) */
+  export function id<T>(x: T): T { return x; }
+  export function plain<T>(x: T): T { const xs: T[] = [x]; xs.push(x); return xs[1]; }
+  /** @ensures Object.is(result, y) */
+  export function second<T, U>(x: T, y: U): U { return id(y); }
+  /** @ensures x === undefined ? Object.is(result, d) : Object.is(result, x) */
+  export function or<T>(x: T | undefined, d: T): T { return x === undefined ? d : x; }
+  /** @ensures xs.length === 0 ? result === undefined : Object.is(result, xs[0]) */
+  export function head<T>(xs: readonly T[]): T | undefined { return xs.length === 0 ? undefined : xs[0]; }
+  /** @ensures result.length === xs.length + 1 && Object.is(result[xs.length], x) */
+  export function append<T>(xs: readonly T[], x: T): readonly T[] { return [...xs, x]; }
+  /** @ensures result === x */
+  export function same<T extends object | string>(x: T): T { return x; }
+`;
+test('a call says about its result what the contract says for the types of the arguments', async () => {
+  const { verified, messages } = await check(`${library}
+    /** @ensures result === 5 */
+    export function five(): int { return id(5); }
+    /** @ensures Object.is(result, x) */
+    export function number(x: number): number { return id(id(x)); }
+    /** @ensures result === s */
+    export function missing(s: string | null): string | null { return id(s); }
+    export function byte(x: uint8): uint8 { return id(x); }
+    export function single(x: float32): float32 { return plain(x); }
+    /** @ensures result === s */
+    export function text(s: string): string { return plain(s); }
+    /** @ensures result === b */
+    export function flag(b: boolean): boolean { return plain(b); }
+    /** @ensures result === s */
+    export function mixed(n: bigint, s: string): string { return second(n, s); }
+    /** @ensures result === (n ?? 1) */
+    export function present(n: int | undefined): int { return or(n, 1); }
+    /** @ensures result === n */
+    export function explicit(n: int): int { return id<number>(n); }
+    /** @ensures xs.length === 0 || result === xs[0] */
+    export function start(xs: readonly int[]): int { const x = head(xs); return x ?? 0; }
+    /** @ensures result === 4 */
+    export function grown(xs: readonly int[]): int { const ys = append(xs, 4); return ys[xs.length]; }
+    /** @ensures Object.is(result, x) */
+    export function forwards<U>(x: U): U { return second(1n, x); }
+    /** @ensures result === x */
+    export function narrower<U extends string | object>(x: U): U { return same(x); }
+  `);
+  expect(messages).toEqual([]);
+  expect(verified).toHaveLength(21);
+});
+
+test.each([
+  ['(n: number): uint8 { return id(n); }', 'Conversion to int requires a safe integer'],
+  ['(n: int): uint8 { return id(n); }', 'Return type invariant failed: uint8'],
+  ['(n: uint8): uint8 { return id<uint8>(n); }', 'A numeric type cannot be a type argument'],
+  ['<U>(x: U): U { return same(x as never); }', 'Unsupported expression: AsExpression'],
+  [
+    '<U extends string | object | null>(x: U): U { return x === null ? x : same(x); }',
+    'T of same has no value that is null, but this argument can be one',
+  ],
+  ['(): boolean { return id(null) === null; }', 'The arguments do not say what the type parameter T of id is'],
+  ['(s: string | null): string | null { return plain(s); }', 'Arrays of a type parameter are unsupported in a call'],
+  ['(xs: readonly int[], n: number): number { const ys = append(xs, n); return ys.length; }', 'Expected the name of'],
+  ['(xs: readonly int[]): readonly int[] { return id(xs); }', 'Expected an array binding'],
+])('rejects the call in %s', async (code, message) => {
+  const { verified, messages } = await check(`${library}/** @ensures true */ export function f${code}`);
+  expect(verified).not.toContain('f');
+  expect(messages[0]).toContain(message);
+});
+
+const opaque = 'is unsupported on a value of the type parameter T';
+test.each([
+  ['<T>(x: T): boolean', 'return !x;', '! ' + opaque],
+  ['<T>(x: T): number', 'return x ? 1 : 2;', 'Expected boolean, got <T>'],
+  ['<T>(x: T, y: T): T', 'return x || y;', '|| ' + opaque],
+  ['<T>(x: T, y: T): boolean', 'return x == y;', '== ' + opaque],
+  ['<T>(x: T | null, y: T | null): boolean', 'return x == y;', '== ' + opaque],
+  ['<T extends string | number>(x: T): boolean', "return x > 'a';", '> ' + opaque],
+  ['<T>(x: T): string', 'return `${x}`;', 'Conversion to string ' + opaque],
+  ['<T>(x: T): T', 'throw new Error(`no ${x}`);', 'Conversion to string ' + opaque],
+  ['<T>(x: T): boolean', 'return Number.isFinite(x);', 'Number.isFinite ' + opaque],
+  ['<T>(x: T): boolean', "return typeof x === 'string';", 'Unsupported expression: TypeOfExpression'],
+  ['<T>(x: T): boolean', "return x === 'a';", 'Expected <T>, got string. A value of a type parameter'],
+  ['<U, T extends U>(x: T, y: U): boolean', 'return x === y;', 'Expected <T>, got <U>'],
+  ['<T extends { readonly id: number }>(x: T): number', 'return x.id;', 'Declare the parameter with an object type'],
+  ['<T extends { m(): number }>(x: T): number', 'return x.m();', 'Declare the parameter with an object type'],
+  ['<T>(x: T | string): boolean', 'return x === null;', 'can only be joined with null or undefined'],
+  ['<T, K extends keyof T>(x: T, k: K): T[K]', 'return x[k];', 'Expected bigint, number, boolean or string'],
+  ['<T>(x: T | null = null): boolean', 'return x === null;', 'type parameter cannot have a default'],
+  ['<T extends uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
+  ['<T extends string | uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
+  ['<T>(x: { readonly a: T }): boolean', 'return true;', 'Record fields must be'],
+  ['<T>(x: ReadonlyMap<string, T>): number', 'return x.size;', 'Map and Set keys and values must be'],
+  ['<T>(xs: readonly (T | null)[]): number', 'return xs.length;', 'Array elements cannot be null'],
+  ['<T extends string | null>(xs: readonly T[]): number', 'return xs.length;', 'Array elements cannot be null'],
+  ['<T>(xs: readonly T[], z: T): T', 'return xs.reduce((a, x) => x, z);', 'The accumulator of reduce'],
+  ['<T>(f: (x: T) => T, x: T): T', 'return f(x);', 'Expected bigint, number, boolean or string'],
+  ['<T>(x: T | undefined): T', 'return x!;', 'x can be undefined'],
+])('rejects %s { %s }', async (signature, body, message) => {
+  const { verified, messages } = await check(`/** @ensures true */ export function f${signature} { ${body} }`);
+  expect(verified).toEqual([]);
+  expect(messages[0]).toContain(message);
+});
+
+test('a constraint that is one scalar type stands for the parameter', async () => {
+  const { verified, messages } = await check(`
+    /** @requires x > 0
+     * @ensures result === x */
+    export function positive<T extends number>(x: T): T { return x; }
+    /** @ensures result === s.length */
+    export function size<T extends string>(s: T): int { return s.length; }
+    /** @ensures result === (s === 'a') */
+    export function first<T extends 'a' | 'b'>(s: T): boolean { return s === 'a'; }
+    /** @ensures result === 3 */
+    export function use(): number { return positive(3); }
+  `);
+  expect(messages).toEqual([]);
+  expect(verified).toHaveLength(4);
+});
+
+const javascript = `
+/**
+ * @template T
+ * @param {readonly T[]} xs
+ * @returns {T | undefined}
+ * @ensures result === undefined || xs.includes(result)
+ */
+export function last(xs) { return xs.length === 0 ? undefined : xs[xs.length - 1]; }
+/**
+ * @template {string | object} T
+ * @param {T} x
+ * @returns {T}
+ * @ensures result === x
+ */
+export const same = (x) => x;
+/**
+ * @param {readonly number[]} xs
+ * @returns {number}
+ * @ensures xs.length > 0 || result === 0
+ */
+export function use(xs) { return last(xs) ?? 0; }
+`;
+test.each<Options>([{}, { isolated: true }, { inlineCalls: true }, { numericMode: 'safe-integer' }])(
+  'checks JSDoc type parameters with %o',
+  async (options) => {
+    const { verified, messages } = await check(javascript, '.js', options);
+    expect(messages).toEqual([]);
+    expect(verified).toEqual(['last', 'same', 'use']);
+  },
+);
+
+test('checked exports accept every value that the proof covers', async () => {
+  const file = fixture(
+    `spec function is<T>(x: T, y: T): boolean { return Object.is(x, y); }
+/** @template T, U the types */
+export function pick<T extends string | object, U>(xs: readonly T[], x: T, y: U | null): T
+  requires xs.length > 0;
+  ensures result === x;
+{ return x; }
+export function id<T>(x: T): T ensures is(result, x); { return x; }
+export function first<T>(xs: readonly T[]): T | undefined requires xs.length > 0; ensures Object.is(result, xs[0]); { return xs[0]; }
+export function use(n: int): int ensures is(result, n); { return id(n); }`,
+    '.rts',
+  );
+  const { outputs, diagnostics } = await compile([file], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { javascript: code, declarations } = outputs[0]!;
+  expect(declarations).toContain('@template {string | object} T\n * @template U the types');
+  expect(declarations).toContain('export declare function id<T>(x: T): T;');
+  const { pick, id, first } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(code));
+  for (const x of values) {
+    expect(id(x)).toBe(x);
+    expect(first([x])).toBe(x);
+    expect(pick(['a'], 'b', x)).toBe('b');
+  }
+  expect(pick([shared], shared, null)).toBe(shared);
+  for (const x of [NaN, 0, null, undefined]) {
+    expect(() => pick(['a'], x, 1)).toThrow('invalid argument x');
+    expect(() => pick([x], 'a', 1)).toThrow('invalid argument xs');
+  }
+  expect(() => pick([], 'a', 1)).toThrow('precondition failed');
+  // A hole.
+  expect(() => first(Array<number>(1))).toThrow('invalid argument xs');
+});
+
+test('compiled contracts verify again', async () => {
+  const file = fixture(
+    `/** @template T */
+export function same<T extends object>(x: T, y: T | undefined): T ensures result === x; { return x; }`,
+    '.rts',
+  );
+  const { outputs } = await compile([file], {});
+  expect(await check(outputs[0]!.javascript, '.js')).toMatchObject({ verified: ['same'], messages: [] });
+});
+
+test('a failure becomes a regression test and a review', async () => {
+  const wrong = fixture('/** @ensures result === x */\nexport function f<T>(x: T): T { return x; }');
+  const { tests } = await verifyWithTests([wrong], join(dir, 'out.test.js'));
+  expect(JSON.stringify(tests)).toContain('f(NaN)');
+  const loose = fixture('/** @ensures true */\nexport function f<T>(x: T, y: T): T { return x; }');
+  expect(await reviewContracts([loose])).toMatchObject({
+    review: [
+      { replacement: 'x', status: 'equivalent' },
+      { replacement: 'y', status: 'allowed' },
+    ],
+  });
+});
+
+test.each([
+  [
+    'result === false',
+    'f<T>(x: T): boolean { return x === null; }',
+    'Cannot compare a value whose type may name a number',
+  ],
+  [
+    'result === true',
+    'f<T>(xs: readonly T[]): boolean { return true; }',
+    'Expected a parameter with a supported JSDoc type',
+  ],
+])('a method cannot prove %s with { %s }', async (ensures, method, message) => {
+  const { verified, messages } = await check(`export class Box {\n v = 0;\n /** @ensures ${ensures} */\n ${method}\n}`);
+  expect(verified).toEqual([]);
+  expect(messages[0]).toContain(message);
+});

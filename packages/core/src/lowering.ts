@@ -2,7 +2,7 @@ import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
 import { declared, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
 import { isArray, isCollection, isNullable, sortParts } from './ir.js';
-import type { ArraySort, Expr, Fn, Param, Scalar, Shape, Sort, Stmt } from './ir.js';
+import type { Expr, Fn, Param, Scalar, Shape, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
@@ -86,9 +86,7 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
   return param.name;
 }
 
-export function elementSort(sort: ArraySort): Sort {
-  return sort.slice(0, -2) as Sort;
-}
+export { elementSort } from './ir.js';
 
 /** The forms that only a method has, because they use objects. The others are lowered as in a function. */
 export interface ObjectForms {
