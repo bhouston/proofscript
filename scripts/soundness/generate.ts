@@ -420,7 +420,7 @@ export function generate(seed: number): Program {
     if (!target.length) return declare('int', expr('int'), undefined, 'let');
     const v = pick(target);
     const [same] = find(v.kind).filter((other) => other.name !== v.name);
-    if (scalars.includes(v.kind) && same && chance(0.15))
+    if ([...scalars, 'nil'].includes(v.kind) && same && chance(0.15))
       return `if (${expr('bool', 1)}) { ${v.name} = ${same.name}; } else { ${v.name} = ${same.name}; }`;
     switch (v.kind) {
       case 'int':

@@ -290,13 +290,21 @@ test.each<[what: string, params: string, returns: string, body: string, ensures:
     [{ b: null }],
   ],
   ['a present field', `p: ${P}`, 'number | undefined', 'return p.b;', 'result !== undefined', [{ a: 1 }]],
+  [
+    'the value from before a branch whose arms agree',
+    `xs: readonly ${N}`,
+    T,
+    `let r: ${T} = 1; if (xs.length > 1) r = undefined; else r = undefined; return r;`,
+    'result === 1',
+    [[]],
+  ],
   ['a value in a result', 'x: number', P, 'return { a: null };', 'result.b !== undefined', [1]],
 ])('does not prove %s', async (_, params, returns, body, ensures, args) => {
   const report = await check(`/** @ensures ${ensures} */\nexport function f(${params}): ${returns} { ${body} }`);
   expect(report).toEqual({ verified: [], messages: ['Postcondition failed'] });
   const name = params.split(':')[0]!;
   const code = `const result = ((${name}) => { ${body} })(${name}); return ${ensures};`;
-  expect(new Function(name, code)(...args)).toBe(false);
+  expect(new Function(name, ts.transpile(code, { target: ts.ScriptTarget.ES2022 }))(...args)).toBe(false);
 });
 
 test('proves what TypeScript assumes about a value', async () => {
