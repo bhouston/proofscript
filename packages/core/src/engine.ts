@@ -2015,8 +2015,9 @@ class Execution {
     for (const name of env.keys()) {
       const a = left.get(name)!,
         b = right.get(name)!;
-      if (a === b) continue;
-      if (a.sort === 'field' && b.sort === 'field') {
+      // Both arms can assign the same value, which is not the one from before the branch.
+      if (a === b) env.set(name, a);
+      else if (a.sort === 'field' && b.sort === 'field') {
         env.set(name, this.heap!.merge(test, a, b, sides));
       } else env.set(name, select(this.ctx, test, a as AnyTerm, b as AnyTerm, loc));
     }
