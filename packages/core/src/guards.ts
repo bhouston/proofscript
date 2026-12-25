@@ -68,6 +68,13 @@ function predicate(e: Expr): string | undefined {
     }
     case 'convert':
       return predicate(e.operand);
+    case 'test': {
+      if (!e.operand) return `(typeof ${e.of} !== "undefined")`;
+      const value = predicate(e.operand);
+      if (!value) return;
+      if (e.test === 'typeof') return `(typeof ${value} === ${JSON.stringify(e.of)})`;
+      return e.test === 'isArray' ? `globalThis.Array.isArray(${value})` : `(${value} instanceof globalThis.${e.of})`;
+    }
     case 'unary': {
       const value = predicate(e.operand);
       return value && `(${e.op}(${value}))`;
@@ -135,7 +142,7 @@ function sortChecks(path: string, sort: Param['sort'] | Shape, fail: (path: stri
       }),
     ];
   const base = isArray(sort) || isCollection(sort) ? undefined : sortParts(sort).base;
-  if (isGeneric(base) && !excluded(base).length) return [];
+  if (base === 'unknown' || (isGeneric(base) && !excluded(base).length)) return [];
   if (!isArray(sort)) return [`if (!(${scalar(path, sort)})) ${fail(path)}`];
   const check = scalar('__rattlescript_cell.value', elementSort(sort));
   return [

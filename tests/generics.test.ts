@@ -271,7 +271,7 @@ test.each([
   ['(n: number): uint8 { return id(n); }', 'Conversion to int requires a safe integer'],
   ['(n: int): uint8 { return id(n); }', 'Return type invariant failed: uint8'],
   ['(n: uint8): uint8 { return id<uint8>(n); }', 'A numeric type cannot be a type argument'],
-  ['<U>(x: U): U { return same(x as never); }', 'Unsupported expression: AsExpression'],
+  ['<U>(x: U): U { return same(x as never); }', 'as is supported only on a value of type unknown or any'],
   [
     '<U extends string | object | null>(x: U): U { return x === null ? x : same(x); }',
     'T of same has no value that is null, but this argument can be one',
@@ -297,7 +297,7 @@ test.each([
   ['<T>(x: T): string', 'return `${x}`;', 'Conversion to string ' + opaque],
   ['<T>(x: T): T', 'throw new Error(`no ${x}`);', 'Conversion to string ' + opaque],
   ['<T>(x: T): boolean', 'return Number.isFinite(x);', 'Number.isFinite ' + opaque],
-  ['<T>(x: T): boolean', "return typeof x === 'string';", 'Unsupported expression: TypeOfExpression'],
+  ['<T>(x: T): boolean', "return typeof x === 'string';", 'typeof is unsupported on a value of the type parameter T'],
   ['<T>(x: T): boolean', "return x === 'a';", 'Expected <T>, got string. A value of a type parameter'],
   ['<U, T extends U>(x: T, y: U): boolean', 'return x === y;', 'Expected <T>, got <U>'],
   ['<T extends { readonly id: number }>(x: T): number', 'return x.id;', 'Declare the parameter with an object type'],

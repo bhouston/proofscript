@@ -15,7 +15,7 @@ import {
   type Lowering,
   type Mode,
 } from './lowering.js';
-import { binary, numeric, type Typed } from './scalar.js';
+import { binary, numeric, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 export function aliasing(operation: string) {
@@ -31,7 +31,7 @@ const dense = 'Expected an array literal without holes';
 function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
   const { base } = sortParts(sort);
   if (!base) fail(node, 'Declare the type of an array whose first element is null or undefined');
-  if (base === 'boolean' || base === 'string' || sort === 'object')
+  if (base === 'boolean' || base === 'string' || sort === 'object' || sort === 'unknown')
     return fail(node, 'Array elements must be bigint or numeric');
   if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
   return arrayOf(sort);
@@ -278,6 +278,7 @@ export function reduce(
   const init = lowering.expression(initial, scope, mode);
   if (isNullable(init.sort)) fail(initial, 'The accumulator of reduce cannot be null or undefined');
   if (isGeneric(init.sort)) fail(initial, 'The accumulator of reduce cannot be of a type parameter. Use a loop');
+  if (init.sort === 'unknown') fail(initial, untested('reduce'));
   const state = new Map(scope);
   const [acc, element, position] = arrow.parameters.map((p) => lowering.introduce(parameterName(p), state));
   state.set(acc!, init.sort);

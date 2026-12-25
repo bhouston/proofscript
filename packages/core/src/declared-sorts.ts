@@ -53,9 +53,34 @@ function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: string) {
   if (nil.null || nil.undefined) fail(type, `${what} cannot be ${nil.null ? 'null' : 'undefined'}`);
 }
 
+/**
+ * The sort of a type that TypeScript has found for a value of type unknown or any. There is none if the type is not one
+ * kind of scalar beside null and undefined.
+ */
+export function knownSort(type: ts.Type): Exclude<Sort, 'object' | 'unknown'> | undefined {
+  const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
+  const kinds = new Set<Scalar | undefined>();
+  for (const { flags } of type.isUnion() ? type.types : [type]) {
+    if (flags & (Null | Undefined | Void)) continue;
+    if (flags & BigIntLike) kinds.add('bigint');
+    else if (flags & NumberLike) kinds.add('float64');
+    else if (flags & BooleanLike) kinds.add('boolean');
+    else if (flags & StringLike) kinds.add('string');
+    else return;
+  }
+  if (kinds.size < 2) return nullable([...kinds][0], nilOf(type)) as Exclude<Sort, 'object' | 'unknown'>;
+}
+
+export const anything = (type: ts.Type) => !!(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown));
+
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   refuseEnum(type, node);
+  if (anything(type))
+    fail(
+      written(node),
+      `A value of type ${type.flags & ts.TypeFlags.Any ? 'any' : 'unknown'} is unsupported here. Only the parameters, results and locals of top-level functions can have this type. Give a scalar type, such as number | null`,
+    );
   if (type.isUnion()) {
     const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void));
     if (nothing)
@@ -77,11 +102,12 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
     found = ts.isParameter(node)
       ? ', found ' + name + '. Write ReadonlyMap<K, V> or ReadonlySet<K> directly, without an alias'
       : ', found ' + name + '. Map and Set results are unsupported';
-  else if (name === 'Array' || name === 'ReadonlyArray')
+  const elements = /\b(?:unknown|any)\b/.exec(written(node).getText());
+  if (name === 'Array' || name === 'ReadonlyArray')
     found = ts.isFunctionDeclaration(node)
       ? ', found an array. Declare array results as readonly number[]'
       : ts.isParameter(node)
-        ? ', found an array. Array parameters need numeric, boolean or string elements, in a type such as number[]'
+        ? `, found an array${elements ? ' of ' + elements[0] : ''}. Array parameters need numeric, boolean or string elements, in a type such as number[]`
         : ', found an array';
   return fail(written(node), 'Expected bigint, number, boolean or string' + (nil ? ' beside ' + nil : '') + found);
 }
@@ -96,21 +122,24 @@ export function scalarAlias(node: ts.Node, checker: ts.TypeChecker): boolean {
   }
 }
 
+/** Whether every value of its sort has the type. `opaque` also admits the types that a value without a sort can have. */
+export function plain(type: ts.Type, opaque = false) {
+  const { Number, String, BigInt, BooleanLiteral, Null, Undefined } = ts.TypeFlags;
+  const { Any, Unknown, Object, NonPrimitive, ESSymbol } = ts.TypeFlags;
+  const allowed =
+    Number | String | BigInt | Null | Undefined | (opaque ? Any | Unknown | Object | NonPrimitive | ESSymbol : 0);
+  const types = type.isUnion() ? type.types : [type];
+  const booleans = types.filter((t) => t.flags & BooleanLiteral);
+  return booleans.length !== 1 && types.every((t) => t.flags & allowed || booleans.includes(t));
+}
+
 /**
  * Reject a cast in a comment or a type predicate that claims more than the solver checks, such as `n is 0 | 1`.
  * A package function could rely on it. The solver proves the claim that a value is not null or undefined.
  */
 export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
-  const { Number, String, BigInt, BooleanLiteral, Null, Undefined } = ts.TypeFlags;
+  const { Null, Undefined } = ts.TypeFlags;
   const unproved = 'The checker cannot prove that the value has this type';
-  const plain = (type: ts.Type) => {
-    const types = type.isUnion() ? type.types : [type];
-    const booleans = types.filter((t) => t.flags & BooleanLiteral);
-    return (
-      booleans.length !== 1 &&
-      types.every((t) => t.flags & (Number | String | BigInt | Null | Undefined) || booleans.includes(t))
-    );
-  };
   // `x is T` claims no more than that x is not null or undefined if x has the type T beside them.
   const same = (claimed: ts.Type, given: ts.Type | undefined) => {
     const members = (type: ts.Type | undefined) =>
@@ -129,7 +158,8 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
       const predicate = signature && checker.getTypePredicateOfSignature(signature);
       const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
       const given = parameter && checker.getTypeOfSymbolAtLocation(parameter, child);
-      if (predicate?.type && !plain(predicate.type) && !same(predicate.type, given))
+      // An unknown value stays unknown where a caller sees an object type, so nothing relies on that claim.
+      if (predicate?.type && !plain(predicate.type, given && anything(given)) && !same(predicate.type, given))
         fail(result!, unproved + '. Return a boolean instead');
     }
     if (ts.isParenthesizedExpression(child) && ts.getJSDocTypeTag(child)) {
@@ -245,6 +275,7 @@ export function scalarSort(
   checker: ts.TypeChecker,
   policy: Policy,
 ): Sort {
+  if (anything(type)) return 'unknown';
   const parameterized = parameterizedSort(type, node, annotation, checker, policy);
   if (parameterized) return parameterized;
   const value = checker.getNonNullableType(type);
@@ -378,7 +409,7 @@ export function arraySort(
     if (sort) {
       if (isNullable(sort)) fail(element, nullableElements);
       if (plain !== 'local' || (sort !== 'string' && sort !== 'boolean'))
-        return arrayOf(sort as Exclude<Sort, 'object'>);
+        return arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>);
     }
     const missing = nil.null || nil.undefined;
     const value = missing ? scalarAnnotation(element)! : element;
@@ -424,6 +455,8 @@ export function collectionSort(
     try {
       base = primitive(checker.getNonNullableType(type), a);
     } catch {
+      if (anything(type))
+        fail(a, `Map and Set keys and values of type ${a.getText()} are unsupported. Declare a scalar type`);
       return fail(
         a,
         'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',

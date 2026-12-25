@@ -69,6 +69,14 @@ export function convert(
   fail: (node: ts.Node, message: string) => never,
 ): Expr {
   if (value.sort === sort || (value.sort === 'float32' && sort === 'float64')) return value.expr;
+  if (value.sort === 'unknown') return fail(node, `Expected ${sort}, got a value of any type. ${testFirst}`);
+  if (sort === 'unknown') {
+    const { base, ...nil } = sortParts(value.sort);
+    if (base === 'object' || isGeneric(base)) fail(node, mismatch(sort, value.sort));
+    // Every number is a binary64 value there.
+    const operand = base && numeric(base) ? convert(value, nullable('float64', nil), node, fail) : value.expr;
+    return { kind: 'convert', target: sort, operand, loc: value.expr.loc };
+  }
   if (isNullable(value.sort) || isNullable(sort)) {
     const from = sortParts(value.sort);
     const to = sortParts(sort);
@@ -85,9 +93,15 @@ export function convert(
   return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
 }
 const compareFirst = 'Compare it with null or undefined first';
+const testFirst = "Test its type first, as in typeof x === 'number'";
+/** Some operators run code of an object, and the others depend on the type. */
+export const untested = (operation: string) =>
+  `${operation} is unsupported on a value of type unknown or any. ${testFirst}`;
 /** The sort of a value that has one of two sorts. */
 export function common(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, message: string) => never): Sort {
   if (a === b) return a;
+  // Converting to it rejects the values that it cannot hold.
+  if (a === 'unknown' || b === 'unknown') return 'unknown';
   if (numeric(a) && numeric(b)) return 'float64';
   if ((isNullable(a) || isNullable(b)) && a !== 'object' && b !== 'object') {
     const [x, y] = [sortParts(a), sortParts(b)];
@@ -135,6 +149,7 @@ export function scalar(
     const { sort, expr: operand } = expression(node.operand);
     const op = ts.tokenToString(node.operator);
     if (sort === 'object') fail(node, references);
+    if (sort === 'unknown') fail(node, untested(op!));
     if (isNullable(sort)) fail(node, `Expected a value for ${op}, got ${sort}. ${compareFirst}`);
     if (isGeneric(sort)) fail(node, opaque(op!, sort));
     if (op === '~') {
@@ -225,6 +240,7 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
   if (value.sort === 'string') return value.expr;
   if (value.sort === 'boolean') fail(node, 'Boolean to string conversion is unsupported');
   if (value.sort === 'object') fail(node, references);
+  if (value.sort === 'unknown') fail(node, untested('Conversion to string'));
   if (isGeneric(value.sort)) fail(node, opaque('Conversion to string', value.sort));
   if (isNullable(value.sort)) fail(node, `Conversion of ${value.sort} to string is unsupported. ${compareFirst}`);
   const { loc } = value.expr;
@@ -254,6 +270,10 @@ export function binary(
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
 ): Typed {
+  // Only null and undefined compare with == without a conversion.
+  const loose = /^[!]?==?$/.test(operator) && operator.length === 2 && [a, b].some(({ sort }) => !sortParts(sort).base);
+  if ([a, b].some(({ sort }) => sort === 'unknown') && !loose && operator !== '===' && operator !== '!==')
+    fail(node, untested(operator));
   if (isNullable(a.sort) || isNullable(b.sort)) {
     if (!/^[!=]==?$/.test(operator))
       fail(node, `Expected values for ${operator}, got ${a.sort} and ${b.sort}. ${compareFirst}`);

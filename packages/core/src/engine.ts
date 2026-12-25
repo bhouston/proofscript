@@ -31,18 +31,21 @@ import {
 } from './int32.js';
 import {
   bool,
+  hasTag,
   lifted,
   minusZero,
   reference,
   safe,
   slicePosition,
   stringLiteral,
+  tags,
   type AnyTerm,
   type Apart,
   type NullableTerm,
   type ObjectTerm,
   type Place,
   type Term,
+  type UnknownTerm,
 } from './terms.js';
 import {
   filtered,
@@ -72,6 +75,7 @@ import {
   isArray,
   isCollection,
   isGeneric,
+  isMixed,
   isNullable,
   sortParts,
   sourceNames,
@@ -85,6 +89,7 @@ import type {
   Guard,
   HeapField,
   Location,
+  Mixed,
   Nullable,
   ProofDiagnostic,
   ProofReport,
@@ -435,6 +440,14 @@ function select(
       undefined: ctx.If(test, a.undefined, b.undefined),
       value: a.value && b.value && select<Term>(ctx, test, a.value, b.value, loc),
     };
+  if (a.sort === 'unknown' && b.sort === 'unknown') {
+    const views = { ...b.views, ...a.views };
+    // Where only one side has a view, nothing reads it on the other side.
+    for (const [tag, view] of Object.entries(views))
+      if (b.views[tag]) views[tag] = select<Term>(ctx, test, view, b.views[tag], loc);
+    const identity = a.identity && b.identity ? ctx.If(test, a.identity, b.identity) : (a.identity ?? b.identity);
+    return { sort: 'unknown', tag: ctx.If(test, a.tag, b.tag), views, ...(identity && { identity }) };
+  }
   if (a.sort === 'object' && b.sort === 'object')
     return a.z.eqIdentity(b.z) ? a : { sort: 'object', z: ctx.If(test, a.z, b.z) };
   const pick = (x?: SMTArray, y?: SMTArray) => x && y && (ctx.If(test, x, y) as SMTArray);
@@ -696,7 +709,7 @@ class Execution {
   }
 
   private termSort(sort: Sort): Exclude<Term, GenericTerm>['sort'] {
-    if (isNullable(sort) || isGeneric(sort)) throw new Error('Expected a sort without null or a type parameter');
+    if (isMixed(sort)) throw new Error('Expected a sort without null or a type parameter');
     return sort === 'float32' ? 'float64' : sort;
   }
 
@@ -706,8 +719,21 @@ class Execution {
       : term.sort === (sort === 'float32' ? 'float64' : sort);
   }
 
-  /** An arbitrary value of a sort that admits null or undefined or is a type parameter, and what the sort says about it. */
-  private arbitrary(type: Nullable | Generic, name: string): { term: AnyTerm; domain: Bool } {
+  /** An arbitrary value of a sort that has no single encoding, and what the sort says about it. */
+  private arbitrary(type: Mixed, name: string): { term: AnyTerm; domain: Bool } {
+    if (type === 'unknown') {
+      const tag = this.ctx.Int.const(name);
+      const string = this.symbol('string', name + 'string') as StringTerm;
+      const views = {
+        boolean: this.symbol('boolean', name + 'boolean'),
+        number: this.symbol('float64', name + 'number'),
+        bigint: this.symbol('bigint', name + 'bigint'),
+        string,
+      };
+      const term: UnknownTerm = { sort: type, tag, views, identity: this.ctx.Int.const(name + 'identity') };
+      const domain = this.ctx.And(tag.ge(0), tag.lt(tags.length), hasTag(term, 'string').implies(lengthBound(string)));
+      return { term, domain };
+    }
     const { base, ...nil } = sortParts(type);
     if (isGeneric(base)) {
       const z = this.ctx.Int.const(name);
@@ -736,8 +762,16 @@ class Execution {
     return value;
   }
 
+  /** A value that nothing reads, beside null or undefined. */
+  private unread(sort: Sort, loc: Location, env: Env, path: Bool): Term {
+    const zero = sort === 'boolean' ? false : sort === 'string' ? '' : sort === 'bigint' ? 0n : 0;
+    return this.expr({ kind: 'literal', value: zero, floating: sort.startsWith('float'), loc }, env, path);
+  }
+
   /** Change a value into one of a nullable sort or back. Oblige it not to be what the target leaves out. */
   private retype(e: Extract<Expr, { kind: 'convert' }>, source: AnyTerm, env: Env, path: Bool): AnyTerm {
+    if (e.target === 'unknown') return this.untyped(source, e.loc);
+    if (source.sort === 'unknown') return this.typed(e, source, env, path);
     const from = lifted(this.ctx, source);
     const to = sortParts(e.target);
     if (isGeneric(to.base)) return this.retypeGeneric(e, source, path);
@@ -746,11 +780,8 @@ class Execution {
       if (!to[nil] && !this.ctx.isFalse(from[nil]))
         this.queries.push({ loc: e.loc, message: `${named(e.operand)} can be ${nil}`, formula: path.and(from[nil]) });
     let { value } = from;
-    if (to.base && !value) {
-      // Nothing reads the value of null or undefined.
-      const zero = to.base === 'boolean' ? false : to.base === 'string' ? '' : to.base === 'bigint' ? 0n : 0;
-      value = this.expr({ kind: 'literal', value: zero, floating: to.base.startsWith('float'), loc: e.loc }, env, path);
-    } else if (to.base && source.sort === 'nullable' && sortParts(source.type).base !== to.base) {
+    if (to.base && !value) value = this.unread(to.base, e.loc, env, path);
+    else if (to.base && source.sort === 'nullable' && sortParts(source.type).base !== to.base) {
       const inner = new Map(env).set('#value', value!);
       const present = path.and(from.null.or(from.undefined).not());
       value = this.expr(
@@ -761,6 +792,99 @@ class Execution {
     }
     if (!isNullable(e.target)) return value!;
     return { sort: 'nullable', type: e.target, null: from.null, undefined: from.undefined, value: to.base && value };
+  }
+
+  /** A value as one that could be anything. */
+  private untyped(source: AnyTerm, loc: Location): UnknownTerm {
+    if (source.sort === 'unknown') return source;
+    if (source.sort === 'generic' || source.sort === 'object' || source.sort === 'number')
+      throw new Unsupported(loc, 'Expected a scalar');
+    const { null: isNull, undefined: isUndefined, value } = lifted(this.ctx, source);
+    const [none, nothing] = [tags.indexOf('undefined'), tags.indexOf('null')].map((n) => this.ctx.Int.val(n));
+    // Without a value, it is null or undefined.
+    if (!value) return { sort: 'unknown', tag: this.ctx.If(isNull, nothing!, none!), views: {} };
+    const name = value.sort === 'float64' ? 'number' : value.sort;
+    const present = this.ctx.Int.val(tags.indexOf(name));
+    return {
+      sort: 'unknown',
+      tag: source === value ? present : this.ctx.If(isNull, nothing!, this.ctx.If(isUndefined, none!, present)),
+      views: { [name]: value },
+    };
+  }
+
+  /** The value of an unknown term as one of a sort that does not admit everything. Oblige it to be one. */
+  private typed(e: Extract<Expr, { kind: 'convert' }>, source: UnknownTerm, env: Env, path: Bool): AnyTerm {
+    const { base, ...nil } = sortParts(e.target);
+    if (base && !['float64', 'bigint', 'boolean', 'string'].includes(base))
+      throw new Unsupported(e.loc, 'Expected a scalar');
+    const name = base === 'float64' ? 'number' : base;
+    const names = [name, nil.null && 'null', nil.undefined && 'undefined'].filter((x) => !!x) as string[];
+    this.queries.push({
+      loc: e.loc,
+      message: `${named(e.operand)} can be something other than ${names.join(' or ')}`,
+      formula: path.and(hasTag(source, ...names).not()),
+    });
+    const value = name && (source.views[name] ?? this.unread(base!, e.loc, env, path));
+    if (!isNullable(e.target)) return value as Term;
+    const flag = (tag: 'null' | 'undefined') => (nil[tag] ? hasTag(source, tag) : this.ctx.Bool.val(false));
+    return {
+      sort: 'nullable',
+      type: e.target,
+      null: flag('null'),
+      undefined: flag('undefined'),
+      ...(value && { value }),
+    };
+  }
+
+  /** `===`, `!==` or Object.is where an operand can be anything. The others compare with null and undefined. */
+  private compareUnknown(
+    e: Extract<Expr, { kind: 'binary' }>,
+    left: AnyTerm,
+    right: AnyTerm,
+    env: Env,
+    path: Bool,
+  ): Term {
+    const { op, loc } = e;
+    const [a, b] = [this.untyped(left, loc), this.untyped(right, loc)];
+    let same: Bool;
+    if (op === '==' || op === '!=') {
+      if (![left, right].some((side) => side.sort === 'nullable' && !side.value))
+        throw new Unsupported(loc, 'Unsupported operator ' + op);
+      same = hasTag(a, 'null', 'undefined').and(hasTag(b, 'null', 'undefined'));
+    } else if (op === '===' || op === '!==' || op === 'is') {
+      same = a.tag.eq(b.tag);
+      for (const [tag, view] of Object.entries(a.views)) {
+        const other = b.views[tag];
+        if (!other) continue;
+        const scope = new Map(env).set('#left', view).set('#right', other);
+        const operand = (name: string): Expr => ({ kind: 'var', name, loc });
+        const equal: Expr = {
+          kind: 'binary',
+          op: op === 'is' ? op : '===',
+          left: operand('#left'),
+          right: operand('#right'),
+          loc,
+        };
+        same = same.and(hasTag(a, tag).implies(predicate(this.expr(equal, scope, path.and(hasTag(a, tag))), loc)));
+      }
+      if (a.identity && b.identity)
+        same = same.and(hasTag(a, 'symbol', 'function', 'object').implies(a.identity.eq(b.identity)));
+    } else throw new Unsupported(loc, 'Unsupported operator ' + op);
+    return bool(op.startsWith('!') ? same.not() : same);
+  }
+
+  /** A question about the type of a value, or whether a global exists. */
+  private typeTest(e: Extract<Expr, { kind: 'test' }>, env: Env, path: Bool): Bool {
+    // The set of global names stays the same while a checked function runs.
+    if (!e.operand) return this.ctx.Bool.const('#defined ' + e.of);
+    const value = this.untyped(this.anyExpr(e.operand, env, path), e.loc);
+    if (e.test === 'typeof') return e.of === 'object' ? hasTag(value, 'object', 'null') : hasTag(value, e.of);
+    // Nothing is known of the answer, except that one object always gets the same one.
+    if (!value.identity) return this.ctx.Bool.val(false);
+    const answers = this.ctx.Array.const(`#${e.test} ${e.of}`, value.identity.sort, this.ctx.Bool.sort());
+    // The Proxy of an array has the type 'object' too.
+    const kinds = e.test === 'isArray' ? ['object'] : ['object', 'function'];
+    return hasTag(value, ...kinds).and(answers.select(value.identity) as Bool);
   }
 
   /**
@@ -1015,10 +1139,7 @@ class Execution {
         const values = e.values.map((x) => this.content(x, sort, env, path));
         const name = 'element' + this.fresh++;
         // Every read has to prove that its index is inside.
-        const fallback =
-          isNullable(sort) || isGeneric(sort)
-            ? this.arbitrary(sort, name).term
-            : this.symbol(this.termSort(sort), name);
+        const fallback = isMixed(sort) ? this.arbitrary(sort, name).term : this.symbol(this.termSort(sort), name);
         return {
           length: this.ctx.Int.val(values.length),
           sort,
@@ -1070,7 +1191,8 @@ class Execution {
         if (e.method !== 'map' || !e.sort) break;
         const { array, index, body } = this.callback(e, env, path);
         const sort = elementSort(e.sort);
-        if (!this.fits(body, sort)) throw new Unsupported(e.loc, 'Incorrect map element type');
+        if (body.sort === 'unknown' || !this.fits(body, sort))
+          throw new Unsupported(e.loc, 'Incorrect map element type');
         // Each element is the callback body at that index. Substitution keeps
         // reads quantifier-free and exact for every in-bounds index.
         return {
@@ -1432,6 +1554,7 @@ class Execution {
   private expr(e: Expr, env: Env, path: Bool): Term {
     const value = this.anyExpr(e, env, path);
     if (value.sort === 'nullable') throw new Unsupported(e.loc, 'Expected a value, not null or undefined');
+    if (value.sort === 'unknown') throw new Unsupported(e.loc, 'Expected a value of a known type');
     return value;
   }
 
@@ -1456,7 +1579,7 @@ class Execution {
         return { sort: 'number', z: this.ctx.Int.val(e.value) };
       case 'convert': {
         const source = this.anyExpr(e.operand, env, path);
-        if (source.sort === 'nullable' || source.sort === 'generic' || isNullable(e.target) || isGeneric(e.target))
+        if (source.sort === 'unknown' || source.sort === 'nullable' || source.sort === 'generic' || isMixed(e.target))
           return this.retype(e, source, env, path);
         if (e.target === 'bigint' && source.sort === 'number') return { sort: 'bigint', z: source.z };
         if (source.sort !== 'number' && source.sort !== 'float64')
@@ -1619,6 +1742,11 @@ class Execution {
       }
       case 'binary': {
         const a = this.anyExpr(e.left, env, path);
+        if (e.op === '??' && a.sort === 'unknown') {
+          const missing = hasTag(a, 'null', 'undefined');
+          const other = this.anyExpr(e.right, env, path.and(missing));
+          return select<AnyTerm>(this.ctx, missing, other, a, loc);
+        }
         if (e.op === '??') {
           const { null: isNull, undefined: isUndefined, value } = lifted(this.ctx, a);
           const missing = isNull.or(isUndefined);
@@ -1638,7 +1766,7 @@ class Execution {
           return select(this.ctx, fallback, other, a, loc);
         }
         if (e.op === '&&' || e.op === '||') {
-          if (a.sort === 'nullable') throw new Unsupported(loc, 'Expected a boolean');
+          if (a.sort === 'nullable' || a.sort === 'unknown') throw new Unsupported(loc, 'Expected a boolean');
           const left = predicate(a, loc);
           const side = e.op === '&&' ? 'yes' : 'no';
           const known = apart(a)[side];
@@ -1661,6 +1789,7 @@ class Execution {
           return bool(e.op === '&&' ? left.and(right) : left.or(right), both.length ? { [side]: both } : undefined);
         }
         const b = this.anyExpr(e.right, env, path);
+        if (a.sort === 'unknown' || b.sort === 'unknown') return this.compareUnknown(e, a, b, env, path);
         if (a.sort === 'nullable' || b.sort === 'nullable') return this.compareNullable(e, a, b, env, path);
         if (['&', '|', '^', '<<', '>>', '>>>'].includes(e.op)) return this.bitwise(e, a, b, path);
         if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
@@ -1875,6 +2004,8 @@ class Execution {
             throw new Unsupported(loc, 'Unsupported operator ' + e.op);
         }
       }
+      case 'test':
+        return bool(this.typeTest(e, env, path));
       case 'conditional': {
         const value = evaluate(e.test);
         const test = predicate(value, loc);
@@ -1902,6 +2033,13 @@ class Execution {
         // its static sort determines the answer, to check intermediate safety.
         if (['isNaN', 'isFinite', 'isInteger', 'isSafeInteger'].includes(e.method)) {
           const value = this.anyExpr(e.args[0], env, path);
+          if (value.sort === 'unknown') {
+            // It is false for every other type.
+            if (!value.views.number) return bool(this.ctx.Bool.val(false));
+            const scope = new Map(env).set('#value', value.views.number);
+            const test = this.expr({ ...e, args: [{ kind: 'var', name: '#value', loc }] }, scope, path);
+            return bool(hasTag(value, 'number').and(predicate(test, loc)));
+          }
           if (value.sort === 'nullable') {
             // It is false for null and undefined.
             if (!value.value) return bool(this.ctx.Bool.val(false));
@@ -2177,7 +2315,8 @@ class Execution {
         const value = valueAt(this.ctx, coll, key);
         if (e.optional) return unlessMissing(this.ctx, present.not(), value, collectionParts(coll.type).value!);
         // `??` also replaces an entry that is null or undefined, so such a value needs the optional form.
-        if (value.sort === 'nullable') throw new Unsupported(loc, 'Expected a value, not null or undefined');
+        if (value.sort === 'nullable' || value.sort === 'unknown')
+          throw new Unsupported(loc, 'Expected a value, not null or undefined');
         if (!e.fallback) {
           this.queries.push({ loc, message: 'Map key may be missing', formula: path.and(present.not()) });
           return value;
@@ -2277,8 +2416,8 @@ class Execution {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
       const symbol = 'loop' + this.fresh++;
-      if (old.sort === 'nullable' || old.sort === 'generic') {
-        const { term, domain } = this.arbitrary(old.type as Nullable | Generic, symbol);
+      if (old.sort === 'nullable' || old.sort === 'generic' || old.sort === 'unknown') {
+        const { term, domain } = this.arbitrary(old.sort === 'unknown' ? old.sort : (old.type as Mixed), symbol);
         path = path.and(domain);
         env.set(name, term);
         continue;
@@ -2486,7 +2625,8 @@ class Execution {
       if ('name' in stmt) {
         env.set(stmt.name, value);
       } else {
-        if (value.sort === 'nullable') throw new Unsupported(stmt.loc, 'Expected a boolean');
+        if (value.sort === 'nullable' || value.sort === 'unknown')
+          throw new Unsupported(stmt.loc, 'Expected a boolean');
         const test = predicate(value, stmt.loc);
         this.queries.push({
           loc: stmt.loc,
@@ -2699,7 +2839,7 @@ class Execution {
       }
       const symbol = 'result' + this.fresh++;
       let result: AnyTerm;
-      if (isNullable(fn.sort) || isGeneric(fn.sort)) {
+      if (isMixed(fn.sort)) {
         const { term, domain } = this.arbitrary(fn.sort, symbol);
         result = term;
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(domain) });
@@ -2817,7 +2957,9 @@ class Execution {
       // on another path. Calls still receive the merged result above.
       // The same holds for the fields that each return path leaves.
       const cases: Exit[] =
-        result.sort === 'float64' || result.sort === 'nullable' || this.heap ? exits : [{ ...exits[0]!, path, result }];
+        ['float64', 'nullable', 'unknown'].includes(result.sort) || this.heap
+          ? exits
+          : [{ ...exits[0]!, path, result }];
       for (const exit of cases) {
         const scope = new Map(common);
         // The fields that this return leaves, and the snapshots at the start of the body.
@@ -2928,7 +3070,7 @@ class Execution {
     this.invariants = fn.invariants ?? [];
     const args = fn.params.map(({ name, sort, range, class: type }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
-      if (!isCollection(sort) && (isNullable(sort) || isGeneric(sort))) {
+      if (isMixed(sort)) {
         const { term, domain } = this.arbitrary(sort, symbol);
         narrow(domain);
         return term;

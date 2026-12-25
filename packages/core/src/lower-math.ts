@@ -68,11 +68,13 @@ export function mathCall(
     if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
     const values = node.arguments.map((arg) => lowering.expression(arg, scope, mode));
     const generic = values.some(({ sort }) => isGeneric(sortParts(sort).base));
-    if (!float64 && !generic) return;
+    const unknown = values.some(({ sort }) => sort === 'unknown');
+    if (!float64 && !generic && !unknown) return;
     // Both sides have one type parameter, or one is only null or undefined.
     if (generic) common(values[0]!.sort, values[1]!.sort, node, fail);
     const [left, right] = values.map((value, i) => {
       const arg = node.arguments[i]!;
+      if (unknown) return convert(value, 'unknown', arg);
       if (generic) return value.expr;
       const own = isNullable(value.sort) ? sortParts(value.sort) : undefined;
       if (own && !own.base) return value.expr;

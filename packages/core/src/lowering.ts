@@ -96,6 +96,8 @@ function isGetter(name: ts.Node, checker: ts.TypeChecker): boolean {
 function hasCall(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (ts.isCallExpression(node) || ts.isNewExpression(node)) return !(ts.isCallExpression(node) && generated(node));
   if (ts.isForOfStatement(node) || ts.isObjectBindingPattern(node)) return true;
+  // A Proxy can run code or throw.
+  if (node.kind === ts.SyntaxKind.InstanceOfKeyword) return true;
   if (ts.isPropertyAccessExpression(node) && isGetter(node.name, checker)) return true;
   if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
     if (isGetter(node.argumentExpression, checker)) return true;

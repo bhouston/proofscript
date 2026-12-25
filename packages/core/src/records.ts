@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { declared, nilIn, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
+import { anything, declared, nilIn, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
 import { isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Field, Location, Nullable, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -263,6 +263,11 @@ function recordField(
   try {
     base = primitive(checker.getNonNullableType(checker.getTypeFromTypeNode(prop.type)), prop.type, names);
   } catch {
+    if (anything(checker.getTypeFromTypeNode(prop.type)))
+      unsupported(
+        prop.type,
+        `A field of type ${prop.type.getText()} is unsupported. Declare a scalar type, or pass the value as a parameter of its own`,
+      );
     return unsupported(
       prop.type,
       'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record',

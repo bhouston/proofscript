@@ -280,6 +280,11 @@ function instantiation(
       given = value.sort;
     }
     if (given === 'object') fail(arg, 'An object cannot be an argument for a type parameter here');
+    if (given === 'unknown')
+      fail(
+        arg,
+        'A value of type unknown or any cannot be an argument for a type parameter. Test its type first, or declare the parameter of the function as unknown',
+      );
     // What the parameter admits beside T is not part of T.
     const parts = sortParts(given);
     const value = nullable(parts.base, {
@@ -363,7 +368,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const defaults = parameters.map((p) => p.initializer);
   const optional = inputs.map((input) => {
     const sort = target.fn.params.find((p) => p.name === input)?.sort;
-    return isNullable(sort) && sortParts(sort).undefined;
+    return sort === 'unknown' || (isNullable(sort) && sortParts(sort).undefined);
   });
   const given = node.arguments.length - offset - Number(generic);
   if (

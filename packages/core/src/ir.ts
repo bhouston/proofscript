@@ -4,7 +4,8 @@ import type { Range, ReadMethod } from './library.js';
 // 'number' is the original exact safe-integer sort. Float32 values
 // are represented by binary64 terms constrained to the binary32 subset.
 // 'object' is a reference or null. Only method-lowering.ts produces it.
-export type Sort = Scalar | Generic | 'object' | Nullable;
+// 'unknown' is any JavaScript value. It already admits null and undefined.
+export type Sort = Scalar | Generic | 'object' | 'unknown' | Nullable;
 export type Scalar = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string';
 /**
  * The values of a type parameter, such as `<T>`. If its constraint leaves out null, undefined or every number, the sort
@@ -23,6 +24,10 @@ export type Nullable = Nil | `${Scalar | Generic}|${Nil}`;
 export function isNullable(sort: string | undefined): sort is Nullable {
   return /(?:^|\|)(?:null|undefined)$/.test(sort ?? '');
 }
+/** A sort whose values have no single encoding. */
+export type Mixed = Nullable | Generic | 'unknown';
+export const isMixed = (sort: string | undefined): sort is Mixed =>
+  sort === 'unknown' || isNullable(sort) || isGeneric(sort);
 /** What a sort admits besides its base. */
 export function sortParts(sort: Sort): { base?: Exclude<Sort, Nullable>; null: boolean; undefined: boolean } {
   const parts = sort.split('|');
@@ -30,6 +35,7 @@ export function sortParts(sort: Sort): { base?: Exclude<Sort, Nullable>; null: b
   return { ...(base && { base }), null: parts.includes('null'), undefined: parts.includes('undefined') };
 }
 export function nullable(base: Sort | undefined, nil: { null: boolean; undefined: boolean }): Sort {
+  if (base === 'unknown') return base;
   return [base, nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join('|') as Sort;
 }
 export type StringMethod =
@@ -61,11 +67,11 @@ export type ArraySort = `${Scalar | Generic}[]` | `(${Nullable})[]`;
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return !!sort?.endsWith('[]');
 }
-export function arrayOf(element: Exclude<Sort, 'object'>): ArraySort {
+export function arrayOf(element: Exclude<Sort, 'object' | 'unknown'>): ArraySort {
   return isNullable(element) ? `(${element})[]` : `${element}[]`;
 }
-export function elementSort(sort: ArraySort): Exclude<Sort, 'object'> {
-  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object'>;
+export function elementSort(sort: ArraySort): Exclude<Sort, 'object' | 'unknown'> {
+  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object' | 'unknown'>;
 }
 
 // A JS Map or Set with scalar keys compared by SameValueZero. A value is a scalar or null or undefined. Parameters are
@@ -144,8 +150,11 @@ export type Expr = { loc: Location } & (
     }
   // `message` explains that a variable was inferred as an integer.
   // A 'bigint' is an integer without a limit, for layouts in contracts.
-  // Between a scalar and a nullable sort, it keeps the value and obliges it to be one that the target has.
+  // Between a scalar and a nullable sort or 'unknown', it keeps the value and obliges it to be one that the target has.
   | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string }
+  // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
+  // asks whether that global exists, and has no operand.
+  | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
   | { kind: 'var'; name: string; guard?: Guard }
   // `==`, `!=` and `??` have an operand that can be null or undefined. Other operands compare with `===` and `!==`.
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
@@ -264,6 +273,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'unary':
     case 'increase':
       return { ...e, operand: f(e.operand) };
+    case 'test':
+      return e.operand ? { ...e, operand: f(e.operand) } : e;
     case 'binary':
       return { ...e, left: f(e.left), right: f(e.right) };
     case 'conditional':

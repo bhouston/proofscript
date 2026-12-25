@@ -1,4 +1,4 @@
-import type { Arith, Bool, Context, FP, Model, Solver } from 'z3-solver';
+import type { Arith, Bool, Context, FP, IntNum, Model, Solver } from 'z3-solver';
 import type { ArrayValue } from './arrays.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import type { Coll } from './collections.js';
@@ -12,7 +12,7 @@ import { support, type Assumption, type Support } from './premises.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { showString } from './strings.js';
-import { bool, type AnyTerm, type Term } from './terms.js';
+import { bool, tags, type AnyTerm, type Term } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { Settings } from './settings.js';
 import type { QueryTiming } from './verify.js';
@@ -81,6 +81,14 @@ function modelOf(solver: Solver): Model | undefined {
 }
 
 function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
+  if (term.sort === 'unknown') {
+    const evaluated = (z: Arith) => (model.eval(z, true) as IntNum).value();
+    const tag = tags[Number(evaluated(term.tag))]!;
+    if (tag === 'undefined' || tag === 'null') return tag;
+    const view = term.views[tag];
+    if (view) return display(ctx, model, view) + (tag === 'bigint' ? 'n' : '');
+    return `${tag} ${term.identity ? evaluated(term.identity) : ''}`.trim();
+  }
   if (term.sort === 'nullable') {
     if (ctx.isTrue(model.eval(term.null, true))) return 'null';
     return !term.value || ctx.isTrue(model.eval(term.undefined, true)) ? 'undefined' : display(ctx, model, term.value);

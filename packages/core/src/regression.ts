@@ -26,6 +26,12 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       return String(expr.value) + (typeof expr.value === 'bigint' ? 'n' : '');
     case 'convert':
       return print(expr.operand);
+    case 'test': {
+      const operand = expr.operand && print(expr.operand);
+      if (!operand) return;
+      if (expr.test === 'typeof') return `(typeof ${operand} === ${JSON.stringify(expr.of)})`;
+      return expr.test === 'isArray' ? `Array.isArray(${operand})` : `(${operand} instanceof ${expr.of})`;
+    }
     case 'var':
       return bindings.get(expr.name);
     case 'unary': {
@@ -64,6 +70,11 @@ export function literal(sort: string, value: string): string | undefined {
     if (/^(?:null|undefined|NaN|-?0)$/.test(value)) return value;
     // Any other value will do, and a constraint can ask for a certain one.
     return parameter.includes(' ') ? undefined : JSON.stringify(value);
+  }
+  if (sort === 'unknown') {
+    if (/^(?:null|undefined|true|false|-?\d+n)$/.test(value)) return value;
+    // The model does not say which symbol, function or object it needs.
+    return literal(value.startsWith('"') ? 'string' : 'float64', value);
   }
   if (isNullable(sort)) {
     // A string prints with quotes, so these are never one.
