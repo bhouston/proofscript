@@ -74,6 +74,9 @@ export function checkVars(fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecke
 
 const contracts = '@rattlescript/core';
 
+const contains = (node: ts.Node, test: (node: ts.Node) => boolean): boolean =>
+  test(node) || !!ts.forEachChild(node, (child) => contains(child, test));
+
 /** Whether the code of a declaration stays in the JavaScript. Any other kind of declaration can be left out. */
 const emitted = (d: ts.Declaration) =>
   !(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Ambient) &&
@@ -116,8 +119,9 @@ function isModule(file: ts.SourceFile, checker: ts.TypeChecker) {
 
 /** The files that a file imports or re-exports from. Undefined for one whose code is not read. */
 function imports(file: ts.SourceFile, checker: ts.TypeChecker) {
-  // Compiled JSX imports a package, and a call of `require` can load any file.
-  if (findJsx(file) || /\brequire\s*\(/.test(file.text)) return [undefined];
+  // Compiled JSX imports a package, and `require` can load any file, also under another name.
+  if (findJsx(file) || contains(file, (node) => ts.isIdentifier(node) && /^(require|createRequire)$/.test(node.text)))
+    return [undefined];
   return file.statements.flatMap((node): (ts.SourceFile | undefined)[] => {
     const module = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier : undefined;
     if (!module || !ts.isStringLiteral(module)) return [];
@@ -159,8 +163,6 @@ export function varProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker): 
   if (declarationsOf(d.name, checker).length !== 1) return repeated(name);
   if (uses(file, d.name, checker).some(assigned))
     return `The top-level var ${name} is assigned again, so it is no constant`;
-  const contains = (node: ts.Node, test: (node: ts.Node) => boolean): boolean =>
-    test(node) || !!ts.forEachChild(node, (child) => contains(child, test));
   if (contains(file, (node) => ts.isIdentifier(node) && node.text === 'eval'))
     return `eval could assign to the top-level var ${name}. ${constant}`;
   if (importsItself(file, checker))

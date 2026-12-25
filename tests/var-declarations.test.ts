@@ -280,12 +280,23 @@ test.each<[string, string, Record<string, string>]>([
   ['nothing', '', {}],
   ['a relative file', "import { g } from './b.js';\n", { 'b.js': 'export const g = 1;' }],
   ['a node: module', "import { sep } from 'node:path';\n", {}],
+  ['nothing, below a comment with the word require,', '// Callers require (at least) one item.\n', {}],
 ])('a module that imports %s can have a top-level var', async (_, imports, others) => {
   const files = { 'a.js': `${imports}var MAX = 5;\n${five}`, ...others };
   expect(await check(files, { compilerOptions: { types: ['node'] } })).toMatchObject({
     verified: ['f'],
     diagnostics: [],
   });
+});
+
+test('require under another name can load the file again', async () => {
+  const files = {
+    'a.js': `import { g } from './b.js';\nvar MAX = 5;\n${five}`,
+    'b.js': 'const load = require;\nexport const g = 1;',
+  };
+  const { verified, diagnostics } = await check(files, { compilerOptions: { types: ['node'] } });
+  expect(verified).not.toContain('f');
+  expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('This file imports a package'));
 });
 
 test('a write with a Unicode escape in either name is a write', async () => {
