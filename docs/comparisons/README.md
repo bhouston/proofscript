@@ -31,7 +31,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | `await`                                                          | Theorem treats the awaited value as any value of its type            | [#496](https://github.com/bhouston/rattlescript/issues/496) |
 | Destructured parameters                                          | Theorem                                                              | [#493](https://github.com/bhouston/rattlescript/issues/493) |
 | `find` on arrays                                                 | LemmaScript                                                          | [#494](https://github.com/bhouston/rattlescript/issues/494) |
-| `split` as an array, `lastIndexOf`, `at` and `repeat` on strings | LemmaScript, with only bounds on the lengths for `split`             | [#391](https://github.com/bhouston/rattlescript/issues/391) |
+| `split` as an array, `lastIndexOf`, `at` and `repeat` on strings | LemmaScript, with only bounds on the lengths for `split`             | [#530](https://github.com/bhouston/rattlescript/issues/530) |
 | Iterating `Map` and `Set`                                        | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
 | Linear loop invariants                                           | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502) |
 | Suggested contracts                                              | Theorem                                                              | [#499](https://github.com/bhouston/rattlescript/issues/499) |
