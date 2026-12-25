@@ -50,6 +50,65 @@ function Terminal({ label, command, children }) {
 
 const rattle = <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>;
 
+const comparedTools = [
+  ['RattleScript', '/docs/supported'],
+  ['LemmaScript', 'https://github.com/midspiral/LemmaScript'],
+  ['Theorem', 'https://github.com/theoremts/theorem'],
+  ['formver-ts', 'https://github.com/n3m6/formver-ts'],
+  ['esverify', 'https://github.com/levjj/esverify'],
+  ['RefScript', 'https://github.com/UCSD-PL/refscript'],
+];
+
+// Each row is a capability, the issue that tracks what RattleScript lacks, then one cell per tool in the order above.
+// docs/comparisons/README.md has the evidence. Update both together.
+const comparison = [
+  [
+    'Fit with your project',
+    [
+      ['Source files', null, 'JS, TS', 'TS', 'TS', 'TS', 'JS', 'TS'],
+      ['Installs with npm alone', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Every annotation can be a comment', 230, 'Partial', 'Yes', 'No', 'Yes', 'No', 'Yes'],
+      ['Contracts for library functions', null, 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
+      ['Runtime checks on exports', 500, 'Partial', 'Yes', 'No', 'Yes', 'No', 'No'],
+      ['Errors in the editor', 498, 'No', 'No', 'Yes', 'No', 'Yes', 'Yes'],
+    ],
+  ],
+  [
+    'What a result tells you',
+    [
+      ['JavaScript number rules', null, 'Yes', 'No', 'No', 'Safe integers', 'No', 'No'],
+      ['Proves that loops end', null, 'Yes', 'Yes', 'Optional', 'Yes', 'No', 'No'],
+      ['Gives a failing input', null, 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'No'],
+      ['Writes a regression test', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Finds contracts that are too weak', null, 'Yes', 'Partial', 'No', 'No', 'No', 'No'],
+      ['Proofs checked without the solver', 503, 'Partial', 'Partial', 'No', 'Yes', 'No', 'No'],
+    ],
+  ],
+  [
+    'Help with writing contracts',
+    [
+      ['Infers loop invariants', 502, 'Partial', 'No', 'Partial', 'No', 'No', 'Yes'],
+      ['Suggests contracts', 499, 'No', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Reads Zod schemas', 501, 'No', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Handwritten lemmas', 504, 'Partial', 'Yes', 'No', 'No', 'Yes', 'No'],
+    ],
+  ],
+  [
+    'Code it accepts',
+    [
+      ['null and undefined', 271, 'No', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
+      ['throw', 268, 'No', 'Partial', 'No', 'No', 'No', 'Yes'],
+      ['Arrays of objects', 270, 'No', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],
+      ['Tagged union parameters', 492, 'No', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
+      ['Generic functions', 392, 'No', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
+      ['Closures and function parameters', 491, 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
+      ['Writes to object parameters', 490, 'No', 'No', 'Yes', 'No', 'No', 'Yes'],
+      ['Classes', 505, 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
+      ['await', 496, 'No', 'No', 'Partial', 'No', 'No', 'No'],
+    ],
+  ],
+];
+
 export default function Home() {
   return (
     <Layout
@@ -223,72 +282,58 @@ export default function Home() {
             carries proofs from its intermediate representation to x86-64 executables. RattleScript has no verified
             backend. It is an independent project, not affiliated with or endorsed by Anthropic.
           </p>
+          <p>
+            Other tools check contracts in JavaScript and TypeScript too. The goal is for RattleScript to do what each
+            of them does, in one tool. It does not yet, and each gap links to its issue.
+          </p>
           <div className={styles.tableWrap} role="region" aria-labelledby="comparison" tabIndex={0}>
-            <table>
+            <table className={styles.comparison}>
               <thead>
                 <tr>
-                  <th scope="col">Project</th>
-                  <th scope="col">You write</th>
-                  <th scope="col">What sets it apart</th>
+                  <th scope="col">Capability</th>
+                  {comparedTools.map(([name, url]) => (
+                    <th scope="col" key={name}>
+                      <Link to={url}>{name}</Link>
+                    </th>
+                  ))}
                 </tr>
               </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">RattleScript</th>
-                  <td>
-                    JSDoc tags on JS and TS, or <code>.rts</code> modules
-                  </td>
-                  <td>
-                    Models <code>number</code> as binary64 floating point by default, with opt-in safe integers.
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">{rattle}</th>
-                  <td>Contracts and proofs in a Rust-like language</td>
-                  <td>
-                    Its verified backend carries proofs from its intermediate representation to x86-64 executables.
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <a href="https://github.com/levjj/esverify">esverify</a>
-                  </th>
-                  <td>
-                    <code>requires()</code> and <code>ensures()</code> calls in JavaScript
-                  </td>
-                  <td>
-                    The closest JavaScript precedent. A research prototype that supports closures and higher-order
-                    functions.
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <a href="https://github.com/theoremts/theorem">Theorem</a>
-                  </th>
-                  <td>
-                    <code>requires()</code> and <code>ensures()</code> calls in TypeScript
-                  </td>
-                  <td>Also scans unannotated code for risks and suggests contracts.</td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <a href="https://github.com/n3m6/formver-ts">formver-ts</a>
-                  </th>
-                  <td>
-                    JSDoc <code>@pre</code> and <code>@post</code> tags on pure TypeScript functions
-                  </td>
-                  <td>A small proof kernel checks each result. Bun plugin, safe integers only.</td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <a href="https://github.com/UCSD-PL/refscript">RefScript</a>
-                  </th>
-                  <td>Refinement types in TypeScript</td>
-                  <td>A research checker behind a PLDI 2016 paper. Last updated in 2019.</td>
-                </tr>
-              </tbody>
+              {comparison.map(([group, rows]) => (
+                <tbody key={group}>
+                  <tr>
+                    <th scope="rowgroup" colSpan={comparedTools.length + 1}>
+                      {group}
+                    </th>
+                  </tr>
+                  {rows.map(([capability, issue, ...cells]) => (
+                    <tr key={capability}>
+                      <th scope="row">{capability}</th>
+                      {cells.map((cell, i) => (
+                        <td key={comparedTools[i][0]}>
+                          {cell}
+                          {i === 0 && issue && (
+                            <>
+                              {' '}
+                              <a href={`https://github.com/bhouston/rattlescript/issues/${issue}`}>#{issue}</a>
+                            </>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
             </table>
           </div>
+          <p>
+            “No” means rejected, or not found in the project’s documentation and source. JavaScript number rules decide
+            whether a proof holds when the code runs: Theorem 0.11.0 proves <code>0.1 + 0.2 === 0.3</code>, and
+            RattleScript reports <code>0.30000000000000004</code>. esverify was last updated in 2023 and RefScript in
+            2019.{' '}
+            <a href="https://github.com/bhouston/rattlescript/blob/main/docs/comparisons/README.md#how-the-javascript-and-typescript-tools-compare">
+              See the evidence for each row
+            </a>
+          </p>
           <Link to="/docs/verification#how-it-compares-with-rattle">Compare RattleScript and Rattle in detail</Link>
         </section>
       </main>
