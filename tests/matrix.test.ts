@@ -143,7 +143,9 @@ test.each([
 
 test('rejects a missing width instead of assuming a cell exists', async () => {
   const report = await check('this.elements[0] = 1;', '@ensures result === this');
-  expect(report.diagnostics[0]?.message).toContain('@requires this.elements.length');
+  expect(report.diagnostics[0]?.message).toContain(
+    'Expected a constant index below a length that a precondition states',
+  );
 });
 
 function search(body: string, bound = 'i < 2', increment = 'i++') {
@@ -287,7 +289,7 @@ test.each([
 });
 
 test.each([
-  ['length === 0', 'positive JavaScript array length'],
+  ['length === 0', 'Expected a constant index below a length that a precondition states'],
   ['length === 4294967296', 'Unsatisfiable preconditions'],
   ['length === 2\n * @requires this.elements.length === 3', 'Unsatisfiable preconditions'],
 ])('rejects impossible matrix widths: %s', async (condition, reason) => {
@@ -300,7 +302,7 @@ test.each([
 
 test.each([
   ['let i = 0', 'let i = 1', 'Postcondition failed'],
-  ['i < 2', 'i < 65', 'loop bound from 1 to 64'],
+  ['i < 2', 'i < 65', 'Expected a constant index below a length that a precondition states'],
 ])('rejects invalid loop headers %s -> %s', async (before, after, reason) => {
   const report = await transfer(copyLoop.replace(before, after), '@requires offset === 1');
   expect(report.diagnostics[0]?.message).toContain(reason);
@@ -309,10 +311,12 @@ test.each([
 test('accepts a braced Boolean exit and rejects an arbitrary return expression', async () => {
   const body = compare.replace('return false;', '{ return false; }');
   expect((await search(body)).verified).toEqual(['Pair.equals']);
-  expect((await search(body.replace('false', 'current'))).diagnostics[0]?.message).toContain('Boolean literal');
+  expect((await search(body.replace('false', 'current'))).diagnostics[0]?.message).toContain(
+    'Expected float64, got boolean',
+  );
 });
 
 test('rejects an indexed write through a scalar receiver', async () => {
   const report = await check('i[0]=1;', widths + '\n * @ensures result === this');
-  expect(report.diagnostics[0]?.message).toContain('Expected a named object receiver');
+  expect(report.diagnostics[0]?.message).toContain('Index assignment is supported only on a local array');
 });

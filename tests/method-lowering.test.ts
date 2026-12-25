@@ -858,7 +858,7 @@ test.each([
     'this.link = other; this.elements[0] = 1; return this;',
     'Array elements in a method that stores a reference are unsupported',
   ],
-  ['a field of a number', same, 'this.scale.x = 1; return this;', 'Expected an object'],
+  ['a field of a number', same, 'this.scale.x = 1; return this;', 'Cannot tell whether x is a data field'],
   ['an unknown name', same, 'this.scale = q; return this;', "Unknown or unsupported variable 'q'"],
   ['arithmetic on objects', same, 'if (this < other) this.scale = 1; return this;', 'Objects support only === and !=='],
   [
@@ -894,7 +894,12 @@ test.each([
     '/** @type {number} */ let c; return this;',
     'Expected local with initializer',
   ],
-  ['a local without a value in a loop', same, 'for (let i; ; ) return this;', 'Expected a loop with an invariant'],
+  [
+    'a local without a value in a loop',
+    same,
+    'for (let i; ; ) return this;',
+    'Unsupported for loop without a condition',
+  ],
   ['a read of a local without a value', same, 'let c; this.scale = c; return this;', 'Unknown or unsupported variable'],
   ['a local that needs itself', same, 'let c; c = c + 1; return this;', 'Unknown or unsupported variable'],
   ['an update of a local without a value', same, 'let c; c += 1; return this;', 'Assignment only supported for let'],
@@ -931,7 +936,6 @@ test.each([
   ['two expressions', '@ensures true; false', 'return this;', 'Expected one contract argument'],
   ['two groups', '@ensures true) + (false', 'return this;', 'Expected one contract argument'],
   ['a clause without an expression', '@ensures', 'return this;', 'Expected one contract argument'],
-  ['a missing postcondition', '', 'return this;', 'Expected a method postcondition'],
 ])('rejects %s', async (_, contract, body, message) => {
   await expect(check(pair(contract, body), 'Pair.change')).rejects.toThrow(message);
 });
@@ -1219,7 +1223,7 @@ describe('fields with a record type', () => {
   test.each([
     ['@ensures true', 'this.range.end = a;', 'Undeclared numeric record field end'],
     ['@ensures true', 'this.range = this.other;', 'Expected the declared class'],
-    ['@ensures true', "this.label.start = '';", 'Unsupported type of the field label'],
+    ['@ensures true', "this.label.start = '';", 'Cannot tell whether start is a data field of label'],
     ['@writes this.range.count\n@ensures true', 'this.range.start = a;', 'Undeclared write of this.range.start'],
   ])('rejects %s: %s', async (contract, body, message) => {
     await expect(check(geometry(contract, body), 'Geometry.change')).rejects.toThrow(message);
@@ -1717,27 +1721,24 @@ test('a local follows the object that it is given', async () => {
 
 test.each([
   ...[
-    'while (true) this.x = 1;',
-    'for (;;) this.x = 1;',
-    'let k = 0; for (k = 0; k < 3; k++) this.x = 1;',
-    'for (let i = this.x; i < 3; i++) this.x = 1;',
-    'for (let i = 0, j = 0; i < 3; i++) this.x = 1;',
-    'for (let i = 0; ; i++) this.x = 1;',
-    'for (let i = 0; i <= 3; i++) this.x = 1;',
-    'for (let i = 0; i < 3; ) this.x = 1;',
-    'for (let i = 0; i < 3; i += 1) this.x = 1;',
-    'for (let i = 0; i < 3; i--) this.x = 1;',
-    'for (let i = 0, j; i < 3; i++) this.x = 1;',
-    'let k = 0; for (let i = 0; i < 3; k++) this.x = 1;',
-    'for (let i = 0; i < 3; i++) if (this.x > i) break;',
-    'for (let i = 0; i < 3; i++) if (this.x > i) continue;',
-    'for (let i = 0; i < 65; i++) this.x = 1;',
-    'for (let i = 0; i < a.x; i++) this.x = 1;',
-  ].map((loop): [string, string, string] => [
-    loop,
-    loop + ' return this;',
-    'Expected a loop with an invariant or a constant number of iterations',
-  ]),
+    ['while (true) this.x = 1;', 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)'],
+    ['for (;;) this.x = 1;', 'Unsupported for loop without a condition'],
+    ['let k = 0; for (k = 0; k < 3; k++) this.x = 1;', 'Expected a let declaration in the for initializer'],
+    [
+      'for (let i = this.x; i < 3; i++) this.x = 1;',
+      'Unsupported loop. Start the body with invariant(...) followed by decreases(...)',
+    ],
+    ['for (let i = 0; ; i++) this.x = 1;', 'Unsupported for loop without a condition'],
+    [
+      'for (let i = 0; i <= 3; i++) this.x = 1;',
+      'Unsupported loop. Start the body with invariant(...) followed by decreases(...)',
+    ],
+    [
+      'for (let i = 0; i < a.x; i++) this.x = 1;',
+      'Unsupported loop. Start the body with invariant(...) followed by decreases(...)',
+    ],
+    ['for (let i = 0, j; i < 3; i++) this.x = 1;', 'Expected local with initializer'],
+  ].map(([loop, message]): [string, string, string] => [loop, loop + ' return this;', message]),
   [
     'a write of a counter',
     'for (let i = 0; i < 3; i++) i = 2; return this;',
@@ -1758,6 +1759,28 @@ test.each([
   ['a conditional reference that can be null', 'const o = a.x > 0 ? a : null; return this;', 'Objects support only'],
 ])('%s stays unsupported', async (_, body, message) => {
   await expect(check(point('@ensures result === this', body), 'Point.change')).rejects.toThrow(message);
+});
+
+describe('a loop that is not unrolled', () => {
+  const run = (loop: string, claim: string) =>
+    check(point('@ensures ' + claim, loop + ' return this;'), 'Point.change');
+  test.each([
+    'for (let i = 0, j = 0; i < 3; i++) this.x = 1;',
+    'for (let i = 0; i < 3; i += 1) this.x = 1;',
+    'for (let i = 0; i < 3; i++) if (this.x > i) break;',
+    'for (let i = 0; i < 3; i++) if (this.x > i) continue;',
+    'for (let i = 0; i < 65; i++) this.x = 1;',
+  ])('keeps only what its invariant says: %s', async (loop) => {
+    expect(await run(loop, 'result === this')).toBeUndefined();
+    expect((await run(loop, 'Object.is(this.x, old(this.x) + 1)'))?.message).toBe('Postcondition failed');
+  });
+  test.each([
+    ['for (let i = 0; i < 3; ) this.x = 1;', 'Loop measure did not strictly decrease'],
+    ['for (let i = 0; i < 3; i--) this.x = 1;', 'Loop invariant not preserved'],
+    ['let k = 0; for (let i = 0; i < 3; k++) this.x = 1;', 'Unsafe integer arithmetic'],
+  ])('must end: %s', async (loop, message) => {
+    expect((await run(loop, 'result === this'))?.message).toContain(message);
+  });
 });
 
 describe('a new object', () => {
@@ -2401,7 +2424,7 @@ function receiver(v) { return this.x; }
     ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
     ['a receiver', 'return receiver(1) > 0;', 'ThisKeyword'],
     ['recursion', 'return again(1) > 0;', 'Expected a pure single-return helper: again'],
-  ])('leaves to the rewriters: %s', async (_, body, message) => {
+  ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Point.change')).rejects.toThrow(message);
   });
 });
@@ -2483,23 +2506,71 @@ describe('a getter in a method', () => {
   });
   const uses = 'return this.bad > 0;';
   test.each([
-    ['a write to a property with a setter', 'this.price = 2; return true;', '', '', 'An accessor cannot be written'],
-    ['a compound write', 'this.price += 2; return true;', '', '', 'An accessor cannot be written'],
-    ['a constant, which needs no object', uses, 'get bad() { return 1; }', '', 'Unsupported getter bad'],
-    ['a read on one path', uses, 'get bad() { return 1 > 2 && this.count; }', '', 'Unsupported getter bad'],
-    ['a call', uses, 'get bad() { return Math.abs(this.count); }', '', 'Unsupported getter bad'],
-    ['a module name', uses, 'get bad() { return this.count + k; }', 'const k = 1;', 'Unsupported getter bad'],
+    [
+      'a write to a property with a setter',
+      'this.price = 2; return true;',
+      '',
+      '',
+      'Accessor Cart.price cannot be written',
+    ],
+    ['a compound write', 'this.price += 2; return true;', '', '', 'Accessor Cart.price cannot be written'],
+    [
+      'a constant, which needs no object',
+      uses,
+      'get bad() { return 1; }',
+      '',
+      'Getter Cart.bad is not a single return of an expression over fields',
+    ],
+    [
+      'a read on one path',
+      uses,
+      'get bad() { return 1 > 2 && this.count; }',
+      '',
+      'Getter Cart.bad is not a single return of an expression over fields',
+    ],
+    [
+      'a call',
+      uses,
+      'get bad() { return Math.abs(this.count); }',
+      '',
+      'Getter Cart.bad is not a single return of an expression over fields',
+    ],
+    [
+      'a module name',
+      uses,
+      'get bad() { return this.count + k; }',
+      'const k = 1;',
+      'Getter Cart.bad is not a single return of an expression over fields',
+    ],
     [
       'a precondition',
       uses,
       '/** @requires this.count > 0 */ get bad() { return this.count; }',
       '',
-      'Unsupported getter bad',
+      'Getter Cart.bad is not a single return of an expression over fields',
     ],
-    ['two statements', uses, 'get bad() { this.count = 1; return this.count; }', '', 'Unsupported getter bad'],
+    [
+      'two statements',
+      uses,
+      'get bad() { this.count = 1; return this.count; }',
+      '',
+      'Getter Cart.bad is not a single return of an expression over fields',
+    ],
     ['an update', uses, 'get bad() { return this.count++; }', '', 'Unsupported'],
-    ['itself', uses, 'get bad() { return this.bad; }', '', 'Unsupported getter bad'],
-    ['a call before it', 'return this.self().total > 0;', '', '', 'Unsupported getter total'],
+    [
+      'itself',
+      uses,
+      'get bad() { return this.bad; }',
+      '',
+      'Getter Cart.bad is not a single return of an expression over fields',
+    ],
+    [
+      'a call before it',
+      'return this.self().total > 0;',
+      '',
+      '',
+      'Getter Cart.total is not a single return of an expression over fields',
+    ],
     [
       'an override',
       uses,
@@ -2514,7 +2585,7 @@ describe('a getter in a method', () => {
       "Object.defineProperty(Cart.prototype, 'bad', { get: () => 1 });",
       'bad',
     ],
-  ])('leaves to the rewriters: %s', async (_, body, members, after, message) => {
+  ])('stays unsupported: %s', async (_, body, members, after, message) => {
     await expect(check(cart('@ensures true', body, members, after), 'Cart.run')).rejects.toThrow(message);
   });
   test('a getter of a base class', async () => {
@@ -2601,7 +2672,7 @@ describe('a chained assignment', () => {
     ['a compound update on the right', 'this.count = o.count += 2; return true;', 'Unsupported'],
     ['a compound update on the left', 'this.count += o.count = 2; return true;', 'Unsupported'],
     ['a sign before a boolean', 'this.count = +true; return true;', 'Unsupported unary operation'],
-  ])('leaves to the rewriters: %s', async (_, body, message) => {
+  ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Cart.run')).rejects.toThrow(message);
   });
 });
@@ -2637,8 +2708,8 @@ describe('a field that is counted up or down', () => {
   test.each([
     ['a string becomes a number', 'this.label++; return true;', 'Expected a number'],
     ['the value of an update', 'return this.count++ > 0;', 'Unsupported expression'],
-    ['an accessor', 'this.price--; return true;', 'accessor'],
-  ])('leaves to the rewriters: %s', async (_, body, message) => {
+    ['an accessor', 'this.price--; return true;', 'Accessor Cart.price cannot be written'],
+  ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Cart.run')).rejects.toThrow(message);
   });
 });
@@ -2706,7 +2777,7 @@ describe('a default and a stated index', () => {
     ['no argument and no default', 'return this.at();', 'Expected every argument of this.at'],
     ['a dependent default after a call', 'return this.earlier(this.add(1));', 'Unsupported default after another call'],
     ['a new array', 'return this.empty();', 'Unsupported expression'],
-  ])('leaves to the rewriters: %s', async (_, body, message) => {
+  ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source(body), 'C.run')).rejects.toThrow(message);
   });
   test('a default of the checked method reads an earlier parameter', async () => {

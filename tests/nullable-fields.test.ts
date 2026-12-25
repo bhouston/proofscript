@@ -158,12 +158,12 @@ test.each([
   [
     'an undeclared field',
     '/** @return {void}\n * @ensures true */\n reset() { this.offset = null; }',
-    'Cannot assign null to this.offset: undeclared fields are numbers. Declare a nullable field with a type such as @type {number|null}',
+    'Field offset holds null, which is not a number. Declare its type',
   ],
   [
     'undefined in an undeclared field',
     '/** @return {void}\n * @ensures true */\n reset() { this.offset = undefined; }',
-    'Cannot assign undefined to this.offset: undeclared fields are numbers. Declare a nullable field with a type such as @type {number|null}',
+    'Field offset holds undefined, which is not a number. Declare its type',
   ],
   [
     'a value outside the declared domain',
@@ -198,7 +198,7 @@ test.each([
   [
     'null compared with an undeclared field',
     '/** @return {Layout}\n * @ensures this.offset !== null */\n next() { this.offset = 1; return this; }',
-    'Expected a field declared nullable, such as @type {number|null}, in this.offset !== null',
+    'Expected float64, got object',
   ],
 ])('rejects %s', async (_, method, message) => {
   expect(await failure(layout(method))).toBe(message);

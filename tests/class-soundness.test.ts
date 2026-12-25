@@ -215,7 +215,7 @@ export class Q extends P {
     return this;
   }
 }`,
-    message: 'Accessor Temp.f2 cannot be written or listed as a field',
+    message: 'Getter Temp.f2 is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'getter with a side effect',
@@ -258,7 +258,7 @@ export class D extends Base {
     return this;
   }
 }`,
-    message: 'Accessor D.x cannot be written or listed as a field',
+    message: 'Getter D.x is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'constructor replaces a method',
@@ -612,7 +612,7 @@ export const D = class extends A {
     return this.a / this.b;
   }
 }`,
-    message: 'Field a has the type bigint, which is not modeled as a number',
+    message: 'Unsupported type of the field a',
   },
   {
     name: 'ts bigint field',
@@ -625,7 +625,7 @@ export const D = class extends A {
     return this.a / this.b;
   }
 }`,
-    message: 'Field a has the type bigint, which is not modeled as a number',
+    message: 'Unsupported type of the field a',
   },
   {
     name: 'ts uint8 alias',
@@ -675,7 +675,7 @@ export class C {
     return this.s;
   }
 }`,
-    message: 'Strings support only strict equality with another string',
+    message: 'Expected string, got float64',
   },
   {
     name: 'inherited string',
@@ -691,7 +691,7 @@ export class C extends B {
     return this.s;
   }
 }`,
-    message: 'Strings support only strict equality with another string',
+    message: 'Expected string, got float64',
   },
   {
     name: 'ts inner getter',
@@ -1319,7 +1319,7 @@ export class Q {
     return this.size;
   }
 }`,
-    message: 'Getter C.size is not a single return of an expression over fields, so it cannot be expanded',
+    message: 'Unsupported call of this.half outside executable code',
   },
   {
     name: 'getter random',
@@ -1576,7 +1576,7 @@ export class C {
     return this.d.c;
   }
 }`,
-    message: 'c is an accessor of I. Declare the class of the object it is read from',
+    message: 'Cannot tell whether c is a data field of new I(). Declare the field with a class that can be found',
   },
   {
     name: 'union param',
@@ -1597,7 +1597,7 @@ export class C {
     return p.c;
   }
 }`,
-    message: 'c is an accessor of I. Declare the class of the object it is read from',
+    message: 'Accessor I.c cannot be written or listed as a field',
   },
   {
     name: 'imported typedef',
@@ -1659,7 +1659,7 @@ export class C {
     this.mask = v | 0;
   }
 }`,
-    message: 'Expected a final method return',
+    message: 'Getter C.mask is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'switch getter',
@@ -1687,7 +1687,7 @@ export class C {
     return this;
   }
 }`,
-    message: 'Unsupported getter x',
+    message: 'Getter C.x is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'size of null getter',
@@ -1705,7 +1705,7 @@ export class C {
     return 0;
   }
 }`,
-    message: 'Expected a field declared nullable, such as @type {number|null}, in this.p === null',
+    message: 'Getter C.p is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'accessor entry inherited',
@@ -1722,7 +1722,7 @@ export class C extends B {
     return this.x;
   }
 }`,
-    message: 'Nested accessor reads and writes are unsupported',
+    message: 'Getter C.x is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'accessor replaced',
@@ -1748,7 +1748,7 @@ Object.defineProperty(C.prototype, 'y', {
     return this.n;
   }
 }`,
-    message: 'Duplicate accessor',
+    message: 'Duplicate or potentially shadowed method in isolated class',
   },
   {
     name: 'string enum num',
@@ -2013,7 +2013,7 @@ export class C {
     return s.y;
   }
 }`,
-    message: 'Expected a direct numeric assignment to this.field',
+    message: 'Accessor V.y cannot be written or listed as a field',
   },
   {
     name: 'helper getter',
@@ -2047,7 +2047,7 @@ export class C {
     return this.a;
   }
 }`,
-    message: 'Unknown method binding K',
+    message: 'Getter C.a is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'array len getter',
@@ -2458,7 +2458,7 @@ export function g() {
 /** @returns {number}
  * @ensures result <= 0 || result >= 0 || result !== result */
  f() { return this.e; } }`,
-    message: 'Field e holds [1,2], which is not a number. Declare its type',
+    message: 'Expected float64, got object',
   },
   {
     name: 'no arr',
@@ -2468,7 +2468,7 @@ export function g() {
 /** @returns {number}
  * @ensures result <= 0 || result >= 0 || result !== result */
  f() { return this.e; } }`,
-    message: 'Field e holds [1,2], which is not a number. Declare its type',
+    message: 'Expected float64, got object',
   },
   {
     name: 'no str',
@@ -2763,7 +2763,7 @@ export class D extends C {
     return this;
   }
 }`,
-    message: 'Accessor D.v cannot be written or listed as a field',
+    message: 'Getter D.v is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'intrinsic assigned',
@@ -2864,7 +2864,7 @@ export class C {
     return p.c;
   }
 }`,
-    message: 'c is an accessor of I. Declare the class of the object it is read from',
+    message: 'Accessor I.c cannot be written or listed as a field',
   },
   {
     name: 'getter itself',
@@ -2904,7 +2904,7 @@ export class C {
     return s.y;
   }
 }`,
-    message: 'Expected simple typed method parameters',
+    message: 'Expected a parameter with a supported JSDoc type',
   },
   {
     name: 'lost type without braces',
@@ -3067,7 +3067,7 @@ export class C {
     return new J();
   }
 }`,
-    message: 'c is an accessor of I. Declare the class of the object it is read from',
+    message: 'Accessor I.c cannot be written or listed as a field',
   },
   {
     name: 'union pure getter write',
@@ -3100,7 +3100,7 @@ export class C {
     return new J();
   }
 }`,
-    message: 'c is an accessor of one of the possible classes of p',
+    message: 'Accessor I.c cannot be written or listed as a field',
   },
   {
     name: 'scratch object setter',
@@ -3130,7 +3130,7 @@ export class C {
     return this;
   }
 }`,
-    message: 'Cannot write accessor y of a scratch object',
+    message: 'Accessor V.y cannot be written or listed as a field',
   },
   {
     name: 'decorated class in javascript',
@@ -3195,7 +3195,7 @@ export class C {
     this.d.mask = v | 0;
   }
 }`,
-    message: 'Expected a final method return',
+    message: 'Getter I.mask is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
     name: 'ts unparsed class',
@@ -3214,7 +3214,7 @@ export class C {
     return new O();
   }
 }`,
-    message: 'Unsupported method expression: this.x as number',
+    message: 'Unsupported expression: AsExpression',
   },
   {
     name: 'ts unparsed class getter',
@@ -3233,7 +3233,7 @@ export class C {
     return new O();
   }
 }`,
-    message: 'Unsupported method expression: this.x as number',
+    message: 'Unsupported expression: AsExpression',
   },
   {
     name: 'computed descriptor',

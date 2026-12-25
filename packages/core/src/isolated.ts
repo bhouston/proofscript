@@ -3,239 +3,24 @@ import { lowerMethod, permittedPaths, type LoweredMethod } from './method-loweri
 import type { MethodSources } from './method-source.js';
 import { checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
-import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
-import { accessorParameters } from './accessors.js';
-import { stringDefault, isStringType, literalUnion } from './string-tokens.js';
+import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { viewClause } from './lower-views.js';
-import { Methods, scalarDefault, hasMethodCall, stable, namedType, type ClassRef, hasContractTag } from './methods.js';
+import { Methods, stable, hasContractTag } from './methods.js';
 import { bindingName, contractCalls, moduleWrites } from './module-writes.js';
-import { mutationSource, type Piece } from './mutation.js';
-import { failed, type Diagnostic, type ProofDiagnostic } from './ir.js';
+import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
-import { errorChecks } from './error-budget.js';
 
+/** Text of the projection, and where it comes from. */
+type Piece = {
+  origin: number;
+  text: string;
+  /** An invariant checked against the field initializers of a new instance. */
+  construction?: boolean;
+};
 type ErrorAt = (offset: number, message: string) => Diagnostic;
-
-// In isolated mode a method is checked as a pure function of the numeric
-// fields it reads. Encode paths with $ so even nested reads retain their
-// exact source width. Only simple paths are accepted.
-function readsCell(node: ts.Node): boolean {
-  return ts.isElementAccessExpression(node) || !!ts.forEachChild(node, readsCell);
-}
-
-// An assignment to a property, such as `this.count += step`, needs the mutation
-// model. The pure projection only reads fields.
-function writesField(node: ts.Node): boolean {
-  if (
-    ts.isBinaryExpression(node) &&
-    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-    ts.isPropertyAccessExpression(node.left)
-  )
-    return true;
-  return !!ts.forEachChild(node, writesField);
-}
-
-function methodSource(
-  method: ts.MethodDeclaration,
-  owner: string,
-  tags: readonly ts.JSDocTag[],
-  error: ErrorAt,
-  methods: Methods,
-  usage?: MethodFields,
-) {
-  const source = method.getSourceFile();
-  const body = method.body!;
-  const start = tags[0]!.parent.getStart();
-  const raw = source.text.slice(start, body.end);
-  if (!ts.isIdentifier(method.name) || method.modifiers?.length || method.asteriskToken || /[$\\]/.test(raw + owner))
-    return error(method.getStart(), 'Expected a simple instance method without $ or escapes');
-  const name = owner + '$' + method.name.text;
-  if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
-    return error(method.getStart(), 'Use the numeric mode option for isolated methods');
-  const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
-  // A literal union or inherited field joins the token model only in a method
-  // that names it, so the other methods of its class keep their projection.
-  const hasTokens = (type: ClassRef) =>
-    [...(methods.stringFields(type) ?? [])].some(
-      (field) =>
-        raw.includes(field) || (methods.ownString(type, field) && !literalUnion(methods.fieldTypeNode(type, field))),
-    );
-  // A declared string result is an opaque token, as are string fields and parameters.
-  let useTokens = hasTokens({ file: source, name: owner }) || isStringType(ts.getJSDocReturnType(method));
-  let invariant = methods.invariants({ file: source, name: owner }).length > 0;
-  const objects = new Set(['this']);
-  const params = new Map<string, string>();
-  let readonlyArray = false;
-  for (const param of method.parameters) {
-    const type = ts.getJSDocType(param);
-    // Method contracts describe parameter values after defaults have been applied.
-    const init = param.initializer;
-    if (
-      init &&
-      !scalarDefault(param) &&
-      !stringDefault(param, tokens) &&
-      !(
-        readsCell(body) &&
-        ((type?.kind === ts.SyntaxKind.NumberKeyword && init.getText() === '0') ||
-          (type?.getText() === 'Array<number>' && ts.isArrayLiteralExpression(init) && !init.elements.length))
-      )
-    )
-      return error(init.getStart(), 'Unsupported method parameter default');
-    if (!ts.isIdentifier(param.name) || param.dotDotDotToken || !type)
-      return error(param.getStart(), 'Expected a required parameter with a JSDoc type');
-    const id = param.name.text;
-    const types = ts.isUnionTypeNode(type) ? type.types : [type];
-    if (params.has(id) || objects.has(id)) return error(param.getStart(), 'Duplicate method parameter');
-    const numeric = jsdocNumericName(type);
-    if (numeric) params.set(id, numeric);
-    else if (
-      ts.isTypeOperatorNode(type) &&
-      type.operator === ts.SyntaxKind.ReadonlyKeyword &&
-      ts.isArrayTypeNode(type.type)
-    ) {
-      readonlyArray = true;
-      params.set(id, type.getText());
-    } else if (types.some((t) => jsdocNumericName(t))) return error(param.getStart(), 'Unsupported numeric union');
-    else if (types.every((t) => ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName))) {
-      objects.add(id);
-      for (const member of types) {
-        const ref = namedType(member);
-        if (ref && methods.invariants(ref).length) {
-          if (types.length > 1) return error(param.getStart(), 'Ambiguous type invariant on union parameter');
-          invariant = true;
-        }
-        if (ref && hasTokens(ref)) {
-          if (types.length > 1) return error(param.getStart(), 'Ambiguous string fields on a union parameter');
-          useTokens = true;
-        }
-      }
-    } else if (isStringType(type)) {
-      useTokens = true;
-      params.set(id, 'bigint');
-    } else if (['number', 'boolean', 'bigint'].includes(type.getText())) params.set(id, type.getText());
-    else return error(param.getStart(), 'Unsupported isolated method parameter type');
-  }
-  if (invariant || ts.getJSDocTags(method).some((t) => t.tagName.text === 'preserves'))
-    return mutationSource(method, name, tags, objects, params, error, methods, usage);
-  const last = body.statements.at(-1);
-  if (
-    useTokens ||
-    ts.getJSDocReturnType(method)?.kind === ts.SyntaxKind.VoidKeyword ||
-    tags.some(
-      (t) =>
-        t.tagName.text === 'snapshot' ||
-        (t.tagName.text === 'ensures' &&
-          typeof t.comment === 'string' &&
-          errorChecks.some((check) => new RegExp('\\b' + check + '\\s*\\(').test(String(t.comment)))),
-    ) ||
-    body.statements.some(ts.isSwitchStatement) ||
-    (!readonlyArray && readsCell(body)) ||
-    hasMethodCall(body) ||
-    writesField(body) ||
-    tags.some((t) => typeof t.comment === 'string' && /\bold\s*\(/.test(t.comment)) ||
-    (last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword) ||
-    // A getter that returns a declared reference field returns an object.
-    (last &&
-      ts.isReturnStatement(last) &&
-      last.expression &&
-      ts.isPropertyAccessExpression(last.expression) &&
-      last.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
-      !!methods.referenceField({ file: source, name: owner }, last.expression.name.text))
-  )
-    return mutationSource(method, name, tags, objects, params, error, methods, usage);
-  const accesses = usage && new FieldUsage();
-  const chars = raw.split('');
-  // Textual projection reads every field as a number. A field declared
-  // nullable or answered by a getter needs the typed model instead.
-  const scalars = new Map(params);
-  let nullable = false;
-  let problem: Diagnostic | undefined;
-  function visit(node: ts.Node, base: number) {
-    if (ts.isPropertyAccessExpression(node)) {
-      let root: ts.Expression = node;
-      while (ts.isPropertyAccessExpression(root)) root = root.expression;
-      if (objects.has(root.getText())) {
-        const path = node.getText();
-        if (!/^\w+(?:\.\w+)+$/.test(path)) {
-          problem = error(base + node.getStart(), 'Expected a simple numeric field path');
-          return;
-        }
-        if (accesses && base === 0) {
-          const [first, ...keys] = path.split('.');
-          let parent = first!;
-          for (const key of keys) {
-            accesses.add(parent, key, 'read');
-            parent += '.' + key;
-          }
-        }
-        const field = path.replaceAll('.', '$');
-        const [head, ...keys] = path.split('.');
-        const declared = method.parameters.find((p) => p.name.getText() === head);
-        const type = declared && ts.getJSDocType(declared);
-        let ref = head === 'this' ? { file: source, name: owner } : namedType(type);
-        let union = type && ts.isUnionTypeNode(type) ? type.types.map(namedType) : [];
-        let holder: ClassRef | undefined;
-        let holders: (ClassRef | undefined)[] = [];
-        let numeric: string | undefined;
-        for (const [i, key] of keys.entries()) {
-          if (numeric) throw new Error('Cannot read a field on a scalar');
-          // The typed model expands a getter, or explains why it cannot.
-          if (methods.accessor(ref, key) || union.some((member) => methods.accessor(member, key))) nullable = true;
-          for (const owner of holders) methods.through(owner, keys[i - 1]!, key);
-          if (i === keys.length - 1) for (const member of union) methods.checkNumber(member, key);
-          holders = union.length ? union : [ref];
-          union = union.map((member) => {
-            const next = member && methods.field(member, key);
-            return typeof next === 'string' ? undefined : next;
-          });
-          holder = ref;
-          if (ref && methods.nullable(ref, key)) nullable = true;
-          const member = ref && methods.field(ref, key);
-          if (typeof member === 'string') numeric = member;
-          else ref = member;
-        }
-        // An object or any other declared type is not a number.
-        const last = path.split('.').at(-1)!;
-        if (!nullable && !numeric) {
-          if (ref) nullable = true;
-          else methods.checkNumber(holder, last);
-        }
-        params.set(field, numeric ?? 'number');
-        const offset = base + node.getStart() - start;
-        chars.splice(offset, field.length, ...field);
-        return;
-      }
-    }
-    if ((ts.isIdentifier(node) || node.kind === ts.SyntaxKind.ThisKeyword) && objects.has(node.getText()))
-      problem = error(base + node.getStart(), 'Object inputs may only be used in numeric field reads');
-    ts.forEachChild(node, (child) => visit(child, base));
-  }
-  visit(body, 0);
-  for (const tag of tags) {
-    const text = source.text.slice(tag.tagName.end, tag.end);
-    const expr = ts.createSourceFile('contract.js', text, ts.ScriptTarget.ES2022, true);
-    visit(expr, tag.tagName.end);
-  }
-  if (nullable) return mutationSource(method, name, tags, objects, scalars, error, methods, usage);
-  if (problem) return problem;
-  if (usage) accesses?.save(usage, name);
-  const type = ts.getJSDocReturnType(method);
-  if (type && !jsdocNumericName(type) && !['number', 'boolean', 'bigint'].includes(type.getText()))
-    return error(type.getStart(), 'Expected a scalar method result');
-  const header = ['/**', ...Array.from(params, ([id, t]) => ' * @param {' + t + '} ' + id)];
-  if (type) header.push(' * @return {' + (jsdocNumericName(type) ?? type.getText()) + '}');
-  const slice = (from: number, to: number) => chars.slice(from - start, to - start).join('');
-  return [
-    { origin: start, text: header.join('\n') + '\n' },
-    ...tags.map((tag) => ({ origin: tag.getStart(), text: slice(tag.getStart(), tag.end) + '\n' })),
-    { origin: method.getStart(), text: '*/\nfunction ' + name + '(' + [...params.keys()].join(',') + ') ' },
-    { origin: body.getStart(), text: slice(body.getStart(), body.end) + '\n' },
-  ];
-}
 
 function closedNumericExpression(node: ts.Expression): boolean {
   if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
@@ -387,12 +172,12 @@ export function isolate(
   unbound: Set<number>,
   error: ErrorAt,
   annotate: (input: string) => Parsed | Diagnostic | undefined,
-  float64 = false,
-  usage?: MethodFields,
-  classesOnly = false,
-  packTypes: ReadonlySet<string> = new Set(),
-  untrusted: ReadonlySet<string> = new Set(),
-  methodSources?: MethodSources,
+  float64: boolean,
+  usage: MethodFields | undefined,
+  classesOnly: boolean,
+  packTypes: ReadonlySet<string>,
+  untrusted: ReadonlySet<string>,
+  methodSources: MethodSources,
 ): Parsed | Diagnostic {
   try {
     return project(source, unbound, error, annotate, float64, usage, classesOnly, packTypes, untrusted, methodSources);
@@ -422,7 +207,7 @@ function project(
   classesOnly: boolean,
   packTypes: ReadonlySet<string>,
   untrusted: ReadonlySet<string>,
-  methodSources: MethodSources | undefined,
+  methodSources: MethodSources,
 ): Parsed | Diagnostic {
   const methods = new Methods([source]);
   try {
@@ -440,32 +225,25 @@ function project(
     }
   const pieces: Piece[] = [];
   const lowered: LoweredMethod[] = [];
-  // An attempt can read files that the rewriters would not, so it has its own.
   const direct = new Methods([source]);
   const problems: Diagnostic[] = [];
-  let reason = '';
-  /**
-   * Without a method, lower the constructor. Set `only` if the rewriters know nothing of what the method uses, so
-   * that the reader gets the message from here.
-   */
-  function lowerDirectly(cls: ts.Identifier, method?: ts.MethodDeclaration | ts.AccessorDeclaration, only = false) {
-    if (!methodSources) return;
-    try {
-      const kind =
-        !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
-      const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
-      const result = lowerMethod(source, name, methodSources, direct, method && usage, !float64);
-      const read = new Set([source, ...direct.sources()]);
-      for (const file of read) checkNumericBindings(file.fileName, file.text, read, packTypes);
-      return result;
-    } catch (e) {
-      // Anything else is a bug.
-      if (only || (!(e instanceof Unsupported) && (e as Error).constructor !== Error)) throw e;
-      reason = (e as Error).message;
-    }
+  /** Without a method, lower the constructor. */
+  function lower(cls: ts.Identifier, method?: ts.MethodDeclaration | ts.AccessorDeclaration) {
+    const kind = !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
+    const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
+    const result = lowerMethod(source, name, methodSources, direct, method && usage, !float64);
+    const read = new Set([source, ...direct.sources()]);
+    checkNumericBindings(source.fileName, result.texts.join('\n'), read, packTypes);
+    lowered.push(result);
+    return result;
   }
-  // Some projections turn postconditions into assertions. Retain the source
-  // tags so reporting counts clauses, even for methods with several exits.
+  /** The problem that stops a check, at the code that has it. */
+  function stopped(node: ts.Node, e: unknown): Diagnostic {
+    return e instanceof Unsupported
+      ? { ...location(e.node), message: e.message }
+      : error(node.getStart(), (e as Error).message);
+  }
+  // Reporting counts the clauses of the source.
   const isolatedTags = new Map<string, ts.JSDocTag[]>();
   function contracts(node: ts.Node) {
     const tags = ts.getJSDocTags(node).filter((tag) => unbound.has(tag.getStart()));
@@ -562,10 +340,10 @@ function project(
     const constructor = statement.members.find(ts.isConstructorDeclaration);
     const own = constructor ? contracts(constructor) : [];
     if (own.length || (invariants.length && (constructor || statement.heritageClauses))) {
-      const direct = lowerDirectly(statement.name);
-      if (direct) lowered.push(direct);
-      else {
-        const message = 'Cannot check the constructor. ' + reason;
+      try {
+        lower(statement.name);
+      } catch (e) {
+        const message = 'Cannot check the constructor. ' + (e as Error).message;
         const at = (invariants[0] ?? own[0])!.getStart();
         problems.push({ ...error(at, message), file: methodFile(source.fileName) });
       }
@@ -585,30 +363,9 @@ function project(
         try {
           if (statement.name.text.includes('$') || ts.getJSDocTags(method).some((t) => t.tagName.text === 'numeric'))
             throw new Error('Expected a plain accessor without a numeric mode override');
-          const only = sequences(tags);
-          const direct = lowerDirectly(statement.name, method, only);
-          if (direct) {
-            lowered.push(direct);
-            continue;
-          }
-          const name =
-            statement.name.text + (ts.isGetAccessorDeclaration(method) ? '$get$' : '$set$') + method.name.getText();
-          const owner = { file: source, name: statement.name.text };
-          const parts = mutationSource(
-            method,
-            name,
-            tags,
-            new Set(['this']),
-            accessorParameters(method, methods, (key) => methods.field(owner, key) === 'boolean'),
-            error,
-            methods,
-            usage,
-          );
-          if (!Array.isArray(parts)) return { ...parts, message: parts.message || reason };
-          methods.checkMember(statement, method);
-          pieces.push(...parts);
+          lower(statement.name, method);
         } catch (e) {
-          return error(method.getStart(), (e as Error).message);
+          return stopped(method, e);
         }
         continue;
       }
@@ -634,50 +391,26 @@ function project(
           return false;
         });
         if (!clauses.length) throw new Error('Field permissions require a method contract');
-        // Fall back to the rewriters only if the method has something unsupported, never on a failed proof.
         const views =
           clauses.some((tag) => viewClause.test(String(tag.comment))) ||
           method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array');
         if (views && !float64) throw new Error('Float64Array contracts require float64 mode');
         if (views && permissions.preserves) throw new Error('Float64Array contracts do not support @preserves');
-        const only = views || sequences(clauses);
-        const direct = lowerDirectly(statement.name, method, only);
-        if (direct) {
-          if (clauses.some((tag) => /\bstridedFloat64\s*\(/.test(String(tag.comment))))
-            permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
-          if (usage && Object.keys(permissions).length)
-            (usage.permissions ??= new Map()).set(direct.functions[0]!.name, permissions);
-          lowered.push(direct);
-          continue;
-        }
-        const summary = usage ?? new Map();
-        const parts = methodSource(method, statement.name.text, clauses, error, methods, summary);
-        if (Array.isArray(parts) && Object.keys(permissions).length)
-          checkPermissions(summary, statement.name.text + '$' + method.name.getText(), permissions);
-        if (!Array.isArray(parts)) return { ...parts, message: parts.message || reason };
-        pieces.push(...parts);
-      } catch (err) {
-        if (err instanceof Unsupported) return { ...location(err.node), message: err.message };
-        return error(method.getStart(), (err as Error).message);
+        const { functions } = lower(statement.name, method);
+        if (clauses.some((tag) => /\bstridedFloat64\s*\(/.test(String(tag.comment))))
+          permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
+        if (usage && Object.keys(permissions).length)
+          (usage.permissions ??= new Map()).set(functions[0]!.name, permissions);
+      } catch (e) {
+        return stopped(method, e);
       }
     }
   }
   for (const offset of unbound)
     if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
       return error(offset, 'Expected a contract on a function or instance method');
-  if (pieces.some((piece) => piece.postcondition || piece.precondition || piece.construction))
+  if (pieces.some((piece) => piece.construction))
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@rattlescript/core';\n" });
-  const imports = errorChecks.filter((check) =>
-    pieces.some((piece) => piece.postcondition && piece.text.includes('post$$' + check)),
-  );
-  if (imports.length)
-    pieces.push({
-      origin: 0,
-      text:
-        '\nimport { ' +
-        imports.map((check) => check + ' as post$$' + check).join(', ') +
-        " } from '@rattlescript/core';\n",
-    });
   const input = pieces.map((p) => p.text).join('');
   const parsed: ReturnType<typeof annotate> =
     pieces.length || !(lowered.length || problems.length)
@@ -696,24 +429,8 @@ function project(
     for (const piece of pieces) {
       if (offset < piece.text.length) {
         const mapped = { ...d, ...error(Math.min(source.end, piece.origin + offset), d.message) };
-        const reword = (text: string) =>
-          d.kind === 'assertion' ? d.message.replace(failed.assertion, text) : d.message;
-        if (piece.precondition)
-          Object.assign(mapped, error(piece.origin, reword('Precondition failed calling ' + piece.precondition)));
-        if (piece.postcondition) {
-          Object.assign(mapped, error(piece.origin, reword(failed.postcondition)));
-          if (d.kind === 'assertion') mapped.kind = 'postcondition';
-        }
         if (piece.construction && d.kind === 'assertion')
           Object.assign(mapped, error(piece.origin, 'Field initializers do not establish the class invariant'));
-        if (d.counterexample)
-          mapped.counterexample = Object.fromEntries(
-            Object.entries(d.counterexample).map(([k, v]) => [
-              k.startsWith('$') ? k : k.replaceAll('$', '.'),
-              piece.stringInputs?.has(k) ? JSON.stringify(piece.literals?.[Number(v)] ?? 'token' + v) : v,
-            ]),
-          );
-        if (d.irrelevant) mapped.irrelevant = d.irrelevant.map((k) => (k.startsWith('$') ? k : k.replaceAll('$', '.')));
         return mapped;
       }
       offset -= piece.text.length;

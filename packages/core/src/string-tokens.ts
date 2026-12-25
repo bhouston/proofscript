@@ -2,13 +2,6 @@ import ts from 'typescript';
 import { commentAfter, typeComment } from './jsdoc-numeric.js';
 import { memberKey } from './module-writes.js';
 
-// Equality is the only observation on a string. An arbitrary symbolic ID
-// represents its equality class, not its length, lexical order or contents.
-// Keep the ID wrapped so it never enters a numeric expression.
-export class StringToken {
-  constructor(readonly id: string) {}
-}
-
 // The literals of a type such as `('low'|'high')`, or undefined for any other
 // type. A string of this type is one of the listed values.
 export function literalUnion(type: ts.TypeNode | undefined): string[] | undefined {

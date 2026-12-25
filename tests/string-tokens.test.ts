@@ -223,28 +223,28 @@ test('returns a string on every branch', async () => {
   expect(await method(branching("x > 0 || result === 'none'") + body)).toEqual(['Node.pick']);
   expect(await method(branching("result === 'none'") + body)).toMatchObject({ message: 'Postcondition failed' });
   expect(await method(branching('true') + 'mixed(x) { if (x > 0) { return this.order; } return 1; }')).toMatchObject({
-    message: 'Expected a string on every return',
+    message: 'Expected string, got float64',
   });
 });
 
 test.each([
-  ['@returns {number}', 'return this.order;'],
-  ['@returns {boolean}', "return 'buffer';"],
-  ['@returns {string}', 'return 1;'],
-  ['@returns {string}', 'return this.x;'],
-  ["@returns {('a'|'b')}", 'return this.x;'],
-])('rejects a result of another sort: %s %s', async (type, body) => {
+  ['@returns {number}', 'return this.order;', 'Expected float64, got string'],
+  ['@returns {boolean}', "return 'buffer';", 'Expected boolean, got string'],
+  ['@returns {string}', 'return 1;', 'Expected string, got float64'],
+  ['@returns {string}', 'return this.x;', 'Expected string, got float64'],
+  ["@returns {('a'|'b')}", 'return this.x;', 'Expected string, got float64'],
+])('rejects a result of another sort: %s %s', async (type, body, message) => {
   const result = await method('/** ' + type + '\n * @ensures true */\nbad() { ' + body + ' }');
-  expect(result).toMatchObject({ message: expect.stringContaining('Expected a result of the declared type') });
+  expect(result).toMatchObject({ message });
 });
 
 test('an undeclared field is a number, never a string', async () => {
   expect(
     await method('/** @returns {string}\n * @ensures result === this.label */\ngetLabel() { return this.label; }'),
-  ).toMatchObject({ message: expect.stringContaining('Expected a result of the declared type') });
+  ).toMatchObject({ message: 'Expected string, got float64' });
   expect(
     await method("/** @ensures this.label === 'a' */\nsetLabel() { this.label = 'a'; return this; }"),
-  ).toMatchObject({ message: expect.stringContaining('declare a string field with @type {string}') });
+  ).toMatchObject({ message: "Field label holds 'a', which is not a number. Declare its type" });
 });
 
 test('compares a string with literals and rejects a predicate over other literals', async () => {
@@ -326,7 +326,7 @@ test('a write must keep a field inside its declared union', async () => {
       "/** @ensures this.precision !== 'ultra' */\nkeep() { if (this.precision === 'ultra') { this.precision = 'ultra'; } return this; }",
     ),
   ).toEqual(['Node.keep']);
-  expect(await stored('1')).toMatchObject({ message: 'Expected a string assignment' });
+  expect(await stored('1')).toMatchObject({ message: 'Expected string, got float64' });
 });
 
 test('a declared union result must hold', async () => {

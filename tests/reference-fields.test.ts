@@ -125,7 +125,7 @@ test.each([
     `/** @param {Object} a
    * @ensures this.untyped === a */
   set(a) { this.untyped = a; return this; }`,
-    'Expected a field declared with an object @type to store a reference: untyped',
+    'Field untyped holds {}, which is not a number. Declare its type',
   ],
   [
     'a nullable field',
@@ -139,14 +139,14 @@ test.each([
     `/** @param {?Object} a
    * @ensures this.options === a */
   set(a) { this.options = a; return this; }`,
-    'Unsupported isolated method parameter type',
+    'Expected a parameter with a supported JSDoc type',
   ],
   [
     'a reference of another type',
     `/** @param {Object} a
    * @ensures this.header === a */
   set(a) { this.header = a; return this; }`,
-    'Expected a reference of the declared type Header for header',
+    'Expected the declared class',
   ],
   [
     'a field that is an accessor',
