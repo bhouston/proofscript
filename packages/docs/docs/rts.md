@@ -89,7 +89,7 @@ Use a fresh object literal with inline `readonly` fields of type `bigint`, `bool
 
 Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
 
-## Pass a readonly record
+## Pass a record
 
 A parameter can be a record with fixed keys. In [points.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/points.rts), a box holds two points and a label.
 
@@ -118,11 +118,31 @@ export function span(n: int): int
 }
 ```
 
-Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. Every field must be `readonly` and required, with type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. In JavaScript and TypeScript, a type such as [`uint8`](numbers.md) adds its range as a precondition. Recursive types, interfaces with `extends` or type parameters, optional fields, index signatures, `Record<string, T>`, methods, array fields and a `__proto__` key are rejected.
+Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. The function can read fields of type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. In JavaScript and TypeScript, a type such as [`uint8`](numbers.md) adds its range as a precondition.
+
+The type can have other fields too, such as methods, arrays, optional fields and an index signature. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters, `Record<string, T>`, classes and built-in objects such as `Date` are rejected.
 
 Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with exactly the declared fields to another verified function or a specification. The record itself cannot be stored in a local, returned or read with a computed key.
 
-The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`, because the function never writes to it. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+The fields do not have to be `readonly`. Without it, a checked function still only reads them: assigning to a field, `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone.
+
+The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`, because no checked function writes to it. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+
+### Destructure a parameter
+
+A top-level function can take the fields out in its parameter list. Contracts use the bound names. This works in JavaScript, TypeScript and `.rts` files.
+
+```ts
+/** @ensures result === (left + right) * scale */
+export function sum({ a: left, b: right, scale = 1n }: { a: bigint; b: bigint; scale?: bigint }): bigint {
+  return (left + right) * scale;
+}
+```
+
+- Fields can be renamed, and patterns can nest, as in `{ min: { x } }`.
+- A field with a constant default can be left out, or be optional in the type. A default must fit the type of its field.
+- Rest elements, computed and quoted keys, array patterns and defaults that are not constant are rejected. So are a default for a nested pattern and one for the whole parameter, as in `{ a } = {}`.
+- Name the parameter instead in methods, in callbacks and in functions that `--checked-exports` guards.
 
 ## Check array callbacks
 

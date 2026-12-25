@@ -74,9 +74,12 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
 
   // A type as it can be written in a comment of either output, where the
   // module's own type declarations are missing or have lost their numeric names.
-  function typeText(node: ts.Node, safeInteger: boolean): string {
-    const record = (members: readonly ts.TypeElement[]) =>
-      '{ ' + members.map((m) => typeText(m, safeInteger).replace(/[;,]$/, '')).join('; ') + ' }';
+  function typeText(node: ts.Node, safeInteger: boolean, open: readonly unknown[] = []): string {
+    const record = (members: readonly ts.TypeElement[]) => {
+      if (open.includes(members)) throw new Inexpressible(location(node), 'A recursive type has no JSDoc form');
+      const inside = [...open, members];
+      return '{ ' + members.map((m) => typeText(m, safeInteger, inside).replace(/[;,]$/, '')).join('; ') + ' }';
+    };
     return print(node, (child) => {
       if (child.kind === ts.SyntaxKind.NumberKeyword && safeInteger) return 'int';
       if (ts.isTypeLiteralNode(child)) return record(child.members);
@@ -95,7 +98,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       if (binding && ts.isInterfaceDeclaration(binding) && binding.getSourceFile() === source)
         return record(binding.members);
       if (binding && ts.isTypeAliasDeclaration(binding) && binding.getSourceFile() === source)
-        return typeText(binding.type, safeInteger);
+        return typeText(binding.type, safeInteger, open);
     });
   }
 

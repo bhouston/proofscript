@@ -1,4 +1,4 @@
-import { contractDocs, type ContractSource } from './contract-docs.js';
+import { contractDocs, Inexpressible, type ContractSource } from './contract-docs.js';
 import { isLemma, isNative, proofOnly } from './syntax.js';
 import ts from 'typescript';
 
@@ -50,8 +50,9 @@ function functionDoc(
   const added: string[] = [];
   for (const type of node.typeParameters ?? [])
     if (!tags.some((t) => ts.isJSDocTemplateTag(t))) added.push('@template ' + type.name.text);
-  for (const p of node.parameters) {
-    const name = p.name.getText();
+  for (const [i, p] of node.parameters.entries()) {
+    // TypeScript finds the tag of a destructured parameter by its position.
+    const name = ts.isIdentifier(p.name) ? p.name.text : 'param' + i;
     const text = `@param {${docs.typeText(p.type!, safeInteger)}} ${name}`;
     const tag = tags.find((t): t is ts.JSDocParameterTag => ts.isJSDocParameterTag(t) && t.name.getText() === name);
     if (!tag) {
@@ -104,7 +105,13 @@ function document(
     const targets = fields(target);
     fields(node).forEach((field, k) => {
       const lines = comments(field).flatMap((doc) => docLines(doc, new Map()));
-      const type = docs.typeText(field.type!, false);
+      let type = '';
+      try {
+        type = docs.typeText(field.type!, false);
+      } catch (e) {
+        // A recursive type has no text, and no numeric name to keep.
+        if (!(e instanceof Inexpressible)) throw e;
+      }
       if (/^(?:int|float32|float64)$/.test(type)) lines.push(`@type {${type}}`);
       add(targets[k]!, comment(lines));
     });

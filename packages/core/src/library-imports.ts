@@ -80,7 +80,10 @@ function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
     if (ts.isJSDocTypeLiteral(typeExpression.type)) throw new Error('Nested @param tags are unsupported');
     const text = oneLine(typeExpression.getText().slice(1, -1).trim());
     const target = ts.isJSDocParameterTag(tag)
-      ? node.parameters.find((p) => p.name.getText() === tag.name.getText())
+      ? // A destructured parameter has no name, so its tag is the one at its position.
+        node.parameters.find((p, i) =>
+          ts.isIdentifier(p.name) ? p.name.text === tag.name.getText() : tag === tags.filter(ts.isJSDocParameterTag)[i],
+        )
       : node;
     const parsed = ts.createSourceFile('type.ts', 'type T = ' + text, ts.ScriptTarget.ES2022);
     if ((parsed as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length)

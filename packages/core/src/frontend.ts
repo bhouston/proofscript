@@ -1,7 +1,17 @@
 import { checkArrayReads } from './array-reads.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { lostType, numericAnnotationName } from './jsdoc-numeric.js';
-import { leaves, recordDeclaration, recordFields, recordShape, recordValues } from './records.js';
+import { boundNames, lostType, numericAnnotationName } from './jsdoc-numeric.js';
+import {
+  bindings,
+  leaves,
+  patternShape,
+  readableField,
+  recordDeclaration,
+  recordFields,
+  recordShape,
+  recordValues,
+  writableField,
+} from './records.js';
 import { genericStep } from './callback-context.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
@@ -15,6 +25,7 @@ import {
   declaredFunction,
   elementSort,
   executable,
+  isDestructured,
   Lowering,
   marker,
   postcondition,
@@ -37,7 +48,7 @@ import {
 } from './lower-objects.js';
 import { text } from './lower-strings.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
-import { bindRecord, recordPath } from './lower-records.js';
+import { bindRecord, changedRecord, checkDefaults, missingBinding, ofRecord, recordPath } from './lower-records.js';
 import { arrayValue, iterate, push, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
@@ -198,6 +209,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       };
     const name = lowering.irName(node);
     const sort = scope.get(name);
+    if (!sort) missingBinding(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
     if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
     if (isCollection(sort))
@@ -237,6 +249,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const sort = scope.get(name);
     if (spelling === 'Number' && !sort && ts.isPropertyAccessExpression(node))
       fail(node, `Number.${node.name.text} is unsupported in this mode. Try --float64`);
+    if (!sort) missingBinding(lowering, node.expression);
     if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
     if (ts.isPropertyAccessExpression(node)) {
       if (node.name.text !== 'length') fail(node, 'Unsupported array property');
@@ -250,6 +263,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
   const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
+  if (ts.isCallExpression(node) && ofRecord(lowering, node.expression))
+    fail(
+      node,
+      `${node.expression.getText()} is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs`,
+    );
   if (
     !member &&
     ts.isCallExpression(node) &&
@@ -411,6 +429,11 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
       return [{ loc: condition ? location(condition) : loc, kind: 'assert', expr }];
     }
   }
+  if (update && ts.isDeleteExpression(update) && ofRecord(lowering, update.expression))
+    changedRecord(update.expression);
+  // This names the problem with a call of `state.set(1)`.
+  if (update && ts.isCallExpression(update) && ofRecord(lowering, update.expression))
+    lowering.expression(update, scope, executable);
   const called = update && ts.isCallExpression(update) && marker(checker, update);
   const late = called && ['requires', 'ensures', 'decreases'].includes(called);
   return fail(
@@ -424,9 +447,13 @@ export function lowerBody(signature: Signature, environment: Environment) {
   const lowering = new Lowering(signature, environment, expression, statement);
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
-  for (const parameter of declaration.parameters) lowering.introduce(parameterName(parameter, true), params);
+  for (const parameter of declaration.parameters)
+    for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)])
+      lowering.introduce(id, params);
   lowering.refine(fn.params);
   for (const parameter of declaration.parameters) {
+    // The types of its fields are requirements of `refine`.
+    if (isDestructured(parameter)) continue;
     const name = parameterName(parameter, true).text;
     const required = lowering.obligation(parameter.type ?? ts.getJSDocType(parameter), name, parameter);
     if (required) {
@@ -467,8 +494,12 @@ export function lowerBody(signature: Signature, environment: Environment) {
   const before = (i: number): Scope =>
     new Map(fn.params.slice(0, fn.params.length - declaration.parameters.length + i).map((p) => [p.name, p.sort]));
   for (const [i, parameter] of declaration.parameters.entries())
+    if (isDestructured(parameter)) {
+      const shape = fn.records!.find((r) => r.name === parameter.name.getText())!.sort as Shape;
+      fn.body.push(...checkDefaults(lowering, parameter, shape));
+    }
     // The only default of a method that is no scalar is `[]`, and the parameter stands for any array.
-    if (parameter.initializer && !(methods && ts.isArrayLiteralExpression(parameter.initializer)))
+    else if (parameter.initializer && !(methods && ts.isArrayLiteralExpression(parameter.initializer)))
       fn.body.push(
         ...lowering.write(
           {
@@ -676,6 +707,8 @@ export function lower(
   const files = new Set(sources);
   // Every import that a function or a record uses must lead to a checked declaration or to one of a package.
   function checkImports(node: ts.Node): void {
+    // Nothing can depend on the type of a field that no function can read.
+    if (ts.isPropertySignature(node) && !readableField(node, checker)) return;
     ts.forEachChild(node, checkImports);
     const use = ts.isIdentifier(node) && importUse(node, sources, checker);
     if (!use) return;
@@ -828,15 +861,48 @@ export function lower(
         const ranged = general.floating ? rangedParameters(node, checker) : [];
         const numericPolicy: Policy = ranged.length ? { ...general, mixed: true, defaultSort: 'number' } : general;
         const taken = new Set<string>();
+        const firstOrder = (at: ts.Node, what: string) => {
+          if (
+            proofOnly(node) ||
+            callbackContext ||
+            node.parameters.some((p) => increasingCallback(p.type, checker, !!callbackContext))
+          )
+            fail(at, `${what} are supported only on parameters of first-order executable functions`);
+        };
         for (const param of node.parameters) {
+          if (isDestructured(param)) {
+            firstOrder(param, 'Object patterns');
+            const { name, initializer } = param;
+            const type = param.type ?? ts.getJSDocType(param);
+            const shape = patternShape(name, type, checker, numericPolicy);
+            const written = external && writableField(type, checker);
+            if (written) fail(param, `it can change the field ${written}. Only readonly fields are supported`);
+            const constantDefault = (value: ts.Expression): boolean =>
+              ts.isObjectLiteralExpression(value)
+                ? value.properties.every((p) => ts.isPropertyAssignment(p) && constantDefault(p.initializer))
+                : closed(value, checker, constants, true);
+            const elements = (pattern: ts.ObjectBindingPattern): ts.Expression[] =>
+              pattern.elements.flatMap((e) =>
+                ts.isObjectBindingPattern(e.name) ? elements(e.name) : (e.initializer ?? []),
+              );
+            for (const value of [...elements(name), ...(initializer ? [initializer] : [])])
+              if (!constantDefault(value)) fail(value, 'Defaults of a destructured parameter must be constant');
+            records.push({ name: name.getText(), sort: shape });
+            for (const { text } of boundNames(name)) {
+              if (taken.has(text)) fail(param, 'Duplicate parameter');
+              taken.add(text);
+            }
+            for (const [{ text }, { sort, refinement }] of bindings(name, shape))
+              params.push(
+                ...(typeof sort === 'string'
+                  ? [{ name: text, sort, ...(refinement && { refinement }) }]
+                  : leaves(text, sort)),
+              );
+            continue;
+          }
           const id = parameterName(param, true).text;
           if (param.initializer) {
-            if (
-              proofOnly(node) ||
-              callbackContext ||
-              node.parameters.some((p) => increasingCallback(p.type, checker, !!callbackContext))
-            )
-              fail(param, 'Defaults are supported only on parameters of first-order executable functions');
+            firstOrder(param, 'Defaults');
             if (!closed(param.initializer, checker, constants, true))
               fail(
                 param.initializer,
@@ -876,8 +942,10 @@ export function lower(
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
-          const shape = library ? undefined : recordShape(type, checker, numericPolicy.defaultSort, fail);
+          const shape = library ? undefined : recordShape(type, checker, numericPolicy);
           if (shape) {
+            const written = external && writableField(type, checker);
+            if (written) fail(param, `it can change the field ${id}.${written}. Only readonly fields are supported`);
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
           } else if (library) {

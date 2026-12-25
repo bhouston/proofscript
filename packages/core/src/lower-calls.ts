@@ -260,11 +260,10 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const generic = !!target.fn.callbackContext;
   const offset = target.fn.callback ? 1 : 0;
   // Record parameters are flattened into one input per field.
-  const inputs = [...new Set(target.fn.params.map((p) => p.name.split('.')[0]!))];
+  const parameters = target.declaration.parameters.slice(offset, generic ? -1 : undefined);
+  const inputs = parameters.map((p) => p.name.getText());
   // Omitted trailing arguments take their constant defaults.
-  const defaults = inputs.map(
-    (input) => target.declaration.parameters.find((p) => p.name.getText() === input)?.initializer,
-  );
+  const defaults = parameters.map((p) => p.initializer);
   const given = node.arguments.length - offset - Number(generic);
   if (given > inputs.length || (given < inputs.length && (offset || generic || defaults.slice(given).some((d) => !d))))
     fail(node, 'Wrong argument count');
@@ -284,8 +283,10 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const args = inputs.flatMap((input, i): Expr[] => {
     const arg = node.arguments[offset + i];
     const shape = target.fn.records?.find((r) => r.name === input);
-    if (shape) return recordArgument(lowering, arg!, shape.sort as Shape, scope, mode);
-    // Defaults are closed scalars, so a record input is never omitted.
+    if (shape) {
+      const { name } = parameters[i]!;
+      return recordArgument(lowering, arg ?? defaults[i]!, shape.sort as Shape, arg ? scope : new Map(), mode, name);
+    }
     const sort = target.fn.params.find((p) => p.name === input)!.sort;
     if (!arg) return [lowering.expected(defaults[i]!, new Map(), mode, sort as Sort)];
     if (isCollection(sort)) {

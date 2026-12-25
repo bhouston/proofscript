@@ -458,7 +458,7 @@ describe('unsupported declarations', () => {
     [
       'a mutable record',
       '/** @ensures true */ export declare function half(x: { y: bigint }): bigint;',
-      'readonly data field',
+      'can change the field x.y',
     ],
   ])('%s', async (_, declaration, message) => {
     const { verified, messages } = await check({

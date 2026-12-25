@@ -6,7 +6,7 @@ import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal } from './lower-arrays.js';
 import { newCollection } from './lower-collections.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
-import { bindRecord } from './lower-records.js';
+import { bindRecord, changedRecord, ofRecord } from './lower-records.js';
 import { contract, convert, elementSort, executable, numericDeclaration, type Lowering } from './lowering.js';
 import { binary as scalarBinary, compoundOperator, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -110,6 +110,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
       : undefined;
   if (!assignment && !step) return;
   const left = assignment ? assignment.left : step!.operand;
+  if (ofRecord(lowering, left)) changedRecord(left);
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;
     const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
@@ -123,6 +124,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
   }
   if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals and parameters');
   const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
+  const parameter = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
   const name = lowering.irName(left);
   const sort = scope.get(name);
   if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
@@ -133,7 +135,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     isArray(sort) ||
     !binding ||
     // Postconditions read parameters at entry, so reassigning one is a plain local update.
-    (!(ts.isParameter(binding) && binding.parent === declaration && !left.text.includes('$')) &&
+    (!(ts.isParameter(parameter!) && parameter.parent === declaration && !left.text.includes('$')) &&
       (!ts.isVariableDeclaration(binding) ||
         !ts.isVariableDeclarationList(binding.parent) ||
         !(binding.parent.flags & ts.NodeFlags.Let)))
@@ -182,5 +184,9 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
       message: `Conversion to int requires a safe integer. ${left.text} was inferred as an integer because it starts at ${binding.initializer.getText()}. To let it hold any number, write ${line}`,
     };
   }
-  return lowering.write({ loc, kind: 'assign', name, expr }, binding.type ?? ts.getJSDocType(binding), name, node);
+  const type =
+    ts.isVariableDeclaration(binding) || ts.isParameter(binding)
+      ? (binding.type ?? ts.getJSDocType(binding))
+      : undefined;
+  return lowering.write({ loc, kind: 'assign', name, expr }, type, name, node);
 }

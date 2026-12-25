@@ -129,6 +129,10 @@ export function guardExports(javascript: string, functions: Fn[], parsed: Parsed
       diagnostics.push(error(fn.loc, 'Checked exports cannot shadow globalThis'));
       continue;
     }
+    if (node.parameters.some((p) => !ts.isIdentifier(p.name))) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot destructure a parameter. Name it and read its fields'));
+      continue;
+    }
     const inputs = [...new Set(fn.params.map((p) => p.name.split('.')[0]!))];
     if (
       fn.params.some(
