@@ -772,6 +772,55 @@ export function f(xs: readonly number[]): number { return first(xs); }`,
   expect(messages[0]).toContain('found Bytes');
 });
 
+describe('a numeric type that a declaration names in another way', () => {
+  const run = (declarations: string, tag: string, param: string, argument = '300') =>
+    check({
+      'acme/index.d.ts': `${declarations}
+/**
+ * ${tag}
+ * @requires true
+ * @ensures result <= 255 */
+export declare function f(${param}): number;`,
+      'main.ts': `import { f } from 'acme';
+/** @ensures result <= 255 */
+export function g(): number { return f(${argument}); }`,
+    });
+  const row = 'export interface Row { b: uint8 }';
+  const limit = 'export declare const limit: uint8;';
+  test.each([
+    [row, 'Notes', "x: Row['b']"],
+    [row, 'Notes', "x: Row['b'] | null"],
+    [row, 'Notes', "x: Pick<Row, 'b'>['b']"],
+    [row, "@param {Row['b']} x", 'x: number'],
+    [row, "@param {Row['b'] | null} x", 'x: number | null'],
+    ['export interface Table { [key: string]: uint8 }', 'Notes', "x: Table['b']"],
+    ['export type List = { readonly items: readonly uint8[] };', 'Notes', "x: List['items'][number]"],
+    [limit, 'Notes', 'x: typeof limit'],
+    [limit, '@param {typeof limit} x', 'x: number'],
+    ['export declare function make(): uint8;', 'Notes', 'x: ReturnType<typeof make>'],
+  ])('%s with %s and %s', async (declarations, tag, param) => {
+    const { verified, messages } = await run(declarations, tag, param);
+    expect(verified).toEqual([]);
+    expect(messages.join()).toContain('without aliases');
+  });
+  test.each(['/** @type {Byte} */ readonly a: number', '/** @type {Byte} */\n  readonly a: number'])(
+    'a record field with %s',
+    async (field) => {
+      const report = await run('export type Byte = uint8;', 'Notes', `x: { ${field} }`, '{ a: 300 }');
+      expect(report.verified).toEqual([]);
+    },
+  );
+  test('names of plain types are accepted', async () => {
+    const plain = 'export interface Row { b: number }\nexport type Maybe = number | null;';
+    for (const [tag, param] of [
+      ['Notes', "x: Row['b']"],
+      ['Notes', "x: Row['b'] | null"],
+      ['@param {Maybe} x', 'x: number | null'],
+    ] as const)
+      expect(await run(plain, tag, param)).toMatchObject({ verified: ['g'], messages: [] });
+  });
+});
+
 // `on = true` in the code is `on?: boolean` or `on: boolean | undefined` in the declaration, and the contract reads
 // the parameter after the default.
 test.each(['on?: boolean', 'on: boolean | undefined'])('a declared %s can have a default', async (param) => {

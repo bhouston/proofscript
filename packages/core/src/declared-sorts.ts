@@ -170,7 +170,31 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
         checkNested(binding.type);
       }
     }
+    // `Pixel['alpha']` and `typeof limit` have the type that a declaration elsewhere gives them.
+    if (ts.isIndexedAccessTypeNode(node)) {
+      const object = checker.getTypeFromTypeNode(node.objectType);
+      const index = checker.getTypeFromTypeNode(node.indexType);
+      for (const key of index.isUnion() ? index.types : [index]) {
+        const member =
+          key.isStringLiteral() || key.isNumberLiteral() ? object.getProperty(String(key.value)) : undefined;
+        // A key that names no member reads an index signature or an element, which any member could stand for.
+        const members = member ? [member] : object.getProperties();
+        members.flatMap((m) => m.declarations ?? []).forEach(checkDeclaration);
+        if (!member)
+          checker.getIndexInfosOfType(object).forEach((i) => i.declaration && checkDeclaration(i.declaration));
+      }
+    }
+    if (ts.isTypeQueryNode(node)) resolveSymbol(node.exprName, checker)?.declarations?.forEach(checkDeclaration);
     ts.forEachChild(node, checkNested);
+  }
+  function checkDeclaration(node: ts.Declaration) {
+    if (node.getSourceFile().hasNoDefaultLib) return;
+    if (ts.isJSDocPropertyLikeTag(node)) return node.typeExpression && checkNested(node.typeExpression);
+    const { type, initializer } = node as ts.VariableDeclaration;
+    for (const given of [type, ts.getJSDocType(node), ts.getJSDocReturnType(node)]) if (given) checkNested(given);
+    if (ts.isFunctionLike(node)) node.parameters.forEach(checkDeclaration);
+    // Without a type, the declaration has that of its value, such as `5 as uint8`.
+    else if (!type && initializer) checkNested(initializer);
   }
   checkNested(type);
   return policy.defaultSort;
