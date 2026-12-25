@@ -134,6 +134,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 ```
 
 - Compare with `===`, `!==`, `==` or `!=`, or use `??`. After a comparison, an early return, a ternary, `&&` or `||`, use the value like any other scalar, in code and in contracts.
+- `xs.find((x) => x > 0)` gives an element or `undefined`.
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. JavaScript code has no `!`, but a contract in a comment of a `.js` file can use it. What a type predicate such as `x is number` claims is checked in the same way. One that claims more, such as `x is 0 | 1`, is an error, and so is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - A caller can omit an argument for an optional parameter. For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default. A function whose result type includes `undefined` can end without a `return`.
 - Give a local that starts without a value a type, as in `let best: int | null = null`.
@@ -168,25 +169,25 @@ export function firstPositive(xs: readonly number[]): number {
 ```
 
 - A value of type `T` can be anything, including `NaN`, `null` and `undefined`. So `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
-- Values of the same type parameter can be compared with `===`, `!==` and `Object.is`, with `null` and `undefined`, and with `??`. In arrays, `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements.
+- Values of the same type parameter can be compared with `===`, `!==` and `Object.is`, with `null` and `undefined`, and with `??`. In arrays, `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements. `xs.find(...)` returns `T | undefined`, and if `T` can be `undefined`, an `undefined` result does not show whether there was a match.
 - Operators, conditions, templates, `typeof`, fields and methods of a `T` are unsupported, because their result depends on the type. A constraint that is one scalar type, as in `T extends number` or `T extends 'a' | 'b'`, allows what that scalar allows. Other constraints, such as `T extends { readonly id: number }`, only say which of `null`, `undefined` and numbers are impossible.
 - In a call, each `T` must be one scalar type, a nullable scalar type or a type parameter of the caller. A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
 - Callback parameters, `T` in a record, `Map` or `Set`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages are unsupported. `.rts` has one [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.
 
 ## Arrays and collections
 
-| Feature                                       | Status      | Notes                                                                                                                                |
-| --------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Reading `xs[i]`                               | Supported   | The index must be provably valid, or the check reports `Array index out of bounds`.                                                  |
-| `map`, `filter`, `every`, `some`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks).                                                                         |
-| `includes`, `indexOf`, `slice`, array spread  | Supported   | Without a start position for a search. See [the rules](rts.md#search-copy-and-join-arrays).                                          |
-| `reduce`                                      | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                              |
-| Building a local array with `push`            | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                    |
-| Arrays of objects                             | Unsupported | `Array parameters need numeric, boolean or string elements`. Tracked in [#270](https://github.com/bhouston/rattlescript/issues/270). |
-| Changing an array parameter                   | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                       |
-| `find`, `sort`, `concat` and others           | Unsupported | Use `findIndex` instead of `find`, and spread instead of `concat`.                                                                   |
-| `Map` and `Set`                               | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                         |
-| Typed arrays                                  | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.           |
+| Feature                                               | Status      | Notes                                                                                                                                |
+| ----------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Reading `xs[i]`                                       | Supported   | The index must be provably valid, or the check reports `Array index out of bounds`.                                                  |
+| `map`, `filter`, `every`, `some`, `find`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks).                                                                         |
+| `includes`, `indexOf`, `slice`, array spread          | Supported   | Without a start position for a search. See [the rules](rts.md#search-copy-and-join-arrays).                                          |
+| `reduce`                                              | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                              |
+| Building a local array with `push`                    | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                    |
+| Arrays of objects                                     | Unsupported | `Array parameters need numeric, boolean or string elements`. Tracked in [#270](https://github.com/bhouston/rattlescript/issues/270). |
+| Changing an array parameter                           | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                       |
+| `sort`, `concat` and others                           | Unsupported | Use spread instead of `concat`.                                                                                                      |
+| `Map` and `Set`                                       | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                         |
+| Typed arrays                                          | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.           |
 
 ## Statements and functions
 

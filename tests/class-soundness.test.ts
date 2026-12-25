@@ -2131,7 +2131,7 @@ export class C {
     return this;
   }
 }`,
-    verified: ['C.constructor'],
+    verified: ['C.get.size', 'C.constructor'],
     message: 'Precondition failed calling C invariant at exit',
   },
   {
@@ -5060,4 +5060,48 @@ export function count(files) { return files.length; }`,
   );
   for (const isolated of [true, false])
     expect((await verify([file], { isolated, compilerOptions: dom })).verified).toEqual([]);
+});
+
+const kept = (member: string) => `/** @invariant this.a > 0 */
+export class A {
+  constructor() { this.a = 1; }
+${member}
+  /** @ensures result > 0 */
+  get() { return this.a; }
+}`;
+
+test.each([
+  ['a method', '/** @param {number} n */\nset(n) { this.a = n; }'],
+  ['a getter', 'get b() { this.a = 0; return 1; }'],
+  ['a setter', 'set b(/** @type {number} */ v) { this.a = v; }'],
+])('%s without a contract cannot break the class invariant', async (_, member) => {
+  const { verified, diagnostics } = await check({ name: 'kept', source: kept(member) });
+  expect(verified).toEqual(['A.constructor', 'A.get']);
+  expect(diagnostics.map((d) => [d.line, d.message])).toEqual([
+    [member.startsWith('/**') ? 5 : 4, 'Precondition failed calling A invariant at exit'],
+  ]);
+});
+
+test.each([
+  ['async s() { this.a = 0; }', 4],
+  ['*s() { this.a = 0; yield 1; }', 4],
+  ["'s'() { this.a = 0; }", 4],
+  ['/** @param {() => void} f */\ns(f) { f(); }', 5],
+])('reports a member that may break the invariant and checks the others: %s', async (member, line) => {
+  const { verified, diagnostics } = await check({ name: 'kept', source: kept(member) });
+  expect(verified).toEqual(['A.constructor', 'A.get']);
+  expect(diagnostics).toHaveLength(1);
+  expect(diagnostics[0]).toMatchObject({
+    line,
+    message: expect.stringMatching(/^Cannot check that this member keeps the class invariant\. /),
+  });
+});
+
+test('members without a contract that keep the invariant verify', async () => {
+  const source = kept(`/** @param {number} n */
+  set(n) { if (n > 0) this.a = n; }
+  get b() { return this.a; }`);
+  const { verified, diagnostics } = await check({ name: 'kept', source });
+  expect(diagnostics).toEqual([]);
+  expect(verified).toHaveLength(4);
 });

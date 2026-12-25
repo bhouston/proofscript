@@ -205,6 +205,7 @@ export function generate(seed: number): Program {
               () => (chance(unsafe) ? `${xs}[${sub('int')}]` : `${xs}.length`),
               () => fold(xs),
               () => `${xs}.findIndex(${arrow('int', () => sub('bool'))})`,
+              () => `(${xs}.find(${arrow('int', () => sub('bool'))}) ?? ${sub('int')})`,
               () => `${xs}.indexOf(${sub('int')})`,
               () =>
                 `${xs}.reduce((${pick([
@@ -446,6 +447,7 @@ export function generate(seed: number): Program {
     const [m] = find('map');
     if (xs) options.push(['int', () => `${xs.name}[${expr('int', 0)}]`], ['int', () => fold(xs.name)]);
     if (typed && m) options.push(['int', () => `${m.name}.get(${expr('str', 0)})!`]);
+    if (typed && xs) options.push(['int', () => `${xs.name}.find(${arrow('int', () => expr('bool', 1))})!`]);
     for (const h of helpers)
       if (!visible().some((v) => v.name === h.name))
         options.push(['int', () => `${h.name}(${expr('int', 0)}${h.single ? '' : ', ' + expr('int', 0)})`]);
@@ -592,7 +594,12 @@ export function generate(seed: number): Program {
       ['Object.is(result, x ?? a)', 'return x ?? a;'],
       ['x === a ? result === a : Object.is(result, x)', 'let r = a;\nif (a !== x) r = x;\nreturn r;'],
       ['', 'return Object.is(a, x) ? a : x;'],
-      ...(isolated ? [] : [['Object.is(result, x)', `${list}\nxs.push(x);\nreturn xs.includes(x) ? xs[1] : a;`]]),
+      ...(isolated
+        ? []
+        : [
+            ['Object.is(result, x)', `${list}\nxs.push(x);\nreturn xs.includes(x) ? xs[1] : a;`],
+            ['Object.is(result, a ?? x)', `${list}\nreturn xs.find((y) => Object.is(y, a)) ?? x;`],
+          ]),
       ...(chance(unsafe) ? [['result === a', 'return a;']] : []),
     ]);
     const params: [string, string][] = [

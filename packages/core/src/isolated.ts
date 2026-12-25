@@ -7,7 +7,7 @@ import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { viewClause } from './lower-views.js';
-import { Methods, stable, hasContractTag } from './methods.js';
+import { Methods, stable, hasContractTag, isStaticMember } from './methods.js';
 import { contractCalls, moduleWrites, patchedBuiltins } from './module-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
@@ -374,22 +374,32 @@ function project(
       }
       isolatedTags.set(statement.name.text + '$constructor', invariants);
     }
+    /** The problem of a member that is checked only because of the invariant. It does not stop the others. */
+    const unkept = (member: ts.Node, e: unknown) => {
+      const { message, ...at } = stopped(member, e);
+      const file = at.file === source.fileName ? methodFile(at.file) : at.file;
+      problems.push({ ...at, file, message: 'Cannot check that this member keeps the class invariant. ' + message });
+    };
     for (const method of statement.members) {
       if (ts.isGetAccessorDeclaration(method) || ts.isSetAccessorDeclaration(method)) {
-        const tags = contracts(method);
-        if (!tags.length) continue;
+        const kept = invariants.length > 0 && !isStaticMember(method);
+        const tags = contracts(method, kept);
+        // The other members rely on the invariant, so every member must keep it.
+        if (!tags.length && !kept) continue;
         try {
           if (statement.name.text.includes('$') || ts.getJSDocTags(method).some((t) => t.tagName.text === 'numeric'))
             throw new Error('Expected a plain accessor without a numeric mode override');
           lower(statement.name, method);
         } catch (e) {
-          return stopped(method, e);
+          if (tags.length) return stopped(method, e);
+          unkept(method, e);
         }
         continue;
       }
       if (!ts.isMethodDeclaration(method) || !method.body) continue;
-      const tags = contracts(method);
-      if (!tags.length) continue;
+      const kept = invariants.length > 0 && !isStaticMember(method);
+      const tags = contracts(method, kept);
+      if (!tags.length && !kept) continue;
       try {
         methods.checkMember(statement, method);
         const permissions: Permissions = {};
@@ -408,7 +418,7 @@ function project(
           permissions[kind] = paths;
           return false;
         });
-        if (!clauses.length) throw new Error('Field permissions require a method contract');
+        if (!clauses.length && tags.length) throw new Error('Field permissions require a method contract');
         const views =
           clauses.some((tag) => viewClause.test(String(tag.comment))) ||
           method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array');
@@ -420,7 +430,8 @@ function project(
         if (usage && Object.keys(permissions).length)
           (usage.permissions ??= new Map()).set(functions[0]!.name, permissions);
       } catch (e) {
-        return stopped(method, e);
+        if (tags.length) return stopped(method, e);
+        unkept(method, e);
       }
     }
   }

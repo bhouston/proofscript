@@ -398,8 +398,9 @@ export function libraryImports(
       program.getSyntacticDiagnostics(source)[0] ??
       program
         .getSemanticDiagnostics(source)
-        // The body that holds the contract is not ambient.
-        .find((d) => d.code !== 1183 && node.getStart() <= d.start! && d.start! < node.end);
+        // The body that holds the contract is not ambient. A pattern can be optional without one, and a call gives a
+        // value to every parameter and field that can be undefined.
+        .find((d) => ![1183, 2463, 18048].includes(d.code) && node.getStart() <= d.start! && d.start! < node.end);
     if (issue) reject(`TS${issue.code} ${ts.flattenDiagnosticMessageText(issue.messageText, '\n')}`);
     const { line, character } = original.getSourceFile().getLineAndCharacterOfPosition(original.getStart());
     return {

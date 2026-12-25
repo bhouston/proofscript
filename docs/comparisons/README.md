@@ -28,7 +28,6 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Closures and function parameters                                 | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491) |
 | Subclasses and private fields by default                         | RefScript checks subclasses                                          | [#505](https://github.com/bhouston/rattlescript/issues/505) |
 | `await`                                                          | Theorem treats the awaited value as any value of its type            | [#496](https://github.com/bhouston/rattlescript/issues/496) |
-| `find` on arrays                                                 | LemmaScript                                                          | [#494](https://github.com/bhouston/rattlescript/issues/494) |
 | `split` as an array, `lastIndexOf`, `at` and `repeat` on strings | LemmaScript, with only bounds on the lengths for `split`             | [#530](https://github.com/bhouston/rattlescript/issues/530) |
 | Iterating `Map` and `Set`                                        | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
 | Linear loop invariants                                           | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502) |
