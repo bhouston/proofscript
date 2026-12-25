@@ -15,11 +15,9 @@ import { declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
   type Member,
-  bindingOf,
   castType,
   elementType,
   foreignName,
-  isGlobal,
   placesOf,
   placeType,
   placeValue,
@@ -29,6 +27,7 @@ import {
   unwrapped,
   type TypedPlace,
 } from './field-types.js';
+import { bindingOf, isGlobal } from './scopes.js';
 import { extensionOf, javascriptFile } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { dirname, resolve } from 'node:path';

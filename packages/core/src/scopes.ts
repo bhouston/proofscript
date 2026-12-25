@@ -1,0 +1,65 @@
+import ts from 'typescript';
+import { bindingName } from './jsdoc-numeric.js';
+
+// The node in which a declared name is visible.
+function scopeOf(name: ts.Identifier): ts.Node {
+  let node: ts.Node = name.parent;
+  while (ts.isBindingElement(node) || ts.isBindingName(node)) node = node.parent;
+  if (ts.isParameter(node) || ts.isFunctionExpression(node) || ts.isClassExpression(node))
+    return ts.isParameter(node) ? node.parent : node;
+  const hoisted =
+    ts.isVariableDeclaration(node) &&
+    ts.isVariableDeclarationList(node.parent) &&
+    !(node.parent.flags & ts.NodeFlags.BlockScoped);
+  return ts.findAncestor(
+    node.parent,
+    (n) =>
+      ts.isSourceFile(n) ||
+      ts.isFunctionLike(n) ||
+      ts.isClassStaticBlockDeclaration(n) ||
+      (!hoisted &&
+        (ts.isBlock(n) ||
+          ts.isCaseBlock(n) ||
+          ts.isCatchClause(n) ||
+          ts.isForStatement(n) ||
+          ts.isForInStatement(n) ||
+          ts.isForOfStatement(n))),
+  )!;
+}
+
+const names = new WeakMap<ts.SourceFile, Map<string, ts.Identifier[]>>();
+export function namesOf(file: ts.SourceFile) {
+  const cached = names.get(file);
+  if (cached) return cached;
+  const found = new Map<string, ts.Identifier[]>();
+  names.set(file, found);
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) {
+      const list = found.get(node.text);
+      if (list) list.push(node);
+      else found.set(node.text, [node]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+// The declaration that a use of a name refers to, or undefined for a global or
+// a name that is declared twice in one scope.
+export function bindingOf(use: ts.Identifier): ts.Identifier | undefined {
+  const here = bindingsOf(use);
+  return here.length === 1 ? here[0] : undefined;
+}
+
+function bindingsOf(use: ts.Identifier): ts.Identifier[] {
+  const declared = namesOf(use.getSourceFile()).get(use.text)!.filter(bindingName);
+  for (let node: ts.Node = use; node; node = node.parent) {
+    const here = declared.filter((name) => scopeOf(name) === node);
+    if (here.length) return here;
+  }
+  return [];
+}
+
+/** Whether a name denotes a global where it is used. */
+export const isGlobal = (use: ts.Identifier) => !bindingsOf(use).length;
