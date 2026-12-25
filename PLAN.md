@@ -18,7 +18,7 @@ Each feature ships with a program that verifies and a broken one that must fail.
 - Binary64 `number` by default, with [NaN, signed zeros, overflow and rounding](examples/failing/rounding.rts), alongside [checked integers and binary32](examples/native/samples.rts)
 - [Strings](examples/slug.ts) as UTF-16 code units, and regular-expression tests for a regular subset
 - `while`, [counted `for` and `for...of`](examples/count.js) loops, `break` and `continue`, with inferred invariants for common patterns
-- [Array callbacks](examples/curve.js), arrays built locally with `push`, `Map` and `Set`, and readonly record parameters
+- [Array callbacks](examples/curve.js), arrays built locally with `push`, `Map` and `Set`, and record parameters
 - Recursion with a decreasing measure, including mutual recursion
 - Guards that throw a standard error. The report names the functions that may throw
 

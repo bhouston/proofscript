@@ -251,6 +251,37 @@ describe('postconditions', () => {
     const { f } = await (await build(files('Number(x) + 1'))).load();
     expect(() => f(1n)).toThrow('f invalid result');
   });
+  test('a clause reads the fields of an object at entry', async () => {
+    const { messages, load } = await build({
+      'main.ts': `
+        import { touch } from 'acme';
+        /** @ensures result === p.v + p.min.v */
+        export function before(p: { v: bigint; min: { v: bigint }; on(): void }): bigint {
+          const sum = p.v + p.min.v;
+          const n = touch(p.min);
+          return sum;
+        }
+        /** @ensures result === p.min.v */
+        export function after(p: { min: { v: bigint } }): bigint { const n = touch(p.min); return p.min.v; }`,
+      'node_modules/acme/package.json': '{"name":"acme","version":"1.0.0","type":"module","types":"./index.d.ts"}',
+      'node_modules/acme/index.js': 'export const touch = (p) => ++p.v;',
+      'node_modules/acme/index.d.ts':
+        '/** @ensures true */\nexport declare function touch(p: { readonly v: bigint }): bigint;',
+    });
+    expect(messages).toEqual([]);
+    const { before, after } = await load();
+    expect(before({ v: 1n, min: { v: 2n } })).toBe(3n);
+    expect(() => after({ min: { v: 2n } })).toThrow('after postcondition failed');
+    expect(() =>
+      after({
+        min: {
+          get v() {
+            return 2n;
+          },
+        },
+      }),
+    ).toThrow('after invalid argument p.min.v');
+  });
   test('an implementation that the verifier rejects is not compiled', async () => {
     const { messages, outputs } = await build(files('x', 'result >= 0n'));
     expect(messages).toEqual(['Postcondition failed']);

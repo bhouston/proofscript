@@ -342,6 +342,104 @@ export function operand(x: bigint | null | undefined, y: bigint): boolean { retu
   ]);
 });
 
+test('void is the same as undefined in an element, a value and a field', async () => {
+  const source = `
+/** @ensures (result === undefined) === (xs.length === 0 || xs[0] === undefined) */
+export function element(xs: readonly (int | void)[]): int | void { return xs.length > 0 ? xs[0] : undefined; }
+/** @ensures forall(0, xs.length, (i) => (result[i] === undefined) === (xs[i] === undefined)) */
+export function copy(xs: readonly (int | void)[]): readonly (int | void)[] { return xs.map((x) => x); }
+/** @ensures m.has('k') || result */
+export function value(m: ReadonlyMap<string, int | void>): boolean { return m.get('k') === undefined; }
+/** @ensures result === (p.a ?? p.b ?? 2) */
+export function field(p: { readonly a: int | void; b?: uint8 | void | null }): int { return p.a ?? p.b ?? 2; }
+/** @ensures result === (a ?? 2) */
+export function bound({ a }: { a: int | void }): int { return a ?? 2; }
+/** @ensures result.a === n */
+export function make(n: int | void): { readonly a: int | void } { return { a: n }; }
+export function local(): int { const xs: (int | void)[] = [undefined, 1]; xs.push(undefined); return xs.length; }
+/** @ensures result === 0 || xs.length > 0 */
+export function present(xs: readonly (int | void)[]): int { return xs.length > 0 ? xs[0]! : 0; }
+/** @ensures !result */
+export function wrongElement(xs: readonly (int | void)[]): boolean { return xs.includes(undefined); }
+/** @ensures result === !m.has('k') */
+export function wrongValue(m: ReadonlyMap<string, int | void>): boolean { return m.get('k') === undefined; }
+/** @ensures result !== undefined */
+export function wrongField(p: { readonly a: int | void }): int | void { return p.a; }`;
+  const report = {
+    verified: ['element', 'copy', 'value', 'field', 'bound', 'make', 'local'],
+    messages: ['The value can be undefined', ...Array(3).fill('Postcondition failed')],
+  };
+  expect(await check(source)).toEqual(report);
+  expect(await check(source.replaceAll('void', 'undefined'))).toEqual(report);
+  for (const [params, message] of [
+    ['x: ReadonlySet<string | void>', 'Map and Set keys cannot be undefined'],
+    ['x: { readonly a: { readonly b: number } | void }', 'A nested record cannot be optional, null or undefined'],
+  ])
+    expect((await check(`export function f(${params}): int { return 0; }`)).messages[0]).toContain(message);
+  // The wrong contracts are also wrong in Node.
+  const run = (name: string, ...args: unknown[]) =>
+    new Function(
+      ts.transpile(source.replaceAll('export ', ''), { target: ts.ScriptTarget.ES2022 }) + `return ${name};`,
+    )()(...args);
+  expect(run('wrongElement', [undefined])).toBe(true);
+  expect(run('wrongValue', new Map([['k', undefined]]))).toBe(true);
+  expect(run('wrongField', { a: undefined })).toBe(undefined);
+  expect(run('present', [undefined])).toBe(undefined);
+});
+
+test('a numeric enum cannot stand beside a missing value', async () => {
+  for (const params of [
+    'x: readonly (E | null)[]',
+    'x: ReadonlyMap<string, E.A | undefined>',
+    'x: { readonly e?: E }',
+    'x: { readonly e: E.A | null }',
+    '{ e = 0 }: { e?: E | null }',
+  ]) {
+    // The declaration is an error of its own, because it runs code.
+    const { verified, messages } = await check(`declare enum E { A, B }
+export function f(${params}): int { return 0; }`);
+    expect(verified).toEqual([]);
+    expect(messages.join('\n')).toContain('Numeric enums are unsupported');
+  }
+});
+
+test('a pattern can bind a missing value, and a default replaces only undefined', async () => {
+  const source = `
+/** @ensures result === (b === undefined ? a : b) */
+export function either({ a, b }: { a: int; b?: int }): int { return b ?? a; }
+/** @ensures result === n */
+export function omits(n: int): int { return either({ a: n }); }
+/** @ensures result === b */
+export function byte({ b = 3 }: { b?: uint8 | null }): int | null { return b; }
+/** @ensures result === null */
+export function passes(): int | null { return byte({ b: null }); }
+/** @ensures result === (p.b === undefined ? 3 : p.b) */
+export function chooses(p: { b?: uint8 | null }): int | null { return p.b === undefined ? byte({}) : byte({ b: p.b }); }`;
+  await verifies(source, { inlineCalls: true });
+  const { verified, messages } = await check(
+    `${source}
+/** @ensures result !== null */
+export function wrongNull({ b = 3 }: { b?: int | null }): int | null { return b; }
+/** @ensures b !== undefined */
+export function wrongAbsent({ b }: { b?: int }): int { return 0; }
+export function forwards(p: { b?: uint8 | null }): int | null { return byte(p); }
+export function range({ b = 300 }: { b?: uint8 | null }): int { return 0; }
+export function changes(p: { b?: int }): int { p.b = undefined; return 0; }`,
+    { inlineCalls: true },
+  );
+  expect(verified).toEqual(['either', 'omits', 'byte', 'passes', 'chooses']);
+  expect(messages.sort()).toEqual([
+    'Expected number|null, got number|null|undefined. Compare it with null or undefined first',
+    'Object parameter p.b is changed here, but a checked function can only read it. Return the new value instead',
+    'Postcondition failed',
+    'Postcondition failed',
+    'Type invariant failed: uint8',
+  ]);
+  const wrongNull = new Function('{ b = 3 }', 'return b;');
+  expect(wrongNull({ b: null })).toBe(null);
+  expect(wrongNull({})).toBe(3);
+});
+
 const first = 'Compare it with null or undefined first';
 test.each([
   ['x: readonly (number | null)[] | null', 'return 0;', 'string beside null, found an array'],
@@ -350,7 +448,6 @@ test.each([
   ['x: { readonly a: { readonly b: number } | null }', 'return 0;', 'A nested record cannot be optional'],
   ['x: { readonly a?: readonly number[] }', 'return 0;', 'Record fields must be'],
   ['x: { readonly toString?: string }', 'return 0;', 'Every object has a member toString'],
-  ['x: { a?: number }', 'return 0;', 'Expected a readonly data field'],
   ['x: ReadonlySet<string | null>', 'return 0;', 'Map and Set keys cannot be null'],
   ['x: ReadonlyMap<string | undefined, number>', 'return 0;', 'Map and Set keys cannot be undefined'],
   ['x: readonly (readonly number[] | null)[]', 'return 0;', 'need the type directly, as in (number | null)[]'],
@@ -435,7 +532,7 @@ export function refined(p: { readonly u?: uint8 }): boolean { return p.u === und
 export function breaks(x: int): boolean { return refined({ u: x }); }`);
   expect(verified).toEqual(['wide', 'widens', 'refined']);
   expect(messages).toEqual([
-    'The type of the argument does not say what its field b holds',
+    'The type of the argument needs a field b of a supported type',
     'Precondition failed calling refined',
   ]);
 });
@@ -451,13 +548,17 @@ test('a package function takes no undefined field, which can stand for a default
   writeFileSync(
     join(folder, 'node_modules/acme/index.d.ts'),
     `/** @ensures p.size === undefined || result === p.size */
-export declare function pad(p: { readonly size?: bigint; readonly fill?: bigint | null }): bigint;`,
+export declare function pad(p: { readonly size?: bigint; readonly fill?: bigint | null }): bigint;
+/** @ensures size === undefined || result === size */
+export declare function take({ size }: { readonly size?: bigint }): bigint;
+/** @ensures size === undefined || result === size */
+export declare function slot({ size }: { readonly size: bigint | void }): bigint;`,
   );
   const run = async (body: string, ensures: string) => {
     const file = join(folder, 'main.ts');
     writeFileSync(
       file,
-      `import { pad } from 'acme';\n/** @ensures ${ensures} */\nexport function f(x: bigint, y?: bigint): bigint { ${body} }`,
+      `import { pad, slot, take } from 'acme';\n/** @ensures ${ensures} */\nexport function f(x: bigint, y?: bigint): bigint { ${body} }`,
     );
     const { verified, diagnostics } = await verify([file]);
     return { verified, messages: diagnostics.map((d) => d.message) };
@@ -468,7 +569,15 @@ export declare function pad(p: { readonly size?: bigint; readonly fill?: bigint 
     verified: [],
     messages: ['Postcondition failed'],
   });
-  for (const body of ['return pad({ fill: null });', 'return pad({ size: y, fill: null });']) {
+  for (const name of ['take', 'slot'])
+    expect(await run(`return ${name}({ size: x });`, 'result === x')).toEqual({ verified: ['f'], messages: [] });
+  for (const body of [
+    'return pad({ fill: null });',
+    'return pad({ size: y, fill: null });',
+    'return take({});',
+    'return take({ size: y });',
+    'return slot({ size: undefined });',
+  ]) {
     const { verified, messages } = await run(body, 'true');
     expect(verified).toEqual([]);
     expect(messages[0]).toContain(refused);
@@ -513,7 +622,10 @@ export function copy(xs: readonly (int | null)[]): readonly (int | null)[]
 const map = `export function value(m: ReadonlyMap<string, int | undefined>): int | undefined
   requires m.has('k');
   ensures result === m.get('k');
-{ return m.get('k'); }`;
+{ return m.get('k'); }
+export function nothing(p: { a: int | void }, xs: readonly (int | void)[]): readonly (int | void)[]
+  ensures result.length === 2 && result[0] === p.a;
+{ return [p.a, undefined]; }`;
 test('checked exports accept what the type admits', async () => {
   const { outputs, diagnostics } = await compile([fixture(native, '.rts')], { checkedExports: true });
   expect(diagnostics).toEqual([]);
@@ -545,7 +657,7 @@ test('built JavaScript and declarations keep the contract', async () => {
   await verifies(code, {}, '.js');
   const wrong = code.replace('return p.b ?? p.a', 'return p.a').replace("return m.get('k')", 'return undefined');
   expect(await check(wrong, {}, '.js')).toEqual({
-    verified: ['element', 'copy'],
+    verified: ['element', 'copy', 'nothing'],
     messages: ['Postcondition failed', 'Postcondition failed'],
   });
   // TypeScript accepts the declarations.

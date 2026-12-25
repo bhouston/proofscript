@@ -281,7 +281,7 @@ test.each([
   [`throw new AggregateError([], 'n');`, only],
   [`throw new Date();`, only],
   [`const RangeError = n; throw new RangeError('n');`, /TS2351|TS18046|not constructable/],
-  [`throw new Error('n'.toUpperCase());`, 'String method toUpperCase is unsupported'],
+  [`throw new Error('n'.normalize());`, 'String method normalize is unsupported'],
   [`try { return n; } catch { return 1; }`, 'Unsupported statement: TryStatement'],
   [
     `const m = n; requires(m > 0);`,

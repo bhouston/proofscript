@@ -52,7 +52,7 @@ export interface Parsed {
 }
 const clauses = new Set(['requires', 'ensures', 'invariant', 'decreases', 'assert']);
 const scalars = new Set(['bigint', 'boolean', 'number', 'string', 'int', 'float64', 'float32']);
-const nil = new Set(['null', 'undefined']);
+const nil = new Set(['null', 'undefined', 'void']);
 const prefix = '__rattlescript_';
 
 /**

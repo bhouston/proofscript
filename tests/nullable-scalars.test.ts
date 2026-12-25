@@ -144,6 +144,23 @@ test.each<[body: string, params: string, returns: string, ensures: string, count
   expect(holds).toBe(false);
 });
 
+test('a type with void admits undefined', async () => {
+  const f = (type: string, returns: string, body: string, ensures: string) =>
+    check(`/** @ensures ${ensures} */\nexport function f(x: ${type}): ${returns} { ${body} }`);
+  const failed = { verified: [], messages: ['Postcondition failed'] };
+  // f(undefined) breaks each contract, and TypeScript accepts the call.
+  expect(await f('string | void', 'string | void', 'return x;', 'result !== undefined')).toMatchObject(failed);
+  expect(await f('number | void', 'boolean', 'return x !== undefined;', 'result')).toMatchObject(failed);
+  expect(await f('boolean | void', 'boolean', 'return x === true || x === false;', 'result')).toMatchObject(failed);
+  expect(await f('string | void', 'string | void', 'return x;', 'result === x')).toMatchObject({ verified: ['f'] });
+  expect(await f('{ readonly k: string | void }', 'boolean', 'return x.k === undefined;', '!result')).toMatchObject(
+    failed,
+  );
+  expect(
+    await f('readonly (string | void)[]', 'boolean', 'return x.length > 0 && x[0] === undefined;', '!result'),
+  ).toMatchObject(failed);
+});
+
 test('proves what a type assertion or a type predicate claims', async () => {
   const { verified, diagnostics } = await check(`
     function isNumber(x: number | null): x is number { return true; }

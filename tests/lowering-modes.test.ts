@@ -69,6 +69,7 @@ test.each([
   [f('return x;', 'requires next(x) > 0;'), call],
   [f('return x;', 'ensures next(result) > 0;'), call],
   [f('return x;', 'decreases next(x);'), call],
+  [f('return x;', "requires 'a,b'.split(',')[0].padStart(next(x)) === 'a';"), call],
   [loop('i < 5', 'invariant next(i) > 0;'), call],
   [f('ghost const g = next(x); return x;'), call],
   [f('trivial(next(x)); return x;'), call],

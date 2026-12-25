@@ -17,12 +17,25 @@ const written = (node: ts.Node) =>
 export function nilOf(type: ts.Type) {
   const has = (flags: ts.TypeFlags) =>
     (type.isUnion() ? type.types : [type]).some((t) => t.flags & (flags | ts.TypeFlags.Any | ts.TypeFlags.Unknown));
-  return { null: has(ts.TypeFlags.Null), undefined: has(ts.TypeFlags.Undefined) };
+  // A value of type void is undefined, and TypeScript accepts undefined for one.
+  return { null: has(ts.TypeFlags.Null), undefined: has(ts.TypeFlags.Undefined | ts.TypeFlags.Void) };
 }
 
-/** Which of null and undefined the type of a field or an element names beside a value. */
+// TypeScript accepts any number for a numeric enum, and an enum for a union of its values.
+function refuseEnum(type: ts.Type, node: ts.Node) {
+  const { Enum, EnumLiteral, NumberLiteral } = ts.TypeFlags;
+  for (const { flags } of type.isUnion() ? type.types : [type])
+    if (flags & Enum || (flags & EnumLiteral && flags & NumberLiteral))
+      fail(
+        written(node),
+        'Numeric enums are unsupported, because TypeScript accepts any number for one. Declare a union of the values, such as 0 | 1',
+      );
+}
+
+/** Which of null and undefined the type of a field or an element names beside a value. A numeric enum is rejected. */
 export function nilIn(type: ts.TypeNode, checker: ts.TypeChecker) {
   const given = checker.getTypeFromTypeNode(type);
+  refuseEnum(given, type);
   return given.isUnion() ? nilOf(given) : { null: false, undefined: false };
 }
 
@@ -34,8 +47,9 @@ function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: string) {
 
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
+  refuseEnum(type, node);
   if (type.isUnion()) {
-    const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+    const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void));
     if (nothing)
       fail(
         written(node),
@@ -74,6 +88,41 @@ export function scalarAlias(node: ts.Node, checker: ts.TypeChecker): boolean {
   }
 }
 
+/**
+ * Reject a cast in a comment or a type predicate that claims more than the solver checks, such as `n is 0 | 1`.
+ * A package function could rely on it. The solver proves the claim that a value is not null or undefined.
+ */
+export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
+  const { Number, String, BigInt, BooleanLiteral, Null, Undefined } = ts.TypeFlags;
+  const unproved = 'The checker cannot prove that the value has this type';
+  const plain = (type: ts.Type) => {
+    const types = type.isUnion() ? type.types : [type];
+    const booleans = types.filter((t) => t.flags & BooleanLiteral);
+    return (
+      booleans.length !== 1 &&
+      types.every((t) => t.flags & (Number | String | BigInt | Null | Undefined) || booleans.includes(t))
+    );
+  };
+  const visit = (child: ts.Node) => {
+    if (ts.isFunctionLike(child)) {
+      // TypeScript infers a predicate only from a body that proves it.
+      const result = child.type ?? ts.getJSDocReturnType(child) ?? ts.getJSDocType(child);
+      const signature = result && checker.getSignatureFromDeclaration(child);
+      const claimed = signature && checker.getTypePredicateOfSignature(signature)?.type;
+      if (claimed && !plain(claimed)) fail(result, unproved + '. Return a boolean instead');
+    }
+    if (ts.isParenthesizedExpression(child) && ts.getJSDocTypeTag(child)) {
+      const type = checker.getTypeAtLocation(child);
+      const known =
+        !(type.flags & ts.TypeFlags.Any) &&
+        checker.isTypeAssignableTo(checker.getTypeAtLocation(child.expression), type);
+      if (!known && !plain(type)) fail(child, unproved + '. Test the value instead, as in n === 0 || n === 1');
+    }
+    ts.forEachChild(child, visit);
+  };
+  visit(node);
+}
+
 type Numeric = 'number' | 'float64' | 'float32';
 
 export interface Policy {
@@ -97,6 +146,7 @@ export function scalarAnnotation(type: ts.TypeNode | undefined): ts.TypeNode | u
   const values = type.types.filter(
     (t) =>
       t.kind !== ts.SyntaxKind.UndefinedKeyword &&
+      t.kind !== ts.SyntaxKind.VoidKeyword &&
       !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword),
   );
   return values.length === 1 ? scalarAnnotation(values[0]) : type;

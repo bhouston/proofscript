@@ -260,11 +260,10 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const generic = !!target.fn.callbackContext;
   const offset = target.fn.callback ? 1 : 0;
   // Record parameters are flattened into one input per field.
-  const inputs = [...new Set(target.fn.params.map((p) => p.name.split('.')[0]!))];
+  const parameters = target.declaration.parameters.slice(offset, generic ? -1 : undefined);
+  const inputs = parameters.map((p) => p.name.getText());
   // Omitted trailing arguments take their constant defaults or are undefined.
-  const defaults = inputs.map(
-    (input) => target.declaration.parameters.find((p) => p.name.getText() === input)?.initializer,
-  );
+  const defaults = parameters.map((p) => p.initializer);
   const optional = inputs.map((input) => {
     const sort = target.fn.params.find((p) => p.name === input)?.sort;
     return isNullable(sort) && sortParts(sort).undefined;
@@ -288,12 +287,16 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       fail(value, 'Expected a bigint literal or binding for the callback context');
     lowering.expected(value, scope, mode, 'bigint');
   }
+  const unread: Expr[] = [];
   const args = inputs.flatMap((input, i): Expr[] => {
     const arg = node.arguments[offset + i];
     const shape = target.fn.records?.find((r) => r.name === input);
-    if (shape)
-      return recordArgument(lowering, arg!, shape.sort as Shape, scope, mode, target.trusted && target.fn.name);
-    // Defaults are closed scalars, so a record input is never omitted.
+    if (shape) {
+      const { name } = parameters[i]!;
+      const given = arg ?? defaults[i]!;
+      const trusted = target.trusted ? target.fn.name : undefined;
+      return recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread, trusted);
+    }
     const sort = target.fn.params.find((p) => p.name === input)!.sort;
     if (target.trusted && optional[i]) {
       // The contract of a package reads a parameter after its default, and a declaration does not show the default.
@@ -333,7 +336,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       loc,
       kind: 'call',
       name: target.fn.name,
-      args,
+      args: [...args, ...unread],
       ...(target.fn.fields && { bind: use.bind }),
       ...(callback && { callback }),
     },

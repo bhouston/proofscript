@@ -36,6 +36,7 @@ import {
   reference,
   safe,
   slicePosition,
+  stringLiteral,
   type AnyTerm,
   type Apart,
   type NullableTerm,
@@ -100,7 +101,8 @@ import {
   type SMTArray,
 } from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
-import { stringLiteral, stringOperation, type StringTerm } from './strings.js';
+import { casedTest, literalPattern, type Cased } from './string-functions.js';
+import { stringOperation, type StringTerm } from './strings.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 
@@ -217,10 +219,14 @@ export function getContext() {
   }));
 }
 
-// From Z3's own limit, its allocator, or the engine when a new heap does not fit.
-const outOfMemory = (error: unknown) =>
-  error instanceof Error &&
-  /out of memory|memory allocation failed|cannot enlarge memory|could not allocate memory/i.test(error.message);
+// From Z3's own limit, its allocator, or the engine when a new heap does not fit. Z3 also recurses over a long
+// expression on the stack of JavaScript. Its state is broken after either.
+const ranOut = (error: unknown) => {
+  if (!(error instanceof Error)) return;
+  if (error.message.startsWith('Maximum call stack size exceeded')) return 'stack space';
+  if (/out of memory|memory allocation failed|cannot enlarge memory|could not allocate memory/i.test(error.message))
+    return 'memory';
+};
 
 // A module holds up to 2 GB, so drop everything that refers to its heap. Its
 // threads do. V8 also keeps a heap alive while Atomics.waitAsync waits on it,
@@ -465,6 +471,8 @@ class Execution {
   // Optimization hint only. We still guard each rewrite with the predicate.
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
+  /** The results of toLowerCase and toUpperCase, by the number of the term. */
+  private readonly cased = new Map<number, Cased>();
   /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
   private words = false;
   private readonly equalities: Equality[] = [];
@@ -749,6 +757,17 @@ class Execution {
     return result;
   }
 
+  // Without this fact, the solver knows little about a cased string that is compared with a constant.
+  private testCased(z: Seq, test: Bool, pattern: Expr | string, start = '', end = '') {
+    const source = this.cased.get(z.id());
+    const literal = typeof pattern !== 'string' && pattern.kind === 'literal' ? pattern.value : undefined;
+    if (!source || this.quantifierDepth || (typeof pattern !== 'string' && typeof literal !== 'string')) return;
+    // The expression has one item for each character, and Z3 runs out of stack on a long one.
+    if (typeof literal === 'string' && literal.length > 200) return;
+    const regex = typeof pattern === 'string' ? pattern : `/${start}${literalPattern(String(literal))}${end}/`;
+    this.queries.push({ assume: casedTest(test, source, regex) });
+  }
+
   private arithmetic(
     sort: IntegerTerm['sort'],
     z: Arith,
@@ -1021,7 +1040,8 @@ class Execution {
       return { sort: 'number', z: value.length };
     };
     // Only the fields of a record can be written in another order than the parameters.
-    const args = fn.records ? this.inOrder(e.args, argument) : e.args.map(argument);
+    // After the parameters come the values that an object literal gives to fields that the callee does not read.
+    const args = fn.records ? this.inOrder(e.args, argument).slice(0, fn.params.length) : e.args.map(argument);
     // Arguments belong to the caller. Only calls in the callee consume
     // another level, even when the callee itself has no postconditions.
     this.callDepth++;
@@ -1385,9 +1405,12 @@ class Execution {
           // str.< over the BMP alphabet.
           switch (e.op) {
             case '===':
-              return bool(a.z.eq(b.z));
-            case '!==':
-              return bool(a.z.neq(b.z));
+            case '!==': {
+              const test = a.z.eq(b.z);
+              this.testCased(a.z, test, e.right, '^', '$');
+              this.testCased(b.z, test, e.left, '^', '$');
+              return bool(e.op === '===' ? test : test.not());
+            }
             case '<':
               return bool(a.z.lt(b.z));
             case '<=':
@@ -1741,12 +1764,48 @@ class Execution {
       case 'string': {
         // The frontend fixes each argument to a string or a safe integer.
         const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });
-        if (e.regex)
-          return { sort: 'boolean', z: this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex))) };
-        const result = stringOperation(this.ctx, e.method, args, (message, violation) =>
-          this.queries.push({ loc, message, formula: path.and(violation) }),
+        if (e.regex) {
+          const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex)));
+          this.testCased(args[0]!.z as Seq, test, e.regex);
+          return { sort: 'boolean', z: test };
+        }
+        // The body of a quantifier or a callback must stay free of assumptions.
+        const lemma = (fact: Bool) => {
+          if (!this.quantifierDepth) this.queries.push({ assume: fact });
+        };
+        const define = (fact: Bool) => {
+          if (this.quantifierDepth)
+            throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
+          lemma(fact);
+        };
+        const result = stringOperation(
+          this.ctx,
+          e.method,
+          args,
+          (message, violation) => this.queries.push({ loc, message, formula: path.and(violation) }),
+          define,
+          lemma,
         );
-        return result.sort === 'string' && e.method === 'replace' ? this.concat(result.z, path) : result;
+        if (e.method === 'toLowerCase' || e.method === 'toUpperCase') {
+          this.cased.set(result.z.id(), {
+            source: args[0]!.z as Seq,
+            to: e.method === 'toLowerCase' ? 'Lower' : 'Upper',
+          });
+          // The model leaves out the Unicode tables, so a counterexample can be impossible.
+          this.fresh++;
+        }
+        if (result.sort === 'boolean' && e.args.length === 2)
+          this.testCased(
+            args[0]!.z as Seq,
+            result.z,
+            e.args[1]!,
+            e.method === 'startsWith' ? '^' : '',
+            e.method === 'endsWith' ? '$' : '',
+          );
+        // The bound on a cased string makes the solver slow, so state it only where the length is read.
+        if (e.method === 'length' && this.cased.has(args[0]!.z.id())) this.concat(args[0]!.z as Seq, path);
+        const grows = /^(?:replace|pad)/.test(e.method);
+        return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
       case 'sequence': {
         const args = e.args.map((x) => evaluate(x).z);
@@ -2756,7 +2815,7 @@ async function solveAlone(
   const throws = mayThrow(functions);
   const dropped = new WeakSet<Expr>();
   const certify = !!tape || !!options.requireCertificates;
-  // Running out of memory leaves this function without an answer. Nothing from
+  // Running out of memory or stack space leaves this function without an answer. Nothing from
   // that context is used again, so the others are checked in a new one.
   let simplify: (() => Promise<Simpler>) | undefined;
   const execute = async (
@@ -2776,10 +2835,11 @@ async function solveAlone(
       simplify = answering.simplify;
       return { diagnostic, refuted: execution.refuted };
     } catch (error) {
-      if (!outOfMemory(error)) throw error;
+      const lacking = ranOut(error);
+      if (!lacking) throw error;
       await discardContext();
       const goal = answering?.current;
-      const message = inconclusive(goal) + '. The solver ran out of memory. A smaller function may help';
+      const message = inconclusive(goal) + `. The solver ran out of ${lacking}. A smaller function may help`;
       const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message, kind: 'other' as const };
       return { diagnostic, refuted: execution?.refuted };
     }
@@ -2791,7 +2851,7 @@ async function solveAlone(
     try {
       return { ...shown, ...(await simplify()) };
     } catch (error) {
-      if (!outOfMemory(error)) throw error;
+      if (!ranOut(error)) throw error;
       // The violation found first still stands.
       await discardContext();
       return diagnostic;

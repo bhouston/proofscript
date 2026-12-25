@@ -1,6 +1,6 @@
 import { dirname, join, relative } from 'node:path';
 import { sourceProgram } from './class-types.js';
-import { contractDocs, type ContractSource } from './contract-docs.js';
+import { contractDocs, Inexpressible, type ContractSource } from './contract-docs.js';
 import { isLemma, isNative, proofOnly } from './syntax.js';
 import ts from 'typescript';
 
@@ -52,10 +52,27 @@ function functionDoc(
   const added: string[] = [];
   for (const type of node.typeParameters ?? [])
     if (!tags.some((t) => ts.isJSDocTemplateTag(t))) added.push('@template ' + type.name.text);
-  for (const p of node.parameters) {
-    const name = p.name.getText();
+  const params = tags.filter(ts.isJSDocParameterTag);
+  const names = new Set(node.parameters.map((p) => p.name.getText()));
+  // TypeScript finds the tag of a destructured parameter by its position, so then all tags are written again in order.
+  const ordered = node.parameters.some((p) => !ts.isIdentifier(p.name));
+  if (ordered) for (const tag of params) edits.set(tag, { end: tag.end, text: '' });
+  for (const [i, p] of node.parameters.entries()) {
+    const named = ts.isIdentifier(p.name);
+    const at = params[i];
+    const tag = named
+      ? params.find((t) => t.name.getText() === p.name.getText())
+      : at && !names.has(at.name.getText())
+        ? at
+        : undefined;
+    let name = named ? p.name.getText() : (tag?.name.getText() ?? 'param' + i);
+    while (!named && !tag && names.has(name)) name += '_';
     const text = `@param {${docs.typeText(p.type!, safeInteger)}} ${p.questionToken ? `[${name}]` : name}`;
-    const tag = tags.find((t): t is ts.JSDocParameterTag => ts.isJSDocParameterTag(t) && t.name.getText() === name);
+    if (ordered) {
+      const about = ts.getTextOfJSDocComment(tag?.comment)?.trim();
+      added.push(...(about ? `${text} ${about}` : text).split(/\r?\n/));
+      continue;
+    }
     if (!tag) {
       added.push(text);
       continue;
@@ -67,11 +84,11 @@ function functionDoc(
   const returns = tags.find(ts.isJSDocReturnTag);
   if (returns) edits.set(returns, { end: returns.typeExpression?.end ?? returns.tagName.end, text: result });
   else added.push(result);
-  const ordered = new Map([...edits].toSorted(([a], [b]) => a.pos - b.pos));
+  const inOrder = new Map([...edits].toSorted(([a], [b]) => a.pos - b.pos));
   const clauses = docs.clauses(node, declarations);
   // A checked function is safe to call. Without a clause its declaration would not say so.
   if (declarations && !clauses.some((c) => !c.startsWith('@decreases'))) clauses.push('@requires true');
-  return comment([...own.flatMap((doc) => docLines(doc, ordered)), ...added, ...clauses]);
+  return comment([...own.flatMap((doc) => docLines(doc, inOrder)), ...added, ...clauses]);
 }
 
 /** Put JSDoc into the comment-free text of a compiled module. */
@@ -106,7 +123,13 @@ function document(
     const targets = fields(target);
     fields(node).forEach((field, k) => {
       const lines = comments(field).flatMap((doc) => docLines(doc, new Map()));
-      const type = docs.typeText(field.type!, false);
+      let type = '';
+      try {
+        type = docs.typeText(field.type!, false);
+      } catch (e) {
+        // A recursive type has no text, and no numeric name to keep.
+        if (!(e instanceof Inexpressible)) throw e;
+      }
       if (/^[\w |()]+$/.test(type) && /\b(?:int|float32|float64)\b/.test(type)) lines.push(`@type {${type}}`);
       add(targets[k]!, comment(lines));
     });

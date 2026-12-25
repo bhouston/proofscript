@@ -316,6 +316,10 @@ export function generate(seed: number): Program {
             () => '`' + pick(['', 'a']) + '${' + sub('str') + '}`',
             () => `${sub('str')}.slice(${pick([0, 1, -1])})`,
             () => `String(${sub('int')})`,
+            () => `${sub('str')}.${pick(['trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase'])}()`,
+            () => `${sub('str')}.replaceAll(${pick(["'a', ''", "'b', 'ab'", "'ab', 'b'"])})`,
+            () => `${sub('str')}.${pick(['padStart', 'padEnd'])}(${pick(["2, '0'", '3'])})`,
+            () => `${sub('str')}.split('a')[0]`,
           );
         return pick(options)();
       }
@@ -676,6 +680,11 @@ export function generate(seed: number): Program {
   const inputs: Input[] = [];
   const count = 1 + Math.floor(next() * 3);
   for (let i = 0; i < count; i++) {
+    if (chance(0.12)) {
+      const p = pattern();
+      if (p) inputs.push(p);
+      continue;
+    }
     const id = name();
     if (!id) continue;
     const kind = pick<Kind>([
@@ -690,6 +699,56 @@ export function generate(seed: number): Program {
     parameters.add(v);
     scopes[0]!.push(v);
     inputs.push(input(id, kind));
+  }
+  /** A destructured parameter, with renames and defaults. The caller may leave out a field that has a default. */
+  function pattern(): Input | undefined {
+    const parts: { bind: string; type: string; value: string; pin: string; range: string }[] = [];
+    for (const field of ['x', 'a', 'k'].slice(0, 1 + Math.floor(next() * 3))) {
+      const id = name();
+      if (!id) continue;
+      if (nullable && chance(0.5)) {
+        parts.push(missing(field, id));
+        continue;
+      }
+      const v: Variable = { name: id, kind: 'int', mutable: true };
+      parameters.add(v);
+      scopes[0]!.push(v);
+      const [given, initial] = [small(), chance(0.4) ? small() : undefined];
+      const omitted = initial !== undefined && chance(0.5);
+      parts.push({
+        bind: `${field === id ? id : `${field}: ${id}`}${initial === undefined ? '' : ` = ${initial}`}`,
+        type: `${typed && chance(0.3) ? 'readonly ' : ''}${field}${initial === undefined ? '' : '?'}: ${integer}`,
+        value: omitted ? '' : `${field}: ${given}, `,
+        pin: `${id} === ${omitted ? initial : given}`,
+        range: `-1000 <= ${id} && ${id} <= 1000`,
+      });
+    }
+    if (!parts.length) return undefined;
+    const all = (key: keyof (typeof parts)[0], by: string) => parts.map((x) => x[key]).join(by);
+    return {
+      name: `{ ${all('bind', ', ')} }`,
+      type: `{ ${all('type', typed ? '; ' : ', ')} }`,
+      value: `{ ${all('value', '')} }`,
+      pin: all('pin', ' && '),
+      range: all('range', ' && '),
+      pinned: chance(0.75),
+    };
+  }
+  /** A field of a pattern that can be absent or null. A default replaces undefined, but not null. */
+  function missing(field: string, id: string) {
+    const initial = chance(0.4) ? pick(['null', String(small())]) : undefined;
+    const given = pick(['', 'null', String(small()), ...(initial === undefined ? ['undefined'] : [])]);
+    // With a default, the type of the name has no undefined, so no statement assigns one.
+    const v: Variable = { name: id, kind: 'nil', mutable: initial === undefined };
+    parameters.add(v);
+    scopes[0]!.push(v);
+    return {
+      bind: `${field}: ${id}${initial === undefined ? '' : ` = ${initial}`}`,
+      type: `${field}?: ${integer} | null`,
+      value: given && `${field}: ${given}, `,
+      pin: `${id} === ${given || (initial ?? 'undefined')}`,
+      range: 'true',
+    };
   }
   function input(id: string, kind: Kind): Input {
     const pinned = chance(0.75);
@@ -751,7 +810,7 @@ export function generate(seed: number): Program {
   }
   inputs.sort((a, b) => Number(a.initial !== undefined) - Number(b.initial !== undefined));
   if (inputs.some((x) => x.type === 'Rec'))
-    prelude += `interface Rec { readonly x: ${integer}; readonly a: ${integer}${nullable ? `; readonly n?: ${integer} | null` : ''} }\n`;
+    prelude += `interface Rec { ${pick(['', 'readonly '])}x: ${integer}; ${pick(['', 'readonly '])}a: ${integer}${nullable ? `; ${pick(['', 'readonly '])}n?: ${integer} | null` : ''} }\n`;
   // Contract terms over the parameters only.
   const facts = Array.from({ length: Math.floor(next() * 3) }, () => {
     const [a, b] = [expr('bool'), expr('bool', 1)];
@@ -997,7 +1056,7 @@ export function declaration(
   if (decreases) tags.push('@decreases ' + decreases);
   if (extension === 'js') {
     tags.unshift(
-      ...params.map(([n, t, d]) => `@param {${t}} ${d === undefined ? n : `[${n}]`}`),
+      ...params.map(([n, t, d]) => `@param {${t}} ${d !== undefined ? `[${n}]` : n.startsWith('{') ? 'options' : n}`),
       `@returns {${result}}`,
     );
   }

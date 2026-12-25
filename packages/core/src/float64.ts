@@ -282,7 +282,8 @@ export function math(ctx: Context, method: string, args: FP[]): FP | undefined {
 export function displayFloat(ctx: Context, model: Model, x: FP): string {
   if (ctx.isTrue(model.eval(x.isNaN(), true))) return 'NaN';
   const bits = model.eval(x.toIEEEBV(), true);
-  if (!ctx.isBitVecVal(bits)) throw new Error('Expected a binary64 model value');
+  // The value can depend on a quantifier, such as whether an array includes it.
+  if (!ctx.isBitVecVal(bits)) return 'unknown';
   const bytes = new DataView(new ArrayBuffer(8));
   bytes.setBigUint64(0, bits.value());
   const value = bytes.getFloat64(0);
