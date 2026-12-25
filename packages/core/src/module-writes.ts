@@ -14,7 +14,10 @@ export type Stored = ts.Expression | 'unseen';
 export type ModuleWrites = {
   /** Functions, classes and other bindings assigned or declared again. */
   bindings: Set<string>;
-  /** Property names assigned, deleted or redefined. `*` is a key known only at run time. */
+  /**
+   * Property names assigned, deleted or redefined. `*` is a key known only at run time.
+   * `patchedBuiltins` is added if such a key may be on the prototype of a built-in.
+   */
   properties: Set<string>;
   /** The part of `properties` that may reach an instance of a class from another file. */
   foreign: Set<string>;
@@ -479,6 +482,17 @@ export function returnsOnly(node: ts.Node, test: (value: ts.Expression) => boole
   return !ts.forEachChild(node, (child) => !returnsOnly(child, test));
 }
 
+/** Not a name that source text can write, so it cannot be the name of a property. */
+export const patchedBuiltins = '* of a built-in';
+
+// The ways to the prototype of a built-in that `builtin` and `indirect` do not reject.
+// ponytail: `[][a][b] = f` with both keys known only at run time is not found. Rejecting it would reject every
+// write to a nested record.
+const reachesPrototype = (node: ts.Node) =>
+  (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+  (['__proto__', 'getPrototypeOf'].includes(node.text) ||
+    (node.text === 'constructor' && !/^new this\.constructor\b/.test(node.parent.parent.getText())));
+
 const cache = new WeakMap<ts.SourceFile, ModuleWrites>();
 const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
 
@@ -573,7 +587,9 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     if (ts.isIdentifier(name)) writes.bindings.add(name.text);
     else for (const item of name.elements) if (ts.isBindingElement(item)) variable(item.name);
   }
+  let prototypes = false;
   function visit(node: ts.Node): void {
+    prototypes ||= reachesPrototype(node);
     if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) throw new Error(shadowed);
     if (ts.isIdentifier(node) && indirect(node))
       throw new Error(`Using ${node.text} indirectly is unsupported in isolated mode. Call its members directly`);
@@ -622,6 +638,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   const call = ownFunction(file, false);
   if (call) throw new Error(ownCall(call.name));
   visit(file);
+  if (prototypes && writes.properties.has('*')) writes.properties.add(patchedBuiltins);
   cache.set(file, writes);
   return writes;
 }

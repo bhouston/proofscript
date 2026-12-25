@@ -8,7 +8,7 @@ import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { viewClause } from './lower-views.js';
 import { Methods, stable, hasContractTag } from './methods.js';
-import { bindingName, contractCalls, moduleWrites } from './module-writes.js';
+import { bindingName, contractCalls, moduleWrites, patchedBuiltins } from './module-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -140,7 +140,8 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
 
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
 // property of that name may have replaced it on a built-in prototype. A key
-// known only at run time is not counted: `counts[key] = 1` is ordinary code.
+// known only at run time counts only in a file that reaches the prototype of a
+// built-in: `counts[key] = 1` is ordinary code.
 // `own` has the members of imported namespaces, which no code can replace.
 export function standardCalls(
   node: ts.Node,
@@ -151,10 +152,15 @@ export function standardCalls(
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     !['Math', 'Number', 'Object'].includes(node.expression.expression.getText()) &&
-    written.has(node.expression.name.text) &&
+    (written.has(node.expression.name.text) || written.has(patchedBuiltins)) &&
     !own?.has(node.expression)
   )
     throw new Error('The method ' + node.expression.name.text + ' may be replaced in this file');
+  if (
+    written.has(patchedBuiltins) &&
+    (ts.isSpreadElement(node) || ts.isForOfStatement(node) || ts.isArrayBindingPattern(node))
+  )
+    throw new Error('The iterator of an array may be replaced in this file');
   ts.forEachChild(node, (child) => standardCalls(child, written, own));
 }
 
