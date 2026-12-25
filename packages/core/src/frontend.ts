@@ -38,7 +38,7 @@ import {
 import { text } from './lower-strings.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
 import { bindRecord, recordPath } from './lower-records.js';
-import { arrayValue, iterate, push, reduce } from './lower-arrays.js';
+import { arrayValue, iterate, push, reduce, search } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { condition, forLoop, forOf, loop, measure } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
@@ -264,9 +264,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const receiverSort = scope.get(bound);
     if (isCollection(receiverSort)) return collectionRead(lowering, node, scope, mode)!;
     if (isArray(receiverSort)) {
-      if (method === 'map' || method === 'filter')
+      if (method === 'map' || method === 'filter' || method === 'slice')
         fail(node, 'Bind a ' + method + ' result directly to a const or return it');
       if (method === 'reduce') return reduce(lowering, node, scope, mode, bound, receiverSort);
+      if (method === 'includes' || method === 'indexOf')
+        return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
       return { sort: (expr as { method: string }).method === 'findIndex' ? 'number' : 'boolean', expr };
     }
@@ -291,7 +293,8 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   const { fn } = lowering;
   if (fn.arrayResult) {
     const array = arrayValue(lowering, value, scope, executable, fn.arrayResult, true);
-    if (!array) fail(value, 'Expected an array binding, a dense literal, map or an array-returning call');
+    if (!array)
+      fail(value, 'Expected an array binding, a dense literal, map, filter, slice or an array-returning call');
     return { loc, kind: 'return', expr: array.expr };
   }
   if (fn.fields) {

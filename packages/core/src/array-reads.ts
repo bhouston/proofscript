@@ -4,14 +4,30 @@ import type { Param } from './ir.js';
 import type { CheckedFunction } from './module-scope.js';
 import { fail } from './unsupported.js';
 
+export const unsupportedMethod = (method: string) =>
+  `Unsupported array method ${method}. Expected every, some, findIndex, includes, indexOf, map, filter, slice or reduce`;
+
 /** The element type of a parameter written without `readonly`, such as number[]. */
 function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
   const type = param.type ?? ts.getJSDocType(param);
   return type && arrayElement(type, checker);
 }
 
-// Lowering models the first seven and explains how to replace the other two.
-const reads = new Set(['every', 'some', 'findIndex', 'map', 'filter', 'reduce', 'entries', 'find', 'reduceRight']);
+// Lowering models all but the last two and explains how to replace those.
+const reads = new Set([
+  'every',
+  'some',
+  'findIndex',
+  'map',
+  'filter',
+  'reduce',
+  'includes',
+  'indexOf',
+  'slice',
+  'entries',
+  'find',
+  'reduceRight',
+]);
 const writes = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
 
 // Whether an assignment, ++, -- or delete changes this expression.
@@ -66,14 +82,12 @@ export function checkArrayReads(
           const method = use.name.text;
           if (reads.has(method)) return;
           if (writes.has(method)) changed(use.parent);
-          fail(
-            use.parent,
-            `Unsupported array method ${method}. Expected every, some, findIndex, map, filter or reduce`,
-          );
+          fail(use.parent, unsupportedMethod(method));
         }
       }
       if (written(node)) changed(node);
       if (ts.isForOfStatement(use) && use.expression === node) return;
+      if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return;
       if (
         ts.isCallExpression(use) &&
         (ts.isIdentifier(use.expression) || functions.has(use.expression)) &&

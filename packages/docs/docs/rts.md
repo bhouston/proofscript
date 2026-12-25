@@ -147,7 +147,29 @@ Remove the second precondition and the addition can overflow for some element. T
 - Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some` and `findIndex` at the first match.
 - Bind a `map` result or an array-returning call directly to a `const`, or return it. Contracts and callers can use `result.length`, `result[i]`, quantifiers and callbacks on the result. A literal such as `[a, b]` is also an array value. The emitted JavaScript keeps the original call.
 - `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
-- `find` is rejected because its result can be `undefined`. Use `findIndex` and an indexed read. Other array methods, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
+- `find` is rejected because its result can be `undefined`. Use `findIndex` and an indexed read. Array methods that this guide does not list, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
+
+## Search, copy and join arrays
+
+`includes`, `indexOf`, `slice` and spread work on every array that callbacks work on. Nothing changes the original array.
+
+```ts
+export function replaceAt(xs: readonly int[], i: int, x: int): readonly int[]
+  requires 0 <= i && i < xs.length;
+  ensures result.length === xs.length && result[i] === x;
+  ensures forall(0, xs.length, j => j === i || result[j] === xs[j]);
+{
+  return [...xs.slice(0, i), x, ...xs.slice(i + 1)];
+}
+```
+
+Write `xs.slice(i)` and the checker reports that the result is one element too long.
+
+- `xs.includes(x)` is true if an element equals `x`, and `xs.indexOf(x)` returns the first index of one or `-1`. As in JavaScript, both treat `0` and `-0` as equal, `includes` finds `NaN` and `indexOf` never does. A second argument is rejected.
+- `xs.slice(start, end)` takes zero to two safe integers. A negative position counts from the end, and both positions clamp to the array, so `slice` never fails.
+- `[...xs, x]`, `[x, ...xs]` and `[...a, ...b]` copy each array in order. A spread can also be a `map`, `filter` or `slice` of a named array, an array-returning call or a local array that still changes. Every part needs the same element type, so an `int` array does not spread into a `number` array. Strings, `Map` and `Set` cannot be spread.
+- JavaScript throws a `RangeError` for an array of more than 2<sup>32</sup> - 1 elements, so a spread is checked only on paths where it succeeds.
+- Bind the result of `slice` or a spread directly to a `const`, or return it. A local array that changes later must start as a literal without spreads.
 
 ## Fold an array with reduce
 
