@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
 import { isPattern, memberKey, moduleWrites, reflected, storing } from './module-writes.js';
-import { bindingOf, namesOf } from './scopes.js';
+import { bindingsOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
 
 export function unwrapped(givenNode: ts.Expression) {
@@ -147,7 +147,7 @@ export function reassigned(name: ts.Identifier): ts.Expression[] | undefined {
       ts.isBinaryExpression(parent) &&
       storing.has(parent.operatorToken.getText()) &&
       ts.isIdentifier(parent.left) &&
-      bindingOf(parent.left) === name
+      bindingsOf(parent.left).includes(name)
         ? parent.right
         : [],
     );

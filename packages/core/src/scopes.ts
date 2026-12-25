@@ -52,7 +52,8 @@ export function bindingOf(use: ts.Identifier): ts.Identifier | undefined {
   return here.length === 1 ? here[0] : undefined;
 }
 
-function bindingsOf(use: ts.Identifier): ts.Identifier[] {
+/** The declarations that a use of a name may refer to: several if one scope declares it again. */
+export function bindingsOf(use: ts.Identifier): ts.Identifier[] {
   const declared = namesOf(use.getSourceFile()).get(use.text)!.filter(bindingName);
   for (let node: ts.Node = use; node; node = node.parent) {
     const here = declared.filter((name) => scopeOf(name) === node);
