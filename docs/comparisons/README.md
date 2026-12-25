@@ -38,7 +38,6 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Lemmas outside `.rts` files              | LemmaScript, esverify                                                | [#504](https://github.com/bhouston/rattlescript/issues/504)                                                              |
 | Runtime checks outside `.rts` files      | LemmaScript, formver-ts                                              | [#500](https://github.com/bhouston/rattlescript/issues/500)                                                              |
 | Proofs checked by a small kernel         | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503)                                                              |
-| Editor integration                       | Theorem, esverify, RefScript                                         | [#498](https://github.com/bhouston/rattlescript/issues/498)                                                              |
 
 The home page also links [#519](https://github.com/bhouston/rattlescript/issues/519), for `reduce` invariants in comments, and [#520](https://github.com/bhouston/rattlescript/issues/520), for `throw` in methods and `try`/`catch`.
 
