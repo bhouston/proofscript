@@ -3,6 +3,7 @@ import {
   isArray,
   mapChildren,
   sourceNames,
+  statements,
   type Expr,
   type Fn,
   type Param,
@@ -148,62 +149,52 @@ export function guess(
   const words = new Set<string>();
   const masks = new Map<string, Set<number>>();
   const bounded: { name: string; lower?: number; upper?: number }[] = [];
-  const visit = (items: Stmt[]) => {
-    for (const item of items) {
-      if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
+  for (const item of statements(body)) {
+    if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
+    if (
+      item.kind === 'assign' &&
+      item.expr.kind === 'binary' &&
+      item.expr.op === '>>>' &&
+      item.expr.right.kind === 'literal' &&
+      item.expr.right.value === 0
+    )
+      unsigned.add(item.name);
+    if (item.kind === 'assign' && scope.get(item.name) === 'number' && isWord(item.expr)) words.add(item.name);
+    if (
+      item.kind === 'assign' &&
+      scope.get(item.name) === 'number' &&
+      item.expr.kind === 'binary' &&
+      item.expr.op === '&' &&
+      item.expr.right.kind === 'literal' &&
+      typeof item.expr.right.value === 'number'
+    ) {
+      const found = masks.get(item.name) ?? new Set<number>();
+      found.add(item.expr.right.value);
+      masks.set(item.name, found);
+    }
+    if (item.kind === 'assign' && scope.get(item.name) === 'number') {
+      const value = item.expr;
       if (
-        item.kind === 'assign' &&
-        item.expr.kind === 'binary' &&
-        item.expr.op === '>>>' &&
-        item.expr.right.kind === 'literal' &&
-        item.expr.right.value === 0
-      )
-        unsigned.add(item.name);
-      if (item.kind === 'assign' && scope.get(item.name) === 'number' && isWord(item.expr)) words.add(item.name);
-      if (
-        item.kind === 'assign' &&
-        scope.get(item.name) === 'number' &&
-        item.expr.kind === 'binary' &&
-        item.expr.op === '&' &&
-        item.expr.right.kind === 'literal' &&
-        typeof item.expr.right.value === 'number'
+        value.kind === 'binary' &&
+        value.op === '%' &&
+        value.right.kind === 'literal' &&
+        typeof value.right.value === 'number' &&
+        Number.isSafeInteger(value.right.value) &&
+        value.right.value > 0
       ) {
-        const found = masks.get(item.name) ?? new Set<number>();
-        found.add(item.expr.right.value);
-        masks.set(item.name, found);
+        bounded.push({ name: item.name, lower: 1 - value.right.value, upper: value.right.value - 1 });
       }
-      if (item.kind === 'assign' && scope.get(item.name) === 'number') {
-        const value = item.expr;
-        if (
-          value.kind === 'binary' &&
-          value.op === '%' &&
-          value.right.kind === 'literal' &&
-          typeof value.right.value === 'number' &&
-          Number.isSafeInteger(value.right.value) &&
-          value.right.value > 0
-        ) {
-          bounded.push({ name: item.name, lower: 1 - value.right.value, upper: value.right.value - 1 });
+      if (value.kind === 'math' && (value.method === 'min' || value.method === 'max')) {
+        for (const arg of value.args) {
+          const literal = arg.kind === 'unary' && arg.op === '-' ? arg.operand : arg;
+          if (literal.kind !== 'literal' || typeof literal.value !== 'number' || !Number.isSafeInteger(literal.value))
+            continue;
+          const bound = literal === arg ? literal.value : -literal.value;
+          bounded.push(value.method === 'min' ? { name: item.name, upper: bound } : { name: item.name, lower: bound });
         }
-        if (value.kind === 'math' && (value.method === 'min' || value.method === 'max')) {
-          for (const arg of value.args) {
-            const literal = arg.kind === 'unary' && arg.op === '-' ? arg.operand : arg;
-            if (literal.kind !== 'literal' || typeof literal.value !== 'number' || !Number.isSafeInteger(literal.value))
-              continue;
-            const bound = literal === arg ? literal.value : -literal.value;
-            bounded.push(
-              value.method === 'min' ? { name: item.name, upper: bound } : { name: item.name, lower: bound },
-            );
-          }
-        }
-      }
-      if (item.kind === 'while') visit(item.body);
-      if (item.kind === 'if') {
-        visit(item.yes);
-        visit(item.else);
       }
     }
-  };
-  visit(body);
+  }
   const out: Expr[] = [];
   const seen = new Set<string>();
   const add = (e: Expr) => {

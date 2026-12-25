@@ -63,6 +63,7 @@ import {
   children,
   declaredName,
   elementSort,
+  expressions,
   failed,
   fieldsRead,
   isArray,
@@ -72,6 +73,7 @@ import {
   nullable,
   sortParts,
   sourceNames,
+  statements,
 } from './ir.js';
 import type {
   Expr,
@@ -319,14 +321,18 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
 
 // A field map has the key '.' + its name, which no binding has.
 type Env = Map<string, AnyTerm | Cells | Coll | FieldMap>;
-type Exit = {
+/** A path that leaves a list of statements before its end, with the locals and fields as they are there. */
+interface Leave {
   path: Bool;
+  env: Env;
+  loc: Location;
+  apart?: readonly string[];
+}
+interface Exit extends Leave {
   result: AnyTerm;
   fields?: Term[];
   array?: ArrayValue;
-  state?: Env;
-  apart?: readonly string[];
-};
+}
 
 class Unsupported extends Error {
   constructor(
@@ -363,7 +369,35 @@ function apart(term: Term): Apart {
   return (term.sort === 'boolean' && term.apart) || {};
 }
 
-type Jumps = Record<'break' | 'continue', { path: Bool; env: Env; loc: Location; apart?: readonly string[] }[]>;
+type Jumps = Record<'break' | 'continue', Leave[]>;
+
+/** Where a throw goes. */
+interface Handler {
+  /** The paths that throw. No two of them can be taken at once. */
+  thrown: Leave[];
+  /**
+   * Whether a `catch` or `finally` of the checked code runs. It also runs if the stack or a size limit ends a call, so
+   * each call can throw there.
+   */
+  guarded: boolean;
+}
+
+/** The binary operators that only compare or choose. */
+const comparisons = new Set(['===', '!==', '==', '!=', '<', '<=', '>', '>=', '&&', '||', '??', 'is']);
+/** What cannot throw if its checks hold and nothing inside it throws. A sum of strings or bigints can be too large. */
+const quiet = new Set<Expr['kind']>([
+  'literal',
+  'convert',
+  'var',
+  'conditional',
+  'binding',
+  'length',
+  'index',
+  'size',
+  'field',
+  'null',
+  'store',
+]);
 
 /**
  * The test with each condition of the path replaced by its value. The result of a return is then the same term
@@ -485,6 +519,17 @@ class Execution {
   private readonly folds = new Map<string, { name: string; known?: Bool }>();
   // Break and continue states of each enclosing loop, innermost last.
   private jumps: Jumps[] = [];
+  /** Absent where a throw only ends the path, because no code that is checked can see the state there. */
+  private handler?: Handler;
+  /** The statement that runs now. */
+  private step: {
+    /** The expression that it evaluates last. */
+    last?: Expr;
+    /** Whether {@link begin} has recorded that it can throw, with the fields as they were. */
+    risky?: boolean;
+    /** Where the last expression returned, if it is a call of a method that can throw. */
+    returned?: Bool;
+  } = {};
   private measures = new Map<Fn[], Arith>();
   private remaining = 10_000;
   private guessed = { quantifiers: 0, nodes: 0 };
@@ -502,7 +547,9 @@ class Execution {
   /** What the methods that run now preserve. */
   private preserved: { object: ObjectTerm; field: string; path: string }[] = [];
   /** The objects whose constructor runs now. Their invariants need not hold yet. */
-  private readonly unfinished: Term[] = [];
+  private readonly unfinished: ObjectTerm[] = [];
+  /** Where a field got one of these objects. */
+  private readonly leaks: { path: Bool; loc: Location }[] = [];
 
   constructor(
     private ctx: Context,
@@ -565,7 +612,7 @@ class Execution {
   }
 
   /** Oblige the fields in `env` to satisfy the invariants of an object, and return where they do. */
-  private maintain(live: Live, env: Env, path: Bool, loc: Location, at: 'call' | 'created' | 'exit') {
+  private maintain(live: Live, env: Env, path: Bool, loc: Location, at: 'call' | 'created' | 'exit' | 'throw') {
     const { object, type, nullable } = live;
     if (this.unfinished.some(({ z }) => object.z.eqIdentity(z))) return path;
     const fields = new Map(this.heap!.fields.map(({ name }) => [name, env.get('.' + name) as FieldMap]));
@@ -585,7 +632,9 @@ class Execution {
         message:
           at === 'created'
             ? `The constructor of ${type} does not establish the class invariant`
-            : `Precondition failed calling ${type} invariant at ${at}`,
+            : at === 'throw'
+              ? `The class invariant of ${type} can be broken where this throws`
+              : `Precondition failed calling ${type} invariant at ${at}`,
         formula: before.and(test.not()),
       });
       path = path.and(this.ctx.Or(there.not(), test));
@@ -622,11 +671,7 @@ class Execution {
 
   /** The statements that a body can run, also in the functions that it calls. */
   private *running(body: Stmt[], seen = new Set<string>()): Generator<Stmt> {
-    for (const stmt of body) {
-      yield stmt;
-      if (stmt.kind === 'while') yield* this.running(stmt.body, seen);
-      if (stmt.kind === 'if') yield* this.running([...stmt.yes, ...stmt.else], seen);
-    }
+    yield* statements(body);
     for (const name of dependencies({ requires: [], ensures: [], body }).keys()) {
       if (seen.has(name)) continue;
       seen.add(name);
@@ -1084,7 +1129,7 @@ class Execution {
         return { result: this.anyExpr(statement.expr, scope, path) };
       }
       if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
-      const { result, output, array } = this.invoke(fn, args, path, loc, env);
+      const { result, output, array } = this.run(fn, args, path, e, env);
       if (fn.fields) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
         fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
@@ -1094,6 +1139,166 @@ class Execution {
       this.callDepth--;
       this.arrays = caller;
     }
+  }
+
+  /** Call a function, and record where it throws in the state of the caller. */
+  private run(fn: Fn, args: (AnyTerm | Coll)[], path: Bool, call: Expr, env: Env) {
+    const { handler, step } = this;
+    const fields = () => (this.heap?.fields ?? []).map(({ name }) => env.get('.' + name));
+    const before = fields();
+    const count = handler?.thrown.length;
+    // A function without objects leaves the state of its caller alone, and `begin` has recorded that it can throw.
+    if (!fn.expanded) this.handler = undefined;
+    const outcome = this.invoke(fn, args, path, call.loc, env);
+    this.handler = handler;
+    this.step = step;
+    if (!handler || !fn.expanded) return outcome;
+    const thrown = handler.thrown.slice(count);
+    for (const leave of thrown) {
+      const own = leave.env;
+      leave.env = new Map(env);
+      for (const { name } of this.heap?.fields ?? []) leave.env.set('.' + name, own.get('.' + name)!);
+    }
+    if (step.last === call) {
+      if (thrown.length) step.returned = outcome.path;
+    } else if (thrown.length || (step.risky && fields().some((map, i) => map !== before[i])))
+      // The rest of the statement would need the state between its calls.
+      throw new Unsupported(
+        call.loc,
+        `This statement does more after the call of ${declaredName(fn.name)}, and ${thrown.length ? 'the call' : 'the rest'} can throw. Store the result in a const first`,
+      );
+    return outcome;
+  }
+
+  /** Whether an expression can throw although its checks hold. Methods record their own throws. */
+  private risky(e: Expr, env: Env): boolean {
+    const throws = e.kind === 'call' && this.throws.has(e.name);
+    if (throws && !this.functions.find((fn) => fn.name === e.name)?.expanded) return true;
+    if (this.handler?.guarded) {
+      const arithmetic = e.kind === 'binary' ? !comparisons.has(e.op) : e.kind === 'unary' && e.op !== '!';
+      const small = arithmetic
+        ? this.isNumber(e, env)
+        : quiet.has(e.kind) ||
+          e.kind === 'binary' ||
+          e.kind === 'unary' ||
+          (e.kind === 'string' && e.method === 'length');
+      if (!small) return true;
+    }
+    return children(e).some((child) => this.risky(child, env));
+  }
+
+  /** Whether an expression certainly is a number, and so not a string or a bigint. */
+  private isNumber(e: Expr, env: Env): boolean {
+    const number = (sort?: string) => sort === 'number' || sort === 'float64' || sort === 'float32';
+    switch (e.kind) {
+      case 'literal':
+        return typeof e.value === 'number';
+      case 'var':
+        return number(env.get(e.name)?.sort);
+      case 'convert':
+        return number(e.target);
+      case 'index':
+        return number(this.array(e.name, env)?.sort);
+      case 'field':
+        return number(this.heap?.fields.find(({ name }) => name === e.field)?.sort);
+      case 'length':
+      case 'size':
+      case 'math':
+        return true;
+      case 'conditional':
+        return this.isNumber(e.yes, env) && this.isNumber(e.else, env);
+      case 'binary':
+      case 'unary':
+        return children(e).every((child) => this.isNumber(child, env));
+      default:
+        return false;
+    }
+  }
+
+  private raise(env: Env, path: Bool, loc: Location) {
+    this.handler?.thrown.push({ path, env: new Map(env), loc, apart: this.heap?.known });
+  }
+
+  /**
+   * Start a statement, and return the path on which its expressions do not throw. Where one of them throws, the state
+   * is the one before the statement. Nothing says for which inputs that is.
+   */
+  private begin(stmt: Stmt, env: Env, path: Bool): Bool {
+    const last =
+      stmt.kind === 'if'
+        ? stmt.test
+        : stmt.kind === 'write'
+          ? stmt.value
+          : 'expr' in stmt && !('fields' in stmt && stmt.fields) && stmt.expr;
+    this.step = last ? { last } : {};
+    // A build erases lemmas.
+    const fails =
+      (stmt.calls && this.handler?.guarded) ||
+      (stmt.kind !== 'lemma' && expressions(stmt).some((e) => this.risky(e, env)));
+    if (!this.handler || !fails) return path;
+    this.step.risky = true;
+    const completes = this.ctx.Bool.const('completes' + this.fresh++);
+    this.raise(env, path.and(completes.not()), stmt.loc);
+    return path.and(completes);
+  }
+
+  /** Give `env` the values that these paths leave, of which at most one is taken. Returns where one is. */
+  private meet(env: Env, [first, ...rest]: Leave[]): Bool {
+    for (const name of env.keys()) {
+      let value = first!.env.get(name)!;
+      for (const { path, env: other, apart: yes, loc } of rest) {
+        const taken = other.get(name)!;
+        if (taken === value) continue;
+        value =
+          taken.sort === 'field' && value.sort === 'field'
+            ? this.heap!.merge(path, taken, value, { yes })
+            : select(this.ctx, path, taken as AnyTerm, value as AnyTerm, loc);
+      }
+      env.set(name, value);
+    }
+    return rest.reduce((path, other) => path.or(other.path), first!.path);
+  }
+
+  /** Run `try`. Each way out of it has its own path, and `finally` runs once for all of them. */
+  private attempt(stmt: Extract<Stmt, { kind: 'try' }>, env: Env, path: Bool, exits: Exit[]): Bool {
+    const { handler: outer } = this;
+    const { loc, finally: last } = stmt;
+    const jumps = this.jumps.at(-1);
+    const own: Jumps = { break: [], continue: [] };
+    const returns: Exit[] = last ? [] : exits;
+    if (last && jumps) this.jumps.splice(-1, 1, own);
+    let escaped: Leave[] = [];
+    this.handler = { thrown: escaped, guarded: true };
+    let end = this.block(stmt.body, env, path, returns);
+    if (stmt.catch) {
+      const caught = escaped;
+      escaped = [];
+      this.handler = last ? { thrown: escaped, guarded: true } : outer;
+      if (caught.length) {
+        const scope = new Map(env);
+        const from = this.meet(scope, caught);
+        const handled = this.block(stmt.catch, scope, from, returns);
+        end = this.meet(env, [
+          { path: end, env, loc },
+          { path: handled, env: scope, loc },
+        ]);
+      }
+    }
+    this.handler = outer;
+    if (!last) return end;
+    if (jumps) this.jumps.splice(-1, 1, jumps);
+    const all = this.meet(env, [{ path: end, env, loc }, ...returns, ...escaped, ...own.break, ...own.continue]);
+    // It overrides the way out of the block, unless it reaches its end.
+    const done = this.block(last, env, all, exits);
+    const after = <T extends Leave>(leave: T): T => ({
+      ...leave,
+      path: leave.path.and(done),
+      env: new Map([...leave.env, ...env]),
+    });
+    exits.push(...returns.map(after));
+    outer?.thrown.push(...escaped.map(after));
+    for (const kind of ['break', 'continue'] as const) jumps?.[kind].push(...own[kind].map(after));
+    return end.and(done);
   }
 
   /**
@@ -2033,17 +2238,7 @@ class Execution {
     // Forget exactly the outer locals that could change during any iteration.
     // Preserve the entry path, which constrains inputs and unchanged locals.
     const modified = new Set<string>();
-    const visit = (items: Stmt[]) => {
-      for (const item of items) {
-        if (item.kind === 'assign') modified.add(item.name);
-        if (item.kind === 'while') visit(item.body);
-        if (item.kind === 'if') {
-          visit(item.yes);
-          visit(item.else);
-        }
-      }
-    };
-    visit(body);
+    for (const item of statements(body)) if (item.kind === 'assign') modified.add(item.name);
     // What an iteration starts with, for counterexamples.
     const start: [string, AnyTerm][] = [];
     // A write can reach any object, so a written field is forgotten in all of them. The other fields keep their values.
@@ -2095,6 +2290,7 @@ class Execution {
     }
     for (const inv of candidates)
       guessing(inv, () => (path = path.and(predicate(this.expr(inv, env, this.ctx.Bool.val(false)), inv.loc))));
+    path = this.begin(stmt, env, path);
     const condition = predicate(this.expr(test, env, path), test.loc);
     const running = path.and(condition);
     const before = this.expr(decreases, env, running);
@@ -2136,22 +2332,13 @@ class Execution {
       for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...finish];
     };
     back(next, end);
-    for (const jump of jumps.continue) back(jump.env, jump.path, jump.loc);
+    // The update runs outside each `try` that the `continue` leaves, and after its `finally`.
+    for (const { env: state, path: from, loc } of jumps.continue)
+      back(state, this.block(stmt.update, state, from, exits), loc);
     // Inner loops label their own queries first.
     for (const q of this.queries.slice(first)) if (!('assume' in q)) q.state ??= start;
     // A break leaves with its own state. It assumes neither the invariant nor the negated test.
-    let exit = path.and(condition.not());
-    for (const jump of jumps.break) {
-      for (const [name, value] of env) {
-        const taken = jump.env.get(name)!;
-        if (taken === value) continue;
-        if (taken.sort === 'field' && value.sort === 'field')
-          env.set(name, this.heap!.merge(jump.path, taken, value, { yes: jump.apart }));
-        else env.set(name, select(this.ctx, jump.path, taken as AnyTerm, value as AnyTerm, jump.loc));
-      }
-      exit = exit.or(jump.path);
-    }
-    return exit;
+    return this.meet(env, [{ path: path.and(condition.not()), env, loc: stmt.loc }, ...jumps.break]);
   }
 
   /** Merge what the two arms of a branch or of an expression left. An operand can call a method that writes fields. */
@@ -2172,8 +2359,18 @@ class Execution {
   private block(body: Stmt[], parent: Env, path: Bool, exits: Exit[]): Bool {
     const env = new Map(parent);
     for (const stmt of body) {
+      if (stmt.kind === 'while') {
+        path = this.loop(stmt, env, path, exits);
+        continue;
+      }
+      if (stmt.kind === 'try') {
+        path = this.attempt(stmt, env, path, exits);
+        continue;
+      }
+      path = this.begin(stmt, env, path);
       if (stmt.kind === 'if') {
         const value = this.expr(stmt.test, env, path);
+        path = this.step.returned ?? path;
         const test = predicate(value, stmt.loc);
         const sides = apart(value);
         const left = new Map(env),
@@ -2189,11 +2386,15 @@ class Execution {
         const key = '.' + stmt.field;
         const field = this.heap!.fields.find(({ name }) => name === stmt.field)!;
         const value = stmt.value ? this.expr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
+        path = this.step.returned ?? path;
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
         this.refuse(this.heap!.isGlobal(object, true), 'Cannot mutate a @fixed object', stmt.loc, path);
-        if (value.sort === 'object')
+        if (value.sort === 'object') {
           this.refuse(this.heap!.isGlobal(value), 'Cannot store a scratch object in a field', stmt.value!.loc, path);
+          const leaks = this.heap!.among(value, this.unfinished);
+          if (leaks) this.leaks.push({ path: path.and(leaks), loc: stmt.loc });
+        }
         for (const { object: kept, field: name, path: at } of this.preserved)
           if (name === stmt.field)
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
@@ -2203,10 +2404,6 @@ class Execution {
         if (value.sort === 'object' && !field.nullable)
           this.notNull(value, 'The value can be null', stmt.value!.loc, path);
         env.set(key, this.heap!.write(map, object, value));
-        continue;
-      }
-      if (stmt.kind === 'while') {
-        path = this.loop(stmt, env, path, exits);
         continue;
       }
       if (stmt.kind === 'external') {
@@ -2219,10 +2416,12 @@ class Execution {
       }
       if (stmt.kind === 'throw') {
         for (const value of stmt.values) this.anyExpr(value, env, path);
+        this.raise(env, path, stmt.loc);
         return this.ctx.Bool.val(false);
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
         const array = this.arrayValue(stmt.expr, env, path);
+        path = this.step.returned ?? path;
         if (stmt.kind === 'const') {
           this.arrays.set(stmt.name, array);
           continue;
@@ -2231,7 +2430,9 @@ class Execution {
           path,
           result: { sort: 'number', z: array.length },
           array,
-          ...(this.heap && { state: env, apart: this.heap.known }),
+          env,
+          loc: stmt.loc,
+          apart: this.heap?.known,
         });
         return this.ctx.Bool.val(false);
       }
@@ -2245,13 +2446,16 @@ class Execution {
       }
       const known = this.equalities.length;
       const value = this.anyExpr(stmt.expr, env, path);
+      path = this.step.returned ?? path;
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
         exits.push({
           path,
           result: value,
           fields: stmt.fields && this.inOrder(stmt.fields, (x) => this.expr(x, env, path)),
-          ...(this.heap && { state: env, apart: this.heap.known }),
+          env,
+          loc: stmt.loc,
+          apart: this.heap?.known,
         });
         return this.ctx.Bool.val(false);
       }
@@ -2380,7 +2584,7 @@ class Execution {
     path: Bool,
     call?: Location,
     caller?: Env,
-  ): { result: AnyTerm; output: Term[]; array?: ArrayValue } {
+  ): { result: AnyTerm; output: Term[]; array?: ArrayValue; path: Bool } {
     const output: Term[] = [];
     let array: ArrayValue | undefined;
     const loc = call ?? fn.loc;
@@ -2501,15 +2705,29 @@ class Execution {
         });
       for (const test of facts)
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(test) });
-      return { result, output, array };
+      return { result, output, array, path };
     }
     const exits: Exit[] = [];
+    // The fields that a throw leaves matter to the callers of the method.
+    if (!call && this.heap) this.handler = { thrown: [], guarded: false };
+    const { handler } = this;
+    const [thrownBefore, leaksBefore] = [handler?.thrown.length, this.leaks.length];
     const outer = this.preserved;
     const kept = fn.preserves?.map((slot) => ({ ...slot, object: this.object(slot.object, env, path) }));
     if (kept) this.preserved = [...outer, ...kept];
     const fallthrough = this.block(fn.body, new Map(env), path, exits);
     this.preserved = outer;
     const throws = this.throws.has(fn.name);
+    const thrown = handler?.thrown.slice(thrownBefore) ?? [];
+    // Nothing would check its invariants, or that it has its fields.
+    if (made && thrown.length)
+      for (const leak of this.leaks.slice(leaksBefore))
+        this.refuse(
+          this.ctx.Or(...thrown.map((leave) => leave.path)),
+          'The constructor can throw after this gives another object a reference to the new one',
+          leak.loc,
+          leak.path,
+        );
     if (!exits.length)
       throw new Unsupported(loc, throws ? 'Every path throws, so there is no result to check' : 'Missing return');
     this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
@@ -2539,7 +2757,7 @@ class Execution {
     // A caller goes on with the fields that the taken return left.
     if (caller)
       for (const { name } of this.heap?.fields ?? []) {
-        const [first, ...rest] = exits.map((exit) => [exit, exit.state!.get('.' + name) as FieldMap] as const);
+        const [first, ...rest] = exits.map((exit) => [exit, exit.env.get('.' + name) as FieldMap] as const);
         let map = first![1];
         for (const [{ path: taken, apart: yes }, other] of rest)
           if (other !== map) map = this.heap!.merge(taken, other, map, { yes });
@@ -2568,12 +2786,12 @@ class Execution {
       // on another path. Calls still receive the merged result above.
       // The same holds for the fields that each return path leaves.
       const cases: Exit[] =
-        result.sort === 'float64' || result.sort === 'nullable' || this.heap ? exits : [{ path, result }];
+        result.sort === 'float64' || result.sort === 'nullable' || this.heap ? exits : [{ ...exits[0]!, path, result }];
       for (const exit of cases) {
         const scope = new Map(common);
         // The fields that this return leaves, and the snapshots at the start of the body.
         // An array parameter is not in the scope, but its name is taken too.
-        for (const [name, value] of exit.state ?? [])
+        for (const [name, value] of this.heap ? exit.env : [])
           if (name.startsWith('.') || !(scope.has(name) || fn.params.some((p) => p.name === name)))
             scope.set(name, value);
         scope.set(post.result, exit.result);
@@ -2588,7 +2806,7 @@ class Execution {
             (post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition),
           formula: exit.path.and((this.heap ? given(exit.path, test) : test).not()),
           clause: { test, equalities: this.equalities.slice(known) },
-          result: fn.fields ? undefined : exit.result,
+          result: fn.fields || fn.void ? undefined : exit.result,
           fields: fn.fields && output,
         });
       }
@@ -2599,16 +2817,18 @@ class Execution {
           this.refuse(this.heap!.isGlobal(exit.result), 'Cannot return a scratch object', loc, exit.path);
       // An invariant can lead to more objects.
       for (const object of this.live)
-        for (const exit of exits)
-          this.within(exit.apart, () =>
+        for (const leave of [...exits, ...thrown]) {
+          const throwing = thrown.includes(leave);
+          this.within(leave.apart, () =>
             this.maintain(
               object,
-              exit.state!,
-              object.path ? exit.path.and(object.path) : exit.path,
-              fn.ensures.at(-1)?.expr.loc ?? loc,
-              'exit',
+              leave.env,
+              object.path ? leave.path.and(object.path) : leave.path,
+              throwing ? leave.loc : (fn.ensures.at(-1)?.expr.loc ?? loc),
+              throwing ? 'throw' : 'exit',
             ),
           );
+        }
       // The invariants of an object that the body reaches are preconditions too.
       if (this.live.length > assumed) satisfiable();
     }
@@ -2632,11 +2852,12 @@ class Execution {
     // Restrict their use to actual return paths, only if this call ran. Without
     // such symbols this says nothing new, and Z3 would bit-blast all of it.
     // A throw also ends the path of the caller, so what follows the call runs only on a return path.
-    if (call && (throws || this.fresh > fresh)) this.queries.push({ assume: entry.implies(path) });
+    // A handler sees the other paths too, so the statement of the call goes on with the path instead.
+    if (call && !thrown.length && (throws || this.fresh > fresh)) this.queries.push({ assume: entry.implies(path) });
     // The paths of a caller repeat the comparisons of this body.
     if (call && this.heap) this.hasExpensiveMath = true;
     this.measures.delete(group);
-    return { result, output, array };
+    return { result, output, array, path };
   }
 
   // A literal mask or shift alone is integer arithmetic.
@@ -2741,15 +2962,7 @@ class Execution {
 const maxRounds = 8;
 
 function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
-  for (const s of body) {
-    if (s.kind === 'while') {
-      visit(s);
-      forEachLoop(s.body, visit);
-    } else if (s.kind === 'if') {
-      forEachLoop(s.yes, visit);
-      forEachLoop(s.else, visit);
-    }
-  }
+  for (const s of statements(body)) if (s.kind === 'while') visit(s);
 }
 
 // Specification functions can be referenced from any contract.
@@ -2766,54 +2979,35 @@ export function dependencies(
     }
     for (const child of children(e)) expr(child);
   }
-  function stmt(s: Stmt) {
-    if (s.kind === 'while') {
-      expr(s.test);
-      s.invariants.forEach(expr);
-      expr(s.decreases);
-      s.body.forEach(stmt);
-    } else if (s.kind === 'if') {
-      expr(s.test);
-      s.yes.forEach(stmt);
-      s.else.forEach(stmt);
-    } else if (s.kind === 'write') {
-      expr(s.object);
-      if (s.index) expr(s.index);
-      if (s.value) expr(s.value);
-    } else if (s.kind === 'throw') s.values.forEach(expr);
-    else if (s.kind === 'external') expr(s);
-    else if (s.kind !== 'break' && s.kind !== 'continue') {
-      expr(s.expr);
-      if (s.kind === 'return') s.fields?.forEach(expr);
-    }
-  }
   fn.requires.forEach(expr);
   fn.invariants?.forEach((invariant) => expr(invariant.expr));
   fn.ensures.forEach((post) => expr(post.expr));
   if (fn.decreases) expr(fn.decreases);
-  fn.body.forEach(stmt);
+  for (const s of statements(fn.body)) expressions(s).forEach(expr);
   return calls;
 }
 
-function* statements(body: Stmt[]): Generator<Stmt> {
-  for (const s of body) {
-    yield s;
-    if (s.kind === 'while') yield* statements(s.body);
-    if (s.kind === 'if') yield* statements([...s.yes, ...s.else]);
-  }
-}
 const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], body });
 
+/** The statements that no `catch` guards, and what those inside them evaluate. */
+function escaping(body: Stmt[]): Stmt[] {
+  return body.flatMap((s): Stmt[] => {
+    if (s.kind === 'try') return escaping([...(s.catch ?? s.body), ...(s.finally ?? [])]);
+    if (s.kind === 'while') return [{ ...s, body: escaping(s.body) }];
+    return s.kind === 'if' ? [{ ...s, yes: escaping(s.yes), else: escaping(s.else) }] : [s];
+  });
+}
+
 /**
- * The functions with a throw statement, or with a call of such a function. A package function is one of
- * them, because its contract does not say that it returns.
+ * The functions with a throw statement, or with a call of such a function, where no `catch` guards it. A package
+ * function is one of them, because its contract does not say that it returns.
  */
 export function mayThrow(functions: Fn[]): Set<string> {
   const throws = new Set<string>();
   for (const { name, body, trusted } of functions)
-    if (trusted || [...statements(body)].some((s) => s.kind === 'throw')) throws.add(name);
+    if (trusted || [...statements(escaping(body))].some((s) => s.kind === 'throw')) throws.add(name);
   if (!throws.size) return throws;
-  const calls = functions.map(({ name, body }) => [name, [...calledIn(body).keys()]] as const);
+  const calls = functions.map(({ name, body }) => [name, [...calledIn(escaping(body)).keys()]] as const);
   for (let size = 0; size !== throws.size;) {
     ({ size } = throws);
     for (const [name, callees] of calls) if (callees.some((callee) => throws.has(callee))) throws.add(name);
@@ -2956,16 +3150,10 @@ async function solveAlone(
             if (groups.get(name) === members) throw new Unsupported(loc, 'Circular induction contract or measure');
           }
         }
-        if (throws.has(fn.name)) {
-          // A build erases assertions, so the code after one runs even where the call would throw.
-          const asserted = calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert'));
-          for (const [name, loc] of asserted)
+        // A build erases assertions, so the code after one runs even where the call would throw.
+        if (throws.size)
+          for (const [name, loc] of calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert')))
             if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
-          // The rest of the method may be what restores the invariants of its objects.
-          if (fn.heap || (options.projected && declaredName(fn.name).includes('$')))
-            for (const [name, loc] of calls.get(fn)!)
-              if (throws.has(name)) throw new Unsupported(loc, `A method cannot call ${name}, which may throw`);
-        }
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
           if (!target)

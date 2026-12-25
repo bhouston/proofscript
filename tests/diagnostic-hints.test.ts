@@ -46,7 +46,10 @@ test.each([
     fn('number', 'Promise<number>', 'true', 'return x;').replace('export function', 'export async function'),
     'Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one',
   ],
-  [fn('number', 'number', 'result === x', 'try { return x; } finally { x; }'), 'Unsupported statement: TryStatement'],
+  [
+    fn('number', 'number', 'result === x', 'switch (x) { default: return x; }'),
+    'Unsupported statement: SwitchStatement',
+  ],
 ])('explains unsupported input %#', async (code, message) => {
   const report = await verify([fixture(code)], { numericMode: 'safe-integer' });
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);

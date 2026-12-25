@@ -197,7 +197,7 @@ const callee = `import { requires, ensures } from '@rattlescript/core';
 function broken(n: bigint): bigint {
   ensures((r: bigint) => r > 0n);
   let s = 0n;
-  try { s = n; } finally { s = s; }
+  switch (n) { default: s = n; }
   return s;
 }
 function caller(n: bigint): bigint {
@@ -215,7 +215,7 @@ test('never trusts the contract of an unsupported callee', async () => {
   const report = await verify([write('callee.ts', callee)]);
   expect(report.verified).toEqual(['independent']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    expect.stringContaining('Unsupported statement: TryStatement'),
+    expect.stringContaining('Unsupported statement: SwitchStatement'),
     'Unverified callee broken',
   ]);
   expect(report.diagnostics[0].line).toBe(5);
@@ -234,7 +234,7 @@ function even(n: bigint): boolean {
 function odd(n: bigint): boolean {
   requires(n >= 0n);
   decreases(n);
-  try { n = n; } finally { n = n; }
+  switch (n) { default: n = n; }
   return n === 0n ? false : even(n - 1n);
 }
 function client(): boolean { return even(4n); }
