@@ -603,8 +603,6 @@ function unchecked(name: ts.Identifier) {
   if (!ts.isParameter(node) && !ts.isVariableDeclaration(node)) return false;
   let local = false;
   for (; !ts.isSourceFile(node); node = node.parent) {
-    // `with (window) { var Array = x; }` writes the global.
-    if (ts.isWithStatement(node)) return false;
     local ||= ts.isFunctionLike(node);
     if (ts.isSourceFile(node.parent) && (ts.isClassDeclaration(node) || contractTag.test(node.getFullText())))
       return false;
@@ -710,6 +708,8 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   let prototypes = false;
   function visit(node: ts.Node): void {
+    // Any name in it may be a property: `with (Q.prototype) { a = f; }`.
+    if (ts.isWithStatement(node)) throw new Error('A with statement may replace any declaration of the module');
     // The checks below go by name, so they also apply to every use of a local name.
     if (shadows(node) && unchecked(node)) return;
     prototypes ||= reachesPrototype(node, arrayMethod);

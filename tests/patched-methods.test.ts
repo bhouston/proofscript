@@ -81,3 +81,16 @@ test('a key has a numeric type only if the file does not declare the name', asyn
     expect(await check(key(declared))).toEqual({ verified: [], message });
   }
 });
+
+test.each([
+  'function patch(q, f) { with (q) { a = f; } }\npatch(Q.prototype, () => 2);',
+  'function patch(q, a) { with (q) { var a = () => 2; } }\npatch(Q.prototype);',
+])('rejects a file with a with statement: %s', async (code) => {
+  expect(breaks(method + code)).toBe(true);
+  expect(await check(method + code)).toEqual({
+    verified: [],
+    message: 'A with statement may replace any declaration of the module',
+  });
+  const variable = 'function patch(q, f) { { let a; a = f; } }\npatch(Q.prototype, () => 2);';
+  expect(await check(method + variable)).toEqual({ verified: ['Q.a'], message: undefined });
+});

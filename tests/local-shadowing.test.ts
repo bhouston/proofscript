@@ -1,7 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runInNewContext } from 'node:vm';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -89,8 +88,6 @@ test.each([
   'function other(x) { { let Array; } [Array] = x; }',
   'function other(x) { { let Array; } ({ Array } = x); }',
   'function other(x) { { let Array; } for (Array of x); }',
-  // `with` redirects the initializer.
-  'function other(x) { with (window) { var Array = x; } }',
 ])('rejects a name of a built-in that checked code may see: %s', async (other) => {
   expect(await check(checked() + other)).toEqual({ verified: [], messages: [shadowed] });
 });
@@ -101,12 +98,6 @@ test.each(['function other(code) { var Array; eval(code); }', 'function other(ev
     expect((await check(checked() + other)).messages).toEqual(['eval may replace any declaration of the module']);
   },
 );
-
-test('an initializer in a with statement writes the property of its object', () => {
-  const context = { x: 1, target: { Array: 0 } };
-  runInNewContext('(function () { with (target) { var Array = x; } })()', context);
-  expect(context.target.Array).toBe(1);
-});
 
 const method = (rest: string) => `
 export class Q {
