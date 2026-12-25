@@ -49,7 +49,8 @@ for (const argument of process.argv.slice(2)) {
         if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || !node.moduleSpecifier) continue;
         const clause = ts.isImportDeclaration(node) ? node.importClause : node;
         const names = clause && (ts.isImportDeclaration(node) ? clause.namedBindings : clause.exportClause);
-        if (clause?.isTypeOnly) continue;
+        if (ts.isExportDeclaration(node) ? node.isTypeOnly : clause?.phaseModifier === ts.SyntaxKind.TypeKeyword)
+          continue;
         if (!clause?.name && names?.elements?.length && names.elements.every((e) => e.isTypeOnly)) continue;
         const { resolvedModule } = ts.resolveModuleName(node.moduleSpecifier.text, path, options, host);
         if (resolvedModule && !/node_modules|\.d\.[mc]?ts$/.test(resolvedModule.resolvedFileName))

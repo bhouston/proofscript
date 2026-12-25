@@ -35,7 +35,7 @@ Twelve functions are too few to estimate how much of a package RattleScript can 
 
 ## Checking its own helpers
 
-CI runs RattleScript on some of its own production code: interval arithmetic, range checks, time budgets and `float32` rounding. It verifies 22 of 789 declarations in the core package and 5 of 23 in the CLI.
+CI runs RattleScript on some of its own production code: interval arithmetic, range checks, time budgets and `float32` rounding. At commit [322ed74](https://github.com/bhouston/rattlescript/tree/322ed74), it verifies 22 of 789 declarations in the core package and 5 of 23 in the CLI.
 
 Those 27 proofs contain 135 separate goals. For 50 of them, a second checker confirmed a linear arithmetic certificate, so they do not rest on the solver's answer alone. A further 7 only needed one valid input, which was replayed independently. The other 78 rely on the solver.
 
