@@ -273,6 +273,7 @@ export function limit(n: number): number {
 
 - `a && b` and `a || b` give one of the operands, as in JavaScript. The operands need one type, beside which either can be `null` or `undefined`. In a condition they can have different types: `if (s && n)` checks with a string and a number, but `const x = s && n` is rejected.
 - The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
+- TypeScript gives `n && 1` with `n: number` the type `0 | 1`, although it is `NaN` for `NaN`. RattleScript accepts it only where a `number` is expected, as in `const y: number = n && 1`.
 - A contract clause is a boolean. Write `@requires !!s`, not `@requires s`.
 - Arrays, records, objects, values of a [type parameter](#type-parameters) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
 

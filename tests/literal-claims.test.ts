@@ -46,6 +46,7 @@ const anyValue = ', got a value of any type. Test its type first';
 const cast = 'The checker cannot prove that the value has this type. Test the value instead';
 const anyArray = 'The type of this array contains any';
 const typeArgument = 'The type any cannot be a type argument';
+const nan = 'TypeScript leaves NaN out of the type of this value';
 const never = 'TypeScript finds that no value can get here';
 
 test.each([
@@ -77,6 +78,13 @@ test.each([
   ['n: number, c: boolean', 'if (isNumber(n)) return 0; const y = c ? n : 0; return bit(y);', never],
   ['n: number', 'return isText(n) ? mode(n) : 0;', never],
   ['n: number', 'let y: 0 | 1 = 0; if (!isNumber(n)) { y = n; } return bit(y);', never],
+  // NaN is false, and TypeScript gives n && 1 the type 0 | 1.
+  ['n: number', 'return bit(n && 1);', nan],
+  ['n: number', 'const y = n && 1; return bit(y);', nan],
+  ['n: number', 'let b: 0 | 1 = 0; b = n && 1; return bit(b);', nan],
+  ['n: number, c: boolean', 'return bit(c ? (n && 1) : 0);', nan],
+  ['n: number', 'return bit((n && 1) && 1);', nan],
+  ['n: number | null', 'return bitOrNull(n && 1);', nan],
   ['n: number | null', 'return isNumber(n) ? 0 : bitOrNull(n);', 'The value can be something other than null'],
 ])('rejects f(%s) { %s }', async (parameters, body, message) => {
   const { verified, messages } = await check(`
@@ -136,6 +144,10 @@ export function b(x: number): number { return x === 0 || x === 1 ? bit(x) : 0; }
 export function c(x: any): number { const y: unknown = x; return y === 'up' ? mode(y) : 0; }
 function pass<T extends 0 | 1>(x: T): number { return bit(x); }
 export function h(x: 0 | 1): number { return pass(x) + pass<0 | 1>(1); }
+/** @ensures Number.isNaN(n) ? Number.isNaN(result) : result === (n === 0 ? 0 : 1) */
+export function i(n: number): number { const y: number = n && 1; return n ? y : n && 1; }
+/** @ensures result >= 0 */
+export function j(b: 0 | 1): number { return bit(b && 1); }
 /** @ensures result === 'a' */
 export function d(): string { const x = 'a' as const; return x; }
 /** @ensures result === 5 */
@@ -147,7 +159,10 @@ export function g(s: 'up' | 'down'): number {
   throw new Error('No mode ' + s);
 }
 `);
-  expect({ verified, messages }).toEqual({ verified: ['a', 'b', 'c', 'pass', 'h', 'd', 'e', 'g'], messages: [] });
+  expect({ verified, messages }).toEqual({
+    verified: ['a', 'b', 'c', 'pass', 'h', 'i', 'j', 'd', 'e', 'g'],
+    messages: [],
+  });
 });
 
 test('checks the contract of a function that returns a constant', async () => {

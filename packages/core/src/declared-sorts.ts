@@ -74,13 +74,14 @@ export function knownSort(type: ts.Type): Exclude<Sort, 'object' | 'unknown'> | 
 /** Whether a type is unknown or any. A type that TypeScript cannot find has the flag of any too, but another name. */
 export const anything = (type: ts.Type) =>
   ['any', 'unknown'].includes((type as { intrinsicName?: string }).intrinsicName ?? '');
+export const isAny = (type: ts.Type) => anything(type) && !!(type.flags & ts.TypeFlags.Any);
 
 /**
  * Whether TypeScript would let a value of this type, or an element or a field of it, stand for one of any type. Such a
  * value could reach a parameter of type 0 | 1 without a check, because only TypeScript knows that type.
  */
 export function holdsAny(type: ts.Type, checker: ts.TypeChecker, seen = new Set<ts.Type>()): boolean {
-  if (type.flags & ts.TypeFlags.Any) return true;
+  if (isAny(type)) return true;
   if (seen.has(type)) return false;
   seen.add(type);
   const inner = (types: readonly ts.Type[]) => types.some((t) => holdsAny(t, checker, seen));
@@ -158,6 +159,19 @@ export function plain(type: ts.Type, opaque = false) {
   const types = type.isUnion() ? type.types : [type];
   const booleans = types.filter((t) => t.flags & BooleanLiteral);
   return booleans.length !== 1 && types.every((t) => t.flags & allowed || booleans.includes(t));
+}
+
+/** Reject `n && 1` where TypeScript relies on its type, 0 | 1. For TypeScript, the only false number is 0. */
+export function refuseNaN(node: ts.Expression, checker: ts.TypeChecker) {
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken) return;
+  if (plain(checker.getTypeAtLocation(node))) return;
+  const left = checker.getTypeAtLocation(node.left);
+  const context = checker.getContextualType(node);
+  if ((left.isUnion() ? left.types : [left]).some((t) => t.flags & ts.TypeFlags.Number) && !(context && plain(context)))
+    fail(
+      node,
+      'TypeScript leaves NaN out of the type of this value. Declare the variable or parameter that takes it as number, or write a condition with ? and :',
+    );
 }
 
 /**
