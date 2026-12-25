@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { isNullable, nullable, sortParts } from './ir.js';
+import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Location, Sort } from './ir.js';
 import type { ClassRef } from './methods.js';
 
@@ -75,12 +75,12 @@ export function convert(
     const extra = (from.null && !to.null) || (from.undefined && !to.undefined);
     if (extra) fail(node, `Expected ${sort}, got ${value.sort}` + (from.base ? '. ' + compareFirst : ''));
     if (from.base && to.base !== from.base && !(numeric(from.base) && to.base && numeric(to.base)))
-      fail(node, `Expected ${sort}, got ${value.sort}`);
+      fail(node, mismatch(sort, value.sort));
     if (isNullable(value.sort) && from.base && to.base !== from.base) conversions.set(node, sort);
     const operand = isNullable(value.sort) ? value.expr : convert(value, to.base!, node, fail);
     return { kind: 'convert', target: sort as Exclude<Sort, 'object'>, operand, loc: value.expr.loc };
   }
-  if (!numeric(value.sort) || !numeric(sort)) fail(node, `Expected ${sort}, got ${value.sort}`);
+  if (!numeric(value.sort) || !numeric(sort)) fail(node, mismatch(sort, value.sort));
   conversions.set(node, sort);
   return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
 }
@@ -94,7 +94,7 @@ export function common(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, me
     const base = x.base && y.base ? common(x.base, y.base, node, fail) : (x.base ?? y.base);
     return nullable(base, { null: x.null || y.null, undefined: x.undefined || y.undefined });
   }
-  fail(node, `Expected ${a}, got ${b}`);
+  fail(node, mismatch(a, b));
 }
 // Keep scalar operators and sort checks identical in source and pack predicates.
 export function scalar(
@@ -136,6 +136,7 @@ export function scalar(
     const op = ts.tokenToString(node.operator);
     if (sort === 'object') fail(node, references);
     if (isNullable(sort)) fail(node, `Expected a value for ${op}, got ${sort}. ${compareFirst}`);
+    if (isGeneric(sort)) fail(node, opaque(op!, sort));
     if (op === '~') {
       if (!numeric(sort)) fail(node, wordOperands);
       return word({ loc, kind: 'unary', op, operand }, float64 && !mixed);
@@ -177,6 +178,15 @@ export function scalar(
   }
 }
 
+export const parameterName = (sort: string) => sort.replace(/^<(\S+?)(?: .*)?>.*$/, '$1');
+const mismatch = (wanted: Sort, got: Sort) =>
+  `Expected ${wanted}, got ${got}` +
+  ([wanted, got].some((sort) => isGeneric(sortParts(sort).base))
+    ? '. A value of a type parameter can be of any type, so it only fits the same parameter. Compare it with null or undefined, or give the parameter a constraint that is one scalar type, such as T extends string'
+    : '');
+/** A value of a type parameter can be of any type, and an operator can even run its code. */
+export const opaque = (operation: string, sort: Sort) =>
+  `${operation} is unsupported on a value of the type parameter ${parameterName(sort)}. It supports ===, !==, ??, Object.is, Number.isNaN and a comparison with null or undefined. For more, give the parameter a constraint that is one scalar type, such as T extends string`;
 const references = 'Objects support only === and !==';
 export const wordOperators = ['&', '|', '^', '<<', '>>', '>>>'];
 const wordOperands = 'Bitwise operators require number operands. BigInt operands are unsupported';
@@ -215,6 +225,7 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
   if (value.sort === 'string') return value.expr;
   if (value.sort === 'boolean') fail(node, 'Boolean to string conversion is unsupported');
   if (value.sort === 'object') fail(node, references);
+  if (isGeneric(value.sort)) fail(node, opaque('Conversion to string', value.sort));
   if (isNullable(value.sort)) fail(node, `Conversion of ${value.sort} to string is unsupported. ${compareFirst}`);
   const { loc } = value.expr;
   const operand: Expr =
@@ -247,6 +258,8 @@ export function binary(
     if (!/^[!=]==?$/.test(operator))
       fail(node, `Expected values for ${operator}, got ${a.sort} and ${b.sort}. ${compareFirst}`);
     const { base } = sortParts(common(a.sort, b.sort, node, fail));
+    if (isGeneric(base) && operator.length === 2 && sortParts(a.sort).base && sortParts(b.sort).base)
+      fail(node, opaque(operator, base));
     // Each side keeps its own null and undefined, and only its number changes.
     const side = (value: Typed, at: ts.Node) =>
       convert(value, sortParts(value.sort).base ? nullable(base, sortParts(value.sort)) : value.sort, at, fail);
@@ -255,6 +268,8 @@ export function binary(
       expr: { loc, kind: 'binary', op: operator, left: side(a, leftNode), right: side(b, rightNode) },
     };
   }
+  for (const { sort } of [a, b])
+    if (isGeneric(sort) && operator !== '===' && operator !== '!==') fail(node, opaque(operator, sort));
   // Loose equality is strict equality once both operands share a primitive sort (common() rejects mixed sorts).
   const op = operator.replace(/^([!=]=)$/, '$1=');
   if (wordOperators.includes(op)) {

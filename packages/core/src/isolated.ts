@@ -2,13 +2,13 @@ import { methodFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerMethod, permittedPaths, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
-import { boundNames, checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
+import { bindingName, boundNames, checkNumericBindings, jsdocNumericName, lostType } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { viewClause } from './lower-views.js';
 import { Methods, stable, hasContractTag, isStaticMember } from './methods.js';
-import { bindingName, contractCalls, moduleWrites, patchedBuiltins } from './module-writes.js';
+import { contractCalls, moduleWrites, patchedBuiltins } from './module-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';

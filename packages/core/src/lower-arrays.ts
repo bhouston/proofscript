@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { arraySort, declared, primitive } from './declared-sorts.js';
-import { isArray, isCollection, isNullable } from './ir.js';
+import { instantiateSort } from './generics.js';
+import { isArray, isCollection, isGeneric, isNullable } from './ir.js';
 import { unsupportedMethod } from './array-reads.js';
 import type { ArrayMethod, ArraySort, Expr, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -224,6 +225,10 @@ export function search(
     const same: Expr = { kind: 'binary', op: 'is', loc, left, right: convert(wanted, 'float64', argument!) };
     body = { kind: 'binary', op: '||', loc, left: body, right: same };
   }
+  if (method === 'includes' && isGeneric(found.sort)) {
+    const same: Expr = { kind: 'binary', op: 'is', loc, left: found.expr, right: wanted.expr };
+    body = { kind: 'binary', op: '||', loc, left: body, right: same };
+  }
   const match: Expr = {
     kind: 'iterate',
     loc,
@@ -266,6 +271,7 @@ export function reduce(
     return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
   const init = lowering.expression(initial, scope, mode);
   if (isNullable(init.sort)) fail(initial, 'The accumulator of reduce cannot be null or undefined');
+  if (isGeneric(init.sort)) fail(initial, 'The accumulator of reduce cannot be of a type parameter. Use a loop');
   const state = new Map(scope);
   const [acc, element, position] = arrow.parameters.map((p) => lowering.introduce(parameterName(p), state));
   state.set(acc!, init.sort);
@@ -367,7 +373,9 @@ export function arrayValue(
   if (callee) {
     const sort = callee.fn.arrayResult;
     if (!sort) return;
-    result = { sort, expr: lowering.expression(node, scope, mode, { array: true }).expr };
+    const { expr } = lowering.expression(node, scope, mode, { array: true });
+    const types = expr.kind === 'call' && expr.types;
+    result = { sort: types ? instantiateSort(sort, types) : sort, expr };
   } else if (ts.isIdentifier(node)) {
     const name = lowering.irName(node);
     const sort = scope.get(name);

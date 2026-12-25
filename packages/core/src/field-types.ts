@@ -1,6 +1,6 @@
 import ts from 'typescript';
-import { lostSignature, lostStatementType } from './jsdoc-numeric.js';
-import { bindingName, memberKey, moduleWrites, storing } from './module-writes.js';
+import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
+import { memberKey, moduleWrites, storing } from './module-writes.js';
 import { declaredType } from './string-tokens.js';
 
 export function unwrapped(givenNode: ts.Expression) {
