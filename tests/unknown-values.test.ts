@@ -288,7 +288,8 @@ const record = (name: string) => () => {
   calls.push(name);
   throw new Error(name);
 };
-const scalars = [NaN, 0, -0, 1, -1, 1.5, 2 ** 53, Infinity, -Infinity, '', 'a', 'b', 'ab', '1', 0n, 1n, true, false];
+const numbers = [NaN, 0, -0, 1, -1, 1.5, 2 ** 53, Infinity, -Infinity];
+const scalars = [...numbers, '', 'a', 'b', 'ab', '1', 0n, 1n, 2n, true, false];
 const objects = [{}, [], [1], new Date(), new Number(1), new String('a'), Object.create(null), new Map()];
 const functions = [() => 0, class C {}, new Proxy(() => 0, {})];
 const values: unknown[] = [
@@ -301,6 +302,8 @@ const values: unknown[] = [
   new Proxy({}, {}),
   new Proxy([], {}),
   Object.create(Date.prototype),
+  Object.create(Function.prototype),
+  Object.setPrototypeOf([], Date.prototype),
   {
     valueOf: record('valueOf'),
     toString: record('toString'),
