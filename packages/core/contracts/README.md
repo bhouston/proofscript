@@ -221,8 +221,8 @@ The verifier reports a counterexample when it finds one.
 - Calls must preserve every modeled field and byte of every object, including through aliases.
   Leave out a field that a method in the pack changes, such as `Event.defaultPrevented`. This includes a field that holds another object.
   Effects outside this model, such as recording GPU commands, are allowed.
-  A method's declared return type and postconditions must hold for every
-  permitted input. Inconsistent guarantees can invalidate later proofs.
+  A method must return for every permitted input, and its declared return type
+  and postconditions must hold. Inconsistent guarantees can invalidate later proofs.
 
 Review packs as trusted code. Supply objects with stable fields, stable contents, ordinary
 side-effect-free reads, and no detached or changing backing storage. A

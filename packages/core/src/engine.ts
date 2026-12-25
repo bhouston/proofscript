@@ -29,7 +29,17 @@ import {
   word,
   type Word,
 } from './int32.js';
-import { bool, minusZero, reference, safe, type Apart, type ObjectTerm, type Place, type Term } from './terms.js';
+import {
+  bool,
+  minusZero,
+  reference,
+  safe,
+  slicePosition,
+  type Apart,
+  type ObjectTerm,
+  type Place,
+  type Term,
+} from './terms.js';
 import {
   filtered,
   firstMatch,
@@ -451,6 +461,7 @@ class Execution {
     private functions: Fn[],
     private options: Partial<Settings>,
     private groups: Map<string, Fn[]>,
+    private throws: ReadonlySet<string>,
     // Candidates dropped by earlier rounds. The lowered IR stays unchanged
     // so that incremental sessions can still compare it.
     private dropped = new WeakSet<Expr>(),
@@ -757,6 +768,8 @@ class Execution {
     return (
       e.kind === 'array' ||
       e.kind === 'elements' ||
+      e.kind === 'join' ||
+      e.kind === 'slice' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
     );
@@ -779,6 +792,42 @@ class Execution {
           sort,
           read: (index) =>
             values.reduceRight((rest, value, i) => select(this.ctx, index.eq(i), value, rest, e.loc), fallback),
+        };
+      }
+      case 'join': {
+        const sort = e.sort.slice(0, -2) as ArrayValue['sort'];
+        let length: Arith = this.ctx.Int.val(0);
+        const parts = e.arrays.map((x) => {
+          const array = this.arrayValue(x, env, path);
+          if (array.sort !== sort) throw new Unsupported(x.loc, 'Incorrect spread element type');
+          const start = length;
+          length = length.add(array.length);
+          return { read: (index: Arith) => array.read(index.sub(start)), end: length };
+        });
+        // JavaScript throws a RangeError for a longer array, so a normal path may assume the bound.
+        this.queries.push({ assume: path.implies(length.le(maxLength)) });
+        return {
+          length,
+          sort,
+          read: (index) =>
+            parts
+              .slice(0, -1)
+              .reduceRight(
+                (rest, { read, end }) => select(this.ctx, index.lt(end), read(index), rest, e.loc),
+                parts.at(-1)!.read(index),
+              ),
+        };
+      }
+      case 'slice': {
+        const array = this.array(e.name, env);
+        if (!array) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
+        const position = (x: Expr) => slicePosition(this.expr(x, env, path).z as Arith, array.length);
+        const from = e.from ? position(e.from) : this.ctx.Int.val(0);
+        const to = e.to ? position(e.to) : array.length;
+        return {
+          length: this.ctx.If(to.gt(from), to.sub(from), this.ctx.Int.val(0)),
+          sort: array.sort,
+          read: (index) => array.read(from.add(index)),
         };
       }
       case 'iterate': {
@@ -824,7 +873,7 @@ class Execution {
     // Evaluate all arguments in caller scope before rebinding array names.
     const caller = this.arrays;
     const arrays: typeof caller = new Map();
-    const args = e.args.map((x, i): Term | Coll => {
+    const argument = (x: Expr, i: number): Term | Coll => {
       const param = fn.params[i];
       if (param && isCollection(param.sort)) {
         // The callee cannot keep the collection, so it reads the current state.
@@ -836,7 +885,9 @@ class Execution {
       if (!value || value.sort + '[]' !== param.sort) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
-    });
+    };
+    // Only the fields of a record can be written in another order than the parameters.
+    const args = fn.records ? this.inOrder(e.args, argument) : e.args.map(argument);
     // Arguments belong to the caller. Only calls in the callee consume
     // another level, even when the callee itself has no postconditions.
     this.callDepth++;
@@ -860,6 +911,19 @@ class Execution {
       this.callDepth--;
       this.arrays = caller;
     }
+  }
+
+  /**
+   * Evaluate in the order of the source. A check after a call may rely on the call returning, and one
+   * before it may not, because the call can throw.
+   */
+  private inOrder<T>(exprs: Expr[], evaluate: (e: Expr, i: number) => T): T[] {
+    const values: T[] = [];
+    const order = [...exprs.entries()].toSorted(
+      ([, { loc: a }], [, { loc: b }]) => a.line - b.line || a.column - b.column,
+    );
+    for (const [i, e] of order) values[i] = evaluate(e, i);
+    return values;
   }
 
   // Create or update a local array. Only statements reach here, so the
@@ -1589,6 +1653,8 @@ class Execution {
         return e.upper ? this.prefix(e, e.upper, env, path) : this.reduce(e, env, path);
       case 'array':
       case 'elements':
+      case 'join':
+      case 'slice':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
         return { sort: 'number', z: (env.get(e.name) as Coll).z };
@@ -1862,6 +1928,10 @@ class Execution {
         this.jumps.at(-1)![stmt.kind].push({ path, env: new Map(env), loc: stmt.loc, apart: this.heap?.known });
         return this.ctx.Bool.val(false);
       }
+      if (stmt.kind === 'throw') {
+        for (const value of stmt.values) this.expr(value, env, path);
+        return this.ctx.Bool.val(false);
+      }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
         const array = this.arrayValue(stmt.expr, env, path);
         if (stmt.kind === 'const') {
@@ -1891,7 +1961,7 @@ class Execution {
         exits.push({
           path,
           result: value,
-          fields: stmt.fields?.map((x) => this.expr(x, env, path)),
+          fields: stmt.fields && this.inOrder(stmt.fields, (x) => this.expr(x, env, path)),
           ...(this.heap && { state: env, apart: this.heap.known }),
         });
         return this.ctx.Bool.val(false);
@@ -2144,7 +2214,9 @@ class Execution {
     if (kept) this.preserved = [...outer, ...kept];
     const fallthrough = this.block(fn.body, new Map(env), path, exits);
     this.preserved = outer;
-    if (!exits.length) throw new Unsupported(loc, 'Missing return');
+    const throws = this.throws.has(fn.name);
+    if (!exits.length)
+      throw new Unsupported(loc, throws ? 'Every path throws, so there is no result to check' : 'Missing return');
     this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
     let result = exits[0]!.result;
     // Carry each projection through the same branch and call boundary.
@@ -2179,6 +2251,14 @@ class Execution {
         caller.set('.' + name, map);
       }
     path = this.ctx.Or(...exits.map((exit) => exit.path));
+    if (!call && throws && fn.ensures.length)
+      this.queries.push({
+        loc,
+        message: 'Every permitted input throws, so the postconditions say nothing',
+        formula: path,
+        expectSat: true,
+        optional: true,
+      });
     for (const post of fn.ensures) {
       const common = postScope(post.result, result);
       // Dependencies were proved separately, with their own inlining depth.
@@ -2255,7 +2335,8 @@ class Execution {
     // At call sites the symbolic values at loop exits are fresh symbols.
     // Restrict their use to actual return paths, only if this call ran. Without
     // such symbols this says nothing new, and Z3 would bit-blast all of it.
-    if (call && this.fresh > fresh) this.queries.push({ assume: entry.implies(path) });
+    // A throw also ends the path of the caller, so what follows the call runs only on a return path.
+    if (call && (throws || this.fresh > fresh)) this.queries.push({ assume: entry.implies(path) });
     // The paths of a caller repeat the comparisons of this body.
     if (call && this.heap) this.hasExpensiveMath = true;
     this.measures.delete(group);
@@ -2398,7 +2479,8 @@ export function dependencies(
       expr(s.object);
       if (s.index) expr(s.index);
       if (s.value) expr(s.value);
-    } else if (s.kind === 'external') expr(s);
+    } else if (s.kind === 'throw') s.values.forEach(expr);
+    else if (s.kind === 'external') expr(s);
     else if (s.kind !== 'break' && s.kind !== 'continue') {
       expr(s.expr);
       if (s.kind === 'return') s.fields?.forEach(expr);
@@ -2410,6 +2492,32 @@ export function dependencies(
   if (fn.decreases) expr(fn.decreases);
   fn.body.forEach(stmt);
   return calls;
+}
+
+function* statements(body: Stmt[]): Generator<Stmt> {
+  for (const s of body) {
+    yield s;
+    if (s.kind === 'while') yield* statements(s.body);
+    if (s.kind === 'if') yield* statements([...s.yes, ...s.else]);
+  }
+}
+const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], body });
+
+/**
+ * The functions with a throw statement, or with a call of such a function. A package function is one of
+ * them, because its contract does not say that it returns.
+ */
+export function mayThrow(functions: Fn[]): Set<string> {
+  const throws = new Set<string>();
+  for (const { name, body, trusted } of functions)
+    if (trusted || [...statements(body)].some((s) => s.kind === 'throw')) throws.add(name);
+  if (!throws.size) return throws;
+  const calls = functions.map(({ name, body }) => [name, [...calledIn(body).keys()]] as const);
+  for (let size = 0; size !== throws.size;) {
+    ({ size } = throws);
+    for (const [name, callees] of calls) if (callees.some((callee) => throws.has(callee))) throws.add(name);
+  }
+  return throws;
 }
 
 // Every run shares one Z3 module, which is not thread safe: while a check
@@ -2447,6 +2555,7 @@ async function solveAlone(
   const ordered = callGroups(functions, calls);
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
+  const throws = mayThrow(functions);
   const dropped = new WeakSet<Expr>();
   const certify = !!tape || !!options.requireCertificates;
   // Running out of memory leaves this function without an answer. Nothing from
@@ -2463,7 +2572,7 @@ async function solveAlone(
     let answering: Answering | undefined;
     try {
       const ctx = await contexts.create();
-      execution = new Execution(ctx, functions, settings, groups, dropped, houdini);
+      execution = new Execution(ctx, functions, settings, groups, throws, dropped, houdini);
       answering = new Answering(ctx, execution.build(fn, !!items), settings, houdini);
       const diagnostic = await answering.check(items, proof);
       simplify = answering.simplify;
@@ -2520,7 +2629,7 @@ async function solveAlone(
         ...diagnostic,
         message:
           diagnostic.message +
-          '. No inferred invariant proves it. Write invariant(...) for the loop at line ' +
+          '. No inferred invariant proves it. Write an invariant for the loop at line ' +
           [...lines].join(', '),
       };
     }
@@ -2544,6 +2653,16 @@ async function solveAlone(
           for (const [name, loc] of dependencies({ ...fn, body: [] })) {
             if (groups.get(name) === members) throw new Unsupported(loc, 'Circular induction contract or measure');
           }
+        }
+        if (throws.has(fn.name)) {
+          // A build erases assertions, so the code after one runs even where the call would throw.
+          const asserted = calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert'));
+          for (const [name, loc] of asserted)
+            if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
+          // The rest of the method may be what restores the invariants of its objects.
+          if (fn.heap || (options.projected && declaredName(fn.name).includes('$')))
+            for (const [name, loc] of calls.get(fn)!)
+              if (throws.has(name)) throw new Unsupported(loc, `A method cannot call ${name}, which may throw`);
         }
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
@@ -2587,9 +2706,11 @@ async function solveAlone(
     }
   }
   if (review && !report.diagnostics.length) {
+    const raises = mayThrow(functions.filter((fn) => !fn.trusted));
     for (const fn of functions) {
       // Projected methods can encode writes as synthetic return values.
-      if (fn.trusted || (options.methodNames && declaredName(fn.name).includes('$'))) continue;
+      // An alternative body would have to throw on the same inputs.
+      if (fn.trusted || raises.has(fn.name) || (options.methodNames && declaredName(fn.name).includes('$'))) continue;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
           return (await execute(variant, options)).diagnostic;

@@ -41,6 +41,8 @@ export interface Query {
   message: string;
   formula: Bool;
   expectSat?: boolean;
+  /** Only a proof that nothing satisfies the formula is a failure, not an unknown answer. */
+  optional?: boolean;
   // The path to a library call, whose contract must not contradict itself there.
   library?: Bool;
   result?: Term;
@@ -357,7 +359,7 @@ export class Answering {
         }
         let status = await attempt('solver', budget, () => solver.check());
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
-        let skipped = !!q.library && status === 'unknown';
+        let skipped = !!(q.library ?? q.optional) && status === 'unknown';
         if (q.library && status === 'unsat') {
           solver.pop();
           solver.push();
@@ -369,7 +371,7 @@ export class Answering {
           witness?.release();
           witness = modelOf(solver);
           // The answer alone rules out a contradiction in a library contract.
-          if (!witness && q.library) skipped = true;
+          if (!witness && (q.library ?? q.optional)) skipped = true;
           else if (!witness) status = 'unknown';
         }
         if (this.houdini && q.candidate && status !== 'unsat') {

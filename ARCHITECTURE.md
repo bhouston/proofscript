@@ -62,7 +62,7 @@ export function clamp(x, low, high) {
 }
 ```
 
-The real insertion is on one line and the original comment stays in place. An import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
+The real insertion is on one line and the original comment stays in place. A comment inside a body becomes calls in the same way: `@invariant` and `@decreases` before a loop go to the start of its body, and `@assert` goes before its statement, as `bodyComments` in [contract-expression.ts](packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error. An import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
 
 Two other functions produce the same `Parsed` shape. `parse` in [syntax.ts](packages/core/src/syntax.ts) handles the clauses in `.rts` files. `isolate` in [isolated.ts](packages/core/src/isolated.ts) handles class methods and `--isolated` checks. TypeScript files that call `requires` and `ensures` directly need no rewriting.
 
@@ -97,7 +97,7 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 The first query is the only one here that should be satisfiable. It rejects contracts that no input can meet. Run `pnpm rts check --trace-solver clamp.js` to see each attempt as JSON on stderr.
 
-At a call, the caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed. A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns, and in a method each field that the loop or a method called in it can write, in every object. The engine checks any guessed loop invariant like one the user wrote and drops those it cannot prove.
+At a call, the caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed. A `throw` ends the path without a result, so the caller may assume the guarantees only after the call. `inOrder` keeps the checks before a call from relying on them, and `mayThrow` finds the functions that the report names. A function from a package counts as one that may throw, because its contract does not say that it returns. A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns, and in a method each field that the loop or a method called in it can write, in every object. The engine checks any guessed loop invariant like one the user wrote and drops those it cannot prove.
 
 ### 5. Ask Z3
 

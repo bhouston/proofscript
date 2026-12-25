@@ -24,7 +24,7 @@ import { emit } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import type { ProofGoal } from './answer.js';
-import { solve } from './engine.js';
+import { mayThrow, solve } from './engine.js';
 import { contractClass } from './methods.js';
 import { foreignInstance } from './class-types.js';
 import { classesAsJavaScript } from './ts-classes.js';
@@ -201,7 +201,7 @@ function checkTypes(
     if (native.has(file)) {
       const rts = file.slice(0, -3);
       const text = ts.sys.readFile(rts) ?? '';
-      const tag = /@(?:requires|ensures|decreases|invariant)\b/;
+      const tag = /@(?:requires|ensures|decreases|invariant|assert)\b/;
       const ignored = [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].find((m) => tag.test(m[0]));
       if (ignored) {
         const before = text.slice(0, ignored.index + ignored[0].search(tag));
@@ -244,6 +244,8 @@ interface GroupResult {
   signatures: Map<string, CheckedSignature>;
   /** Names of the verified functions in `signatures`. */
   verified: string[];
+  /** Names of the functions that may throw. */
+  throws: ReadonlySet<string>;
   /** Library types that the rejected code uses. */
   unmodeled: Set<string>;
   /** Successful queries by function, if requested. */
@@ -272,6 +274,7 @@ async function checkGroup(
     functions: [],
     signatures: new Map(),
     verified: [],
+    throws: new Set(),
     unmodeled,
   });
   if (sources.length !== files.length) return rejected();
@@ -351,6 +354,7 @@ async function checkGroup(
     functions,
     signatures,
     verified,
+    throws: mayThrow(functions),
     unmodeled,
     goals,
   };
@@ -434,6 +438,7 @@ function replayTests(
 interface Checked {
   /** Display names of the verified functions. */
   verified: string[];
+  mayThrow: string[];
   diagnostics: Diagnostic[];
   unchecked: number;
   unmodeled: Set<string>;
@@ -467,6 +472,7 @@ async function checkProgram(
   });
   const result: Checked = {
     verified: [],
+    mayThrow: [],
     diagnostics: [],
     unchecked: 0,
     unmodeled: new Set(),
@@ -491,7 +497,9 @@ async function checkProgram(
   for (const files of connected) {
     const group = await checkGroup(files, loaded, names, library, config, collectors);
     groups.push(group);
-    result.verified.push(...group.verified.map((name) => displayName(name, config)));
+    const shown = (names: string[]) => names.map((name) => displayName(name, config));
+    result.verified.push(...shown(group.verified));
+    result.mayThrow.push(...shown(group.verified.filter((name) => group.throws.has(name))));
     result.unchecked += group.unchecked;
     for (const type of group.unmodeled) result.unmodeled.add(type);
     if (trusted) {
@@ -659,15 +667,18 @@ export async function analyze(
   { source: proposal, kinds, ...collectors }: Collectors & { source?: string; kinds?: boolean } = {},
 ): Promise<CompileReport> {
   validate(paths, build, config);
-  const { verified, diagnostics, unchecked, unmodeled, checked, ...found } = await checkProgram(
-    paths,
-    checkSettings(config),
-    collectors,
-    {
-      proposal,
-      kinds,
-    },
-  );
+  const {
+    verified,
+    mayThrow: throws,
+    diagnostics,
+    unchecked,
+    unmodeled,
+    checked,
+    ...found
+  } = await checkProgram(paths, checkSettings(config), collectors, {
+    proposal,
+    kinds,
+  });
   const { review, assumptions, evidence, tests } = collectors;
   let total = unchecked;
   assumptions?.push(...found.assumptions);
@@ -698,6 +709,7 @@ export async function analyze(
   return {
     verified,
     diagnostics,
+    ...(throws.length && { mayThrow: throws }),
     ...(total && { unchecked: total }),
     outputs: built && !diagnostics.length ? built.outputs : [],
   };

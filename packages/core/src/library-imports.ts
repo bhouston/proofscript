@@ -233,7 +233,7 @@ export function importProblem({ module, name }: LibraryUse, reason: string, at?:
 }
 
 const noContract = (module: string) =>
-  'it has no contract. Its types do not say whether it can throw, run forever or change something. ' +
+  'it has no contract. Its types do not say whether it can run forever or change something. ' +
   `Add @requires or @ensures to its declaration, or describe it in a .d.ts file with declare module '${module}'`;
 
 // Whether the author of a declaration tried to state a contract.

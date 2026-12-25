@@ -1716,21 +1716,24 @@ test('a local follows the object that it is given', async () => {
 
 test.each([
   ...[
-    ['while (true) this.x = 1;', 'Unsupported loop. Start the body with invariant(...) followed by decreases(...)'],
+    [
+      'while (true) this.x = 1;',
+      'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+    ],
     ['for (;;) this.x = 1;', 'Unsupported for loop without a condition'],
     ['let k = 0; for (k = 0; k < 3; k++) this.x = 1;', 'Expected a let declaration in the for initializer'],
     [
       'for (let i = this.x; i < 3; i++) this.x = 1;',
-      'Unsupported loop. Start the body with invariant(...) followed by decreases(...)',
+      'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
     ],
     ['for (let i = 0; ; i++) this.x = 1;', 'Unsupported for loop without a condition'],
     [
       'for (let i = 0; i <= 3; i++) this.x = 1;',
-      'Unsupported loop. Start the body with invariant(...) followed by decreases(...)',
+      'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
     ],
     [
       'for (let i = 0; i < a.x; i++) this.x = 1;',
-      'Unsupported loop. Start the body with invariant(...) followed by decreases(...)',
+      'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
     ],
     ['for (let i = 0, j; i < 3; i++) this.x = 1;', 'Expected local with initializer'],
   ].map(([loop, message]): [string, string, string] => [loop, loop + ' return this;', message]),

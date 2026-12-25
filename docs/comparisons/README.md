@@ -6,7 +6,7 @@ A search that always reports “no match” can pass a weak contract. Try `pnpm 
 
 The [home page](https://bhouston.github.io/rattlescript/#comparison) has a table of what each tool does. RattleScript is not a superset of the others. This section has the evidence for that table and the open issue for each gap. Update both together.
 
-The revisions are RattleScript `c780f5c`, [LemmaScript](https://github.com/midspiral/LemmaScript/tree/75f305e) `75f305e`, [Theorem](https://github.com/theoremts/theorem/tree/0551ca3) `0551ca3`, [formver-ts](https://github.com/n3m6/formver-ts/tree/a76c4eb) `a76c4eb`, [esverify](https://github.com/levjj/esverify/tree/183b077) `183b077` and [RefScript](https://github.com/UCSD-PL/refscript/tree/884306f) `884306f`. We ran small examples through RattleScript and Theorem 0.11.0, and generated Dafny with LemmaScript 0.6.24 without running Dafny. The formver-ts, esverify and RefScript columns come from their documentation, source and tests.
+RattleScript is the version in this repository. The other revisions are [LemmaScript](https://github.com/midspiral/LemmaScript/tree/75f305e) `75f305e`, [Theorem](https://github.com/theoremts/theorem/tree/0551ca3) `0551ca3`, [formver-ts](https://github.com/n3m6/formver-ts/tree/a76c4eb) `a76c4eb`, [esverify](https://github.com/levjj/esverify/tree/183b077) `183b077` and [RefScript](https://github.com/UCSD-PL/refscript/tree/884306f) `884306f`. We ran small examples through RattleScript and Theorem 0.11.0, and generated Dafny with LemmaScript 0.6.24 without running Dafny. The formver-ts, esverify and RefScript columns come from their documentation, source and tests.
 
 ### Where RattleScript does more
 
@@ -20,7 +20,6 @@ The revisions are RattleScript `c780f5c`, [LemmaScript](https://github.com/midsp
 | Gap in RattleScript                      | Tools that do it                                                     | Issue                                                                                                                    |
 | ---------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `null` and `undefined`                   | LemmaScript, Theorem, esverify, RefScript                            | [#271](https://github.com/bhouston/rattlescript/issues/271)                                                              |
-| `throw`                                  | RefScript. LemmaScript requires proof that it is unreachable         | [#268](https://github.com/bhouston/rattlescript/issues/268)                                                              |
 | Arrays of objects                        | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#270](https://github.com/bhouston/rattlescript/issues/270)                                                              |
 | Object fields that are not `readonly`    | LemmaScript, Theorem, RefScript                                      | [#394](https://github.com/bhouston/rattlescript/issues/394)                                                              |
 | Writes to object parameters              | Theorem, RefScript                                                   | [#490](https://github.com/bhouston/rattlescript/issues/490)                                                              |
@@ -30,17 +29,17 @@ The revisions are RattleScript `c780f5c`, [LemmaScript](https://github.com/midsp
 | Subclasses and private fields by default | RefScript checks subclasses                                          | [#505](https://github.com/bhouston/rattlescript/issues/505)                                                              |
 | `await`                                  | Theorem treats the awaited value as any value of its type            | [#496](https://github.com/bhouston/rattlescript/issues/496)                                                              |
 | Destructured parameters                  | Theorem                                                              | [#493](https://github.com/bhouston/rattlescript/issues/493)                                                              |
-| More array methods                       | LemmaScript, and formver-ts for `slice` and spread                   | [#494](https://github.com/bhouston/rattlescript/issues/494)                                                              |
+| `find` on arrays                         | LemmaScript                                                          | [#494](https://github.com/bhouston/rattlescript/issues/494)                                                              |
 | More string methods                      | LemmaScript                                                          | [#391](https://github.com/bhouston/rattlescript/issues/391), [#495](https://github.com/bhouston/rattlescript/issues/495) |
 | Iterating `Map` and `Set`                | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497)                                                              |
-| Loop invariants in comments              | LemmaScript, formver-ts                                              | [#230](https://github.com/bhouston/rattlescript/issues/230)                                                              |
 | Linear loop invariants                   | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502)                                                              |
 | Suggested contracts                      | Theorem                                                              | [#499](https://github.com/bhouston/rattlescript/issues/499)                                                              |
 | Zod schemas as contracts                 | Theorem                                                              | [#501](https://github.com/bhouston/rattlescript/issues/501)                                                              |
 | Lemmas outside `.rts` files              | LemmaScript, esverify                                                | [#504](https://github.com/bhouston/rattlescript/issues/504)                                                              |
 | Runtime checks outside `.rts` files      | LemmaScript, formver-ts                                              | [#500](https://github.com/bhouston/rattlescript/issues/500)                                                              |
 | Proofs checked by a small kernel         | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503)                                                              |
-| Editor integration                       | Theorem, esverify, RefScript                                         | [#498](https://github.com/bhouston/rattlescript/issues/498)                                                              |
+
+The home page also links [#519](https://github.com/bhouston/rattlescript/issues/519), for `reduce` invariants in comments, and [#520](https://github.com/bhouston/rattlescript/issues/520), for `throw` in methods and `try`/`catch`.
 
 ## Implementation progress
 

@@ -147,7 +147,29 @@ Remove the second precondition and the addition can overflow for some element. T
 - Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some` and `findIndex` at the first match.
 - Bind a `map` result or an array-returning call directly to a `const`, or return it. Contracts and callers can use `result.length`, `result[i]`, quantifiers and callbacks on the result. A literal such as `[a, b]` is also an array value. The emitted JavaScript keeps the original call.
 - `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
-- `find` is rejected because its result can be `undefined`. Use `findIndex` and an indexed read. Other array methods, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
+- `find` is rejected because its result can be `undefined`. Use `findIndex` and an indexed read. Array methods that this guide does not list, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
+
+## Search, copy and join arrays
+
+`includes`, `indexOf`, `slice` and spread work on every array that callbacks work on. Nothing changes the original array.
+
+```ts
+export function replaceAt(xs: readonly int[], i: int, x: int): readonly int[]
+  requires 0 <= i && i < xs.length;
+  ensures result.length === xs.length && result[i] === x;
+  ensures forall(0, xs.length, j => j === i || result[j] === xs[j]);
+{
+  return [...xs.slice(0, i), x, ...xs.slice(i + 1)];
+}
+```
+
+Write `xs.slice(i)` and the checker reports that the result is one element too long.
+
+- `xs.includes(x)` is true if an element equals `x`, and `xs.indexOf(x)` returns the first index of one or `-1`. As in JavaScript, both treat `0` and `-0` as equal, `includes` finds `NaN` and `indexOf` never does. A second argument is rejected.
+- `xs.slice(start, end)` takes zero to two safe integers. A negative position counts from the end, and both positions clamp to the array, so `slice` never fails.
+- `[...xs, x]`, `[x, ...xs]` and `[...a, ...b]` copy each array in order. A spread can also be a `map`, `filter` or `slice` of a named array, an array-returning call or a local array that still changes. Every part needs the same element type, so an `int` array does not spread into a `number` array. Strings, `Map` and `Set` cannot be spread.
+- JavaScript throws a `RangeError` for an array of more than 2<sup>32</sup> - 1 elements, so a spread is checked only on paths where it succeeds.
+- Bind the result of `slice` or a spread directly to a `const`, or return it. A local array that changes later must start as a literal without spreads.
 
 ## Fold an array with reduce
 
@@ -168,7 +190,7 @@ export function total(scores: readonly int[]): int
 
 An invariant can refer to the accumulator, the index and captured bindings, but not to the current element. It describes the state before the element at index `i` is visited. The checker proves it by induction, like a loop invariant: the initial value satisfies it at index 0, and one step from any accumulator that satisfies it at an index below the length produces a value that satisfies it at the next index. The result satisfies the invariant at the array length. The callback's own obligations, such as overflow, are checked in that arbitrary step state.
 
-Without an invariant the accumulator is unconstrained in the step, so even a plain sum of safe integers is reported as `Unsafe integer arithmetic`. Bounds on the elements alone are not enough. The only fact known about the result is that it equals the initial value for an empty array. Invariants are erased from emitted JavaScript. In TypeScript and JavaScript, call the imported `invariant(...)` helper instead, as in loops. A `reduce` inside a native contract cannot use a block body, so it has no invariants there. A caller sees a `reduce` in a callee's postcondition as an unconstrained value. State the facts it needs as separate guarantees.
+Without an invariant the accumulator is unconstrained in the step, so even a plain sum of safe integers is reported as `Unsafe integer arithmetic`. Bounds on the elements alone are not enough. The only fact known about the result is that it equals the initial value for an empty array. Invariants are erased from emitted JavaScript. In TypeScript and JavaScript, call the imported `invariant(...)` helper at the start of the block instead. A `reduce` inside a native contract cannot use a block body, so it has no invariants there. A caller sees a `reduce` in a callee's postcondition as an unconstrained value. State the facts it needs as separate guarantees.
 
 ## Specify an algorithm
 
@@ -326,7 +348,7 @@ A sum's exact value needs a recursive specification, which RattleScript cannot g
 
 ### Loop with for and for...of
 
-A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body and before each `continue`. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as `invariant(...)` and `decreases(...)` calls at the start of the body in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
+A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body and before each `continue`. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as [`@invariant` and `@decreases`](jsdoc.md#loop-invariants-and-assertions) in a comment before the loop in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
 
 `for (const x of xs)` visits each element of a readonly array parameter or `const` array local (such as a `map` result) with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
 

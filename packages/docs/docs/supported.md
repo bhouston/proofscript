@@ -25,7 +25,7 @@ The difference matters. One `async` function that calls `fetch` can stop a defau
 | Calling imported helpers              | Yes, with [every form of import](#imports-and-exports)               | Not from functions. [Methods](classes.md#follow-calls-between-methods) can |
 | Calling functions of a package        | Yes, if they have [contracts](contracts.md#contracts-of-packages)    | No                                                                         |
 | Array parameters                      | Yes                                                                  | Only in functions, and not with `--float64`                                |
-| `invariant(...)` for loops            | Yes                                                                  | No. Simple loops work without one                                          |
+| Loop invariants                       | In comments, or as calls of `invariant(...)`                         | In [comments](jsdoc.md#loop-invariants-and-assertions)                     |
 | `--gen-tests`                         | Exported functions                                                   | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                                                            | 10 seconds                                                                 |
 
@@ -94,11 +94,12 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | --------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Reading `xs[i]`                               | Supported   | The index must be provably valid, or the check reports `Array index out of bounds`.                                                  |
 | `map`, `filter`, `every`, `some`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks).                                                                         |
+| `includes`, `indexOf`, `slice`, array spread  | Supported   | Without a start position for a search. See [the rules](rts.md#search-copy-and-join-arrays).                                          |
 | `reduce`                                      | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                              |
 | Building a local array with `push`            | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                    |
 | Arrays of objects                             | Unsupported | `Array parameters need numeric, boolean or string elements`. Tracked in [#270](https://github.com/bhouston/rattlescript/issues/270). |
 | Changing an array parameter                   | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                       |
-| `find`, `includes`, `sort` and array spread   | Unsupported | Use `findIndex` instead of `find`, and `some` instead of `includes`.                                                                 |
+| `find`, `sort`, `concat` and others           | Unsupported | Use `findIndex` instead of `find`, and spread instead of `concat`.                                                                   |
 | `Map` and `Set`                               | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                         |
 | Typed arrays                                  | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.           |
 
@@ -107,13 +108,14 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Feature                             | Status      | Notes                                                                                                                                 |
 | ----------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `if`, `else`, ternary, early return | Supported   | Conditions must be booleans. `if (n)` on a number reports `Expected boolean, got number`.                                             |
-| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](rts.md#loop-with-for-and-forof) from you.                                    |
+| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                           |
 | `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                  |
 | `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                              |
 | `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                               |
 | Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                           |
 | Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises.                                                                            |
-| `throw`, `try`, `catch`, `finally`  | Unsupported | `Unsupported statement: ThrowStatement`. Tracked in [#268](https://github.com/bhouston/rattlescript/issues/268).                      |
+| `throw`                             | Partial     | `throw new RangeError(message)` in a function, with any [standard error class](#functions-that-throw).                                |
+| `try`, `catch`, `finally`           | Unsupported | `Unsupported statement: TryStatement`.                                                                                                |
 | `async`, `await` and generators     | Unsupported | Checked functions must be synchronous.                                                                                                |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                  |
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported. |
@@ -125,6 +127,31 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators), not on `bigint`.                                                                           |
+
+### Functions that throw
+
+A `throw` ends the function, so the code after a guard can rely on it. Postconditions describe the result, and hold whenever the function returns.
+
+```ts
+import { ensures, type int } from '@rattlescript/core';
+
+export function truncate(s: string, n: int): string {
+  ensures((result: string) => result.length <= n);
+  if (n < 0) throw new RangeError(`Expected a length, got ${n}`);
+  return s.length > n ? s.slice(0, n) : s;
+}
+```
+
+```text
+✓ truncate
+  May throw. Its postconditions hold whenever it returns
+```
+
+- **The report names the functions that may throw,** because their contracts do not say for which inputs they return. With `--json` and in the API, `mayThrow` lists them. A function is on the list if it contains a `throw`, or calls a function on the list or a [function of a package](contracts.md#a-package-function-may-throw), even if no input reaches the `throw`. If callers must never see the error, state the condition with `@requires` as well.
+- **A call that throws ends the caller too.** After the call, the caller knows the postconditions of the callee. The postconditions of the caller also hold only when it returns.
+- **Some permitted input must return.** If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. A function in which every path ends in a `throw` is rejected.
+- **What can be thrown.** Only `new` with `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError`, and at most a message. The message can be a string, or a template or sum with numbers and booleans. Its own checks apply, such as array bounds. Options such as `{ cause }`, other values and other classes are rejected.
+- **What cannot throw.** Contracts, loop conditions, assertions, lemmas, specifications, array callbacks and methods cannot throw or call a function that may.
 
 ## Classes
 
@@ -139,9 +166,9 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 
 ## Common rejections and what to do
 
-### `Unsupported statement: ThrowStatement`
+### `Unsupported statement: TryStatement`
 
-Move the guard to a caller and state it as a precondition. The checker assumes `@requires`, and the caller enforces it at runtime.
+Compute in a checked function, and catch errors in the code that calls it.
 
 ```js
 /**
@@ -156,14 +183,18 @@ export function share(cents, people) {
   return cents / people;
 }
 
-/** Validates, then calls the checked function. */
-export function shareOrThrow(cents, people) {
-  if (cents < 0n || people <= 0n) throw new RangeError('Invalid split');
-  return share(cents, people);
+/** Reads the amounts, then calls the checked function. */
+export function shareText(cents, people) {
+  try {
+    const [total, count] = [BigInt(cents), BigInt(people)];
+    return total >= 0n && count > 0n ? share(total, count) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 ```
 
-`rts check --isolated share.js` verifies `share` and leaves `shareOrThrow` unchecked. The same split works for `async` code: await the data in one function and compute in another.
+`rts check --isolated share.js` verifies `share` and leaves `shareText` unchecked. The same split works for `async` code: await the data in one function and compute in another.
 
 ### `Expected bigint, number, boolean or string`
 
@@ -187,11 +218,9 @@ Plain `number` includes NaN. A hint under the counterexample says when only NaN,
 
 ### `Unsupported loop`
 
-The checker could not work out why the loop stops or what it preserves. In the default mode, say what stays true and what shrinks.
+The checker could not work out why the loop stops or what it preserves. Say what stays true and what shrinks in a [comment before the loop](jsdoc.md#loop-invariants-and-assertions).
 
 ```js
-import { decreases, invariant } from '@rattlescript/core';
-
 /**
  * @param {int} n
  * @returns {int}
@@ -199,9 +228,11 @@ import { decreases, invariant } from '@rattlescript/core';
  * @ensures result === 1
  */
 export function halveToOne(n) {
+  /**
+   * @invariant n >= 1
+   * @decreases n
+   */
   while (n > 1) {
-    invariant(n >= 1);
-    decreases(n);
     n = Math.floor(n / 2);
   }
   return n;
@@ -210,13 +241,13 @@ export function halveToOne(n) {
 
 #### What `invariant` costs
 
-`invariant` and `decreases` are real imports, and `invariant` throws at runtime if its condition is false. That has a price that JSDoc contracts do not have:
+Loop comments cost nothing at runtime. You can also import `invariant` and `decreases` and call them at the start of the body. Those are real imports, and `invariant` throws at runtime if its condition is false. That has a price:
 
 - `@rattlescript/core` moves from `devDependencies` to `dependencies`. It brings Z3 and TypeScript with it, about 64 MB installed.
 - Importing it loads the whole checker. On an Apple M3 with Node 26, the median startup of an empty script went from 0.03 s to 0.10 s. A separate test measured 0.05 s to 0.22 s.
 - It imports Node.js modules, so keep it out of browser code.
 
-Prefer a plain loop that verifies without an invariant, or write the function in a [`.rts` module](rts.md), where invariants are removed when it is built. Writing them in comments is tracked in [#230](https://github.com/bhouston/rattlescript/issues/230).
+Prefer comments, except for the invariant of a [`reduce`](rts.md#fold-an-array-with-reduce), which needs the import in JavaScript and TypeScript. A [`.rts` module](rts.md) has clauses for both, which are removed when it is built.
 
 ### `Inconclusive solver result`
 
