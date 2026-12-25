@@ -337,7 +337,7 @@ test.each([
   ['an array pattern', '[x]: bigint[]', 'Only object patterns'],
   ['a nested array pattern', '{ xs: [x] }: S', 'Array patterns are unsupported'],
   ['an array', '{ length }: bigint[]', 'needs an inline object type'],
-  ['a generic type', '{ a }: Pick<S, "a">', 'needs an inline object type'],
+  ['a generic type', '{ a }: Record<"a", bigint>', 'needs an inline object type'],
   ['a default that calls', '{ a = k() }: { a?: bigint }', 'must be constant'],
   ['a default that reads another name', '{ a, o = a }: S', 'must be constant'],
   ['a default of a nested pattern', '{ n: { a } = { a: 1n } }: { n?: { a: bigint } }', 'nested pattern cannot have'],
