@@ -153,7 +153,7 @@ export type Expr = { loc: Location } & (
       floating?: boolean;
       intrinsic?: string;
     }
-  // `message` explains that a variable was inferred as an integer.
+  // `message` explains that a variable was inferred as an integer, or why a value can be null.
   // A 'bigint' is an integer without a limit, for layouts in contracts.
   // Between a scalar and a nullable sort, it keeps the value and obliges it to be one that the target has.
   | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string }

@@ -27,6 +27,8 @@ export type ModuleWrites = {
   stores: Map<string, Stored[]>;
   /** Property names that may be defined as accessors. `*` is a key known only at run time. */
   accessors: Set<string>;
+  /** Whether a write may add a member to Object.prototype under any of the names. */
+  prototype?: boolean;
 };
 
 // Global values of ES2022. Projections and the solver give several of them a
@@ -963,6 +965,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   if (globals && (numbers || writes.properties.has('*')))
     fail(globals, 'A built-in may be replaced through another name of the global object');
   if (prototypes && patches) writes.properties.add(patchedBuiltins);
+  writes.prototype = prototypes && writes.properties.size > 0;
   cache.set(file, writes);
   return writes;
 }

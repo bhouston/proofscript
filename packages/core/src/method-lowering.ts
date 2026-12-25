@@ -2,6 +2,7 @@
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is reported and not checked.
 import ts from 'typescript';
+import { inheritedProblem, tableOf } from './constant-tables.js';
 import { returnType } from './accessors.js';
 import { componentSwitch } from './component-switch.js';
 import {
@@ -1575,7 +1576,7 @@ function lowerWith(
         signatures: new Map(),
         checker,
         libs: sources.libs(),
-        constants: moduleConstants(declaration.getSourceFile(), checker),
+        constants: moduleConstants(declaration.getSourceFile(), checker, file),
         functions: new Map(),
         predicates: new Map(),
         projected: false,
@@ -1716,10 +1717,12 @@ function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet
 
 const isEmptyArray = (node: ts.Expression) => ts.isArrayLiteralExpression(node) && !node.elements.length;
 
-/** The constants of the file with a closed initializer, as in a function. Any other name stays unknown. */
-function moduleConstants(source: ts.SourceFile, checker: ts.TypeChecker) {
+/** The constants of a copy of the file, as in a function. Any other name stays unknown. */
+function moduleConstants(source: ts.SourceFile, checker: ts.TypeChecker, file: ts.SourceFile) {
   const constants: Constants = new Set();
   for (const node of source.statements) if (ts.isVariableStatement(node)) constant(node, checker, constants, () => {});
+  const tables = [...constants].filter((d) => tableOf(d as ts.VariableDeclaration));
+  if (tables.length && inheritedProblem(file)) for (const d of tables) constants.delete(d);
   return constants;
 }
 
