@@ -946,7 +946,7 @@ export function lower(
             const { name, initializer } = param;
             const type = param.type ?? ts.getJSDocType(param);
             const bound = patternShape(name, type, checker, numericPolicy);
-            const shape = (external && packageRecord(param, type, checker, numericPolicy)) || bound;
+            const shape = (external ? packageRecord(param, type, checker, numericPolicy) : undefined) ?? bound;
             const constantDefault = (value: ts.Expression): boolean =>
               ts.isObjectLiteralExpression(value)
                 ? value.properties.every((p) => ts.isPropertyAssignment(p) && constantDefault(p.initializer))
