@@ -85,9 +85,36 @@ export function foreignInstance(program: ts.Program, source: ts.SourceFile): Dia
     );
   };
 
+  const problem = (node: ts.Node, message: string): Diagnostic => {
+    const { line, character } = source.getLineAndCharacterOfPosition(node.getStart());
+    return { file: source.fileName, line: line + 1, column: character + 1, message };
+  };
+
+  // Whether a `var` that is declared again may hold what its first declaration does. TypeScript gives every use of the
+  // name the type of the first one, so a value of another class would pass for one of that class.
+  // The same goes for a class itself, by the instances that it makes.
+  const made = (type: ts.Type) => type.getConstructSignatures()[0]?.getReturnType() ?? type;
+  const keepsType = (node: ts.VariableDeclaration | ts.BindingElement) => {
+    const first = checker.getSymbolAtLocation(node.name)?.declarations?.[0];
+    if (!first || first === node) return true;
+    const type = made(checker.getTypeAtLocation(first));
+    if (!classIn(type)) return true;
+    const stated = ts.getJSDocType(node) ?? (ts.isVariableDeclaration(node) ? node.type : undefined);
+    if (stated) return mayBe(made(checker.getTypeFromTypeNode(stated)), type, false, false);
+    // A pattern or a loop supplies a value whose type this does not look up.
+    if (ts.isBindingElement(node) || ts.isForOfStatement(node.parent.parent)) return false;
+    return !node.initializer || mayBe(made(checker.getTypeAtLocation(node.initializer)), type, false, false);
+  };
+
   const visit = (node: ts.Node): Diagnostic | undefined => {
     const found = ts.forEachChild(node, visit);
-    if (found || !ts.isExpression(node)) return found;
+    if (found) return found;
+    if ((ts.isVariableDeclaration(node) || ts.isBindingElement(node)) && ts.isIdentifier(node.name) && !keepsType(node))
+      return problem(
+        node.name,
+        `The var ${node.name.text} is declared again with a value of another class. Give each variable a name of its own`,
+      );
+    if (!ts.isExpression(node)) return;
     const { parent } = node;
     let declared = checker.getContextualType(node);
     if (ts.isBinaryExpression(parent) && parent.right === node && storing.has(parent.operatorToken.getText()))
@@ -97,16 +124,12 @@ export function foreignInstance(program: ts.Program, source: ts.SourceFile): Dia
     const value = ts.isPropertyAssignment(parent) ? placeValue({ node: parent, object: node }) : node;
     const cast = ts.isParenthesizedExpression(parent) && !!castType(parent);
     if (!value || mayBe(checker.getTypeAtLocation(value), declared, cast, false)) return;
-    const { line, character } = source.getLineAndCharacterOfPosition(value.getStart());
     const { name } = classIn(declared)!.symbol;
-    return {
-      file: source.fileName,
-      line: line + 1,
-      column: character + 1,
-      message:
-        `Expected ${checker.typeToString(declared)}, but ${value.getText()} is not or does not hold an instance ` +
+    return problem(
+      value,
+      `Expected ${checker.typeToString(declared)}, but ${value.getText()} is not or does not hold an instance ` +
         `of ${name}. Use an instance of ${name} or of a subclass`,
-    };
+    );
   };
   return visit(source);
 }
