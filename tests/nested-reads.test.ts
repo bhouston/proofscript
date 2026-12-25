@@ -51,8 +51,16 @@ const unknown = 'Cannot tell whether count is a data field of ';
 test.each([
   ['random getter', inner('get count() { return Math.random(); }'), notSingle],
   ['stateful getter', inner(stateful), notSingle],
-  ['incrementing getter', inner('get count() { return ++this._n; }'), 'Unsupported unary operation'],
-  ['postfix getter', inner('get count() { return this._n--; }'), 'Unsupported expression: PostfixUnaryExpression'],
+  [
+    'incrementing getter',
+    inner('get count() { return ++this._n; }'),
+    'Unsupported ++ as a value, except at the start of a while condition',
+  ],
+  [
+    'postfix getter',
+    inner('get count() { return this._n--; }'),
+    'Unsupported -- as a value, except at the start of a while condition',
+  ],
   ['assigning getter', inner('get count() { return (this._n = 1 - this._n); }'), 'Unsupported binary operator ='],
   ['method', inner('count() { return 1; }'), 'may be a method or a computed member of '],
 ])('rejects a nested read through a %s, declared or inherited', async (_, cls, message) => {

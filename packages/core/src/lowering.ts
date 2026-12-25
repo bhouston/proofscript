@@ -218,6 +218,8 @@ export class Lowering {
   readonly nullable: boolean;
   /** How many loops enclose the statement. */
   loops = 0;
+  /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
+  readonly updates = new Map<ts.Expression, Typed>();
   /** Constants whose initializer divides two safe integers, with the divisor. */
   readonly quotients = new Map<ts.Symbol, Expr>();
   readonly ghosts = new Set<ts.Symbol>();
@@ -452,7 +454,7 @@ export class Lowering {
   withCalls(node: ts.Node, lower: () => Stmt[]): Stmt[] {
     const { hiddenCalls } = this;
     const made = lower();
-    if (hasCall(node, this.checker) || this.hiddenCalls > hiddenCalls) for (const stmt of made) stmt.calls = true;
+    if (hasCall(node, this.checker) || this.hiddenCalls > hiddenCalls) for (const stmt of made) stmt.calls ??= true;
     return made;
   }
 

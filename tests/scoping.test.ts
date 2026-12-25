@@ -392,7 +392,7 @@ export function f(n: bigint): bigint {
   const [good] = project({ 'a.ts': loop('1n') });
   const { evidence } = await verifyWithEvidence([good!]);
   const text = JSON.stringify(evidence);
-  expect(text).toContain('inferred 0n <= n && n <= k');
+  expect(text).toContain('inferred (0n <= n || start < 0n) && (n <= k || n === start)');
   expect(text).toContain('inferred k - n');
   expect(text).not.toMatch(/#\d/);
   const stuck = `import { decreases, invariant } from '@rattlescript/core';
