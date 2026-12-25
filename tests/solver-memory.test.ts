@@ -125,14 +125,22 @@ test('a crash of Z3 while a check starts is an inconclusive result', async () =>
   control.inject = (_, em) => {
     control.inject = undefined;
     const { ccall } = em;
+    let checks = 0;
     em.ccall = (name: string, ...rest: unknown[]) => {
-      if (name !== 'async_Z3_solver_check_assumptions') return ccall(name, ...rest);
+      // The first check starts the threads.
+      if (name !== 'async_Z3_solver_check_assumptions' || !checks++) return ccall(name, ...rest);
       const reason = 'Cannot enlarge memory arrays';
+      const { PThread } = em;
+      const workers = [...PThread.runningWorkers, ...PThread.unusedWorkers];
+      expect(workers).not.toEqual([]);
       em.onAbort(reason);
+      // A thread that ended just before must not enter the module, where the crashed one can hold a lock.
+      for (const worker of workers) worker.onmessage({ data: { cmd: 'cleanupThread', thread: worker.pthread_ptr } });
+      expect(PThread.unusedWorkers).toEqual([]);
       throw new Error(reason);
     };
   };
-  const file = save(light('good', 'result >= 0') + light('later', 'result >= 0'));
+  const file = save(light('good', 'result >= 0', 'result <= 10') + light('later', 'result >= 0'));
   const report = await verify([file]);
   await new Promise((resolve) => setTimeout(resolve, 20));
   process.off('unhandledRejection', unhandled);

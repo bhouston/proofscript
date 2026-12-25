@@ -436,6 +436,19 @@ function origins(file: ts.SourceFile) {
     });
   }
 
+  /** Whether a method is that of an array, because this file only calls it and defines no member of that name. */
+  const arrayMethod = (name: string) =>
+    !quoted.has(name) &&
+    !uses.has('Proxy') &&
+    uses
+      .get(name)!
+      .every(
+        ({ parent }) =>
+          ts.isPropertyAccessExpression(parent) &&
+          ts.isCallExpression(parent.parent) &&
+          parent.parent.expression === parent,
+      );
+
   // An object that is certainly not an instance or prototype of a class in
   // this file: a literal, an array, or a name that only ever holds those.
   function separate(givenNode: ts.Expression, seen: ReadonlySet<string> = new Set()): boolean {
@@ -447,17 +460,9 @@ function origins(file: ts.SourceFile) {
         ts.isIdentifier(node.expression) && intrinsics.has(node.expression.text) && node.expression.text !== 'Proxy'
       );
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      // An array method, provided that this file defines no member of that name.
       const { name, expression } = node.expression;
-      const called = (id: ts.Identifier) =>
-        ts.isPropertyAccessExpression(id.parent) &&
-        ts.isCallExpression(id.parent.parent) &&
-        id.parent.parent.expression === id.parent;
       return (
-        ['slice', 'filter', 'map', 'concat'].includes(name.text) &&
-        !quoted.has(name.text) &&
-        uses.get(name.text)!.every(called) &&
-        separate(expression, seen)
+        ['slice', 'filter', 'map', 'concat'].includes(name.text) && arrayMethod(name.text) && separate(expression, seen)
       );
     }
     // A function of this file that only returns such objects.
@@ -479,7 +484,7 @@ function origins(file: ts.SourceFile) {
     const next = new Set([...seen, name.text]);
     return every(name.text, { value: (value) => separate(value, next), type: arrayType });
   }
-  return { numericKey, separate };
+  return { numericKey, separate, arrayMethod };
 }
 
 // Whether every value a body returns satisfies `test`.
@@ -496,13 +501,35 @@ export const patchedBuiltins = '* of a built-in';
 // from an instance, from a subclass, or from a constructor under another name.
 // ponytail: names built at run time are not found, such as `[][a][b] = f`. Rejecting them would reject every
 // write to a nested record.
-function reachesPrototype(node: ts.Node) {
+function reachesPrototype(node: ts.Node, arrayMethod: (name: string) => boolean) {
   if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return false;
+  const { parent } = node;
+  if (compared(node)) return false;
   if (['__proto__', 'getPrototypeOf'].includes(node.text)) return true;
-  if (node.text === 'constructor') return !/^new this\.constructor\b/.test(node.parent.parent.getText());
-  if (node.text === 'prototype') return /^super\b/.test(node.parent.getText());
-  return ts.isIdentifier(node) && /^[A-Z][a-z]/.test(node.text) && intrinsics.has(node.text) && valueUse(node);
+  if (node.text === 'constructor') {
+    // `new this.constructor()`, `a.constructor === b.constructor` and `a.constructor.name`
+    const use = parent.parent;
+    return !(
+      ts.isPropertyAccessExpression(parent) &&
+      (/^new this\.constructor\b/.test(use.getText()) ||
+        compared(parent) ||
+        (ts.isPropertyAccessExpression(use) && use.name.text === 'name'))
+    );
+  }
+  if (node.text === 'prototype') return /^super\b/.test(parent.getText());
+  if (!ts.isIdentifier(node) || !/^[A-Z][a-z]/.test(node.text) || !intrinsics.has(node.text)) return false;
+  // `xs.filter(Boolean)` calls the built-in, if the method is that of an array. Nothing else receives it.
+  const callback =
+    ts.isCallExpression(parent) &&
+    parent.arguments.length === 1 &&
+    parent.arguments[0] === node &&
+    ['Boolean', 'Number', 'String'].includes(node.text) &&
+    ts.isPropertyAccessExpression(parent.expression) &&
+    ['map', 'filter'].includes(parent.expression.name.text) &&
+    arrayMethod(parent.expression.name.text);
+  return !callback && valueUse(node);
 }
+const compared = ({ parent }: ts.Node) => ts.isBinaryExpression(parent) && comparisons.has(parent.operatorToken.kind);
 
 // Whether an identifier is used as a value: not called, not the object of a member access, and not only a name.
 function valueUse(node: ts.Identifier) {
@@ -513,6 +540,8 @@ function valueUse(node: ts.Identifier) {
     ts.isTypeNode(parent) ||
     ts.isQualifiedName(parent) ||
     ts.isTypeOfExpression(parent) ||
+    // The name of an export of another module.
+    (ts.isImportSpecifier(parent) && parent.propertyName === node) ||
     ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) ||
     ((ts.isPropertyAssignment(parent) || ts.isClassElement(parent) || ts.isTypeElement(parent)) && parent.name === node)
   );
@@ -541,7 +570,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     accessors: new Set(),
   };
   const declared = new Set<string>();
-  const { numericKey, separate } = origins(file);
+  const { numericKey, separate, arrayMethod } = origins(file);
 
   function builtin(node: ts.Expression) {
     let root = unwrap(node);
@@ -628,7 +657,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   let prototypes = false;
   function visit(node: ts.Node): void {
-    prototypes ||= reachesPrototype(node);
+    prototypes ||= reachesPrototype(node, arrayMethod);
     if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) throw new Error(shadowed);
     if (ts.isIdentifier(node) && runsText(node))
       throw new Error(`${node.text} may replace any declaration of the module`);
