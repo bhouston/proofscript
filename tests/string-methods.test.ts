@@ -409,3 +409,16 @@ export function asserted(s: string | null): string { return s!.split(',')[0]; }`
       "TS18047 's' is possibly 'null'.",
     ]);
 });
+
+test('compares a changed case with a long literal', async () => {
+  const text = 'ab'.repeat(2500);
+  const report = await check(`
+/** @ensures !result || s !== '' */
+export function equal(s: string): boolean { return s.toLowerCase() === '${text}'; }
+/** @ensures !result || s !== '' */
+export function part(s: string): boolean { return s.toUpperCase().includes('${text.toUpperCase()}'); }
+/** @ensures !result */
+export function wrong(s: string): boolean { return s.toLowerCase() === '${text}'; }`);
+  expect(report.verified).toEqual(expect.arrayContaining(['equal', 'part']));
+  expect(report.verified).not.toContain('wrong');
+});

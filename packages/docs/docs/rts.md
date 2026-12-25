@@ -89,7 +89,7 @@ Use a fresh object literal with inline `readonly` fields of type `bigint`, `bool
 
 Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
 
-## Pass a readonly record
+## Pass a record
 
 A parameter can be a record with fixed keys. In [points.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/points.rts), a box holds two points and a label.
 
@@ -118,11 +118,32 @@ export function span(n: int): int
 }
 ```
 
-Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. Every field must be `readonly` and required, with type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. In JavaScript and TypeScript, a type such as [`uint8`](numbers.md) adds its range as a precondition. Recursive types, interfaces with `extends` or type parameters, optional fields, index signatures, `Record<string, T>`, methods, array fields and a `__proto__` key are rejected.
+Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. The function can read fields of type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. In JavaScript and TypeScript, a type such as [`uint8`](numbers.md) adds its range as a precondition.
 
-Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with exactly the declared fields to another verified function or a specification. The record itself cannot be stored in a local, returned or read with a computed key.
+The type can have other fields too, such as methods, arrays, optional fields, fields that can be `null` and an index signature. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters, `Record<string, T>`, classes and built-in objects such as `Date` are rejected.
 
-The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`, because the function never writes to it. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with exactly the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal or an arrow function. The record itself cannot be stored in a local, returned or read with a computed key.
+
+The fields do not have to be `readonly`. Without it, a checked function still only reads them: assigning to a field, `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
+
+The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`, because no checked function writes to it. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field that a checked function can read is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+
+### Destructure a parameter
+
+A top-level function can take the fields out in its parameter list. Contracts use the bound names. This works in JavaScript, TypeScript and `.rts` files.
+
+```ts
+/** @ensures result === (left + right) * scale */
+export function sum({ a: left, b: right, scale = 1n }: { a: bigint; b: bigint; scale?: bigint }): bigint {
+  return (left + right) * scale;
+}
+```
+
+- Fields can be renamed, and patterns can nest, as in `{ min: { x } }`.
+- A field with a constant default can be left out, or be optional in the type. A default must fit the type of its field. The whole parameter can have a constant default too, as in `{ scale = 1n } = {}`.
+- Rest elements, computed and quoted keys, array patterns, a default for a nested pattern and defaults that are not constant are rejected.
+- A package function can destructure too. A call must meet the types of all fields, also those that the pattern leaves out. A `@param` tag for a pattern is matched by its position, so write one for each parameter, in order.
+- Name the parameter instead in methods, in callbacks and in functions that `--checked-exports` guards.
 
 ## Check array callbacks
 
@@ -417,7 +438,7 @@ export function distinct(xs: readonly number[]): int
 
 The checker models a collection as the set of keys present, a value for each key and the size. Keys compare by SameValueZero like JavaScript: `NaN` matches `NaN`, and `0` matches `-0`. Setting a key that is already present keeps the size, and deleting a missing key does nothing. The size is zero exactly when no key is present. Other counting facts, such as two different present keys implying a size of at least two, are not known.
 
-- `get` returns `undefined` for a missing key. Write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`), or `m.get(k) ?? fallback`. A bare `m.get(k)` is rejected. JavaScript has no `!`, so use `??` there.
+- `get` returns `undefined` for a missing key. Write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`), or `m.get(k) ?? fallback`. A bare `m.get(k)` is rejected. JavaScript code has no `!`, so use `??` there. A contract in a JavaScript comment can use both.
 - Iteration is rejected because insertion order is not modeled. This includes `for...of`, `forEach`, `keys`, `values` and `entries`.
 - Parameters must be `ReadonlyMap` or `ReadonlySet`, because the caller may hold another reference. A local cannot be aliased, reassigned, created from an iterable or returned. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
 - Object keys are rejected because they compare by identity. Engine limits on the number of entries are outside the model.
@@ -503,7 +524,7 @@ Inspired by [esverify](https://github.com/levjj/esverify#supported-features), th
 
 Use `rts build --checked-exports clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds do not check contracts at runtime. Checked builds keep the same declaration files and need no runtime package.
 
-Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](#pass-a-readonly-record) must have their fields as own data properties. Readonly array guards inspect every index for an own data property of the expected type. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
+Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](#pass-a-record) must have the fields that a checked function can read as own data properties. Readonly array guards inspect every index for an own data property of the expected type. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
 
 Checked exports support scalar expressions, short-circuit conditions, array reads and supported numeric intrinsics. External objects, calls to erased specifications (including parameter refinements), quantifiers and shadowing of `globalThis` at entry block a checked build. The guards assume ordinary stable arrays and standard built-ins. Proxies and changes after validation remain outside the guarantee. Postconditions of `.rts` modules stay static.
 

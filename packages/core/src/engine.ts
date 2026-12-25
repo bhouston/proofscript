@@ -743,6 +743,8 @@ class Execution {
     const source = this.cased.get(z.id());
     const literal = typeof pattern !== 'string' && pattern.kind === 'literal' ? pattern.value : undefined;
     if (!source || this.quantifierDepth || (typeof pattern !== 'string' && typeof literal !== 'string')) return;
+    // The expression has one item for each character, and Z3 runs out of stack on a long one.
+    if (typeof literal === 'string' && literal.length > 200) return;
     const regex = typeof pattern === 'string' ? pattern : `/${start}${literalPattern(String(literal))}${end}/`;
     this.queries.push({ assume: casedTest(test, source, regex) });
   }
@@ -1005,7 +1007,8 @@ class Execution {
       return { sort: 'number', z: value.length };
     };
     // Only the fields of a record can be written in another order than the parameters.
-    const args = fn.records ? this.inOrder(e.args, argument) : e.args.map(argument);
+    // After the parameters come the values that an object literal gives to fields that the callee does not read.
+    const args = fn.records ? this.inOrder(e.args, argument).slice(0, fn.params.length) : e.args.map(argument);
     // Arguments belong to the caller. Only calls in the callee consume
     // another level, even when the callee itself has no postconditions.
     this.callDepth++;
@@ -2066,8 +2069,9 @@ class Execution {
     for (const name of env.keys()) {
       const a = left.get(name)!,
         b = right.get(name)!;
-      if (a === b) continue;
-      if (a.sort === 'field' && b.sort === 'field') {
+      // Both arms can assign the same value, which is not the one from before the branch.
+      if (a === b) env.set(name, a);
+      else if (a.sort === 'field' && b.sort === 'field') {
         env.set(name, this.heap!.merge(test, a, b, sides));
       } else env.set(name, select(this.ctx, test, a as AnyTerm, b as AnyTerm, loc));
     }

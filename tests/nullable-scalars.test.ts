@@ -269,10 +269,9 @@ test.each([
   ['(x: int | null): int requires half(x, 0.25); { return 0; }', conversion],
   ['(x: int | null | undefined): int requires x === undefined || half(x, 0.25); { return 0; }', conversion],
   ['(x: int | null | undefined): int requires chain(x); { return 0; }', conversion],
-  // Two names with different sorts, and a parameter that a callback shadows.
+  // Two names with different sorts.
   ['(y: int | null, x: float64 | null): int requires half(x, 0.25) && half(y, 0.25); { return 0; }', conversion],
   ['(x: float64 | null): int | null ensures half(result, 0.25); { return null; }', conversion],
-  ['(x: int | null, xs: readonly float64[]): int requires xs.every((x) => half(x, 0.25)); { return 0; }', conversion],
   ['(b: boolean, x: int): int requires half(b ? x : null, 0.25); { return 0; }', named],
   ['(x: int | null): int requires half(null, 0.25); { return 0; }', named],
 ])('has no JSDoc form for %s', async (code, message) => {
@@ -290,11 +289,37 @@ test.each([
     'forall(0, 3, (x) => (((x) * 1.0) === null || ((x) * 1.0) !== 0.25))',
   ],
   ['(x: int | null): int requires x === null || next(x); { return 0; }', 'x === null || (x !== 7)'],
+  ['(x: int | null): int requires x !== null; requires x! > 0; { return 0; }', 'x! > 0'],
+  [
+    '(x: int | null, xs: readonly float64[]): int requires xs.every((x) => half(x, 0.25)); { return 0; }',
+    'xs.every((x) => (x === null || x !== 0.25))',
+  ],
+  // Only null is added, so the argument is not converted.
+  ['(x: float64): int requires half(-x, 0.25); { return 0; }', '((-x) === null || (-x) !== 0.25)'],
+  ['(x: float64): int requires half(x > 0.5 ? 1.5 : x, 0.25); { return 0; }', '((x > 0.5 ? 1.5 : x) === null ||'],
+  [
+    '(xs: readonly float64[]): int requires xs.length > 0 && half(xs[0], 0.25); { return 0; }',
+    '((xs[0]) === null || (xs[0]) !== 0.25)',
+  ],
+  ['(x: int): int requires x < 9 && half(x + 1, 0.25); { return 0; }', '(((x + 1) * 1.0) === null ||'],
 ])('compiled contracts keep the meaning of %s', async (code, clause) => {
   const { outputs, diagnostics } = await compiled(code);
   expect(diagnostics).toEqual([]);
-  expect(outputs[0]!.javascript).toContain(clause + '\n');
+  expect(outputs[0]!.javascript).toContain(clause);
   expect(await check(outputs[0]!.javascript, '.js')).toMatchObject({ verified: ['f'], messages: [] });
+});
+
+test('a clause of a JavaScript file can exclude null with !', async () => {
+  const clause =
+    '/** @param {number | null} x\n * @returns {number}\n * @requires x !== null\n * @requires x! > 0 */\n';
+  const f = (body: string) => check(`${clause}export function f(x) { return ${body}; }`, '.js');
+  expect(await f('1')).toMatchObject({ verified: ['f'], messages: [] });
+  expect((await f('x!')).messages).toEqual([expect.stringMatching(/^TS8013/)]);
+  const { messages } = await check(
+    clause.replace(/ \* @requires x !== null\n/, '') + 'export function f(x) { return 1; }',
+    '.js',
+  );
+  expect(messages).toEqual(['x can be null']);
 });
 
 test('a call that can throw keeps a missing result', async () => {

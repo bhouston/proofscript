@@ -88,7 +88,7 @@ A function that [may throw](#a-package-function-may-throw) can have a contract l
 
 Start each comment on a line of its own before the declaration. TypeScript does not attach a comment that follows `{` or `;` on the same line, and the checker reports a contract there as an error.
 
-In a declaration, `int` and the other [numeric types](numbers.md) can appear in `@param` and `@returns`, or in `@type` on a record field. Plain `number` always means any number, whichever mode your project uses.
+In a declaration, `int` and the other [numeric types](numbers.md) can appear in `@param` and `@returns`, or in `@type {int}` on the line before a record field. A `@type` with such a type in any other place of the declaration, or of a type that it uses, is an error. Plain `number` always means any number, whichever mode your project uses.
 
 ### What is supported
 
