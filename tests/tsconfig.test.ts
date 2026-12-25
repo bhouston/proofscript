@@ -400,7 +400,7 @@ test('explains configurations that cannot be used', () => {
   expect(project('broken')).toThrow(/TS1005/);
   expect(project('empty')).toThrow(/TS18002/);
   {
-    const readFile = ts.sys.readFile;
+    const readFile = ts.sys.readFile.bind(ts.sys);
     using _unreadable = vi
       .spyOn(ts.sys, 'readFile')
       .mockImplementation((path, encoding) =>

@@ -30,6 +30,8 @@ function primitive(node: ts.TypeNode | undefined, float64: boolean): Sort | unde
       return 'bigint';
     case ts.SyntaxKind.StringKeyword:
       return 'string';
+    default:
+      break;
   }
 }
 

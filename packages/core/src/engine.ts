@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/no-param-reassign -- path conditions are narrowed in place throughout the engine */
 import {
   Answering,
   failure,
@@ -84,6 +85,7 @@ let remove: (ctx: Context) => void;
 let current: Context | undefined;
 export function getContext() {
   // Emscripten prints what is thrown below as well.
+  // oxlint-disable-next-line typescript/unbound-method -- the z3 binding's functions do not use `this`
   return (context ??= init({ printErr: () => {} }).then(({ Context, setParam, Z3, em }) => {
     release = () => releaseHeap(em);
     // Handles free their objects when JavaScript collects them. Term ids then
@@ -807,6 +809,8 @@ class Execution {
         const { array } = this.call(e, env, path);
         if (array) return array;
       }
+      default:
+        break;
     }
     throw new Unsupported(e.loc, 'Expected an array value');
   }
@@ -1103,7 +1107,7 @@ class Execution {
         const v = evaluate(e.operand);
         if (e.op === '!') {
           const { yes, no, exact } = apart(v);
-          return bool(predicate(v, loc).not(), (yes || no) && { yes: no, no: yes, exact });
+          return bool(predicate(v, loc).not(), (yes ?? no) && { yes: no, no: yes, exact });
         }
         if (e.op === '~' && (v.sort === 'number' || v.sort === 'float64')) return complement(toWord(v));
         if (v.sort === 'float64') {
@@ -1456,6 +1460,7 @@ class Execution {
         });
         const args = integers.map((term) => term.z);
         const [a, b] = args;
+        // oxlint-disable-next-line typescript/unbound-method -- the z3 binding's functions do not use `this`
         const choose = this.ctx.If;
         let z: Arith;
         switch (e.method) {

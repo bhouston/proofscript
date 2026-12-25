@@ -361,6 +361,7 @@ describe('explore-aliases runtime exploration', () => {
   }
   const fixture = (op: (self: Vec, a: Vec, b: Vec) => void, expected: (a: Vec, b: Vec) => number[]) => ({
     create: () => ({ receiver: new Vec(1, 2, 3), a: new Vec(4, -5, 6), b: new Vec(-7, 8, 9) }),
+    // oxlint-disable-next-line typescript/no-misused-spread -- a plain data copy is the snapshot
     snapshot: ({ a, b }: Record<string, unknown>) => expected({ ...(a as Vec) }, { ...(b as Vec) }),
     invoke: ({ receiver, a, b }: Record<string, unknown>) => op(receiver as Vec, a as Vec, b as Vec),
     check: (before: unknown, { receiver }: Record<string, unknown>) => {

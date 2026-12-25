@@ -17,7 +17,7 @@ function checked(text: string, lib = false) {
     target: ts.ScriptTarget.ES2022,
   };
   const host = ts.createCompilerHost(options);
-  const read = host.getSourceFile;
+  const read = host.getSourceFile.bind(host);
   host.getSourceFile = (file, ...args) => (file === source.fileName ? source : read(file, ...args));
   const program = ts.createProgram([source.fileName], options, host);
   return [source, program.getTypeChecker()] as const;

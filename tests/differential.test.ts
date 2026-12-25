@@ -51,6 +51,8 @@ function evaluate(fn: Fn, ...args: (number | number[])[]) {
       case 'math':
         if (expr.method === 'min') return Math.min(...expr.args.map(number));
         if (expr.method === 'max') return Math.max(...expr.args.map(number));
+      default:
+        break;
     }
     throw Error('Unexpected expression ' + JSON.stringify(expr));
   }

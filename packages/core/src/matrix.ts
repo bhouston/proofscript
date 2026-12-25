@@ -23,7 +23,8 @@ export class MatrixStorage {
   }
 
   // Returns whether the predicate declared matrix storage.
-  declare(predicate: ts.Expression, objects: Set<string>, isStorage: (owner: string, field: string) => boolean) {
+  declare(givenPredicate: ts.Expression, objects: Set<string>, isStorage: (owner: string, field: string) => boolean) {
+    let predicate = givenPredicate;
     while (ts.isParenthesizedExpression(predicate)) predicate = predicate.expression;
     if (!ts.isBinaryExpression(predicate) || predicate.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken)
       return false;

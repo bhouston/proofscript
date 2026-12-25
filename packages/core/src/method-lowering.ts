@@ -7,10 +7,13 @@ import { componentSwitch } from './component-switch.js';
 import { arraySort, declared as declaredSort, numericDefaults, parameterSort, primitive } from './declared-sorts.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerBody } from './frontend.js';
 import { declaredName, fieldsRead, isArray, isCollection } from './ir.js';
 import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { invariantMethod } from './jsdoc.js';
 import { jsdocNumericName, rejectLostType } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
@@ -432,7 +435,7 @@ function lowerWith(
         (returnType(method) || returnsVoid
           ? declaredType(returnType(method))
           : resultOf(type, method, declaration, checker));
-    const unsupported = result?.nullable || !(result || returnsVoid || plain(returnType(method)!));
+    const unsupported = result?.nullable || !((result ?? returnsVoid) || plain(returnType(method)!));
     if (!returnsVoid && unsupported) return fail(method, 'Expected a supported @return type');
     // ponytail: the engine does not carry a branch of the body into a snapshot, so the terms stay different and
     // the solver runs out of memory on hard arithmetic. Lift this once equal branches compare arm by arm.
@@ -1159,7 +1162,7 @@ function lowerWith(
         return declare(lowering, effect, scope, node.parent) ?? store(lowering, effect, scope);
       if (!ts.isCallExpression(effect) || !refers(lowering, effect, scope, {})) return;
       const callee = effect.expression as ts.PropertyAccessExpression;
-      const optional = effect.questionDotToken || callee.questionDotToken;
+      const optional = effect.questionDotToken ?? callee.questionDotToken;
       const resized =
         !optional && !hasMethodCall(callee.expression) && resize(lowering, callee, effect.arguments, scope);
       if (resized) return resized;

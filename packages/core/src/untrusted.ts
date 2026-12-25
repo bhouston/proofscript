@@ -13,7 +13,8 @@ export type Distrust = (name: string) => Diagnostic;
 export type Untrusted = ReadonlyMap<ts.Node, Distrust>;
 
 /** The top-level statement that contains a node. */
-export function topLevel(node: ts.Node): ts.Node {
+export function topLevel(givenNode: ts.Node): ts.Node {
+  let node = givenNode;
   while (node.parent && !ts.isSourceFile(node.parent)) node = node.parent;
   return node;
 }

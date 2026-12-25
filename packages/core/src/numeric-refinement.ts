@@ -48,6 +48,8 @@ export function numericSort(name: string | undefined) {
     case 'FiniteNumber':
     case 'NormalizedFloat':
       return 'float64';
+    default:
+      break;
   }
 }
 

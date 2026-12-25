@@ -152,7 +152,8 @@ export function caller() { return heavy(1, 1, 1); }
 });
 
 // Fail one call as Z3 does: no result, an error code, and no error in later calls.
-function failOnce(z3: Low, name: 'solver_pop' | 'solver_push' | 'mk_fpa_sort_64', nth: number) {
+function failOnce(z3: Low, name: 'solver_pop' | 'solver_push' | 'mk_fpa_sort_64', givenNth: number) {
+  let nth = givenNth;
   const calls = z3 as unknown as Record<string, (...args: unknown[]) => unknown>;
   const { [name]: call, get_error_code: code } = calls;
   let failed = false;

@@ -120,7 +120,8 @@ test.each<[string, string, Files]>([
     "import type { Count } from './b.js';",
     { 'b.ts': 'export const Count = 1;\nexport type Count = int;' },
   ],
-])('%s cannot hide the obligation of a numeric type', async (_, statement, files) => {
+])('%s cannot hide the obligation of a numeric type', async (_, statement, givenFiles) => {
+  let files = givenFiles;
   files = { ...files, 'b.ts': "import type { int } from '@rattlescript/core';\n" + files['b.ts'] };
   for (const code of ['f(): Count { return 0.5; }', 'f(): number { const x: Count = 0.5; return x; }']) {
     const report = await check({ 'a.ts': `${statement}\nexport function ${code}`, ...files });

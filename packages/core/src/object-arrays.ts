@@ -7,7 +7,8 @@ import type { ClassRef } from './methods.js';
 export class ObjectArrays {
   private widths = new Map<string, number>();
 
-  declare(predicate: ts.Expression, objects: Set<string>) {
+  declare(givenPredicate: ts.Expression, objects: Set<string>) {
+    let predicate = givenPredicate;
     while (ts.isParenthesizedExpression(predicate)) predicate = predicate.expression;
     if (!ts.isBinaryExpression(predicate) || predicate.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken)
       return;

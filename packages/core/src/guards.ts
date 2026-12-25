@@ -92,6 +92,8 @@ function predicate(e: Expr): string | undefined {
       const owner = e.method.startsWith('is') ? 'Number' : 'Math';
       return `globalThis.${owner}.${e.method}(${args.join(', ')})`;
     }
+    default:
+      break;
   }
 }
 
@@ -132,8 +134,7 @@ export function guardExports(javascript: string, functions: Fn[], parsed: Parsed
     if (
       fn.params.some(
         (p) =>
-          p.range ||
-          isCollection(p.sort) ||
+          (p.range ?? isCollection(p.sort)) ||
           (p.name.includes('.') && !fn.records?.some((r) => p.name.startsWith(r.name + '.'))),
       ) ||
       node.parameters.length !== inputs.length ||

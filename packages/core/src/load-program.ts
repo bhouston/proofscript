@@ -163,7 +163,8 @@ function rewriteProgram(
   host.fileExists = (path) => virtual(path) || ts.sys.fileExists(resolve(path));
   const parse = host.getSourceFile.bind(host);
   const parsedFiles = new Map<string, ts.SourceFile | undefined>();
-  const read: typeof parse = (path, ...format) => {
+  const read: typeof parse = (givenPath, ...format) => {
+    let path = givenPath;
     path = resolve(path);
     if (!parsedFiles.has(path)) parsedFiles.set(path, parse(path, ...format));
     return parsedFiles.get(path);
@@ -207,7 +208,8 @@ function rewriteProgram(
   // Hidden type errors, by their position in the original file.
   const suppressions = new Map<string, Diagnostic[]>();
   const rejectedSources = new Map<string, ts.SourceFile>();
-  host.getSourceFile = (path, version, ...args) => {
+  host.getSourceFile = (givenPath, version, ...args) => {
+    let path = givenPath;
     // Syntax does not depend on the target of the project.
     const format = { ...(version as ts.CreateSourceFileOptions), languageVersion: ts.ScriptTarget.ES2022 };
     // TypeScript normalizes Windows paths to forward slashes. The roots and
@@ -281,7 +283,7 @@ function rewriteProgram(
   };
   const program = ts.createProgram(
     // checkTypes reports a missing file.
-    [...inputs.files, ...definitions, ...(projected ? [] : inputs.ambient)].filter(host.fileExists),
+    [...inputs.files, ...definitions, ...(projected ? [] : inputs.ambient)].filter((path) => host.fileExists(path)),
     options,
     host,
   );
@@ -458,7 +460,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     /** The sources of the packs that proofs may use. */
     contracts: contracts.declarations,
     /** The rewritten form of a file, which maps positions back to the original. */
-    parsedSource(file: string): Parsed | undefined {
+    parsedSource: (file: string): Parsed | undefined => {
       const written = sourceOfMethod(file);
       if (written === undefined) return native.get(resolve(file)) ?? annotations.get(resolve(file));
       const parsed = annotations.get(resolve(written));

@@ -20,7 +20,8 @@ const messagesTs = async (source: string) => (await check(source, 'ts')).diagnos
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
 
 // A small deterministic generator for differential runs.
-function random(seed: number) {
+function random(givenSeed: number) {
+  let seed = givenSeed;
   return () => {
     seed = (seed * 1103515245 + 12345) % 2147483648;
     return seed / 2147483648;

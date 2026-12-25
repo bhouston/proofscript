@@ -38,6 +38,8 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       const no = print(expr.else);
       return test && yes && no && `(${test} ? ${yes} : ${no})`;
     }
+    default:
+      break;
   }
 }
 

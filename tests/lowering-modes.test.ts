@@ -41,7 +41,7 @@ function lowered(text: string, bind?: (source: ts.SourceFile) => void, float64 =
   bind?.(source);
   const options: ts.CompilerOptions = { types: [], lib: ['lib.es2015.d.ts'], target: ts.ScriptTarget.ES2022 };
   const host = ts.createCompilerHost(options);
-  const read = host.getSourceFile;
+  const read = host.getSourceFile.bind(host);
   host.getSourceFile = (file, ...args) => (file === source.fileName ? source : read(file, ...args));
   const program = ts.createProgram([source.fileName], options, host);
   return lower(source, program.getTypeChecker(), pack, float64, true).diagnostics.map((d) => d.message);
