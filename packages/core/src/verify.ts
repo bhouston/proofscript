@@ -353,37 +353,52 @@ export async function verifyWithTests(
   };
 }
 
-/** One native module emitted by {@link compile}. */
+/** One module emitted by {@link compile}. */
 export type Output = {
-  /** Source basename without the .rts extension. */
+  /** Absolute path of the source. */
+  source: string;
+  /**
+   * Source basename without the extension. The names of .ts and .js modules start with their folder, if they come
+   * from several folders.
+   */
   name: string;
   /** Executable ES module source. */
   javascript: string;
   /** TypeScript declaration file contents. */
   declarations: string;
-  /** Checked exports that scan a complete array, in function.parameter form. */
+  /** Checked exports that scan a complete array, in function.parameter form, or function.result for a result. */
   arrayScans?: string[];
 };
 
-/** Verification options for building native modules. */
+/** Verification options for building modules. */
 export interface CompileOptions extends Options {
-  /** Emit runtime checks for exported arguments and preconditions. Defaults to false. */
+  /**
+   * Emit runtime checks for exported arguments and preconditions, and in .ts and .js modules also for results and
+   * postconditions. Defaults to false.
+   */
   checkedExports?: boolean;
 }
 
 /** Result of compiling all requested modules together. */
 export interface CompileReport extends Report {
-  /** One output per requested module, or an empty array on failure. */
+  /**
+   * One output per requested module, and one per .ts or .js module that it imports. An empty array on failure.
+   */
   outputs: Output[];
 }
 
+function distinct(names: string[]) {
+  if (new Set(names.map((name) => name.toLowerCase())).size < names.length)
+    throw new Error('Duplicate output file names');
+}
+
 /**
- * Verify native modules and compile the requested roots in memory.
+ * Verify modules and compile them in memory.
  *
- * @param paths - One or more .rts files with distinct output basenames.
+ * @param paths - One or more .rts files with distinct output basenames. With `checkedExports`, also .ts and .js files.
  * @param config - Verification settings and optional runtime argument checks.
  * @returns The verification report and compiled outputs. Any diagnostic leaves the output list empty.
- * @throws Error for invalid configuration, non-native inputs or colliding output names.
+ * @throws Error for invalid configuration, other inputs or colliding output names.
  * @example
  * ```ts
  * import { compile } from '@rattlescript/core';
@@ -396,10 +411,13 @@ export interface CompileReport extends Report {
  */
 export async function compile(paths: string[], config: CompileOptions = {}): Promise<CompileReport> {
   const sources = paths.filter((file) => !declarationFile.test(file));
-  if (sources.some((file) => !file.endsWith('.rts'))) throw new Error('Build expects .rts source files');
-  if (new Set(sources.map((path) => basename(path).toLowerCase())).size !== sources.length)
-    throw new Error('Duplicate output file names');
-  return analyze(paths, true, config);
+  const native = sources.filter((file) => file.endsWith('.rts'));
+  if (native.length < sources.length && !config.checkedExports)
+    throw new Error('Build expects .rts source files. Other files need checked exports');
+  distinct(native.map((path) => basename(path)));
+  const report = await analyze(paths, true, config);
+  distinct(report.outputs.map(({ name }) => name));
+  return report;
 }
 
 /** Options for {@link suggestProperties}. */

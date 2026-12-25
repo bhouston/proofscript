@@ -111,7 +111,7 @@ At a call, the caller must prove the callee's `requires` clauses and may then as
 
 The failing formula has the location of the `ensures` expression in the rewritten text, on the function's line. `checkProgram` passes it through `original`, giving `clamp.js:7:22` and `[inRange]`. [cli-shared.ts](packages/cli/src/cli-shared.ts) prints the report and sets the exit code to 1.
 
-For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in [emit.ts](packages/core/src/emit.ts) erases contracts and proof-only code from the `.rts` module and prints JavaScript and declarations. [contract-docs.ts](packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs. With `--checked-exports`, `guardExports` in [guards.ts](packages/core/src/guards.ts) adds runtime checks on exported functions.
+For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in [emit.ts](packages/core/src/emit.ts) erases contracts and proof-only code from the `.rts` module and prints JavaScript and declarations. [contract-docs.ts](packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs. With `--checked-exports`, `guardExports` in [guards.ts](packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote.
 
 ## Module groups
 

@@ -11,7 +11,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 ### Where RattleScript does more
 
 - **Numbers.** RattleScript refutes `0.1 + 0.2 === 0.3`, and refutes `x + 1 > x` for a large integer `x`. Theorem proves both, because it models `number` as a real number. LemmaScript [documents](https://github.com/midspiral/LemmaScript/blob/75f305e/MODEL.md) unbounded integers and exact reals. esverify also uses integers and reals. formver-ts accepts only safe integers and checks their range.
-- **String methods.** RattleScript proves facts about the contents of `s.split(',')[k]`, `replaceAll`, `padStart` and `padEnd`. LemmaScript [knows](https://github.com/midspiral/LemmaScript/blob/75f305e/SPEC.md) only how long the parts of `split` can be. Both support `trim`, and both know the exact case only of ASCII letters.
+- **String methods.** RattleScript proves facts about the contents of `s.split(',')[k]`, `replaceAll`, `padStart` and `padEnd`. LemmaScript [knows](https://github.com/midspiral/LemmaScript/blob/75f305e/SPEC.md) only how many parts `split` can have and how long they can be. Both support `trim`, and both know the exact case only of ASCII strings.
 - **Loops that never end.** Theorem accepts a `while (true)` loop with no `decreases` clause and then proves any postcondition. RattleScript requires a measure, or infers one.
 - **Weak contracts.** `rts check --review` tries simpler implementations against a verified contract. LemmaScript’s `claimcheck` compares a contract with a description in prose.
 - **One tool for JavaScript and TypeScript.** The other tools read one or the other. LemmaScript needs Dafny or Lean, and formver-ts, esverify and RefScript need a separate Z3.
@@ -37,7 +37,6 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Suggested contracts                                              | Theorem                                                              | [#499](https://github.com/bhouston/rattlescript/issues/499) |
 | Zod schemas as contracts                                         | Theorem                                                              | [#501](https://github.com/bhouston/rattlescript/issues/501) |
 | Lemmas outside `.rts` files                                      | LemmaScript, esverify                                                | [#504](https://github.com/bhouston/rattlescript/issues/504) |
-| Runtime checks outside `.rts` files                              | LemmaScript, formver-ts                                              | [#500](https://github.com/bhouston/rattlescript/issues/500) |
 | Proofs checked by a small kernel                                 | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |
 
 The home page also links [#519](https://github.com/bhouston/rattlescript/issues/519), for `reduce` invariants in comments, and [#520](https://github.com/bhouston/rattlescript/issues/520), for `throw` in methods and `try`/`catch`.

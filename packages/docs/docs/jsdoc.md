@@ -233,5 +233,35 @@ Remove the `requires` line and the check reports `Unsafe integer arithmetic` at 
 | Source       | How contracts are written                      | Runtime behavior                                                                                                                  |
 | ------------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `.rts`       | Native clauses before function and loop bodies | RattleScript erases every proof clause and keeps function contracts as JSDoc comments                                             |
-| `.ts`, `.js` | JSDoc contract tags                            | Comments only. No runtime checks or imports                                                                                       |
+| `.ts`, `.js` | JSDoc contract tags                            | Comments only. [`--checked-exports`](#check-calls-at-run-time) writes a copy with runtime checks                                  |
 | `.ts`, `.js` | Imported helpers, with JSDoc types for JS      | Your build retains calls. `requires`, `assert` and `invariant` throw on failure. `ensures` and `decreases` do no runtime checking |
+
+## Check calls at run time
+
+A proof covers only the calls that RattleScript checked. A caller in plain JavaScript can still pass a wrong value. To reject such calls, write a checked copy of the file from [Check a discount](#check-a-discount):
+
+```sh
+rts build --checked-exports --outDir checked discount.js
+```
+
+The command verifies the file and writes `checked/discount.js` and `checked/discount.d.ts`. The source does not change. If a proof fails, nothing is written. In code, use `compile(paths, { checkedExports: true })`.
+
+An exported function in the copy checks each call in this order:
+
+1. Each argument has its declared type. An `int` must be a safe integer. An array must have no holes, and every element is checked. A field of a record must be an own data property. A parameter with a default is checked after the default applies.
+2. Each `@requires` clause is true.
+3. The body runs. If it throws, the caller gets that error and nothing else is checked.
+4. The result has its declared type and each `@ensures` clause is true. The clauses read the parameters as they were at entry. This check applies to functions with an `@ensures` clause or a result type such as `uint8`.
+
+A failed check throws a `TypeError` with the file, line and column of the clause, such as `discount.js:6:14 discount precondition failed`. The proof already covers step 4 if everything it relied on is true. The check finds the cases where it is not, such as a library that does not do what its contract says.
+
+A clause has the same meaning as in the proof. The build stops with a message if it cannot check something exactly:
+
+- A clause with `forall`, `exists` or a helper such as `noNaN` does not run. Use `every` or `some` on an array.
+- Parameters can be numbers, strings, booleans, bigints, arrays and records. `Map`, `Set` and library objects are rejected.
+- Classes, JSX and the extensions `.mts`, `.cts`, `.mjs` and `.cjs` are rejected.
+- A module must import other files of the project by a relative path.
+
+`@decreases`, `@invariant` and `@assert` are only proved. They add no runtime checks.
+
+The output is an ES module. It includes the `.ts` and `.js` files that the module imports, in the same folders. Functions that are not exported have no checks. An exported function checks every call, including calls from its own module. Each of its array parameters is read in full on every call, and the command lists them. Declarations of files with types such as `int` import them from `@rattlescript/core`.
