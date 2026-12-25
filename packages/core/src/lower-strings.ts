@@ -61,6 +61,8 @@ function splitPart(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
 const splitForm = `split is supported only as s.split(separator)[index] with a nonempty string literal and a literal index from 0 to ${maxPart}`;
 
 function stringType(type: ts.Type): boolean {
+  const constraint = type.flags & ts.TypeFlags.TypeParameter && type.getConstraint();
+  if (constraint) return stringType(constraint);
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
 }
 

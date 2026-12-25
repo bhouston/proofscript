@@ -166,6 +166,7 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
   return found;
 }
 
+const predicate = ts.SyntaxKind.TypePredicate;
 /** Insert the clauses of each contract as calls at the start of the body, and map positions back. */
 function insertClauses(file: string, input: string, functions: readonly Contracted[], projected = false) {
   const spans: {
@@ -255,7 +256,11 @@ function insertClauses(file: string, input: string, functions: readonly Contract
       text += (assigned && 'const ' + assigned) + prefix + kind + '(';
       if (kind === 'ensures' && expr) {
         // A parameter can hide the function itself.
-        const declared = (method || params.has(name)) && (fn?.type ?? ts.getJSDocReturnType(node));
+        // Outside of a generic function its type parameters are unknown.
+        const written = fn?.type ?? ts.getJSDocReturnType(node);
+        const generic =
+          !method && fn && ts.getEffectiveTypeParameterDeclarations(fn).length > 0 && written?.kind !== predicate;
+        const declared = (method || generic || params.has(name)) && written;
         const resultType = declared ? declared.getText() : 'ReturnType<typeof ' + name + '>';
         text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '
