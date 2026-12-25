@@ -17,7 +17,7 @@ import { lower } from './frontend.js';
 import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
-import { ignoredTag, inClause } from './jsdoc.js';
+import { ignoredTags, inClause } from './jsdoc.js';
 import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
@@ -32,7 +32,7 @@ import { fileSuppression, uncheckedFile } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
-import { functionNames, moduleSpecifier } from './module-scope.js';
+import { functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { findJsx, location } from './unsupported.js';
 import type { CompileOptions, CompileReport, ContractSummary, Evidence, Options, Output } from './verify.js';
 
@@ -63,27 +63,43 @@ function topLevelFunctions(source: ts.SourceFile): number {
 
 // Group roots sharing a relative dependency. Every implementation in the
 // group is checked exactly once, including imports omitted from the CLI.
-function connectedFiles(program: ts.Program, files: string[], aliased: (target: ts.SourceFile) => boolean): string[][] {
+// A type import loads nothing, so the files behind it are only read for their types.
+function connectedFiles(
+  program: ts.Program,
+  files: string[],
+  aliased: (target: ts.SourceFile) => boolean,
+  verbatim: boolean,
+): { groups: string[][]; types: string[] } {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
+  const types = new Set<string>();
+  function* imports(file: string) {
+    for (const node of program.getSourceFile(file)?.statements ?? []) {
+      const specifier = moduleSpecifier(node);
+      const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
+      if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
+      yield { dependency: resolve(target.fileName), typesOnly: loadsNothing(node, verbatim) };
+    }
+  }
   function visit(givenFile: string) {
     let file = givenFile;
     file = resolve(file);
     if (edges.has(file)) return;
     const links = new Set<string>();
     edges.set(file, links);
-    for (const node of program.getSourceFile(file)?.statements ?? []) {
-      const specifier = moduleSpecifier(node);
-      const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
-      if (!target) continue;
-      if (!relativePath(specifier.text) && !aliased(target)) continue;
-      const dependency = resolve(target.fileName);
+    for (const { dependency, typesOnly } of imports(file)) {
+      if (typesOnly) {
+        types.add(dependency);
+        continue;
+      }
       links.add(dependency);
       visit(dependency);
       edges.get(dependency)!.add(file);
     }
   }
   for (const file of files) visit(file);
+  // The types of these files can name types of others.
+  for (const file of types) for (const { dependency } of imports(file)) types.add(dependency);
   const components: string[][] = [];
   for (const root of edges.keys()) {
     const component = new Set([root]);
@@ -93,7 +109,7 @@ function connectedFiles(program: ts.Program, files: string[], aliased: (target: 
     }
     components.push([...component]);
   }
-  return components;
+  return { groups: components, types: [...types] };
 }
 
 function contractSummary(signature: CheckedSignature, parsed: Parsed | undefined, name: string): ContractSummary {
@@ -162,6 +178,7 @@ function checkTypes(
     parsedSource,
     unmodeled: rejected,
   }: LoadedProgram,
+  verbatim: boolean,
 ) {
   const implementation = isImplementation(program);
   const diagnostics: Diagnostic[] = [];
@@ -182,23 +199,18 @@ function checkTypes(
       reject('Expected a TypeScript or JavaScript implementation file');
       continue;
     }
-    if (uncheckedFile(source) >= 0) {
-      diagnostics.push(fileSuppression(source));
-      continue;
-    }
+    const before = diagnostics.length;
+    if (uncheckedFile(source) >= 0) diagnostics.push(fileSuppression(source));
     const ambiguous = source.statements.flatMap((node) => {
       const specifier = moduleSpecifier(node);
-      if (!specifier) return [];
+      if (!specifier || loadsNothing(node, verbatim)) return [];
       const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (relativePath(specifier.text) || !target || !implementation(target)) return [];
       const message = aliasProblem(specifier, source, target.fileName, options, host);
       const { line, character } = source.getLineAndCharacterOfPosition(specifier.getStart());
       return message ? [{ file, line: line + 1, column: character + 1, message }] : [];
     });
-    if (ambiguous.length) {
-      diagnostics.push(...ambiguous);
-      continue;
-    }
+    diagnostics.push(...ambiguous);
     if (native.has(file)) {
       const rts = file.slice(0, -3);
       const text = ts.sys.readFile(rts) ?? '';
@@ -213,25 +225,21 @@ function checkTypes(
           message:
             'JSDoc contract tags are not checked in .rts files. Write requires, ensures and decreases clauses before the body',
         });
-        continue;
       }
-      const dropped = ignoredTag(source);
-      if (dropped) {
+      for (const dropped of ignoredTags(source)) {
         const { line, character } = source.getLineAndCharacterOfPosition(dropped.offset);
         diagnostics.push({ file, line: line + 1, column: character + 1, message: dropped.message });
-        continue;
       }
     }
-    const annotationError = annotationErrors.get(file);
-    if (annotationError) diagnostics.push(annotationError);
+    const { others = [], ...annotationError } = annotationErrors.get(file) ?? { message: '' };
+    if ('file' in annotationError) diagnostics.push(annotationError, ...others);
     const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
       (error) => !(error.code === 8013 && inClause(source, error.start!)),
     );
     diagnostics.push(...errors.map((error) => typeError(error, parsedSource(file)?.imported)));
     // A pack can declare a type that the libraries of this program lack.
     for (const error of errors) if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
-    if (annotationError || errors.length) continue;
-    sources.push(source);
+    if (diagnostics.length === before) sources.push(source);
   }
   return { sources, diagnostics, unmodeled };
 }
@@ -265,7 +273,7 @@ async function checkGroup(
   { tape, pass, review, evidence }: Collectors,
 ): Promise<GroupResult> {
   const { program, checker, libs, untrusted, usage, rejectedSources, parsedSource } = loaded;
-  const { sources, diagnostics, unmodeled } = checkTypes(files, loaded);
+  const { sources, diagnostics, unmodeled } = checkTypes(files, loaded, library.verbatim);
   const rejected = (): GroupResult => ({
     files,
     diagnostics,
@@ -280,21 +288,33 @@ async function checkGroup(
     throws: new Set(),
     unmodeled,
   });
-  if (sources.length !== files.length) return rejected();
-  const lowered = lower(
+  const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
+    lower(
+      all,
+      checker,
+      libs,
+      config.float64,
+      config.mixed,
+      names,
+      config.projected,
+      library,
+      untrusted,
+      statementsOnly,
+    );
+  if (sources.length !== files.length) {
+    // The other problems of the modules, so that one run lists them all.
+    if (!config.projected) {
+      const all = files.flatMap((file) => program.getSourceFile(file) ?? []);
+      diagnostics.push(...lowerAll(all, true).diagnostics);
+    }
+    return rejected();
+  }
+  const lowered = lowerAll(
     // Nothing is left of a file if each of its methods was lowered from the source itself.
     sources.filter((source) => {
       const { methods, problems } = parsedSource(source.fileName) ?? {};
       return source.statements.length || (!methods?.length && !problems?.length);
     }),
-    checker,
-    libs,
-    config.float64,
-    config.mixed,
-    names,
-    config.projected,
-    library,
-    untrusted,
   );
   const { unsupported } = lowered;
   const signatures = new Map<string, CheckedSignature>(lowered.signatures);
@@ -450,7 +470,13 @@ interface Checked {
   cases: string[];
   reasons: SkipReason[];
   /** What later stages read. Absent if nothing could be checked. */
-  checked?: { loaded: LoadedProgram; groups: GroupResult[]; names: ReturnType<typeof functionNames> };
+  checked?: {
+    loaded: LoadedProgram;
+    groups: GroupResult[];
+    names: ReturnType<typeof functionNames>;
+    /** Files that only type imports reach. */
+    types: string[];
+  };
 }
 
 // Load one program, check its groups in order and map the results to the original source.
@@ -488,14 +514,24 @@ async function checkProgram(
   const { program, parsedSource } = loaded;
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = describe && declarationIndex(loaded.contracts);
-  const connected = connectedFiles(program, loaded.files, isImplementation(program));
+  const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
+  const { groups: connected, types } = connectedFiles(program, loaded.files, isImplementation(program), verbatim);
   const names = functionNames(
     connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
     // The path of the file that the user wrote.
     (file) => (loaded.virtual(file) ? file.replace(/\.[jt]s$/, '') : file),
     (source) => parsedSource(source.fileName)?.methods ?? [],
   );
-  const library = libraryImports(program, loaded.options, loaded.host, connected.flat(), loaded.approved);
+  const typeSources = types.flatMap((file) => program.getSourceFile(file) ?? []);
+  const library = libraryImports(
+    program,
+    loaded.options,
+    loaded.host,
+    connected.flat(),
+    loaded.approved,
+    typeSources,
+    verbatim,
+  );
   const groups: GroupResult[] = [];
   for (const files of connected) {
     const group = await checkGroup(files, loaded, names, library, config, collectors);
@@ -525,11 +561,15 @@ async function checkProgram(
       replayTests(tests.file, firstCase, [...found, ...suppressed], original, groups, loaded, config.projected),
     );
   if (!kinds) for (const d of original) delete d.kind;
-  return { ...result, diagnostics: original, checked: { loaded, groups, names } };
+  return { ...result, diagnostics: original, checked: { loaded, groups, names, types } };
 }
 
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
-function classInputs({ program, checker, classFiles, untrusted, globals, parsedSource }: LoadedProgram) {
+function classInputs(
+  { program, checker, classFiles, untrusted, globals, parsedSource }: LoadedProgram,
+  /** The files of the run. One that only type imports reach is not checked. */
+  files: ReadonlySet<string>,
+) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
   const roots: string[] = [];
@@ -541,7 +581,12 @@ function classInputs({ program, checker, classFiles, untrusted, globals, parsedS
       const distrust = ts.isClassDeclaration(node) && node.name && untrusted.get(node);
       if (!distrust) continue;
       names.add(node.name!.text);
-      if (contractClass(node) && uncheckedFile(checked) < 0) diagnostics.push(distrust(node.name!.text));
+      if (files.has(file) && contractClass(node) && uncheckedFile(checked) < 0)
+        diagnostics.push(distrust(node.name!.text));
+    }
+    if (!files.has(file)) {
+      distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);
+      continue;
     }
     if (source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? ''))) continue;
     distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);
@@ -610,6 +655,8 @@ function explainUnapproved(unapproved: string[], unmodeled: Set<string>): Diagno
     .map((path) => ({ file: path, line: 1, column: 1, message: 'Unapproved contract pack' }));
 }
 
+const onlyModules = 'Checked exports support .ts and .js files without JSX';
+
 // Why a .ts or .js module cannot be compiled with checks, or undefined. `kept` has the imports of its output.
 function unguarded(
   source: ts.SourceFile,
@@ -617,8 +664,7 @@ function unguarded(
   { program, checker }: LoadedProgram,
 ): { node: ts.Node; message: string } | undefined {
   const jsx = findJsx(source);
-  if (jsx || !/\.[jt]s$/.test(source.fileName))
-    return { node: jsx ?? source, message: 'Checked exports support .ts and .js files without JSX' };
+  if (jsx || !/\.[jt]s$/.test(source.fileName)) return { node: jsx ?? source, message: onlyModules };
   const cls = source.statements.find(ts.isClassDeclaration);
   if (cls)
     return {
@@ -639,7 +685,7 @@ function unguarded(
 
 // Compile the requested modules of a program without diagnostics, and the .ts and .js modules that they import.
 function emitOutputs(
-  { loaded, groups, names }: NonNullable<Checked['checked']>,
+  { loaded, groups, names, types }: NonNullable<Checked['checked']>,
   checkedExports?: boolean,
 ): { outputs: Output[]; diagnostics: Diagnostic[] } {
   const { program, checker, native, files, parsedSource } = loaded;
@@ -658,8 +704,22 @@ function emitOutputs(
     diagnostics.push(...result.diagnostics);
   };
   const written = groups.flatMap((group) => group.files).filter((path) => !native.has(path));
+  // The declarations of the modules can import from files that are not checked.
+  const declared = types.filter((path) => written.length && !written.includes(path) && !native.has(path));
   if (written.length)
-    for (const { output, diagnostics: errors } of emitSources(written, loaded.options, loaded.sourceHost)) {
+    for (const { output, diagnostics: errors } of emitSources(
+      [...written, ...declared],
+      loaded.options,
+      loaded.sourceHost,
+    )) {
+      if (declared.includes(output.source)) {
+        output.javascript = '';
+        diagnostics.push(...errors.map(diagnostic));
+        if (!/\.[jt]s$/.test(output.source))
+          diagnostics.push({ file: output.source, line: 1, column: 1, message: onlyModules });
+        else outputs.push(output);
+        continue;
+      }
       const parsed = parsedSource(output.source) ?? { original: (d) => d };
       const kept = new Set(ts.preProcessFile(output.javascript).importedFiles.map((file) => file.fileName));
       const source = program.getSourceFile(output.source)!;
@@ -741,7 +801,7 @@ export async function analyze(
   const { loaded } = checked;
   for (const item of review ?? [])
     if (loaded.native.has(resolve(item.file))) item.file = resolve(item.file).slice(0, -3);
-  const selected = classInputs(loaded);
+  const selected = classInputs(loaded, new Set(checked.groups.flatMap(({ files }) => files)));
   diagnostics.push(...selected.diagnostics);
   if (selected.classes.roots.length) {
     const methods = await checkClasses(selected.classes, checkSettings(config, true), collectors, found.cases.length);

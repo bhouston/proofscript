@@ -1705,13 +1705,7 @@ const isEmptyArray = (node: ts.Expression) => ts.isArrayLiteralExpression(node) 
 /** The constants of the file with a closed initializer, as in a function. Any other name stays unknown. */
 function moduleConstants(source: ts.SourceFile, checker: ts.TypeChecker) {
   const constants: Constants = new Set();
-  const attempt = (action: () => void) => {
-    try {
-      action();
-    } catch {}
-  };
-  for (const node of source.statements)
-    if (ts.isVariableStatement(node)) attempt(() => constant(node, checker, constants, attempt));
+  for (const node of source.statements) if (ts.isVariableStatement(node)) constant(node, checker, constants, () => {});
   return constants;
 }
 

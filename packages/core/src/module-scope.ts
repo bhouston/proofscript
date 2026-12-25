@@ -34,13 +34,40 @@ export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants:
   return declaration && constants.has(declaration) ? (declaration as ts.VariableDeclaration) : undefined;
 }
 
-/** Why a function cannot use an imported name that is no function. */
-export function importedValue(name: string, declaration: ts.Declaration | undefined) {
+const scalarKeywords = new Set([
+  ts.SyntaxKind.NumberKeyword,
+  ts.SyntaxKind.BigIntKeyword,
+  ts.SyntaxKind.BooleanKeyword,
+  ts.SyntaxKind.StringKeyword,
+]);
+const initialize =
+  'Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter';
+
+/** Why a function cannot use a name from the top level of a file that is no checked function or constant. */
+export function moduleValue(name: string, declaration: ts.Declaration | undefined, imported: boolean) {
+  const [a, value] = imported ? ['an imported', 'Import'] : ['a module', name];
+  if (declaration && ts.isEnumDeclaration(declaration))
+    return `${name} is an enum, whose values are unknown here. Declare a constant for each value, or a union of the values as a type`;
   if (!declaration || (!ts.isVariableDeclaration(declaration) && !ts.isBindingElement(declaration)))
-    return 'Import must resolve to a supplied function declaration or constant';
+    return `${value} must ${imported ? 'resolve to' : 'be'} a supplied function declaration or constant`;
+  const statement = ts.findAncestor(declaration, ts.isVariableStatement);
+  const lost = statement && javascriptFile.test(declaration.getSourceFile().fileName) && lostStatementType(statement);
+  if (lost) return lost;
+  const type = ts.isVariableDeclaration(declaration) && (declaration.type ?? ts.getJSDocType(declaration));
+  const typed = type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind);
   return (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
-    ? `${name} is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter`
-    : `${name} is an imported variable that can change. Declare it with const, or pass its value as a parameter`;
+    ? `${name} is ${a} constant whose value is unknown here. ${initialize}` +
+        (typed ? '. Its type can only be number, bigint, boolean or string, or left out' : '')
+    : `${name} is ${a} variable that can change. Declare it with const, or pass its value as a parameter`;
+}
+
+/** Whether a declaration is a value of the module itself that is no function with a report of its own. */
+export function isModuleValue(d: ts.Declaration) {
+  if (ts.isEnumDeclaration(d) || ts.isClassDeclaration(d) || ts.isModuleDeclaration(d))
+    return ts.isSourceFile(d.parent);
+  if (!ts.isVariableDeclaration(d) && !ts.isBindingElement(d)) return false;
+  const statement = ts.findAncestor(d, (node) => ts.isStatement(node) || ts.isFunctionLike(node));
+  return !!statement && !ts.isFunctionLike(statement) && ts.isSourceFile(statement.parent) && !inertArrowBinding(d);
 }
 
 /** `imports` admits imported constants. A module can run before one that it imports, if they import each other. */
@@ -198,52 +225,32 @@ export function* declarations(file: ts.SourceFile) {
   }
 }
 
+/** Add the constants of a statement whose value is known, and give `unknown` the other declarations. */
 export function constant(
   node: ts.VariableStatement,
   checker: ts.TypeChecker,
   constants: Constants,
-  attempt: (action: () => void) => void,
+  unknown: (d: ts.VariableDeclaration, reason: string) => void,
 ) {
-  // Mutable bindings are not modeled, but their initializers still run at
-  // module load. Admit only inert initializers; reads and writes in functions
-  // remain unsupported and the bindings must not enter the constants set.
-  if ((node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Let) {
-    for (const d of node.declarationList.declarations)
-      attempt(() => {
-        if (!ts.isIdentifier(d.name) || (d.initializer && !closed(d.initializer, checker, constants)))
-          fail(d, 'Top-level let bindings need an initializer without effects or exceptions');
-      });
-    return;
+  const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
+  const lost = javascriptFile.test(node.getSourceFile().fileName) && lostStatementType(node);
+  for (const d of node.declarationList.declarations) {
+    if (inertArrowBinding(d)) continue;
+    const known = !!d.initializer && closed(d.initializer, checker, constants);
+    const type = d.type ?? ts.getJSDocType(d);
+    if (kind === ts.NodeFlags.Let) {
+      if (!ts.isIdentifier(d.name) || (d.initializer && !known))
+        unknown(d, 'Top-level let bindings need an initializer without effects or exceptions');
+    } else if (kind !== ts.NodeFlags.Const || node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword))
+      unknown(d, 'Only top-level const declarations are supported');
+    else if (lost) unknown(d, lost);
+    else if (!ts.isIdentifier(d.name) || !known || (type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind)))
+      unknown(
+        d,
+        'Top-level constants need a closed initializer of literals, operators, earlier constants of the same file and Math or Number members',
+      );
+    else constants.add(d);
   }
-  if (
-    (node.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
-    node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword)
-  )
-    fail(node, 'Only top-level const declarations are supported');
-  for (const d of node.declarationList.declarations)
-    attempt(() => {
-      if (inertArrowBinding(d)) return;
-      const lost = javascriptFile.test(d.getSourceFile().fileName) && lostStatementType(node);
-      if (lost) fail(d, lost);
-      const type = d.type ?? ts.getJSDocType(d);
-      if (
-        !ts.isIdentifier(d.name) ||
-        !d.initializer ||
-        (type &&
-          ![
-            ts.SyntaxKind.NumberKeyword,
-            ts.SyntaxKind.BigIntKeyword,
-            ts.SyntaxKind.BooleanKeyword,
-            ts.SyntaxKind.StringKeyword,
-          ].includes(type.kind)) ||
-        !closed(d.initializer, checker, constants)
-      )
-        fail(
-          d,
-          'Top-level constants need a closed initializer of literals, operators, earlier constants of the same file and Math or Number members',
-        );
-      constants.add(d);
-    });
 }
 
 // An import and a local declaration can share a name if one is a type and the other a value.
@@ -265,6 +272,24 @@ export function moduleSpecifier(node: ts.Node) {
   return module && ts.isStringLiteral(module) ? module : undefined;
 }
 
+/** Whether an import or re-export names only types, so that it loads nothing. `verbatim` is `verbatimModuleSyntax`. */
+export function loadsNothing(node: ts.Node, verbatim: boolean) {
+  const all = (names: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>) =>
+    !verbatim && names.length > 0 && names.every((name) => name.isTypeOnly);
+  // An import between .rts files brings definitions that a proof uses.
+  if (isNative(node.getSourceFile())) return false;
+  if (ts.isExportDeclaration(node))
+    return (
+      node.isTypeOnly ||
+      (!!node.exportClause && ts.isNamedExports(node.exportClause) && all(node.exportClause.elements))
+    );
+  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+  if (!clause) return false;
+  if (clause.phaseModifier === ts.SyntaxKind.TypeKeyword) return true;
+  const { namedBindings } = clause;
+  return !clause.name && !!namedBindings && ts.isNamedImports(namedBindings) && all(namedBindings.elements);
+}
+
 /** Check that an import or re-export can only mean the module that TypeScript reads. */
 export function checkModule(
   node: ts.ImportDeclaration | ts.ExportDeclaration,
@@ -274,8 +299,7 @@ export function checkModule(
 ) {
   const module = moduleSpecifier(node);
   const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
-  if (!module || (ts.isImportDeclaration(node) && !clause))
-    fail(node, 'An import without a name is unsupported, because it only runs the code of the module');
+  if (!module) fail(node, 'Expected the name of a module');
   const path = module.text;
   const contracts = path === '@rattlescript/core';
   const source = node.getSourceFile();

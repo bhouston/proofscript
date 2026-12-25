@@ -134,12 +134,12 @@ const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
 
 /**
- * Find a contract tag that no checker reads because it is misspelled or sits
+ * Find the contract tags that no checker reads because they are misspelled or sit
  * in an ordinary comment. Its author would take a passing file for a proof.
  */
-export function ignoredTag(source: ts.SourceFile): { offset: number; message: string } | undefined {
+export function ignoredTags(source: ts.SourceFile): { offset: number; message: string }[] {
   const { text } = source;
-  let found: { offset: number; message: string } | undefined;
+  const found: { offset: number; message: string }[] = [];
   function comment(start: number, end: number) {
     const jsdoc = text.startsWith('/**', start);
     // Only a tag that starts its line. Commented-out JSDoc in `//` lines has a `*` first.
@@ -152,12 +152,12 @@ export function ignoredTag(source: ts.SourceFile): { offset: number; message: st
         name === tag
           ? 'Contract tag @' + name + ' is ignored in an ordinary comment. Use a JSDoc comment that starts with /**'
           : unknownTag(name, tag);
-      found ??= { offset: start + match.index, message };
+      found.push({ offset: start + match.index, message });
     }
   }
   // Walk parsed tokens so that strings, templates and regex literals are not read as comments.
   (function visit(node: ts.Node) {
-    if (found || ts.isJSDoc(node)) return;
+    if (ts.isJSDoc(node)) return;
     if (ts.isToken(node)) {
       ts.forEachLeadingCommentRange(text, node.getFullStart(), comment);
       ts.forEachTrailingCommentRange(text, node.end, comment);
@@ -354,6 +354,9 @@ export function methodContracts(source: ts.SourceFile) {
   return { text, origin: inserted.origin };
 }
 
+/** Why a file cannot be read. `others` has its further problems. */
+export type Rejection = Diagnostic & { others?: Diagnostic[] };
+
 export function annotate(
   file: string,
   givenInput: string,
@@ -371,7 +374,7 @@ export function annotate(
   methodSources?: MethodSources,
   // Leave top-level functions out of the projection.
   classesOnly = false,
-): Parsed | Diagnostic | undefined {
+): Parsed | Rejection | undefined {
   let input = givenInput;
   if (!project && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, contractTags))) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
@@ -436,7 +439,10 @@ export function annotate(
     for (const match of input.slice(start, end).matchAll(everyTag))
       if (pattern.test(match[1]!) || inChecked(start + match.index)) unbound.add(start + match.index);
   }
-  function inspect(node: ts.Node): Diagnostic | undefined {
+  // Every problem by its position, so that one run lists them all.
+  const problems = new Map<number, string>();
+  const reject = (offset: number, message: string) => problems.has(offset) || problems.set(offset, message);
+  function inspect(node: ts.Node): void {
     if (ts.isJSDoc(node)) {
       // Field permissions apply only to class members.
       const member = project && ts.isClassElement(node.parent);
@@ -447,33 +453,34 @@ export function annotate(
         // TypeScript also parses inline mentions in prose as JSDoc tags.
         const start = tag.getStart();
         const line = input.slice(Math.max(node.pos + 3, input.lastIndexOf('\n', start) + 1), start);
-        if (/^\s*\*?\s*$/.test(line)) return diagnostic(start, unknownTag(name, suggestion));
+        if (/^\s*\*?\s*$/.test(line)) reject(start, unknownTag(name, suggestion));
       }
       return;
     }
     if (ts.isIdentifier(node) && node.text.startsWith(prefix))
-      return diagnostic(node.getFullStart(), 'Reserved JSDoc helper identifier');
+      reject(node.getFullStart(), 'Reserved JSDoc helper identifier');
     if (ts.isToken(node)) {
       ts.forEachLeadingCommentRange(input, node.getFullStart(), comment);
       ts.forEachTrailingCommentRange(input, node.end, comment);
       return;
     }
-    for (const child of node.getChildren(source)) {
-      const problem = inspect(child);
-      if (problem) return problem;
-    }
+    node.getChildren(source).forEach(inspect);
   }
-  const issue = inspect(source);
-  if (issue) return issue;
+  inspect(source);
   const problem = bodyProblem(source);
-  if (problem) return diagnostic(problem.tag.getStart(), problem.message);
+  if (problem) reject(problem.tag.getStart(), problem.message);
   const limit = ownLimit(source);
-  if (limit) return diagnostic(limit.getStart(), confusedLimit(limit.text));
+  if (limit) reject(limit.getStart(), confusedLimit(limit.text));
   const call = ownFunction(source, project && !classesOnly);
-  if (call) return diagnostic(call.tag.getStart(), ownCall(call.name));
-  const ignored = ignoredTag(source);
-  if (ignored) return diagnostic(ignored.offset, ignored.message);
+  if (call) reject(call.tag.getStart(), ownCall(call.name));
+  for (const { offset, message } of ignoredTags(source)) reject(offset, message);
+  const rejected = (): Rejection | undefined => {
+    const [first, ...others] = [...problems].map(([offset, message]) => diagnostic(offset, message));
+    return first && { ...first, ...(others.length && { others }) };
+  };
   if (project) {
+    const problem = rejected();
+    if (problem) return problem;
     const parsed = isolate(
       source,
       unbound,
@@ -489,14 +496,13 @@ export function annotate(
     if ('message' in parsed) return labeled(parsed);
     return { ...parsed, labeled, original: (d) => labeled(parsed.original(d)) };
   }
-  if (!unbound.size) return;
+  if (!unbound.size) return rejected();
   const functions = source.statements.flatMap((node): Contracted[] => {
     const { name, fn } = ts.isFunctionDeclaration(node) ? { name: node.name, fn: node } : (constArrow(node) ?? {});
     return name && fn?.body ? [{ node, name: name.text, fn }] : [];
   });
   const inserted = insertClauses(file, input, functions, projected);
-  if (inserted.malformed)
-    return diagnostic(inserted.malformed.getStart(), expressionExpected(inserted.malformed.tagName.text));
+  if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed.tagName.text));
   for (const { node } of functions)
     for (const tag of [
       ...ts.getJSDocTags(node).filter(({ tagName }) => markers.has(tagName.text)),
@@ -508,11 +514,11 @@ export function annotate(
     if (
       !source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end && hasContractTag(s))
     )
-      return diagnostic(
+      reject(
         offset,
         strayTag(source, offset, 'Expected a contract tag on a top-level function or const arrow function'),
       );
-  if (!inserted.count) return;
+  if (problems.size || inserted.malformed || !inserted.count) return rejected();
   const end = inserted.text.length;
   const text =
     inserted.text +

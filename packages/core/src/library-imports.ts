@@ -311,6 +311,10 @@ export function libraryImports(
   host: ts.CompilerHost,
   files: string[],
   approved?: ReadonlySet<string>,
+  /** The files that only type imports reach. */
+  types: ts.SourceFile[] = [],
+  /** Whether an import of names that all have `type` still loads the module, as `verbatimModuleSyntax` says. */
+  verbatim = false,
 ) {
   const owners = files.map((file) => owner(file.replace(/\.rts\.ts$/, '.rts')));
   const own = (file: string) => owners.some(({ dir }) => dir === owner(file).dir);
@@ -408,5 +412,13 @@ export function libraryImports(
       },
     };
   }
-  return { declaration, contract };
+  /** Why a type of a file that is not checked cannot be used. An error in it can give it another meaning. */
+  function typeProblem(node: ts.Declaration): string | undefined {
+    const source = node.getSourceFile();
+    const error = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].find(
+      ({ start }) => node.pos <= start! && start! < node.end,
+    );
+    return error && `TS${error.code} ${ts.flattenDiagnosticMessageText(error.messageText, '\n')}`;
+  }
+  return { declaration, contract, typeProblem, types, verbatim };
 }

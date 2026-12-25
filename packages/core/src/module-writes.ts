@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { bodyTags, confusedLimit, limitName } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { jsdocNumericName } from './jsdoc-numeric.js';
+import { fail } from './unsupported.js';
 import { suppresses } from './untrusted.js';
 
 // Isolated checks read declarations and ignore the rest of the module. This is
@@ -547,6 +548,10 @@ function valueUse(node: ts.Identifier) {
   );
 }
 
+/** A use of `eval`, which can also give a function or a constant of the module another value. */
+export const usesEval = (node: ts.Node): ts.Node | undefined =>
+  ts.isIdentifier(node) && node.text === 'eval' && runsText(node) ? node : ts.forEachChild(node, usesEval);
+
 // `eval` and `Function` run text that this package does not read.
 function runsText(node: ts.Identifier) {
   if (node.text === 'eval')
@@ -575,10 +580,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   function builtin(node: ts.Expression) {
     let root = unwrap(node);
     while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
-    if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text)) throw new Error(shadowed);
+    if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text)) fail(root, shadowed);
   }
   function globalValue(object: ts.Expression | undefined, key: string | undefined) {
-    if (object && key && globalObjects.has(unwrap(object).getText()) && intrinsics.has(key)) throw new Error(shadowed);
+    if (object && key && globalObjects.has(unwrap(object).getText()) && intrinsics.has(key)) fail(object, shadowed);
   }
   function property(key: string, object?: ts.Expression, value?: Stored) {
     globalValue(object, key);
@@ -590,7 +595,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     let node = givenNode;
     node = unwrap(node);
     if (ts.isIdentifier(node)) {
-      if (intrinsics.has(node.text)) throw new Error(shadowed);
+      if (intrinsics.has(node.text)) fail(node, shadowed);
       writes.bindings.add(node.text);
     } else if (ts.isPropertyAccessExpression(node)) {
       builtin(node.expression);
@@ -658,11 +663,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   let prototypes = false;
   function visit(node: ts.Node): void {
     prototypes ||= reachesPrototype(node, arrayMethod);
-    if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) throw new Error(shadowed);
-    if (ts.isIdentifier(node) && runsText(node))
-      throw new Error(`${node.text} may replace any declaration of the module`);
+    if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) fail(node, shadowed);
+    if (ts.isIdentifier(node) && runsText(node)) fail(node, `${node.text} may replace any declaration of the module`);
     if ((ts.isIdentifier(node) && indirect(node)) || (ts.isStringLiteralLike(node) && namedMember(node)))
-      throw new Error(`Using ${node.text} indirectly is unsupported in isolated mode. Call its members directly`);
+      fail(node, `Using ${node.text} indirectly is unsupported in isolated mode. Call its members directly`);
     if (
       (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
       /^__define[GS]etter__$/.test(node.text) &&
@@ -700,11 +704,11 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     ts.forEachChild(node, visit);
   }
   const taken = contractName(file);
-  if (taken) throw new Error(confused(taken));
+  if (taken) fail(file, confused(taken));
   const limit = ownLimit(file);
-  if (limit) throw new Error(confusedLimit(limit.text));
+  if (limit) fail(limit, confusedLimit(limit.text));
   const call = ownFunction(file, false);
-  if (call) throw new Error(ownCall(call.name));
+  if (call) fail(call.tag, ownCall(call.name));
   visit(file);
   // An array is read through its iterator and its constructor, and an accessor can stand in for an absent element.
   const patches =
