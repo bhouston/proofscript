@@ -173,14 +173,12 @@ function members(type: ts.TypeNode, checker: ts.TypeChecker): ts.NodeArray<ts.Ty
   const { declarations } = symbol;
   const declaration = declarations[0]!;
   if (ts.isInterfaceDeclaration(declaration)) {
+    const platform = declarations.filter((d) => platformFile(d.getSourceFile())).length;
+    // Another library also adds to Date.
+    if (platform && symbol.name === 'Date') unsupported(type, dateHint);
     // Its properties can be getters whose value changes, such as History.length.
-    if (declarations.some((d) => platformFile(d.getSourceFile())))
-      unsupported(
-        type,
-        symbol.name === 'Date'
-          ? dateHint
-          : `${symbol.name} is a built-in object. Pass the values that the function needs instead`,
-      );
+    if (platform === declarations.length)
+      unsupported(type, `${symbol.name} is a built-in object. Pass the values that the function needs instead`);
     // A generic interface needs type arguments, which were rejected above.
     if (declarations.length !== 1 || declaration.heritageClauses)
       unsupported(type, 'Expected a record interface without extends or merged declarations');
