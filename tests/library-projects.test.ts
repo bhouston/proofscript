@@ -349,7 +349,11 @@ test('a project counts the files that it leaves out, also those that import a li
   const { files, skipped, compilerOptions } = loadProject([], { project: dir });
   expect(files).toEqual([join(dir, 'main.ts')]);
   expect(skipped).toEqual([join(dir, 'plain.ts')]);
-  expect(await verify([...files, ...skipped], { compilerOptions })).toEqual({ verified: ['f', 'g'], diagnostics: [] });
+  expect(await verify([...files, ...skipped], { compilerOptions })).toEqual({
+    verified: ['f', 'g'],
+    mayThrow: ['f', 'g'],
+    diagnostics: [],
+  });
 });
 
 test('contracts that `rts build` wrote are read in a project', async () => {
