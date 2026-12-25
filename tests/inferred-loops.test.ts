@@ -55,7 +55,11 @@ test('checks the arrayMin traversal from Three.js utils with integer elements an
 });
 
 test.each([
-  ['1', 'i + 1', 'Supply an explicit loop invariant (Loop invariant failed on entry)'],
+  [
+    '1',
+    'i - 1',
+    'Supply an explicit loop invariant (Loop invariant not preserved). No inferred invariant proves it. Write an invariant for the loop at line 3',
+  ],
   ['0', 'i', 'Supply an explicit loop decreases clause (Loop measure did not strictly decrease)'],
 ])('checks %s then %s against inferred clauses', async (start, update, message) => {
   const report = await verify([
@@ -123,4 +127,132 @@ test('only publishes the candidates that passed all loop obligations', async () 
     const explicit = await verify([scan(step, 'invariant 0 <= i && i <= xs.length;')]);
     expect(explicit.diagnostics[0].message).toBe('Loop invariant not preserved');
   }
+});
+
+// Each scan can start past its limit, and then runs no iteration.
+const starts = (doc: string, params: string, body: string) => `/**
+ * @param {readonly number[]} xs
+ * @param {int} from
+ * @returns {int}
+${doc.replace(/^/gm, ' * ')}
+ */
+export function scan(${params}) {
+${body}
+}`;
+const from = 'for (let i = from; i < xs.length; i++) if (xs[i] === 0) return i;\nreturn -1;';
+test.each([
+  [
+    'a parameter',
+    starts(
+      '@requires 0 <= from && from <= xs.length\n@ensures result === -1 || (from <= result && result < xs.length)',
+      'xs, from',
+      from,
+    ),
+    'from <= result',
+    'from < result',
+  ],
+  [
+    'a parameter past the end',
+    starts('@requires 0 <= from\n@ensures result === -1 || from <= result', 'xs, from', from.replace('i++', 'i += 2')),
+    'from <= result',
+    'from < result',
+  ],
+  [
+    '1 in a possibly empty array',
+    starts('@ensures result === -1 || 1 <= result', 'xs, from', from.replace('i = from', 'i = 1')),
+    '1 <= result',
+    '2 <= result',
+  ],
+  [
+    'a negative literal',
+    starts('@ensures result === 5', 'xs, from', 'let i = -5;\nwhile (i < 5) i++;\nreturn i;'),
+    '=== 5',
+    '=== 6',
+  ],
+  [
+    'a literal past a literal limit',
+    starts('@ensures result === 7', 'xs, from', 'let i = 7;\nwhile (i < 5) i++;\nreturn i;'),
+    '=== 7',
+    '=== 5',
+  ],
+  [
+    '1 with a stride',
+    starts(
+      '@requires xs.length % 3 === 1\n@ensures result === xs.length',
+      'xs, from',
+      'let i = 1;\nwhile (i < xs.length) i += 3;\nreturn i;',
+    ),
+    '=== 1',
+    '=== 2',
+  ],
+  [
+    'zero below a limit that can be negative',
+    starts('@ensures result === (from < 0 ? 0 : from)', 'xs, from', 'let i = 0;\nwhile (i < from) i++;\nreturn i;'),
+    '? 0',
+    '? 1',
+  ],
+  [
+    'a parameter, counting down',
+    starts(
+      '@requires from < xs.length\n@ensures result === -1 || (0 <= result && result <= from)',
+      'xs, from',
+      'for (let i = from; i >= 0; i--) if (xs[i] === 0) return i;\nreturn -1;',
+    ),
+    'result <= from',
+    'result < from',
+  ],
+])('infers the bounds of a scan that starts at %s', async (_, source, right, wrong) => {
+  expect((await verify([fixture(source, 'start.js')])).diagnostics).toEqual([]);
+  expect(source).toContain(right);
+  const report = await verify([fixture(source.replace(right, wrong), 'start.js')]);
+  expect(report.diagnostics).toEqual([
+    expect.objectContaining({
+      message: expect.stringMatching(/^Postcondition failed/),
+      counterexample: expect.any(Object),
+    }),
+  ]);
+});
+
+test('reads before a start that can be negative stay rejected', async () => {
+  const source = starts('@ensures true', 'xs, from', from);
+  const report = await verify([fixture(source, 'negative.js')]);
+  expect(report.diagnostics[0]?.message).toMatch(/Unsafe integer arithmetic|Array index out of bounds|explicit loop/);
+});
+
+test('a loop inside another keeps the start of each', async () => {
+  const source = `
+    export function f(xs: readonly number[], a: int): int {
+      requires(0 <= a && a <= xs.length);
+      ensures((r: int) => r === -1 || a <= r);
+      for (let i = a; i < xs.length; i++) {
+        let j = i;
+        while (j < xs.length && xs[j] === 0) j++;
+        if (j > i + 2) return LAST;
+        for (let k = i; k >= 0; k--) if (xs[k] === 5) return i;
+      }
+      return -1;
+    }`;
+  const head = "import { ensures, requires, type int } from '@rattlescript/core';";
+  expect((await verify([fixture(head + source.replace('LAST', 'j'), 'nested.ts')])).diagnostics).toEqual([]);
+  const report = await verify([fixture(head + source.replace('LAST', 'j - i'), 'nested.ts')]);
+  expect(report.diagnostics[0]?.message).toMatch(/^Postcondition failed/);
+});
+
+test('a counter that a body moves back keeps its lower bound, and its start is no bound', async () => {
+  const source = `import { decreases, ensures, requires, type int } from '@rattlescript/core';
+    export function f(a: int, n: int): int {
+      requires(0 <= a && a <= n && n < 1000);
+      ensures((r: int) => 0 <= r);
+      let i = a;
+      let left = 10;
+      while (i < n && left > 0) {
+        decreases(left > 0 ? left : 0);
+        left--;
+        i = 0;
+      }
+      return i;
+    }`;
+  expect((await verify([fixture(source, 'back.ts')])).diagnostics).toEqual([]);
+  const wrong = await verify([fixture(source.replace('0 <= r', 'a <= r'), 'back.ts')]);
+  expect(wrong.diagnostics[0]?.message).toMatch(/^Postcondition failed/);
 });

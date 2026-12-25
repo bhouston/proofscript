@@ -8,7 +8,7 @@ import { newCollection } from './lower-collections.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { bindRecord, changedRecord, ofRecord } from './lower-records.js';
 import { contract, convert, executable, numericDeclaration, type Lowering } from './lowering.js';
-import { binary as scalarBinary, compoundOperator, type Typed } from './scalar.js';
+import { binary as scalarBinary, compoundOperator, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
@@ -175,6 +175,8 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
       mixed,
       fail,
     );
+    // `+` joins a string, but `++` makes a number of it.
+    if (step && !numeric(value.sort) && value.sort !== 'bigint') fail(step, 'Expected a number');
     expr = convert(value, sort, update);
   }
   if (

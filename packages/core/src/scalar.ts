@@ -145,6 +145,11 @@ export function scalar(
       expr: { loc, kind: 'literal', value: node.kind === ts.SyntaxKind.TrueKeyword },
     };
   }
+  if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && compoundOperator(node.operator))
+    fail(
+      node,
+      `Unsupported ${ts.tokenToString(node.operator)} as a value, except at the start of a while condition. Update ${node.operand.getText()} in its own statement`,
+    );
   if (ts.isPrefixUnaryExpression(node)) {
     const { sort, expr: operand } = expression(node.operand);
     const op = ts.tokenToString(node.operator);
