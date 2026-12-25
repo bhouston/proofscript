@@ -393,3 +393,11 @@ test.each([
   expect(verified).toEqual([]);
   expect(messages[0]).toContain(message);
 });
+
+test('both arms of a branch can assign one value', async () => {
+  const code = `<T>(c: boolean, x: T, y: T): T { let r = y; if (c) { r = x; } else { r = x; } return r; }`;
+  const right = await check(`/** @ensures Object.is(result, x) */ export function f${code}`);
+  expect(right).toMatchObject({ verified: ['f'], messages: [] });
+  const wrong = await check(`/** @ensures Object.is(result, y) */ export function f${code}`);
+  expect(wrong).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});
