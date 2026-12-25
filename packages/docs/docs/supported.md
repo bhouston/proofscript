@@ -82,7 +82,7 @@ export default function unit(x: number): number {
 - A file that is imported or re-exported by a relative path or a [path alias](tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
 - `import type`, `export type` and an import whose names all have `type` load nothing, so RattleScript reads the types of that file but does not check it. If it has contracts, the report counts them as not checked, with a line such as `b.ts: 1 contract not checked. Only its types are imported`. With `verbatimModuleSyntax`, only the first two load nothing. Node.js also runs `./b.ts` for `import { type T } from './b.ts'`. The file is still not checked, but RattleScript looks for [changes to built-in objects](#code-that-is-not-checked) in it.
 - An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, constants, package functions with contracts, record types and aliases of `bigint`, `number`, `boolean` and `string` types, such as `type Unit = 'kg' | 'lb'`. Any other name is an error where the function uses it.
-- An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `var` follows [rules of its own](#variables-declared-with-var). An imported `let`, and a constant of a package, are errors where a function uses them.
+- An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, [powers](#powers-of-constants), and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `var` follows [rules of its own](#variables-declared-with-var). An imported `let`, and a constant of a package, are errors where a function uses them.
 - Importing a package is assumed to leave JavaScript's built-ins as they are.
 - A namespace can only be used to name its exports, as in `m.unit(x)`. It cannot be passed, copied or indexed.
 - `export default` needs a name. Expressions and functions without a name are unsupported.
@@ -282,8 +282,25 @@ export function firstPositive(xs: readonly number[]): number {
 | A constant for a `Math` function    | Partial     | `const nativeMax = Math.max` can be called as `nativeMax(a, b)`, except in contracts and `--isolated` functions. Also for `Number`.   |
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
-| `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
+| `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`.                                                                        |
+| `%` on fractions                    | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](numbers.md#bigint-shifts-and-conversions).  |
+
+### Powers of constants
+
+`a ** b` and `Math.pow(a, b)` have an exact value if both operands are integer constants of type `number` and the result is a safe integer. An operand can be a literal, a constant, or a sum, difference, product or power of them. In the initializer of a constant, the operands must come from its own file:
+
+```ts
+const maxDays = Math.pow(10, 8);
+const maxTime = maxDays * 24 * 60 * 60 * 1000;
+
+/** @ensures result === 8640000000000000 */
+export function latest(): number {
+  return maxTime;
+}
+```
+
+JavaScript lets an engine approximate other powers. `10 ** -2`, `x ** 2` with a variable and `2n ** 3n` are rejected, and so is a function that uses a constant such as `const cent = Math.pow(10, -2)`. Write `0.01` or `x * x` instead. In a function, `Math.pow` with other operands has a contract, which does not give the exact value.
 
 ### Values as conditions
 

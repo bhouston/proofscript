@@ -1814,10 +1814,14 @@ class Execution {
           const known = apart(a)[side];
           const scope = new Map(env);
           const other = this.within(known, () =>
-            this.expr(e.right, scope, path.and(e.op === '&&' ? left : left.not())),
+            this.anyExpr(e.right, scope, path.and(e.op === '&&' ? left : left.not())),
           );
           const [yes, no] = e.op === '&&' ? [scope, env] : [env, scope];
           this.join(env, left, yes, no, apart(a), loc);
+          if (other.sort === 'nullable') {
+            const runs = e.op === '&&' ? left : left.not();
+            return select<AnyTerm>(this.ctx, runs, other, { ...other, ...lifted(this.ctx, a) }, loc);
+          }
           let right = predicate(other, loc);
           // In a guarded property (t !== 0 || ...), the second operand can
           // use the known value of t. Keep the original guard on all paths.

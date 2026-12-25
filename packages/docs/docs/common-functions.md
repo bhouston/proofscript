@@ -138,7 +138,7 @@ export function backoffMs(attempt, baseMs, maxMs) {
 }
 ```
 
-Using `delay * 2` without `Math.min` breaks `inRange`, because the last doubling can pass the limit. The usual one-line version with `2 ** attempt` is rejected, because `**` is [not supported](supported.md#statements-and-functions). The contract does not promise that the delay doubles.
+Using `delay * 2` without `Math.min` breaks `inRange`, because the last doubling can pass the limit. The usual one-line version with `2 ** attempt` is rejected, because `**` works only on [integer constants](supported.md#powers-of-constants). The contract does not promise that the delay doubles.
 
 ## Mask a card number
 

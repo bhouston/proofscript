@@ -73,6 +73,12 @@ test.each<[string, string, string, Files]>([
     'x',
     { 'a.js': 'const y = 0.5;\nexport const x = y * 4;' },
   ],
+  [
+    'a power',
+    "import { x } from './a.js';",
+    'x === 100000000 ? 2 : 1',
+    { 'a.js': 'export const x = Math.pow(10, 8);' },
+  ],
   ['a string', "import { s } from './a.js';", 's.length', { 'a.js': "export const s = 'ab';" }],
   ['a string of a namespace', "import * as m from './a.js';", 'm.s.length', { 'a.js': "export const s = 'ab';" }],
   ['a boolean', "import { on } from './a.js';", 'on ? 2 : 1', { 'a.js': 'export const on = !false;' }],
@@ -160,7 +166,11 @@ test.each([
   ['a default export of a let', 'let x = 2;\nexport default x;\nexport { x };', 'x is an imported variable that can'],
   ['a call', 'export const x = Date.now();', unknown],
   ['a random number', 'export const x = Math.random();', unknown],
-  ['an approximate function', 'export const x = Math.pow(10, 8);', unknown],
+  [
+    'a power that is no integer',
+    'export const x = Math.pow(10, -8);',
+    'value is unknown here. Math.pow(10, -8) is unsup',
+  ],
   ['a destructured value', 'export const [x] = [2];', unknown],
   ['a conversion', "export const x = parseInt('2');", unknown],
   ['an enum', 'export enum x { A = 2 }', 'x is an enum, whose values are unknown here'],
@@ -177,11 +187,11 @@ test.each([
 // With a cycle, `late` would be read before it is ready.
 test('a constant cannot be initialized with an imported one', async () => {
   const main = "import { late } from './b.js';\nexport const early = 1;\nexport function f(): number { return late; }";
-  for (const value of ['early', 'm.early', '-early']) {
+  for (const value of ['early', 'm.early', '-early', 'Math.pow(early, 2)']) {
     const b = `import { early } from './a.js';\nimport * as m from './a.js';\nexport const late = ${value};`;
     const report = await check({ 'a.ts': main, 'b.ts': b });
     expect(report.verified).toEqual([]);
-    expect(report.messages.join('\n')).toContain('earlier constants of its file');
+    expect(report.messages.join('\n')).toMatch(/earlier constants of its file|A power works only/);
   }
 });
 
@@ -190,4 +200,74 @@ test('a value with the type of a module is not the module', async () => {
 /** @ensures result === 2 */
 export function f(x: typeof m): number { return x.two; }`;
   expect((await check({ 'a.ts': main, 'b.ts': 'export const two = 2;' })).verified).toEqual([]);
+});
+
+const powers: [expression: string, value: number][] = [
+  ['Math.pow(10, 8)', 1e8],
+  ['-Math.pow(10, 8)', -1e8],
+  ['Math.pow(ten, 8) * 24 * 60 * 60 * 1000', 8.64e15],
+  ['ten ** (4 + 4 - 1)', 1e7],
+  ['(-2) ** 3', -8],
+  ['(-1) ** 9007199254740991', -1],
+  ['Math.pow(0, 0)', 1],
+  ['0 ** 3', 0],
+  ['5 ** -0', 1],
+  ['2 ** 52', 4503599627370496],
+  ['-((2 ** 3) ** 2)', -64],
+  ['2 ** 3 ** 2', 512],
+  ['Math.max(3, Math.pow(2, 2))', 4],
+];
+test.each(['mixed', 'float64', 'safe-integer'] as const)(
+  'a power of constants matches Node in %s mode',
+  async (mode) => {
+    const source = (add: number) =>
+      powers
+        .map(([text, value], i) => {
+          // oxlint-disable-next-line no-new-func -- the test compares with the engine
+          expect(new Function('ten', `return ${text};`)(10), text).toBe(value);
+          return `const c${i} = ${text};
+/** @ensures result === ${value + add} */
+export function constant${i}(): number { return c${i}; }
+/** @ensures result === ${value + add} */
+export function body${i}(): number { return ${text}; }`;
+        })
+        .join('\n');
+    const right = await check({ 'a.ts': 'const ten = 10;\n' + source(0) }, { numericMode: mode });
+    expect(right.messages).toEqual([]);
+    expect(right.verified).toHaveLength(2 * powers.length);
+    const wrong = await check({ 'a.ts': 'const ten = 10;\n' + source(1) }, { numericMode: mode });
+    expect(wrong.verified).toEqual([]);
+  },
+);
+
+test.each([
+  'Math.pow(10, 16)',
+  'Math.pow(2, 53)',
+  'Math.pow(10, -2)',
+  'Math.pow(-0, 3)',
+  'Math.pow(2, 0.5)',
+  'Math.pow(2, 1e15)',
+  'Math.pow(9007199254740993, 1)',
+])('the constant %s is rejected', async (text) => {
+  const main = `const x = ${text};\nexport function f(): number { return x; }`;
+  const report = await check({ 'a.ts': main });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join('\n')).toContain(`${text} is unsupported. A power works only`);
+});
+
+test.each(['x ** 2', '2 ** -1', 'Number(2n ** 3n)', 'imported ** x'])('%s is rejected in a function', async (text) => {
+  const main = `import { imported } from './b.js';\nexport function f(x: number): number { return ${text}; }`;
+  const report = await check({ 'a.ts': main, 'b.ts': 'export const imported = 3;' });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join('\n')).toContain('A power works only on integer constants');
+});
+
+test('a parameter hides a constant in a power, and Math can be another name', async () => {
+  const main = `const n = 3;
+/** @ensures result === 8 */
+export function f(n: number): number { return Math.pow(2, n); }
+const lib = 1;
+/** @ensures result === 8 */
+export function g(Math: { readonly pow: number }): number { return Math.pow; }`;
+  expect((await check({ 'a.ts': main })).verified).toEqual([]);
 });
