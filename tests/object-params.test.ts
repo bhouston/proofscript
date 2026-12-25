@@ -517,6 +517,263 @@ test.each([
   expect(messages(report).join()).toContain(message);
 });
 
+// Reading a parameter or a field that its type declares as data does nothing else.
+const copies = `interface Meta { tags: string[] }
+interface Order {
+  total: bigint; tags: string[]; meta: Meta; log(): void; names: Map<string, string>;
+  maybe?: Meta; readonly index: { [key: string]: string }; get live(): string[];
+}
+/** @ensures result === o.total */
+export function total(o: { total: bigint; tags: unknown }): bigint { return o.total; }
+`;
+test('accepts an unread field that is copied from a parameter', async () => {
+  const source = `${copies}/** @ensures result === o.total + 1n */
+export function withFee(o: Order): bigint { return total({ total: o.total + 1n, tags: o.tags }); }
+/** @ensures result === o.total */
+export function nested(o: Order): bigint { return total({ total: o.total, tags: { a: o.meta.tags, b: [o.maybe, o.log] } }); }
+/** @ensures result === n */
+export function plain(n: bigint, tags: string[]): bigint { return total({ total: n, tags }); }
+/** @ensures result === n */
+export function pattern({ total: n, meta: { tags } }: Order): bigint { return total({ total: n, tags }); }`;
+  expect(await verify([save(source)])).toEqual({
+    verified: ['total', 'withFee', 'nested', 'plain', 'pattern'],
+    diagnostics: [],
+  });
+  const { withFee, nested, plain, pattern } = await load(source);
+  const order = { total: 4n, tags: ['a'], meta: { tags: [] }, log() {} };
+  expect([withFee(order), nested(order), plain(3n, []), pattern(order)]).toEqual([5n, 4n, 3n, 4n]);
+});
+test('a copied field proves nothing', async () => {
+  const source = `${copies}/** @ensures result === o.total + 1n */
+export function wrong(o: Order): bigint { return total({ total: o.total, tags: o.tags }); }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['total']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  expect((await load(source)).wrong({ total: 4n, tags: [] })).not.toBe(5n);
+});
+test.each([
+  ['o.live', 'Expected a data field'],
+  ['o.log()', 'is a function of an object parameter'],
+  ['o.names.size', 'Record fields must be'],
+  ['o.tags[0]', 'Record fields must be'],
+  ['o.maybe?.tags', 'Record fields must be'],
+  ['o.index.a', 'Index signatures are unsupported'],
+  ['total', "Unknown or unsupported variable 'total'"],
+  ['new Map()', 'Unsupported expression'],
+  ['(o.tags = [])', 'Unsupported binary operator ='],
+])('rejects %s for an unread field', async (value, message) => {
+  const report = await verify([
+    save(`${copies}/** @ensures true */
+export function f(o: Order): bigint { return total({ total: o.total, tags: ${value} }); }`),
+  ]);
+  expect(report.verified).toEqual(['total']);
+  expect(messages(report).join()).toContain(message);
+});
+// A getter of the argument would run where the called function reads the field.
+const getters = `interface Big { big: string[] }
+interface Data { a: bigint; big: string[] }
+interface H { a: bigint; get big(): string[] }
+interface N { a: bigint; s: H }
+/** @ensures result === o.a */
+export function f(o: { a: bigint; x: unknown }): bigint { return o.a; }
+/** @ensures result === o.a */
+export function copy(o: Data): bigint { return f({ a: o.a, x: o.big }); }
+/** @ensures result === o.a */
+export function inner(o: { a: bigint; s: Big }): bigint { return f({ a: o.a, x: o.s.big }); }
+/** @ensures result === o.a */
+export function maybe(o: { a: bigint; big?: string[] }): bigint { return f({ a: o.a, x: o.big }); }
+/** @ensures result === 0n */
+export function pattern({ a, big }: Data): bigint { return 0n; }
+/** @ensures true */
+export function two(o: { p: Data; q: Data }): bigint { return f({ a: o.p.a, x: o.q.big }); }
+/** @ensures true */
+export function method(o: { a: bigint; log(): void }): bigint { return f({ a: o.a, x: o.log }); }
+/** @ensures true */
+export function generic<T extends Big>(o: { a: bigint; s: T }): bigint { return f({ a: o.a, x: o.s.big }); }
+/** @ensures true */
+export function union(o: { a: bigint; s: { k: 'a'; big: string[] } | { k: 'b' } }): bigint { return o.a; }
+interface L { v: bigint; next: L | null; big: string[] }
+/** @ensures true */
+export function list(o: { a: bigint; l: L }): bigint { return o.a; }
+interface Grow<T> { v: T; next: Grow<Grow<T>> | null }
+/** @ensures true */
+export function grow(o: { a: bigint; l: Grow<string> }): bigint { return o.a; }
+`;
+const checker = ['f', 'copy', 'inner', 'maybe', 'pattern', 'two', 'method', 'generic', 'union', 'list', 'grow'];
+const noField = (name: string) => `does not declare ${name} as a plain field`;
+test.each(['copy', 'pattern'])('a getter does not run unseen in %s', async (name) => {
+  const source = `${getters}/** @ensures result === 0n */
+export function u(h: H): bigint { const before = h.a; const k = ${name}(h); return h.a - before; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(checker);
+  expect(messages(report).join()).toContain(noField('big'));
+  const object = {
+    a: 1n,
+    get big() {
+      this.a = 9n;
+      return [];
+    },
+  };
+  expect((await load(source)).u(object)).toBe(8n);
+});
+test.each([
+  ['a nested getter', '(h: N)', 'inner(h)', 's.big'],
+  ['a nested getter in a literal', '(h: N)', 'inner({ a: 1n, s: h.s })', 's.big'],
+  ['parentheses', '(h: N)', 'inner({ a: 1n, s: (h.s) })', 's.big'],
+  ['the second field of a type', '(p: Data, q: H)', 'two({ p, q })', 'q.big'],
+  ['a getter for a method', '(h: { a: bigint; get log(): () => void })', 'method(h)', 'log'],
+  ['a type that leaves out an optional field', '(h: { a: bigint })', 'maybe(h)', 'big'],
+  ['a field of type any', '(h: { a: bigint; s: any })', 'inner(h)', 's.big'],
+  ['a union', '(h: { a: bigint; s: Big | H })', 'inner(h)', 's.big'],
+  ['a member of a union', "(h: { a: bigint; s: { k: 'a'; get big(): string[] } })", 'union(h)', 's.big'],
+  ['an intersection', '(h: { a: bigint; s: Big & { get big(): string[] } })', 'inner(h)', 's.big'],
+  ['a mapped type', "(h: { a: bigint; s: Pick<H, 'big'> })", 'inner(h)', 's.big'],
+  ['a type parameter', '(h: N)', 'generic(h)', 's.big'],
+  ['a type parameter in a literal', '(h: N)', 'generic({ a: 1n, s: h.s })', 's.big'],
+  [
+    'a recursive type',
+    '(h: { a: bigint; l: { v: bigint; next: { v: bigint; next: null; get big(): string[] }; big: string[] } })',
+    'list(h)',
+    'l.next.big',
+  ],
+])('rejects a call with %s', async (_, param, call, name) => {
+  const report = await verify([
+    save(`${getters}/** @ensures true */\nexport function u${param}: bigint { return ${call}; }`),
+  ]);
+  expect(report.verified).toEqual(checker);
+  expect(messages(report).join()).toContain(noField(name));
+});
+test.each([
+  ['the same fields', '(h: Data)', 'copy(h)'],
+  ['an optional field that both types declare', '(h: { a: bigint; big?: string[] })', 'maybe(h)'],
+  ['a literal without an optional field', '(n: bigint)', 'maybe({ a: n })'],
+  ['a mapped type', "(h: { a: bigint; s: Record<'big', string[]> })", 'inner(h)'],
+  ['a union', "(h: { a: bigint; s: { k: 'b' } | { k: 'a'; big: string[] } })", 'union(h)'],
+  ['a member of a union', "(h: { a: bigint; s: { k: 'b' } })", 'union(h)'],
+  ['a recursive type', '(h: { a: bigint; l: R })', 'list(h)'],
+  ['a type parameter', '(h: { a: bigint; s: Data })', 'generic(h)'],
+])('accepts a call with %s', async (_, param, call) => {
+  const source = `${getters}interface R { v: bigint; next: R | null; big: string[] }
+/** @ensures true */\nexport function u${param}: bigint { return ${call}; }`;
+  expect(await verify([save(source)])).toEqual({ verified: [...checker, 'u'], diagnostics: [] });
+});
+test('a hidden getter stays hidden through a type that says nothing about the field', async () => {
+  const source = `${getters}/** @ensures true */
+export function between(o: { a: bigint; s: Record<'big', string[]> }): bigint { return inner(o); }
+/** @ensures true */
+export function u(h: N): bigint { return between(h); }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual([...checker, 'between']);
+  expect(messages(report).join()).toContain(noField('s.big'));
+});
+test('types that grow without end are an error', async () => {
+  const report = await verify([
+    save(`${getters}interface Other<T> { v: T; next: Other<Other<T>> | null }
+/** @ensures true */
+export function u(h: { a: bigint; l: Other<string> }): bigint { return grow(h); }`),
+  ]);
+  expect(report.verified).toEqual(checker);
+  expect(messages(report).join()).toContain('too many nested fields to compare');
+});
+test.each([
+  ['a getter', 'get big(): string[] { return []; }', false],
+  ['an accessor field', 'accessor big: string[] = [];', false],
+  ['a field', 'big: string[] = [];', true],
+])('a class with %s', async (_, member, accepted) => {
+  const report = await verify([
+    save(`${getters}class C { a = 1; ${member}
+/** @ensures result === 1 */
+one(): number { return 1; } }
+/** @ensures true */
+export function u(h: { a: bigint; s: C }): bigint { return inner(h); }`),
+  ]);
+  expect(report.verified.includes('u')).toBe(accepted);
+  expect(messages(report).join().includes(noField('s.big'))).toBe(!accepted);
+});
+test.each([
+  ['a cast', '{ get big(): string[] }', '{ a: 1n, s: /** @type {{ big: string[] }} */ (o.s) }'],
+  ['a class', 'C', 'o'],
+])('%s in JavaScript does not hide a getter', async (_, type, argument) => {
+  const source = `class C { get big() { return ['a']; }
+/** @returns {number}
+ * @ensures result === 1 */
+one() { return 1; } }
+/** @param {{ a: bigint, s: { big: string[] } }} o
+ * @returns {bigint}
+ * @ensures result === o.a */
+export function g(o) { return o.a; }
+/** @param {{ a: bigint, s: ${type} }} o
+ * @returns {bigint}
+ * @ensures true */
+export function u(o) { return g(${argument}); }`;
+  const report = await verify([save(source, 'js')]);
+  expect(report.verified).toEqual(['g', 'C.one']);
+  expect(messages(report).join()).toContain(noField('s.big'));
+});
+test.each([
+  ['{ a, big }: H', 'Expected a data field'],
+  ['{ a, s: { big } }: N', 'Expected a data field'],
+  ['{ a, big }: { a: bigint; [key: string]: unknown }', 'Expected a field that the type'],
+])('the pattern %s cannot read what is no field', async (param, message) => {
+  const report = await verify([
+    save(`${getters}/** @ensures true */\nexport function u(${param}): bigint { return 0n; }`),
+  ]);
+  expect(report.verified).toEqual(checker);
+  expect(messages(report).join()).toContain(message);
+});
+test.each([
+  ['const s: Data = h; return copy(s);', 'Pass a record directly'],
+  ['const s: Big = h.s; return inner({ a: 1n, s });', 'Pass a record directly'],
+  ['return copy(h.s satisfies Data);', 'Expected a record parameter'],
+])('no other place gives an object a new type: %s', async (body, message) => {
+  const report = await verify([
+    save(
+      `${getters}/** @ensures true */\nexport function u(h: ${body.includes(' = h;') ? 'H' : 'N'}): bigint { ${body} }`,
+    ),
+  ]);
+  expect(report.verified).toEqual(checker);
+  expect(messages(report).join()).toContain(message);
+});
+test('checked exports check the fields that the body copies', async () => {
+  const file = save(`/** @ensures result === o.a */
+export function f(o: { a: bigint; x: unknown }): bigint { return o.a; }
+interface O { a: bigint; q: { t: string[] }; note?: string[]; log(): void }
+/** @ensures result === o.a */
+export function g(o: O): bigint { return f({ x: [o.q.t, o.note, o.log], a: o.a }); }`);
+  const { outputs, diagnostics } = await compile([file], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { g } = await run(outputs[0]!.javascript);
+  const good = { a: 1n, q: { t: [] }, log() {} };
+  expect([g(good), g({ ...good, note: [] })]).toEqual([1n, 1n]);
+  expect(() => g({ a: 1n })).toThrow('invalid argument o.q');
+  expect(() => g({ ...good, q: null })).toThrow('invalid argument o.q');
+  expect(() => g({ a: 1n, q: good.q })).toThrow('invalid argument o.log');
+  const getter = (object: object, name: string) => Object.defineProperty(object, name, { get: () => [] });
+  expect(() => g({ ...good, q: getter({}, 't') })).toThrow('invalid argument o.q.t');
+  expect(() => g(getter({ ...good }, 'note'))).toThrow('invalid argument o.note');
+});
+test.each(['const p = { total: 1n, tags }; return total(p);', '({ tags }).tags.push("a"); return 1n;'])(
+  'a mutable array cannot be kept in an object: %s',
+  async (body) => {
+    const report = await verify([
+      save(`${copies}/** @ensures true */\nexport function f(tags: string[]): bigint { ${body} }`),
+    ]);
+    expect(report.verified).toEqual(['total']);
+    expect(messages(report).join()).toContain('Array parameter tags can only be read here');
+  },
+);
+test.each(['g', '[g]', '{ g }'])('a ghost value cannot be the value %s of an unread field', async (value) => {
+  const source = `function total(o: { total: bigint; tags: unknown }): bigint
+  ensures result === o.total;
+{ return o.total; }
+export function f(n: bigint): bigint
+  ensures result === n;
+{ ghost const g = n; return total({ total: n, tags: ${value} }); }`;
+  const report = await verify([save(source, 'rts')]);
+  expect(report.verified).toEqual(['total']);
+  expect(messages(report)).toEqual(['Ghost values cannot affect executable code']);
+});
+
 test('a pattern can leave out a field with a range, because the function cannot read it', async () => {
   const source = `import type { uint8 } from '@rattlescript/core';
 /** @ensures result === a */

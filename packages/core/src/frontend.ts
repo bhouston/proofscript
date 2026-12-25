@@ -1029,7 +1029,11 @@ export function lower(
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
-          const shape = library ? undefined : recordShape(type, checker, numericPolicy);
+          const shape = library
+            ? undefined
+            : external
+              ? packageRecord(param, type, checker, numericPolicy)
+              : recordShape(type, checker, numericPolicy);
           const given = checker.getTypeAtLocation(param);
           // The checker does not know the type of a library object.
           const omitted =
@@ -1037,7 +1041,6 @@ export function lower(
             (checker.isOptionalParameter(param) || (!(given.flags & ts.TypeFlags.Any) && nilOf(given).undefined));
           if (omitted && (shape || library)) fail(param, onlyScalars);
           if (shape) {
-            if (external) packageRecord(param, type, checker, numericPolicy);
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
           } else if (library) {

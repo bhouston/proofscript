@@ -630,7 +630,6 @@ export declare function slot({ size }: { readonly size: bigint | void }): bigint
     const { verified, diagnostics } = await verify([file]);
     return { verified, messages: diagnostics.map((d) => d.message) };
   };
-  const refused = 'does not show whether size has a default. Pass a value that is not undefined';
   expect(await run('return pad({ size: x, fill: null });', 'result === x')).toEqual({ verified: ['f'], messages: [] });
   expect(await run('return pad({ size: x, fill: null });', 'result > x')).toEqual({
     verified: [],
@@ -638,16 +637,17 @@ export declare function slot({ size }: { readonly size: bigint | void }): bigint
   });
   for (const name of ['take', 'slot'])
     expect(await run(`return ${name}({ size: x });`, 'result === x')).toEqual({ verified: ['f'], messages: [] });
-  for (const body of [
-    'return pad({ fill: null });',
-    'return pad({ size: y, fill: null });',
-    'return take({});',
-    'return take({ size: y });',
-    'return slot({ size: undefined });',
-  ]) {
+  const omitted = 'does not show whether the field size has a default. Pass a value that is not undefined';
+  for (const [body, message] of [
+    ['return pad({ fill: null });', omitted],
+    ['return pad({ size: y, fill: null });', 'got bigint|undefined'],
+    ['return take({});', omitted],
+    ['return take({ size: y });', 'got bigint|undefined'],
+    ['return slot({ size: undefined });', 'got undefined'],
+  ] as const) {
     const { verified, messages } = await run(body, 'true');
     expect(verified).toEqual([]);
-    expect(messages[0]).toContain(refused);
+    expect(messages[0]).toContain(message);
   }
 });
 

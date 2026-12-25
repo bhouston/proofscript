@@ -122,7 +122,7 @@ Each field path, such as `box.min.x`, is a separate input in proofs and countere
 
 The type can have other fields too, such as methods, arrays, optional nested records and an index signature. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters, `Record<string, T>`, classes and built-in objects such as `Date` are rejected.
 
-Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal or an arrow function. The record itself cannot be stored in a local, returned or read with a computed key.
+Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. The record itself cannot be stored in a local, returned or read with a computed key.
 
 The fields do not have to be `readonly`. Without it, a checked function still only reads them: assigning to a field, `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
 
@@ -142,7 +142,7 @@ export function sum({ a: left, b: right, scale = 1n }: { a: bigint; b: bigint; s
 - Fields can be renamed, and patterns can nest, as in `{ min: { x } }`.
 - A field with a constant default can be left out, or be optional in the type. The default replaces `undefined`, but not `null`. Without a default, an optional field can be `undefined`. A default must fit the type of its field. The whole parameter can have a constant default too, as in `{ scale = 1n } = {}`.
 - Rest elements, computed and quoted keys, array patterns, a default for a nested pattern and defaults that are not constant are rejected.
-- A package function can destructure too. A call must meet the types of all fields, also those that the pattern leaves out. A `@param` tag for a pattern is matched by its position, so write one for each parameter, in order.
+- A package function can destructure too. A call must meet the types of all fields, also those that the pattern leaves out. It must also give a value to every optional field and parameter, because a declaration does not show the defaults. A `@param` tag for a pattern is matched by its position, so write one for each parameter, in order.
 - Name the parameter instead in methods, in callbacks and in functions that `--checked-exports` guards.
 
 ## Check array callbacks
