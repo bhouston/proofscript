@@ -819,6 +819,19 @@ export function g(): number { return f(${argument}); }`,
       expect(report.messages.join()).toContain('without aliases');
     },
   );
+  test.each([
+    ['x: { readonly a: /** @type {uint8} */ number }', '{ a: 300 }'],
+    ['{ /** @type {uint8} */ a }: { readonly a: number }', '{ a: 300 }'],
+    ['{ a } /** @type {uint8} */: { readonly a: number }', '{ a: 300 }'],
+    ['{ /** @type {Byte} */ a }: { readonly a: number }', '{ a: 300 }'],
+    ['/** @type {Byte} */ x: number', '300'],
+    ['x: number /** @type {uint8} */', '300'],
+    ['x: number /** @type {uint8} */, y?: number', '300, 1'],
+  ])('a comment beside a name in %s', async (param, argument) => {
+    const report = await run('export type Byte = uint8;', 'Notes', param, argument);
+    expect(report.verified).toEqual([]);
+    expect(report.messages).not.toEqual([]);
+  });
   test('names of plain types are accepted', async () => {
     const plain = 'export interface Row { b: number }\nexport type Maybe = number | null;';
     for (const [tag, param] of [
@@ -1009,5 +1022,142 @@ export function f(n: int): int ensures result > 0; { assert ${name}(n) === n; re
     const files = (body: string) => ({ ...main(body, 'r > 0'), 'acme/index.d.ts': outputs[0]!.declarations });
     expect(await report(files('ENSURES return positive(n);'))).toMatchObject({ mayThrow: ['through', 'f'] });
     expect((await report(files('ENSURES assert(positive(n) === n); return n;'))).verified).toEqual(['through']);
+  });
+});
+
+describe('a destructured parameter of a package function', () => {
+  const run = (declaration: string, main: string) =>
+    check({
+      'acme/index.d.ts': `import type { int, uint8 } from '@rattlescript/core';\n${declaration}`,
+      'main.ts': `import { f } from 'acme';\nimport type { int } from '@rattlescript/core';\n${main}`,
+    });
+
+  test.each([
+    ['{ a }: { readonly a: int; readonly b: uint8 }', '{ a: 0, b: VALUE }'],
+    ['{ a }: { readonly b: uint8; readonly a: int }', '{ a: 0, b: VALUE }'],
+    [
+      '{ a, c: { d } }: { readonly a: int; readonly c: { readonly d: int; readonly e: uint8 } }',
+      '{ a: 0, c: { d: 1, e: VALUE } }',
+    ],
+    ['{ a }: { readonly a: int; readonly c: { readonly e: uint8 } }', '{ a: 0, c: { e: VALUE } }'],
+    ['{}: { readonly b: uint8 }', '{ b: VALUE }'],
+    ['{ c: {} }: { readonly c: { readonly b: uint8 } }', '{ c: { b: VALUE } }'],
+    ['p: { readonly a: int; readonly b: uint8 }', '{ a: 0, b: VALUE }'],
+  ])('%s requires the types of all fields', async (param, argument) => {
+    const { verified, messages } = await run(
+      `/** @ensures result <= 255 */\nexport declare function f(${param}): int;`,
+      ['300', 'n', '7']
+        .map(
+          (value, i) =>
+            `/** @ensures result <= 255 */\nexport function g${i}(n: int): int { return f(${argument.replace('VALUE', value)}); }`,
+        )
+        .join('\n'),
+    );
+    expect(verified).toEqual(['g2']);
+    expect(messages).toEqual(Array(2).fill('Precondition failed calling acme.f'));
+  });
+
+  test('a whole record meets the types of the fields that the pattern leaves out', async () => {
+    const { verified, messages } = await run(
+      '/** @ensures result === a */\nexport declare function f({ a }: { readonly a: int; readonly b: uint8 }): int;',
+      `/** @ensures result === p.a */
+export function bad(p: { a: int; b: int }): int { return f(p); }
+/** @requires p.b === 3
+ * @ensures result === p.a */
+export function good(p: { b: int; a: int }): int { return f(p); }
+/** @requires p.b === 3
+ * @ensures result === p.b */
+export function wrong(p: { b: int; a: int }): int { return f(p); }`,
+    );
+    expect(verified).toEqual(['good']);
+    expect(messages).toEqual(['Precondition failed calling acme.f', 'Postcondition failed']);
+  });
+
+  test('two patterns without names are not confused', async () => {
+    const { verified } = await run(
+      '/** @ensures result <= 255 */\nexport declare function f({}: { readonly a: bigint }, {}: { readonly a: uint8 }): int;',
+      '/** @ensures result <= 255 */\nexport function g(): int { return f({ a: 1n }, { a: 300 }); }',
+    );
+    expect(verified).toEqual([]);
+  });
+
+  test.each([
+    [
+      '@param {{ readonly a: int, readonly b: uint8 }} o',
+      '{ a }: { readonly a: number; readonly b: number }',
+      '{ a: 0, b: 300 }',
+      'Precondition failed',
+    ],
+    [
+      '@param first\n * @param {{ readonly a: uint8 }} o',
+      '{ a }: { readonly a: number }',
+      '{ a: 300 }',
+      'Cannot match @param',
+    ],
+    [
+      '@param {{ readonly a: int }} o\n * @param {uint8} n',
+      'n: number, { a }: { readonly a: number }',
+      '300, { a: 0 }',
+      'Cannot match @param',
+    ],
+    [
+      '@param {{ readonly a: number }} o\n * @param {{ readonly a: number }} p',
+      'o: number, { a }: { readonly a: number }',
+      '1, { a: 0 }',
+      'TS2',
+    ],
+    [
+      '@param {{ readonly a: number }} o\n * @param {{ readonly a: number }} p',
+      '{ a }: { readonly a: number }',
+      '{ a: 0 }',
+      'Cannot match @param',
+    ],
+  ])('the types of %s are not lost', async (tags, params, argument, message) => {
+    const { verified, messages } = await run(
+      `/**\n * ${tags}\n * @ensures result <= 255 */\nexport declare function f(${params}): number;`,
+      `/** @ensures result <= 255 */\nexport function g(): number { return f(${argument}); }`,
+    );
+    expect(verified).toEqual([]);
+    expect(messages.join()).toContain(message);
+  });
+
+  test('a compiled module keeps the type of each parameter', async () => {
+    const dir = project({
+      'index.rts': `/** Whether the first point is on the grid.
+ * @param first the point */
+export function f({ x }: { readonly x: int }, { x: other }: { readonly x: number }): boolean
+  ensures result === true;
+{ return Math.floor(x) === x; }
+/** @param {number} param1 a number
+ * @param extra text */
+export function clash({ x }: { readonly x: int }, param1: int, param0: number): int
+  ensures result === x;
+{ return x; }`,
+    });
+    const { outputs, diagnostics } = await compile([join(dir, 'index.rts')]);
+    expect(diagnostics).toEqual([]);
+    const { declarations, javascript } = outputs[0]!;
+    expect(declarations).toContain(`
+ * @param {{ readonly x: int }} first the point
+ * @param {{ readonly x: number }} param1
+`);
+    expect(declarations).toContain(`
+ * @param {{ readonly x: int }} param0_
+ * @param {int} param1 a number
+ * @param {number} param0
+`);
+    const again = await check({ 'main.js': javascript }, {}, ['main.js']);
+    expect(again).toMatchObject({ verified: ['f', 'clash'], messages: [] });
+    const { verified, messages } = await check({
+      'acme/index.d.ts': declarations,
+      'main.ts': `import { f, clash } from 'acme';
+export function good(): boolean { return f({ x: 1 }, { x: 0.5 }); }
+export function bad(): boolean { return f({ x: 0.5 }, { x: 1 }); }
+export function good2(): number { return clash({ x: 1 }, 2, 0.5); }
+export function bad2(): number { return clash({ x: 0.5 }, 2, 1); }
+export function bad3(): number { return clash({ x: 1 }, 2.5, 1); }`,
+    });
+    expect(verified).toEqual(['good', 'good2']);
+    expect(messages).toHaveLength(3);
   });
 });

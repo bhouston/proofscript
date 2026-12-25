@@ -60,10 +60,36 @@ export function missingBinding(lowering: Lowering, id: ts.Identifier) {
   missingField(id, field?.declarations?.[0], checker);
 }
 
+const dataFields = (literal: ts.ObjectLiteralExpression) =>
+  literal.properties.map((p): [name: string, value: ts.Expression] => {
+    if (
+      (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) ||
+      !ts.isIdentifier(p.name) ||
+      // The object would inherit from the value.
+      p.name.text === '__proto__'
+    )
+      return fail(p, 'Expected a named data field');
+    return [p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name];
+  });
+
+/** The expressions that can fail or call a function in the value of a field that the callee does not read. */
+function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: Mode): Expr[] {
+  if (ts.isParenthesizedExpression(value)) return effects(lowering, value.expression, scope, mode);
+  if (ts.isObjectLiteralExpression(value))
+    return dataFields(value).flatMap(([, inner]) => effects(lowering, inner, scope, mode));
+  if (ts.isArrayLiteralExpression(value))
+    return value.elements.flatMap((inner) => effects(lowering, inner, scope, mode));
+  // Nothing can call the function, because no checked function reads the field.
+  if (ts.isArrowFunction(value)) return [];
+  if (recordPath(lowering, value) || (ts.isIdentifier(value) && scope.has(lowering.irName(value)))) return [];
+  return [lowering.expression(value, scope, mode).expr];
+}
+
 // A record argument is a record parameter (or nested field) with at least the
 // expected fields, or a fresh literal. Literal values are lowered in source
 // order, then arranged in parameter order. The defaults are in the pattern of
-// a destructured parameter.
+// a destructured parameter. `unread` gets the values that have no input, which
+// the caller still evaluates.
 export function recordArgument(
   lowering: Lowering,
   arg: ts.Expression,
@@ -71,6 +97,7 @@ export function recordArgument(
   scope: Scope,
   mode: Mode,
   pattern?: ts.BindingName,
+  unread: Expr[] = [],
 ): Expr[] {
   const loc = location(arg);
   const element = (name: string) =>
@@ -90,30 +117,17 @@ export function recordArgument(
   if (source) return project(source, shape);
   if (!ts.isObjectLiteralExpression(arg)) return fail(arg, 'Expected a record parameter or a fresh record literal');
   const values = new Map<string, Expr[]>();
-  for (const p of arg.properties) {
-    if (
-      (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) ||
-      !ts.isIdentifier(p.name) ||
-      // The object would inherit from the value.
-      p.name.text === '__proto__'
-    )
-      fail(p, 'Expected a named data field');
-    const name = p.name.text;
+  for (const [name, value] of dataFields(arg)) {
     const field = shape.find((f) => f.name === name);
-    const value = ts.isPropertyAssignment(p) ? p.initializer : p.name;
     if (!field) {
-      // The parameter has no input for this field. Leave out only a value whose evaluation does nothing.
-      if (recordPath(lowering, value)) continue;
-      const { expr } = lowering.expression(value, scope, mode);
-      if (expr.kind !== 'literal' && (expr.kind !== 'var' || expr.guard))
-        fail(p, `The function does not read ${name}. Pass a literal or a name as its value`);
+      unread.push(...effects(lowering, value, scope, mode));
       continue;
     }
     values.set(
       name,
       typeof field.sort === 'string'
         ? [lowering.expected(value, scope, mode, field.sort)]
-        : recordArgument(lowering, value, field.sort, scope, mode, element(name)?.name),
+        : recordArgument(lowering, value, field.sort, scope, mode, element(name)?.name, unread),
     );
   }
   return shape.flatMap(({ name, sort }) => {
@@ -141,7 +155,8 @@ export function checkDefaults(
   };
   const visit = (pattern: ts.ObjectBindingPattern, fields: Shape) => {
     for (const { name, sort, refinement } of fields) {
-      const element = pattern.elements.find((e) => propertyKey(e) === name)!;
+      const element = pattern.elements.find((e) => propertyKey(e) === name);
+      if (!element) continue;
       if (element.initializer)
         check(lowering.expected(element.initializer, new Map(), contract, sort as Sort), refinement);
       if (ts.isObjectBindingPattern(element.name)) visit(element.name, sort as Shape);

@@ -2,9 +2,9 @@ import { checkArrayReads } from './array-reads.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { boundNames, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
-  bindings,
   leaves,
   packageRecord,
+  patternInputs,
   patternShape,
   readableField,
   recordDeclaration,
@@ -945,8 +945,8 @@ export function lower(
             firstOrder(param, 'Object patterns');
             const { name, initializer } = param;
             const type = param.type ?? ts.getJSDocType(param);
-            const shape = patternShape(name, type, checker, numericPolicy);
-            if (external) packageRecord(param, type, checker);
+            const bound = patternShape(name, type, checker, numericPolicy);
+            const shape = (external && packageRecord(param, type, checker, numericPolicy)) || bound;
             const constantDefault = (value: ts.Expression): boolean =>
               ts.isObjectLiteralExpression(value)
                 ? value.properties.every((p) => ts.isPropertyAssignment(p) && constantDefault(p.initializer))
@@ -958,16 +958,12 @@ export function lower(
             for (const value of [...elements(name), ...(initializer ? [initializer] : [])])
               if (!constantDefault(value)) fail(value, 'Defaults of a destructured parameter must be constant');
             records.push({ name: name.getText(), sort: shape });
-            for (const { text } of boundNames(name)) {
+            // Two empty patterns bind nothing, but calls find the fields by the text.
+            for (const text of [name.getText(), ...boundNames(name).map((id) => id.text)]) {
               if (taken.has(text)) fail(param, 'Duplicate parameter');
               taken.add(text);
             }
-            for (const [{ text }, { sort, refinement }] of bindings(name, shape))
-              params.push(
-                ...(typeof sort === 'string'
-                  ? [{ name: text, sort, ...(refinement && { refinement }) }]
-                  : leaves(text, sort)),
-              );
+            params.push(...patternInputs(name, shape));
             continue;
           }
           const id = parameterName(param, true).text;
@@ -1022,7 +1018,7 @@ export function lower(
             (checker.isOptionalParameter(param) || (!(given.flags & ts.TypeFlags.Any) && nilOf(given).undefined));
           if (omitted && (shape || library)) fail(param, onlyScalars);
           if (shape) {
-            if (external) packageRecord(param, type, checker);
+            if (external) packageRecord(param, type, checker, numericPolicy);
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
           } else if (library) {

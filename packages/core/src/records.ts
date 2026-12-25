@@ -256,18 +256,18 @@ export function readableField(prop: ts.PropertySignature, checker: ts.TypeChecke
 }
 
 /**
- * Check an object that a package function takes. Its body is not checked, so it can read every field
+ * The fields of an object that a package function takes. Its body is not checked, so it can read every field
  * and rely on the range of each, and only `readonly` says that it writes to none.
  */
-export function packageRecord(param: ts.ParameterDeclaration, type: ts.TypeNode | undefined, checker: ts.TypeChecker) {
-  recordShape(
-    type,
-    checker,
-    { mixed: false, floating: true, defaultSort: 'float64' },
-    { open: [], budget: { left: 1000 }, all: true },
-  );
+export function packageRecord(
+  param: ts.ParameterDeclaration,
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Shape | undefined {
+  const shape = recordShape(type, checker, policy, { open: [], budget: { left: 1000 }, all: true });
   const written = writableField(type, checker);
-  if (!written) return;
+  if (!written) return shape;
   const path = ts.isIdentifier(param.name) ? `${param.name.text}.${written}` : written;
   unsupported(param, `it can change the field ${path}. Only readonly fields are supported`);
 }
@@ -353,6 +353,25 @@ export function bindings(pattern: ts.ObjectBindingPattern, shape: Shape): [id: t
     if (!field) return [];
     if (ts.isIdentifier(element.name)) return [[element.name, field] as [ts.Identifier, Shape[number]]];
     return bindings(element.name as ts.ObjectBindingPattern, field.sort as Shape);
+  });
+}
+
+/**
+ * The inputs of a destructured parameter, in the order of the shape. A field without a name in the pattern, which only
+ * a package function has, takes its path.
+ */
+export function patternInputs(
+  pattern: ts.ObjectBindingPattern,
+  shape: Shape,
+  path = pattern.getText(),
+): ReturnType<typeof leaves> {
+  return shape.flatMap((field) => {
+    const name = pattern.elements.find((element) => propertyKey(element) === field.name)?.name;
+    const inner = path + '.' + field.name;
+    if (name && ts.isObjectBindingPattern(name)) return patternInputs(name, field.sort as Shape, inner);
+    const id = name ? name.getText() : inner;
+    const { sort, refinement } = field;
+    return typeof sort === 'string' ? [{ name: id, sort, ...(refinement && { refinement }) }] : leaves(id, sort);
   });
 }
 

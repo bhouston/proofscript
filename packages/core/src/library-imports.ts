@@ -52,7 +52,8 @@ function functions(source: ts.SourceFile) {
 function tagTypes(node: ts.Node, tags: string): string[] {
   const { text } = node.getSourceFile();
   const after = (ts.getTrailingCommentRanges(text, node.end) ?? []).map((c) => text.slice(c.pos, c.end));
-  const around = [text.slice(node.pos, node.getStart()), ...after].join('');
+  const inside = ts.isPropertySignature(node) && node.type ? text.slice(node.name.end, node.type.getStart()) : '';
+  const around = [text.slice(node.pos, node.getStart()), inside, ...after].join('');
   return [...around.matchAll(new RegExp(`@(?:${tags})\\s*\\{([^}]*)`, 'g'))].map((m) => m[1]!.trim());
 }
 
@@ -67,9 +68,16 @@ const oneLine = (text: string) => text.replace(/\s*\r?\n[\s*]*/g, ' ');
 function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
   const seen = new Set<ts.Node>();
   let checks = '';
-  for (const p of node.parameters)
-    if (numeric(node.getSourceFile().text.slice(p.pos, p.getStart())))
-      throw new Error('Write the numeric type of ' + p.name.getText() + ' in a @param tag');
+  // Types in comments between the parameters, also inside a pattern. The comments in a type belong to its fields.
+  const file = node.getSourceFile().text;
+  let from = node.parameters.pos;
+  for (const p of [...node.parameters, undefined]) {
+    const between = file.slice(from, p ? (p.type?.getStart() ?? p.end) : (node.type?.getStart() ?? node.end));
+    const comments = between.match(/\/\*[^]*?\*\/|\/\/.*/g)?.join(' ') ?? '';
+    if (numeric(comments) || [...comments.matchAll(/@type\s*\{([^}]*)/g)].some((m) => named(m[1]!)))
+      throw new Error('Write the type of a parameter in a @param tag, not in a comment beside its name');
+    from = p?.end ?? from;
+  }
   const tags = node.getChildren().flatMap((child) => (ts.isJSDoc(child) ? [...(child.tags ?? [])] : []));
   const names = 'param|arg|argument|returns?';
   if (
@@ -93,7 +101,9 @@ function documentedTypes(node: ts.FunctionDeclaration, edits: Edit[]): string {
     if ((parsed as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length)
       throw new Error('Expected a TypeScript type in @' + tag.tagName.text + ' {' + text + '}');
     if (!target?.type || seen.has(target)) {
-      if (numeric(tag.getText())) throw new Error('Cannot match @' + tag.tagName.text + ' {' + text + '} to a type');
+      // Such a tag also moves the position of those for the patterns.
+      if (numeric(tag.getText()) || node.parameters.some((p) => ts.isObjectBindingPattern(p.name)))
+        throw new Error('Cannot match @' + tag.tagName.text + ' {' + text + '} to a type');
       continue;
     }
     seen.add(target);

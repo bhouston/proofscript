@@ -287,12 +287,14 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       fail(value, 'Expected a bigint literal or binding for the callback context');
     lowering.expected(value, scope, mode, 'bigint');
   }
+  const unread: Expr[] = [];
   const args = inputs.flatMap((input, i): Expr[] => {
     const arg = node.arguments[offset + i];
     const shape = target.fn.records?.find((r) => r.name === input);
     if (shape) {
       const { name } = parameters[i]!;
-      return recordArgument(lowering, arg ?? defaults[i]!, shape.sort as Shape, arg ? scope : new Map(), mode, name);
+      const given = arg ?? defaults[i]!;
+      return recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
     }
     const sort = target.fn.params.find((p) => p.name === input)!.sort;
     if (target.trusted && optional[i]) {
@@ -333,7 +335,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       loc,
       kind: 'call',
       name: target.fn.name,
-      args,
+      args: [...args, ...unread],
       ...(target.fn.fields && { bind: use.bind }),
       ...(callback && { callback }),
     },

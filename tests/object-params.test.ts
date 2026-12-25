@@ -316,7 +316,6 @@ test.each([
   // The object behind q can have a field `a` that its type does not mention.
   ['a type without the field', 'g(q)', 'needs a required field a'],
   ['undefined', 'g({ a: undefined })', 'Expected bigint, got undefined'],
-  ['a call in a field that nothing reads', 'g({ b: fails(x) })', 'The function does not read b'],
   // The object would inherit the field from the value.
   ['a prototype', 'g({ __proto__: q })', 'Expected a named data field'],
   ['a spread', 'g({ ...p })', 'Expected a named data field'],
@@ -487,4 +486,56 @@ const limit = 5 as uint8;
 export function f(p: { ${field}; y: number }): number { return p.x; }`),
   ]);
   expect(report.verified).toEqual([]);
+});
+
+const unread = `/** @ensures result === a */
+function f({ a }: { a: bigint; b?: unknown; c?: unknown }): bigint { return a; }
+/** @requires n > 0n
+ * @ensures result === n */
+function positive(n: bigint): bigint { return n; }
+/** @ensures n > 0n */
+function guard(n: bigint): bigint { if (n <= 0n) throw new Error('not positive'); return n; }
+/** @ensures result === n */
+export function g(n: bigint, xs: readonly number[], s: { v: bigint; on(): void }): bigint { return f(ARGUMENT); }`;
+test.each([
+  '{ a: n, b: { c: 2n, d: { e: "x" } } }',
+  '{ a: n, b: [1, { c: s.v }], c: xs }',
+  '{ a: n, b: () => { throw new Error("never called"); } }',
+  '{ a: n, b: guard(n) }',
+  '{ b: { c: guard(n) }, a: positive(n) }',
+  '{ a: n, b: n === 0n ? 0n : 1n / n }',
+])('accepts %s, which gives a value to a field that is not read', async (argument) => {
+  const report = await verify([save(unread.replace('ARGUMENT', argument))]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toContain('g');
+  expect(report.mayThrow ?? []).toEqual(argument.includes('guard') ? ['guard', 'g'] : ['guard']);
+});
+test.each([
+  ['{ a: n, b: 1n / n }', 'Division by zero'],
+  ['{ a: n, b: { c: [positive(n)] } }', 'Precondition failed calling positive'],
+  // JavaScript calls `positive` before the guard.
+  ['{ a: positive(n), b: guard(n) }', 'Precondition failed calling positive'],
+  ['{ a: n, b: s.on() }', 'is a function of an object parameter'],
+  ['{ a: n, b: { __proto__: xs } }', 'Expected a named data field'],
+  ['{ a: n, b: [...xs] }', 'Unsupported expression'],
+])('rejects %s, whose value does something', async (argument, message) => {
+  const report = await verify([save(unread.replace('ARGUMENT', argument))]);
+  expect(report.verified).not.toContain('g');
+  expect(messages(report).join()).toContain(message);
+});
+
+test('a pattern can leave out a field with a range, because the function cannot read it', async () => {
+  const source = `import type { uint8 } from '@rattlescript/core';
+/** @ensures result === a */
+export function f({ a }: { a: bigint; b: uint8 }): bigint { return a; }
+/** @ensures result === 1n */
+export function g(): bigint { return f({ a: 1n, b: 300 }); }
+/** @ensures result <= 255 */
+export function h({ a }: { a: number; b: uint8 }): number { return a; }
+/** @ensures result <= 255 */
+export function i({ a }: { a: number; b: uint8 }): number { return b; }`;
+  const report = await verify([save(source.slice(0, source.lastIndexOf('/**')))]);
+  expect(report.verified).toEqual(['f', 'g']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  expect((await verify([save(source)])).verified).toEqual([]);
 });
