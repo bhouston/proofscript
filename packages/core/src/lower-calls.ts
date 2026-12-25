@@ -18,7 +18,7 @@ import type { Expr, Fn, Param, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasCall } from './lower-math.js';
-import { recordArgument } from './lower-records.js';
+import { checkFields, recordArgument } from './lower-records.js';
 import type { CheckedFunction } from './module-scope.js';
 import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
@@ -344,7 +344,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     );
   if (target.fn.lemma) {
     if (!use.lemma) fail(node, 'Call a lemma only as a standalone proof statement');
-  } else if (target.returnsVoid) fail(node, 'Void functions cannot be used as values');
+  } else if (target.returnsVoid && !use.statement) fail(node, 'Void functions cannot be used as values');
   else if (target.fn.spec) {
     if (!lowering.proofContext(mode)) fail(node, 'Specification functions are proof-only');
     if (
@@ -374,7 +374,12 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     given > inputs.length ||
     (given < inputs.length && (offset || generic || defaults.slice(given).some((d, i) => !d && !optional[given + i])))
   )
-    fail(node, 'Wrong argument count');
+    fail(
+      node,
+      target.trusted
+        ? `The declaration of ${target.fn.name} does not show the defaults of its parameters. Pass every argument`
+        : 'Wrong argument count',
+    );
   const callback = target.fn.callback
     ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)
     : undefined;
@@ -396,7 +401,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     if (shape) {
       const { name } = parameters[i]!;
       const given = arg ?? defaults[i]!;
-      return recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
+      const values = recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
+      checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
+      return values;
     }
     const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort);
     if (target.trusted && optional[i]) {

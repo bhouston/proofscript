@@ -62,7 +62,7 @@ export async function reviewFunction(
   fn: Fn,
   check: (variant: Fn) => Promise<ProofDiagnostic | undefined>,
 ): Promise<ReviewCase[]> {
-  if (fn.fields || fn.arrayResult || fn.spec || fn.lemma || !fn.ensures.length || fn.decreases) return [];
+  if (fn.fields || fn.arrayResult || fn.void || fn.spec || fn.lemma || !fn.ensures.length || fn.decreases) return [];
   const results: ReviewCase[] = [];
   for (const [replacement, expr] of candidates(fn)) {
     const base = { file: fn.loc.file, name: fn.name, replacement };

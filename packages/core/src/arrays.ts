@@ -140,7 +140,7 @@ export function filtered(
   return { kept: { length, sort: array.sort, read: (i) => array.read(at(i)) }, facts: ctx.And(...facts) };
 }
 
-// findIndex: the least matching index, or -1. This definition has
+// find and findIndex: the least matching index, or -1. This definition has
 // exactly one solution for every array, so it can be assumed outright.
 export function firstMatch(ctx: Context, { array, index, range }: Visit, test: Bool, found: Arith): Bool {
   const missing = found.eq(-1).and(ctx.ForAll([index], range.implies(test.not())));

@@ -15,6 +15,7 @@ export interface Checked {
   files: Record<string, string>;
   options?: Options;
   verified: string[];
+  mayThrow?: string[];
   /** Diagnostics of the same check, to select inputs for a changed checker. */
   messages?: string[];
   origin: string;
@@ -727,7 +728,7 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
       const module = owners[0]!;
       const target = module.targets.find((t) => t.name === name)!;
       try {
-        const result = run(module, target, instances);
+        const result = run(module, target, instances, !!checked.mayThrow?.includes(entry));
         if (typeof result === 'number') report.replayed.push({ name, inputs: result });
         else report.failures.push({ name, file: module.path, packs, ...result });
       } catch (error) {
@@ -737,7 +738,7 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
     }
     return report;
 
-    function run(module: Module, target: Target, all: Map<Module, Instance>) {
+    function run(module: Module, target: Target, all: Map<Module, Instance>, mayThrow: boolean) {
       const { source } = module;
       const { contracts, values } = all.get(module)!;
       const contract = contracts[target.name]!;
@@ -839,13 +840,17 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
         const small = !/\d{3}|Infinity|NaN/.test(call) && !/\d{4}|MAX_/.test(target.fn.getText());
         try {
           state.active = true;
+          state.error = undefined;
           state.ticks = small ? -5_000_000 : 0;
           if (target.cls) {
             const object = self as Record<string, unknown>;
             if (ts.isSetAccessor(target.fn)) object[member!] = args[0];
             else result = ts.isAccessor(target.fn) ? object[member!] : (object[member!] as Predicate)(...args);
           } else result = (values[target.name] as Predicate)(...args);
-        } catch (error) {
+          // The code can catch it.
+          if (state.error) throw state.error;
+        } catch (thrown) {
+          const error = state.error ?? thrown;
           if (error instanceof Violation) return { problem: error.message, call };
           if (error === tick.budget || (error instanceof RangeError && limits.test(error.message))) {
             // oxlint-disable-next-line typescript/no-base-to-string -- the thrown value is printed whatever it is
@@ -854,6 +859,8 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
             return { problem: `does not finish: ${String(error)}`, call };
           }
           if ([...modules.values()].some((m) => m.missing)) throw new Skip('missing import');
+          state.active = false;
+          if (mayThrow && [self, ...args].flatMap(invariantsOf).every((test) => test() === true)) continue;
           return { problem: `throws ${String(error)}`, call };
         } finally {
           state.active = false;

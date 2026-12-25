@@ -85,6 +85,7 @@ function execute(program: Program, body: string, aliased: boolean, seen: Value[]
   const before = builtins();
   try {
     state.ticks = 0;
+    state.error = undefined;
     // The contract terms are not part of the call, so their promises do not count.
     state.active = false;
     const begin = () => {
@@ -93,7 +94,9 @@ function execute(program: Program, body: string, aliased: boolean, seen: Value[]
     const known = Object.entries(helpers).filter(([name]) => name !== 'enter');
     const see = (k: number, value: Value) => ((seen[k] = value), true);
     const run = new Function(...known.map(([name]) => name), '$see', '$tick', '$need', '$begin', code);
-    return run(...known.map(([, value]) => value), see, tick, (ok: boolean) => runtime.assert(ok), begin) as Outcome;
+    const outcome = run(...known.map(([, value]) => value), see, tick, (ok: boolean) => runtime.assert(ok), begin);
+    if (state.error) throw state.error;
+    return outcome as Outcome;
   } catch (error) {
     // Generated loops and recursion are short, so running on means no end.
     const known = error instanceof runtime.Violation || error instanceof RangeError || error === tick.budget;
@@ -403,7 +406,7 @@ export async function run(programs: Program[], tally = empty()): Promise<Tally> 
         tally.verified++;
         const names = report.verified.filter((n) => /^(?:Probe\.)?right/.test(n) && accepted([n], 'right', id));
         const replayed = await replay(
-          { files: { [path]: source }, options, verified: names, origin: 'generated' },
+          { files: { [path]: source }, options, verified: names, mayThrow: report.mayThrow, origin: 'generated' },
           program.seed,
           20,
         );

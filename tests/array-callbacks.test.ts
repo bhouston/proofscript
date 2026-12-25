@@ -573,12 +573,8 @@ test('rejects callbacks outside the pure inline subset', async () => {
     ['xs.every(x => pos(x))', 'Array callbacks can only call specification functions in contracts'],
     ['xs.every(xs => xs > 0)', ''],
     [
-      'xs.find(x => x > 0) === 1',
-      'Array find is unsupported because its result can be undefined. Use findIndex and an indexed read',
-    ],
-    [
       'xs.lastIndexOf(1) === 0',
-      'Unsupported array method lastIndexOf. Expected every, some, findIndex, includes, indexOf, map, filter, slice or reduce',
+      'Unsupported array method lastIndexOf. Expected every, some, find, findIndex, includes, indexOf, map, filter, slice or reduce',
     ],
     ['xs.map(x => x > 0)[0]', 'Unsupported expression: ElementAccessExpression'],
     ['xs.every(x => { return x > 0; })', ''],

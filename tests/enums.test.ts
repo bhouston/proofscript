@@ -171,6 +171,18 @@ export function a(s: string): number { return known(s) ? f(s) : 0; }`,
     expect(strings.verified).toEqual([]);
     expect(strings.messages[0]).toContain(unproved);
   });
+  test.each([
+    ['find', 'const n = xs.find((x): x is 0 | 1 => x > 5); return n === undefined ? 10 : points(n);'],
+    ['every', 'return xs.length > 0 && xs.every((x): x is 0 | 1 => x > 5) ? points(xs[0]) : 10;'],
+  ])('a type predicate of a callback of %s', async (_, body) => {
+    const main = `import { points } from 'acme';
+/** @ensures result >= 10 */
+export function a(xs: readonly number[]): number { ${body} }`;
+    const { verified, messages, load } = await check(exact, main, 'ts', points);
+    expect(verified).toEqual([]);
+    expect(messages[0]).toContain(unproved);
+    expect((await load()).a([7])).toBe(-1);
+  });
   test('a type predicate in a JSDoc comment', async () => {
     const { verified, messages } = await check(
       exact,
