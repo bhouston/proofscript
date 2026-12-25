@@ -120,6 +120,22 @@ export function span(n: int): int
 
 Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. The function can read fields of type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. In JavaScript and TypeScript, a type such as [`uint8`](numbers.md) adds its range as a precondition. A field with a scalar can be [optional, `null` or `undefined`](supported.md#values-that-can-be-null-or-undefined).
 
+`Pick`, `Omit`, `Partial`, `Required` and `Readonly` of such a record type work as the type of a parameter or a field, also inside each other. The fields keep their numeric types and ranges:
+
+```ts
+import type { int, uint8 } from '@rattlescript/core';
+
+type Layout = { size: int; red: uint8; gap?: int };
+type State = { layout: Partial<Pick<Layout, 'red' | 'gap'>>; full: Required<Layout> };
+
+/** @ensures 0 <= result && result <= 255 */
+export function red(s: State): int {
+  return s.layout.red ?? s.full.red;
+}
+```
+
+Which fields there are, and which can be `undefined`, follows from TypeScript. So `Partial` of a type with a nested record makes that record optional, and the function cannot read it. The keys must be known: `Pick<T, K>` with a type parameter for `T` or `K` is rejected. Other generic types, also those that you declare, are rejected as record types.
+
 The type can have other fields too, such as methods, arrays, optional nested records and an index signature. Reading one of them is an error where the function does it. At least one field must be readable. Interfaces with `extends` or type parameters, `Record<string, T>`, classes and built-in objects such as `Date` are rejected.
 
 Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. The record itself cannot be stored in a local, returned or read with a computed key.

@@ -21,6 +21,9 @@ const valueSymbol = (node: ts.Identifier, checker: ts.TypeChecker) =>
     ? checker.getShorthandAssignmentValueSymbol(node.parent)
     : checker.getSymbolAtLocation(node);
 
+const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeChecker) =>
+  missingField(node, field?.declarations?.[0], checker, !!field && !!(field.flags & ts.SymbolFlags.Optional));
+
 export function recordPath(lowering: Lowering, node: ts.Expression): Shape[number] | undefined {
   const { checker, recordParams } = lowering;
   if (ts.isIdentifier(node)) {
@@ -34,7 +37,7 @@ export function recordPath(lowering: Lowering, node: ts.Expression): Shape[numbe
   if (node.questionDotToken || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === node.name.text);
-  if (!field) return missingField(node, checker.getSymbolAtLocation(node.name)?.declarations?.[0], checker);
+  if (!field) return missing(node, checker.getSymbolAtLocation(node.name), checker);
   return { name: parent.name + '.' + field.name, sort: field.sort };
 }
 
@@ -63,7 +66,7 @@ export function missingBinding(lowering: Lowering, id: ts.Identifier) {
   const element = checker.getSymbolAtLocation(id)?.valueDeclaration;
   if (!element || !ts.isBindingElement(element)) return;
   const field = checker.getTypeAtLocation(element.parent).getProperty(propertyKey(element));
-  missingField(id, field?.declarations?.[0], checker);
+  missing(id, field, checker);
 }
 
 const dataFields = (literal: ts.ObjectLiteralExpression) =>
