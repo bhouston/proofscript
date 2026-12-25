@@ -57,6 +57,8 @@ export type StringMethod =
   | 'test'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
+/** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
+export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
 export type ArraySort = `${Scalar | Generic}[]` | `(${Nullable})[]`;
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return !!sort?.endsWith('[]');
@@ -158,6 +160,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod; guard?: Guard }
   // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division, or
   // of a constant initialized with one.
+  // `Number` of a bigint and `BigInt` of a number are methods here too.
   | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
@@ -428,6 +431,13 @@ export interface HeapField {
 export type Shape = { name: string; sort: Sort | Shape; refinement?: string; optional?: true }[];
 /** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
 export const declaredName = (name: string) => name.split(' ')[0]!;
+
+/** The name of a function in reports, where a method is `Line3.at` instead of `Line3$at`. */
+export function displayName(name: string, { methodNames }: { methodNames?: boolean }) {
+  if (!methodNames) return name;
+  const method = declaredName(name);
+  return method.replaceAll('$', '.') + name.slice(method.length);
+}
 
 /** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
 export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');

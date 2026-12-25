@@ -66,7 +66,33 @@ export function clear(flags, mask) {
 
 The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
 
-BigInt operands are unsupported. Proofs about bits have no linear certificates, so `--require-certificates` rejects them. Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, can take several seconds or reach the solver limit. Masks and shifts of the same inputs do not.
+A `bigint` has [shifts of its own](#bigint-shifts-and-conversions). Its `&`, `|`, `^` and `~` are unsupported. Proofs about bits have no linear certificates, so `--require-certificates` rejects them. Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, can take several seconds or reach the solver limit. Masks and shifts of the same inputs do not.
+
+### BigInt shifts and conversions
+
+| Code        | Result                                                                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `x << 16n`  | `x` times 2¹⁶, exactly.                                                                                                                                                              |
+| `x >> 16n`  | `x` divided by 2¹⁶ and rounded down. `-1n >> 1n` is `-1n`, while `-1n / 2n` is `0n`.                                                                                                 |
+| `Number(x)` | The same integer. It needs proof that the `bigint` is a safe integer, or reports `Number(x) of a bigint requires a safe integer`. The result is never `-0`.                          |
+| `BigInt(x)` | The exact integer, also beyond the safe range. It needs proof that the number `x` is an integer, or reports `BigInt(x) throws a RangeError unless x is an integer`. `-0` gives `0n`. |
+
+```js
+/**
+ * @param {bigint} address
+ * @requires 0n <= address && address < 1n << 48n
+ * @ensures 0 <= result && result < 65536
+ */
+export function high(address) {
+  return Number(address >> 32n);
+}
+```
+
+The count of a shift must be a literal or a module constant from `0n` to `1024n`. `>>>` throws a `TypeError` for a `bigint` and is rejected. `<<=` and `>>=` follow the same rules.
+
+JavaScript rounds `Number(x)` for a large `x`, and RattleScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call. For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`. Proofs are fastest for an `int` and after `Number.isSafeInteger(x)`. Those that need the size of a larger number can reach the solver limit.
+
+`Number(x)` of a string or boolean and `BigInt(x)` of a string or boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n` for a boolean, and convert a string in the code that calls the checked function.
 
 ### Select a default for each function
 

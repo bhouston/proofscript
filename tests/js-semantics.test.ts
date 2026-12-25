@@ -576,10 +576,12 @@ test('an unexpected solver error rejects the run and discards the solver', async
   const file = save(sum(2));
   const before = await getContext();
   vi.spyOn(contexts, 'create').mockResolvedValueOnce(before);
-  const failure = vi.spyOn(before.Solver.prototype, 'check').mockRejectedValueOnce(new Error('Z3 module aborted'));
+  const failure = vi
+    .spyOn(before.Solver.prototype, 'check')
+    .mockRejectedValueOnce(new Error('Unexpected solver state'));
   const [first, second] = await Promise.allSettled([verify([file]), verify([file])]);
   failure.mockRestore();
-  expect(first).toMatchObject({ status: 'rejected', reason: new Error('Z3 module aborted') });
+  expect(first).toMatchObject({ status: 'rejected', reason: new Error('Unexpected solver state') });
   expect(second).toMatchObject({ status: 'fulfilled', value: { verified: ['f0'] } });
   expect(await getContext()).not.toBe(before);
 });
