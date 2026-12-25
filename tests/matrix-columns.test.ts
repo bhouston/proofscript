@@ -93,14 +93,18 @@ test('rejects a contract assuming stride 3 on a 16-element matrix', async () => 
 test('rejects a column outside a 9-element matrix', async () => {
   const report = await basis(9, distinct, { columns: ['0', '1', '3'] });
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0]?.message).toContain('Matrix element index out of bounds');
+  expect(report.diagnostics[0]?.message).toContain(
+    'Expected a constant index below a length that a precondition states',
+  );
 });
 
 test('rejects a vector read that crosses the end of the storage', async () => {
   // Column 2 with stride 4 starts in bounds at 8 but reads cell 9.
   const report = await basis(9, distinct, { stride: 4 });
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0]?.message).toContain('Matrix element index out of bounds');
+  expect(report.diagnostics[0]?.message).toContain(
+    'Expected a constant index below a length that a precondition states',
+  );
 });
 
 test.each([
@@ -116,7 +120,9 @@ test.each([
     helper,
   });
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0]?.message).toContain('Expected a fixed numeric index');
+  expect(report.diagnostics[0]?.message).toContain(
+    'Expected a constant index below a length that a precondition states',
+  );
 });
 
 test('resolves columns after an early return, as in Matrix4.extractBasis', async () => {

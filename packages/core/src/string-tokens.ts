@@ -2,13 +2,6 @@ import ts from 'typescript';
 import { commentAfter, typeComment } from './jsdoc-numeric.js';
 import { memberKey } from './module-writes.js';
 
-// Equality is the only observation on a string. An arbitrary symbolic ID
-// represents its equality class, not its length, lexical order or contents.
-// Keep the ID wrapped so it never enters a numeric expression.
-export class StringToken {
-  constructor(readonly id: string) {}
-}
-
 // The literals of a type such as `('low'|'high')`, or undefined for any other
 // type. A string of this type is one of the listed values.
 export function literalUnion(givenType: ts.TypeNode | undefined): string[] | undefined {
@@ -22,6 +15,13 @@ export function literalUnion(givenType: ts.TypeNode | undefined): string[] | und
   }
   return literals;
 }
+
+/** A literal union as a refinement of a string: its values in JSON, as in `"high"|"low"`. */
+export const listedValues = (type: ts.TypeNode | undefined) =>
+  literalUnion(type)
+    ?.toSorted()
+    .map((value) => JSON.stringify(value))
+    .join('|');
 
 export function isStringType(type: ts.TypeNode | undefined) {
   return type?.kind === ts.SyntaxKind.StringKeyword || !!literalUnion(type);
@@ -67,11 +67,7 @@ export function stringFields(cls: ts.ClassDeclaration) {
       )
     )
       throw new Error('Only plain string or string literal union fields are supported');
-    const domain = String(
-      literalUnion(type)
-        ?.toSorted()
-        .map((value) => JSON.stringify(value)),
-    );
+    const domain = String(listedValues(type));
     if ((string ? other : fields).has(name) || (string && (domains.get(name) ?? domain) !== domain))
       throw new Error('Conflicting field types for ' + name);
     if (string) domains.set(name, domain);

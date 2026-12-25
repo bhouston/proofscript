@@ -212,7 +212,9 @@ test('a typed field supplies a missing numeric argument to a guarded setter', as
     reset() {return this.set();}
   }`;
   expect((await check(source)).verified).toEqual(['Pixel.reset']);
-  expect((await check(source.replace('@type {uint8}', '@type {uint32}'))).diagnostics[0].message).toMatch(/uint8/);
+  expect((await check(source.replace('@type {uint8}', '@type {uint32}'))).diagnostics[0].message).toBe(
+    'Precondition failed calling Pixel.set',
+  );
 });
 
 // Reduced from ArrowHelper.setLength in three.js.
@@ -263,7 +265,7 @@ test.each([
 test('a callee default cannot read a later parameter', async () => {
   const report = await check(arrow('true */\nresize(n) {return this.swapped(n);}', 'second'));
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0].message).toBe('Unsupported method parameter default');
+  expect(report.diagnostics[0].message).toBe('Unsupported parameter default');
 });
 
 test('mixed promotion keeps signed zero and preserves intrinsic evidence', async () => {

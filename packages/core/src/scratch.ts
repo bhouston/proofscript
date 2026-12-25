@@ -9,27 +9,6 @@ export class Scratch {
   private objects = new Map<string, { root: string; type: ClassRef }>();
   private values = new Map<string, Map<string, string>>();
 
-  owns(root: string) {
-    return this.values.has(root);
-  }
-
-  resolve(node: ts.Identifier, methods: Methods) {
-    const file = node.getSourceFile();
-    const name = node.text;
-    // Do not accidentally resolve a read in a local temporal dead zone
-    // to a module declaration with the same spelling.
-    for (let scope: ts.Node = node.parent; scope !== file; scope = scope.parent) {
-      if (
-        ts.isBlock(scope) &&
-        scope.statements.some(
-          (s) => ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.name.getText() === name),
-        )
-      )
-        return;
-    }
-    return this.declared(file, name, methods);
-  }
-
   /** The object of a private constant that the statements of the file declare. */
   declared(file: ts.SourceFile, name: string, methods: Methods) {
     const id = file.fileName + '#' + name;
@@ -109,20 +88,6 @@ export class Scratch {
   /** The fields that nothing changes. */
   fixedFields(root: string) {
     return this.fixed.has(root) ? this.values.get(root)! : new Map<string, string>();
-  }
-
-  // Keep only snapshots created during this invocation. A field must be
-  // initialized before it can be read, even if an earlier invocation set it.
-  read(root: string, key: string) {
-    const value = this.values.get(root)?.get(key);
-    if (!value) throw new Error('Scratch field read before initialization: ' + key);
-    return value;
-  }
-
-  write(root: string, key: string, value: string, guard: string) {
-    if (this.fixed.has(root)) throw new Error('Cannot mutate a @fixed object');
-    if (guard) throw new Error('Conditional scratch writes are unsupported');
-    this.values.get(root)!.set(key, value);
   }
 }
 

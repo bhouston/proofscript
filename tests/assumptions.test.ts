@@ -185,6 +185,13 @@ test('distinguishes branch unions, empty accesses and unavailable descriptor lis
      * @ensures result === this
      */
     reset() { this.x = 0; this.listener = null; return this; }
+
+    /** @param {Point} a
+     * @param {Point} b
+     * @param {boolean} first
+     * @ensures result === this
+     */
+    either(a, b, first) { const p = first ? a : b; p.x = 0; return this; }
   }`,
   );
   const report = await verifyWithAssumptions([path], { isolated: true, numericMode: 'float64' });
@@ -192,9 +199,10 @@ test('distinguishes branch unions, empty accesses and unavailable descriptor lis
   expect(report.assumptions).toMatchObject([
     { name: 'Point.clear', fields: [{ root: 'this', read: [], write: ['x', 'y'] }] },
     { name: 'Point.zero', fields: [] },
-    { name: 'Point.reset' },
+    { name: 'Point.reset', fields: [{ root: 'this', read: [], write: ['listener', 'x'] }] },
+    { name: 'Point.either' },
   ]);
-  expect(report.assumptions[2]).not.toHaveProperty('fields');
+  expect(report.assumptions[3]).not.toHaveProperty('fields');
   const proof = await verifyWithEvidence([path], { isolated: true, numericMode: 'float64' });
   expect(proof.diagnostics).toEqual([]);
   expect(proof.evidence.map(({ fields }) => fields)).toEqual(report.assumptions.map(({ fields }) => fields));

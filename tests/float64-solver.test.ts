@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import type { Bool, FP } from 'z3-solver';
 import { getContext } from '../packages/core/src/engine.js';
 import { booleanContradiction, classify, floating, withinError } from '../packages/core/src/float64.js';
 
@@ -21,6 +22,22 @@ test('propositional relaxation keeps comparisons of an integer with a literal', 
   expect(await booleanContradiction(n.ge(0).and(n.le(1)))).toBe(false);
   // Other integer predicates are independent atoms.
   expect(await booleanContradiction(n.mul(n).lt(0))).toBe(false);
+});
+
+test('compares equal branches arm by arm', async () => {
+  const ctx = await getContext();
+  const [x, y] = ['x', 'y'].map((name) => ctx.Float.const(name, ctx.Float.sort64())) as [FP, FP];
+  const rounding = ctx.FloatRM.RNE();
+  const half = ctx.Float.val(0.5, ctx.Float.sort64());
+  const [p, q] = [x.gt(y), y.gt(half)];
+  const root = (first: FP, second: FP) => ctx.If(p, first, ctx.If(q, second, half)).sqrt(rounding);
+  const branches = ctx.If(p, x.sqrt(rounding), ctx.If(q, y.sqrt(rounding), half.sqrt(rounding)));
+  const differs = (a: FP, b: FP) => ctx.Distinct(a, b) as Bool;
+  expect(await booleanContradiction(differs(root(x, y), branches))).toBe(true);
+  expect(await booleanContradiction(differs(root(y, x), branches))).toBe(false);
+  // The factors of a product have no order.
+  expect(await booleanContradiction(differs(x.mul(rounding, y), y.mul(rounding, x)))).toBe(true);
+  expect(await booleanContradiction(differs(x.div(rounding, y), y.div(rounding, x)))).toBe(false);
 });
 
 test('rejects unknown numeric predicates instead of manufacturing bounds', async () => {
