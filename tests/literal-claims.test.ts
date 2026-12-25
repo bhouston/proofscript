@@ -336,7 +336,7 @@ function step(t) { ${pick(['return t;', 'const r = t; return r;', ...(name === '
 }
 
 // LITERAL_PROGRAMS=5000 checks more of them.
-const programs = Number(process.env.LITERAL_PROGRAMS ?? 120);
+const programs = Number(process.env.LITERAL_PROGRAMS ?? 240);
 test(`agrees with JavaScript on ${programs} random programs`, { timeout: 60_000 + programs * 500 }, async () => {
   const sources = Array.from({ length: programs }, (_, i) => generate(i + 1));
   const files = sources.map(({ parameter, body, helpers }, i) =>
