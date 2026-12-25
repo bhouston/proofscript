@@ -24,7 +24,7 @@ test.each([
     fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
     'Expected bigint, number, boolean or string, found an array. Array parameters need numeric, boolean or string elements, in a type such as number[]',
   ],
-  [fn('string', 'string', 'result.length >= 0', 'return x.toUpperCase();'), 'String method toUpperCase is unsupported'],
+  [fn('string', 'string', 'result.length >= 0', 'return x.normalize();'), 'String method normalize is unsupported'],
   [
     fn('number', 'number[]', 'result.length === 1', 'return [x];'),
     'Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]',
