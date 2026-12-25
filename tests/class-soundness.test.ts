@@ -290,7 +290,7 @@ function String(n) {
 export function m2(n) {
   return String(n);
 }`,
-    message: 'Shadowed intrinsics are unsupported in isolated mode',
+    message: 'Shadowed intrinsics are unsupported',
   },
   {
     name: 'import named String',
@@ -308,7 +308,7 @@ export function m1(n) {
   return 'nine';
 }`,
     },
-    message: 'Shadowed intrinsics are unsupported in isolated mode',
+    message: 'Shadowed intrinsics are unsupported',
   },
   {
     name: 'function assigned after its declaration',
@@ -526,7 +526,7 @@ export function mk(k) {
  * @ensures result === 1 */ export function f(n) {
   return Math.abs(n);
 }`,
-    message: 'Shadowed intrinsics are unsupported in isolated mode',
+    message: 'Shadowed intrinsics are unsupported',
   },
   {
     name: 'define prop math',
@@ -538,7 +538,7 @@ export function mk(k) {
  * @ensures result === 1 */ export function f(n) {
   return Math.abs(n);
 }`,
-    message: 'Shadowed intrinsics are unsupported in isolated mode',
+    message: 'Shadowed intrinsics are unsupported',
   },
   {
     name: 'old function',
@@ -1208,7 +1208,7 @@ export class Q {
  * @ensures result === 1 */ export function f(n) {
   return Math.abs(n);
 }`,
-    message: 'Shadowed intrinsics are unsupported in isolated mode',
+    message: 'Shadowed intrinsics are unsupported',
   },
   {
     name: 'math patch class',
@@ -1220,7 +1220,7 @@ export class Q {
     return Math.abs(n);
   }
 }`,
-    message: 'Shadowed intrinsics are unsupported in isolated mode',
+    message: 'Shadowed intrinsics are unsupported',
   },
   {
     name: 'import map',
@@ -1241,7 +1241,7 @@ export class Q {
   }
 }`,
     },
-    message: 'Shadowed intrinsics are unsupported in isolated mode',
+    message: 'Shadowed intrinsics are unsupported',
   },
   {
     name: 'import big int',
@@ -1254,7 +1254,7 @@ export class Q {
   return BigInt(n);
 }`,
     extra: { 'o.js': `export const b = () => 2n;` },
-    message: 'Shadowed intrinsics are unsupported in isolated mode',
+    message: 'Shadowed intrinsics are unsupported',
   },
   {
     name: 'pack global',
@@ -2774,7 +2774,7 @@ export class D extends C {
  * @ensures result === 1 */ export function f(n) {
   return 1;
 }`,
-    message: 'Shadowed intrinsics are unsupported in isolated mode',
+    message: 'Shadowed intrinsics are unsupported',
   },
   {
     name: 'destruct default',

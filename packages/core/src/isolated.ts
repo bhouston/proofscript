@@ -226,7 +226,7 @@ function project(
   try {
     moduleWrites(source);
   } catch (e) {
-    return error(0, (e as Error).message);
+    return stopped(source, e);
   }
   // The ordinary checker reports these in a class-only pass.
   const form = !classesOnly && source.fileName.endsWith('.cjs') && commonJs(source);

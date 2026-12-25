@@ -541,7 +541,9 @@ function runsText(node: ts.Identifier) {
 }
 
 const cache = new WeakMap<ts.SourceFile, ModuleWrites>();
-const shadowed = 'Shadowed intrinsics are unsupported in isolated mode';
+const shadowed = (name: string) => `Shadowed intrinsics are unsupported. Rename the variable ${name}`;
+const replaced = (name: string) =>
+  `Shadowed intrinsics are unsupported. This may replace ${name} or one of its members`;
 
 export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   const cached = cache.get(file);
@@ -559,10 +561,12 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   function builtin(node: ts.Expression) {
     let root = unwrap(node);
     while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
-    if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text)) fail(root, shadowed);
+    if (ts.isIdentifier(root) && root.text !== 'globalThis' && intrinsics.has(root.text))
+      fail(root, replaced(root.text));
   }
   function globalValue(object: ts.Expression | undefined, key: string | undefined) {
-    if (object && key && globalObjects.has(unwrap(object).getText()) && intrinsics.has(key)) fail(object, shadowed);
+    if (object && key && globalObjects.has(unwrap(object).getText()) && intrinsics.has(key))
+      fail(object, replaced(key));
   }
   function property(key: string, object?: ts.Expression, value?: Stored) {
     globalValue(object, key);
@@ -574,7 +578,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     let node = givenNode;
     node = unwrap(node);
     if (ts.isIdentifier(node)) {
-      if (intrinsics.has(node.text)) fail(node, shadowed);
+      if (intrinsics.has(node.text)) fail(node, replaced(node.text));
       writes.bindings.add(node.text);
     } else if (ts.isPropertyAccessExpression(node)) {
       builtin(node.expression);
@@ -642,10 +646,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   let prototypes = false;
   function visit(node: ts.Node): void {
     prototypes ||= reachesPrototype(node, arrayMethod);
-    if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) fail(node, shadowed);
+    if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) fail(node, shadowed(node.text));
     if (ts.isIdentifier(node) && runsText(node)) fail(node, `${node.text} may replace any declaration of the module`);
     if ((ts.isIdentifier(node) && indirect(node)) || (ts.isStringLiteralLike(node) && namedMember(node)))
-      fail(node, `Using ${node.text} indirectly is unsupported in isolated mode. Call its members directly`);
+      fail(node, `Using ${node.text} indirectly is unsupported. Call its members directly`);
     if (
       (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
       /^__define[GS]etter__$/.test(node.text) &&

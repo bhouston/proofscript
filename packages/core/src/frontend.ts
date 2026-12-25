@@ -152,6 +152,43 @@ function builtinUse(node: ts.Node, checker: ts.TypeChecker): ts.Node | undefined
   return ts.forEachChild(node, (child) => builtinUse(child, checker));
 }
 
+/** Calls `found` for each name that code gives a value. TypeScript allows `(f as any) = g` for a function. */
+function assignments(node: ts.Node, found: (name: ts.Identifier) => void): void {
+  if (ts.isIdentifier(node)) {
+    let target: ts.Node = node;
+    let { parent } = target;
+    while (
+      ts.isParenthesizedExpression(parent) ||
+      ts.isAssertionExpression(parent) ||
+      ts.isNonNullExpression(parent) ||
+      ts.isSatisfiesExpression(parent) ||
+      // The parts of a pattern.
+      ts.isArrayLiteralExpression(parent) ||
+      ts.isObjectLiteralExpression(parent) ||
+      ts.isPropertyAssignment(parent) ||
+      ts.isShorthandPropertyAssignment(parent) ||
+      ts.isSpreadElement(parent) ||
+      ts.isSpreadAssignment(parent)
+    ) {
+      target = parent;
+      ({ parent } = target);
+    }
+    const { FirstAssignment, LastAssignment, PlusPlusToken, MinusMinusToken } = ts.SyntaxKind;
+    if (
+      ts.isBinaryExpression(parent)
+        ? parent.left === target &&
+          parent.operatorToken.kind >= FirstAssignment &&
+          parent.operatorToken.kind <= LastAssignment
+        : ts.isForInStatement(parent) || ts.isForOfStatement(parent)
+          ? parent.initializer === target
+          : (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
+            [PlusPlusToken, MinusMinusToken].includes(parent.operator)
+    )
+      found(node);
+  }
+  ts.forEachChild(node, (child) => assignments(child, found));
+}
+
 function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeChecker, generic: boolean) {
   if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return false;
   const binding = checker.getSymbolAtLocation(type.typeName)?.declarations?.[0];
@@ -1017,6 +1054,7 @@ export function lower(
           if (
             ts.isInterfaceDeclaration(node) ||
             ts.isTypeAliasDeclaration(node) ||
+            ts.isEmptyStatement(node) ||
             (ts.canHaveModifiers(node) && node.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword))
           )
             return;
@@ -1295,8 +1333,14 @@ export function lower(
   for (const node of components) unread.add(node.getSourceFile());
   const replaced = new Set<string>();
   let unknown: Unsupported | undefined;
+  const assigned = new Map<string, ts.Node>();
   for (const file of projected ? [] : unread)
     try {
+      assignments(file, (id) => {
+        const declaration = resolveSymbol(id, checker)?.valueDeclaration;
+        const name = declaration && names.get(declaration);
+        if (name) assigned.set(name, id);
+      });
       const found = file.text.includes('eval') && usesEval(file);
       // It can also replace the functions of the module.
       if (found) attempt(() => fail(found, 'eval may replace any declaration of the module'));
@@ -1306,9 +1350,15 @@ export function lower(
       unknown ??= e;
     }
   for (const { fn, declaration } of signatures.values()) {
-    if ((!replaced.size && !unknown) || fn.trusted || unsupported.has(fn.name)) continue;
+    if ((!replaced.size && !unknown && !assigned.size) || fn.trusted || unsupported.has(fn.name)) continue;
     attempt(() => {
       owner = fn.name;
+      const assignment = assigned.get(fn.name);
+      if (assignment)
+        fail(
+          assignment,
+          `This gives the function ${assignment.getText()} another value. Remove the assignment to check the function`,
+        );
       const use = unknown && builtinUse(declaration, checker);
       if (use) {
         const { file, line } = location(unknown!.node);

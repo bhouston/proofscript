@@ -91,7 +91,7 @@ test.each([
 ])('rejects a module that may replace members indirectly: %s', async (code) => {
   const report = await check(patched(code), true);
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0]!.message).toMatch(/^Using \w+ indirectly is unsupported in isolated mode/);
+  expect(report.diagnostics[0]!.message).toMatch(/^Using \w+ indirectly is unsupported/);
 });
 
 test('treats an indirect __defineGetter__ as a write to any member', async () => {
