@@ -1049,6 +1049,9 @@ export class Methods {
     for (const found of [declared, ...values.map(containerOf)])
       if (found && found !== expected)
         throw new Error('Field ' + key + ' holds ' + found + ', but the contract needs ' + expected);
+    // The declared type of a field is compared with every store where the field is found.
+    const problem = !declared && this.consult(() => this.findDisagreement(cls, key, undefined, [expected]));
+    if (problem) throw new Error(problem);
   }
 
   // Both names denote the same declaration, or the same undeclared host type.
@@ -1138,11 +1141,18 @@ export class Methods {
     return problem;
   }
 
-  private findDisagreement(cls: ts.ClassDeclaration, key: string, declared: ts.TypeNode | undefined) {
+  // `members` are the types that the field may hold, if a contract or an array literal says it instead of a comment.
+  private findDisagreement(
+    cls: ts.ClassDeclaration,
+    key: string,
+    declared: ts.TypeNode | undefined,
+    members = declared && unionMembers(declared),
+  ) {
     for (const place of this.places(cls, key)) {
       const { node, object } = place;
       const held = this.mayHold(object, cls);
-      const type = held === false ? undefined : placeType(node);
+      // A contract can state the container of a field whose type the analysis does not know, such as TypedArray.
+      const type = held === false || (members && !declared) ? undefined : placeType(node);
       const at = held === 'unknown' ? this.resolveReceiver(node, object as ts.Expression) : '';
       if (type) {
         if (declared && !this.covers(declared, type))
@@ -1157,17 +1167,19 @@ export class Methods {
             (at || 'Declare the type there or on a class field')
           );
       }
-      if (!declared || held === false) continue;
-      const members = unionMembers(declared);
+      if (!members || held === false) continue;
       // ponytail: the declared type of a value stored through an unknown receiver is not checked, since
       // `data.color = this.color.getHex()` commonly fills a plain object. An object in place of an instance is.
-      const value = held === true || this.namesClass(members) ? placeValue(place) : undefined;
+      const value = held === true || this.namesObject(members) ? placeValue(place) : undefined;
+      // An array of another kind commonly fills a buffer of another object.
+      const shown = ({ types, literal }: Origin) =>
+        !types && (this.namesClass(members) || !literal || !container.test(literalKind(literal) ?? ''));
       const clash =
         value &&
-        this.origins(value).find((origin) => (held === true || !origin.types) && this.clashes(members, origin));
+        this.origins(value).find((origin) => (held === true || shown(origin)) && this.clashes(members, origin));
       if (clash)
         return (
-          `Field ${key} is declared as ${declared.getText()} but holds ${value.getText()}, which ` +
+          `Field ${key} is ${declared ? 'declared as ' + declared.getText() : 'an array'} but holds ${value.getText()}, which ` +
           (clash.types || !this.namesClass(members)
             ? 'has another type. Declare one type'
             : 'is not an instance of that class. ' + (at || 'Store an instance of it'))
@@ -1258,6 +1270,14 @@ export class Methods {
     return types.some((type) => typeof this.kindOf(type) === 'object');
   }
 
+  /** Whether a type names a class or a built-in object, such as an array. */
+  private namesObject(types: Member[]) {
+    return types.some((type) => {
+      const kind = this.kindOf(type);
+      return !!kind && !(typeof kind === 'string' && primitive.has(kind));
+    });
+  }
+
   // Whether the declared type or the class of a value is certainly outside the
   // declared type of its field. A literal is no instance of a class, even if it
   // has the same members. Projections judge null, undefined and a literal in a
@@ -1271,7 +1291,7 @@ export class Methods {
         typeof k === 'string' || typeof kind === 'string' ? k === kind : this.related(kind, k as ts.ClassDeclaration),
       );
     if (cls) return outside(cls);
-    if (literal) return !isAbsent(literal) && this.namesClass(declared) && outside(literalKind(literal) ?? 'object');
+    if (literal) return !isAbsent(literal) && this.namesObject(declared) && outside(literalKind(literal) ?? 'object');
     const element = (type: Member) => (typeof type === 'string' ? undefined : elementType(type));
     const elements = declared.map(element).filter((type) => !!type);
     return !!types?.some((type) => {

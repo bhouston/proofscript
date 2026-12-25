@@ -113,3 +113,31 @@ test.each([
 test('a field that its class only sets to numbers is a numeric key', async () => {
   expect(await check(entry('this.x += options.length * 2;'))).toEqual({ verified: ['Q.a'], message: undefined });
 });
+
+const list = (field: string, code: string) => `class L {
+  constructor() {
+    ${field}
+  }
+  /** @returns {number}
+   * @ensures Object.is(result, this.items.length) */
+  n() { return this.items.length; }
+}
+${code}`;
+const getter = '{ get length() { return Math.random(); } }';
+
+test.each([
+  ['this.items = [];', `const l = new L(); l.items = ${getter};`],
+  ['this.items = [];', `function fill(data) { data.items = ${getter}; }\nfill(new L());`],
+  ['this.items = [];', `class Weird { get length() { return Math.random(); } }\nnew L().items = new Weird();`],
+  ['/** @type {Array<number>} */\nthis.items = [];', `new L().items = ${getter};`],
+  ['/** @type {Array<L>} */\nthis.items = [];', `Object.assign(new L(), { items: ${getter} });`],
+])('rejects an object in place of an array (%s %s)', async (field, code) => {
+  const { verified, message } = await check(list(field, code));
+  expect(verified).toEqual([]);
+  expect(message).toMatch(/^Field items is (?:an array|declared as Array<\w+>) but holds /);
+});
+
+test('accepts an array, null and a value of unknown type in an array field', async () => {
+  const code = 'function fill(data, value) { data.items = [1]; data.items = value; new L().items = null; }';
+  expect(await check(list('this.items = [];', code))).toEqual({ verified: ['L.n'], message: undefined });
+});

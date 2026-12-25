@@ -61,8 +61,8 @@ export function placeType(node: ts.Node): ts.TypeNode | undefined {
   if (inner || modifies(parent) || ts.isParenthesizedExpression(parent)) return placeType(parent);
 }
 
-/** A member of a union type. */
-export type Member = ts.TypeNode | 'null' | 'undefined';
+/** A member of a union type. A contract can say that a field holds an array. */
+export type Member = ts.TypeNode | 'null' | 'undefined' | 'Array' | 'Float64Array';
 
 export function unionMembers(type: ts.TypeNode): Member[] {
   if (ts.isParenthesizedTypeNode(type)) return unionMembers(type.type);
