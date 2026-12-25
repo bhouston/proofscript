@@ -1,4 +1,4 @@
-import { limitSolver, resourceLimits } from './solver-limits.js';
+import { limitSolver, resourceCount, resourceLimits } from './solver-limits.js';
 import { Z3_decl_kind as Op, type Expr, type Arith, type Bool, type Context, type FP, type Model } from 'z3-solver';
 import { corners, hull, operations, type Binary64Range } from './bounds.js';
 import type { Word } from './int32.js';
@@ -419,8 +419,14 @@ export function unitBounds(ctx: Context, op: 'min' | 'max' | 'select', terms: Fl
 // non-propositional predicate as an independent Boolean. Unsat of this
 // relaxation proves unsat of the original, but a model proves nothing.
 // Two branches with equal results show it only arm by arm, so split on the
-// tests inside the arithmetic. The first arm with a model ends the search.
-export async function booleanContradiction(formula: Bool, timeoutMs?: number, splits = 16): Promise<boolean> {
+// tests inside the arithmetic. The first arm with a model ends the search, and
+// so does the resource limit, which all arms share from the count `start` on.
+export async function booleanContradiction(
+  formula: Bool,
+  timeoutMs?: number,
+  splits = 16,
+  start?: number,
+): Promise<boolean> {
   const ctx = formula.ctx;
   const cache = new Map<number, Bool>();
   // A substitution can change the ids by which `arithmetic` orders two factors, so equal products need one name.
@@ -470,30 +476,28 @@ export async function booleanContradiction(formula: Bool, timeoutMs?: number, sp
     cache.set(t.id(), result);
     return result;
   }
-  const simple = (await ctx.simplify(formula)) as Bool;
-  const test = relax(simple);
-  if (ctx.isFalse(test)) return true;
-  if (ctx.isTrue(test)) return false;
   const solver = new ctx.Solver();
   try {
-    limitSolver(solver, resourceLimits.boolean, timeoutMs);
+    const from = start ?? resourceCount(solver);
+    const left = () => resourceLimits.boolean - ((resourceCount(solver) - from) >>> 0);
+    const simple = (await ctx.simplify(formula)) as Bool;
+    const test = relax(simple);
+    if (ctx.isFalse(test)) return true;
+    // Zero would mean no limit to Z3.
+    if (ctx.isTrue(test) || left() <= 0) return false;
+    limitSolver(solver, left(), timeoutMs);
     solver.add(test);
     if ((await solver.check()) === 'unsat') return true;
+    const choice = splits && innerTest(simple);
+    if (!choice) return false;
+    for (const value of [true, false]) {
+      const arm = ctx.substitute(simple, [choice, ctx.Bool.val(value)]) as Bool;
+      if (left() <= 0 || !(await booleanContradiction(arm, timeoutMs, splits - 1, from))) return false;
+    }
+    return true;
   } finally {
     solver.release();
   }
-  const choice = splits && innerTest(simple);
-  if (!choice) return false;
-  for (const value of [true, false])
-    if (
-      !(await booleanContradiction(
-        ctx.substitute(simple, [choice, ctx.Bool.val(value)]) as Bool,
-        timeoutMs,
-        splits - 1,
-      ))
-    )
-      return false;
-  return true;
 }
 
 // A comparison that chooses between two numbers and does not itself depend on such a choice.
