@@ -66,6 +66,16 @@ function stringType(type: ts.Type): boolean {
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
 }
 
+/**
+ * Whether a call is `x.toString()` with a method that only the default library declares. A scalar then has the text
+ * of `String(x)`.
+ */
+export function builtInText({ expression: callee, arguments: args }: ts.CallExpression, checker: ts.TypeChecker) {
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'toString' || args.length) return false;
+  const found = checker.getSymbolAtLocation(callee.name)?.declarations;
+  return !!found?.length && found.every((d) => d.getSourceFile().hasNoDefaultLib);
+}
+
 // Integer results of string operations and Number(x) keep the numeric sort of the mode.
 export function integer(lowering: Lowering, expr: Expr): Typed {
   const { mixed, float64 } = lowering;
@@ -134,9 +144,14 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     const args = [lowering.expected(call.arguments[0]!, scope, mode, 'string')];
     return { sort: 'boolean', expr: { kind: 'string', loc, method: 'test', regex, args } };
   }
-  if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString' && !call.arguments.length)
-    if (!stringType(checker.getTypeAtLocation(access.expression)))
-      fail(node, 'toString() is unsupported. Use String(x)');
+  if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString') {
+    if (ts.isOptionalChain(call))
+      fail(node, 'Optional chaining on toString() is unsupported. Compare the value with null or undefined first');
+    if (!builtInText(call, checker))
+      fail(node, 'Only toString() of a number, bigint, boolean or string is supported, without a radix');
+    const { expression: receiver } = access;
+    return { sort: 'string', expr: toText(lowering.expression(receiver, scope, mode), receiver, fail) };
+  }
   if (!stringType(checker.getTypeAtLocation(access.expression))) {
     // Report the unsupported method in `s.split(',')[0]`, not the outer access.
     const inner = access.expression;
