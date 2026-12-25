@@ -183,6 +183,8 @@ test.each([
   ['this.items = [];', `Reflect.set({}, 'items', ${getter}, new L());`],
   ['/** @type {Array<number>} */\nthis.items = [];', `Reflect.set(new L(), 'items', ${getter});`],
   ['this.items = [];', `new L().items = new (class { get length() { return Math.random(); } })();`],
+  ['this.items = [];', `const W = class { get length() { return 1; } }; new L().items = new W();`],
+  ['this.items = [];', `function make() { class W { get length() { return 1; } } new L().items = new W(); }`],
   // A local name of a built-in can be that of any class.
   ['this.items = [];', 'function make(Array) { new L().items = new Array(); }'],
   ['this.items = [];', 'function make(Map) { new L().items = new Map() || null; }'],

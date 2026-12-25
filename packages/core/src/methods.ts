@@ -1433,8 +1433,12 @@ export class Methods {
       if (renames(expression)) return { renamed: true };
       const binding = bindingOf(expression);
       if (!binding) return builtin(text) ? { literal: node } : {};
-      if (ts.findAncestor(binding, (n) => ts.isFunctionLike(n) || ts.isBlock(n))) return {};
-      cls = this.known(() => this.declaration({ file: node.getSourceFile(), name: text }, ts.isClassDeclaration));
+      const file = node.getSourceFile();
+      const { parent } = binding;
+      const value = ts.isVariableDeclaration(parent) && parent.initializer ? unwrapped(parent.initializer) : parent;
+      if (ts.isClassLike(value) && !moduleWrites(file).bindings.has(text)) cls = value;
+      else if (ts.findAncestor(binding, (n) => ts.isFunctionLike(n) || ts.isBlock(n))) return {};
+      else cls = this.known(() => this.declaration({ file, name: text }, ts.isClassDeclaration));
     }
     const itself = (c: ts.ClassLikeDeclaration) => {
       const constructor = c.members.find(ts.isConstructorDeclaration);
