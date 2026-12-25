@@ -289,7 +289,13 @@ const record = (name: string) => () => {
 const scalars = [NaN, 0, -0, 1, -1, 1.5, 2 ** 53, Infinity, -Infinity, '', 'a', 'b', 'ab', '1', 0n, 1n, true, false];
 const objects = [{}, [], [1], new Date(), new Number(1), new String('a'), Object.create(null), new Map()];
 const functions = [() => 0, class C {}, new Proxy(() => 0, {})];
-const values: unknown[] = [null, undefined, Symbol('s')].concat(scalars, objects, functions, [
+const values: unknown[] = [
+  ...scalars,
+  ...objects,
+  ...functions,
+  null,
+  undefined,
+  Symbol('s'),
   new Proxy({}, {}),
   new Proxy([], {}),
   Object.create(Date.prototype),
@@ -299,7 +305,7 @@ const values: unknown[] = [null, undefined, Symbol('s')].concat(scalars, objects
     [Symbol.toPrimitive]: record('toPrimitive'),
     [Symbol.hasInstance]: record('hasInstance'),
   },
-] as never[]);
+];
 const literals = ['0', '-0', '1', '1.5', "''", "'a'", '0n', '1n', 'true', 'false', 'null', 'undefined'];
 const typeNames = ['undefined', 'boolean', 'number', 'bigint', 'string', 'symbol', 'function', 'object'];
 

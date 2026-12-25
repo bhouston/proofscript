@@ -505,6 +505,10 @@ class Values {
         return this.next() < 0.1 ? BigInt(this.pick(integers)) * 10n ** 20n : BigInt(this.number('int'));
       case ts.SyntaxKind.UndefinedKeyword:
         return undefined;
+      case ts.SyntaxKind.UnknownKeyword:
+      case ts.SyntaxKind.AnyKeyword:
+      case ts.SyntaxKind.JSDocAllType:
+        return this.pick(anything);
       default:
         break;
     }
@@ -597,8 +601,25 @@ class Values {
   }
 }
 
-/** Values of a type parameter. The objects are the same each time, so that two arguments can be equal. */
-const anything: unknown[] = [undefined, null, NaN, 0, -0, 1, '', 'a', true, 1n, {}, Object.create(null), []];
+/** Values of a type parameter or any type. The objects are the same each time, so that two arguments can be equal. */
+const anything: unknown[] = [
+  undefined,
+  null,
+  NaN,
+  0,
+  -0,
+  1,
+  '',
+  'a',
+  true,
+  1n,
+  {},
+  Object.create(null),
+  [],
+  Symbol('s'),
+  () => 0,
+  new Date(0),
+];
 
 /** The type parameter of an enclosing function that a type names. */
 function typeParameter(type: ts.TypeReferenceNode) {
