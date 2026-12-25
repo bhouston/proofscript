@@ -135,7 +135,7 @@ The expected result is `5 1`. Upstream copies the new start first, which overwri
 
 ## How much of Three.js was checked
 
-RattleScript verifies **515 of 3,909 eligible declarations (13.2%)** on the fork. Of these, 369 are among the 556 functions and methods in `src/math` (66.4%). Outside math, it verifies 113 of 3,241 functions and methods. It also verifies 33 of 383 accessors. Constructors and static members are not counted.
+RattleScript verifies **515 of 3,909 eligible declarations (13.2%)** on the fork. Of these, 369 are among the 541 functions and methods in `src/math` (68.2%). Outside math, it verifies 113 of 3,178 functions and methods. It also verifies 33 of 190 accessors. Constructors and static members are not counted.
 
 Read those figures with these limits in mind:
 
