@@ -5,7 +5,6 @@ import { confusedLimit } from './contract-expression.js';
 import { typescriptFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { annotate, contractImports, declaredNames } from './jsdoc.js';
-import { knownNumericType } from './jsdoc-numeric.js';
 import { ambientModule as ambient, platformFile } from './library.js';
 import type { ImportUse } from './module-scope.js';
 import { ownCall, ownLimit } from './module-writes.js';
@@ -221,10 +220,11 @@ export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTa
     if (written) {
       const { type } = node as ts.PropertySignature & { type: ts.TypeNode };
       const name = written === 1 ? (ts.getJSDocTypeTag(node)?.typeExpression.type.getText() ?? '') : '';
-      const plain = type.kind === ts.SyntaxKind.NumberKeyword;
+      // The names of the numeric types are the only difference, as in `number | null` with `@type {int | null}`.
+      const same = oneLine(name).replaceAll(numericWord, 'number') === oneLine(type.getText());
       if (type.getText() !== name && !edits.some((e) => e.start <= type.pos && type.end <= e.end))
         // No record can have a field of type never, so a mismatch is reported where the record is used.
-        edits.push({ start: type.getStart(), end: type.end, text: plain && knownNumericType(name) ? name : 'never' });
+        edits.push({ start: type.getStart(), end: type.end, text: same ? name : 'never' });
     }
     ts.forEachChild(node, fields);
   })(original);

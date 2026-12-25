@@ -59,17 +59,20 @@ export type StringMethod =
   | 'String';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
-export type ArraySort = `${Scalar | Generic}[]`;
+export type ArraySort = `${Scalar | Generic}[]` | `(${Nullable})[]`;
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return !!sort?.endsWith('[]');
 }
-export function elementSort(sort: ArraySort): Sort {
-  return sort.slice(0, -2) as Sort;
+export function arrayOf(element: Exclude<Sort, 'object'>): ArraySort {
+  return isNullable(element) ? `(${element})[]` : `${element}[]`;
+}
+export function elementSort(sort: ArraySort): Exclude<Sort, 'object'> {
+  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object'>;
 }
 
-// A JS Map or Set with scalar keys compared by SameValueZero. Parameters are
+// A JS Map or Set with scalar keys compared by SameValueZero. A value is a scalar or null or undefined. Parameters are
 // readonly; locals are created empty and never escape.
-export type CollectionSort = `Map<${Scalar},${Scalar}>` | `Set<${Scalar}>`;
+export type CollectionSort = `Map<${Scalar},${string}>` | `Set<${Scalar}>`;
 export function isCollection(sort: Param['sort'] | undefined): sort is CollectionSort {
   return !!sort && (sort.startsWith('Map<') || sort.startsWith('Set<'));
 }
@@ -218,7 +221,8 @@ export type Expr = { loc: Location } & (
   // as in `m.get(k)!`; with one it is `m.get(k) ?? fallback`.
   | { kind: 'size'; name: string }
   | { kind: 'has'; name: string; key: Expr }
-  | { kind: 'get'; name: string; key: Expr; fallback?: Expr }
+  // An `optional` one is `m.get(k)`, which is undefined for a missing key.
+  | { kind: 'get'; name: string; key: Expr; fallback?: Expr; optional?: true }
   // A new empty local Map or Set and the values of the assignments that lower
   // its mutation statements.
   | { kind: 'collection'; sort: CollectionSort }
@@ -405,6 +409,7 @@ export interface Field {
   // A numeric type such as uint8 that restricts the sort.
   refinement?: string;
   payload?: boolean;
+  optional?: true;
 }
 /**
  * A data field that a method or its callees use. Objects of different classes can be one object, so
@@ -422,7 +427,8 @@ export interface HeapField {
 }
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
-export type Shape = { name: string; sort: Sort | Shape; refinement?: string }[];
+// An `optional` one can be absent, which reads as undefined.
+export type Shape = { name: string; sort: Sort | Shape; refinement?: string; optional?: true }[];
 /** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
 export const declaredName = (name: string) => name.split(' ')[0]!;
 

@@ -204,3 +204,18 @@ test('a hidden error can make the type of a parameter wrong', async () => {
   expect((await check({ 'a.ts': text })).verified).toEqual(['A.get', 'A.use']);
   expect((await check({ 'a.ts': text + evil })).verified).not.toContain('A.use');
 });
+
+test.each([
+  '{@link Theme.label}',
+  '{@linkcode Theme.label}',
+  '{@linkplain Theme.label the label}',
+  '\n * @see Theme.label',
+])('a reference in a comment is no TypeScript error: %s', async (reference) => {
+  const text = `export type Theme = { readonly label: string };\n/** See ${reference} */\nexport interface Other { x: number }\n`;
+  // Both a suppression and an added overload make the checker look up names.
+  const ignored = '// @ts-expect-error\nconst bad: number = "x";\n';
+  expect((await check({ 'a.ts': text + ignored + same })).verified).toEqual(['same']);
+  const added = 'declare global { interface Array<T> { includes(x: T, from: string): boolean } }\n';
+  const { problems } = await check({ 'a.ts': text + added + same });
+  expect(problems.filter((p) => /TS\d/.test(p))).toEqual([]);
+});

@@ -109,15 +109,16 @@ export function untrustedNames(source: ts.SourceFile): Map<string, { node: ts.No
   return found;
 }
 
-// Whether code gives a name a new value, directly or through a pattern.
-function assigned(node: ts.Node): boolean {
+/** Whether code gives a name a new value, directly or through a pattern. */
+export function assigned(node: ts.Node): boolean {
   const { parent } = node;
   if (ts.isBinaryExpression(parent)) {
     const op = parent.operatorToken.kind;
     return parent.left === node && op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment;
   }
   if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.initializer === node;
-  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) return true;
+  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))
+    return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
   return (
     (ts.isParenthesizedExpression(parent) ||
       ts.isAssertionExpression(parent) ||
@@ -145,6 +146,8 @@ export function literalDeclaration(d: ts.VariableDeclaration): boolean {
 }
 
 function visitAll(node: ts.Node, visit: (node: ts.Node) => void) {
+  // No code depends on a link or on `@see`, and TypeScript reports an error if it resolves `{@link Type.member}`.
+  if (ts.isJSDocLinkLike(node) || ts.isJSDocSeeTag(node)) return;
   visit(node);
   // JSDoc types are not children of the node that they describe.
   for (const doc of (node as ts.Node & { jsDoc?: ts.Node[] }).jsDoc ?? []) visitAll(doc, visit);

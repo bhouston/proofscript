@@ -1263,7 +1263,8 @@ export function optional(p: { readonly a: bigint; readonly b?: bigint }): bigint
     );
     expect(verified).toEqual([]);
     expect(messages[0]).toContain('got bigint|undefined');
-    expect(messages.slice(1).every((m) => m.includes('needs a required field b'))).toBe(true);
+    expect(messages[1]).toContain('needs a field b of a supported type');
+    expect(messages[2]).toContain('got bigint|undefined');
   });
 });
 
@@ -1281,5 +1282,5 @@ export function literal(p: { a: bigint; q: { c: bigint; get b(): bigint } }): bi
   });
   expect(verified).toEqual(['data']);
   expect(messages).toHaveLength(2);
-  expect(messages.every((m) => m.includes('needs a required field b'))).toBe(true);
+  expect(messages.every((m) => m.includes('needs a field b of a supported type'))).toBe(true);
 });
