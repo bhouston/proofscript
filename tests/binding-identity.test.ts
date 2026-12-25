@@ -90,10 +90,11 @@ export function f(Math: { readonly PI: number }): number {
   return Math.PI;
 }
 `;
-  const report = await check('/// <reference no-default-lib="true"/>\n' + source);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0]!.message).toBe('The no-default-lib reference is unsupported');
-  expect((await check(source)).diagnostics[0]!.message).toBe('Expected the global Math object');
+  for (const directive of ['', '/// <reference no-default-lib="true"/>\n']) {
+    const report = await check(directive + source);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]!.message).toBe('Expected the global Math object');
+  }
 });
 
 let folders = 0;

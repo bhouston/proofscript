@@ -86,8 +86,8 @@ export function wrong(e: HTMLElement, n: Node, c: HTMLCanvasElement): void {
 `;
   const { plain, errors } = await compare(code);
   expect(errors).toEqual(plain);
-  // Lines 25 and 26 need the library dom.iterable, and the function `wrong` starts on line 31.
-  expect([...new Set(plain.map((e) => Number(e.split(' ')[0])))]).toEqual([25, 26, 32, 33, 34, 35, 36, 37, 38]);
+  // The function `wrong` starts on line 31.
+  expect([...new Set(plain.map((e) => Number(e.split(' ')[0])))]).toEqual([32, 33, 34, 35, 36, 37, 38]);
 });
 
 test('the ES contracts do not change the types of tsc', async () => {

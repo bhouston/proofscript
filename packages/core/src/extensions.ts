@@ -1,10 +1,20 @@
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
+import ts from 'typescript';
 
 // Every test of a file extension. A file of another kind is not a source file.
 export const declarationFile = /\.d\.[cm]?ts$/;
 export const typescriptFile = /(?<!\.d)\.(?:[cm]?ts|tsx)$/;
 export const javascriptFile = /\.(?:[cm]?js|jsx)$/;
 export const implementationFile = (path: string) => typescriptFile.test(path) || javascriptFile.test(path);
+
+const standardLibrary = dirname(resolve(ts.getDefaultLibFilePath({})));
+/** Whether TypeScript's own library declares a node. Its folder shows that, so no file of a project can pretend it. */
+export function builtIn(node: ts.Node | undefined): boolean {
+  if (!node) return false;
+  const path = resolve(node.getSourceFile().fileName);
+  // The folder also has the declarations of the compiler itself.
+  return dirname(path) === standardLibrary && /^lib\.(?:.+\.)?d\.ts$/.test(basename(path));
+}
 
 /** Whether TypeScript compiles `source` to `target`. The `jsx` option chooses between .js and .jsx for a .tsx file. */
 export function compilesTo(source: string, target: string) {

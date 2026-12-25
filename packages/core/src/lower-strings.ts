@@ -1,3 +1,4 @@
+import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import type { Expr, Sort, StringMethod } from './ir.js';
 import type { Scope } from './loop-inference.js';
@@ -73,7 +74,7 @@ function stringType(type: ts.Type): boolean {
 export function builtInText({ expression: callee, arguments: args }: ts.CallExpression, checker: ts.TypeChecker) {
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'toString' || args.length) return false;
   const found = checker.getSymbolAtLocation(callee.name)?.declarations;
-  return !!found?.length && found.every((d) => d.getSourceFile().hasNoDefaultLib);
+  return !!found?.length && found.every(builtIn);
 }
 
 // Integer results of string operations and Number(x) keep the numeric sort of the mode.
@@ -105,7 +106,7 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   ) {
     const [arg] = node.arguments;
     if (
-      !checker.getSymbolAtLocation(node.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib ||
+      !builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration) ||
       node.questionDotToken ||
       node.typeArguments ||
       node.arguments.length !== 1 ||
