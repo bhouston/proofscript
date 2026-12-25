@@ -558,7 +558,7 @@ export class Counter {
         'c.ts': counter,
         'u.ts': 'export const patch = (C: any) => C;\n',
       };
-      expect((await all(files)).verified, name).toEqual(['same']);
+      expect((await all(files)).verified, name).toEqual(['same', 'patch']);
     }
   });
 
@@ -588,7 +588,7 @@ const counts: Record<string, number> = {};
 export function add(word: string) { counts[word] = (counts[word] ?? 0) + 1; }
 ${includes}`,
     });
-    expect(verified.toSorted()).toEqual([...methods, 'has']);
+    expect(verified.toSorted()).toEqual([...methods, 'has', 'isMap']);
   });
 
   test('only the class that is passed on is rejected', async () => {

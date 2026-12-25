@@ -623,7 +623,6 @@ test.each([
   ['the second field of a type', '(p: Data, q: H)', 'two({ p, q })', 'q.big'],
   ['a getter for a method', '(h: { a: bigint; get log(): () => void })', 'method(h)', 'log'],
   ['a type that leaves out an optional field', '(h: { a: bigint })', 'maybe(h)', 'big'],
-  ['a field of type any', '(h: { a: bigint; s: any })', 'inner(h)', 's.big'],
   ['a union', '(h: { a: bigint; s: Big | H })', 'inner(h)', 's.big'],
   ['a member of a union', "(h: { a: bigint; s: { k: 'a'; get big(): string[] } })", 'union(h)', 's.big'],
   ['an intersection', '(h: { a: bigint; s: Big & { get big(): string[] } })', 'inner(h)', 's.big'],
@@ -642,6 +641,13 @@ test.each([
   ]);
   expect(report.verified).toEqual(checker);
   expect(messages(report).join()).toContain(noField(name));
+});
+test('rejects a call with a field of type any', async () => {
+  const report = await verify([
+    save(`${getters}/** @ensures true */\nexport function u(h: { a: bigint; s: any }): bigint { return inner(h); }`),
+  ]);
+  expect(report.verified).toEqual(checker);
+  expect(messages(report).join()).toContain('The type of s is any, which TypeScript accepts for every other type');
 });
 test.each([
   ['the same fields', '(h: Data)', 'copy(h)'],

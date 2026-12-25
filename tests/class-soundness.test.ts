@@ -2930,6 +2930,7 @@ export class C {
     return p.c;
   }
 }`,
+    verified: ['d'],
     message: 'Cannot resolve I, so c may be an accessor',
   },
   {
