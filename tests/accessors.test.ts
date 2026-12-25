@@ -405,7 +405,7 @@ test.each([
     'this._instanceInfo = new Proxy([], {});',
     /^Cannot tell whether length is a data field/,
   ],
-  ['{Array<number>}', '{Float32Array}', /^Expected a class without a base class that declares length$/],
+  ['{Array<number>}', '{Float32Array}', /^Field _availableInstanceIds is declared as Float32Array but holds \[\]/],
   ['{Array<number>}', '{?Array<number>}', /^A nullable field is not a number/],
   [
     'return this._instanceInfo.length;',

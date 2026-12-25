@@ -659,6 +659,7 @@ test('a constructor that is taken from a value may be Function or Object', async
     "export const unsafe = (k: string) => ['constructor'].includes(k);",
     "export function name(d: any) { const constructor = d.constructor; return constructor === Object ? '' : constructor.name; }",
     'export function json(d: any, own: any) { const type = d.constructor; return type.toJSON === own ? 0 : type.toJSON(d); }',
+    "export function inner(d: any, F: any) { const G = d.constructor; F('x'); return ((G: any) => G('x'))(F) ?? G.name; }",
     'export function clone(d: any) { const Type = d.constructor; return new Type(d.x, d.y); }',
   ])
     expect(await run(code), code).toEqual(['same', 'abs']);

@@ -116,12 +116,13 @@ function context(source: ts.SourceFile, program: ts.SourceFile, checker: ts.Type
   }
   if (unresolved.size) text += 'import { ' + [...unresolved].join(', ') + " } from 'unresolved';\n";
   text += derived(source);
-  // Restate the writes of the omitted code in a form the checker reads.
+  // Restate the writes of the omitted code in a form the checker reads. They do not reach the global object, which
+  // `moduleWrites` checks first.
   const { bindings, properties, accessors } = moduleWrites(source);
-  const key = (name: string) => (name === '*' ? 'this.key' : JSON.stringify(name));
+  const key = (name: string) => (name === '*' ? 'exports.key' : JSON.stringify(name));
   const writes = [
-    ...[...accessors].map((name) => 'Object.defineProperty(this, ' + key(name) + ', this.key)'),
-    ...[...properties].map((name) => 'this[' + key(name) + '] = 0'),
+    ...[...accessors].map((name) => 'Object.defineProperty(exports, ' + key(name) + ', exports.key)'),
+    ...[...properties].map((name) => 'exports[' + key(name) + '] = 0'),
     ...[...bindings].filter((name) => kept.has(name)).map((name) => name + ' = 0'),
   ];
   return text + writes.map((line) => line + ';\n').join('');

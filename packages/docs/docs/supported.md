@@ -29,6 +29,8 @@ The difference matters. A default check fails if any function in the file is uns
 | `--gen-tests`                         | Exported functions                                                   | Exported class methods                                                     |
 | Solver time per query                 | 3 seconds                                                            | 10 seconds                                                                 |
 
+`--isolated` looks for code elsewhere in the file that replaces a built-in or a method, but [assumes that some unusual forms do not occur](verification.md#changes-that-the-search-does-not-find).
+
 ## Code that is not checked
 
 In default mode, a file can hold code that RattleScript does not read. The functions beside it are still checked:
@@ -56,7 +58,7 @@ Code that is not checked can still change what a proof relies on, so RattleScrip
 clamp.ts:12:10  Math may be replaced by code that is not checked, at patch.ts:3. Shadowed intrinsics are unsupported. This may replace Math or one of its members
 ```
 
-This search cannot find every change. [What you still have to trust](verification.md#what-you-still-have-to-trust) lists the code that it misses.
+This search cannot find every change. [Changes that the search does not find](verification.md#changes-that-the-search-does-not-find) lists the code that it misses.
 
 ## Imports and exports
 

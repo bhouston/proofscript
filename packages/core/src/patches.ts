@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { intrinsics, memberKey, wrapper } from './module-writes.js';
+import { intrinsics, memberKey, reflected, wrapper } from './module-writes.js';
 import { resolveSymbol, type Constants } from './module-scope.js';
 import { location, type Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
@@ -185,11 +185,11 @@ function escapes(node: ts.Node, checker: ts.TypeChecker, cls: boolean, seen = ne
   if (ts.isCallExpression(parent) && parent.expression !== node) {
     const { expression } = parent;
     const callee = ts.isPropertyAccessExpression(expression) ? expression : undefined;
-    const object = callee?.expression.getText();
     const index = parent.arguments.indexOf(node as ts.Expression);
-    if (callee && (object === 'Object' || object === 'Reflect')) {
-      if (index === 0 && returnsArgument.includes(callee.name.text)) return follow(parent);
-      return callee.name.text === 'apply' || (index === 0 && !cls && mutators.includes(callee.name.text));
+    const method = reflected(parent);
+    if (method) {
+      if (index === 0 && returnsArgument.includes(method)) return follow(parent);
+      return method === 'apply' || (index === 0 && !cls && mutators.includes(method));
     }
     if (!callee || !checker.getSymbolAtLocation(callee.name)?.declarations?.every(standard)) return true;
     return !(
