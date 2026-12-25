@@ -1,9 +1,11 @@
 import type { Arith, Bool, Context, FP, Seq, SMTArray } from 'z3-solver';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
+import { admitted, special, type GenericTerm } from './generics.js';
 import {
   arrayOf,
   elementSort,
+  isGeneric,
   isNullable,
   nullable,
   sortParts,
@@ -28,7 +30,7 @@ export const maxLength = 0xffffffff;
 export type Nils = { null?: SMTArray; undefined?: SMTArray };
 
 export function freshNils(ctx: Context, sort: Sort, name: string, domain: Parameters<Context['Array']['const']>[1]) {
-  if (!isNullable(sort)) return;
+  if (!isNullable(sort) || isGeneric(sortParts(sort).base)) return;
   const { null: isNull, undefined: isUndefined } = sortParts(sort);
   // oxlint-disable-next-line unicorn/no-array-sort
   const flags = (nil: string) => ctx.Array.const(nil + name, domain, ctx.Bool.sort()) as unknown as SMTArray;
@@ -54,12 +56,16 @@ export function writeNils(nils: Nils | undefined, index: Arith, value: AnyTerm):
 }
 
 /** What a read of a cell that can be missing gives: undefined where it is missing, and its content elsewhere. */
-export function unlessMissing(ctx: Context, missing: Bool, content: AnyTerm, sort: Sort): NullableTerm {
+export function unlessMissing(ctx: Context, missing: Bool, content: AnyTerm, sort: Sort): NullableTerm | GenericTerm {
   const { base, ...nil } = sortParts(sort);
+  const type = nullable(base, { null: nil.null, undefined: true }) as Nullable;
+  // A type parameter can stand for undefined, so an element can be undefined too.
+  if (content.sort === 'generic')
+    return { sort: 'generic', type, z: ctx.If(missing, ctx.Int.val(special.undefined), content.z) };
   const { null: isNull, undefined: isUndefined, value } = lifted(ctx, content);
   return {
     sort: 'nullable',
-    type: nullable(base, { null: nil.null, undefined: true }) as Nullable,
+    type,
     null: nil.null ? missing.not().and(isNull) : isNull,
     undefined: nil.undefined ? missing.or(isUndefined) : missing,
     value,
@@ -96,6 +102,17 @@ export function freshCells(ctx: Context, elem: ArraySort, name: string, length: 
 export function view(ctx: Context, cells: Cells): ArrayValue {
   const { z: length, elem, values, signs, nils } = cells;
   const sort = elementSort(elem);
+  // Null and undefined are values of a type parameter, so they need no flags.
+  if (isGeneric(sortParts(sort).base))
+    return {
+      length,
+      sort,
+      read: (index) => {
+        const raw = values.select(index) as Arith;
+        // Zero is a value that every type parameter can have.
+        return { sort: 'generic', type: sort, z: ctx.If(admitted(sort, raw), raw, ctx.Int.val(0)) };
+      },
+    };
   if (isNullable(sort)) {
     const inner = view(ctx, { ...cells, elem: arrayOf(sortParts(sort).base as Scalar) });
     return { length, sort, read: (index) => readNils(ctx, nils!, sort, index, inner.read(index) as Term) };

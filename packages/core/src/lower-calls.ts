@@ -1,14 +1,26 @@
 import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
-import { primitive } from './declared-sorts.js';
+import { declared, primitive, scalarAnnotation } from './declared-sorts.js';
 import { errorChecks } from './error-budget.js';
-import { isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Shape, Sort } from './ir.js';
+import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
+import {
+  declaredName,
+  elementSort,
+  excluded,
+  isArray,
+  isCollection,
+  isGeneric,
+  isNullable,
+  nullable,
+  sortParts,
+} from './ir.js';
+import type { Expr, Fn, Param, Shape, Sort } from './ir.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { recordArgument } from './lower-records.js';
 import type { CheckedFunction } from './module-scope.js';
 import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
-import type { Typed } from './scalar.js';
+import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // Admit a small syntactic subset whose runtime behaviour cannot depend on
@@ -227,6 +239,91 @@ function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
   };
 }
 
+/**
+ * What each type parameter of a called function stands for: the sort that holds every argument given for it. A contract
+ * holds for each type, so the choice only decides how a value is represented.
+ */
+function instantiation(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  fn: Fn,
+  inputs: string[],
+  offset: number,
+  scope: Scope,
+  mode: Mode,
+) {
+  const { checker, policy } = lowering;
+  const types: TypeArguments = {};
+  // An argument is lowered only once.
+  const lowered = new Map<ts.Expression, Typed>();
+  const parameter = (sort: Param['sort']) =>
+    isCollection(sort) ? undefined : isArray(sort) ? elementSort(sort) : sort;
+  for (const type of node.typeArguments ?? [])
+    if (numericAnnotationName(scalarAnnotation(type), checker))
+      fail(type, 'A numeric type cannot be a type argument. Annotate the result of the call instead');
+    else declared('number', type, checker, policy);
+  for (const [i, input] of inputs.entries()) {
+    const arg = node.arguments[offset + i];
+    const sort = fn.params.find((p) => p.name === input)?.sort;
+    const own = sort && parameter(sort);
+    if (!arg || !own) continue;
+    const { base, ...nil } = sortParts(own);
+    if (!isGeneric(base)) continue;
+    let given: Sort;
+    if (isArray(sort)) {
+      const array = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
+      if (!isArray(array)) return fail(arg, 'Expected the name of an array');
+      given = elementSort(array);
+    } else {
+      const value = lowering.expression(arg, scope, mode);
+      lowered.set(arg, value);
+      given = value.sort;
+    }
+    if (given === 'object') fail(arg, 'An object cannot be an argument for a type parameter here');
+    // What the parameter admits beside T is not part of T.
+    const parts = sortParts(given);
+    const value = nullable(parts.base, {
+      null: parts.null && !nil.null,
+      undefined: parts.undefined && !nil.undefined,
+    });
+    if (value) types[base] = types[base] ? common(types[base], value, arg, fail) : value;
+  }
+  for (const sort of [...fn.params.map((p) => p.sort), fn.arrayResult ?? fn.sort]) {
+    const own = parameter(sort);
+    const base = own && sortParts(own).base;
+    if (!isGeneric(base)) continue;
+    const parts = types[base] && sortParts(types[base]);
+    if (!parts?.base)
+      return fail(
+        node,
+        `The arguments do not say what the type parameter ${typeParameterName(base)} of ${declaredName(fn.name)} is. Pass a value that is not just null or undefined`,
+      );
+    const has = isGeneric(parts.base) ? excluded(parts.base) : undefined;
+    const number = has ? !has.includes('number') : numeric(parts.base);
+    const admits = {
+      null: parts.null || (has && !has.includes('null')),
+      undefined: parts.undefined || (has && !has.includes('undefined')),
+      number,
+    };
+    for (const kind of excluded(base))
+      if (admits[kind as keyof typeof admits])
+        fail(
+          node,
+          `The type parameter ${typeParameterName(base)} of ${declaredName(fn.name)} has no value that is ${kind === 'number' ? 'a number' : kind}, but this argument can be one`,
+        );
+  }
+  const sortOf = <S extends Param['sort']>(sort: S): S => {
+    try {
+      return instantiateSort(sort, types);
+    } catch (error) {
+      if (error instanceof NullableElements) fail(node, error.message);
+      throw error;
+    }
+  };
+  if (fn.arrayResult) sortOf(fn.arrayResult);
+  return { types: Object.keys(types).length ? types : undefined, lowered, sortOf };
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, declaration, fn, mutable } = lowering;
@@ -287,6 +384,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       fail(value, 'Expected a bigint literal or binding for the callback context');
     lowering.expected(value, scope, mode, 'bigint');
   }
+  const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
   const unread: Expr[] = [];
   const args = inputs.flatMap((input, i): Expr[] => {
     const arg = node.arguments[offset + i];
@@ -297,7 +395,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       const trusted = target.trusted ? target.fn.name : undefined;
       return recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread, trusted);
     }
-    const sort = target.fn.params.find((p) => p.name === input)!.sort;
+    const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort);
     if (target.trusted && optional[i]) {
       // The contract of a package reads a parameter after its default, and a declaration does not show the default.
       const { base, null: nil } = sortParts(sort as Sort);
@@ -327,15 +425,17 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
         );
       return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
     }
-    return [lowering.expected(arg, scope, mode, sort)];
+    const value = lowered.get(arg);
+    return [value ? convert(value, sort, arg) : lowering.expected(arg, scope, mode, sort)];
   });
   if (target.fn.fields && !use.bind) fail(node, 'Bind a record call directly to a const');
   return {
-    sort: target.fn.sort,
+    sort: sortOf(target.fn.sort),
     expr: {
       loc,
       kind: 'call',
       name: target.fn.name,
+      ...(types && { types }),
       args: [...args, ...unread],
       ...(target.fn.fields && { bind: use.bind }),
       ...(callback && { callback }),

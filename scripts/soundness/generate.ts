@@ -110,6 +110,8 @@ export function generate(seed: number): Program {
   /** Chance of code that breaks an obligation for some or all inputs. */
   const unsafe = chance(0.3) ? 0.5 : 0;
   let growing = false;
+  /** Whether calls of a generic function are possible here. */
+  let generic = false;
   const texts = [''];
   let budget = 3 + Math.floor(next() * 8);
   let constant = false;
@@ -182,6 +184,7 @@ export function generate(seed: number): Program {
     if (v && (depth <= 0 || chance(0.45))) return v;
     const sub = (k: Kind) => expr(k, depth - 1);
     if (depth > 0 && chance(0.1)) return `(${sub('bool')} ? ${sub(kind)} : ${sub(kind)})`;
+    if (generic && depth > 0 && chance(0.25)) return `pass(${sub(kind)}, ${sub(kind)})`;
     switch (kind) {
       case 'int': {
         const options: (() => string)[] = [() => String(small()).replace(/^-.*/, '($&)')];
@@ -343,7 +346,7 @@ export function generate(seed: number): Program {
   /** Two operands TypeScript cannot reject as literals that never match. */
   function pair(kind: Kind, depth: number, operators: string[]) {
     let left = expr(kind, depth);
-    if (/^[(!-]*("[^"]*"|`[^`$]*`|\d+n?|\d*\.\d+)\)*$/.test(left) || left.includes('?'))
+    if (/^[(!-]*("[^"]*"|`[^`$]*`|\d+n?|\d*\.\d+)\)*$/.test(left) || /[?]|pass/.test(left))
       left = kind === 'str' ? `(${left} + "")` : kind === 'big' ? `(${left} + 0n)` : `(${left} + 0)`;
     return `(${left} ${pick(operators)} ${expr(kind, depth)})`;
   }
@@ -665,6 +668,29 @@ export function generate(seed: number): Program {
     prelude +=
       'function twice(f: IncreasingBigInt, a: bigint): bigint\n« ensures result > a + 1n;\n»{ return f(f(a)); }\n';
   }
+  if (chance(0.15)) {
+    // A value of a type parameter can be of any kind. The last contract is false for NaN.
+    const list = typed ? 'const xs: T[] = [a];' : '/** @type {T[]} */\nconst xs = [a];';
+    const [ensures, body] = pick([
+      ['Object.is(result, a)', 'return a;'],
+      ['Object.is(result, x ?? a)', 'return x ?? a;'],
+      ['x === a ? result === a : Object.is(result, x)', 'let r = a;\nif (a !== x) r = x;\nreturn r;'],
+      ['', 'return Object.is(a, x) ? a : x;'],
+      ...(isolated
+        ? []
+        : [
+            ['Object.is(result, x)', `${list}\nxs.push(x);\nreturn xs.includes(x) ? xs[1] : a;`],
+            ['Object.is(result, a ?? x)', `${list}\nreturn xs.find((y) => Object.is(y, a)) ?? x;`],
+          ]),
+      ...(chance(unsafe) ? [['result === a', 'return a;']] : []),
+    ]);
+    const params: [string, string][] = [
+      ['a', 'T'],
+      ['x', 'T'],
+    ];
+    prelude += declaration('pass<T>', params, 'T', [], ensures ? [ensures] : [], body!, extension) + '\n';
+    generic = true;
+  }
   if (chance(0.06)) {
     // Module bindings that share a name with something the checker knows.
     const sort = (t: string) => (typed ? `: ${t}` : '');
@@ -812,10 +838,13 @@ export function generate(seed: number): Program {
   if (inputs.some((x) => x.type === 'Rec'))
     prelude += `interface Rec { ${pick(['', 'readonly '])}x: ${integer}; ${pick(['', 'readonly '])}a: ${integer}${nullable ? `; ${pick(['', 'readonly '])}n?: ${integer} | null` : ''} }\n`;
   // Contract terms over the parameters only.
+  const callable = generic;
+  generic = false;
   const facts = Array.from({ length: Math.floor(next() * 3) }, () => {
     const [a, b] = [expr('bool'), expr('bool', 1)];
     return chance(0.4) ? `implies(${a}, ${b})` : a;
   }).filter((f) => !/[{`]/.test(f));
+  generic = callable;
   const lines: string[] = [];
   while (budget > 0) lines.push(...statements(budget));
   const probe = live();
@@ -1055,10 +1084,12 @@ export function declaration(
   const tags = [...requires.map((r) => '@requires ' + r), ...ensures.map((r) => '@ensures ' + r)];
   if (decreases) tags.push('@decreases ' + decreases);
   if (extension === 'js') {
+    const generic = name.endsWith('<T>');
     tags.unshift(
+      ...(generic ? ['@template T'] : []),
       ...params.map(([n, t, d]) => `@param {${t}} ${d !== undefined ? `[${n}]` : n.startsWith('{') ? 'options' : n}`),
       `@returns {${result}}`,
     );
   }
-  return `/**\n${tags.map((t) => ' * ' + t + '\n').join('')} */\n${prefix}${name}(${list})${extension === 'js' ? '' : `: ${result}`} {\n${body}\n}`;
+  return `/**\n${tags.map((t) => ' * ' + t + '\n').join('')} */\n${prefix}${extension === 'js' ? name.replace('<T>', '') : name}(${list})${extension === 'js' ? '' : `: ${result}`} {\n${body}\n}`;
 }

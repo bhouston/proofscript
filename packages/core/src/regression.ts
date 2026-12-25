@@ -5,6 +5,7 @@ import {
   declaredName,
   elementSort,
   isArray,
+  isGeneric,
   isNullable,
   sortParts,
   type ArraySort,
@@ -12,6 +13,7 @@ import {
   type Expr,
   type Fn,
   type Param,
+  type Sort,
 } from './ir.js';
 
 // Substitute concrete literals so parameter names cannot shadow the test harness.
@@ -57,6 +59,12 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
 
 export function literal(sort: string, value: string): string | undefined {
   if (typeof value !== 'string') return;
+  const parameter = sortParts(sort as Sort).base;
+  if (isGeneric(parameter)) {
+    if (/^(?:null|undefined|NaN|-?0)$/.test(value)) return value;
+    // Any other value will do, and a constraint can ask for a certain one.
+    return parameter.includes(' ') ? undefined : JSON.stringify(value);
+  }
   if (isNullable(sort)) {
     // A string prints with quotes, so these are never one.
     const { base, ...nil } = sortParts(sort);

@@ -4,9 +4,10 @@ import { certifyUnsat, type ProofTape } from './certificates.js';
 import type { Coll } from './collections.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
+import { showGeneric } from './generics.js';
 import type { Heap } from './heap.js';
 import { isCollection, sourceNames } from './ir.js';
-import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Stmt } from './ir.js';
+import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt } from './ir.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
@@ -89,6 +90,7 @@ function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
   const x = term.z;
   if (ctx.isFP(x)) return fp.displayFloat(ctx, model, x);
   const v = model.eval(x, true);
+  if (term.sort === 'generic' && ctx.isIntVal(v)) return showGeneric(v.value());
   if (ctx.isIntVal(v)) return v.value().toString();
   // oxlint-disable-next-line typescript/no-base-to-string -- Z3 expressions define toString
   const text = v.toString();
@@ -142,7 +144,7 @@ function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
   const { fn, args } = problem;
   return {
     ...problem,
-    fn: { ...fn, params: [...fn.params, ...shown.map(([name, { sort }]) => ({ name, sort }))] },
+    fn: { ...fn, params: [...fn.params, ...shown.map(([name, { sort }]) => ({ name, sort: sort as Sort }))] },
     args: [...args, ...shown.map(([, term]) => term)],
   };
 }
