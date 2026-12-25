@@ -21,7 +21,9 @@ test('inferred bounds and progress leave the emitted search unchanged', async ()
   for (const omit of [/    invariant .*;/, /    decreases .*;/, /    (invariant|decreases) .*;/g]) {
     const result = await compile([fixture(source.replace(omit, ''))]);
     expect(result.diagnostics).toEqual([]);
-    expect(result.outputs).toEqual(explicit.outputs);
+    // The two builds read different files, so only the source path may differ.
+    expect(result.outputs).toEqual([{ ...explicit.outputs[0]!, source: result.outputs[0]!.source }]);
+    expect(explicit.outputs).toHaveLength(1);
   }
   const js = explicit.outputs[0]!.javascript;
   const { findNonzero } = await import('data:text/javascript,' + encodeURIComponent(js));
