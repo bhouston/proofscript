@@ -17,7 +17,8 @@ const written = (node: ts.Node) =>
 export function nilOf(type: ts.Type) {
   const has = (flags: ts.TypeFlags) =>
     (type.isUnion() ? type.types : [type]).some((t) => t.flags & (flags | ts.TypeFlags.Any | ts.TypeFlags.Unknown));
-  return { null: has(ts.TypeFlags.Null), undefined: has(ts.TypeFlags.Undefined) };
+  // A value of type void is undefined, and TypeScript accepts undefined for one.
+  return { null: has(ts.TypeFlags.Null), undefined: has(ts.TypeFlags.Undefined | ts.TypeFlags.Void) };
 }
 
 // TypeScript accepts any number for a numeric enum, and an enum for a union of its values.
@@ -44,7 +45,7 @@ export function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: stri
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   refuseEnum(type, node);
   if (type.isUnion()) {
-    const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+    const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void));
     if (nothing)
       fail(
         written(node),

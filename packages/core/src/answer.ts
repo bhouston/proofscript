@@ -89,8 +89,11 @@ function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
   const x = term.z;
   if (ctx.isFP(x)) return fp.displayFloat(ctx, model, x);
   const v = model.eval(x, true);
+  if (ctx.isIntVal(v)) return v.value().toString();
   // oxlint-disable-next-line typescript/no-base-to-string -- Z3 expressions define toString
-  return ctx.isIntVal(v) ? v.value().toString() : v.toString();
+  const text = v.toString();
+  // A term with a quantifier that the model does not decide.
+  return text.startsWith('(') ? 'unknown' : text;
 }
 
 // Print at most this many array cells in a counterexample.
