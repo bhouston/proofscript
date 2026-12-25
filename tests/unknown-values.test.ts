@@ -215,7 +215,7 @@ export function f(x: any, y: any): ${result} { ${body} }`);
 
 test.each([
   ['x: { readonly a: unknown }', 'x.a === 1', 'A field of type unknown is unsupported. Declare a scalar type'],
-  ['x: readonly unknown[]', 'x.length > 0', 'found an array of unknown. Array parameters need numeric'],
+  ['x: readonly unknown[]', 'x.length > 0', 'found an array of unknown. Array parameters need elements that are scalars'],
   ['x: ReadonlyMap<string, unknown>', 'x.size > 0', 'Map and Set keys and values of type unknown are unsupported'],
   ['x: unknown = 1', 'x === 1', 'A parameter of type unknown or any cannot have a default. Write x ?? value'],
   ['x: Date', 'x instanceof Date', 'Whole library objects cannot be used as values'],
