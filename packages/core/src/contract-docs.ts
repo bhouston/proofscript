@@ -24,6 +24,7 @@ export interface ContractSource {
   parsed: Parsed;
   policy: (fn: ts.FunctionDeclaration) => Policy;
   functions: Fn[];
+  mayThrow: (fn: ts.FunctionDeclaration) => boolean;
 }
 
 type Replace = (node: ts.Node) => string | undefined;

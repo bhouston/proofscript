@@ -283,6 +283,8 @@ export type Stmt = { loc: Location } & (
       candidates?: Expr[];
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
+  // Ends the path. The values only make the message, so nothing depends on them but their own checks.
+  | { kind: 'throw'; values: Expr[] }
   // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
   // continue is preceded by a copy of the loop update.
   | { kind: 'break' }
@@ -367,6 +369,8 @@ export interface Report {
   verified: string[];
   /** Source errors, unsupported constructs and unsuccessful proof obligations. */
   diagnostics: Diagnostic[];
+  /** The names in `verified` whose code can throw, itself or in a call. Their postconditions hold whenever they return. */
+  mayThrow?: string[];
   /** Top-level functions that were not checked: components without a contract, and all of a module group that could not be checked. */
   unchecked?: number;
 }

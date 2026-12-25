@@ -15,7 +15,7 @@ test.each([
   [
     'throw new Error( message );',
     9,
-    { verified: [], diagnostics: [{ message: expect.stringContaining('Unsupported statement: ThrowStatement') }] },
+    { verified: ['getLengthFromType'], mayThrow: ['getLengthFromType'], diagnostics: [] },
   ],
 ])(
   'checks a template substitution in an isolated function ending in %s for length %i',

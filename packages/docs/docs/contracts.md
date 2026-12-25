@@ -67,8 +67,8 @@ Functions of Node.js modules have no contracts, so an import such as `randomInt`
 
 ### Publish contracts
 
-- `rts build` writes the contracts of a `.rts` module into its `.d.ts` file. See [`.rts` modules](rts.md).
-- `tsc` copies JSDoc comments into declaration files, unless `removeComments` is set. Use JSDoc tags for this. Contracts written as `requires(...)` calls are in the function body, which a declaration file does not have.
+- `rts build` writes the contracts of a `.rts` module into its `.d.ts` file. See [`.rts` modules](rts.md). A function that [may throw](supported.md#functions-that-throw) gets no contract there, because a contract in a declaration says that every permitted call returns.
+- `tsc` copies JSDoc comments into declaration files, unless `removeComments` is set. Use JSDoc tags for this. Contracts written as `requires(...)` calls are in the function body, which a declaration file does not have. `tsc` also copies the tags of a function that [may throw](supported.md#functions-that-throw), and an importer then assumes that every permitted call returns. Publish such a function only with a `@requires` that rules out the `throw`.
 
 Start each comment on a line of its own before the declaration. TypeScript does not attach a comment that follows `{` or `;` on the same line, and the checker reports a contract there as an error.
 

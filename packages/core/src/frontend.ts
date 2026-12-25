@@ -73,7 +73,7 @@ import {
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
 import { declaredName, isArray, isCollection } from './ir.js';
-import type { Diagnostic, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
+import type { Diagnostic, Expr, Fn, Location, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
@@ -301,6 +301,39 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   return { loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) };
 }
 
+const errors = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
+
+function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt {
+  const { checker, fn, methods, projected } = lowering;
+  if (methods || (projected && declaredName(fn.name).includes('$')))
+    fail(node, 'throw is unsupported in a method. It could leave the object without its invariants');
+  if (fn.lemma) fail(node, 'A lemma cannot throw. It has to prove its guarantee on every path');
+  const error = node.expression;
+  const [message, ...others] = (ts.isNewExpression(error) && error.arguments) || [];
+  if (
+    !ts.isNewExpression(error) ||
+    !ts.isIdentifier(error.expression) ||
+    !errors.includes(error.expression.text) ||
+    !checker.getSymbolAtLocation(error.expression)?.valueDeclaration?.getSourceFile().hasNoDefaultLib ||
+    others.length ||
+    (message && ts.isSpreadElement(message))
+  )
+    return fail(error, 'Throw a new standard error with at most a message, as in throw new RangeError(message)');
+  // Every primitive converts to text without an error, so the parts of a message need no conversion.
+  const parts = (part: ts.Expression): Expr[] => {
+    if (ts.isParenthesizedExpression(part)) return parts(part.expression);
+    if (ts.isTemplateExpression(part)) return part.templateSpans.flatMap((span) => parts(span.expression));
+    if (
+      ts.isBinaryExpression(part) &&
+      part.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+      checker.getTypeAtLocation(part).flags & ts.TypeFlags.StringLike
+    )
+      return [...parts(part.left), ...parts(part.right)];
+    return [lowering.expression(part, scope, executable).expr];
+  };
+  return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
+}
+
 function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
   const { checker, returnsVoid, tails, methods } = lowering;
   const own = methods?.statement(lowering, node, scope);
@@ -323,6 +356,7 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
     if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
     return [returned(lowering, node.expression, scope, loc)];
   }
+  if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
   // A plain block runs once. Its own scope keeps shadowing locals apart.
   if (ts.isBlock(node))
     return [
@@ -365,7 +399,12 @@ function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
       return [{ loc, kind: 'assert', expr }];
     }
   }
-  return fail(node, `Unsupported statement: ${ts.SyntaxKind[node.kind]}. Put requires, ensures and decreases first.`);
+  const called = update && ts.isCallExpression(update) && marker(checker, update);
+  const late = called && ['requires', 'ensures', 'decreases'].includes(called);
+  return fail(
+    node,
+    `Unsupported statement: ${ts.SyntaxKind[node.kind]}` + (late ? '. Put requires, ensures and decreases first.' : ''),
+  );
 }
 
 export function lowerBody(signature: Signature, environment: Environment) {

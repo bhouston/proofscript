@@ -113,7 +113,8 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | `switch`                            | Partial     | Only [some forms in class methods](classes.md#check-class-methods-in-isolation). Use `if` in functions.                               |
 | Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                           |
 | Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises.                                                                            |
-| `throw`, `try`, `catch`, `finally`  | Unsupported | `Unsupported statement: ThrowStatement`. Tracked in [#268](https://github.com/bhouston/rattlescript/issues/268).                      |
+| `throw`                             | Partial     | `throw new RangeError(message)` in a function, with any [standard error class](#functions-that-throw).                                |
+| `try`, `catch`, `finally`           | Unsupported | `Unsupported statement: TryStatement`.                                                                                                |
 | `async`, `await` and generators     | Unsupported | Checked functions must be synchronous.                                                                                                |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                  |
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported. |
@@ -125,6 +126,31 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Other library calls                 | Unsupported | `Date.now`, `parseInt`, `JSON.parse`, `console.log` and so on.                                                                        |
 | `**`, and `%` on fractions          | Unsupported | `%` works on `int` and `bigint`.                                                                                                      |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators), not on `bigint`.                                                                           |
+
+### Functions that throw
+
+A `throw` ends the function, so the code after a guard can rely on it. Postconditions describe the result, and hold whenever the function returns.
+
+```ts
+import { ensures, type int } from '@rattlescript/core';
+
+export function truncate(s: string, n: int): string {
+  ensures((result: string) => result.length <= n);
+  if (n < 0) throw new RangeError(`Expected a length, got ${n}`);
+  return s.length > n ? s.slice(0, n) : s;
+}
+```
+
+```text
+✓ truncate
+  May throw. Its postconditions hold whenever it returns
+```
+
+- **The report names the functions that may throw,** because their contracts do not say for which inputs they return. With `--json` and in the API, `mayThrow` lists them. A function is on the list if it contains a `throw` or calls a function on the list, even if no input reaches the `throw`. If callers must never see the error, state the condition with `@requires` as well.
+- **A call that throws ends the caller too.** After the call, the caller knows the postconditions of the callee. The postconditions of the caller also hold only when it returns.
+- **Some permitted input must return.** If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. A function in which every path ends in a `throw` is rejected.
+- **What can be thrown.** Only `new` with `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError`, and at most a message. The message can be a string, or a template or sum with numbers and booleans. Its own checks apply, such as array bounds. Options such as `{ cause }`, other values and other classes are rejected.
+- **What cannot throw.** Contracts, loop conditions, assertions, lemmas, specifications, array callbacks and methods cannot throw or call a function that may.
 
 ## Classes
 
@@ -139,9 +165,9 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 
 ## Common rejections and what to do
 
-### `Unsupported statement: ThrowStatement`
+### `Unsupported statement: TryStatement`
 
-Move the guard to a caller and state it as a precondition. The checker assumes `@requires`, and the caller enforces it at runtime.
+Compute in a checked function, and catch errors in the code that calls it.
 
 ```js
 /**
@@ -156,14 +182,18 @@ export function share(cents, people) {
   return cents / people;
 }
 
-/** Validates, then calls the checked function. */
-export function shareOrThrow(cents, people) {
-  if (cents < 0n || people <= 0n) throw new RangeError('Invalid split');
-  return share(cents, people);
+/** Reads the amounts, then calls the checked function. */
+export function shareText(cents, people) {
+  try {
+    const [total, count] = [BigInt(cents), BigInt(people)];
+    return total >= 0n && count > 0n ? share(total, count) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 ```
 
-`rts check --isolated share.js` verifies `share` and leaves `shareOrThrow` unchecked. The same split works for `async` code: await the data in one function and compute in another.
+`rts check --isolated share.js` verifies `share` and leaves `shareText` unchecked. The same split works for `async` code: await the data in one function and compute in another.
 
 ### `Expected bigint, number, boolean or string`
 
