@@ -16,10 +16,6 @@ export function measure(lowering: Lowering, arg: ts.Expression, scope: Scope): E
   return value.expr;
 }
 
-function condition(lowering: Lowering, node: ts.Expression, scope: Scope): Expr {
-  return lowering.expected(node, scope, loopTest, 'boolean');
-}
-
 /** The `++` or `--` that a test evaluates before anything else, and always. */
 function leadingUpdate(test: ts.Expression) {
   let first = test;
@@ -47,26 +43,15 @@ export function whileLoop(lowering: Lowering, node: ts.WhileStatement, scope: Sc
       // In binary64, undoing the update can give another value than the one before it.
       if (sort !== 'number' && sort !== 'bigint')
         fail(update, `${update.getText()} in a condition needs an integer. Declare ${update.operand.getText()} as int`);
-      const literal = (x: number): Expr => ({ kind: 'literal', value: sort === 'bigint' ? BigInt(x) : x, loc });
-      const down = update.operator === ts.SyntaxKind.MinusMinusToken;
-      const old: Expr = { kind: 'binary', op: down ? '+' : '-', left: value, right: literal(1), loc };
-      // `while (n--)` runs until n was zero. An integer is never NaN.
-      let whole: ts.Node = update;
-      while (
-        whole !== node.expression &&
-        (ts.isParenthesizedExpression(whole.parent) ||
-          (whole.parent as ts.BinaryExpression).operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
-      )
-        whole = whole.parent;
-      lowering.updates.set(
-        update,
-        down && whole === node.expression
-          ? { sort: 'boolean', expr: { kind: 'binary', op: '!==', left: old, right: literal(0), loc } }
-          : { sort, expr: old },
-      );
+      const one: Expr = { kind: 'literal', value: sort === 'bigint' ? 1n : 1, loc };
+      const op = update.operator === ts.SyntaxKind.MinusMinusToken ? '+' : '-';
+      lowering.updates.set(update, { sort, expr: { kind: 'binary', op, left: value, right: one, loc } });
     }
   }
-  return [...step, ...loop(lowering, node, scope, condition(lowering, node.expression, scope), undefined, step)];
+  return [
+    ...step,
+    ...loop(lowering, node, scope, lowering.condition(node.expression, scope, loopTest), undefined, step),
+  ];
 }
 
 // Every loop form lowers to the same checked while. `head` runs after the
@@ -280,7 +265,7 @@ export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope)
     fail(init, 'Expected a let declaration in the for initializer');
   if (!node.condition) fail(node, 'Unsupported for loop without a condition');
   const start = init ? variables(lowering, init, inner, false) : [];
-  const test = condition(lowering, node.condition, inner);
+  const test = lowering.condition(node.condition, inner, loopTest);
   const { incrementor } = node;
   const update = incrementor
     ? lowering.withCalls(

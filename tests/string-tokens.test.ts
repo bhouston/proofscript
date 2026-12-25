@@ -65,7 +65,6 @@ test.each([
   'Math.abs(s)',
   "'x' === 1",
   "this.x === 'x'",
-  's ? 1 : 2',
 ])('rejects unsupported string expression %s', async (expression) => {
   const report = await check(
     declaration +
