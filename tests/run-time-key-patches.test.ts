@@ -40,6 +40,7 @@ test.each([
   'class O { filter(C) { C.prototype[key] = () => []; } }\nnew O().filter(Array);',
   'const same = [].constructor === Array; const A = [].constructor; A.prototype[key] = () => [];',
   'const K = [].constructor; K.prototype.constructor = K; K.prototype[key] = () => [];',
+  'export const q = [1, 2]; q.constructor = { [Symbol.species]: function () { return { length: 0 }; } };',
   'const { prototype: p } = Array; p[key] = () => [];',
   '[Array][0].prototype[key] = () => [];',
   'class X extends Array { static p() { return super.prototype; } }\nX.p()[key] = () => [];',

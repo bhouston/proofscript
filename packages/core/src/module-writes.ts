@@ -513,7 +513,7 @@ function reachesPrototype(node: ts.Node, arrayMethod: (name: string) => boolean)
       (/^new this\.constructor\b/.test(use.getText()) ||
         compared(parent) ||
         (ts.isPropertyAccessExpression(use) && use.name.text === 'name') ||
-        (ts.isBinaryExpression(use) && use.left === parent && use.operatorToken.kind === ts.SyntaxKind.EqualsToken))
+        (ts.isBinaryExpression(use) && use.left === parent && /^\w+\.prototype$/.test(parent.expression.getText())))
     );
   }
   if (node.text === 'prototype') return /^super\b/.test(parent.getText());
