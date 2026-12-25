@@ -94,11 +94,12 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | --------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Reading `xs[i]`                               | Supported   | The index must be provably valid, or the check reports `Array index out of bounds`.                                                  |
 | `map`, `filter`, `every`, `some`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks).                                                                         |
+| `includes`, `indexOf`, `slice`, array spread  | Supported   | Without a start position for a search. See [the rules](rts.md#search-copy-and-join-arrays).                                          |
 | `reduce`                                      | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                              |
 | Building a local array with `push`            | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                    |
 | Arrays of objects                             | Unsupported | `Array parameters need numeric, boolean or string elements`. Tracked in [#270](https://github.com/bhouston/rattlescript/issues/270). |
 | Changing an array parameter                   | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                       |
-| `find`, `includes`, `sort` and array spread   | Unsupported | Use `findIndex` instead of `find`, and `some` instead of `includes`.                                                                 |
+| `find`, `sort`, `concat` and others           | Unsupported | Use `findIndex` instead of `find`, and spread instead of `concat`.                                                                   |
 | `Map` and `Set`                               | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](rts.md#use-map-and-set). Iterating is rejected.                         |
 | Typed arrays                                  | Partial     | Some [specific buffer patterns](api.md#strided-writes-in-isolated-javascript). A plain `Uint8Array` parameter is rejected.           |
 

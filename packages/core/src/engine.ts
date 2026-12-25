@@ -29,7 +29,17 @@ import {
   word,
   type Word,
 } from './int32.js';
-import { bool, minusZero, reference, safe, type Apart, type ObjectTerm, type Place, type Term } from './terms.js';
+import {
+  bool,
+  minusZero,
+  reference,
+  safe,
+  slicePosition,
+  type Apart,
+  type ObjectTerm,
+  type Place,
+  type Term,
+} from './terms.js';
 import {
   filtered,
   firstMatch,
@@ -758,6 +768,8 @@ class Execution {
     return (
       e.kind === 'array' ||
       e.kind === 'elements' ||
+      e.kind === 'join' ||
+      e.kind === 'slice' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
     );
@@ -780,6 +792,42 @@ class Execution {
           sort,
           read: (index) =>
             values.reduceRight((rest, value, i) => select(this.ctx, index.eq(i), value, rest, e.loc), fallback),
+        };
+      }
+      case 'join': {
+        const sort = e.sort.slice(0, -2) as ArrayValue['sort'];
+        let length: Arith = this.ctx.Int.val(0);
+        const parts = e.arrays.map((x) => {
+          const array = this.arrayValue(x, env, path);
+          if (array.sort !== sort) throw new Unsupported(x.loc, 'Incorrect spread element type');
+          const start = length;
+          length = length.add(array.length);
+          return { read: (index: Arith) => array.read(index.sub(start)), end: length };
+        });
+        // JavaScript throws a RangeError for a longer array, so a normal path may assume the bound.
+        this.queries.push({ assume: path.implies(length.le(maxLength)) });
+        return {
+          length,
+          sort,
+          read: (index) =>
+            parts
+              .slice(0, -1)
+              .reduceRight(
+                (rest, { read, end }) => select(this.ctx, index.lt(end), read(index), rest, e.loc),
+                parts.at(-1)!.read(index),
+              ),
+        };
+      }
+      case 'slice': {
+        const array = this.array(e.name, env);
+        if (!array) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
+        const position = (x: Expr) => slicePosition(this.expr(x, env, path).z as Arith, array.length);
+        const from = e.from ? position(e.from) : this.ctx.Int.val(0);
+        const to = e.to ? position(e.to) : array.length;
+        return {
+          length: this.ctx.If(to.gt(from), to.sub(from), this.ctx.Int.val(0)),
+          sort: array.sort,
+          read: (index) => array.read(from.add(index)),
         };
       }
       case 'iterate': {
@@ -1605,6 +1653,8 @@ class Execution {
         return e.upper ? this.prefix(e, e.upper, env, path) : this.reduce(e, env, path);
       case 'array':
       case 'elements':
+      case 'join':
+      case 'slice':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
         return { sort: 'number', z: (env.get(e.name) as Coll).z };

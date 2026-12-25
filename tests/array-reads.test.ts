@@ -265,7 +265,7 @@ test('a returned or renamed plain array names the readonly type to use', async (
 
 test('names an unsupported method and an array of another element type', async () => {
   const report = await check(
-    `/** @param {number[]} xs\n * @returns {number} */\nexport function a(xs) { return xs.indexOf(1); }
+    `/** @param {number[]} xs\n * @returns {number} */\nexport function a(xs) { return xs.lastIndexOf(1); }
 /** @param {number[]} xs\n * @returns {number} */\nexport function b(xs) { return xs.length; }
 /** @returns {number} */\nexport function c() { const r = [1]; r.push(2); return b(r); }
 export class Reader {
@@ -276,7 +276,7 @@ export class Reader {
   );
   expect(report.verified).toEqual(['b', 'Reader.size']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    'Unsupported array method indexOf. Expected every, some, findIndex, map, filter or reduce',
+    'Unsupported array method lastIndexOf. Expected every, some, findIndex, includes, indexOf, map, filter, slice or reduce',
     'Expected the name of a float64[] array',
   ]);
 });
