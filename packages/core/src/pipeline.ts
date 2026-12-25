@@ -17,7 +17,7 @@ import { lower } from './frontend.js';
 import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
-import { ignoredTag } from './jsdoc.js';
+import { ignoredTag, inClause } from './jsdoc.js';
 import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
@@ -224,7 +224,9 @@ function checkTypes(
     }
     const annotationError = annotationErrors.get(file);
     if (annotationError) diagnostics.push(annotationError);
-    const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)];
+    const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
+      (error) => !(error.code === 8013 && inClause(source, error.start!)),
+    );
     diagnostics.push(...errors.map((error) => typeError(error, parsedSource(file)?.imported)));
     // A pack can declare a type that the libraries of this program lack.
     for (const error of errors) if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
@@ -672,14 +674,13 @@ function emitOutputs(
     if (!parsed) continue;
     const source = program.getSourceFile(path)!;
     const { signatures } = groups.find((g) => g.files.includes(path))!;
-    const functions = functionsOf(path);
     const policy = (fn: ts.FunctionDeclaration) => signatures.get(names.get(fn)!)!.policy;
     let output: Output;
     try {
       output = {
         source: path.slice(0, -3),
         name: basename(path, '.rts.ts'),
-        ...emit(source, checker, { parsed, functions, policy }),
+        ...emit(source, checker, { parsed, policy }),
       };
     } catch (e) {
       if (!(e instanceof Inexpressible)) throw e;

@@ -417,7 +417,7 @@ export function distinct(xs: readonly number[]): int
 
 The checker models a collection as the set of keys present, a value for each key and the size. Keys compare by SameValueZero like JavaScript: `NaN` matches `NaN`, and `0` matches `-0`. Setting a key that is already present keeps the size, and deleting a missing key does nothing. The size is zero exactly when no key is present. Other counting facts, such as two different present keys implying a size of at least two, are not known.
 
-- `get` returns `undefined` for a missing key. Write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`), or `m.get(k) ?? fallback`. A bare `m.get(k)` is rejected. JavaScript has no `!`, so use `??` there.
+- `get` returns `undefined` for a missing key. Write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`), or `m.get(k) ?? fallback`. A bare `m.get(k)` is rejected. JavaScript code has no `!`, so use `??` there. A contract in a JavaScript comment can use both.
 - Iteration is rejected because insertion order is not modeled. This includes `for...of`, `forEach`, `keys`, `values` and `entries`.
 - Parameters must be `ReadonlyMap` or `ReadonlySet`, because the caller may hold another reference. A local cannot be aliased, reassigned, created from an iterable or returned. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
 - Object keys are rejected because they compare by identity. Engine limits on the number of entries are outside the model.
