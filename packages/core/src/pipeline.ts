@@ -31,7 +31,7 @@ import { classesAsJavaScript } from './ts-classes.js';
 import { fileSuppression, uncheckedFile } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import type { ReviewCase } from './review.js';
-import { declaredName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
+import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
 import { functionNames, moduleSpecifier } from './module-scope.js';
 import { findJsx, location } from './unsupported.js';
 import type { CompileOptions, CompileReport, ContractSummary, Evidence, Options, Output } from './verify.js';
@@ -120,12 +120,6 @@ function contractSummary(signature: CheckedSignature, parsed: Parsed | undefined
     safetyChecksPassed: true,
     requiresPostcondition: !fn.spec && !fn.lemma && !returnsVoid,
   };
-}
-
-function displayName(name: string, { methodNames }: Settings) {
-  if (!methodNames) return name;
-  const method = declaredName(name);
-  return method.replaceAll('$', '.') + name.slice(method.length);
 }
 
 const isImplementation = (program: ts.Program) => (source: ts.SourceFile) =>
