@@ -68,17 +68,64 @@ test.each(['Array', 'Array<number>', 'number[]', 'readonly number[]', '?Float32A
   },
 );
 
+test.each([
+  ["const p = new Object(Q.prototype);\nfor (const k of ['a']) p[k] = () => 2;", replaced],
+  ["let m = [];\n(m) = Q.prototype;\nfor (const k of ['a']) m[k] = () => 2;", replaced],
+  ["let m = [];\n[(m)] = [Q.prototype];\nfor (const k of ['a']) m[k] = () => 2;", replaced],
+  ["let k = 0;\n(k) = 'a';\nQ.prototype[k] = () => 2;", replaced],
+  ['\\u004fbject.assign(Q.prototype, { a: () => 2 });', 'Q.a may be replaced: a.js writes a property a'],
+  ["\\u0052eflect.set(Q.prototype, 'a', () => 2);", 'Q.a may be replaced: a.js writes a property a'],
+])('sees the object, the key or the call behind another spelling: %s', async (code, message) => {
+  expect(breaks(method + code)).toBe(true);
+  expect(await check(method + code)).toEqual({ verified: [], message });
+});
+
+test.each([
+  "const p = new Object();\nfor (const k of ['a']) p[k] = () => 2;",
+  "let m = [];\n(m) = [1];\nfor (const k of ['a']) m[k] = () => 2;",
+  'let k = 0;\n(k) = 1;\nQ.prototype[k] = () => 2;',
+  '\\u004fbject.assign({}, { a: () => 2 });',
+])('accepts the same spelling where it replaces no method: %s', async (code) => {
+  expect(await check(method + code)).toEqual({ verified: ['Q.a'], message: undefined });
+});
+
+test.each([
+  '/** @enum {Q} */\nexports.Array = { one: Q.prototype };',
+  '/** @enum {Q} */\nmodule.exports.Array = { one: Q.prototype };',
+  '/** @typedef {Q} */\nexports.Array;',
+])('a comment can take the name of a type from the code below it: %s', async (code) => {
+  const source = `const module = { exports: {} }, { exports } = module;\n${method + code}\n${write('Array')}`;
+  const patch = "set(Q.prototype, 'a', () => 2);";
+  expect(breaks(source + patch)).toBe(true);
+  expect(await check(`${method + code}\n${write('Array')}${patch}`)).toEqual({ verified: [], message: shadowed });
+  const kind = `${method + code.replace('.Array', '.Kind')}\n${write('Array')}`;
+  expect(await check(kind)).toEqual({ verified: ['Q.a'], message: undefined });
+});
+
+test.each(['/** @enum {string} */\nexports.int = { a: "a" };', '/** @typedef {string} */\nfunction int() {}'])(
+  'a comment can take the name of a numeric type from the code below it: %s',
+  async (code) => {
+    const m =
+      '\n/** @param {int} n\n * @returns {boolean}\n * @ensures result === true */\nfunction m(n) { return Number.isInteger(n); }';
+    expect(await check(code + m)).toEqual({
+      verified: [],
+      message: 'Shadowed numeric type int is unsupported in isolated mode',
+    });
+    expect(await check(code.replace('int', 'Kind') + m)).toEqual({ verified: ['m'], message: undefined });
+  },
+);
+
 const key = (declared: string) =>
   `${method}function other() {\n${declared}\n/** @param {int} k */\nfunction set(q, k) { q[k] = () => 2; }\nset(Q.prototype, 'a');\n}\nother();`;
 
 test('a key has a numeric type only if the file does not declare the name', async () => {
   expect(await check(key(''))).toEqual({ verified: ['Q.a'], message: undefined });
-  for (const [declared, message] of [
-    ['/** @typedef {string} int */', 'Shadowed numeric type int is unsupported in isolated mode'],
-    ["/** @enum {string} */ const int = { a: 'a' };", replaced],
-  ] as const) {
+  for (const declared of ['/** @typedef {string} int */', "/** @enum {string} */ const int = { a: 'a' };"]) {
     expect(breaks(key(declared))).toBe(true);
-    expect(await check(key(declared))).toEqual({ verified: [], message });
+    expect(await check(key(declared))).toEqual({
+      verified: [],
+      message: 'Shadowed numeric type int is unsupported in isolated mode',
+    });
   }
 });
 
@@ -174,6 +221,20 @@ test.each([
   ['frames.__defineGetter__("String", () => () => "x");', shadowed],
   ['for (const k of ["String"]) this[k] = () => "x";', renamed],
   ['function patch(o, k) { o[k] = () => "x"; }\npatch(window, "String");', renamed],
+  // A property, or a name in another scope, says nothing about the global object.
+  ['const options = { window: {} };\nwindow.String = () => "x";', shadowed],
+  ['const options = { window: {} };\nObject.assign(window, { String: () => "x" });', shadowed],
+  ['const options = { window: {} };\nfor (const k of ["String"]) window[k] = () => "x";', renamed],
+  ['class Env { self = {}; }\nwindow.self.String = () => "x";', shadowed],
+  ['function other() { const window = {}; }\nwindow.String = () => "x";', shadowed],
+  ['function other(self) {}\nfunction patch(o, k) { o[k] = () => "x"; }\npatch(self, "String");', renamed],
+  ['var window = window;\nwindow.String = () => "x";', shadowed],
+  ['var window = window || {};\nfunction patch(o, k) { o[k] = () => "x"; }\npatch(window, "String");', renamed],
+  ['const { window: w } = window.self;\nfor (const k of ["String"]) w[k] = () => "x";', renamed],
+  ['class C { #m = window; set(f) { this.#m.String = f; } }\nnew C().set(() => "x");', shadowed],
+  ['const w = new Object(window);\nw.String = () => "x";', shadowed],
+  ['let w = {};\n(w) = window;\nw.String = () => "x";', shadowed],
+  ['\\u004fbject.assign(window, { String: () => "x" });', shadowed],
   ['const get = () => this; const k = ["String"]; get()[k[0]] = () => "x";', renamed],
 ])('sees a built-in replaced through the global object: %s', async (code, message) => {
   expect(run(text + code, 'm(7)')).toBe('x');
@@ -182,6 +243,7 @@ test.each([
 
 test.each([
   ['frames.Number.isInteger = () => true;', shadowed],
+  ['const options = { window: {} };\nwindow.Number.isInteger = () => true;', shadowed],
   ['const w = window; const N = w.Number; N.isInteger = () => true;', renamed],
 ])('sees a member of a built-in replaced through the global object: %s', async (code, message) => {
   expect(run(integer + code, 'm(NaN)')).toBe(true);
@@ -196,6 +258,14 @@ test.each([
   'function count(list, k) { list[k] = window.innerWidth; }',
   'const kind = Token.Number; if (typeof window !== "undefined") start();',
   'function Point(o) { for (const k in o) this[k] = o[k]; }',
+  'var parent = 1; function put(o, k) { o[k] = parent; }',
+  'const options = { window: {} }; options.window.String = 1;',
+  'function other(k) { const window = {}; window.String = 1; window[k] = 2; }',
+  'function other(node, cache, k) { const { parent: p, top: t } = node; cache[k] = p + t; }',
+  'class C { #m = {}; #list = []; #n = 0; set(k, v) { this.#m.String = v; this.#m[k] = v; this.#list[this.#n] = v; } }',
+  'const w = new Object(); w.String = 1;',
+  'let w = {}; (w) = {}; w.String = 1;',
+  '\\u004fbject.assign({}, { String: 1 });',
   'function wrap(f, list, k) { list[k] = 1; return f.apply(this, list); }',
 ])('accepts a file that does not replace a built-in: %s', async (code) => {
   expect(await check(text + code)).toEqual({ verified: ['m'], message: undefined });
