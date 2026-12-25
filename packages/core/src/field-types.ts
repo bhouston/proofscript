@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
-import { memberKey, moduleWrites, storing } from './module-writes.js';
+import { isPattern, memberKey, moduleWrites, reflected, storing } from './module-writes.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
 
@@ -11,8 +11,9 @@ export function unwrapped(givenNode: ts.Expression) {
 }
 
 // Where a file may state the type of a field: a class field, an assignment, a
-// bare `this.key;` or an entry of a property list. `object` holds the field.
-export type TypedPlace = { node: ts.Node; object: ts.Expression | ts.ClassLikeDeclaration };
+// bare `this.key;` or an entry of a property list. `object` holds the field. The value is `unseen` if a pattern or a
+// loop supplies it.
+export type TypedPlace = { node: ts.Node; object: ts.Expression | ts.ClassLikeDeclaration; unseen?: boolean };
 const typedPlaces = new WeakMap<ts.SourceFile, Map<string, TypedPlace[]>>();
 
 export function placesOf(file: ts.SourceFile) {
@@ -20,27 +21,31 @@ export function placesOf(file: ts.SourceFile) {
   if (cached) return cached;
   const places = new Map<string, TypedPlace[]>();
   typedPlaces.set(file, places);
-  const add = (name: string | undefined, node: ts.Node, object: TypedPlace['object']) => {
+  const add = (name: string | undefined, node: ts.Node, object: TypedPlace['object'], unseen = false) => {
     if (name === undefined) return;
     const list = places.get(name);
-    if (list) list.push({ node, object });
-    else places.set(name, [{ node, object }]);
+    if (list) list.push({ node, object, unseen });
+    else places.set(name, [{ node, object, unseen }]);
   };
-  const access = (target: ts.Expression) => {
+  const access = (target: ts.Expression, unseen = false) => {
     const node = unwrapped(target);
-    if (ts.isPropertyAccessExpression(node)) add(node.name.text, target, node.expression);
+    if (ts.isPropertyAccessExpression(node)) add(node.name.text, target, node.expression, unseen);
     else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
-      add(node.argumentExpression.text, target, node.expression);
+      add(node.argumentExpression.text, target, node.expression, unseen);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyDeclaration(node) && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static))
       add(memberKey(node.name), node, node.parent);
     if (modifies(node)) access(node.left);
+    // An element of a pattern can have a default: `[this.a = 1] = values`.
+    if (ts.isExpression(node) && !modifies(node.parent) && isPattern(node))
+      access(modifies(node) ? node.left : node, true);
     if (ts.isExpressionStatement(node)) access(node.expression);
-    const call = ts.isCallExpression(node) && /^(?:Object|Reflect)\.(\w+)$/.exec(node.expression.getText())?.[1];
+    const call = reflected(node);
     if (ts.isCallExpression(node) && call) {
       const [object, ...rest] = node.arguments;
       if (call === 'defineProperty' && rest[0] && ts.isStringLiteralLike(rest[0])) add(rest[0].text, node, object!);
+      if (call === 'set' && rest[0] && ts.isStringLiteralLike(rest[0])) add(rest[0].text, node, rest[2] ?? object!);
       if (call === 'defineProperties' || call === 'assign')
         for (const list of rest.filter(ts.isObjectLiteralExpression))
           for (const p of list.properties) if (p.name) add(memberKey(p.name), p, object!);
@@ -96,13 +101,15 @@ function modifies(node: ts.Node): node is ts.BinaryExpression {
 }
 
 // The expression that a place stores in its field, if it is written there.
-export function placeValue({ node }: TypedPlace): ts.Expression | undefined {
+export function placeValue({ node, unseen }: TypedPlace): ts.Expression | undefined {
+  if (unseen) return;
   if (ts.isPropertyDeclaration(node)) return node.initializer;
-  if (ts.isCallExpression(node)) return node.arguments[2] && describedValue(node.arguments[2]);
+  if (ts.isCallExpression(node)) {
+    const value = node.arguments[2];
+    return value && reflected(node) !== 'set' ? describedValue(value) : value;
+  }
   if (ts.isPropertyAssignment(node)) {
-    const call = node.parent.parent;
-    const described = ts.isCallExpression(call) && call.expression.getText().endsWith('defineProperties');
-    return described ? describedValue(node.initializer) : node.initializer;
+    return reflected(node.parent.parent) === 'defineProperties' ? describedValue(node.initializer) : node.initializer;
   }
   if (ts.isShorthandPropertyAssignment(node)) return node.name;
   const { parent } = node;

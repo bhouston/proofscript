@@ -195,6 +195,9 @@ function isMember(node: ts.Node, key: string): node is ts.PropertyAccessExpressi
 const isAbsent = (node: ts.Expression) =>
   node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined' && isGlobal(node));
 
+/** Whether a name is that of a built-in, but denotes something else. */
+const renames = (name: ts.Identifier) => intrinsics.has(name.text) && !isGlobal(name);
+
 // Every value that a class gives its own field `key`.
 function storedValues(cls: ts.ClassDeclaration, key: string) {
   const values: ts.Expression[] = [];
@@ -236,7 +239,7 @@ function containerOf(node: ts.Expression): string | undefined {
       ['from', 'of'].includes(node.expression.name.text) &&
       container.test(node.expression.expression.getText()) &&
       node.expression.expression;
-  if (made && ts.isIdentifier(made)) return intrinsics.has(made.text) && !isGlobal(made) ? undefined : made.text;
+  if (made && ts.isIdentifier(made)) return renames(made) ? undefined : made.text;
   const param = ts.isIdentifier(node) && enclosingParameter(node);
   return param ? containerType(ts.getJSDocType(param)) : undefined;
 }
@@ -257,9 +260,9 @@ function enclosingParameter(name: ts.Identifier) {
 }
 
 // Where a value comes from. `type` is what a comment declares, `cls` the class
-// of an instance and `literal` an expression that shows its own kind. A source
-// without any of these is unknown.
-type Origin = { types?: Member[]; cls?: ts.ClassLikeDeclaration; literal?: ts.Expression };
+// of an instance and `literal` an expression that shows its own kind. `renamed` is
+// a value made with a local name of a built-in. A source without any of these is unknown.
+type Origin = { types?: Member[]; cls?: ts.ClassLikeDeclaration; literal?: ts.Expression; renamed?: boolean };
 
 const typed = (type: ts.TypeNode): Origin => (anyType(type) ? {} : { types: unionMembers(type) });
 
@@ -1167,6 +1170,11 @@ export class Methods {
           );
       }
       if (!members || held === false) continue;
+      if (place.unseen && this.namesObject(members))
+        return (
+          `Field ${key} is ${declared ? 'declared as ' + declared.getText() : 'an array'}, but a pattern or a loop also gives it a value. ` +
+          (at || 'Assign the value directly')
+        );
       // ponytail: the declared type of a value stored through an unknown receiver is not checked, since
       // `data.color = this.color.getHex()` commonly fills a plain object. An object in place of an instance is.
       const value = held === true || this.namesObject(members) ? placeValue(place) : undefined;
@@ -1281,9 +1289,10 @@ export class Methods {
   // declared type of its field. A literal is no instance of a class, even if it
   // has the same members. Projections judge null, undefined and a literal in a
   // field of any other type where they read or write the field.
-  private clashes(declared: Member[], { types, cls, literal }: Origin): boolean {
+  private clashes(declared: Member[], { types, cls, literal, renamed }: Origin): boolean {
     const kinds = declared.map((m) => this.kindOf(m));
     if (!kinds.every(Boolean)) return false;
+    if (renamed) return this.namesObject(declared) && !this.namesClass(declared);
     const outside = (kind: ts.ClassLikeDeclaration | string | undefined) =>
       !!kind &&
       !kinds.some((k) =>
@@ -1377,7 +1386,7 @@ export class Methods {
       if (source.cls) return operator === '&&' ? [] : source;
       if (source.literal) return passes(literalKind(source.literal)) ? source : [];
       const types = source.types?.filter((type) => passes(this.kindOf(type)));
-      return types && !types.length ? [] : { types };
+      return types && !types.length ? [] : { ...source, types };
     });
   }
 
@@ -1416,13 +1425,17 @@ export class Methods {
   }
 
   private created(node: ts.NewExpression): Origin {
-    const { expression } = node;
-    if (!ts.isIdentifier(expression)) return {};
-    const { text } = expression;
-    const binding = bindingOf(expression);
-    if (!binding) return builtin(text) && isGlobal(expression) ? { literal: node } : {};
-    if (ts.findAncestor(binding, (n) => ts.isFunctionLike(n) || ts.isBlock(n))) return {};
-    const cls = this.known(() => this.declaration({ file: node.getSourceFile(), name: text }, ts.isClassDeclaration));
+    const expression = unwrapped(node.expression);
+    let cls: ts.ClassLikeDeclaration | undefined;
+    if (ts.isClassExpression(expression)) cls = expression;
+    else if (ts.isIdentifier(expression)) {
+      const { text } = expression;
+      if (renames(expression)) return { renamed: true };
+      const binding = bindingOf(expression);
+      if (!binding) return builtin(text) ? { literal: node } : {};
+      if (ts.findAncestor(binding, (n) => ts.isFunctionLike(n) || ts.isBlock(n))) return {};
+      cls = this.known(() => this.declaration({ file: node.getSourceFile(), name: text }, ts.isClassDeclaration));
+    }
     const itself = (c: ts.ClassLikeDeclaration) => {
       const constructor = c.members.find(ts.isConstructorDeclaration);
       return !constructor?.body || returnsInstance(c as ts.ClassDeclaration, constructor);
@@ -1452,7 +1465,10 @@ export class Methods {
         found = fn && [fn];
       }
     } else if (ts.isPropertyAccessExpression(callee)) found = this.members(callee.expression, callee.name.text, seen);
-    if (!found?.length) return [{}];
+    if (!found?.length) {
+      const maker = ts.isPropertyAccessExpression(callee) ? unwrapped(callee.expression) : callee;
+      return [{ renamed: ts.isIdentifier(maker) && renames(maker) }];
+    }
     return found.map((fn) => this.resultOrigin(fn));
   }
 
