@@ -189,7 +189,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
 export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope): Stmt[] {
   const inner = new Map(scope);
   const init = node.initializer;
-  if (init && (!ts.isVariableDeclarationList(init) || (init.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Let))
+  if (init && (!ts.isVariableDeclarationList(init) || (init.flags & ts.NodeFlags.BlockScoped) > ts.NodeFlags.Let))
     fail(init, 'Expected a let declaration in the for initializer');
   if (!node.condition) fail(node, 'Unsupported for loop without a condition');
   const start = init ? variables(lowering, init, inner, false) : [];

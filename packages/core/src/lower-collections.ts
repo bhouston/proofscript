@@ -29,7 +29,7 @@ export function newCollection(
   if (init.arguments?.length) fail(init, 'Create an empty Map or Set and add entries with set or add');
   scope.set(name, collection.sort);
   collections.add(name);
-  const kind = d.parent.flags & ts.NodeFlags.Let ? 'let' : 'const';
+  const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
   return [{ loc: location(d), kind, name, expr: { kind: 'collection', loc: location(init), sort: collection.sort } }];
 }
 

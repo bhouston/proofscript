@@ -13,6 +13,7 @@ import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { isNative, proofOnly } from './syntax.js';
 import { fail } from './unsupported.js';
+import { varProblem } from './var-scope.js';
 
 // Top-level constants and parameter defaults. Every operand is a literal,
 // an earlier constant or a global Math or Number member, so evaluation is
@@ -216,13 +217,15 @@ export function constant(
     return;
   }
   if (
-    (node.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+    (node.declarationList.flags & ts.NodeFlags.BlockScoped) > ts.NodeFlags.Const ||
     node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword)
   )
     fail(node, 'Only top-level const declarations are supported');
   for (const d of node.declarationList.declarations)
     attempt(() => {
       if (inertArrowBinding(d)) return;
+      const problem = !(node.declarationList.flags & ts.NodeFlags.BlockScoped) && varProblem(d, checker);
+      if (problem) fail(d, problem);
       const lost = javascriptFile.test(d.getSourceFile().fileName) && lostStatementType(node);
       if (lost) fail(d, lost);
       const type = d.type ?? ts.getJSDocType(d);

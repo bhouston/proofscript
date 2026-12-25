@@ -173,7 +173,12 @@ export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<t
 
 // A declaration that makes an integer literal an ordinary number. Under
 // `@numeric int`, only float64 has that meaning.
-export function numericDeclaration(policy: Policy, keyword: 'let' | 'const', name: string, value: ts.Expression) {
+export function numericDeclaration(
+  policy: Policy,
+  keyword: 'let' | 'const' | 'var',
+  name: string,
+  value: ts.Expression,
+) {
   const type = policy.defaultSort === 'float64' ? 'number' : 'float64';
   return javascriptFile.test(value.getSourceFile().fileName)
     ? `/** @type {${type}} */ ${keyword} ${name} = ${value.getText()}; on its own line`
