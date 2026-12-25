@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { intrinsics, memberKey } from './module-writes.js';
+import { intrinsics, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol, type Constants } from './module-scope.js';
 import { location, type Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
@@ -135,15 +135,6 @@ const reads = /\bprototype\.(hasOwnProperty|isPrototypeOf|propertyIsEnumerable|t
 
 const standard = (d: ts.Declaration) => d.getSourceFile().hasNoDefaultLib;
 const isWritten = (node: ts.Node) => assigned(node) || ts.isDeleteExpression(node.parent);
-
-function wrapper(node: ts.Node) {
-  return (
-    ts.isParenthesizedExpression(node) ||
-    ts.isAssertionExpression(node) ||
-    ts.isNonNullExpression(node) ||
-    ts.isSatisfiesExpression(node)
-  );
-}
 
 /**
  * Whether code could write a member of the object `node` under another name, or under one that is only known at

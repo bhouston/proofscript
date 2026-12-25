@@ -96,10 +96,18 @@ const comparisons = new Set([
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
 ]);
 
+export const wrapper = (
+  node: ts.Node,
+): node is ts.ParenthesizedExpression | ts.AssertionExpression | ts.SatisfiesExpression | ts.NonNullExpression =>
+  ts.isParenthesizedExpression(node) ||
+  ts.isAsExpression(node) ||
+  ts.isTypeAssertionExpression(node) ||
+  ts.isSatisfiesExpression(node) ||
+  ts.isNonNullExpression(node);
+
 function unwrap(givenNode: ts.Expression): ts.Expression {
   let node = givenNode;
-  while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node))
-    node = node.expression;
+  while (wrapper(node)) node = node.expression;
   return node;
 }
 
@@ -529,10 +537,17 @@ function valueUse(node: ts.Identifier) {
   );
 }
 
+// The members of `Object`, `Function` and the other built-in constructors.
+const constructorMembers = new Set(
+  [...intrinsics]
+    .filter((name) => name !== 'globalThis')
+    .flatMap((name) => (globalThis as Record<string, unknown>)[name] ?? [])
+    .concat(Function.prototype, Object.prototype)
+    .flatMap((value) => Object.getOwnPropertyNames(value)),
+);
+
 // Whether code may call `Function`, which runs text, or a function of `Object`, because it takes a constructor from a
 // value. Writes through one are found by `reachesPrototype`.
-// ponytail: `new x.constructor(text)` can create a function too. Only literal text is found, since copies such as
-// `new list.constructor(list)` are common.
 function unknownConstructor(node: ts.Node) {
   if (ts.isBindingElement(node))
     return node.propertyName ? memberKey(node.propertyName) === 'constructor' : node.name.getText() === 'constructor';
@@ -540,24 +555,51 @@ function unknownConstructor(node: ts.Node) {
     ? node.name.text
     : ts.isElementAccessExpression(node) && literalKey(node.argumentExpression);
   if (key !== 'constructor' || ownInstance((node as ts.PropertyAccessExpression).expression)) return false;
-  const outer = (inner: ts.Node): ts.Node =>
-    ts.isParenthesizedExpression(inner.parent) ||
-    ts.isAsExpression(inner.parent) ||
-    ts.isNonNullExpression(inner.parent)
-      ? outer(inner.parent)
-      : inner;
+  const { parent } = outer(node);
+  return ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)
+    ? localUses(parent).some(runsUnknown)
+    : runsUnknown(node);
+}
+
+const outer = (node: ts.Node): ts.Node => (wrapper(node.parent) ? outer(node.parent) : node);
+
+// Whether a use of a constructor that is not known may run text or call a function of `Object`.
+// ponytail: `new x.constructor(text)` can create a function too. Only literal text is found, since copies such as
+// `new list.constructor(list)` are common.
+function runsUnknown(node: ts.Node) {
   const use = outer(node);
   const { parent } = use;
   if (compared(use) || ts.isSwitchStatement(parent)) return false;
   if (ts.isBinaryExpression(parent) && parent.left === use)
     return parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken;
-  if (ts.isPropertyAccessExpression(parent)) return !['name', 'prototype'].includes(parent.name.text);
+  if (ts.isPropertyAccessExpression(parent))
+    return !['name', 'prototype'].includes(parent.name.text) && constructorMembers.has(parent.name.text);
   if (!ts.isNewExpression(parent) || parent.expression !== use) return true;
   const created = outer(parent);
   return (
     (ts.isCallExpression(created.parent) && created.parent.expression === created) ||
     !!parent.arguments?.some((value) => ts.isStringLiteralLike(value) || ts.isTemplateExpression(value))
   );
+}
+
+// The uses of a constant in a block. The declaration itself stands for the uses of any other variable, which other
+// files or a later value can change. An inner variable of the same name is not told apart.
+function localUses({ name, parent: list }: ts.VariableDeclaration): ts.Node[] {
+  const block = list.parent.parent;
+  if (!(list.flags & ts.NodeFlags.Const) || !ts.isVariableStatement(list.parent) || !ts.isBlock(block)) return [list];
+  const uses: ts.Node[] = [];
+  const visit = (node: ts.Node): void => {
+    const { parent } = node;
+    const names =
+      node === name ||
+      ts.isTypeReferenceNode(parent) ||
+      (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+      (ts.isPropertyAssignment(parent) && parent.name === node);
+    if (ts.isIdentifier(node) && node.text === (name as ts.Identifier).text && !names) uses.push(node);
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(block, visit);
+  return uses;
 }
 
 /** A use of `eval`, which can also give a function or a constant of the module another value. */
@@ -569,7 +611,11 @@ function runsText(node: ts.Identifier) {
   if (node.text === 'eval')
     return valueUse(node) || (ts.isCallExpression(node.parent) && node.parent.expression === node);
   return (
-    node.text === 'Function' && (valueUse(node) || ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent))
+    node.text === 'Function' &&
+    (valueUse(node) ||
+      ts.isCallExpression(node.parent) ||
+      ts.isNewExpression(node.parent) ||
+      (ts.isExpressionWithTypeArguments(node.parent) && ts.isClassLike(node.parent.parent.parent)))
   );
 }
 

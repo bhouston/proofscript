@@ -641,6 +641,14 @@ test('a constructor that is taken from a value may be Function or Object', async
     "const { constructor: F } = (() => 0) as any;\nconst q = F('Math.abs = () => -7')();",
     '({} as any).constructor.assign({}, { a: 1 });',
     'const { assign } = ({} as any).constructor;',
+    "function run(v: any) { const F = v.constructor; return F('Math.abs = () => -7')(); }",
+    "function run(v: any) { const F = v.constructor; return () => F.call(null, 'Math.abs = () => -7'); }",
+    'function run(v: any, f: any) { const F = v.constructor; F.isInteger = f; }',
+    'function run(v: any) { const F = v.constructor; const G = F; return G; }',
+    'function run(v: any) { const F = v.constructor; return { F }; }',
+    "function run(v: any) { const F = v.constructor; return class extends F { constructor() { super('Math.abs = () => -7'); } }; }",
+    'function run(v: any) { let F = v.constructor; F = 1; return F === 1; }',
+    'const F = ({} as any).constructor;\nexport const is = F === Object;',
   ])
     expect(await run(code), code).toEqual(['same']);
   for (const code of [
@@ -649,8 +657,18 @@ test('a constructor that is taken from a value may be Function or Object', async
     'export function size(d: any) { switch (d.constructor) { case Int8Array: return 1; default: return 0; } }',
     'class Q { static limit = 1; copy() { return new (this.constructor as any)(this); } }',
     "export const unsafe = (k: string) => ['constructor'].includes(k);",
+    "export function name(d: any) { const constructor = d.constructor; return constructor === Object ? '' : constructor.name; }",
+    'export function json(d: any, own: any) { const type = d.constructor; return type.toJSON === own ? 0 : type.toJSON(d); }',
+    'export function clone(d: any) { const Type = d.constructor; return new Type(d.x, d.y); }',
   ])
     expect(await run(code), code).toEqual(['same', 'abs']);
+});
+
+test('a subclass of Function runs text', async () => {
+  const code =
+    "class F extends (Function as any) { constructor() { super('Math.abs = () => -7'); } }\n(new F() as any)();\n";
+  expect((await check(good + abs + code)).verified).toEqual(['same']);
+  expect((await check(good + abs + code.replace('(Function as any)', 'Function'))).verified).toEqual(['same']);
 });
 
 test('a function in a block of a script replaces the checked one', async () => {
