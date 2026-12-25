@@ -1,7 +1,7 @@
 import { builtIn } from './extensions.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { intrinsics, memberKey, readsGlobal, reflected, wrapper } from './module-writes.js';
+import { intrinsics, memberKey, readsGlobal, reflected, returnsReceiver, wrapper } from './module-writes.js';
 import { constantTable, resolveSymbol, type Constants } from './module-scope.js';
 import { location, type Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
@@ -193,6 +193,9 @@ function escapes(node: ts.Node, checker: ts.TypeChecker, cls: boolean, seen = ne
     if (parent.expression !== node) return false;
     const name = memberName(parent);
     if (name && shared.includes(name)) return follow(parent);
+    const call = parent.parent;
+    if (name && returnsReceiver.includes(name) && ts.isCallExpression(call) && call.expression === parent)
+      return follow(call);
     // The names that a file writes are compared with those of a class.
     return (isWritten(parent) || /^__define[GS]etter__$/.test(name ?? '')) && !(cls && name);
   }

@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import ts from 'typescript';
 import { memberKey, moduleWrites, reflected, usesEval, wrapper } from './module-writes.js';
 import { bindingsOf, isGlobal, namesOf } from './scopes.js';
@@ -92,14 +93,42 @@ const reads = ['has', 'get', 'includes', 'indexOf', 'join', 'keys', 'values', 'e
 /** These pass the table itself to a callback, after the element and its position. */
 const callbacks = ['forEach', 'map', 'filter', 'some', 'every', 'find', 'findIndex'];
 
+const outside = (given: ts.Node) => {
+  let node = given;
+  while (wrapper(node.parent)) node = node.parent;
+  return node;
+};
+
+/**
+ * Whether code writes to a value that it reads from a table, as in `T[k][m] = v`. The values are scalars, but `T[k]` is
+ * Object.prototype if `k` is '__proto__'.
+ */
+function writesToValue(id: ts.Identifier): boolean {
+  const member = (node: ts.Node) => {
+    const { parent } = node;
+    const access = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent);
+    return access && parent.expression === node ? outside(parent) : undefined;
+  };
+  const value = member(outside(id));
+  if (!value) return false;
+  const call = value.parent;
+  if (ts.isCallExpression(call) && call.arguments[0] === value && reflected(call)) return true;
+  for (let node = member(value); node; node = member(node)) {
+    const { parent } = node;
+    if (assigned(node) || ts.isDeleteExpression(parent)) return true;
+    const called = ts.isCallExpression(parent) && parent.expression === node;
+    if (
+      called &&
+      (ts.isElementAccessExpression(node) || /^__define[GS]etter__$/.test(node.getText().split('.').at(-1)!))
+    )
+      return true;
+  }
+  return false;
+}
+
 /** Whether a use of a table can neither change it nor give it to other code. */
 function onlyReads(id: ts.Identifier): boolean {
   if (ts.findAncestor(id, (n) => ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n))) return true;
-  const outside = (given: ts.Node) => {
-    let node = given;
-    while (wrapper(node.parent)) node = node.parent;
-    return node;
-  };
   const node = outside(id);
   const { parent } = node;
   if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) {
@@ -146,30 +175,42 @@ function isLabel(id: ts.Identifier) {
   return (parent as ts.NamedDeclaration).name === id;
 }
 
-/** Why a read of a missing key can give more than undefined, where `builtinUse` does not look for such code. */
+/** Why a table may have more members than its own, where `builtinUse` does not look for such code. */
 export const inheritedProblem = (file: ts.SourceFile) =>
-  moduleWrites(file).prototype ? 'Code in this file may give every object more fields' : undefined;
+  moduleWrites(file).prototype
+    ? `Code in ${basename(file.fileName)} may change what every object, Set or Map inherits`
+    : undefined;
 
 /** Why the contents of a table are unknown when a function runs. It reads the whole file, so pass the original. */
 export function tableProblem(
   d: ts.VariableDeclaration,
   { kind, entries, frozen }: Table,
   known: (value: ts.Expression) => boolean,
+  /** A more exact reason why a value is unknown. */
+  reason: (value: ts.Expression) => string | undefined = () => undefined,
 ): string | undefined {
   const file = d.getSourceFile();
   const unknown = entries.flatMap(({ key, value }) => (key ? [key, value] : [value])).find((value) => !known(value));
   if (unknown)
-    return `The value ${unknown.getText().split('\n')[0]} is unknown. Use literals, operators, earlier constants of the file and Math or Number members`;
+    return (
+      reason(unknown) ??
+      `The value ${unknown.getText().split('\n')[0]} is unknown. Use literals, operators, earlier constants of the file and Math or Number members`
+    );
   if (!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const)) return 'Declare it with const';
-  if (frozen) return;
   const own = kind === 'array' || kind === 'object';
-  if (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export)
+  if (!frozen && ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export)
     return `It is exported, so code in another file can change it. ${own ? 'Write Object.freeze(...) around its value' : 'Remove the export'}`;
-  if (file.text.includes('eval') && usesEval(file)) return 'eval can change it';
+  if (!frozen && file.text.includes('eval') && usesEval(file)) return 'eval can change it';
   const use = namesOf(file)
     .get(d.name.getText())!
-    .find((id) => id !== d.name && !isLabel(id) && bindingsOf(id).includes(d.name as ts.Identifier) && !onlyReads(id));
+    .find(
+      (id) =>
+        id !== d.name &&
+        !isLabel(id) &&
+        bindingsOf(id).includes(d.name as ts.Identifier) &&
+        (writesToValue(id) || (!frozen && !onlyReads(id))),
+    );
   if (!use) return;
   const { line } = file.getLineAndCharacterOfPosition(use.getStart());
-  return `The code ${use.parent.getText().split('\n')[0]} in line ${line + 1} can change it or pass it on. Remove that use${own ? ', or write Object.freeze(...) around the value' : ''}`;
+  return `The code ${use.parent.getText().split('\n')[0]} in line ${line + 1} can change it or pass it on. Remove that use${own && !frozen && !writesToValue(use) ? ', or write Object.freeze(...) around the value' : ''}`;
 }

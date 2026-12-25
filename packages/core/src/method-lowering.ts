@@ -2,7 +2,7 @@
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is reported and not checked.
 import ts from 'typescript';
-import { inheritedProblem, tableOf } from './constant-tables.js';
+import { inheritedProblem } from './constant-tables.js';
 import { returnType } from './accessors.js';
 import { componentSwitch } from './component-switch.js';
 import {
@@ -48,7 +48,7 @@ import {
   scalarDefault,
   stable,
 } from './methods.js';
-import { constant, type Constants } from './module-scope.js';
+import { constant, constantTable, type Constants } from './module-scope.js';
 import { mayWrite, moduleWrites } from './module-writes.js';
 import { notNumber, nullableDomain, type NullableDomain } from './null-guard.js';
 import { isNotification, notification } from './notifications.js';
@@ -256,6 +256,7 @@ function lowerWith(
   let storesCell: ts.Node | undefined;
   let resizes: ts.Node | undefined;
   let notified: ts.Node | undefined;
+  let readsTable: ts.Node | undefined;
 
   /** The type of a JSDoc annotation, or undefined if it is neither a scalar nor an object of a known class. */
   function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
@@ -1570,13 +1571,15 @@ function lowerWith(
       statement,
       ...(constructs && { initializers }),
     };
+    const constants = moduleConstants(declaration.getSourceFile(), checker);
+    if (some(declaration, (node) => !!constantTable(node, checker, constants))) readsTable ??= method;
     lowerBody(
       { declaration, policy, returnsVoid, preconditions: 0, methods: forms, fn, objects: new Map() },
       {
         signatures: new Map(),
         checker,
         libs: sources.libs(),
-        constants: moduleConstants(declaration.getSourceFile(), checker, file),
+        constants,
         functions: new Map(),
         predicates: new Map(),
         projected: false,
@@ -1630,6 +1633,11 @@ function lowerWith(
   // The replacement can throw after it has changed the field.
   if (notified && lowered.some(({ copy }) => some(copy.body!, ts.isTryStatement)))
     fail(notified, 'A notification that the application can replace is unsupported with try');
+  if (readsTable) {
+    const files = new Set([source, ...methods.sources(), ...lowered.map(({ file }) => file)]);
+    const problem = sources.inherited ?? [...files].map(inheritedProblem).find(Boolean);
+    if (problem) fail(readsTable, `This reads a lookup table. ${problem}`);
+  }
   const written = new Set(lowered.flatMap(({ file }) => [...moduleWrites(file).properties]));
   for (const { copy } of lowered) standardCalls(copy, written, own);
   const bodies = lowered.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
@@ -1718,11 +1726,9 @@ function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet
 const isEmptyArray = (node: ts.Expression) => ts.isArrayLiteralExpression(node) && !node.elements.length;
 
 /** The constants of a copy of the file, as in a function. Any other name stays unknown. */
-function moduleConstants(source: ts.SourceFile, checker: ts.TypeChecker, file: ts.SourceFile) {
+function moduleConstants(source: ts.SourceFile, checker: ts.TypeChecker) {
   const constants: Constants = new Set();
   for (const node of source.statements) if (ts.isVariableStatement(node)) constant(node, checker, constants, () => {});
-  const tables = [...constants].filter((d) => tableOf(d as ts.VariableDeclaration));
-  if (tables.length && inheritedProblem(file)) for (const d of tables) constants.delete(d);
   return constants;
 }
 

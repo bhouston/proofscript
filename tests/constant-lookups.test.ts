@@ -177,7 +177,7 @@ const functions = (cases: Case[]) =>
     .join('');
 /** Whether the promise holds for a call in Node.js. A call that throws a TypeError breaks it. */
 function holds([parameters, , before, after, body]: Case, args: unknown[]) {
-  const js = (text: string) => ts.transpile(text, { target: ts.ScriptTarget.ES2022 });
+  const js = (text: string) => ts.transpile(text, { target: ts.ScriptTarget.ES2022 }).replace(/^"use strict";\s*/, '');
   const name = parameters.split(':')[0]!;
   const condition = (text: string) => js(`(${text || 'true'})`);
   const run = new Function(
@@ -276,6 +276,11 @@ test.each<[string, string, RegExp]>([
   ['a getter', O.replace('a: 1', 'get a() { return 7; }') + field, /a method or __proto__/],
   ['__proto__', `const T: any = { __proto__: { a: 1 } };\n${field}`, /unknown here/],
   ['a call', `declare function g(): number;\nconst T = new Set([g(), 2]);\n${inSet}`, /The value g\(\) is unknown/],
+  [
+    'an inexact power',
+    `const T = new Set([2 ** 53]);\n${inSet}`,
+    /unknown here\. 2 \*\* 53 is unsupported\. A power works only/,
+  ],
   ['a class called Set', `class Set<X> { constructor(x: X[]) {} has(x: X) { return true; } }\n${S}${inSet}`, /./],
   ['a write to Object.prototype', `(Object.prototype as any).b = 5;\n${O}${field}`, /./],
   [
@@ -317,6 +322,119 @@ test.each([{}, { isolated: true }])('JavaScript functions and methods with %o', 
   const changed = await check(js + 'export function h() { T.add(3); }\n', { extension: 'js', ...options });
   expect(changed.verified).not.toContain('f');
   expect(changed.verified).not.toContain('C.m');
+});
+
+/** Check the first of several files in a folder of their own. */
+async function checkFiles(files: Record<string, string>, options = {}) {
+  const folder = mkdtempSync(join(root, 'files-'));
+  writeFileSync(join(folder, 'package.json'), '{"type":"module"}');
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  const report = await verify([join(folder, Object.keys(files)[0]!)], options);
+  return { verified: report.verified, messages: report.diagnostics.map((d) => d.message).join('\n') };
+}
+const method = `import { h } from './b.js';
+export class C {
+  /** @returns {number}\n * @ensures result === 0 */
+  m() { return h(); }
+}
+`;
+const helper = `/** @type {Record<string, number>} */
+const T = { a: 1 };
+/** @returns {number} */
+export function h() { return 'b' in T ? 1 : 0; }
+`;
+const setHelper = `const T = new Set([1]);
+export class D {
+  /** @returns {number} */
+  h() { return T.has(1) ? 0 : 1; }
+}
+`;
+const viaMethod = `import { D } from './b.js';
+export class C {
+  /** @param {D} d\n * @returns {number}\n * @ensures result === 0 */
+  m(d) { return d.h(); }
+}
+`;
+const patch = 'const p = Object.getPrototypeOf({});\np.b = 7;\n';
+const patchSet = 'const p = Object.getPrototypeOf(new Set());\np.add = function () { return this; };\n';
+test('a method reads a table of another file through a helper or a method', async () => {
+  for (const options of [{}, { isolated: true }])
+    for (const files of [
+      { 'a.js': method, 'b.js': helper },
+      { 'a.js': viaMethod, 'b.js': setHelper },
+      { 'a.js': viaMethod, 'b.js': helper.replace('export function h()', 'export class D { h()') + '}' },
+    ])
+      expect(await checkFiles(files, options)).toMatchObject({ verified: expect.arrayContaining(['C.m']) });
+});
+const third = "import './p.js';\n";
+test.each<[string, Record<string, string>, object]>([
+  ['the file of the class', { 'a.js': method + patch, 'b.js': helper }, {}],
+  ['the file of the class, isolated', { 'a.js': method + patch, 'b.js': helper }, { isolated: true }],
+  ['the file of the table', { 'a.js': method, 'b.js': helper + patch }, {}],
+  ['the file of the table, isolated', { 'a.js': method, 'b.js': helper + patch }, { isolated: true }],
+  ['a third file', { 'a.js': third + method, 'b.js': helper, 'p.js': patch }, {}],
+  [
+    'a third file, for another class',
+    {
+      'a.js': third + viaMethod,
+      'b.js': helper.replace('export function h()', 'export class D { h()') + '}',
+      'p.js': patch,
+    },
+    {},
+  ],
+  ['the file of the class, for Set', { 'a.js': viaMethod + patchSet, 'b.js': setHelper }, {}],
+  ['the file of the class, for Set, isolated', { 'a.js': viaMethod + patchSet, 'b.js': setHelper }, { isolated: true }],
+  ['a third file, for Set', { 'a.js': third + viaMethod, 'b.js': setHelper, 'p.js': patchSet }, {}],
+])('a method cannot rely on a table if a prototype is patched in %s', async (_, files, options) => {
+  const report = await checkFiles(files, options);
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toMatch(/may change what every object|may be replaced/);
+});
+
+const absent = `/** @type {Record<string, number>} */
+const T = { a: 1 };
+/** @returns {number}\n * @ensures result === 0 */
+export function f() { return T.b ?? 0; }
+`;
+test.each([
+  "Object.prototype.__defineGetter__('b', () => 7);",
+  "Object.prototype['__defineGetter__']('b', () => 7);",
+  "const define = Object.prototype.__defineGetter__; define.call({}.__proto__, 'b', () => 7);",
+  "Object['assign'](Object['prototype'], { b: 7 });",
+  "Reflect.set(Object.prototype, 'b', 7);",
+  "Object.prototype.__defineGetter__.call(Object.prototype, 'b', () => 7);",
+  'Object.assign(Object.prototype.valueOf(), { b: 7 });',
+  "Object.assign(Object.prototype['valueOf'](), { b: 7 });",
+  'const p = Object.prototype.valueOf(); p.b = 7;',
+])('a table can inherit a field after %s', async (code) => {
+  expect((await checkFiles({ 'a.js': absent + code })).verified).toEqual([]);
+  expect((await checkFiles({ 'a.js': third + absent, 'p.js': code })).verified).toEqual([]);
+  expect((await checkFiles({ 'a.js': absent + code }, { isolated: true })).verified).toEqual([]);
+});
+test.each([
+  'T[k][m] = v;',
+  'T[k].b = v;',
+  '(/** @type {any} */ (T[k]))[m] = v;',
+  'delete T[k][m];',
+  'T[k][m].q = v;',
+  'T[k][m](v);',
+  "T[k].__defineGetter__('b', v);",
+  'Object.assign(T[k], v);',
+  'Object.defineProperty(T[k], m, v);',
+])('a value of a table is not written: %s', async (code) => {
+  const read = `/** @returns {number}\n * @ensures result === 1 */\nexport function f() { return T.a; }\n`;
+  for (const value of ['{ a: 1 }', 'Object.freeze({ a: 1 })'])
+    for (const options of [{}, { isolated: true }]) {
+      const table = `/** @type {any} */\nconst T = ${value};\n${read}`;
+      expect((await checkFiles({ 'a.js': table }, options)).verified).toEqual(['f']);
+      const report = await checkFiles(
+        {
+          'a.js': `${table}/** @param {any} k\n * @param {any} m\n * @param {any} v */\nexport function g(k, m, v) { ${code} }\n`,
+        },
+        options,
+      );
+      expect(report).toEqual({ verified: [], messages: expect.stringContaining('can change it or pass it on') });
+    }
 });
 
 test('a runtime guard reads a table', async () => {

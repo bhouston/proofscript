@@ -46,7 +46,14 @@ export function constantTable(node: ts.Node, checker: ts.TypeChecker, constants:
 
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
 function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
-  return typeof table === 'string' ? table : tableProblem(d, table, (value) => closed(value, checker, constants));
+  return typeof table === 'string'
+    ? table
+    : tableProblem(
+        d,
+        table,
+        (value) => closed(value, checker, constants),
+        (value) => inexactPower(value, checker, constants),
+      );
 }
 
 const scalarKeywords = new Set([

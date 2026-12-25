@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { builtIn } from './extensions.js';
 import { tableOf, unwrap, type Table } from './constant-tables.js';
 import { nullable, sortParts, type Expr, type Sort } from './ir.js';
 import type { Scope } from './loop-inference.js';
@@ -113,8 +114,7 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
     const hasOwn = callee.expression.getText() === 'Object' && argument && tableIn(argument);
     if (hasOwn) {
       const object = checker.getSymbolAtLocation(callee.expression)?.valueDeclaration;
-      if (method !== 'hasOwn' || !plain || node.arguments.length !== 2 || !object?.getSourceFile().hasNoDefaultLib)
-        misuse(hasOwn.at, hasOwn);
+      if (method !== 'hasOwn' || !plain || node.arguments.length !== 2 || !builtIn(object)) misuse(hasOwn.at, hasOwn);
       return hasName(hasOwn, node.arguments[1]!, false);
     }
     const table = tableIn(callee.expression);

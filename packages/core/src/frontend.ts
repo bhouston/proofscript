@@ -922,6 +922,8 @@ export function lower(
   skipped: number;
   /** Files with classes whose methods other code may replace. */
   patchedClasses: string[];
+  /** Why objects may inherit more than the language says. */
+  inherited: string | undefined;
 } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -1541,10 +1543,6 @@ export function lower(
           cls,
           `The methods of ${cls.name?.text ?? 'the class'} ${mayReplace(new Unsupported(place, 'The code passes the class on, so other code can change it'))}`,
         );
-      // The contracts of a class are comments, so look at every table that it can read.
-      const table = [...constants].find((d) => d.getSourceFile() === own && tableOf(d as ts.VariableDeclaration));
-      if (hidden && foreignNames.size && table)
-        reject(table, moreFields((table as ts.VariableDeclaration).name.getText()));
       // Its own check reports what is wrong with its file.
       if (!use && unknown && unknown !== written.get(own))
         reject(cls, `A built-in object that the methods use ${mayReplace(unknown)}`);
@@ -1592,5 +1590,10 @@ export function lower(
     fatal,
     skipped: components.length + skipped,
     patchedClasses,
+    // The classes are checked later, together with the helpers and lookup tables that they use.
+    inherited:
+      hidden && foreignNames.size
+        ? `Code that is not checked may change what every object inherits, at ${basename(location(hidden).file)}:${location(hidden).line}`
+        : undefined,
   };
 }
