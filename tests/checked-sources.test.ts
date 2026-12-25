@@ -330,6 +330,30 @@ describe('unsupported forms', () => {
   });
 });
 
+test('nullable and optional parameters and results', async () => {
+  const { messages, load } = await build({
+    'nullable.ts': `
+/** @requires x === null || x > 0
+ * @ensures x === null ? result === undefined : result === x */
+export function positive(x: number | null): number | undefined { return x === null ? undefined : x; }
+/** @ensures y === undefined ? result === x : result === y */
+export function pick(x: bigint, y?: bigint): bigint { return y ?? x; }
+/** @ensures n === null || n === undefined ? result === null : Object.is(result, n) */
+export function either(n: number | null | undefined): number | null { return n ?? null; }
+/** @ensures result === (s ?? 'none') */
+export function text(s: string | null = 'x'): string { return s ?? 'none'; }`,
+  });
+  expect(messages).toEqual([]);
+  const { positive, pick, either, text } = await load();
+  expect([positive(null), positive(5)]).toEqual([undefined, 5]);
+  expect(() => positive(-1)).toThrow('positive precondition failed');
+  for (const value of [undefined, 'a']) expect(() => positive(value)).toThrow('invalid argument x');
+  expect([pick(1n), pick(1n, 2n), pick(1n, undefined)]).toEqual([1n, 2n, 1n]);
+  for (const value of [null, 3]) expect(() => pick(1n, value)).toThrow('invalid argument y');
+  expect([either(), either(null), either(NaN), either(-0)]).toEqual([null, null, NaN, -0]);
+  expect([text(), text(null), text(undefined)]).toEqual(['x', 'none', 'x']);
+});
+
 test('the command writes the output and never replaces a source', () => {
   const dir = write({ 'clamp.js': clamp });
   const cli = (outDir: string) =>
