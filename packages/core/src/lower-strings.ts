@@ -18,7 +18,47 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
   slice: { args: ['number', 'number'], required: 1, result: 'string' },
   substring: { args: ['number', 'number'], required: 1, result: 'string' },
   replace: { args: ['string', 'string'], required: 2, result: 'string' },
+  replaceAll: { args: ['string', 'string'], required: 2, result: 'string' },
+  padStart: { args: ['number', 'string'], required: 1, result: 'string' },
+  padEnd: { args: ['number', 'string'], required: 1, result: 'string' },
+  trim: { args: [], required: 0, result: 'string' },
+  trimStart: { args: [], required: 0, result: 'string' },
+  trimEnd: { args: [], required: 0, result: 'string' },
+  toLowerCase: { args: [], required: 0, result: 'string' },
+  toUpperCase: { args: [], required: 0, result: 'string' },
 };
+
+/** The value of a string literal in the source. */
+const written = (node: ts.Expression | undefined) =>
+  node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : undefined;
+
+// `s.split(',')[k]`. The array itself is not modeled. Each part before the one that is read costs a search.
+const maxPart = 8;
+function splitPart(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isElementAccessExpression(node) || !ts.isCallExpression(node.expression)) return;
+  const { expression: callee, arguments: args, typeArguments, questionDotToken } = node.expression;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'split') return;
+  if (!stringType(lowering.checker.getTypeAtLocation(callee.expression))) return;
+  const index = node.argumentExpression;
+  const part = ts.isNumericLiteral(index) ? Number(index.text) : NaN;
+  if (
+    node.questionDotToken ||
+    callee.questionDotToken ||
+    questionDotToken ||
+    typeArguments ||
+    args.length !== 1 ||
+    !written(args[0]) ||
+    !(Number.isInteger(part) && part <= maxPart)
+  )
+    return fail(node, splitForm);
+  const loc = location(node);
+  const operands = [callee.expression, args[0]!].map((x) => lowering.expected(x, scope, mode, 'string'));
+  return {
+    sort: 'string',
+    expr: { kind: 'string', loc, method: 'split', args: [...operands, { kind: 'literal', loc, value: part }] },
+  };
+}
+const splitForm = `split is supported only as s.split(separator)[index] with a nonempty string literal and a literal index from 0 to ${maxPart}`;
 
 function stringType(type: ts.Type): boolean {
   const constraint = type.flags & ts.TypeFlags.TypeParameter && type.getConstraint();
@@ -64,6 +104,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       fail(node, 'Expected String(x) with the global String and one argument');
     return { sort: 'string', expr: toText(lowering.expression(arg!, scope, mode), arg!, fail) };
   }
+  const part = splitPart(lowering, node, scope, mode);
+  if (part) return part;
   const access =
     ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
       ? node
@@ -124,19 +166,22 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       args: [lowering.expected(access.expression, scope, mode, 'string')],
     });
   }
+  if (name === 'split') return fail(node, splitForm);
   const shape = Object.hasOwn(stringMethods, name) ? stringMethods[name as StringMethod] : undefined;
   if (!shape) return fail(node, `String method ${name} is unsupported`);
   if (call.typeArguments || call.arguments.length < shape.required || call.arguments.length > shape.args.length)
     fail(node, `Invalid argument count for String method ${name}`);
-  if (name === 'replace') {
+  if (name === 'replace' || name === 'replaceAll') {
     // A `$` in the replacement selects a GetSubstitution pattern, which is not modeled.
     const replacement = call.arguments[1]!;
-    if (
-      !(ts.isStringLiteral(replacement) || ts.isNoSubstitutionTemplateLiteral(replacement)) ||
-      replacement.text.includes('$')
-    )
-      fail(replacement, 'String method replace needs a string literal replacement without $');
+    if (written(replacement)?.includes('$') ?? true)
+      fail(replacement, `String method ${name} needs a string literal replacement without $`);
   }
+  // An empty pattern matches between all code units.
+  if (name === 'replaceAll' && !written(call.arguments[0]))
+    fail(call.arguments[0]!, 'String method replaceAll needs a nonempty string literal pattern');
+  if (name.startsWith('pad') && call.arguments[1] && written(call.arguments[1])?.length !== 1)
+    fail(call.arguments[1], `String method ${name} needs a string literal of one code unit to pad with`);
   const receiver = lowering.expected(access.expression, scope, mode, 'string');
   const args = call.arguments.map((arg, i) => lowering.expected(arg, scope, mode, shape.args[i]!));
   const expr: Expr = { kind: 'string', loc, method: name as StringMethod, args: [receiver, ...args] };

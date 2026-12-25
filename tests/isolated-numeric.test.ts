@@ -291,3 +291,36 @@ test('mixed promotion keeps signed zero and preserves intrinsic evidence', async
   expect(report.assumptions[1].trusted.map((x) => x.name)).toEqual(['NumberConstructor.MAX_SAFE_INTEGER']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });
+
+// A projection leaves out the code that binds the name, so TypeScript would find its own type there.
+test.each([
+  ['class Readonly {}', 'Readonly<number>'],
+  ['class RegExpMatchArray {}', 'RegExpMatchArray'],
+  ["import { Match as RegExpMatchArray } from './types.js';", 'RegExpMatchArray'],
+  ['function RegExpMatchArray() { this.a = 1; }', 'RegExpMatchArray'],
+  ['function RegExpMatchArray() {}\nRegExpMatchArray.prototype.a = 1;', 'RegExpMatchArray'],
+  ['/** @enum {number} */\nconst RegExpMatchArray = { a: 1 };', 'RegExpMatchArray'],
+])('rejects a library type that %s shadows', async (binding, type) => {
+  const contract = (tags: string) => `/** ${tags}\n * @returns {boolean}\n * @ensures result\n */`;
+  const name = type.replace(/<.*/, '');
+  for (const tags of [`@param {${type}} x`, `@template {${type}} T\n * @param {T} x`]) {
+    const { verified, diagnostics } = await check(
+      `${binding}\n${contract(tags)}\nfunction f(x) { return x === x || Number.isNaN(x) && false; }`,
+    );
+    expect(verified).toEqual([]);
+    expect(diagnostics[0]?.message).toBe(`Shadowed library type ${name} is unsupported in isolated mode`);
+  }
+});
+
+test('a plain function can have the name of a numeric type', async () => {
+  const source = `function uint8(x) { return x; }
+/** @param {uint8} x
+ * @returns {boolean}
+ * @ensures result
+ */
+function f(x) { return x <= 255; }`;
+  expect(await check(source)).toEqual({ verified: ['f'], diagnostics: [] });
+  expect((await check(source.replace('return x;', 'this.x = x;'))).diagnostics[0]?.message).toBe(
+    'Shadowed numeric type uint8 is unsupported in isolated mode',
+  );
+});

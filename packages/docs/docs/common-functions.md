@@ -155,7 +155,7 @@ export function maskCard(card) {
 }
 ```
 
-Without the length check, a four-character input would be shown in full after the stars. That breaks `short`. `repeat` and `padStart` are not supported, so this uses a fixed mask.
+Without the length check, a four-character input would be shown in full after the stars. That breaks `short`. `repeat` is not supported, so this uses a fixed mask.
 
 ## Next
 

@@ -357,11 +357,10 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const generic = !!target.fn.callbackContext;
   const offset = target.fn.callback ? 1 : 0;
   // Record parameters are flattened into one input per field.
-  const inputs = [...new Set(target.fn.params.map((p) => p.name.split('.')[0]!))];
+  const parameters = target.declaration.parameters.slice(offset, generic ? -1 : undefined);
+  const inputs = parameters.map((p) => p.name.getText());
   // Omitted trailing arguments take their constant defaults or are undefined.
-  const defaults = inputs.map(
-    (input) => target.declaration.parameters.find((p) => p.name.getText() === input)?.initializer,
-  );
+  const defaults = parameters.map((p) => p.initializer);
   const optional = inputs.map((input) => {
     const sort = target.fn.params.find((p) => p.name === input)?.sort;
     return isNullable(sort) && sortParts(sort).undefined;
@@ -386,11 +385,15 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     lowering.expected(value, scope, mode, 'bigint');
   }
   const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
+  const unread: Expr[] = [];
   const args = inputs.flatMap((input, i): Expr[] => {
     const arg = node.arguments[offset + i];
     const shape = target.fn.records?.find((r) => r.name === input);
-    if (shape) return recordArgument(lowering, arg!, shape.sort as Shape, scope, mode);
-    // Defaults are closed scalars, so a record input is never omitted.
+    if (shape) {
+      const { name } = parameters[i]!;
+      const given = arg ?? defaults[i]!;
+      return recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
+    }
     const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort);
     if (target.trusted && optional[i]) {
       // The contract of a package reads a parameter after its default, and a declaration does not show the default.
@@ -432,7 +435,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       kind: 'call',
       name: target.fn.name,
       ...(types && { types }),
-      args,
+      args: [...args, ...unread],
       ...(target.fn.fields && { bind: use.bind }),
       ...(callback && { callback }),
     },

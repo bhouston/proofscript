@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { bindingName } from './module-writes.js';
 
 /** Editor types that declare the numeric names globally. */
 export const globalTypes = fileURLToPath(new URL('../jsdoc.d.ts', import.meta.url));
@@ -51,15 +52,36 @@ function boundTypes(source: ts.SourceFile) {
   return bound;
 }
 
+const values = new WeakMap<ts.SourceFile, Set<string>>();
+// The names that top-level code binds. In JavaScript, `require`, an enum tag and a function that is a constructor make a
+// type of one. TypeScript decides which, so each counts where a type is expected, except a function without a sign of that.
+function boundValues(source: ts.SourceFile) {
+  const cached = values.get(source);
+  if (cached) return cached;
+  const bound = new Set<string>();
+  values.set(source, bound);
+  function visit(node: ts.Node) {
+    const plain = (fn: ts.FunctionDeclaration, name: string) =>
+      !/\bthis\b|@(?:class|constructor)\b/.test(fn.getFullText(source)) &&
+      !new RegExp('(?<![\\w$])' + name.replaceAll('$', '\\$') + '\\s*[.[]').test(source.text);
+    if (ts.isIdentifier(node) && bindingName(node))
+      if (!ts.isFunctionDeclaration(node.parent) || !plain(node.parent, node.text)) bound.add(node.text);
+    if (!ts.isFunctionLike(node) && !ts.isClassLike(node)) ts.forEachChild(node, visit);
+    else if (node.name) visit(node.name);
+  }
+  visit(source);
+  return bound;
+}
+
 function shadowed(name: string) {
   return new Error(
     'Shadowed ' + (names.has(name) ? 'numeric' : 'library') + ' type ' + name + ' is unsupported in isolated mode',
   );
 }
 
-// An isolated projection drops imports, classes and typedefs. Reject one that
-// uses a name they bind before a user-defined type can be mistaken for a
-// numeric type or for a type that a contract pack describes. The projection
+// An isolated projection drops imports, classes, typedefs and other code. Reject
+// one that uses a name they bind before a user-defined type can be mistaken for
+// a numeric type or for a type of a contract pack or of TypeScript. The projection
 // must already hold its contract clauses as code, since comments are ignored
 // apart from their JSDoc types.
 export function checkNumericBindings(
@@ -68,10 +90,10 @@ export function checkNumericBindings(
   sources: Iterable<ts.SourceFile>,
   packTypes: ReadonlySet<string> = new Set(),
 ): void {
-  const bound = new Set<string>();
-  for (const source of sources)
-    for (const name of boundTypes(source)) if (names.has(name) || packTypes.has(name)) bound.add(name);
-  if (!bound.size) return;
+  const known = (name: string) => names.has(name) || packTypes.has(name);
+  const bound = new Set([...sources].flatMap((source) => [...boundTypes(source)].filter(known)));
+  const used = new Set([...sources].flatMap((source) => [...boundValues(source)].filter(known)));
+  if (!bound.size && !used.size) return;
   const parse = (text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true);
   const docs: string[] = [];
   function comment(pos: number, end: number) {
@@ -85,8 +107,8 @@ export function checkNumericBindings(
     // as a constructor, so every identifier with the name of a pack type counts.
     if (
       ts.isIdentifier(node) &&
-      bound.has(node.text) &&
-      (packTypes.has(node.text) ? !prose : ts.isTypeReferenceNode(node.parent))
+      ((bound.has(node.text) && packTypes.has(node.text) && !prose) ||
+        ((bound.has(node.text) || used.has(node.text)) && ts.isTypeReferenceNode(node.parent)))
     )
       throw shadowed(node.text);
     for (const child of node.getChildren()) visit(child, prose);
@@ -107,13 +129,16 @@ export function checkNumericBindings(
   visit(parse(docs.join('\n')), true);
 }
 
+/** The identifiers that a name or a pattern binds. */
+export const boundNames = (name: ts.BindingName): ts.Identifier[] =>
+  ts.isIdentifier(name)
+    ? [name]
+    : [...name.elements].flatMap((element) => (ts.isBindingElement(element) ? boundNames(element.name) : []));
+
 // The names of the variables and functions at the top level of a module.
 function topLevelValues(source: ts.SourceFile) {
   const values = new Set<string>();
-  function add(name: ts.BindingName) {
-    if (ts.isIdentifier(name)) values.add(name.text);
-    else for (const element of name.elements) if (ts.isBindingElement(element)) add(element.name);
-  }
+  const add = (name: ts.BindingName) => boundNames(name).forEach(({ text }) => values.add(text));
   for (const statement of source.statements) {
     if (ts.isFunctionDeclaration(statement) && statement.name) add(statement.name);
     if (ts.isVariableStatement(statement)) for (const { name } of statement.declarationList.declarations) add(name);
@@ -243,7 +268,8 @@ export function jsdocNumericName(type: ts.TypeNode | undefined): string | undefi
   if (!type) return;
   if (ts.isTypeReferenceNode(type)) {
     const name = packType(type);
-    if (name && boundTypes(type.getSourceFile()).has(name)) throw shadowed(name);
+    const source = type.getSourceFile();
+    if (name && (boundTypes(source).has(name) || boundValues(source).has(name))) throw shadowed(name);
     return name;
   }
   if (

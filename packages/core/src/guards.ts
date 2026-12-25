@@ -94,6 +94,7 @@ function predicate(e: Expr): string | undefined {
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
+      if (e.method === 'split') return `${receiver}.split(${args[0]})[${args[1]}]`;
       if (e.regex) return `${e.regex}.test(${receiver})`;
       return `${receiver}.${e.method}(${args.join(', ')})`;
     }
@@ -142,6 +143,12 @@ function sortChecks(path: string, sort: Param['sort'] | Shape, fail: (path: stri
     }`,
   ];
 }
+
+// The value of a parameter at entry. A record is copied, because the body can pass it to code that a package gives.
+const entry = (path: string, sort: Param['sort'] | Shape): string =>
+  typeof sort === 'string'
+    ? path
+    : `{ ${sort.map((field) => `${field.name}: ${entry(path + '.' + field.name, field.sort)}`).join(', ')} }`;
 
 const returned = '__rattlescript_result';
 const reserved = new Set(['globalThis', '__rattlescript_i', '__rattlescript_cell', returned]);
@@ -199,6 +206,10 @@ export function guardExports(
       const label = d.clause ? ` [${d.clause}]` : '';
       return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name} ${message}${label}`)});`;
     };
+    if (parameters.some((p) => !ts.isIdentifier(p.name))) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot destructure a parameter. Name it and read its fields'));
+      continue;
+    }
     const inputs = [...new Set(fn.params.map((p) => p.name.split('.')[0]!))];
     if (
       fn.params.some(
@@ -262,7 +273,7 @@ export function guardExports(
     ${checks.join('\n    ')}
     return ((${[...inputs, returned].join(', ')}) => {
     ${guarantees.join('\n    ')}
-    })(${inputs.map((input) => input + ', ').join('')}${concise ? '' : '(() => {'}`,
+    })(${inputs.map((input) => entry(input, values.find((p) => p.name === input)!.sort) + ', ').join('')}${concise ? '' : '(() => {'}`,
     );
     insert(end, concise ? ');\n}' : '})());\n');
   }

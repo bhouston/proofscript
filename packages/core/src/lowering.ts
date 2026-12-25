@@ -9,6 +9,7 @@ import type { Scope } from './loop-inference.js';
 import { resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { javascriptFile } from './extensions.js';
 import { numericRefinement } from './numeric-refinement.js';
+import { bindings } from './records.js';
 import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
@@ -72,10 +73,20 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   return (binding.propertyName ?? binding.name).text;
 }
 
+export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.ObjectBindingPattern };
+
+/** Whether a parameter is an object pattern. Only a function has one, and `patternShape` checks what it contains. */
+export const isDestructured = (param: ts.ParameterDeclaration): param is DestructuredParameter =>
+  ts.isObjectBindingPattern(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
+
 /** The name of a parameter. One of a function can have a default or be optional. */
 export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
+  if (!ts.isIdentifier(param.name))
+    fail(
+      param,
+      'Only object patterns in the parameters of top-level functions can be destructured. Name the parameter',
+    );
   if (
-    !ts.isIdentifier(param.name) ||
     param.dotDotDotToken ||
     ((param.questionToken || param.initializer) && !defaults) ||
     param.modifiers?.length ||
@@ -245,8 +256,12 @@ export class Lowering {
     this.nullable = !this.methods;
     this.scan(this.declaration);
     for (const entry of this.fn.records ?? []) {
-      const param = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
-      this.recordParams.set(this.checker.getSymbolAtLocation(param.name)!, entry);
+      const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
+      // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
+      const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
+      for (const [id, { sort }] of bound)
+        if (typeof sort !== 'string')
+          this.recordParams.set(this.checker.getSymbolAtLocation(id)!, { name: id.getText(), sort });
     }
   }
 

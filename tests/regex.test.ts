@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { getContext } from '../packages/core/src/engine.js';
 import { parseRegex, regexTerm } from '../packages/core/src/regex.js';
-import { stringLiteral } from '../packages/core/src/strings.js';
+import { stringLiteral } from '../packages/core/src/terms.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattle-regex-'));

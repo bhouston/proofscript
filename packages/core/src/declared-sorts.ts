@@ -28,9 +28,21 @@ export function nilOf(type: ts.Type) {
   return { null: has(ts.TypeFlags.Null), undefined: has(ts.TypeFlags.Undefined) };
 }
 
-/** Reject a field or an element that can be null or undefined. */
+// TypeScript accepts any number for a numeric enum, and an enum for a union of its values.
+function refuseEnum(type: ts.Type, node: ts.Node) {
+  const { Enum, EnumLiteral, NumberLiteral } = ts.TypeFlags;
+  for (const { flags } of type.isUnion() ? type.types : [type])
+    if (flags & Enum || (flags & EnumLiteral && flags & NumberLiteral))
+      fail(
+        written(node),
+        'Numeric enums are unsupported, because TypeScript accepts any number for one. Declare a union of the values, such as 0 | 1',
+      );
+}
+
+/** Reject a field or an element that can be null or undefined, or a numeric enum. */
 export function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: string) {
   const given = checker.getTypeFromTypeNode(type);
+  refuseEnum(given, type);
   const nil = nilOf(given);
   if (given.isUnion() && (nil.null || nil.undefined))
     fail(type, `${what} cannot be ${nil.null ? 'null' : 'undefined'}`);
@@ -38,6 +50,7 @@ export function refuseNil(type: ts.TypeNode, checker: ts.TypeChecker, what: stri
 
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
+  refuseEnum(type, node);
   if (type.isUnion()) {
     const nothing = type.types.find((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
     if (nothing)
@@ -76,6 +89,51 @@ export function scalarAlias(node: ts.Node, checker: ts.TypeChecker): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Reject a cast in a comment or a type predicate that claims more than the solver checks, such as `n is 0 | 1`.
+ * A package function could rely on it. The solver proves the claim that a value is not null or undefined.
+ */
+export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
+  const { Number, String, BigInt, BooleanLiteral, Null, Undefined } = ts.TypeFlags;
+  const unproved = 'The checker cannot prove that the value has this type';
+  const plain = (type: ts.Type) => {
+    const types = type.isUnion() ? type.types : [type];
+    const booleans = types.filter((t) => t.flags & BooleanLiteral);
+    return (
+      booleans.length !== 1 &&
+      types.every((t) => t.flags & (Number | String | BigInt | Null | Undefined) || booleans.includes(t))
+    );
+  };
+  // TypeScript infers a predicate only from a body that proves it.
+  const result = node.type ?? ts.getJSDocReturnType(node) ?? ts.getJSDocType(node);
+  const signature = result && checker.getSignatureFromDeclaration(node);
+  const predicate = signature && checker.getTypePredicateOfSignature(signature);
+  const claimed = predicate?.type;
+  // `x is T` claims no more than that x is not null or undefined if x has the type T beside them.
+  const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
+  const members = (type: ts.Type) =>
+    (type.isUnion() ? type.types : [type]).filter((t) => !(t.flags & (Null | Undefined)));
+  const same = () => {
+    const [own, other, ...rest] = members(claimed!);
+    const given = parameter ? members(checker.getTypeOfSymbolAtLocation(parameter, node)) : [];
+    return (
+      !other && !rest.length && own && own.flags & ts.TypeFlags.TypeParameter && given.length === 1 && given[0] === own
+    );
+  };
+  if (claimed && !plain(claimed) && !same()) fail(result!, unproved + '. Return a boolean instead');
+  const visit = (child: ts.Node) => {
+    if (ts.isParenthesizedExpression(child) && ts.getJSDocTypeTag(child)) {
+      const type = checker.getTypeAtLocation(child);
+      const known =
+        !(type.flags & ts.TypeFlags.Any) &&
+        checker.isTypeAssignableTo(checker.getTypeAtLocation(child.expression), type);
+      if (!known && !plain(type)) fail(child, unproved + '. Test the value instead, as in n === 0 || n === 1');
+    }
+    ts.forEachChild(child, visit);
+  };
+  visit(node);
 }
 
 type Numeric = 'number' | 'float64' | 'float32';

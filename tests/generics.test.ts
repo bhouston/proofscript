@@ -401,3 +401,40 @@ test('both arms of a branch can assign one value', async () => {
   const wrong = await check(`/** @ensures Object.is(result, y) */ export function f${code}`);
   expect(wrong).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
 });
+
+test('a predicate can say that a value is not the null or undefined beside its type parameter', async () => {
+  const caller =
+    '/** @ensures true */ export function g(x: number | null): number { if (some(x)) return x; return 0; }';
+  const some = (body: string) => `/** @ensures true */ export function some<T>(x: T | null): x is T { ${body} }\n`;
+  const claim = await check(
+    `/** @ensures result === (x !== null) */ export function some<T>(x: T | null): x is T { return x !== null; }\n${caller}`,
+  );
+  expect(claim).toMatchObject({ verified: ['some', 'g'], messages: [] });
+  expect(await check(some('return true;') + caller)).toMatchObject({ verified: ['some'], messages: ['x can be null'] });
+});
+
+test.each([
+  ['<T extends 1 | 2>(x: number): x is T { return true; }', 'cannot prove that the value has this type'],
+  ['<T, U extends T>(x: T): x is U { return true; }', 'cannot prove that the value has this type'],
+  ['<T>(x: T): x is NonNullable<T> { return true; }', 'cannot prove that the value has this type'],
+  ['<T extends E>(x: T): boolean { return x === 0; }', 'Numeric enums are unsupported'],
+  ['<T>({ a }: { a: T }): boolean { return a === a; }', 'Record fields must be'],
+  ['<T extends { b: string }>({ b }: T): boolean { return b === b; }', 'without type parameters'],
+])('rejects %s', async (code, message) => {
+  const { verified, messages } = await check(`enum E { A, B }\n/** @ensures true */ export function f${code}`);
+  expect(verified).toEqual([]);
+  expect(messages.join('\n')).toContain(message);
+});
+
+test('string methods and object parameters work beside a type parameter', async () => {
+  const { verified, messages } = await check(`
+/** @ensures result.length <= x.length */ export function trimmed<T extends string>(x: T): string { return x.trim(); }
+/** @ensures Object.is(result, x) */ export function keep<T>(x: T, { b = 1 }: { b?: number }): T { return b > 1 ? x : x; }
+/** @ensures result === 3 */ export function three(): number { return keep(3, { b: 1 }); }`);
+  expect(messages).toEqual([]);
+  expect(verified).toEqual(['trimmed', 'keep', 'three']);
+  const wrong = await check(
+    '/** @ensures result === x */ export function f<T extends string>(x: T): string { return x.trim(); }',
+  );
+  expect(wrong.messages).toEqual(['Postcondition failed']);
+});
