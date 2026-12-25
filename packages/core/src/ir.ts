@@ -321,7 +321,7 @@ export function children(e: Expr): Expr[] {
   return found;
 }
 
-export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
+export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'map' | 'filter';
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
 export type Stmt = { loc: Location; calls?: boolean } & (
   | ExternalCall
@@ -430,6 +430,8 @@ export interface Fn {
   effectKey?: string;
   // Record parameters by source name, in declaration order.
   records?: Shape;
+  /** The property chains of parameters that the body copies into fields which the called function cannot read. */
+  copied?: { name: string; optional?: boolean }[][];
   // Record returns carry ordered projections alongside a boolean completion
   // value. The completion value is never accessible as a source expression.
   fields?: Field[];

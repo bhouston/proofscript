@@ -1581,6 +1581,7 @@ function lowerWith(
     if (
       !expanded &&
       !constructs &&
+      !methods.invariants(type).length &&
       !ts.getJSDocTags(method).some((tag) => ['requires', 'ensures'].includes(tag.tagName.text))
     )
       fail(method, 'Expected a method postcondition');

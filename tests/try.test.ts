@@ -393,6 +393,7 @@ test('a call that cannot throw in its contract still reaches the catch in these 
     `const m = read({ v: n, pos: { w: 1 } });`,
     `const m = take({ v: n });`,
     `const m = same(n, 1);`,
+    `const xs: int[] = [1]; const k = xs.find((x) => x > 0);`,
     `need(n, 1);`,
     `const m = first({ v: 1, rest: positive(1) });`,
   ];
@@ -678,7 +679,7 @@ test.each<[name: string, post: string, body: string, message?: string]>([
   [
     'a write that did happen',
     'this.high === old(this.high)',
-    `const low = this.low; try { this.high = low + 5; this.half(n); } catch { this.low = low; }`,
+    `this.low = 0; try { this.high = 5; this.half(n); } catch { this.low = 0; }`,
     'Postcondition failed',
   ],
 ])('in a method, %s', async (_name, post, body, message) => {
@@ -688,10 +689,28 @@ test.each<[name: string, post: string, body: string, message?: string]>([
       expect(report.verified).not.toContain('Range.m');
       expect(report.messages).toContain(message);
     } else {
-      expect(report).toMatchObject({ verified: expect.arrayContaining(['Range.m']), messages: [] });
+      // On its own, `half` breaks the invariant. Isolated mode does not check it, because it has no contract.
+      const messages = 'isolated' in options ? [] : ['Precondition failed calling Range invariant at exit'];
+      expect(report).toMatchObject({ verified: expect.arrayContaining(['Range.m']), messages });
       expect(report.mayThrow).toEqual(['Range.m']);
     }
   }
+});
+
+test('a method without a contract must keep the invariant where it throws', async () => {
+  const report = await check(
+    `/** @invariant this.low <= this.high */
+export class Range {
+  /** @type {number} */ low = 0;
+  /** @type {number} */ high = 0;
+  up() { this.low = this.high + 1; if (this.high > 3) throw new RangeError('n'); this.low = this.high; }
+  down() { if (this.high > 3) throw new RangeError('n'); this.low = this.high; }
+}`,
+    {},
+    'js',
+  );
+  expect(report.verified).not.toContain('Range.up');
+  expect(report.messages).toEqual([escapes]);
 });
 
 test('the wrong methods break their promises in Node', () => {
@@ -762,7 +781,9 @@ test('a method needs the state between two effects in statements of its own', as
    * @ensures true
    */
   m(n) { ${body} }
-}`.replace(`throw new RangeError('n'); }`, `throw new RangeError('n'); return n; }`),
+}`
+        .replace(`throw new RangeError('n'); }`, `throw new RangeError('n'); return n; }`)
+        .replace('/** @invariant this.low <= this.high */', ''),
       {},
       'js',
     );

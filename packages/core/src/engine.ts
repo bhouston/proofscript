@@ -70,6 +70,7 @@ import {
   isCollection,
   isGeneric,
   isNullable,
+  nullable,
   sortParts,
   sourceNames,
   statements,
@@ -2125,7 +2126,15 @@ class Execution {
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
         const found = this.ctx.Int.const('found' + this.fresh++);
         this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found) });
-        return { sort: 'number', z: found };
+        if (e.method === 'findIndex') return { sort: 'number', z: found };
+        // Without a match, the element at -1 has no meaning, and the flag says so.
+        const type = nullable(array.sort, { null: false, undefined: true }) as Nullable;
+        const missing = found.eq(-1);
+        const value = array.read(found);
+        // A type parameter can stand for undefined, so an element can be undefined too.
+        if (value.sort === 'generic')
+          return { ...value, type, z: this.ctx.If(missing, this.ctx.Int.val(special.undefined), value.z) };
+        return { sort: 'nullable', type, null: this.ctx.Bool.val(false), undefined: missing, value };
       }
       case 'reduce':
         return e.upper ? this.prefix(e, e.upper, env, path) : this.reduce(e, env, path);
