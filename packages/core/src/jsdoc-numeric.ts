@@ -1,7 +1,6 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { bindingName } from './module-writes.js';
 
 /** Editor types that declare the numeric names globally. */
 export const globalTypes = fileURLToPath(new URL('../jsdoc.d.ts', import.meta.url));
@@ -50,6 +49,27 @@ function boundTypes(source: ts.SourceFile) {
     }
   }
   return bound;
+}
+
+// A name introduced for code: a variable, parameter, import, function, class,
+// enum or namespace. Property names, labels and types introduce none.
+export function bindingName(node: ts.Identifier) {
+  const parent = node.parent;
+  return (
+    (ts.isVariableDeclaration(parent) ||
+      ts.isParameter(parent) ||
+      ts.isBindingElement(parent) ||
+      ts.isFunctionDeclaration(parent) ||
+      ts.isFunctionExpression(parent) ||
+      ts.isClassLike(parent) ||
+      ts.isEnumDeclaration(parent) ||
+      ts.isModuleDeclaration(parent) ||
+      ts.isImportEqualsDeclaration(parent) ||
+      ts.isImportClause(parent) ||
+      ts.isNamespaceImport(parent) ||
+      ts.isImportSpecifier(parent)) &&
+    parent.name === node
+  );
 }
 
 const values = new WeakMap<ts.SourceFile, Set<string>>();
