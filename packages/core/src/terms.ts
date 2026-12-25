@@ -1,4 +1,4 @@
-import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr } from 'z3-solver';
+import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr, type Seq } from 'z3-solver';
 import type { FloatTerm, IntegerTerm } from './float64.js';
 import type { StringTerm } from './strings.js';
 
@@ -53,6 +53,16 @@ export function difference(a: Arith, b: Arith, known: ReadonlyMap<number, bigint
   add(a, 1n);
   add(b, -1n);
   return [...parts.values()].some(Boolean) ? undefined : constant;
+}
+
+/** Encode the code units of a JS string, never its code points. */
+export function stringLiteral(ctx: Context, value: string): Seq {
+  let text = '';
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    text += c >= 0x20 && c <= 0x7e && c !== 0x5c && c !== 0x22 ? value[i] : '\\u{' + c.toString(16) + '}';
+  }
+  return ctx.String.val(text);
 }
 
 export function minusZero(value: IntegerTerm) {

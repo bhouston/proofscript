@@ -16,6 +16,16 @@ export type StringMethod =
   | 'slice'
   | 'substring'
   | 'replace'
+  | 'replaceAll'
+  // args[2] is the literal index of the part that is read.
+  | 'split'
+  | 'padStart'
+  | 'padEnd'
+  | 'trim'
+  | 'trimStart'
+  | 'trimEnd'
+  | 'toLowerCase'
+  | 'toUpperCase'
   | 'test'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';

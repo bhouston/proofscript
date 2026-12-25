@@ -1,21 +1,12 @@
-import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Model, type Seq } from 'z3-solver';
+import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
+import { cased, padding, trimmed } from './string-functions.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
 // character is one UTF-16 code unit, never a code point.
 export type StringTerm = { sort: 'string'; z: Seq };
 type Operand = StringTerm | { sort: 'number'; z: Arith };
 type Result = Operand | { sort: 'boolean'; z: Bool };
-
-/** Encode the code units of a JS string, never its code points. */
-export function stringLiteral(ctx: Context, value: string): Seq {
-  let text = '';
-  for (let i = 0; i < value.length; i++) {
-    const c = value.charCodeAt(i);
-    text += c >= 0x20 && c <= 0x7e && c !== 0x5c && c !== 0x22 ? value[i] : '\\u{' + c.toString(16) + '}';
-  }
-  return ctx.String.val(text);
-}
 
 /** A JS string literal, with non-printable code units and surrogates as \uXXXX. */
 export function quote(units: number[]): string {
@@ -65,12 +56,15 @@ function charAt(ctx: Context, s: Seq, i: Arith): Seq {
  * Exact String.prototype semantics (ECMA-262 §22.1.3) on safe-integer
  * arguments. `obligation` records a state in which the JS result would not be
  * the modeled value (undefined or NaN), so the caller must rule it out.
+ * `define` records a fact about a function that Z3 does not have. A `lemma` only helps the solver.
  */
 export function stringOperation(
   ctx: Context,
   method: StringMethod,
   args: Operand[],
   obligation: (message: string, violation: Bool) => void,
+  define: (fact: Bool) => void,
+  lemma: (fact: Bool) => void,
 ): Result {
   // The frontend fixes the sort of every argument for each method.
   const text = (i: number) => (args[i] as StringTerm).z;
@@ -146,6 +140,43 @@ export function stringOperation(
       // Only the first occurrence. An empty pattern prepends the replacement,
       // as in JS. The frontend admits only replacements without `$` patterns.
       return str(s.replace(text(1), text(2)));
+    case 'replaceAll': {
+      // §22.1.3.20. SMT-LIB differs only for an empty pattern, which the frontend rejects.
+      const [pattern, value] = [text(1), text(2)];
+      const result = s.replaceAll(pattern, value);
+      lemma(pattern.length().eq(1).and(value.contains(pattern).not()).implies(result.contains(pattern).not()));
+      lemma(s.contains(pattern).or(result.eq(s)));
+      lemma(pattern.length().neq(value.length()).or(result.length().eq(n)));
+      return str(result);
+    }
+    case 'split': {
+      // §22.1.3.23: the part at a constant index, between the matches of a nonempty separator.
+      const separator = text(1);
+      let start: Arith = ctx.Int.val(0);
+      for (let k = Number((int(2) as IntNum).value()); k > 0; k--) {
+        const at = s.indexOf(separator, start);
+        obligation('split may have no part at this index (the result would be undefined)', at.lt(0));
+        start = at.add(separator.length());
+      }
+      const end = s.indexOf(separator, start);
+      const part = s.extract(start, ctx.If(end.lt(0), n, end).sub(start));
+      lemma(part.contains(separator).not());
+      return str(part);
+    }
+    case 'padStart':
+    case 'padEnd': {
+      // §22.1.3.17. The frontend admits only a filler of one code unit.
+      const pad = padding(ctx, args.length > 2 ? text(2) : ctx.String.val(' '), int(1).sub(n), define);
+      return str(method === 'padStart' ? pad.concat(s) : s.concat(pad));
+    }
+    case 'trim':
+    case 'trimStart':
+    case 'trimEnd':
+      return str(trimmed(ctx, s, method, define));
+    case 'toLowerCase':
+      return str(cased(ctx, { source: s, to: 'Lower' }, define));
+    case 'toUpperCase':
+      return str(cased(ctx, { source: s, to: 'Upper' }, define));
     case 'test':
       throw new Error('The engine evaluates RegExp tests with regexTerm');
   }

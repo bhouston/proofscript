@@ -29,7 +29,17 @@ import {
   word,
   type Word,
 } from './int32.js';
-import { bool, minusZero, reference, safe, type Apart, type ObjectTerm, type Place, type Term } from './terms.js';
+import {
+  bool,
+  minusZero,
+  reference,
+  safe,
+  stringLiteral,
+  type Apart,
+  type ObjectTerm,
+  type Place,
+  type Term,
+} from './terms.js';
 import {
   filtered,
   firstMatch,
@@ -72,7 +82,8 @@ import {
   type SMTArray,
 } from 'z3-solver';
 import { parseRegex, regexTerm } from './regex.js';
-import { stringLiteral, stringOperation, type StringTerm } from './strings.js';
+import { casedTest, literalPattern, type Cased } from './string-functions.js';
+import { stringOperation, type StringTerm } from './strings.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 
@@ -416,6 +427,8 @@ class Execution {
   // Optimization hint only. We still guard each rewrite with the predicate.
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
+  /** The results of toLowerCase and toUpperCase, by the number of the term. */
+  private readonly cased = new Map<number, Cased>();
   /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
   private words = false;
   private readonly equalities: Equality[] = [];
@@ -616,6 +629,15 @@ class Execution {
     const result: StringTerm = { sort: 'string', z };
     if (!this.quantifierDepth) this.queries.push({ assume: path.implies(bounded(result, this.ctx.Bool.val(true))) });
     return result;
+  }
+
+  // Without this fact, the solver knows little about a cased string that is compared with a constant.
+  private testCased(z: Seq, test: Bool, pattern: Expr | string, start = '', end = '') {
+    const source = this.cased.get(z.id());
+    const literal = typeof pattern !== 'string' && pattern.kind === 'literal' ? pattern.value : undefined;
+    if (!source || this.quantifierDepth || (typeof pattern !== 'string' && typeof literal !== 'string')) return;
+    const regex = typeof pattern === 'string' ? pattern : `/${start}${literalPattern(String(literal))}${end}/`;
+    this.queries.push({ assume: casedTest(test, source, regex) });
   }
 
   private arithmetic(
@@ -1161,9 +1183,12 @@ class Execution {
           // str.< over the BMP alphabet.
           switch (e.op) {
             case '===':
-              return bool(a.z.eq(b.z));
-            case '!==':
-              return bool(a.z.neq(b.z));
+            case '!==': {
+              const test = a.z.eq(b.z);
+              this.testCased(a.z, test, e.right, '^', '$');
+              this.testCased(b.z, test, e.left, '^', '$');
+              return bool(e.op === '===' ? test : test.not());
+            }
             case '<':
               return bool(a.z.lt(b.z));
             case '<=':
@@ -1510,12 +1535,46 @@ class Execution {
       case 'string': {
         // The frontend fixes each argument to a string or a safe integer.
         const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });
-        if (e.regex)
-          return { sort: 'boolean', z: this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex))) };
-        const result = stringOperation(this.ctx, e.method, args, (message, violation) =>
-          this.queries.push({ loc, message, formula: path.and(violation) }),
+        if (e.regex) {
+          const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex)));
+          this.testCased(args[0]!.z as Seq, test, e.regex);
+          return { sort: 'boolean', z: test };
+        }
+        // The body of a quantifier or a callback must stay free of assumptions.
+        const lemma = (fact: Bool) => {
+          if (!this.quantifierDepth) this.queries.push({ assume: fact });
+        };
+        const define = (fact: Bool) => {
+          if (this.quantifierDepth)
+            throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
+          lemma(fact);
+        };
+        const result = stringOperation(
+          this.ctx,
+          e.method,
+          args,
+          (message, violation) => this.queries.push({ loc, message, formula: path.and(violation) }),
+          define,
+          lemma,
         );
-        return result.sort === 'string' && e.method === 'replace' ? this.concat(result.z, path) : result;
+        if (e.method === 'toLowerCase' || e.method === 'toUpperCase') {
+          this.cased.set(result.z.id(), {
+            source: args[0]!.z as Seq,
+            to: e.method === 'toLowerCase' ? 'Lower' : 'Upper',
+          });
+          // The model leaves out the Unicode tables, so a counterexample can be impossible.
+          this.fresh++;
+        }
+        if (result.sort === 'boolean' && e.args.length === 2)
+          this.testCased(
+            args[0]!.z as Seq,
+            result.z,
+            e.args[1]!,
+            e.method === 'startsWith' ? '^' : '',
+            e.method === 'endsWith' ? '$' : '',
+          );
+        const grows = /^(?:replace|pad|to)/.test(e.method);
+        return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
       case 'sequence': {
         const args = e.args.map((x) => evaluate(x).z);
