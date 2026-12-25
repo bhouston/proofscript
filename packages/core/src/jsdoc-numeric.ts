@@ -107,13 +107,16 @@ export function checkNumericBindings(
   visit(parse(docs.join('\n')), true);
 }
 
+/** The identifiers that a name or a pattern binds. */
+export const boundNames = (name: ts.BindingName): ts.Identifier[] =>
+  ts.isIdentifier(name)
+    ? [name]
+    : [...name.elements].flatMap((element) => (ts.isBindingElement(element) ? boundNames(element.name) : []));
+
 // The names of the variables and functions at the top level of a module.
 function topLevelValues(source: ts.SourceFile) {
   const values = new Set<string>();
-  function add(name: ts.BindingName) {
-    if (ts.isIdentifier(name)) values.add(name.text);
-    else for (const element of name.elements) if (ts.isBindingElement(element)) add(element.name);
-  }
+  const add = (name: ts.BindingName) => boundNames(name).forEach(({ text }) => values.add(text));
   for (const statement of source.statements) {
     if (ts.isFunctionDeclaration(statement) && statement.name) add(statement.name);
     if (ts.isVariableStatement(statement)) for (const { name } of statement.declarationList.declarations) add(name);

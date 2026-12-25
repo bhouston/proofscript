@@ -21,6 +21,7 @@ import { typescriptFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
+import { boundNames } from './jsdoc-numeric.js';
 import type { MethodSources } from './method-source.js';
 import { classInvariants, hasContractTag } from './methods.js';
 import { errorChecks } from './error-budget.js';
@@ -208,7 +209,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     const cls = ts.isClassDeclaration(node) ? node : undefined;
     const method = !comment && (!fn || ts.isClassElement(fn));
     const concise = body && !ts.isBlock(body) ? body : undefined;
-    const params = new Set(fn?.parameters.map((p) => p.name.getText()));
+    const params = new Set(fn?.parameters.flatMap((p) => boundNames(p.name).map(({ text }) => text)));
     // Clauses are inserted into the body, where a local could hide the name that a clause means.
     const block = body && ts.isBlock(body) && hides(body, params, contractNames(node, name)) ? body : undefined;
     let wrapped = false;

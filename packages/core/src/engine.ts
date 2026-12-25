@@ -992,7 +992,8 @@ class Execution {
       return { sort: 'number', z: value.length };
     };
     // Only the fields of a record can be written in another order than the parameters.
-    const args = fn.records ? this.inOrder(e.args, argument) : e.args.map(argument);
+    // After the parameters come the values that an object literal gives to fields that the callee does not read.
+    const args = fn.records ? this.inOrder(e.args, argument).slice(0, fn.params.length) : e.args.map(argument);
     // Arguments belong to the caller. Only calls in the callee consume
     // another level, even when the callee itself has no postconditions.
     this.callDepth++;
