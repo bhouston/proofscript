@@ -81,7 +81,7 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
     found = ts.isFunctionDeclaration(node)
       ? ', found an array. Declare array results as readonly number[]'
       : ts.isParameter(node)
-        ? ', found an array. Array parameters need numeric, boolean or string elements, in a type such as number[]'
+        ? ', found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as number[]'
         : ', found an array';
   return fail(written(node), 'Expected bigint, number, boolean or string' + (nil ? ' beside ' + nil : '') + found);
 }

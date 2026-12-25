@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { declared, nilIn, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
+import { arrayElement, declared, nilIn, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
 import { isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Field, Location, Nullable, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -174,7 +174,7 @@ function members(type: ts.TypeNode, checker: ts.TypeChecker): ts.NodeArray<ts.Ty
   const declaration = declarations[0]!;
   if (ts.isInterfaceDeclaration(declaration)) {
     // Its properties can be getters whose value changes, such as History.length.
-    if (declarations.every((d) => platformFile(d.getSourceFile())))
+    if (declarations.some((d) => platformFile(d.getSourceFile())))
       unsupported(
         type,
         symbol.name === 'Date'
@@ -428,6 +428,19 @@ export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boole
   } catch {
     return false;
   }
+}
+
+/** The object type of the elements of an array parameter. The function only reads them, like a record. */
+export function elementShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Shape | undefined {
+  const array =
+    type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
+  let element = array && arrayElement(array, checker);
+  while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
+  return recordShape(element, checker, policy);
 }
 
 export function leaves(prefix: string, shape: Shape): { name: string; sort: Sort; refinement?: string }[] {

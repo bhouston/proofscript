@@ -3,7 +3,8 @@ import { elementSort, isArray } from './ir.js';
 import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { assign, variables } from './lower-locals.js';
-import { contract, generated, loopTest, marker, type Lowering } from './lowering.js';
+import { bindPath, firstField, recordPath } from './lower-records.js';
+import { contract, executable, generated, loopTest, marker, type Lowering } from './lowering.js';
 import { compoundOperator, numeric } from './scalar.js';
 import { isNative } from './syntax.js';
 import { fail, location } from './unsupported.js';
@@ -199,7 +200,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
   const binding = list.declarations[0]!.name;
   let source = node.expression;
   let index: ts.Identifier | undefined;
-  let element: ts.Identifier;
+  let element: ts.BindingName;
   if (ts.isArrayBindingPattern(binding)) {
     const [i, x] = binding.elements;
     if (
@@ -213,7 +214,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
       i.initializer ||
       x.initializer ||
       !ts.isIdentifier(i.name) ||
-      !ts.isIdentifier(x.name) ||
+      ts.isArrayBindingPattern(x.name) ||
       !ts.isCallExpression(source) ||
       source.arguments.length ||
       source.questionDotToken ||
@@ -225,18 +226,22 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     index = i.name;
     element = x.name;
     source = source.expression.expression;
-  } else if (ts.isIdentifier(binding)) element = binding;
-  else fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-  const array = ts.isIdentifier(source) ? scope.get(lowering.irName(source)) : undefined;
-  if (!isArray(array) || !ts.isIdentifier(source))
+  } else element = binding;
+  const path = ts.isIdentifier(source) ? recordPath(lowering, source, scope, executable) : undefined;
+  const records = path?.array && path;
+  if (!records && !ts.isIdentifier(element))
+    fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
+  const name = records ? firstField(records).name : ts.isIdentifier(source) ? lowering.irName(source) : '';
+  const array = scope.get(name);
+  if (!isArray(array))
     fail(
       node.expression,
       'for...of is only supported over a readonly array parameter or const array local. Strings, Maps, Sets and other iterables are unsupported',
     );
-  const name = lowering.irName(source);
   const inner = new Map(scope);
   const first = index && lowering.introduce(index, inner);
-  const item = lowering.introduce(element, inner);
+  // An object has no value, so the names in the loop stand for its fields at the counter.
+  const item = records ? `#${node.pos}${source.getText()}` : lowering.introduce(element as ts.Identifier, inner);
   const k = first ?? item + '#index';
   const kLoc = index ? location(index) : loc;
   const at = location(element);
@@ -262,6 +267,10 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     expr: { loc: at, kind: 'index', name, index: counter },
   };
   const head = (body: Scope) => {
+    if (records) {
+      bindPath(lowering, element, { name: records.name + '[]', sort: records.sort, index: counter }, body);
+      return [];
+    }
     body.set(item, elementSort(array));
     return [read];
   };

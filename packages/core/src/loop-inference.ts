@@ -1,4 +1,5 @@
 import {
+  arrayName,
   children,
   isArray,
   mapChildren,
@@ -53,7 +54,7 @@ export function inferLoop(
     right.kind === 'literal'
       ? String(right.value) + (sort === 'bigint' ? 'n' : '')
       : right.kind === 'length'
-        ? right.name + '.length'
+        ? arrayName(right.name) + '.length'
         : text
           ? text + '.length'
           : right.kind === 'var'
@@ -250,7 +251,14 @@ export function guess(
     out.push(e);
   };
   // The first index of a countdown is a common read of an array.
-  if (down) for (const [name, s] of scope) if (isArray(s)) add(bin('<', i, { kind: 'length', name, loc }));
+  const arrays = new Set<string>();
+  if (down)
+    for (const [name, s] of scope) {
+      // The arrays of an array of records have one length.
+      if (!isArray(s) || arrays.has(arrayName(name))) continue;
+      arrays.add(arrayName(name));
+      add(bin('<', i, { kind: 'length', name, loc }));
+    }
   // Weaken each postcondition conjunct and its quantified parts: the visited
   // prefix replaces the whole array and a modified local replaces the result.
   const parts: { result: string; expr: Expr }[] = [];

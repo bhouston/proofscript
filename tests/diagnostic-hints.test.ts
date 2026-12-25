@@ -22,7 +22,7 @@ test.each([
   ],
   [
     fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
-    'Expected bigint, number, boolean or string, found an array. Array parameters need numeric, boolean or string elements, in a type such as number[]',
+    'Date is unsupported. Use a timestamp number instead, such as date.getTime()',
   ],
   [fn('string', 'string', 'result.length >= 0', 'return x.normalize();'), 'String method normalize is unsupported'],
   [

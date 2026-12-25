@@ -1,7 +1,7 @@
 import ts from 'typescript';
-import { sortParts, type Expr, type Fn, type Shape, type Sort, type Stmt } from './ir.js';
+import { arrayOf, sortParts, type Expr, type Fn, type Location, type Shape, type Sort, type Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { contract, convert, type Lowering, type Mode } from './lowering.js';
+import { contract, convert, executable, type Lowering, type Mode, type RecordPath } from './lowering.js';
 import { leaves, missingField, propertyKey } from './records.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
@@ -21,21 +21,133 @@ const valueSymbol = (node: ts.Identifier, checker: ts.TypeChecker) =>
     ? checker.getShorthandAssignmentValueSymbol(node.parent)
     : checker.getSymbolAtLocation(node);
 
-export function recordPath(lowering: Lowering, node: ts.Expression): Shape[number] | undefined {
+export const unsupportedCall = (method: string) =>
+  `Array method ${method} is unsupported on an array of objects. Use every, some, findIndex, map, reduce or a loop, which can read the fields`;
+
+export function recordPath(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): RecordPath | undefined {
   const { checker, recordParams } = lowering;
+  // Neither changes the value. A read of a field still has to prove that the index is inside.
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node))
+    return recordPath(lowering, node.expression, scope, mode);
   if (ts.isIdentifier(node)) {
     const binding = valueSymbol(node, checker);
     return binding && recordParams.get(binding);
   }
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+    const { expression: object, name } = node.expression;
+    if (
+      ts.isIdentifier(object) &&
+      !['every', 'some', 'findIndex', 'map', 'reduce'].includes(name.text) &&
+      recordPath(lowering, object, scope, mode)?.array
+    )
+      fail(node, unsupportedCall(name.text));
+  }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
-  const parent = recordPath(lowering, node.expression);
+  const parent = recordPath(lowering, node.expression, scope, mode);
   if (!parent) return;
+  const { name, index, array } = parent;
+  if (array) {
+    // The length is a number, which recordValue reads.
+    if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') return;
+    if (node.questionDotToken || !ts.isElementAccessExpression(node))
+      return fail(node, `Read an array of objects by index, as in ${name}[i]. This form is unsupported`);
+    const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
+    return { name: name + '[]', sort: parent.sort, index: at };
+  }
   // A string leaf is read by text().
   if (node.questionDotToken || !ts.isPropertyAccessExpression(node) || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === node.name.text);
   if (!field) return missingField(node, checker.getSymbolAtLocation(node.name)?.declarations?.[0], checker);
-  return { name: parent.name + '.' + field.name, sort: field.sort };
+  return fieldOf(parent, field);
+}
+
+const fieldOf = ({ name, index }: RecordPath, field: Shape[number]): RecordPath => ({
+  name: name + '.' + field.name,
+  sort: field.sort,
+  ...(index && { index }),
+});
+
+const read = (name: string, index: Expr | undefined, loc: Location): Expr =>
+  index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc };
+
+/** The first field of an array of records. It stands for the array where only the length matters. */
+export function firstField({ name, sort }: RecordPath) {
+  const [field] = leaves(name + '[]', sort as Shape);
+  return { name: field!.name, sort: arrayOf(field!.sort as Exclude<Sort, 'object'>) };
+}
+
+/** A field that a record parameter leads to, or the length of an array of records. */
+export function recordValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const loc = location(node);
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') {
+    const object = recordPath(lowering, node.expression, scope, mode);
+    if (object?.array) return { sort: 'number', expr: { kind: 'length', name: firstField(object).name, loc } };
+  }
+  const path = recordPath(lowering, node, scope, mode);
+  if (!path) return;
+  const { name, sort, index } = path;
+  if (typeof sort === 'string') return { sort, expr: read(name, index, loc) };
+  return fail(
+    node,
+    index || path.array
+      ? 'Objects in an array are compared by identity, so they have no value here. Read a field by name, as in xs[i].id, or pass the object or the array directly to a checked function'
+      : 'Pass a record directly to a verified function or read its fields by name',
+  );
+}
+
+/** Whether a path is an element itself, not an object that the element holds. */
+const isElement = ({ name }: RecordPath) => name.endsWith('[]');
+
+/** A read that obliges the element around an object to exist. */
+const existing = ({ name, sort, index }: RecordPath, loc: Location) =>
+  read(leaves(name, sort as Shape)[0]!.name, index, loc);
+
+/**
+ * Let a name, or the names in an object pattern, stand for a record or parts of it. No checked function changes a
+ * record, so a read through the name later gives the same value. The index must keep its value too.
+ */
+export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordPath, scope: Scope): void {
+  const { checker, recordParams } = lowering;
+  if (ts.isIdentifier(name)) {
+    lowering.introduce(name, scope);
+    recordParams.set(checker.getSymbolAtLocation(name)!, path);
+    return;
+  }
+  if (ts.isArrayBindingPattern(name) || typeof path.sort === 'string' || path.array)
+    return fail(name, 'Expected an object pattern for an object with fields');
+  for (const element of name.elements) {
+    if (
+      element.dotDotDotToken ||
+      element.initializer ||
+      (element.propertyName && !ts.isIdentifier(element.propertyName))
+    )
+      fail(element, 'Name each field in this pattern, without rest elements, defaults or computed keys');
+    const field = path.sort.find((f) => f.name === propertyKey(element));
+    // The pattern reads the field, whether the function uses the name or not.
+    if (!field) {
+      const declared = checker.getTypeAtLocation(name).getProperty(propertyKey(element));
+      return missingField(element, declared?.declarations?.[0], checker);
+    }
+    bindPath(lowering, element.name, fieldOf(path, field), scope);
+  }
+}
+
+/** `const item = xs[i]` or `const { price } = xs[i]`. Undefined if the value is no object in an array of records. */
+export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const path = recordPath(lowering, d.initializer!, scope, executable);
+  if (!path?.index || typeof path.sort === 'string') return;
+  if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+    fail(d, 'A name for an object in an array must be const');
+  const { name, sort, index: expr } = path;
+  // The variables in the index can change while the name is in use.
+  const loc = location(d);
+  const index: Expr = { kind: 'var', name: '#index' + d.pos, loc };
+  bindPath(lowering, d.name, { name, sort, index }, scope);
+  const made: Stmt[] = [{ kind: 'const', name: index.name, expr, loc }];
+  // The element can be missing until a field of it is read.
+  if (ts.isIdentifier(d.name) && isElement(path)) return made;
+  return [...made, { kind: 'const', name: '#checked', expr: existing({ name, sort, index }, loc), loc }];
 }
 
 /** Whether an expression is a record parameter or is read from one. Nothing is reported. */
@@ -44,10 +156,11 @@ export function ofRecord(lowering: Lowering, node: ts.Expression): boolean {
   while (
     ts.isPropertyAccessExpression(root) ||
     ts.isElementAccessExpression(root) ||
+    ts.isNonNullExpression(root) ||
     ts.isParenthesizedExpression(root)
   )
     root = root.expression;
-  return ts.isIdentifier(root) && !!recordPath(lowering, root);
+  return ts.isIdentifier(root) && !!recordPath(lowering, root, new Map(), executable);
 }
 
 /** Reject a write to a record parameter, which the caller would see. */
@@ -111,8 +224,9 @@ const plain = (field: ts.Symbol) =>
 /**
  * Check that each field that a parameter declares as data is data in the type of the argument. TypeScript accepts a
  * getter there, which would run in the called function, and hides one behind a type that leaves out an optional field.
+ * With `elements`, both are arrays of such objects.
  */
-export function checkFields(checker: ts.TypeChecker, arg: ts.Expression, wanted: ts.Type) {
+export function checkFields(checker: ts.TypeChecker, arg: ts.Expression, wanted: ts.Type, elements = false) {
   const seen = new Map<ts.Type, Set<ts.Type>>();
   let left = 1000;
   // The object types that a value can have.
@@ -155,7 +269,12 @@ export function checkFields(checker: ts.TypeChecker, arg: ts.Expression, wanted:
         if (field) visit(value, checker.getTypeOfSymbol(field), path + name + '.');
       }
   }
-  visit(arg, wanted, '');
+  if (!elements) return visit(arg, wanted, '');
+  // An array of records can only be passed by name.
+  const [from, to] = [checker.getTypeAtLocation(arg), wanted].map((t) =>
+    checker.getIndexTypeOfType(t, ts.IndexKind.Number)!,
+  );
+  compare(from!, to!, '');
 }
 
 /** The expressions that can fail or call a function in the value of a field that the callee does not read. */
@@ -174,7 +293,11 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   const binding = ts.isIdentifier(value) && valueSymbol(value, lowering.checker);
   if (binding && lowering.ghosts.has(binding) && !lowering.proofContext(mode))
     fail(value, 'Ghost values cannot affect executable code');
-  if (recordPath(lowering, value) || (ts.isIdentifier(value) && scope.has(lowering.irName(value)))) return [];
+  const path = recordPath(lowering, value, scope, mode);
+  // The index can fail, and so can a read of a field where the array has no such element.
+  if (path?.index && typeof path.sort !== 'string')
+    return [isElement(path) ? path.index : existing(path, location(value))];
+  if ((path && !path.index) || (ts.isIdentifier(value) && scope.has(lowering.irName(value)))) return [];
   return [lowering.expression(value, scope, mode).expr];
 }
 
@@ -198,18 +321,19 @@ export function recordArgument(
     pattern && ts.isObjectBindingPattern(pattern) ? pattern.elements.find((e) => propertyKey(e) === name) : undefined;
   const absent: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
   // TypeScript has checked the shape, but int, float64 and float32 are all number there.
-  const project = (source: Shape[number], want: Shape): Expr[] =>
+  const project = (source: RecordPath, want: Shape): Expr[] =>
     want.flatMap(({ name, sort }) => {
       const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
       // Its type can leave out an optional field that the object has.
       if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
-      const path = { name: source.name + '.' + name, sort: field.sort };
+      const path = fieldOf(source, field);
       if (typeof sort !== 'string') return project(path, sort);
       if (typeof field.sort !== 'string' || sortParts(field.sort).base !== sortParts(sort).base)
         return fail(arg, 'Record argument needs field ' + name + ' of type ' + sort);
-      return [convert({ sort: field.sort, expr: { loc, kind: 'var', name: path.name } }, sort, arg)];
+      return [convert({ sort: field.sort, expr: read(path.name, path.index, loc) }, sort, arg)];
     });
-  const source = recordPath(lowering, arg);
+  const source = recordPath(lowering, arg, scope, mode);
+  if (source?.array) return fail(arg, 'Expected an object, not an array');
   if (source) return project(source, shape);
   if (!ts.isObjectLiteralExpression(arg)) return fail(arg, 'Expected a record parameter or a fresh record literal');
   const values = new Map<string, Expr[]>();
@@ -237,6 +361,22 @@ export function recordArgument(
         `The declaration does not show whether the field ${name} has a default. Pass a value that is not undefined`,
       );
     return [lowering.expected(initial, new Map(), mode, sort as Sort)];
+  });
+}
+
+/** The arrays of fields that a call passes for an array of records. */
+export function elementsArgument(lowering: Lowering, arg: ts.Expression, shape: Shape, scope: Scope, mode: Mode) {
+  const source = recordPath(lowering, arg, scope, mode);
+  if (!source?.array) return fail(arg, 'Expected the name of a parameter that is an array of objects');
+  const given = leaves(source.name + '[]', source.sort as Shape);
+  return leaves('', shape).map(({ name, sort }): Expr => {
+    const field = given.find((f) => f.name === source.name + '[]' + name);
+    if (field?.sort !== sort)
+      return fail(
+        arg,
+        `The elements of the argument need a field ${name.slice(1)} of type ${sort}. Declare it with the same type in both functions`,
+      );
+    return { kind: 'var', name: field.name, loc: location(arg) };
   });
 }
 

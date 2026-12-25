@@ -145,9 +145,36 @@ export function sum({ a: left, b: right, scale = 1n }: { a: bigint; b: bigint; s
 - A package function can destructure too. A call must meet the types of all fields, also those that the pattern leaves out. It must also give a value to every optional field and parameter, because a declaration does not show the defaults. A `@param` tag for a pattern is matched by its position, so write one for each parameter, in order.
 - Name the parameter instead in methods, in callbacks and in functions that `--checked-exports` guards.
 
+## Read an array of records
+
+The elements of an array parameter can be records, with the same types and the same assumptions as a [record parameter](#pass-a-record):
+
+```ts
+import type { int } from '@rattlescript/core';
+
+type Item = { readonly price: int; readonly tag: string };
+
+/**
+ * @requires items.every((item) => 0 <= item.price && item.price <= limit)
+ * @ensures result === -1 || (0 <= result && result <= limit)
+ * @ensures result !== -1 || items.every((item) => item.tag !== tag)
+ */
+export function priceOf(items: readonly Item[], tag: string, limit: int): int {
+  for (const item of items) if (item.tag === tag) return item.price;
+  return -1;
+}
+```
+
+- Read a field with `items[i].price` or `items[i].min.x`. The index must be valid, as for every array.
+- An element can have a name in `const item = items[i]`, in `for (const item of items)`, in `for (const [i, item] of items.entries())` and as the parameter of a callback. A pattern works in the same places, as in `for (const { price, tag: name } of items)`, without defaults and rest elements.
+- `every`, `some`, `findIndex` and `reduce` take callbacks over records. `map` does too if the callback returns a number or a bigint.
+- Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
+- An element is only a way to its fields. Comparing two elements, comparing one with `undefined`, storing one with `let`, and returning an element or the array are rejected. So are `filter`, `find`, `includes`, `indexOf`, `slice` and spread. To return a match, return its index.
+- Elements that can be `null`, class instances, reading an array in a field of an element, generic functions, functions of a package and class methods are rejected too.
+
 ## Check array callbacks
 
-Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](supported.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `number[]` or `Array<number>`. Without `readonly`, the function can only read the array or pass it directly to another checked function. Record elements remain unsupported. String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
+Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](supported.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `number[]` or `Array<number>`. Without `readonly`, the function can only read the array or pass it directly to another checked function. Elements can also be [records](#read-an-array-of-records). String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
 
 In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 
@@ -173,7 +200,7 @@ Remove the second precondition and the addition can overflow for some element. T
 
 ## Search, copy and join arrays
 
-`includes`, `indexOf`, `slice` and spread work on every array that callbacks work on. Nothing changes the original array.
+`includes`, `indexOf`, `slice` and spread work on every array of scalars. Nothing changes the original array.
 
 ```ts
 export function replaceAt(xs: readonly int[], i: int, x: int): readonly int[]
@@ -570,7 +597,7 @@ Inspired by [esverify](https://github.com/levjj/esverify#supported-features), th
 
 Use `rts build --checked-exports clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds do not check contracts at runtime. Checked builds keep the same declaration files and need no runtime package.
 
-Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](#pass-a-record) must have the fields that a checked function can read as own data properties. Readonly array guards inspect every index for an own data property of the expected type. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
+Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](#pass-a-record) must have the fields that a checked function can read as own data properties. Readonly array guards inspect every index for an own data property of the expected type, and the fields of an element that is a record. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
 
 Checked exports support scalar expressions, short-circuit conditions, array reads and supported numeric intrinsics. External objects, calls to erased specifications (including parameter refinements), quantifiers and shadowing of `globalThis` at entry block a checked build. The guards assume ordinary stable arrays and standard built-ins. Proxies and changes after validation remain outside the guarantee. Postconditions of `.rts` modules stay static.
 

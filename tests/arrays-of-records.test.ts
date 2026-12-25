@@ -1,0 +1,323 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { compile, verify, type Options } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-arrays-of-records-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+function save(source: string, ext = 'ts') {
+  const path = join(dir, `case${count++}.${ext}`);
+  writeFileSync(path, source);
+  return path;
+}
+const prelude = `import { decreases, ensures, forall, requires, type int, type uint8 } from '@rattlescript/core';
+interface S { readonly a: int; readonly b: int }
+interface Item { readonly price: int; readonly name: string; readonly on: boolean; readonly w: number; readonly pos: { readonly x: int }; readonly note?: string; readonly alt: int | null }
+function one(p: S): int { ensures((r: int) => r === p.a); return p.a; }
+function first(xs: readonly S[]): int { requires(xs.length > 0); ensures((r: int) => r === xs[0].a); return xs[0].a; }
+function other(xs: readonly { readonly a: uint8 }[]): int { return xs.length; }
+function maybe(xs: readonly { readonly a: int; readonly n?: int }[]): int { return xs.length; }
+function same<T>(x: T): T { return x; }
+`;
+const check = (body: string, options?: Options) => verify([save(prelude + body)], options);
+const load = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
+
+/** Each function is right for all inputs, or wrong for one that a comment gives. */
+test('true contracts verify and false ones do not', async () => {
+  const xs = 'xs: readonly S[]';
+  const items = 'xs: readonly Item[]';
+  const cases: [name: string, params: string, result: string, requires: string, ensures: string, body: string][] = [
+    [
+      'right0',
+      `${xs}, i: int`,
+      'int',
+      '0 <= i && i < xs.length',
+      'r === xs[i].a',
+      'let j = i; const it = xs[j]; j = 0; return it.a;',
+    ],
+    [
+      'right1',
+      xs,
+      'boolean',
+      'true',
+      'r === xs.some((x) => x.a === 3)',
+      'for (const { a } of xs) if (a === 3) return true; return false;',
+    ],
+    [
+      'right2',
+      xs,
+      'boolean',
+      'true',
+      'r === forall(0, xs.length, (i) => xs[i].a > xs[i].b)',
+      'return xs.every(({ a, b }) => a > b);',
+    ],
+    [
+      'right3',
+      xs,
+      'int',
+      'true',
+      'r === -1 || xs[r].a === 3',
+      'for (const [i, { a: n }] of xs.entries()) if (n === 3) return i; return -1;',
+    ],
+    [
+      'right4',
+      xs,
+      'readonly int[]',
+      'true',
+      'r.length === xs.length && r.every((v, i) => v === xs[i].a)',
+      'return xs.map((x) => x.a);',
+    ],
+    ['right5', xs, 'boolean', 'xs.length > 0', 'r', 'return first(xs) === one(xs[0]);'],
+    ['right6', items, 'int', 'xs.length > 0', 'r === xs[0].pos.x', 'const { pos: { x } } = xs[0]; return x;'],
+    [
+      'right7',
+      items,
+      'string',
+      'xs.length > 0',
+      'xs[0].note !== undefined || r === "none"',
+      'return xs[0].note ?? "none";',
+    ],
+    [
+      'right8',
+      items,
+      'boolean',
+      'true',
+      'r === xs.every((x) => x.on)',
+      'for (const x of xs) { if (x.on) continue; return false; } return true;',
+    ],
+    [
+      'right9',
+      xs,
+      'int',
+      'true',
+      'r === xs.length',
+      'const n = xs.length; for (let i = 0, m = xs.length; i < m; i++) { if (xs[i].a === 3) return n; } return n;',
+    ],
+    // Two patterns in one scope must not contradict each other.
+    ['wrong15', items, 'int', 'xs.length > 1', 'r === 2', 'const { price } = xs[0]; const { name } = xs[1]; return 1;'],
+    // Wrong for an empty array, also where no field is read.
+    ['wrong0', xs, 'int', 'true', 'true', 'return xs[0].a;'],
+    ['wrong1', xs, 'int', 'true', 'true', 'const {} = xs[0]; return 1;'],
+    ['wrong2', items, 'int', 'true', 'true', 'const p = xs[0].pos; return 1;'],
+    ['wrong3', xs, 'int', 'true', 'true', 'return one(xs[0]);'],
+    ['wrong4', xs, 'boolean', 'true', 'r', 'return xs.some((x) => xs.every((y) => x.a >= y.a));'],
+    // The index has its value at the declaration: [{ a: 1, b: 0 }, { a: 2, b: 0 }].
+    ['wrong5', xs, 'int', 'xs.length > 1', 'r === xs[1].a', 'let i = 0; const it = xs[i]; i = 1; return it.a;'],
+    [
+      'wrong6',
+      xs,
+      'boolean',
+      'true',
+      'r === xs.some((x) => x.a === 3)',
+      'for (const { b: a } of xs) if (a === 3) return true; return false;',
+    ],
+    ['wrong7', xs, 'int', 'true', 'r === -1 || xs[r].b === 3', 'return xs.findIndex((x) => x.a === 3);'],
+    [
+      'wrong8',
+      xs,
+      'boolean',
+      'true',
+      'r === xs.every((x) => x.a > 0)',
+      'for (const x of xs) { if (x.a > 0) break; return false; } return true;',
+    ],
+    // The inner loop hides the element of the outer one.
+    [
+      'wrong9',
+      `${xs}, ys: readonly S[]`,
+      'boolean',
+      'true',
+      'r',
+      'for (const x of xs) for (const x of ys) if (x.a > 0) return false; return true;',
+    ],
+    // NaN, -0, null and an absent field.
+    ['wrong10', items, 'boolean', 'true', 'r', 'return xs.every((x) => x.w === x.w);'],
+    ['wrong11', items, 'boolean', 'xs.length > 0 && xs[0].w === 0', 'r', 'return Object.is(xs[0].w, 0);'],
+    ['wrong12', items, 'int', 'xs.length > 0', 'r !== 0', 'const it = xs[0]; return it.alt ?? 0;'],
+    ['wrong13', items, 'boolean', 'true', 'r', 'return xs.every((x) => x.note === undefined);'],
+    ['wrong14', items, 'int', 'xs.length > 0', 'r === xs[0].price', 'return xs[0].pos.x;'],
+  ];
+  const source = cases.map(
+    ([name, params, result, before, after, body]) =>
+      `export function ${name}(${params}): ${result} { requires(${before}); ensures((r: ${result}) => ${after}); ${body} }`,
+  );
+  const report = await check(source.join('\n'));
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
+    cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+  );
+});
+
+test('a counterexample shows the array with the fields of its elements', async () => {
+  const report = await check(`export function f(xs: readonly Item[]): string {
+  requires(xs.length === 1 && xs[0].price === 7 && xs[0].name === 'b' && xs[0].on && xs[0].w === 0.5);
+  requires(xs[0].pos.x === 2 && xs[0].note === undefined && xs[0].alt === null);
+  ensures((r: string) => r !== 'b');
+  return xs[0].name;
+}`);
+  expect(report.diagnostics).toMatchObject([
+    {
+      message: 'Postcondition failed',
+      counterexample: {
+        'xs.length': '1',
+        xs: expect.stringMatching(
+          /^\[\{ price: 7, name: "b", on: true, w: 0\.5, pos: \{ x: 2 \}, (note: undefined, )?alt: null \}\]$/,
+        ),
+      },
+    },
+  ]);
+});
+
+const identity = 'Objects in an array are compared by identity';
+test.each([
+  ['return xs[0] === xs[1] ? 1 : 2;', identity],
+  ['return xs[0] === undefined ? 1 : 2;', identity],
+  ['const p = xs[0]; const q = xs[1]; return p === q ? 1 : 2;', identity],
+  ['const ys = xs; return ys[0].a;', identity],
+  ['let p = xs[0]; p = xs[1]; return p.a;', 'A name for an object in an array must be const'],
+  ['return same(xs[0]).a;', 'Unsupported expression'],
+  ['return xs.filter((x) => x.a > 0).length;', 'Array method filter is unsupported on an array of objects'],
+  ['return xs.find((x) => x.a > 0)!.a;', 'Array method find is unsupported on an array of objects'],
+  ['const p = xs.find((x) => x.a > 0); return p!.a;', 'Array method find is unsupported on an array of objects'],
+  ['return xs.indexOf(xs[0]);', 'Array method indexOf is unsupported on an array of objects'],
+  ['const ys = xs.slice(1); return ys.length;', 'Array method slice is unsupported on an array of objects'],
+  ['return [...xs].length;', 'Unsupported expression'],
+  ['return xs[0]?.a ?? 1;', 'Read record fields by name'],
+  ['const { a, ...rest } = xs[0]; return a;', 'Name each field in this pattern, without rest elements'],
+  // The callee may rely on the range of uint8, and on reading no hidden field.
+  ['return other(xs);', 'Precondition failed calling other'],
+  ['return maybe(xs);', 'The elements of the argument need a field n of type number|undefined'],
+])('%s is rejected', async (body, message) => {
+  const report = await check(`export function f(xs: readonly S[]): int { requires(xs.length > 1); ${body} }`);
+  expect(report.verified).not.toContain('f');
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+});
+
+const changed = 'is changed here, but a checked function can only read it';
+const elements = 'Array parameters need elements that are scalars, or objects of an interface or object type';
+test.each([
+  ['xs: { a: int }[]', 'xs[0].a = 1; return 1;', changed],
+  ['xs: { a: int }[]', 'for (const x of xs) x.a = 1; return 1;', changed],
+  ['xs: { a: int }[]', 'const x = xs[0]; x.a++; return 1;', changed],
+  ['xs: { a: int }[]', 'xs[0] = xs[1]; return 1;', changed],
+  ['xs: { a: int }[]', 'xs.reverse(); return 1;', changed],
+  ['xs: C[]', 'return xs[0].a;', elements],
+  ['xs: Date[]', 'return xs.length;', 'Date is unsupported'],
+  ['xs: (S | null)[]', 'return xs.length;', 'Array elements that can be null or undefined need the type directly'],
+  ['xs: (S | Item)[]', 'return xs.length;', elements],
+  ['xs: S[][]', 'return xs.length;', elements],
+  ['xs: [S, S]', 'return xs[0].a;', 'Expected bigint, number, boolean or string'],
+  ['xs: { ys: S[] }[]', 'return xs[0].ys[0].a;', 'Record fields must be'],
+  ['xs?: S[]', 'return 1;', 'parameter can be optional'],
+])('%s with %s is rejected', async (params, body, message) => {
+  const declared = params === 'xs: C[]' ? 'class C { a: int = 0; }\n' : '';
+  const report = await check(`${declared}export function f(${params}): int { ${body} }`);
+  expect(report.verified).not.toContain('f');
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+});
+
+test('JSDoc contracts work in both modes, and class methods reject the type', async () => {
+  const js = `/** @typedef {{ readonly a: int }} S */
+/**
+ * @param {readonly S[]} xs
+ * @returns {int}
+ * @requires xs.length > 0
+ * @ensures result === xs[0].a
+ */
+export function first(xs) { return xs[0].a; }
+/**
+ * @param {S[]} xs
+ * @returns {int}
+ * @requires xs.length > 0
+ * @ensures result === xs[0].a
+ */
+export function second(xs) { return xs[xs.length - 1].a; }`;
+  for (const options of [{}, { isolated: true }])
+    expect((await verify([save(js, 'js')], options)).verified).toEqual(['first']);
+  const method = `/** @typedef {{ readonly a: int }} S */
+export class C {
+  /**
+   * @param {readonly S[]} xs
+   * @returns {int}
+   * @ensures result === xs.length
+   */
+  size(xs) { return xs.length; }
+}`;
+  const report = await verify([save(method, 'js')], { isolated: true });
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toContain('Expected a parameter with a supported JSDoc type');
+});
+
+test('checked exports check every element and field', async () => {
+  const source = `${prelude}
+export function has(xs: readonly { readonly a: int; readonly n?: string; readonly p: { readonly x: number } }[], k: int): boolean {
+  requires(xs.every(({ a }, i) => a > 0 || xs[i].p.x > 3));
+  ensures((r: boolean) => r === xs.some((x) => x.a === k));
+  for (const { a } of xs) if (a === k) return true;
+  return false;
+}`;
+  const result = await compile([save(source)], { checkedExports: true });
+  expect(result.diagnostics).toEqual([]);
+  // The import of the types is the only one, and the module loader here cannot resolve it.
+  const { has } = await load(
+    result.outputs[0].javascript.replace(/^import .*$/m, 'const requires = () => {}, ensures = requires;'),
+  );
+  const good = { a: 1, p: { x: 0 } };
+  expect(has([], 1)).toBe(false);
+  expect(has([good, { a: 0, n: 'b', p: { x: 4 } }], 0)).toBe(true);
+  const getter = {
+    get a() {
+      return 1;
+    },
+    p: { x: 0 },
+  };
+  for (const bad of [
+    null,
+    { 0: good, length: 1 },
+    [null],
+    [good, 7],
+    // oxlint-disable-next-line no-sparse-arrays -- a hole is the point
+    [good, , good],
+    [getter],
+    [Object.create(good)],
+    [{ a: 1 }],
+    [{ a: 1, p: null }],
+    [{ a: 0.5, p: { x: 0 } }],
+    [{ a: 1, n: null, p: { x: 0 } }],
+  ])
+    expect(() => has(bad, 1)).toThrow(/invalid argument xs/);
+  expect(() => has([{ a: 0, p: { x: 3 } }], 1)).toThrow(/precondition failed/);
+});
+
+test('a guard cannot use a callback parameter that hides the array', async () => {
+  const source = `${prelude}
+export function f(xs: readonly S[], ys: readonly int[]): int {
+  requires(ys.every((xs) => xs > 0) && xs.every((x) => ys.some((xs) => xs === x.a)));
+  return xs.length;
+}`;
+  const result = await compile([save(source)], { checkedExports: true });
+  expect(result.outputs).toEqual([]);
+  expect(result.diagnostics.length).toBeGreaterThan(0);
+});
+
+test('a function of a package cannot take one', async () => {
+  const root = join(dir, 'project');
+  mkdirSync(join(root, 'node_modules/acme'), { recursive: true });
+  writeFileSync(join(root, 'node_modules/acme/package.json'), '{ "name": "acme", "types": "index.d.ts" }');
+  writeFileSync(
+    join(root, 'node_modules/acme/index.d.ts'),
+    '/** @ensures result >= 0n */\nexport declare function sum(xs: readonly { readonly v: bigint }[]): bigint;\n',
+  );
+  const file = join(root, 'main.ts');
+  writeFileSync(
+    file,
+    `import { sum } from 'acme';
+/** @ensures result >= 0n */
+export function f(xs: readonly { readonly v: bigint }[]): bigint { return sum(xs); }`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message).join()).toContain(
+    'it takes an array of objects, which only a checked function can take',
+  );
+});

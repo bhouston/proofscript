@@ -70,6 +70,15 @@ export function elementSort(sort: ArraySort): Exclude<Sort, 'object'> {
   return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object'>;
 }
 
+/**
+ * The parameter that an array belongs to. An array of records is one array for each leaf field, all of one length and
+ * named by the path of the field, such as `xs[].price`.
+ */
+export const arrayName = (name: string) => name.split('[]')[0]!;
+/** How the source reads an element: `xs[i]`, or `xs[i].price` in an array of records. */
+export const elementName = (name: string, index: string) =>
+  name.includes('[]') ? name.replace('[]', () => `[${index}]`) : `${name}[${index}]`;
+
 // A JS Map or Set with scalar keys compared by SameValueZero. A value is a scalar or null or undefined. Parameters are
 // readonly; locals are created empty and never escape.
 export type CollectionSort = `Map<${Scalar},${string}>` | `Set<${Scalar}>`;
@@ -444,8 +453,8 @@ export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
 
 export interface Fn {
   effectKey?: string;
-  // Record parameters by source name, in declaration order.
-  records?: Shape;
+  // Record parameters and arrays of records by source name, in declaration order.
+  records?: (Shape[number] & { array?: true })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
   copied?: { name: string; optional?: boolean }[][];
   // Record returns carry ordered projections alongside a boolean completion
