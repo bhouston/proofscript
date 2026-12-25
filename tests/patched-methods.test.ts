@@ -321,3 +321,15 @@ test.each([
 ])('a local name of one built-in does not hide a write to another: %s', async (code) => {
   expect(await check(text + code)).toEqual({ verified: [], message: shadowed });
 });
+
+test.each(['Q.prototype.a as any', 'Q.prototype.a satisfies any', '<any>Q.prototype.a'])(
+  'sees a write to a method behind a type: %s',
+  async (target) => {
+    const file = join(dir, `${++index}.ts`);
+    const source = 'export class Q {\n  /** @ensures result === 1 */\n  a(): number { return 1; }\n}\n';
+    writeFileSync(file, `${source}(${target}) = () => 2;`);
+    expect((await verify([file])).verified).toEqual([]);
+    writeFileSync(file, source);
+    expect((await verify([file])).verified).toEqual(['Q.a']);
+  },
+);
