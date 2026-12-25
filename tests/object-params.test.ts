@@ -109,14 +109,13 @@ test.each([
   ['a getter', 'return s.live;', 'Expected a data field, not a method or signature'],
   ['an array field', 'return s.xs.length === 1 ? 1n : 2n;', 'Record fields must be'],
   ['an array field by index', 'return s.xs[0] === 1 ? 1n : 2n;', 'Record fields must be'],
-  ['an optional field', 'return s.o === 1n ? 1n : 2n;', 'Optional record fields are unsupported'],
-  ['a field that can be null', 'return s.nil === null ? 1n : 2n;', 'Record fields cannot be null'],
+  ['an optional nested object', 'return s.o === undefined ? 1n : 2n;', 'A nested record cannot be optional'],
   ['an undeclared field by key', "return s['v'];", 'Read record fields by name'],
   ['identity', 'return s === t ? 1n : 2n;', 'Pass a record directly'],
 ])('rejects %s', async (_, body, message) => {
   const report = await verify([
     save(`interface S {
-  v: bigint; o?: bigint; nil: bigint | null; xs: number[]; in: { v: bigint; next(): bigint };
+  v: bigint; o?: { v: bigint }; xs: number[]; in: { v: bigint; next(): bigint };
   set(v: bigint): void; next(): bigint; get live(): bigint;
 }
 /** @ensures true */
@@ -312,9 +311,9 @@ function fails(x: bigint): bigint { if (x > 0n) throw new Error('no'); return x;
 /** @ensures true */
 export function f(p: { a?: bigint; c: bigint }, q: { b: bigint }, x: bigint): bigint { return VALUE; }`;
 test.each([
-  ['an optional field of the caller', 'g(p)', 'needs a required field a'],
+  ['an optional field of the caller', 'g(p)', 'Expected bigint, got bigint|undefined'],
   // The object behind q can have a field `a` that its type does not mention.
-  ['a type without the field', 'g(q)', 'needs a required field a'],
+  ['a type without the field', 'g(q)', 'needs a field a of a supported type'],
   ['undefined', 'g({ a: undefined })', 'Expected bigint, got undefined'],
   // The object would inherit the field from the value.
   ['a prototype', 'g({ __proto__: q })', 'Expected a named data field'],
@@ -343,7 +342,6 @@ test.each([
   ['a default that reads another name', '{ a, o = a }: S', 'must be constant'],
   ['a default of a nested pattern', '{ n: { a } = { a: 1n } }: { n?: { a: bigint } }', 'nested pattern cannot have'],
   ['a default that reads a name', '{ a }: { a: bigint } = Z', 'must be constant'],
-  ['a field that can be null', '{ o = 1n }: { o?: bigint | null }', 'Record fields cannot be null'],
   ['one field twice', '{ a, a: b }: S', 'reads a twice'],
   ['a field that every object has', '{ toString = 1n }: { toString?: bigint }', 'Every object has a member toString'],
 ])('rejects %s', async (_, params, message) => {
@@ -359,12 +357,12 @@ export function f(${params}): bigint { return 1n; }`),
 });
 
 test.each([
-  ['an optional field without a default', 'o === 1n ? a : 2n', 'Optional record fields are unsupported'],
+  ['an optional nested object', 'o === undefined ? a : 2n', 'A nested record cannot be optional'],
   ['an array', 'xs[0] === 1n ? a : 2n', 'Record fields must be'],
   ['a function', 'on()', 'Only direct calls to verified functions'],
 ])('a binding of %s is an error only where it is used', async (_, value, message) => {
   const source = (result: string) => `/** @ensures true */
-export function f({ a, o, xs, on }: { a: bigint; o?: bigint; xs: bigint[]; on(): bigint }): bigint { return ${result}; }`;
+export function f({ a, o, xs, on }: { a: bigint; o?: { v: bigint }; xs: bigint[]; on(): bigint }): bigint { return ${result}; }`;
   expect(await verify([save(source('a'))])).toEqual({ verified: ['f'], diagnostics: [] });
   const report = await verify([save(source(value))]);
   expect(report.verified).toEqual([]);
@@ -453,12 +451,7 @@ export function f(${param}): bigint { ${call} }`;
 });
 
 test.each([
-  ['{ s = 1n }: { s?: bigint | null }', 's ?? 0n', 'Record fields cannot be null'],
-  ['{ s = 1n }: { s: bigint | undefined }', 's', 'Record fields cannot be undefined'],
   ['{ s = undefined }: { s?: bigint }', 's ?? 0n', 'must be constant'],
-  ['{ s }: { s?: bigint }', 's ?? 0n', 'Optional record fields'],
-  ['p: { s: bigint | null }', 'p.s ?? 0n', 'Record fields cannot be null'],
-  ['p: { s?: bigint; t: bigint }', 'p.s ?? 0n', 'Optional record fields'],
   ['p?: { t: bigint }', 'p === undefined ? 0n : p.t', 'can be optional'],
 ])('rejects %s with a value that can be missing', async (param, value, message) => {
   const report = await verify([save(`/** @ensures true */\nexport function f(${param}): bigint { return ${value}; }`)]);
@@ -563,7 +556,7 @@ test.each([
   ['o.log()', 'is a function of an object parameter'],
   ['o.names.size', 'Record fields must be'],
   ['o.tags[0]', 'Record fields must be'],
-  ['o.maybe?.tags', 'Optional record fields'],
+  ['o.maybe?.tags', 'Record fields must be'],
   ['o.index.a', 'Index signatures are unsupported'],
   ['total', "Unknown or unsupported variable 'total'"],
   ['new Map()', 'Unsupported expression'],

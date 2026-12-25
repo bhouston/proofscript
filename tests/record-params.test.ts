@@ -187,7 +187,7 @@ export function sum(p: Point): int {
 });
 
 test.each([
-  ['optional field', '{ readonly x?: number }', 'Optional record fields are unsupported'],
+  ['optional record', '{ readonly x?: { readonly y: number } }', 'A nested record cannot be optional'],
   ['index signature', '{ readonly [k: string]: number }', 'Index signatures are unsupported'],
   ['Record type', 'Record<string, number>', 'Expected bigint, number, boolean or string, found Record'],
   ['__proto__ key', '{ readonly __proto__: number }', 'other than __proto__'],

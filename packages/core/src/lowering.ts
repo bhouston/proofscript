@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
 import { declared, primitive, scalarAnnotation, type Policy } from './declared-sorts.js';
-import { isArray, isCollection, isNullable, sortParts } from './ir.js';
+import { elementSort, isArray, isCollection, isNullable, sortParts } from './ir.js';
 import type { Expr, Fn, Param, Scalar, Shape, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
@@ -125,8 +125,6 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
   }
   return param.name;
 }
-
-export { elementSort } from './ir.js';
 
 /** The forms that only a method has, because they use objects. The others are lowered as in a function. */
 export interface ObjectForms {
@@ -340,7 +338,7 @@ export class Lowering {
   refine(inputs: Param[]) {
     for (const input of inputs) {
       if (!input.refinement || input.range) continue;
-      const requirement = numericRefinement(input.refinement, input.name, this.fn.loc, false);
+      const requirement = numericRefinement(input.refinement, input.name, this.fn.loc, false, input.sort as Sort);
       if (requirement) this.fn.requires.push(requirement);
     }
   }
@@ -409,11 +407,17 @@ export class Lowering {
       type && ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type;
     const array = inner && ts.isArrayTypeNode(inner) ? inner : undefined;
     const numericType =
-      numericAnnotationName(array ? array.elementType : type, this.checker) ??
+      numericAnnotationName(array ? scalarAnnotation(array.elementType) : type, this.checker) ??
       // Only the calls and the writes of methods are checked against a literal union.
       (this.fn.heap && listedValues(type));
     if (numericType) {
-      const expr = numericRefinement(numericType, name, location(at), !!array);
+      const expr = numericRefinement(
+        numericType,
+        name,
+        location(at),
+        !!array,
+        isArray(sort) ? elementSort(sort) : undefined,
+      );
       if (expr) return { expr, refinement: array ? numericType + '[]' : numericType };
     }
     if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;

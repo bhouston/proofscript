@@ -50,10 +50,12 @@ import {
   freshArray,
   freshCells,
   maxLength,
+  unlessMissing,
   view,
   write,
   type ArrayValue,
   type Cells,
+  type Nils,
 } from './arrays.js';
 import { emptied, freshCollection, has, inserted, keyOf, removed, valueAt, type Coll } from './collections.js';
 import type { Settings } from './settings.js';
@@ -61,6 +63,7 @@ import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
 import {
   children,
+  collectionParts,
   declaredName,
   elementSort,
   expressions,
@@ -70,7 +73,6 @@ import {
   isCollection,
   isGeneric,
   isNullable,
-  nullable,
   sortParts,
   sourceNames,
   statements,
@@ -330,7 +332,7 @@ interface Leave {
 }
 interface Exit extends Leave {
   result: AnyTerm;
-  fields?: Term[];
+  fields?: AnyTerm[];
   array?: ArrayValue;
 }
 
@@ -435,14 +437,17 @@ function select(
     };
   if (a.sort === 'object' && b.sort === 'object')
     return a.z.eqIdentity(b.z) ? a : { sort: 'object', z: ctx.If(test, a.z, b.z) };
+  const pick = (x?: SMTArray, y?: SMTArray) => x && y && (ctx.If(test, x, y) as SMTArray);
+  const nils = (x?: Nils, y?: Nils): Nils | undefined =>
+    x && y && { null: pick(x.null, y.null), undefined: pick(x.undefined, y.undefined) };
   if (a.sort === 'collection' && b.sort === 'collection' && a.type === b.type) {
-    const pick = (x?: SMTArray, y?: SMTArray) => x && y && (ctx.If(test, x, y) as SMTArray);
     return {
       ...a,
       z: ctx.If(test, a.z, b.z),
       present: pick(a.present, b.present)!,
       values: pick(a.values, b.values),
       signs: pick(a.signs, b.signs),
+      nils: nils(a.nils, b.nils),
     };
   }
   if (a.sort === 'boolean' && b.sort === 'boolean') return bool(ctx.If(test, a.z, b.z));
@@ -451,8 +456,9 @@ function select(
     return {
       ...a,
       z: ctx.If(test, a.z, b.z),
-      values: ctx.If(test, a.values, b.values) as SMTArray,
-      signs: a.signs && b.signs && (ctx.If(test, a.signs, b.signs) as SMTArray),
+      values: pick(a.values, b.values)!,
+      signs: pick(a.signs, b.signs),
+      nils: nils(a.nils, b.nils),
     };
   if (a.sort === 'generic' && b.sort === 'generic' && a.type === b.type) return { ...a, z: ctx.If(test, a.z, b.z) };
   if (a.sort === 'float64' && b.sort === 'float64')
@@ -723,6 +729,13 @@ class Execution {
     return { term, domain: this.ctx.And(...facts) };
   }
 
+  /** Evaluate an expression whose value goes where only this sort does: a cell, an entry or a field. */
+  private content(e: Expr, sort: Sort, env: Env, path: Bool): AnyTerm {
+    const value = this.anyExpr(e, env, path);
+    if (!this.fits(value, sort)) throw new Unsupported(e.loc, 'Incorrect type of a stored value');
+    return value;
+  }
+
   /** Change a value into one of a nullable sort or back. Oblige it not to be what the target leaves out. */
   private retype(e: Extract<Expr, { kind: 'convert' }>, source: AnyTerm, env: Env, path: Bool): AnyTerm {
     const from = lifted(this.ctx, source);
@@ -880,7 +893,7 @@ class Execution {
     const range = index.ge(0).and(index.lt(array.length));
     const scope = new Map(env).set(e.element, array.read(index));
     if (e.position) scope.set(e.position, { sort: 'number', z: index });
-    const body = this.expr(e.body, scope, path.and(range));
+    const body = this.anyExpr(e.body, scope, path.and(range));
     this.quantifierDepth--;
     for (let i = first; i < this.queries.length; i++) {
       if ('assume' in this.queries[i]!) throw new Unsupported(e.loc, 'Impure array callback');
@@ -999,17 +1012,21 @@ class Execution {
       }
       case 'elements': {
         const sort = elementSort(e.sort);
-        const values = e.values.map((x) => this.expr(x, env, path));
+        const values = e.values.map((x) => this.content(x, sort, env, path));
         const name = 'element' + this.fresh++;
-        // Nothing reads outside of the array.
-        const fallback = isGeneric(sort)
-          ? (this.arbitrary(sort, name).term as GenericTerm)
-          : this.symbol(this.termSort(sort), name);
+        // Every read has to prove that its index is inside.
+        const fallback =
+          isNullable(sort) || isGeneric(sort)
+            ? this.arbitrary(sort, name).term
+            : this.symbol(this.termSort(sort), name);
         return {
           length: this.ctx.Int.val(values.length),
           sort,
           read: (index) =>
-            values.reduceRight((rest, value, i) => select(this.ctx, index.eq(i), value, rest, e.loc), fallback),
+            values.reduceRight<AnyTerm>(
+              (rest, value, i) => select(this.ctx, index.eq(i), value, rest, e.loc),
+              fallback,
+            ),
         };
       }
       case 'join': {
@@ -1061,15 +1078,24 @@ class Execution {
           sort,
           read: (at) => {
             const replace = <T extends Bool | Arith | FP>(t: T) => this.ctx.substitute(t, [index, at]) as T;
-            if (body.sort === 'float64') return fp.floating(replace(body.z));
-            if (body.sort === 'boolean') return bool(replace(body.z));
-            if (body.sort === 'generic') return { ...body, z: replace(body.z) };
-            if (body.sort === 'string' || body.sort === 'object')
-              throw new Unsupported(e.loc, `Arrays of ${body.sort}s are unsupported`);
+            const moved = (term: Term): Term => {
+              if (term.sort === 'float64') return fp.floating(replace(term.z));
+              if (term.sort === 'boolean') return bool(replace(term.z));
+              if (term.sort === 'generic') return { ...term, z: replace(term.z) };
+              if (term.sort === 'string' || term.sort === 'object')
+                throw new Unsupported(e.loc, `Arrays of ${term.sort}s are unsupported`);
+              return {
+                sort: term.sort,
+                z: replace(term.z),
+                negativeZero: term.negativeZero && replace(term.negativeZero),
+              };
+            };
+            if (body.sort !== 'nullable') return moved(body);
             return {
-              sort: body.sort,
-              z: replace(body.z),
-              negativeZero: body.negativeZero && replace(body.negativeZero),
+              ...body,
+              null: replace(body.null),
+              undefined: replace(body.undefined),
+              value: body.value && moved(body.value),
             };
           },
         };
@@ -1109,7 +1135,7 @@ class Execution {
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
       const value = local?.sort === 'cells' ? view(this.ctx, local) : x.kind === 'var' ? caller.get(x.name) : undefined;
-      if (!value || value.sort + '[]' !== param.sort) throw new Unsupported(x.loc, 'Incorrect array argument');
+      if (!value || value.sort !== elementSort(param.sort)) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
     };
@@ -1318,17 +1344,18 @@ class Execution {
   // previous state is never observable through another binding.
   private mutate(e: Expr, env: Env, path: Bool): Cells {
     const { loc } = e;
-    const evaluate = (x: Expr) => this.expr(x, env, path);
     if (e.kind === 'fresh') {
+      const sort = elementSort(e.sort);
       let cells = freshCells(this.ctx, e.sort, 'fresh' + this.fresh++, this.ctx.Int.val(e.values.length));
-      e.values.forEach((x, i) => (cells = write(cells, this.ctx.Int.val(i), evaluate(x))));
+      e.values.forEach((x, i) => (cells = write(cells, this.ctx.Int.val(i), this.content(x, sort, env, path))));
       return cells;
     }
     const { name } = e as Extract<Expr, { kind: 'push' | 'store' }>;
     let cells = env.get(name) as Cells;
+    const element = (x: Expr) => this.content(x, elementSort(cells.elem), env, path);
     if (e.kind === 'push') {
       // JavaScript evaluates every argument before writing any element.
-      const values = e.values.map((x) => evaluate(x));
+      const values = e.values.map(element);
       for (const value of values) {
         this.queries.push({
           loc,
@@ -1340,8 +1367,8 @@ class Execution {
       return cells;
     }
     const { index, value } = e as Extract<Expr, { kind: 'store' }>;
-    const at = evaluate(index).z as Arith;
-    const stored = evaluate(value);
+    const at = this.expr(index, env, path).z as Arith;
+    const stored = element(value);
     this.queries.push({
       loc,
       message: 'Array index out of bounds',
@@ -1358,7 +1385,7 @@ class Execution {
     if (update.method === 'clear') return emptied(this.ctx, coll);
     // JavaScript evaluates the key, then the value, then updates the entry.
     const key = keyOf(this.ctx, this.expr(update.key!, env, path));
-    const value = update.value && this.expr(update.value, env, path);
+    const value = update.value && this.content(update.value, collectionParts(coll.type).value!, env, path);
     if (update.method === 'delete') return removed(this.ctx, coll, key);
     return inserted(this.ctx, coll, key, value, (fact) => this.queries.push({ assume: path.implies(fact) }));
   }
@@ -2128,13 +2155,7 @@ class Execution {
         this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found) });
         if (e.method === 'findIndex') return { sort: 'number', z: found };
         // Without a match, the element at -1 has no meaning, and the flag says so.
-        const type = nullable(array.sort, { null: false, undefined: true }) as Nullable;
-        const missing = found.eq(-1);
-        const value = array.read(found);
-        // A type parameter can stand for undefined, so an element can be undefined too.
-        if (value.sort === 'generic')
-          return { ...value, type, z: this.ctx.If(missing, this.ctx.Int.val(special.undefined), value.z) };
-        return { sort: 'nullable', type, null: this.ctx.Bool.val(false), undefined: missing, value };
+        return unlessMissing(this.ctx, found.eq(-1), array.read(found), array.sort);
       }
       case 'reduce':
         return e.upper ? this.prefix(e, e.upper, env, path) : this.reduce(e, env, path);
@@ -2154,12 +2175,15 @@ class Execution {
         const key = keyOf(this.ctx, evaluate(e.key));
         const present = has(coll, key);
         const value = valueAt(this.ctx, coll, key);
+        if (e.optional) return unlessMissing(this.ctx, present.not(), value, collectionParts(coll.type).value!);
+        // `??` also replaces an entry that is null or undefined, so such a value needs the optional form.
+        if (value.sort === 'nullable') throw new Unsupported(loc, 'Expected a value, not null or undefined');
         if (!e.fallback) {
           this.queries.push({ loc, message: 'Map key may be missing', formula: path.and(present.not()) });
           return value;
         }
         // `??` evaluates the fallback only for a missing key.
-        return select(this.ctx, present, value, evaluate(e.fallback, path.and(present.not())), loc);
+        return select<Term>(this.ctx, present, value, evaluate(e.fallback, path.and(present.not())), loc);
       }
       // Local array and collection updates are statements, handled by `block`.
       default:
@@ -2452,7 +2476,7 @@ class Execution {
         exits.push({
           path,
           result: value,
-          fields: stmt.fields && this.inOrder(stmt.fields, (x) => this.expr(x, env, path)),
+          fields: stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path)),
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -2584,8 +2608,8 @@ class Execution {
     path: Bool,
     call?: Location,
     caller?: Env,
-  ): { result: AnyTerm; output: Term[]; array?: ArrayValue; path: Bool } {
-    const output: Term[] = [];
+  ): { result: AnyTerm; output: AnyTerm[]; array?: ArrayValue; path: Bool } {
+    const output: AnyTerm[] = [];
     let array: ArrayValue | undefined;
     const loc = call ?? fn.loc;
     const entry = path;
@@ -2661,6 +2685,12 @@ class Execution {
     // only after the precondition and termination obligations above.
     if (previous || summary) {
       for (const field of fn.fields ?? []) {
+        if (isNullable(field.sort)) {
+          const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++);
+          this.queries.push({ assume: path.implies(domain) });
+          output.push(term);
+          continue;
+        }
         const term = this.symbol(this.termSort(field.sort), 'field' + this.fresh++);
         if (term.sort === 'number') this.queries.push({ assume: path.implies(safe(term.z)) });
         if (field.sort === 'float32' && term.sort === 'float64')
@@ -2733,7 +2763,8 @@ class Execution {
     this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
     let result = exits[0]!.result;
     // Carry each projection through the same branch and call boundary.
-    fn.fields?.forEach((_, i) => {
+    fn.fields?.forEach(({ sort }, i) => {
+      if (exits.some((exit) => !this.fits(exit.fields![i], sort))) throw new Unsupported(loc, 'Incorrect return type');
       let term = exits[0].fields![i];
       for (const exit of exits.slice(1)) term = select(this.ctx, exit.path, exit.fields![i], term, loc);
       output.push(term);

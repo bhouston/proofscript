@@ -153,10 +153,12 @@ test('a type with void admits undefined', async () => {
   expect(await f('number | void', 'boolean', 'return x !== undefined;', 'result')).toMatchObject(failed);
   expect(await f('boolean | void', 'boolean', 'return x === true || x === false;', 'result')).toMatchObject(failed);
   expect(await f('string | void', 'string | void', 'return x;', 'result === x')).toMatchObject({ verified: ['f'] });
+  expect(await f('{ readonly k: string | void }', 'boolean', 'return x.k === undefined;', '!result')).toMatchObject(
+    failed,
+  );
   expect(
-    (await f('{ readonly k: string | void }', 'boolean', 'return x.k === undefined;', '!result')).verified,
-  ).toEqual([]);
-  expect((await f('readonly (string | void)[]', 'number', 'return x.length;', 'result >= 0')).verified).toEqual([]);
+    await f('readonly (string | void)[]', 'boolean', 'return x.length > 0 && x[0] === undefined;', '!result'),
+  ).toMatchObject(failed);
 });
 
 test('proves what a type assertion or a type predicate claims', async () => {
@@ -186,9 +188,6 @@ test('evaluates both operands and keeps numeric refinements', async () => {
 const optional = 'Only a bigint, number, boolean or string parameter can be optional';
 const first = 'Compare it with null or undefined first';
 test.each([
-  ['x: { readonly a: number | null }', 'number', 'return 0;', 'Record fields cannot be null'],
-  ['x: readonly (number | undefined)[]', 'number', 'return 0;', 'Array elements cannot be undefined'],
-  ['x: ReadonlyMap<string, number | null>', 'number', 'return 0;', 'keys and values cannot be null'],
   ['x: { readonly a: number } | null', 'number', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
   ['x: number[] | undefined', 'number', 'return 0;', 'string beside undefined, found an array'],
   ['x?: { readonly a: number }', 'number', 'return 0;', optional],

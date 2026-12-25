@@ -309,8 +309,12 @@ test.each([
   ['<T extends string | uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
   ['<T>(x: { readonly a: T }): boolean', 'return true;', 'Record fields must be'],
   ['<T>(x: ReadonlyMap<string, T>): number', 'return x.size;', 'Map and Set keys and values must be'],
-  ['<T>(xs: readonly (T | null)[]): number', 'return xs.length;', 'Array elements cannot be null'],
-  ['<T extends string | null>(xs: readonly T[]): number', 'return xs.length;', 'Array elements cannot be null'],
+  ['<T>(xs: readonly (T | null)[]): number', 'return xs.length;', 'An array cannot combine a type parameter with null'],
+  [
+    '<T extends string | null>(xs: readonly T[]): number',
+    'return xs.length;',
+    'An array cannot combine a type parameter with null',
+  ],
   ['<T>(xs: readonly T[], z: T): T', 'return xs.reduce((a, x) => x, z);', 'The accumulator of reduce'],
   ['<T>(f: (x: T) => T, x: T): T', 'return f(x);', 'Expected bigint, number, boolean or string'],
   ['<T>(x: T | undefined): T', 'return x!;', 'x can be undefined'],
@@ -497,4 +501,79 @@ test.each([
   expect(verified).toEqual([]);
   expect(messages).toEqual(['Postcondition failed']);
   expect(diagnostics[0]?.counterexample).toMatchObject({ x: 'undefined', $result: 'undefined' });
+});
+
+// find, includes and indexOf where the elements can be null or undefined.
+const searches = [
+  'xs.includes(x) === xs.some((y) => Object.is(y, x))',
+  'xs.includes(x) === (xs.indexOf(x) !== -1)',
+  'x !== null || xs.includes(x) === xs.some((y) => y === null)',
+  'x !== undefined || (xs.indexOf(x) === -1) === !xs.some((y) => y === undefined)',
+  'x !== null || !xs.includes(x)',
+  'x !== undefined || xs.indexOf(x) === -1',
+  'xs.indexOf(x) === -1 || xs.find((y) => y === x) === x',
+  '(xs.find((y) => y === x) === undefined) === (xs.indexOf(x) === -1)',
+  '(xs.find((y) => y === null) === null) === xs.some((y) => y === null)',
+  'xs.find((y) => y == null) !== null',
+];
+test.each<[parameter: string, others: unknown[]]>([
+  ['T extends object | null', [null]],
+  ['T extends object | undefined', [undefined]],
+  ['T extends object | null | undefined', [null, undefined]],
+])('proves searches with <%s> exactly if they hold', async (parameter, others) => {
+  const inside = [shared, [], ...others];
+  const arrays = [[], ...inside.map((a) => [a]), ...inside.flatMap((a) => inside.map((b) => [a, b]))];
+  const holds = searches.map((claim) => {
+    const run = new Function('xs', 'x', `return ${claim};`) as (xs: unknown[], x: unknown) => boolean;
+    return arrays.every((xs) => inside.every((x) => run(xs, x)));
+  });
+  const functions = searches.map(
+    (claim, k) =>
+      `/** @ensures result */ export function f${k}<${parameter}>(xs: readonly T[], x: T): boolean { return ${claim}; }`,
+  );
+  const { verified, messages } = await check(functions.join('\n'));
+  expect(messages.filter((message) => message !== 'Postcondition failed')).toEqual([]);
+  expect(verified).toEqual(searches.flatMap((_, k) => (holds[k] ? ['f' + k] : [])));
+});
+
+test.each([
+  ['T extends string | null', 'T'],
+  ['T extends number | undefined', 'T'],
+  ['T', '(T | null)'],
+  ['T extends string', '(T | undefined)'],
+])('searches with <%s> and elements %s are rejected', async (parameter, element) => {
+  const { verified, messages } = await check(`
+    export function f<${parameter}>(xs: readonly ${element}[], x: T) { return xs.find((y) => y === x) === x; }
+    export function g<${parameter}>(xs: readonly ${element}[], x: T) { return xs.includes(x); }
+    export function h<${parameter}>(xs: readonly ${element}[], x: T) { return xs.indexOf(x); }`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(Array(3).fill('An array cannot combine a type parameter with null or undefined'));
+});
+
+test('an array that a generic function made of a nullable value can be searched', async () => {
+  const claims = [
+    'xs.includes(x)',
+    'xs.indexOf(x) === 0',
+    'xs.indexOf(x) === 0 || Number.isNaN(x)',
+    'xs.find((y) => y === x) === x',
+    'xs.find((y) => y === x) === x || Number.isNaN(x)',
+    'xs.find((y) => Object.is(y, x)) !== undefined',
+    'xs.includes(undefined)',
+    'xs.includes(undefined) === (x === undefined)',
+  ];
+  const holds = claims.map((claim) =>
+    values.every((x) =>
+      (new Function('xs', 'x', `return ${claim};`) as (xs: unknown[], x: unknown) => boolean)([x], x),
+    ),
+  );
+  const functions = claims.map(
+    (claim, k) =>
+      `/** @ensures result */ export function f${k}<U>(x: U | undefined): boolean { const xs = one(x); return ${claim}; }`,
+  );
+  const { verified, messages } = await check(
+    `/** @ensures result.length === 1 && Object.is(result[0], x) */
+     export function one<T>(x: T): readonly T[] { return [x]; }\n` + functions.join('\n'),
+  );
+  expect(messages.filter((message) => message !== 'Postcondition failed')).toEqual([]);
+  expect(verified).toEqual(['one', ...claims.flatMap((_, k) => (holds[k] ? ['f' + k] : []))]);
 });

@@ -24,7 +24,6 @@ import {
   contract,
   convert,
   declaredFunction,
-  elementSort,
   executable,
   generated,
   isDestructured,
@@ -86,7 +85,17 @@ import {
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { javascriptFile, relativePath } from './extensions.js';
-import { declaredName, isArray, isCollection, isGeneric, isNullable, nullable, sortParts, statements } from './ir.js';
+import {
+  declaredName,
+  elementSort,
+  isArray,
+  isCollection,
+  isGeneric,
+  isNullable,
+  nullable,
+  sortParts,
+  statements,
+} from './ir.js';
 import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -131,7 +140,7 @@ function narrowTo(value: Typed, sort: Sort): Typed {
   return { sort, expr: { kind: 'convert', target: sort as Nullable, operand: value.expr, loc } };
 }
 
-/** The value of a name where TypeScript has excluded null or undefined. */
+/** The value of a name, a field or an element where TypeScript has excluded null or undefined. */
 function narrowed(lowering: Lowering, node: ts.Expression, value: Typed): Typed {
   if (!isNullable(value.sort)) return value;
   const { base, ...nil } = sortParts(value.sort);
@@ -204,8 +213,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (isNullable(value.sort) || isGeneric(value.sort))
       return coalesce(node, value, lowering.expression(node.right, scope, mode));
     // Under strict null checks a left operand of a non-nullable primitive
-    // type is the value. The right operand never runs.
-    if (missing) fail(node, excluded);
+    // type is the value. The right operand never runs. A field that a package
+    // function takes is never undefined, although its type can say so.
+    if (missing && (value.expr.kind !== 'var' || type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)))
+      fail(node, excluded);
     // The declared type of a field can admit null where the checker has narrowed it away.
     if (value.sort === 'object') fail(node, 'Nullish coalescing of objects is unsupported');
     return value;
@@ -243,7 +254,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (path) {
     if (typeof path.sort !== 'string')
       fail(node, 'Pass a record directly to a verified function or read its fields by name');
-    return { sort: path.sort, expr: { loc, kind: 'var', name: path.name } };
+    return narrowed(lowering, node, { sort: path.sort, expr: { loc, kind: 'var', name: path.name } });
   }
   if (ts.isIdentifier(node)) {
     if (objectPath(lowering, node)) whole(lowering, node);
@@ -296,10 +307,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (fields && ts.isPropertyAccessExpression(node)) {
       const field = fields.find((f) => f.name === node.name.text);
       if (!field) return fail(node, 'Unknown record field');
-      return {
+      return narrowed(lowering, node, {
         sort: field.sort,
         expr: { kind: 'var', name: name + '.' + field.name, loc, ...(field.payload && { guard: [name + '.ok'] }) },
-      };
+      });
     }
     if (spelling === 'Number' && ts.isPropertyAccessExpression(node)) {
       const constant = numberConstant(lowering, node);
@@ -316,10 +327,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       return { sort: 'number', expr: { loc, kind: 'length', name } };
     }
     const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
-    return {
-      sort: elementSort(sort),
-      expr: { loc, kind: 'index', name, index },
-    };
+    return narrowed(lowering, node, { sort: elementSort(sort), expr: { loc, kind: 'index', name, index } });
   }
   // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
   const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
@@ -349,8 +357,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       if (method === 'includes' || method === 'indexOf')
         return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
+      const found = sortParts(elementSort(receiverSort));
       if (method === 'find')
-        return { sort: nullable(elementSort(receiverSort), { null: false, undefined: true }), expr };
+        return narrowed(lowering, node, { sort: nullable(found.base, { ...found, undefined: true }), expr });
       return { sort: method === 'findIndex' ? 'number' : 'boolean', expr };
     }
     return (
@@ -595,11 +604,11 @@ export function lowerBody(signature: Signature, environment: Environment) {
     declaration.type ?? ts.getJSDocReturnType(declaration),
     resultName,
     declaration.type ?? declaration,
-    fn.sort,
+    fn.arrayResult ?? fn.sort,
   );
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
-  for (const { name, refinement: type } of fn.fields ?? []) {
-    const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false);
+  for (const { name, sort, refinement: type } of fn.fields ?? []) {
+    const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false, sort);
     if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
   }
   const implementation = declaration.body!;
@@ -1083,7 +1092,11 @@ export function lower(
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
-          const shape = library ? undefined : recordShape(type, checker, numericPolicy);
+          const shape = library
+            ? undefined
+            : external
+              ? packageRecord(param, type, checker, numericPolicy)
+              : recordShape(type, checker, numericPolicy);
           const given = checker.getTypeAtLocation(param);
           // The checker does not know the type of a library object.
           const omitted =
@@ -1091,7 +1104,6 @@ export function lower(
             (checker.isOptionalParameter(param) || (!(given.flags & ts.TypeFlags.Any) && nilOf(given).undefined));
           if (omitted && (shape || library)) fail(param, onlyScalars);
           if (shape) {
-            if (external) packageRecord(param, type, checker, numericPolicy);
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
           } else if (library) {
