@@ -45,6 +45,7 @@ async function check(text: string, extension?: string) {
 const anyValue = ', got a value of any type. Test its type first';
 const cast = 'The checker cannot prove that the value has this type. Test the value instead';
 const anyArray = 'The type of this array contains any';
+const typeArgument = 'The type any cannot be a type argument';
 const never = 'TypeScript finds that no value can get here';
 
 test.each([
@@ -55,7 +56,8 @@ test.each([
   ['n: number', 'const a: any = n; return record({ a });', anyValue],
   ['n: number, c: boolean', 'const a: any = n; return bit(c ? a : 0);', anyValue],
   ['n: number', 'const a: any = n; return bit(a ?? 0);', anyValue],
-  ['n: number', 'return bit(same<any>(n));', anyValue],
+  ['n: number', 'return bit(same<any>(n));', typeArgument],
+  ['n: number', 'return pass<any>(n);', typeArgument],
   ['n: number', 'const m = new Map<string, 0 | 1>(); const a: any = n; m.set("a", a); return 0;', anyValue],
   ['x: any', "return typeof x === 'number' ? bit(x as 0 | 1) : 0;", cast],
   ['n: number', 'const a: any = n; return bit(a as 0 | 1);', cast],
@@ -67,7 +69,7 @@ test.each([
   ['xs: readonly number[]', 'const ys = xs.map((v): any => v); return xs.length > 0 ? bit(ys[0]) : 0;', anyArray],
   ['xs: readonly number[]', 'const ys: readonly (0 | 1)[] = xs.map((v): any => v); return bit(ys[0]);', anyArray],
   ['xs: readonly number[]', 'const ys: readonly any[] = xs.slice(); return xs.length > 0 ? bit(ys[0]) : 0;', anyArray],
-  ['xs: readonly number[]', 'const ys = rest<any>(xs); return ys.length > 0 ? bit(ys[0]) : 0;', anyArray],
+  ['xs: readonly number[]', 'const ys = rest<any>(xs); return ys.length > 0 ? bit(ys[0]) : 0;', typeArgument],
   ['n: number', 'const ys: any[] = [n]; return bit(ys[0]);', anyArray],
   ['xs: readonly number[]', 'return bit(xs.reduce((a: any, v: number) => a, 5.5));', anyValue],
   // A wrong predicate leaves the type never, which also disappears from a union.
@@ -79,6 +81,8 @@ test.each([
 ])('rejects f(%s) { %s }', async (parameters, body, message) => {
   const { verified, messages } = await check(`
 function same<T>(x: T): T { return x; }
+/** @ensures result >= 0 */
+function pass<T extends 0 | 1>(x: T): number { return bit(x); }
 function rest<T>(xs: readonly T[]): readonly T[] { return xs.slice(); }
 function isNumber(x: unknown): x is number { return false; }
 function isText(x: unknown): x is string { return true; }
@@ -130,6 +134,8 @@ export function a(x: unknown): number { return x === 0 || x === 1 ? bit(x) : 0; 
 export function b(x: number): number { return x === 0 || x === 1 ? bit(x) : 0; }
 /** @ensures result >= 0 */
 export function c(x: any): number { const y: unknown = x; return y === 'up' ? mode(y) : 0; }
+function pass<T extends 0 | 1>(x: T): number { return bit(x); }
+export function h(x: 0 | 1): number { return pass(x) + pass<0 | 1>(1); }
 /** @ensures result === 'a' */
 export function d(): string { const x = 'a' as const; return x; }
 /** @ensures result === 5 */
@@ -141,7 +147,7 @@ export function g(s: 'up' | 'down'): number {
   throw new Error('No mode ' + s);
 }
 `);
-  expect({ verified, messages }).toEqual({ verified: ['a', 'b', 'c', 'd', 'e', 'g'], messages: [] });
+  expect({ verified, messages }).toEqual({ verified: ['a', 'b', 'c', 'pass', 'h', 'd', 'e', 'g'], messages: [] });
 });
 
 test('checks the contract of a function that returns a constant', async () => {

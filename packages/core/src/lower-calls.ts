@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
-import { declared, primitive, scalarAnnotation } from './declared-sorts.js';
+import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sorts.js';
 import { errorChecks } from './error-budget.js';
 import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
 import {
@@ -260,7 +260,9 @@ function instantiation(
   const parameter = (sort: Param['sort']) =>
     isCollection(sort) ? undefined : isArray(sort) ? elementSort(sort) : sort;
   for (const type of node.typeArguments ?? [])
-    if (numericAnnotationName(scalarAnnotation(type), checker))
+    if (holdsAny(checker.getTypeFromTypeNode(type), checker))
+      fail(type, 'The type any cannot be a type argument, because TypeScript accepts every value for it');
+    else if (numericAnnotationName(scalarAnnotation(type), checker))
       fail(type, 'A numeric type cannot be a type argument. Annotate the result of the call instead');
     else declared('number', type, checker, policy);
   for (const [i, input] of inputs.entries()) {
