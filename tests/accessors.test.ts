@@ -138,6 +138,7 @@ test.each([
   ['this._reversedDepth = value', 'this._reversedDepth = this._reversedDepth', {}],
   ['this._reversedDepth = value', 'if (value) this._reversedDepth = value', { value: 'false' }],
   ['if (value === true) this.version++', 'this.version++', { value: 'false' }],
+  ['if (value === true) this.version++', 'if (this.version) this.version++', {}],
   ['if (value === true)', 'if (value === false)', {}],
   ['if (value === true)', 'if (value !== true)', {}],
   ['if (value === true)', 'if ((value || this._reversedDepth) && !value)', {}],
@@ -187,7 +188,6 @@ test.each([
     '@param {boolean|number} value\n   * @ensures this._reversedDepth',
   ],
   ['if (value === true) this.version++', 'if (value === 1) this.version++'],
-  ['if (value === true) this.version++', 'if (this.version) this.version++'],
   ['if (value === true) this.version++', 'if (value === true) this.reversedDepth = value'],
 ])('rejects mixed or unsupported boolean accessor %s replaced by %s', async (from, to) => {
   const changed = flags.replace(from, to);
@@ -597,6 +597,13 @@ test.each([
   expect(await check(material.replace(from, to))).toEqual({ verified: ['Material.set.alphaTest'], diagnostics: [] });
 });
 
+test('a setter takes a number as its guard', async () => {
+  const guarded = material.replace('(this._alphaTest > 0 !== value > 0)', '(value)');
+  expect((await failure(guarded))?.message).toBe('Postcondition failed');
+  const expected = guarded.replace('(old(this._alphaTest) > 0) !== (value > 0)', '!!value');
+  expect(await check(expected)).toEqual({ verified: ['Material.set.alphaTest'], diagnostics: [] });
+});
+
 test('a setter can write a field twice and use a compound update', async () => {
   const twice = material.replace('this._alphaTest = value;', 'this._alphaTest = 0; this._alphaTest = value;');
   expect((await check(twice)).diagnostics).toEqual([]);
@@ -604,7 +611,6 @@ test('a setter can write a field twice and use a compound update', async () => {
 });
 
 test.each([
-  ['a numeric guard', '(this._alphaTest > 0 !== value > 0)', '(value)'],
   ['a guard mixing sorts', '!== value > 0', '!== value'],
   ['an increment used as a value', 'this._alphaTest = value', 'this._alphaTest = this.version++'],
   ['a guard with a side effect', 'this._alphaTest > 0 !==', 'this.version++ > 0 !=='],

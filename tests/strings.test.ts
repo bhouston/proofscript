@@ -338,12 +338,6 @@ test('rejects for...of over a string', async () => {
   ]);
 });
 
-test('rejects logical operators on strings', async () => {
-  expect((await check(`export function f(s: string): string { return s || 'x'; }`)).messages).toEqual([
-    'Unsupported string operator ||',
-  ]);
-});
-
 test('strings work in float64 and mixed modes; inconclusive answers never verify', async () => {
   const pure = `export function f(s: string): boolean { requires(s.length > 0); ensures((r: boolean) => r === (s[0] === 'a')); return s.startsWith('a'); }`;
   for (const mode of ['float64', 'mixed'] as const) expect((await check(pure, mode)).verified).toEqual(['f']);

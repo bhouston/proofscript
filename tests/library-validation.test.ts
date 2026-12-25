@@ -101,7 +101,7 @@ test.each([
   ['x ? true : false', 'Expected boolean, got number'],
   ['x ** 2 > 0', 'Unsupported binary operator'],
   ['true + false', 'Invalid operands for +'],
-  ['x && x', 'Invalid operands for &&'],
+  ['x && x', 'Expected a boolean @requires expression'],
   ['x / 2 === 0', 'Unsupported division or remainder on numbers. Use bigint'],
 ])('rejects invalid scalar expressions in pack contracts: %s', (predicate, reason) => {
   expect(() =>

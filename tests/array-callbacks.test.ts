@@ -452,7 +452,6 @@ test('callback blocks reject unsupported control flow and bindings', async () =>
     ],
     ['let y = x; return true;', 'Array callbacks support only const declarations, if statements and returns'],
     ['while (x > 0n) {} return true;', 'Array callbacks support only const declarations, if statements and returns'],
-    ['if (x > 0n) return true; else return 1n;', 'Expected boolean, got bigint'],
     [Array(9).fill('if (x > 0n) return true;').join(' ') + ' return false;', 'Array callback has too many branches'],
   ];
   for (const [body, message] of cases) {

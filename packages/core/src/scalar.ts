@@ -96,6 +96,16 @@ export function common(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, me
   }
   fail(node, mismatch(a, b));
 }
+/** Whether a value is true where JavaScript only tests it. False are '', 0, -0, NaN, 0n, null, undefined and false. */
+export function truth({ sort, expr }: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
+  if (sort === 'boolean') return expr;
+  if (sort === 'object') fail(node, 'An object is unsupported as a condition. Compare it with null or undefined');
+  if (isGeneric(sortParts(sort).base)) fail(node, opaque('A condition', sort));
+  const { loc } = expr;
+  const zero = sort === 'string' ? '' : sort === 'bigint' ? 0n : sort === 'number' ? 0 : undefined;
+  if (zero === undefined) return { loc, kind: 'unary', op: '!!', operand: expr };
+  return { loc, kind: 'binary', op: '!==', left: expr, right: { loc, kind: 'literal', value: zero } };
+}
 // Keep scalar operators and sort checks identical in source and pack predicates.
 export function scalar(
   node: ts.Expression,
@@ -103,11 +113,9 @@ export function scalar(
   float64: boolean,
   mixed: boolean,
   expression: (node: ts.Expression) => Typed,
+  condition: (node: ts.Expression) => Expr,
   fail: (node: ts.Node, message: string) => never,
 ): Typed | undefined {
-  function expected(child: ts.Expression, sort: Sort) {
-    return convert(expression(child), sort, child, fail);
-  }
   if (ts.isParenthesizedExpression(node)) return expression(node.expression);
   if (ts.isBigIntLiteral(node)) {
     return {
@@ -136,6 +144,8 @@ export function scalar(
       node,
       `Unsupported ${ts.tokenToString(node.operator)} as a value, except at the start of a while condition. Update ${node.operand.getText()} in its own statement`,
     );
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
+    return { sort: 'boolean', expr: { loc, kind: 'unary', op: '!', operand: condition(node.operand) } };
   if (ts.isPrefixUnaryExpression(node)) {
     const { sort, expr: operand } = expression(node.operand);
     const op = ts.tokenToString(node.operator);
@@ -148,7 +158,7 @@ export function scalar(
     }
     // It converts to a number, and this is one.
     if (op === '+' && numeric(sort)) return { sort, expr: operand };
-    if (sort === 'string' || (sort === 'boolean' ? op !== '!' : op !== '-')) fail(node, 'Unsupported unary operation');
+    if (sort === 'string' || sort === 'boolean' || op !== '-') fail(node, 'Unsupported unary operation');
     return { sort, expr: { loc, kind: 'unary', op: op!, operand } };
   }
   if (ts.isBinaryExpression(node)) {
@@ -168,7 +178,7 @@ export function scalar(
     );
   }
   if (ts.isConditionalExpression(node)) {
-    const test = expected(node.condition, 'boolean');
+    const test = condition(node.condition);
     const a = expression(node.whenTrue),
       b = expression(node.whenFalse);
     const sort = common(a.sort, b.sort, node, fail);
@@ -263,6 +273,18 @@ export function binary(
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
 ): Typed {
+  if ((operator === '&&' || operator === '||') && (a.sort !== 'boolean' || b.sort !== 'boolean')) {
+    const { base, ...nil } = sortParts(a.sort);
+    if (a.sort === 'object' || b.sort === 'object') fail(node, references);
+    if (isGeneric(base)) fail(node, opaque(operator, a.sort));
+    const other = operator === '||';
+    // The left operand of || is never null or undefined if it is the result.
+    const kept = other ? base : a.sort;
+    const reason = `${operator} gives one of its operands, which are ${a.sort} and ${b.sort} here. Use it as a condition, or write test ? x : y with two values of one type`;
+    const sort = kept ? common(kept, b.sort, node, (at) => fail(at, reason)) : b.sort;
+    const left = convert(a, other ? nullable(sortParts(sort).base, nil) : sort, leftNode, fail);
+    return { sort, expr: { loc, kind: 'binary', op: operator, left, right: convert(b, sort, rightNode, fail) } };
+  }
   if (isNullable(a.sort) || isNullable(b.sort)) {
     if (!/^[!=]==?$/.test(operator))
       fail(node, `Expected values for ${operator}, got ${a.sort} and ${b.sort}. ${compareFirst}`);
@@ -309,11 +331,6 @@ export function binary(
     fail(node, 'Cannot compare a value whose type may name a number by identity');
   if (sort === 'string' && !['+', '===', '!==', '<', '<=', '>', '>='].includes(op))
     fail(node, `Unsupported string operator ${op}`);
-  if (op === '||' && (sort === 'float64' || sort === 'float32')) {
-    const left = convert(a, 'float64', leftNode, fail);
-    const right = convert(b, 'float64', rightNode, fail);
-    return { sort: 'float64', expr: { loc, kind: 'binary', op, left, right } };
-  }
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
     fail(node, `Invalid operands for ${op}`);
   }
