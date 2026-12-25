@@ -21,6 +21,12 @@ function comment(lines: string[]) {
   return ['/**', ...lines.map((line) => (line ? ' * ' + line : ' *')), ' */\n'].join('\n');
 }
 
+function variables(root: ts.Node): ts.VariableDeclaration[] {
+  const inner: ts.VariableDeclaration[] = [];
+  ts.forEachChild(root, (child) => void inner.push(...variables(child)));
+  return ts.isVariableDeclaration(root) ? [root, ...inner] : inner;
+}
+
 // The lines of a JSDoc comment, with a new text for some of its tags.
 function docLines(doc: ts.JSDoc, tags: Map<ts.JSDocTag, { end: number; text: string }>) {
   const { text } = doc.getSourceFile();
@@ -110,6 +116,7 @@ function document(
   contracts: ContractSource,
   docs: ReturnType<typeof contractDocs>,
   declarations: boolean,
+  locals: ts.VariableDeclaration[],
 ) {
   const printed = ts.createSourceFile('module.ts', text, ts.ScriptTarget.ES2022, true);
   const originals = documented(source);
@@ -120,6 +127,15 @@ function document(
     if (ts.isFunctionDeclaration(node)) {
       const safeInteger = contracts.policy(node).defaultSort === 'number';
       add(target, functionDoc(node, docs, declarations, safeInteger));
+      // JavaScript infers a type from the first value of a local, which can leave out null or undefined.
+      const own = locals.filter((d) => node.pos <= d.pos && d.end <= node.end);
+      variables(target).forEach((copy, k) => {
+        const type = own[k]!.type && docs.typeText(own[k]!.type, safeInteger);
+        const { parent } = copy;
+        const alone = ts.isVariableDeclarationList(parent) && parent.declarations.length === 1;
+        if (type && /\b(?:null|undefined|void)\b/.test(type))
+          add(alone ? parent : copy, `/** @type {${type}} */${alone ? '\n' : ' '}`);
+      });
       return;
     }
     add(target, comment(comments(node).flatMap((doc) => docLines(doc, new Map()))));
@@ -202,6 +218,8 @@ export function emit(
     imports.add(node);
   }
 
+  // The variables of the output, in its order.
+  const kept: ts.VariableDeclaration[] = [];
   const erase: ts.TransformerFactory<ts.SourceFile> = (context) => {
     const visit: ts.Visitor = (node) => {
       if (
@@ -222,6 +240,7 @@ export function emit(
           return ts.isBlock(node.parent) ? undefined : context.factory.createBlock([]);
         }
       }
+      if (ts.isVariableDeclaration(node)) kept.push(node);
       return ts.visitEachChild(node, visit, context);
     };
     return (file) => ts.visitEachChild(file, visit, context);
@@ -247,7 +266,8 @@ export function emit(
     reportDiagnostics: true,
   };
   const docs = contracts && contractDocs(source, checker, contracts);
-  const commented = (declarations: boolean) => (docs ? document(text, source, contracts, docs, declarations) : text);
+  const commented = (declarations: boolean) =>
+    docs ? document(text, source, contracts, docs, declarations, kept) : text;
   const js = ts.transpileModule(commented(false), options);
   const dts = ts.transpileDeclaration(commented(true), options);
   for (const output of [js, dts]) {

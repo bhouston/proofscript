@@ -345,10 +345,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
       const found = sortParts(elementSort(receiverSort));
       if (method === 'find')
-        return narrowed(lowering, node, {
-          sort: nullable(elementSort(receiverSort), { ...found, undefined: true }),
-          expr,
-        });
+        return narrowed(lowering, node, { sort: nullable(found.base, { ...found, undefined: true }), expr });
       return { sort: method === 'findIndex' ? 'number' : 'boolean', expr };
     }
     return (

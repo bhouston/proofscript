@@ -97,7 +97,7 @@ export function collectionRead(
   if (method === 'has') return { sort: 'boolean', expr: { kind: 'has', loc, name, key: k } };
   if (fallback === undefined && lowering.nullable)
     return {
-      sort: nullable(value!, { null: sortParts(value!).null, undefined: true }),
+      sort: nullable(sortParts(value!).base, { null: sortParts(value!).null, undefined: true }),
       expr: { kind: 'get', loc, name, key: k, optional: true },
     };
   if (fallback === undefined)

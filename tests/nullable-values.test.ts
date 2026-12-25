@@ -25,6 +25,7 @@ async function verifies(text: string, options?: Options, extension?: string) {
   const names = [...text.matchAll(/export function (\w+)/g)].map((m) => m[1]);
   expect(await check(text, options, extension)).toEqual({ verified: names, messages: [] });
 }
+const first = 'Compare it with null or undefined first';
 const load = (javascript: string) =>
   import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
 
@@ -440,7 +441,73 @@ export function changes(p: { b?: int }): int { p.b = undefined; return 0; }`,
   expect(wrongNull({})).toBe(3);
 });
 
-const first = 'Compare it with null or undefined first';
+test('get and find give elements of new arrays without a declared type', async () => {
+  const { verified, messages } = await check(
+    `
+/** @ensures result.length === 1 && result[0] === (m.has('a') ? m.get('a') : undefined) */
+export function got(m: ReadonlyMap<string, int | null>): Values { const ys = [m.get('a')]; return ys; }
+/** @ensures result.length === xs.length && result.every((y) => y === (m.has('a') ? m.get('a') : undefined)) */
+export function mapped(xs: readonly int[], m: ReadonlyMap<string, int | null>): Values { const ys = xs.map((x) => m.get('a')); return ys; }
+/** @ensures result.length === 3 && result[1] === null && result[2] === 4 */
+export function changed(xs: Values): Values { const ys = [xs.find((x) => x !== 4)]; ys.push(null, 4); return ys; }
+/** @ensures result[0] !== undefined */
+export function wrongGet(m: ReadonlyMap<string, int | null>): Values { const ys = [m.get('a')]; return ys; }
+/** @ensures result[0] !== undefined */
+export function wrongFind(xs: Values): Values { const ys = [xs.find((x) => x === null)]; return ys; }
+export function text(m: ReadonlyMap<string, int | null>): string { return 'x' + m.get('a'); }`.replaceAll(
+      'Values',
+      'readonly (int | null | undefined)[]',
+    ),
+  );
+  expect(verified).toEqual(['got', 'mapped', 'changed']);
+  expect(messages).toEqual([
+    `Expected values for +, got string and number|null|undefined. ${first}`,
+    'Postcondition failed',
+    'Postcondition failed',
+  ]);
+});
+
+test('an array of a type parameter holds null and undefined as values of the parameter', async () => {
+  const { verified, messages } = await check(`
+export function one<T>(x: T): readonly T[] { return [x]; }
+/** @ensures result */
+export function includes<U>(y: U | undefined): boolean { const ys = one(y); return ys.includes(y) || ys.length !== 1; }
+/** @ensures !result */
+export function wrong<U>(y: U | undefined): boolean { const ys = one(y); return ys.includes(undefined); }
+export function nullables(x: int | null): int { const ys = one(x); return ys.length; }
+export function beside<T>(xs: readonly T[], x: T): int { const ys = xs.map((y) => (y === x ? null : y)); return ys.length; }`);
+  expect(verified).toEqual(['one', 'includes']);
+  expect(messages).toEqual([
+    'Arrays of a type parameter are unsupported in a call where the type can be null or undefined',
+    'An array cannot combine a type parameter with null or undefined',
+    'Postcondition failed',
+  ]);
+});
+
+test('built JavaScript keeps the types of locals that can hold null or undefined', async () => {
+  const source = `export function built(x: int): readonly (int | null | undefined)[]
+  ensures result.length === 3 && result[0] === x && result[1] === undefined && result[2] === null;
+{ const r: (int | null | undefined)[] = [x, undefined]; r.push(null); return r; }
+export function several(x: int): int
+  ensures result === x;
+{
+  const a: (int | null)[] = [x], b: (int | void)[] = [];
+  a.push(null);
+  b.push(undefined);
+  let last: int | null = null;
+  for (let i = 0, y: int | null = x; i < 1; i++) y = null;
+  last = x;
+  return last;
+}`;
+  const { outputs, diagnostics } = await compile([fixture(source, '.rts')], {});
+  expect(diagnostics).toEqual([]);
+  const { javascript: code } = outputs[0]!;
+  await verifies(code, {}, '.js');
+  expect((await load(code)).built(1)).toEqual([1, undefined, null]);
+  const wrong = code.replace('r.push(null)', 'r.push(undefined)');
+  expect(await check(wrong, {}, '.js')).toEqual({ verified: ['several'], messages: ['Postcondition failed'] });
+});
+
 test.each([
   ['x: readonly (number | null)[] | null', 'return 0;', 'string beside null, found an array'],
   ['x: { readonly a: number } | null', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
