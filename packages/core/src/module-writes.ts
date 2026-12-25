@@ -510,7 +510,8 @@ function reachesPrototype(node: ts.Node, arrayMethod: (name: string) => boolean)
     arrayMethod(parent.expression.name.text);
   return !callback && valueUse(node);
 }
-const compared = ({ parent }: ts.Node) => ts.isBinaryExpression(parent) && comparisons.has(parent.operatorToken.kind);
+const compared = ({ parent }: ts.Node) =>
+  ts.isCaseClause(parent) || (ts.isBinaryExpression(parent) && comparisons.has(parent.operatorToken.kind));
 
 // Whether an identifier is used as a value: not called, not the object of a member access, and not only a name.
 function valueUse(node: ts.Identifier) {
@@ -525,6 +526,37 @@ function valueUse(node: ts.Identifier) {
     (ts.isImportSpecifier(parent) && parent.propertyName === node) ||
     ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) ||
     ((ts.isPropertyAssignment(parent) || ts.isClassElement(parent) || ts.isTypeElement(parent)) && parent.name === node)
+  );
+}
+
+// Whether code may call `Function`, which runs text, or a function of `Object`, because it takes a constructor from a
+// value. Writes through one are found by `reachesPrototype`.
+// ponytail: `new x.constructor(text)` can create a function too. Only literal text is found, since copies such as
+// `new list.constructor(list)` are common.
+function unknownConstructor(node: ts.Node) {
+  if (ts.isBindingElement(node))
+    return node.propertyName ? memberKey(node.propertyName) === 'constructor' : node.name.getText() === 'constructor';
+  const key = ts.isPropertyAccessExpression(node)
+    ? node.name.text
+    : ts.isElementAccessExpression(node) && literalKey(node.argumentExpression);
+  if (key !== 'constructor' || ownInstance((node as ts.PropertyAccessExpression).expression)) return false;
+  const outer = (inner: ts.Node): ts.Node =>
+    ts.isParenthesizedExpression(inner.parent) ||
+    ts.isAsExpression(inner.parent) ||
+    ts.isNonNullExpression(inner.parent)
+      ? outer(inner.parent)
+      : inner;
+  const use = outer(node);
+  const { parent } = use;
+  if (compared(use) || ts.isSwitchStatement(parent)) return false;
+  if (ts.isBinaryExpression(parent) && parent.left === use)
+    return parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken;
+  if (ts.isPropertyAccessExpression(parent)) return !['name', 'prototype'].includes(parent.name.text);
+  if (!ts.isNewExpression(parent) || parent.expression !== use) return true;
+  const created = outer(parent);
+  return (
+    (ts.isCallExpression(created.parent) && created.parent.expression === created) ||
+    !!parent.arguments?.some((value) => ts.isStringLiteralLike(value) || ts.isTemplateExpression(value))
   );
 }
 
@@ -649,6 +681,8 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     prototypes ||= reachesPrototype(node, arrayMethod);
     if (ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node)) fail(node, shadowed(node.text));
     if (ts.isIdentifier(node) && runsText(node)) fail(node, `${node.text} may replace any declaration of the module`);
+    if (unknownConstructor(node))
+      fail(node, 'A constructor that is taken from a value may be Function or Object. Name the constructor');
     if ((ts.isIdentifier(node) && indirect(node)) || (ts.isStringLiteralLike(node) && namedMember(node)))
       fail(node, `Using ${node.text} indirectly is unsupported. Call its members directly`);
     if (

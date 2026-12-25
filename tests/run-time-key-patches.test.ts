@@ -56,7 +56,8 @@ test.each([
 ])('rejects an array method in a file with %s', async (patch) => {
   const { verified, messages } = await check(key + patch, 'return xs.slice();');
   expect(verified).toEqual([]);
-  expect(messages).toContain('The method slice may be replaced in this file');
+  // A constructor of a value that is given a name is an error of its own.
+  expect(messages).toMatch(/The method slice may be replaced in this file|A constructor that is taken from a value/);
 });
 
 test.each([

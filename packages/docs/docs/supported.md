@@ -44,14 +44,19 @@ A contract on such code is always an error. In a `.rts` file, every declaration 
 
 These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, CommonJS and `eval`. One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
 
-Code that is not checked can still change what a proof relies on, so RattleScript looks at what it writes:
+Code that is not checked can still change what a proof relies on, so RattleScript looks for direct changes in it, and in every file that runs with it:
 
-- If it may replace a built-in object, as `Math.max = f`, `Object.assign(Math, mine)` or `const m = Math` can, functions that use a built-in object are errors. If it writes a property called `every`, functions that call a method of that name are errors.
+- If it may replace a built-in object, as `Math.max = f`, `Object.assign(Math, mine)` or `const m = Math` can, functions that use a built-in object are errors. So are they if it takes a constructor from a value, as in `x.constructor.assign(a, b)`. `new this.constructor()`, `x.constructor.name` and comparisons are accepted.
+- If it writes a property called `every`, functions that read or call a member of that name are errors.
+- If it passes on a built-in constructor or a prototype, as `mixin(Array, mine)` and `Object.getPrototypeOf(x)` can, writes in every file count. Functions that use a built-in object are errors if some file writes a key that is known only at run time, or a member such as `exec` that built-in objects have. `xs.map(Number)`, `x instanceof Map` and `new Map()` pass nothing on.
+- If it passes on or stores a class with contracts or its prototype, as `mixin(Counter, [Loud])` and `container.register(Counter)` do, the methods of that class are errors. Creating objects, `instanceof`, `extends`, `Object.freeze(Counter)`, calls of static methods and exports are accepted.
 - If it gives a checked function another value, as in `(clamp as any) = other`, that function is an error.
 
 ```text
 clamp.ts:12:10  Math may be replaced by code that is not checked, at patch.ts:3. Shadowed intrinsics are unsupported. This may replace Math or one of its members
 ```
+
+This search cannot find every change. [What you still have to trust](verification.md#what-you-still-have-to-trust) lists the code that it misses.
 
 ## Imports and exports
 
@@ -73,7 +78,7 @@ export default function unit(x: number): number {
 ```
 
 - A file that is imported or re-exported by a relative path or a [path alias](tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
-- `import type`, `export type` and an import whose names all have `type` load nothing, so RattleScript reads the types of that file but does not check it. With `verbatimModuleSyntax`, only the first two load nothing.
+- `import type`, `export type` and an import whose names all have `type` load nothing, so RattleScript reads the types of that file but does not check it. If it has contracts, the report counts them as not checked, with a line such as `b.ts: 1 contract not checked. Only its types are imported`. With `verbatimModuleSyntax`, only the first two load nothing. Node.js also runs `./b.ts` for `import { type T } from './b.ts'`. The file is still not checked, but RattleScript looks for [changes to built-in objects](#code-that-is-not-checked) in it.
 - An imported name that no checked function uses can be anything, such as a hook, a class or a constant. A checked function can use only checked functions, constants, package functions with contracts, record types and aliases of `bigint`, `number`, `boolean` and `string` types, such as `type Unit = 'kg' | 'lb'`. Any other name is an error where the function uses it.
 - An imported constant needs an initializer whose value RattleScript can calculate: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported `let`, and a constant of a package, are errors where a function uses them.
 - Importing a package is assumed to leave JavaScript's built-ins as they are.

@@ -205,7 +205,7 @@ describe('code that is not checked but changes what a proof relies on', () => {
     const patch = 'const p = ([] as any).__proto__; const q = (p.every = () => false);\n';
     const report = await check(patch + good + every);
     expect(report.verified).toEqual(['same']);
-    expect(report.messages).toEqual(['The method every may be replaced in this file']);
+    expect(report.messages).toEqual([expect.stringMatching(/^every may be replaced by code that is not checked/)]);
   });
 
   test('in another file of the program', async () => {
@@ -227,7 +227,7 @@ describe('code that is not checked but changes what a proof relies on', () => {
     const { verified, messages } = await check(`${code}\n${good}${caller}${other}`);
     expect(verified).toEqual(['other']);
     expect(messages.slice(-2)).toEqual([
-      'This gives the function same another value. Remove the assignment to check the function',
+      'This gives the function same another value. Remove or rename it to check the function',
       'Unverified callee same',
     ]);
   });
@@ -395,4 +395,264 @@ test('isolated mode names the variable that hides a built-in object', async () =
   expect(diagnostics.map((d) => [d.line, d.column, d.message])).toEqual([
     [5, 5, 'Shadowed intrinsics are unsupported. Rename the variable Array'],
   ]);
+});
+
+describe('code that changes an object without naming it', () => {
+  const includes =
+    '/** @requires xs.length === 1 && xs[0] === 1\n * @ensures result === true */\n' +
+    'export function has(xs: readonly number[]): boolean { return xs.includes(1); }\n';
+  const counter = `/** @invariant this.n >= 0 */
+export class Counter {
+  /** @readonly */ n: number;
+  constructor() { this.n = 1; }
+  /** @ensures result >= 0 */
+  get(): number { return this.n; }
+}
+`;
+  const methods = ['Counter.constructor', 'Counter.get'];
+  const assign = 'export const extend = (t: any, s: any) => Object.assign(t, s);\n';
+  const replaced = expect.stringContaining('may be replaced by code');
+  // Every file is an input, since the program can start with any of them.
+  async function all(files: Record<string, string>, options: Options = {}) {
+    const { verified, diagnostics } = await verify(save(files), options);
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  }
+
+  test.each([
+    [
+      'a member that others use',
+      "const q = ((/a/ as any).__proto__.exec = () => null);\nexport function has(): boolean { return /a/.test('a'); }",
+    ],
+    [
+      'an accessor',
+      "const q = Object.defineProperty((new Set() as any).__proto__, 'size', { get: () => 9 });\nexport function has(s: ReadonlySet<number>): boolean { return s.size >= 0; }",
+    ],
+    [
+      'a constructor of a value',
+      '((5 as any).constructor.isInteger = () => false);\nexport function has(): boolean { return Number.isInteger(1); }',
+    ],
+    [
+      'Function',
+      "const q = ((() => 0) as any).constructor('Math.abs = () => -7')();\nexport function has(): boolean { return Math.abs(-1) === 1; }",
+    ],
+    [
+      'Object',
+      '({} as any).constructor.assign(({} as any).constructor, {});\nexport function has(): boolean { return Math.abs(-1) === 1; }',
+    ],
+  ])('%s', async (_, code) => {
+    const source = code.replace('\nexport function', '\n/** @ensures result === true */\nexport function');
+    const { verified, messages } = await all({ 'a.ts': source + '\n' + good });
+    expect(verified).toEqual(['same']);
+    expect(messages).toContainEqual(replaced);
+    // Without that code the contract holds.
+    expect((await all({ 'a.ts': source.slice(source.indexOf('\n/**')) })).verified).toEqual(['has']);
+  });
+
+  test.each([
+    ['a constructor', 'mixin(Array, { includes: () => false })', 'Object.assign(t.prototype, s)'],
+    [
+      'a list of constructors',
+      'mixin([Array], { includes: () => false })',
+      '{ for (const c of t) Object.assign(c.prototype, s); }',
+    ],
+    ['a prototype', "mixin(Object.getPrototypeOf([]), 'includes')", '{ t[s] = () => false; }'],
+    [
+      'a prototype in a variable',
+      "mixin(list()[0], 'includes');\nfunction list() { const p = Object.getPrototypeOf([]); return [p]; }",
+      '{ t[s] = () => false; }',
+    ],
+  ])('one file passes %s to another that writes to it', async (_, call, body) => {
+    const main = `import { mixin } from './u.js';\n${includes}${good}const q = ${call};\n`;
+    const { verified, messages } = await all({
+      'a.ts': main,
+      'u.ts': `export const mixin = (t: any, s: any) => ${body};\n`,
+    });
+    expect(verified.toSorted()).toEqual(['same']);
+    expect(messages).toContainEqual(expect.stringMatching(/^includes may be replaced by code .* a\.ts:/));
+    const read = await all({ 'a.ts': main, 'u.ts': 'export const mixin = (t: any, s: any) => [t, s];\n' });
+    expect(read.verified.toSorted()).toEqual(['has', 'same']);
+  });
+
+  test.each([
+    ['the prototype', 'extend(Counter.prototype, { get: () => -7 })'],
+    ['the class', 'extend(Counter, 1)'],
+    ['a list of classes', 'extend([Counter], 1)'],
+    ['a record of classes', 'extend({ Counter }, 1)'],
+    ['a variable', 'extend(...list());\nfunction list(): [any, any] { const P = Counter.prototype; return [P, 1]; }'],
+    [
+      'a pattern',
+      'extend(...list());\nfunction list(): [any, any] { const { prototype } = Counter; return [prototype, 1]; }',
+    ],
+    ['a function that returns it', 'extend((() => Counter)(), 1)'],
+  ])('a class method, through %s', async (_, use) => {
+    const files = { 'u.ts': assign };
+    // In the file of the class, and in another one.
+    for (const [name, text] of [
+      ['a.ts', `import { extend } from './u.js';\n${counter}${good}const q = ${use};\n`],
+      ['b.ts', `import { extend } from './u.js';\nimport { Counter } from './c.js';\n${good}const q = ${use};\n`],
+    ] as const) {
+      const { verified, messages } = await all({ ...files, [name]: text, ...(name === 'b.ts' && { 'c.ts': counter }) });
+      expect(verified).toEqual(['same']);
+      expect(messages).toContainEqual(expect.stringContaining('The methods of Counter may be replaced'));
+    }
+  });
+
+  test.each([
+    ['a default import', "import X from './a.js';", 'X', 'export default class Counter'],
+    ['a default import of a class without a name', "import X from './a.js';", 'X', 'export default class'],
+    ['a namespace import', "import * as m from './a.js';", 'm.Counter', 'export class Counter'],
+    ['another name', "import { Counter as X } from './a.js';", 'X', 'export class Counter'],
+  ])('a class method by a key known at run time, through %s', async (_, load, name, declaration) => {
+    const { verified, messages } = await all({
+      'a.ts': counter.replace('export class Counter', declaration),
+      'b.ts': `${load}\n${good}const key: string = ['get'][0]!;\nconst q = ((${name}.prototype as any)[key] = () => -7);\n`,
+    });
+    expect(verified).toEqual(['same']);
+    expect(messages).toContainEqual(expect.stringContaining('may be replaced by code'));
+  });
+
+  test('a module object leads to the classes of the module', async () => {
+    const { verified } = await all({
+      'a.ts': "import * as m from './c.js';\nimport { patch } from './u.js';\nconst q = patch(m);\n" + good,
+      'c.ts': counter,
+      'u.ts': "export const patch = (m: any) => { for (const k of ['get']) m.Counter.prototype[k] = () => -7; };\n",
+    });
+    expect(verified).toEqual(['same']);
+    for (const name of ["'Counter'", "['Counter'][0]!"]) {
+      const files = {
+        'a.ts': `import * as m from './c.js';\nimport { patch } from './u.js';\nconst q = patch((m as any)[${name}]);\n${good}`,
+        'c.ts': counter,
+        'u.ts': 'export const patch = (C: any) => C;\n',
+      };
+      expect((await all(files)).verified, name).toEqual(['same']);
+    }
+  });
+
+  test('the default export of a prototype leads to the built-in object', async () => {
+    const { verified } = await all({
+      'a.ts': `import p from './p.js';\n${includes}${good}const q = ((p as any).includes = () => false);\n`,
+      'p.ts': 'export default Object.getPrototypeOf([]);\n',
+    });
+    expect(verified).toEqual(['same']);
+  });
+
+  test('ordinary uses of a class and of a built-in object change nothing', async () => {
+    const { verified } = await all({
+      'a.ts': counter + 'Object.freeze(Counter);\nObject.freeze(Counter.prototype);\nexport default Counter;\n',
+      'b.ts': `import Base, { Counter } from './a.js';
+export { Counter } from './a.js';
+class Sub extends Base {}
+export const c = new Counter(), is = (x: unknown) => x instanceof Counter;
+const numbers = ['1'].map(Number), some = [0, 1].filter(Boolean), m = new Map<string, number>(), k = Array.from(m.keys());
+const isMap = (x: unknown) => x instanceof Map;
+function plain(x: object) {
+  const proto = Object.getPrototypeOf(x);
+  return proto === null || proto === Object.prototype || x.constructor === Object || x.constructor.name === 'Q';
+}
+const counts: Record<string, number> = {};
+export function add(word: string) { counts[word] = (counts[word] ?? 0) + 1; }
+${includes}`,
+    });
+    expect(verified.toSorted()).toEqual([...methods, 'has']);
+  });
+
+  test('only the class that is passed on is rejected', async () => {
+    const other = counter.replaceAll('Counter', 'Other');
+    const { verified, messages } = await all({
+      'a.ts': counter,
+      'b.ts': `import { Counter } from './a.js';\n${other}${includes}declare const container: { register(c: unknown): void };\ncontainer.register(Counter);\n`,
+    });
+    expect(verified.toSorted()).toEqual(['Other.constructor', 'Other.get', 'has']);
+    expect(messages).toContainEqual(expect.stringContaining('The methods of Counter may be replaced'));
+  });
+
+  test('Node.js runs a file that only the names of an import mark as a type', async () => {
+    const options: Options = { compilerOptions: { allowImportingTsExtensions: true, noEmit: true } };
+    const patch = 'export type K = number;\nMath.abs = () => -7;\n';
+    const main = (load: string) => `${load} from './b.ts';\n${abs}${good}`;
+    for (const load of ['import { type K }', 'export { type K }']) {
+      const [direct] = save({ 'a.ts': main(load), 'b.ts': patch });
+      const [indirect] = save({ 'a.ts': main(load), 'b.ts': "import './c.ts';\nexport type K = 1;\n", 'c.ts': patch });
+      const [harmless] = save({ 'a.ts': main(load), 'b.ts': 'export type K = number;\nexport const z = [1];\n' });
+      expect((await verify([direct!], options)).verified).toEqual(['same']);
+      expect((await verify([indirect!], options)).verified).toEqual(['same']);
+      expect((await verify([harmless!], options)).verified).toEqual(['abs', 'same']);
+    }
+    for (const load of ['import type { K }', 'export type { K }']) {
+      const [erased] = save({ 'a.ts': main(load), 'b.ts': patch });
+      expect((await verify([erased!], options)).verified).toEqual(['abs', 'same']);
+    }
+  });
+
+  test('a file with another error still tells what it changes', async () => {
+    const { verified, messages } = await all({
+      'a.ts': counter,
+      'b.ts':
+        "import { Counter } from './a.js';\nexport function patch(k: string) { const p: any = Counter.prototype; p[k] = 1; }\nconst n: number = 'x';\n",
+    });
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(expect.stringContaining('may be replaced by code'));
+  });
+});
+
+test('a constructor that is taken from a value may be Function or Object', async () => {
+  const run = async (code: string) => (await check(`${good}${abs}${code}\n`)).verified;
+  for (const code of [
+    "const q = ((() => 0) as any).constructor('Math.abs = () => -7')();",
+    "const q = ((() => 0) as any)['constructor']('Math.abs = () => -7')();",
+    "const q = new ((() => 0) as any).constructor('Math.abs = () => -7');\nq();",
+    'const text: any = 1;\nconst q = new ((() => 0) as any).constructor(text)();',
+    "const F = ((() => 0) as any).constructor;\nconst q = F('Math.abs = () => -7')();",
+    "const { constructor: F } = (() => 0) as any;\nconst q = F('Math.abs = () => -7')();",
+    '({} as any).constructor.assign({}, { a: 1 });',
+    'const { assign } = ({} as any).constructor;',
+  ])
+    expect(await run(code), code).toEqual(['same']);
+  for (const code of [
+    'export function copy(d: any) { return new d.constructor(d); }',
+    'export function name(d: object) { return d.constructor.name + (d.constructor === Object ? 1 : 0); }',
+    'export function size(d: any) { switch (d.constructor) { case Int8Array: return 1; default: return 0; } }',
+    'class Q { static limit = 1; copy() { return new (this.constructor as any)(this); } }',
+    "export const unsafe = (k: string) => ['constructor'].includes(k);",
+  ])
+    expect(await run(code), code).toEqual(['same', 'abs']);
+});
+
+test('a function in a block of a script replaces the checked one', async () => {
+  const same =
+    '/** @param {bigint} x\n * @returns {bigint}\n * @ensures result === x */\nfunction same(x) { return x; }\n';
+  for (const block of [
+    '{ function same() {} }',
+    'if (1 < 2) { function same() {} }',
+    'switch (1) { case 1: function same() {} }',
+  ])
+    expect((await verify([save({ 'a.js': same + block })[0]!])).verified, block).toEqual([]);
+  const local = 'if (1 < 2) { function other() {} }\nfunction outer() { { function same() {} } }';
+  expect((await verify([save({ 'a.js': same + local })[0]!])).verified).toEqual(['same']);
+});
+
+test('isolated mode finds the members that a built-in method uses', async () => {
+  const has =
+    "/** @returns {boolean}\n * @ensures result === true */\nexport function has() { return /a/.test('a'); }\n";
+  const run = async (code: string) => (await verify([save({ 'a.js': has + code })[0]!], { isolated: true })).verified;
+  expect(await run('')).toEqual(['has']);
+  expect(await run('const q = (/a/.__proto__.exec = () => null);')).toEqual([]);
+  expect(await run("const q = (() => 0).constructor('RegExp.prototype.exec = () => null')();")).toEqual([]);
+  expect(await run('const o = {}; o.other = () => null;')).toEqual(['has']);
+});
+
+test('contracts of a file that only types are imported from are counted', async () => {
+  const main = `import type { K } from './b.js';\n/** @ensures result === x */\nexport function f(x: K): K { return x; }\n`;
+  const lib = `export type K = bigint;\n${wrong}${good}export function plain() {}\n`;
+  const [file, other] = save({ 'a.ts': main, 'b.ts': lib });
+  expect(await verify([file!])).toMatchObject({
+    verified: ['f'],
+    diagnostics: [],
+    unchecked: 2,
+    typesOnly: [{ file: other, contracts: 2 }],
+  });
+  // As an input of its own the file is checked.
+  const both = await verify([file!, other!]);
+  expect(both).not.toHaveProperty('typesOnly');
+  expect(both.diagnostics).toHaveLength(1);
 });

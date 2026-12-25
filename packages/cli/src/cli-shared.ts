@@ -185,6 +185,10 @@ export function printReport(
       if (d.hint) console.error('  ' + d.hint);
       if (github) console.log(annotation(d));
     }
+    for (const { file, contracts } of report.typesOnly ?? [])
+      console.log(
+        `${relative(process.cwd(), file)}: ${count(contracts, 'contract')} not checked. Only its types are imported`,
+      );
     console.log(
       `${report.verified.length} verified, ${report.diagnostics.length} diagnostics` +
         (report.unchecked ? `, ${report.unchecked} not checked` : ''),

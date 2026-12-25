@@ -17,6 +17,15 @@ import { genericStep } from './callback-context.js';
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, hasContractTag, inert } from './methods.js';
 import { moduleWrites, usesEval } from './module-writes.js';
+import {
+  assignments,
+  builtinUse,
+  changesBuiltins,
+  inheritedDefault,
+  mayReplace,
+  reached,
+  refersTo,
+} from './patches.js';
 import { common, opaque, parameterName as typeParameterName, scalar, numeric, type Typed } from './scalar.js';
 import type { Scope } from './loop-inference.js';
 import {
@@ -98,7 +107,8 @@ import { literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
 
-const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
+/** Whether code has a clause of a contract. */
+export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
   (ts.isCallExpression(node) && !!marker(checker, node)) ||
   !!ts.forEachChild(node, (child) => contracted(child, checker));
 
@@ -135,76 +145,6 @@ function createsFunction(value: ts.Expression | undefined): boolean {
   if (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value))
     return createsFunction(value.expression);
   return ts.isArrowFunction(value) || ts.isFunctionExpression(value) || ts.isClassExpression(value);
-}
-
-/**
- * The first use of a built-in object or method, of the iterator of an array or of a default, all of which other code can
- * replace.
- * The value of a constant can depend on one too. Operators, the length of an array or string and its elements are fixed.
- */
-function builtinUse(node: ts.Node, checker: ts.TypeChecker, constants: Constants): ts.Node | undefined {
-  if (ts.isTypeNode(node)) return;
-  if (ts.isSpreadElement(node) || ts.isForOfStatement(node) || ts.isArrayBindingPattern(node)) return node;
-  // An object without the field has the one of Object.prototype.
-  if (ts.isBindingElement(node) && node.initializer) return node;
-  if (ts.isIdentifier(node) && !['length', 'undefined', 'NaN', 'Infinity'].includes(node.text)) {
-    if (checker.getSymbolAtLocation(node)?.declarations?.some((d) => d.getSourceFile().isDeclarationFile)) return node;
-    const value = resolveSymbol(node, checker)?.valueDeclaration;
-    if (value && value !== node.parent && ts.isVariableDeclaration(value) && constants.has(value) && value.initializer)
-      return builtinUse(value.initializer, checker, constants) && node;
-  }
-  return ts.forEachChild(node, (child) => builtinUse(child, checker, constants));
-}
-
-/** A field with a default that an object without it may inherit instead. */
-function inheritedDefault(node: ts.Node, inherited: ReadonlySet<string>): ts.Node | undefined {
-  if (ts.isBindingElement(node) && node.initializer) {
-    const field = node.propertyName ?? node.name;
-    if (inherited.has(field.getText()) || inherited.has('*')) return field;
-  }
-  return inherited.size ? ts.forEachChild(node, (child) => inheritedDefault(child, inherited)) : undefined;
-}
-
-function mayReplace({ node, message }: Unsupported) {
-  const { file, line } = location(node);
-  return `may be replaced by code that is not checked, at ${basename(file)}:${line}. ${message}`;
-}
-
-/** Calls `found` for each name that code gives a value. TypeScript allows `(f as any) = g` for a function. */
-function assignments(node: ts.Node, found: (name: ts.Identifier) => void): void {
-  if (ts.isIdentifier(node)) {
-    let target: ts.Node = node;
-    let { parent } = target;
-    while (
-      ts.isParenthesizedExpression(parent) ||
-      ts.isAssertionExpression(parent) ||
-      ts.isNonNullExpression(parent) ||
-      ts.isSatisfiesExpression(parent) ||
-      // The parts of a pattern.
-      ts.isArrayLiteralExpression(parent) ||
-      ts.isObjectLiteralExpression(parent) ||
-      ts.isPropertyAssignment(parent) ||
-      ts.isShorthandPropertyAssignment(parent) ||
-      ts.isSpreadElement(parent) ||
-      ts.isSpreadAssignment(parent)
-    ) {
-      target = parent;
-      ({ parent } = target);
-    }
-    const { FirstAssignment, LastAssignment, PlusPlusToken, MinusMinusToken } = ts.SyntaxKind;
-    if (
-      ts.isBinaryExpression(parent)
-        ? parent.left === target &&
-          parent.operatorToken.kind >= FirstAssignment &&
-          parent.operatorToken.kind <= LastAssignment
-        : ts.isForInStatement(parent) || ts.isForOfStatement(parent)
-          ? parent.initializer === target
-          : (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
-            [PlusPlusToken, MinusMinusToken].includes(parent.operator)
-    )
-      found(node);
-  }
-  ts.forEachChild(node, (child) => assignments(child, found));
 }
 
 function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeChecker, generic: boolean) {
@@ -888,6 +828,8 @@ export function lower(
   untrusted: Untrusted = new Map(),
   // Only list what is wrong outside the functions, because the sources have other errors.
   statementsOnly = false,
+  // Files outside the check that run when it does, because an import that only names types loads them.
+  loaded: readonly ts.SourceFile[] = [],
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -1410,52 +1352,80 @@ export function lower(
   for (const [declaration, name] of names)
     if (unsupported.has(name) && sources.includes(declaration.getSourceFile())) unread.add(declaration.getSourceFile());
   for (const node of components) unread.add(node.getSourceFile());
+  const checkedClasses = sources.flatMap((file) => file.statements.filter(contractClass));
+  const contractClasses = new Set<ts.Node>(checkedClasses);
   const replaced = new Set<string>();
   let unknown: Unsupported | undefined;
   const assigned = new Map<string, ts.Node>();
-  // Fields that Object.prototype may have.
-  const inherited = new Set<string>();
   const written = new Map<ts.SourceFile, Unsupported | ReadonlySet<string>>();
-  for (const file of projected ? [] : unread)
+  // Classes that the code passes on, and the first built-in object or prototype that it can change under another name.
+  const passed = new Map<ts.Node, ts.Node>();
+  let hidden: ts.Node | undefined;
+  // The names of the functions are only looked at if a file was rejected, so any of them can have such code.
+  for (const file of projected ? [] : new Set([...(statementsOnly ? sources : unread), ...loaded]))
     try {
       assignments(file, (id) => {
-        const declaration = resolveSymbol(id, checker)?.valueDeclaration;
+        const declaration = ts.isFunctionDeclaration(id.parent)
+          ? file.statements.filter(ts.isFunctionDeclaration).find((d) => d.name?.text === id.text)
+          : resolveSymbol(id, checker)?.valueDeclaration;
         const name = declaration && names.get(declaration);
         if (name) assigned.set(name, id);
+      });
+      reached(file, checker, contractClasses, ({ cls, node }) => {
+        if (!cls) hidden ??= node;
+        else if (!passed.has(cls)) passed.set(cls, node);
       });
       const found = file.text.includes('eval') && usesEval(file);
       // It can also replace the functions of the module.
       if (found) attempt(() => fail(found, 'eval may replace any declaration of the module'));
-      const { properties } = moduleWrites(file);
+      const { properties, foreign } = moduleWrites(file);
       for (const name of properties) replaced.add(name);
-      if (/__proto__|getPrototypeOf|constructor/.test(file.text)) for (const name of properties) inherited.add(name);
-      written.set(file, moduleWrites(file).foreign);
+      written.set(file, foreign);
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
       unknown ??= e;
       written.set(file, e);
     }
+  // One file can hold the object and another write to it.
+  const foreignNames = new Set<string>();
+  for (const [file, writes] of written)
+    if (!(writes instanceof Unsupported)) {
+      for (const name of writes) foreignNames.add(name);
+      if (hidden && changesBuiltins(file, writes))
+        unknown ??= new Unsupported(
+          hidden,
+          `${hidden.getText()} can lead to it, and other code writes to it. Name the object where it is changed`,
+        );
+    }
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
-  for (const cls of written.size ? sources.flatMap((file) => file.statements.filter(contractClass)) : [])
+  for (const cls of written.size ? checkedClasses : [])
     attempt(() => {
       owner = '';
       const own = cls.getSourceFile();
+      const reject = (node: ts.Node, message: string) => {
+        patchedClasses.push(own.fileName);
+        fail(node, message);
+      };
       for (const [file, writes] of written) {
-        if (file === own) continue;
-        if (writes instanceof Unsupported) {
-          patchedClasses.push(own.fileName);
-          fail(cls, `A built-in object that the methods use ${mayReplace(writes)}`);
-        }
-        // `counts[key] = 1` is ordinary code in a file that does not name the class.
-        const any = writes.has('*') && file.text.includes(cls.name?.text ?? '');
+        if (file === own || writes instanceof Unsupported) continue;
+        // `counts[key] = 1` is ordinary code in a file that does not use the class.
+        const any = writes.has('*') && refersTo(file, cls, checker);
         const member = cls.members.find(
           (m) => m.name && !ts.isPropertyDeclaration(m) && (any || writes.has(m.name.getText())),
         );
-        if (!member) continue;
-        patchedClasses.push(own.fileName);
-        fail(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
+        if (member)
+          reject(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
       }
+      const use = passed.get(cls);
+      if (use)
+        reject(
+          cls,
+          `The methods of ${cls.name?.text ?? 'the class'} ${mayReplace(new Unsupported(use, 'The code passes the class on, so other code can change it'))}`,
+        );
+      // Its own check reports what is wrong with its file.
+      if (unknown && unknown !== written.get(own))
+        reject(cls, `A built-in object that the methods use ${mayReplace(unknown)}`);
     });
   for (const { fn, declaration } of signatures.values()) {
     if ((!replaced.size && !unknown && !assigned.size) || fn.trusted || unsupported.has(fn.name)) continue;
@@ -1465,17 +1435,20 @@ export function lower(
       if (assignment)
         fail(
           assignment,
-          `This gives the function ${assignment.getText()} another value. Remove the assignment to check the function`,
+          `This gives the function ${assignment.getText()} another value. Remove or rename it to check the function`,
         );
       const use = unknown && builtinUse(declaration, checker, constants);
       if (use) fail(use, `${use.getText().split('\n')[0]} ${mayReplace(unknown!)}`);
-      const field = inheritedDefault(declaration, inherited);
+      const field = hidden && inheritedDefault(declaration, foreignNames);
       if (field) fail(field, `Code that is not checked may give every object the field ${field.getText()}`);
       try {
         standardCalls(declaration, replaced, names);
       } catch (e) {
         fail(declaration, (e as Error).message);
       }
+      // `limits.max = 5` cannot change `Math.max`, unless a value leads to its object.
+      const member = builtinUse(declaration, checker, constants, foreignNames, !!hidden);
+      if (member) fail(member, `${member.getText()} may be replaced: code that is not checked writes to this name`);
     });
   }
   // A file that others import types from has done its part.

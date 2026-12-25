@@ -138,6 +138,9 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   return parts;
 }
 
+// What a regular expression matches is decided by its `exec`.
+const callsExec = new Set(['test', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'split']);
+
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
 // property of that name may have replaced it on a built-in prototype. A key
 // known only at run time counts only in a file that reaches the prototype of a
@@ -152,7 +155,9 @@ export function standardCalls(
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     !['Math', 'Number', 'Object'].includes(node.expression.expression.getText()) &&
-    (written.has(node.expression.name.text) || written.has(patchedBuiltins)) &&
+    (written.has(node.expression.name.text) ||
+      written.has(patchedBuiltins) ||
+      (written.has('exec') && callsExec.has(node.expression.name.text))) &&
     !own?.has(node.expression)
   )
     throw new Error('The method ' + node.expression.name.text + ' may be replaced in this file');

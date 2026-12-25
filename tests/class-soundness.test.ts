@@ -3001,7 +3001,8 @@ Q = class {
   }
 };
 R = Q;`,
-    message: 'Q is assigned or declared again in this file, so its declaration may not run',
+    message:
+      'The methods of Q may be replaced by code that is not checked, at m.ts:13. The code passes the class on, so other code can change it',
   },
   {
     name: 'ts derived field',

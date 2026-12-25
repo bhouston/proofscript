@@ -13,7 +13,7 @@ import {
   sourceOfMethod,
   typescriptFile,
 } from './extensions.js';
-import { lower } from './frontend.js';
+import { contracted, lower } from './frontend.js';
 import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
@@ -25,7 +25,7 @@ import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { mayThrow, solve } from './engine.js';
-import { contractClass } from './methods.js';
+import { contractClass, hasContractTag } from './methods.js';
 import { foreignInstance } from './class-types.js';
 import { classesAsJavaScript } from './ts-classes.js';
 import { fileSuppression, uncheckedFile } from './untrusted.js';
@@ -68,8 +68,8 @@ function connectedFiles(
   program: ts.Program,
   files: string[],
   aliased: (target: ts.SourceFile) => boolean,
-  verbatim: boolean,
-): { groups: string[][]; types: string[] } {
+  { verbatimModuleSyntax: verbatim = false, allowImportingTsExtensions: direct = false }: ts.CompilerOptions,
+): { groups: string[][]; types: string[]; loaded: (group: string[]) => string[] } {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
   const types = new Set<string>();
@@ -78,7 +78,12 @@ function connectedFiles(
       const specifier = moduleSpecifier(node);
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
-      yield { dependency: resolve(target.fileName), typesOnly: loadsNothing(node, verbatim) };
+      yield {
+        dependency: resolve(target.fileName),
+        typesOnly: loadsNothing(node, verbatim),
+        // Node.js runs `import { type T } from './b.ts'` as an import of nothing, which still runs the file.
+        erased: loadsNothing(node, direct || typescriptFile.test(specifier.text) || verbatim),
+      };
     }
   }
   function visit(givenFile: string) {
@@ -109,7 +114,13 @@ function connectedFiles(
     }
     components.push([...component]);
   }
-  return { groups: components, types: [...types] };
+  // The files that run with a group and are not part of it.
+  function loaded(group: string[]) {
+    const all = new Set(group);
+    for (const file of all) for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
+    return [...all].filter((file) => !group.includes(file));
+  }
+  return { groups: components, types: [...types], loaded };
 }
 
 function contractSummary(signature: CheckedSignature, parsed: Parsed | undefined, name: string): ContractSummary {
@@ -268,6 +279,7 @@ interface GroupResult {
 // Type check, lower and solve one group of connected modules.
 async function checkGroup(
   files: string[],
+  others: ts.SourceFile[],
   loaded: LoadedProgram,
   names: ReturnType<typeof functionNames>,
   library: LibraryImports,
@@ -304,6 +316,7 @@ async function checkGroup(
       library,
       untrusted,
       statementsOnly,
+      others,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
@@ -523,7 +536,11 @@ async function checkProgram(
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = describe && declarationIndex(loaded.contracts);
   const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
-  const { groups: connected, types } = connectedFiles(program, loaded.files, isImplementation(program), verbatim);
+  const {
+    groups: connected,
+    types,
+    loaded: runs,
+  } = connectedFiles(program, loaded.files, isImplementation(program), config.compilerOptions ?? {});
   const names = functionNames(
     connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
     // The path of the file that the user wrote.
@@ -542,7 +559,8 @@ async function checkProgram(
   );
   const groups: GroupResult[] = [];
   for (const files of connected) {
-    const group = await checkGroup(files, loaded, names, library, config, collectors);
+    const others = runs(files).flatMap((file) => program.getSourceFile(file) ?? []);
+    const group = await checkGroup(files, others, loaded, names, library, config, collectors);
     groups.push(group);
     const shown = (names: string[]) => names.map((name) => displayName(name, config));
     result.verified.push(...shown(group.verified));
@@ -761,6 +779,24 @@ function emitOutputs(
   return { outputs, diagnostics };
 }
 
+// Contracts in the files that are only read for their types. Nothing that runs depends on them.
+function unreadContracts({ loaded, groups, types }: NonNullable<Checked['checked']>) {
+  const { program, native } = loaded;
+  const checker = program.getTypeChecker();
+  const read = new Set(groups.flatMap((group) => group.files));
+  return types.flatMap((path) => {
+    const source = read.has(path) ? undefined : program.getSourceFile(path);
+    if (!source || source.isDeclarationFile) return [];
+    const contracts = source.statements
+      .flatMap((node): ts.Node[] => (ts.isClassDeclaration(node) ? [...node.members] : [node]))
+      .filter(
+        (node) => !ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node) && !ts.isImportDeclaration(node),
+      )
+      .filter((node) => hasContractTag(node) || contracted(node, checker)).length;
+    return contracts ? [{ file: native.has(path) ? path.slice(0, -3) : path, contracts }] : [];
+  });
+}
+
 function validate(paths: string[], build: boolean, config: Options) {
   for (const name of ['queryResourceLimit', 'queryTimeoutMs'] as const) {
     const limit = config[name];
@@ -800,7 +836,8 @@ export async function analyze(
     kinds,
   });
   const { review, assumptions, evidence, tests } = collectors;
-  let total = unchecked;
+  const typesOnly = checked ? unreadContracts(checked) : [];
+  let total = typesOnly.reduce((sum, { contracts }) => sum + contracts, unchecked);
   assumptions?.push(...found.assumptions);
   evidence?.push(...found.evidence);
   tests?.cases.push(...found.cases);
@@ -836,6 +873,7 @@ export async function analyze(
     diagnostics,
     ...(throws.length && { mayThrow: throws }),
     ...(total && { unchecked: total }),
+    ...(typesOnly.length && { typesOnly }),
     outputs: built && !diagnostics.length ? built.outputs : [],
   };
 }
