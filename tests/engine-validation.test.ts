@@ -297,11 +297,11 @@ test('a library contract that can hold needs no model', async () => {
 test('an unexpected error while reading a model is not hidden', async () => {
   const ctx = await sharedContext();
   const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => {
-    throw new Error('Z3 module aborted');
+    throw new Error('Unexpected solver state');
   });
   try {
     const candidate = fn(zero, { ensures: [{ result: 'r', expr: { ...bool, value: false } as Expr }] });
-    await expect(solve([candidate])).rejects.toThrow('Z3 module aborted');
+    await expect(solve([candidate])).rejects.toThrow('Unexpected solver state');
   } finally {
     model.mockRestore();
   }
