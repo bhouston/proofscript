@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -212,7 +212,7 @@ test.each<[string, string | Record<string, string>, string]>([
       'b.js': "export { f as g } from './c.js';",
       'c.js': "export * from './a.js';",
     },
-    'A module that this file imports can call its functions',
+    'or a module that imports it back',
   ],
   [
     'of another file that writes it',
@@ -249,6 +249,98 @@ test('an import cycle reads a top-level var before it has a value', async () => 
   expect(execFileSync(process.execPath, [path], { encoding: 'utf8' })).toBe('undefined\n');
 });
 
+// Node runs this package while it loads a.mjs, which the declaration file does not show.
+test('a package can import the file that imports it', async () => {
+  const dep = join(dir, 'node_modules/dep');
+  mkdirSync(dep, { recursive: true });
+  writeFileSync(
+    join(dep, 'package.json'),
+    '{ "name": "dep", "type": "module", "main": "index.js", "types": "index.d.ts" }',
+  );
+  writeFileSync(join(dep, 'index.d.ts'), 'export declare const early: number;');
+  const main = `import { early } from 'dep';\nexport const seen = early;\nvar MAX = 5;\n${five}`;
+  const direct = await check({ 'a.mjs': main });
+  writeFileSync(
+    join(dep, 'index.js'),
+    `import { f } from '${pathToFileURL(direct.path).href}';\nexport const early = f();`,
+  );
+  const run = `import { seen } from '${pathToFileURL(direct.path).href}'; console.log(seen);`;
+  expect(execFileSync(process.execPath, ['--input-type=module', '-e', run], { encoding: 'utf8' })).toBe('undefined\n');
+  const indirect = await check({
+    'a.js': "import { g } from './b.js';\nvar MAX = 5;\n" + five,
+    'b.js': "import { early } from 'dep';\nexport const g = early;",
+  });
+  for (const { verified, diagnostics } of [direct, indirect]) {
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('This file imports a package'));
+  }
+});
+
+test.each<[string, string, Record<string, string>]>([
+  ['nothing', '', {}],
+  ['a relative file', "import { g } from './b.js';\n", { 'b.js': 'export const g = 1;' }],
+  ['a node: module', "import { sep } from 'node:path';\n", {}],
+])('a module that imports %s can have a top-level var', async (_, imports, others) => {
+  const files = { 'a.js': `${imports}var MAX = 5;\n${five}`, ...others };
+  expect(await check(files, { compilerOptions: { types: ['node'] } })).toMatchObject({
+    verified: ['f'],
+    diagnostics: [],
+  });
+});
+
+test('a write with a Unicode escape in either name is a write', async () => {
+  for (const [name, written] of [
+    ['\\u0061bc', 'abc'],
+    ['abc', '\\u0061bc'],
+  ]) {
+    const file = (body: string) => `export var ${name} = 5;
+${contract('result === 5')}export function f() { return abc; }
+export class A {
+  /** @ensures this.x === 5 */
+  set() { this.x = abc; return this; }
+}
+export function bump() { ${body} }`;
+    expect(await check(file(`return ${written};`))).toMatchObject({
+      verified: ['A.set', 'bump', 'f'],
+      diagnostics: [],
+    });
+    expect((await check(file(`${written} = 2;`))).verified).toEqual([]);
+    const method = (body: string) => file(body).replace(/\/\*\*\n[^]*(?=export class)/, '');
+    expect((await check(method(`return ${written};`), { isolated: true })).verified).toContain('A.set');
+    expect((await check(method(`${written} = 2;`), { isolated: true })).verified).not.toContain('A.set');
+    const local = (last: string) => `${contract('true', '@param {boolean} c')}export function f(c) {
+  if (c) { var ${name} = 5; return ${written}; }
+  return ${last};
+}`;
+    expect(await check(local('1'))).toMatchObject({ verified: ['f'], diagnostics: [] });
+    expect((await check(local(written))).verified).toEqual([]);
+  }
+});
+
+const typed = '/** @ensures result === 5 */\nfunction f(): number { return MAX; }\n';
+test.each([
+  ["import type { T } from './b.js';", false],
+  ["import { type T } from './b.js';", false],
+  ["import { T } from './b.js';", false],
+  ["export type { T } from './b.js';", false],
+  ['export interface T { x: number }', false],
+  ['export type T = number;', false],
+  ['export declare const T: number;', false],
+  ['interface T { x: number }\nexport { T };', false],
+  ['export {};', false],
+  ['export const T = 1;', true],
+  ['export { f };', true],
+  ['export default f;', true],
+])('a TypeScript file with %s stays a module: %s', async (line, stays) => {
+  const files = { 'a.ts': `${line}\nvar MAX = 5;\n${typed}`, 'b.ts': 'export interface T { x: number }' };
+  const { verified, diagnostics } = await check(files);
+  if (stays) expect({ verified, diagnostics }).toEqual({ verified: ['f'], diagnostics: [] });
+  else {
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('can run as a script'));
+  }
+});
+
 test('an imported var is a constant of a module without a cycle', async () => {
   const files = { 'a.js': "import { MAX } from './b.js';\n" + five, 'b.js': 'export var MAX = 5;' };
   expect(await check(files)).toMatchObject({ verified: ['f'], diagnostics: [] });
@@ -281,6 +373,7 @@ export class A {
   // The checker of a class does not follow imports, so it cannot rule out a cycle.
   const importing = { 'a.js': "import { g } from './b.js';\n" + method(ok), 'b.js': 'export const g = 1;' };
   expect((await check(importing)).diagnostics[0]!.message).toBe("Unknown or unsupported variable 'MAX'");
+  expect((await check("import { sep } from 'node:path';\n" + method(ok))).verified).toEqual(['A.set']);
   const reassigned = await check(method(ok, 'other() { MAX = 6; }'));
   expect(reassigned.verified).toEqual([]);
   // `i` is undefined if the loop did not run.

@@ -213,9 +213,9 @@ export function firstNegative(array) {
 ```
 
 - **In a function,** each `var` needs an initializer and a name that no other `var`, parameter or function of the function has. It can be used only after its declaration, and inside the block or `for` loop that contains it. So two loops cannot both declare `var i`.
-- **At the top level,** a `var` is a constant and needs the same kind of initializer. The file must have an `import` or `export`, because any script can change the variables of another script. Nothing in the file can assign to the name again, also not in a function without a contract, and the file cannot contain `eval`.
-- **A top-level `var` needs its value before any function runs.** The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back. A `const` has neither limit, because reading it too early throws.
-- Methods follow the same rules, but cannot use a top-level `var` of a file with imports. Functions checked with `--isolated` cannot use a top-level `var`.
+- **At the top level,** a `var` is a constant and needs the same kind of initializer. The JavaScript of the file must have an `import` or `export`, because any script can change the variables of another script. A TypeScript file needs an exported variable, function or class with a value, an import without names, or the extension `.mts`, because compilers leave out types and can leave out other imports. Nothing in the file can assign to the name again, also not in a function without a contract, and the file cannot contain `eval`.
+- **A top-level `var` needs its value before any function runs.** The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back. RattleScript does not read the code of packages, so the file and the files it imports can import only `@rattlescript/core`, `node:` modules and relative paths to source files. They cannot contain JSX or call `require`. A `const` has neither limit, because reading it too early throws.
+- Methods follow the same rules, but cannot use a top-level `var` of a file that imports anything except `@rattlescript/core` and `node:` modules. Functions checked with `--isolated` cannot use a top-level `var`.
 
 Every other `var` is an error that says which rule it breaks. Use `let` or `const` there.
 
